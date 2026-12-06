@@ -6,10 +6,12 @@ import { WriteSuperseded } from "../mattermost/mutation-error.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { channelLeaveAction } from "./channel-leave-action.ts";
+import { draftCopy } from "./draft-copy.ts";
 import { LeaveChannelPrompt } from "./LeaveChannelPrompt.tsx";
 import { PrivateMessages } from "./PrivateSystemMessages.tsx";
 import type { useCloseConversations } from "./use-close-conversations.ts";
 import type { SidebarActions } from "./use-sidebar-actions.ts";
+import { workspaceFailure } from "./workspace-data.ts";
 
 type Channel = TeamSidebar["data"]["channels"][number] & {
   catalogTeamId?: string;
@@ -19,6 +21,7 @@ type Request = {
   isCurrent: () => boolean;
   opener: HTMLElement | null;
   announce?: (text: string) => void;
+  group?: symbol;
 };
 export type LeaveCommand = (
   place: DraftLocation,
@@ -78,7 +81,7 @@ export function useComposerLeave(
     if (!current.current.online || signal.aborted || !draft.isCurrent()) return;
     const note = (text: string) => {
       if (personal) {
-        personal.add(place, text, true);
+        personal.add(place, text, true, draft.group);
         if (!signal.aborted && draft.opener?.isConnected)
           draft.announce?.(text);
       } else report(text);
@@ -90,13 +93,26 @@ export function useComposerLeave(
         message: "",
       });
     };
+    const refuse = async (reason: string) => {
+      note(reason);
+      try {
+        await clear();
+      } catch (error) {
+        const issue = workspaceFailure(error, "storage");
+        if (issue === "session" || issue === "unauthorized")
+          workspace.sessionIssue(issue);
+        else
+          note(
+            ru ? "Не удалось очистить черновик." : "Couldn’t clear the draft.",
+          );
+      }
+    };
     if (place.rootId) {
-      note(
+      await refuse(
         ru
           ? "`/leave` в треде не работает. Покиньте канал из его ленты."
           : "`/leave` doesn’t work in a thread. Leave from the channel instead.",
       );
-      await clear();
       return;
     }
     if (!channel || channel.deleteAt) return;
@@ -118,8 +134,7 @@ export function useComposerLeave(
     };
     const reason = refusal(channel);
     if (reason) {
-      note(reason);
-      await clear();
+      await refuse(reason);
       return;
     }
     if (channel.kind === "P") {
@@ -153,7 +168,17 @@ export function useComposerLeave(
     };
     const beforeWrite = async () => {
       if (!stillCurrent()) throw new WriteSuperseded();
-      const saved = await connection.readDraft(place);
+      const saved = await connection
+        .readDraft(place)
+        .catch((error: unknown) => {
+          if (stillCurrent()) {
+            const issue = workspaceFailure(error, "storage");
+            if (issue === "session" || issue === "unauthorized")
+              workspace.sessionIssue(issue);
+            else note(draftCopy[language].draftReadFailed);
+          }
+          throw new WriteSuperseded();
+        });
       if (saved.revision !== draft.revision || !stillCurrent())
         throw new WriteSuperseded();
     };

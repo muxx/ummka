@@ -57,6 +57,81 @@ function page(...posts: LocalChannelWindow["posts"]): LocalChannelWindow {
   return { posts, older: end, newer: end, firstInaccessiblePostTime: 0 };
 }
 
+test("moving a focused retry cancellation to older channel history keeps focus on cancel", () => {
+  const personal = privateMessages();
+  const live = page(post("visible", 1));
+  const show = (history: LocalChannelWindow) => (
+    <PrivateMessages value={personal}>
+      <ChannelTimeline {...base} page={history} />
+    </PrivateMessages>
+  );
+  const view = render(show(live));
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 300 },
+    clientHeight: { value: 300 },
+  });
+  act(() => {
+    personal.add({ channelId: base.channelId }, "", false, "attempt").update(
+      "Retry?",
+      <>
+        <button type="button">Run anyway</button>
+        <button type="button">Cancel</button>
+      </>,
+    );
+  });
+  within(pane).getByRole("button", { name: "Cancel" }).focus();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains("historical-private-message"))
+        return new DOMRect(0, 600, 390, 200);
+      if (
+        this.textContent === "Cancel" &&
+        this.closest(".historical-private-message")
+      )
+        return new DOMRect(0, 1000, 90, 44);
+      return new DOMRect();
+    },
+  );
+  view.rerender(show({ ...live, newer: { kind: "more", postId: "newer" } }));
+  const moved = screen.getByRole("button", { name: "Cancel" });
+  expect(moved.closest(".historical-private-message")?.scrollTop).toBe(244);
+  expect(document.activeElement).toBe(moved);
+});
+
+test("a focused Markdown link follows its private receipt to the live channel feed", () => {
+  const personal = privateMessages();
+  render(
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.org", open: vi.fn() }}
+    >
+      <PrivateMessages value={personal}>
+        <ChannelTimeline {...base} page={page(post("visible", 1))} />
+      </PrivateMessages>
+    </PublishedLinkNavigation>,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 600 },
+    clientHeight: { value: 300 },
+  });
+  act(() => {
+    personal.add(
+      { channelId: base.channelId },
+      "[Details](https://example.org/details)",
+      true,
+    );
+  });
+  const link = screen.getByRole("link", { name: "Details" });
+  expect(link.closest(".historical-private-message")).toBeTruthy();
+  link.focus();
+  pane.scrollTop = 300;
+  fireEvent.scroll(pane);
+  expect(document.activeElement).toBe(
+    within(pane).getByRole("link", { name: "Details" }),
+  );
+});
+
 test("a private response stays beside the channel composer until the reader returns to the end", () => {
   const personal = privateMessages();
   render(

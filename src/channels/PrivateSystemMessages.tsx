@@ -1,5 +1,6 @@
 import {
   createContext,
+  type ReactNode,
   type RefObject,
   useContext,
   useLayoutEffect,
@@ -19,6 +20,9 @@ export type PrivateNotice = {
   at: number;
   text: string;
   dismiss?: () => void;
+  controls?: ReactNode;
+  focus: { index?: number };
+  group?: string | symbol;
 };
 const empty: readonly PrivateNotice[] = [];
 const key = (place: DraftLocation) =>
@@ -27,30 +31,66 @@ const key = (place: DraftLocation) =>
 export function privateMessages() {
   const conversations = new Map<string, PrivateNotice[]>();
   const listeners = new Set<() => void>();
+  const seen = new Map<string, number>();
+  const acknowledged = new Map<string, string>();
   let id = 0;
   return {
-    add(place: DraftLocation, text: string, dismissible = false) {
+    add(
+      place: DraftLocation,
+      text: string,
+      dismissible = false,
+      group?: string | symbol,
+    ) {
       const room = key(place);
       const noticeId = ++id;
-      const dismiss = () => {
-        conversations.set(
-          room,
-          (conversations.get(room) ?? []).filter(
-            (notice) => notice.id !== noticeId,
-          ),
-        );
+      const publish = (next: PrivateNotice[]) => {
+        if (next.length) conversations.set(room, next);
+        else conversations.delete(room);
         for (const notify of listeners) notify();
       };
-      conversations.set(room, [
+      const remove = () => {
+        const rows = conversations.get(room);
+        if (rows?.some((notice) => notice.id === noticeId))
+          publish(rows.filter((notice) => notice.id !== noticeId));
+      };
+      publish([
         ...(conversations.get(room) ?? []),
         {
           id: noticeId,
           at: Date.now(),
+          focus: {},
           text,
-          ...(dismissible && { dismiss }),
+          group,
+          ...(dismissible && { dismiss: remove }),
         },
       ]);
-      for (const notify of listeners) notify();
+      return {
+        remove,
+        update(text: string, controls: ReactNode) {
+          const rows = conversations.get(room);
+          if (rows?.some((notice) => notice.id === noticeId))
+            publish(
+              rows.map((notice) =>
+                notice.id === noticeId ? { ...notice, text, controls } : notice,
+              ),
+            );
+        },
+      };
+    },
+    seenThrough(room: string) {
+      return seen.get(room);
+    },
+    markSeen(room: string, id: number) {
+      seen.set(room, Math.max(id, seen.get(room) ?? 0));
+    },
+    acknowledge(place: DraftLocation, revision: string) {
+      const room = key(place);
+      if (acknowledged.get(room) === revision) return;
+      acknowledged.set(room, revision);
+      for (const listener of listeners) listener();
+    },
+    acknowledgedRevision(place: DraftLocation) {
+      return acknowledged.get(key(place));
     },
     read(place: DraftLocation) {
       return conversations.get(key(place)) ?? empty;
@@ -74,45 +114,115 @@ export function usePrivateMessages(place?: DraftLocation) {
     store && place ? store.read(place) : empty,
   );
 }
+export function usePrivateMessageWindow(
+  place: DraftLocation | undefined,
+  liveFeed?: RefObject<{ getScrollPane(): HTMLElement | null } | null>,
+) {
+  const messages = usePrivateMessages(place);
+  const latest = messages.at(-1);
+  const room = place && key(place);
+  const store = useContext(PrivateMessages);
+  const initialSeen =
+    (room ? store?.seenThrough(room) : undefined) ?? latest?.id ?? 0;
+  const seen = useRef({ room, id: initialSeen });
+  const [atEnd, setAtEnd] = useState(true);
+  useLayoutEffect(() => {
+    if (!room || !store) return;
+    if (seen.current.room !== room)
+      seen.current = { room, id: store.seenThrough(room) ?? latest?.id ?? 0 };
+    store.markSeen(room, seen.current.id);
+    if (!latest) return;
+    const pane = liveFeed?.current?.getScrollPane();
+    const update = () => {
+      const end = Boolean(pane && isTimelineAtEnd(pane));
+      if (end) {
+        seen.current.id = latest.id;
+        store.markSeen(room, latest.id);
+      }
+      setAtEnd(end);
+    };
+    update();
+    pane?.addEventListener("scroll", update, { passive: true });
+    return () => pane?.removeEventListener("scroll", update);
+  }, [latest, room, liveFeed, store]);
+  const receipt = messages
+    .filter((notice) => notice.text !== "" && notice.controls == null)
+    .at(-1);
+  const fresh =
+    receipt && seen.current.room === room && receipt.id > seen.current.id
+      ? receipt
+      : undefined;
+  const active = messages.find((notice) => notice.controls != null);
+  const nearby =
+    liveFeed && atEnd
+      ? empty
+      : messages.filter(
+          (notice) =>
+            notice === fresh ||
+            notice === active ||
+            (notice.group !== undefined &&
+              (notice.group === fresh?.group ||
+                notice.group === active?.group)),
+        );
+  const lastNearby = nearby.at(-1)?.id;
+  useLayoutEffect(() => {
+    if (room && lastNearby !== undefined) store?.markSeen(room, lastNearby);
+  }, [store, room, lastNearby]);
+  if (!nearby.length)
+    return { feed: liveFeed ? messages : empty, nearby: empty };
+  return {
+    feed: liveFeed
+      ? messages.filter(
+          (notice) =>
+            (!notice.controls && !notice.dismiss) || !nearby.includes(notice),
+        )
+      : empty,
+    nearby,
+  };
+}
+
+export function PrivateMessagesWithoutHistory({
+  channelId,
+  locale,
+}: {
+  channelId: string;
+  locale: EntryLanguage;
+}) {
+  const personal = usePrivateMessageWindow({ channelId });
+  return <HistoricalPrivateMessage notices={personal.nearby} locale={locale} />;
+}
+
 export function HistoricalPrivateMessage({
-  place,
+  notices,
   locale,
   timeZone,
-  liveFeed,
 }: {
-  liveFeed?: RefObject<{ getScrollPane(): HTMLElement | null } | null>;
-  place: DraftLocation;
+  notices: readonly PrivateNotice[];
   locale: EntryLanguage;
   timeZone?: string;
 }) {
-  const messages = usePrivateMessages(place);
-  const latest = messages.at(-1);
-  const seen = useRef(latest?.id ?? 0);
-  const [shown, setShown] = useState<number>();
-  useLayoutEffect(() => {
-    if (!latest || latest.id <= seen.current) return;
-    const pane = liveFeed?.current?.getScrollPane();
-    const update = () => {
-      if (pane && isTimelineAtEnd(pane)) {
-        seen.current = latest.id;
-        setShown(undefined);
-        pane.removeEventListener("scroll", update);
-      } else {
-        setShown(latest.id);
-      }
-    };
-    pane?.addEventListener("scroll", update, { passive: true });
-    update();
-    return () => pane?.removeEventListener("scroll", update);
-  }, [latest, liveFeed]);
-  return latest && latest.id === shown ? (
-    <div className="historical-private-message">
-      <PrivateSystemMessage
-        notice={latest}
-        locale={locale}
-        timeZone={timeZone}
-      />
-    </div>
+  return notices.length ? (
+    <section
+      aria-label={locale === "ru" ? "Личные ответы" : "Private responses"}
+      className="historical-private-message"
+      onFocus={(event) => {
+        const tray = event.currentTarget;
+        const bounds = tray.getBoundingClientRect();
+        const item = event.target.getBoundingClientRect();
+        if (item.top < bounds.top) tray.scrollTop += item.top - bounds.top;
+        else if (item.bottom > bounds.bottom)
+          tray.scrollTop += item.bottom - bounds.bottom;
+      }}
+    >
+      {notices.map((notice) => (
+        <PrivateSystemMessage
+          key={notice.id}
+          notice={notice}
+          locale={locale}
+          timeZone={timeZone}
+        />
+      ))}
+    </section>
   ) : null;
 }
 
@@ -125,13 +235,46 @@ export function PrivateSystemMessage({
   locale: EntryLanguage;
   timeZone?: string;
 }) {
+  const article = useRef<HTMLElement>(null);
+  const focus = notice.focus;
+  useLayoutEffect(() => {
+    const node = article.current;
+    if (!node) return;
+    const controls = () =>
+      Array.from(
+        node.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
+      );
+    if (
+      focus.index !== undefined &&
+      (document.activeElement === document.body ||
+        document.activeElement ===
+          node.closest(".channel-timeline")?.querySelector(".timeline-scroll"))
+    ) {
+      controls()[focus.index]?.focus({ preventScroll: true });
+    }
+    delete focus.index;
+    return () => {
+      const current = document.activeElement;
+      if (!(current instanceof HTMLElement) || !node.contains(current)) return;
+      const index = controls().indexOf(current);
+      if (index >= 0) {
+        focus.index = index;
+        // Transfer focus during this commit only, including the channel scroller's fallback.
+        queueMicrotask(() => {
+          delete focus.index;
+        });
+      }
+    };
+  }, [focus]);
   const system = locale === "ru" ? "Система" : "System";
   const visibility =
     locale === "ru" ? "Видно только вам" : "Only visible to you";
   const time = useTimelinePostFormat(locale, timeZone).clock.format(notice.at);
   return (
     <article
+      ref={article}
       className="timeline-post private-system-message"
+      data-dismissible={notice.dismiss ? true : undefined}
       aria-label={`${system}, ${time}, ${visibility}`}
     >
       <svg
@@ -157,8 +300,8 @@ export function PrivateSystemMessage({
               className="private-notice-dismiss"
               aria-label={
                 locale === "ru"
-                  ? "Убрать ответ /leave"
-                  : "Dismiss /leave response"
+                  ? "Убрать личный ответ"
+                  : "Dismiss private response"
               }
               onClick={(event) => {
                 const pane = event.currentTarget.closest(
@@ -169,7 +312,7 @@ export function PrivateSystemMessage({
                     ".draft-box > textarea:not([hidden]):not(:disabled):not([readonly])",
                   ) ??
                   pane?.querySelector<HTMLElement>(
-                    ".channels-pane-head :is(h1,h2)[tabindex], .channels-pane-head button:not(:disabled)",
+                    ".channels-pane-head h1[tabindex], .channels-pane-head h2[tabindex], .channels-pane-head button:not(:disabled)",
                   );
                 notice.dismiss?.();
                 target?.focus({ preventScroll: true });
@@ -179,11 +322,15 @@ export function PrivateSystemMessage({
             </button>
           )}
         </header>
-        <PublishedPostBody
-          message={notice.text}
-          locale={locale}
-          authorName={system}
-        />
+        {notice.text && (
+          <PublishedPostBody
+            message={notice.text}
+            locale={locale}
+            authorName={system}
+            inlineBlocks
+          />
+        )}
+        {notice.controls}
       </div>
     </article>
   );

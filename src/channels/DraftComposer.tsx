@@ -1,6 +1,7 @@
 import {
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -46,16 +47,14 @@ import { composerMentionTerm } from "./composer-mention-choices.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
 import { parseComposerSubmission } from "./composer-submission.ts";
 import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { DraftCommandResponse } from "./DraftCommandResponse.tsx";
 import { DraftPostConfirmation } from "./DraftPostConfirmation.tsx";
-import {
-  draftActionFeedback,
-  feedbackForDraft,
-} from "./draft-action-feedback.ts";
+import { feedbackForDraft } from "./draft-action-feedback.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { EditorTypingLine } from "./EditorTypingLine.tsx";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { openVisibleDraft, type VisibleDraft } from "./open-visible-draft.ts";
-import { PendingCommandActions } from "./PendingCommandActions.tsx";
+import { PrivateMessages } from "./PrivateSystemMessages.tsx";
 import { quietMentionNotice } from "./quiet-mention-notice.ts";
 import { SelectionReply } from "./SelectionReply.tsx";
 import { useComposerFileDrop } from "./use-composer-file-drop.ts";
@@ -277,23 +276,28 @@ function DraftField({
   const [pasteError, setPasteError] = useState("");
   const [sendError, setSendError] = useState("");
   const limit = composerLimit(editing.maxPostSize);
+  const personal = useContext(PrivateMessages);
   const sending = useDraftSend(
     editor,
     sendContext,
     online,
     fieldRef,
     sessionIssue,
-    (error) => {
+    (error, command) => {
       if (error === "mention_policy_unavailable") {
         setSendError(copy.mentionPolicy);
         return;
       }
       const issue = workspaceFailure(error, "network");
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
-      else setSendError(copy.sendFailed);
+      else if (command) {
+        personal?.add(editor.location, copy.commandFailed, true);
+        setAnnouncement(copy.commandFailed);
+      } else setSendError(copy.sendFailed);
     },
     setAnnouncement,
     limit,
+    language,
   );
   const feedback = feedbackForDraft(
     sending.feedback,
@@ -348,12 +352,6 @@ function DraftField({
     audience.status === "ready" ? audience.value : undefined,
   );
   const quietId = `${id}-quiet-mention`;
-  const resultText =
-    feedback && (!pending || answer?.kind === "answered")
-      ? feedback.kind === "command" && feedback.delivered
-        ? copy.settlementFailed
-        : draftActionFeedback(feedback, language)
-      : "";
   const lengthId = id + "-length";
   const fileCopy = composerFileCopy[language];
   const blockedByFiles = fileSendBlock(files);
@@ -838,44 +836,6 @@ function DraftField({
           {copy.runningCommand}
         </p>
       )}
-      {resultText && (
-        <div className="draft-feedback">
-          {feedback?.kind === "command" &&
-            !feedback.delivered &&
-            answer?.kind === "answered" &&
-            answer.result.kind === "executed" &&
-            answer.result.response.responseType === "ephemeral" && (
-              <small>{copy.onlyYou}</small>
-            )}
-          <p role="status">{resultText}</p>
-          {feedback?.kind === "command" &&
-            !feedback.delivered &&
-            answer?.kind === "answered" &&
-            answer.settlement === "storageUnavailable" && (
-              <small>{copy.settlementFailed}</small>
-            )}
-          {textRevision !== null && (
-            <button
-              type="button"
-              disabled={!online || sending.busy || tooLong}
-              onClick={() => submit(undefined, textRevision)}
-            >
-              {copy.asText}
-            </button>
-          )}
-          {feedback && !pending && (
-            <button
-              type="button"
-              onClick={() => {
-                sending.clearFeedback();
-                fieldRef.current?.focus({ preventScroll: true });
-              }}
-            >
-              {copy.dismiss}
-            </button>
-          )}
-        </div>
-      )}
       {pasteError && (
         <p role="alert" className="draft-submit-error">
           {pasteError}
@@ -1166,21 +1126,24 @@ function DraftField({
         )}
       </div>
       {!isMobile && typingLine}
-      {pending && !state.conflict && state.stored.revision && (
-        <PendingCommandActions
-          key={state.stored.revision}
-          language={language}
-          message={state.stored.message}
-          known={answer?.kind === "answered"}
-          interrupted={answer?.kind === "unconfirmed"}
-          busy={sending.busy}
-          online={online}
-          act={(action) => {
-            if (state.stored.revision)
-              void sending.resolveAttempt(action, state.stored.revision);
-          }}
-        />
-      )}
+      <DraftCommandResponse
+        place={editor.location}
+        revision={
+          pending && !state.conflict && !sending.runningCommand
+            ? state.stored.revision
+            : textRevision
+        }
+        pending={Boolean(pending)}
+        known={answer?.kind === "answered"}
+        interrupted={answer?.kind === "unconfirmed"}
+        language={language}
+        message={state.stored.message}
+        online={online}
+        busy={sending.busy}
+        tooLong={tooLong}
+        sendAsText={(revision) => submit(undefined, revision)}
+        resolve={sending.resolveAttempt}
+      />
       <span className="draft-announcement" role="status">
         {announcement}
       </span>

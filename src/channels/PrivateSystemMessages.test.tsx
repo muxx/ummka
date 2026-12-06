@@ -3,16 +3,40 @@ import { expect, test } from "vitest";
 import {
   HistoricalPrivateMessage,
   PrivateMessages,
+  type PrivateNotice,
   privateMessages,
   usePrivateMessages,
+  usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import "./workspace-dom.test-utils.ts";
 
-function Days({ place }: { place: { channelId: string; rootId?: string } }) {
+function History({
+  place,
+  liveFeed,
+}: {
+  place: { channelId: string; rootId?: string };
+  liveFeed?: Parameters<typeof usePrivateMessageWindow>[1];
+}) {
+  const personal = usePrivateMessageWindow(place, liveFeed);
+  return (
+    <>
+      {liveFeed && <Days place={place} notices={personal.feed} />}
+      <HistoricalPrivateMessage notices={personal.nearby} locale="en" />
+    </>
+  );
+}
+function Days({
+  place,
+  notices,
+}: {
+  place: { channelId: string; rootId?: string };
+  notices?: readonly PrivateNotice[];
+}) {
+  const all = usePrivateMessages(place);
   return (
     <TimelineDays
-      notices={usePrivateMessages(place)}
+      notices={notices ?? all}
       locale="en"
       timeZone="UTC"
       author={() => undefined}
@@ -59,7 +83,7 @@ test.each([undefined, "thread"])(
     account.add(place, "Previous answer");
     const view = render(
       <PrivateMessages value={account}>
-        <HistoricalPrivateMessage place={place} locale="en" />
+        <History place={place} />
       </PrivateMessages>,
     );
     const result = within(view.container);
@@ -77,3 +101,97 @@ test.each([undefined, "thread"])(
     expect(result.queryByText("Images expanded")).toBeNull();
   },
 );
+
+test("an older thread shows the private receipt delivered after its editor closed", () => {
+  const store = privateMessages(),
+    place = { channelId: "room", rootId: "thread" };
+  const show = (opened: boolean) => (
+    <PrivateMessages value={store}>
+      {opened && <History place={place} />}
+    </PrivateMessages>
+  );
+  const view = render(show(true));
+  view.rerender(show(false));
+  store.add(place, "Deployment receipt", true);
+  view.rerender(show(true));
+  expect(within(view.container).getByText("Deployment receipt")).toBeTruthy();
+  view.rerender(show(false));
+  view.rerender(show(true));
+  expect(within(view.container).queryByText("Deployment receipt")).toBeNull();
+});
+test("a private table stays readable without a published post address", () => {
+  const account = privateMessages();
+  const place = { channelId: "room" };
+  account.add(place, "| Option | Value |\n| --- | --- |\n| Output | Quiet |");
+  const view = render(
+    <PrivateMessages value={account}>
+      <Days place={place} />
+    </PrivateMessages>,
+  );
+  const table = within(view.container).getByRole("table");
+  expect(within(table).getByRole("cell", { name: "Quiet" })).toBeTruthy();
+});
+
+test("scrolling within the live timeline leaves a single copy of each action", () => {
+  const account = privateMessages();
+  const place = { channelId: "room" };
+  const pane = document.createElement("div");
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 300 },
+    clientHeight: { value: 100 },
+  });
+  pane.scrollTop = 200;
+  const liveFeed = { current: { getScrollPane: () => pane } };
+  const view = render(
+    <PrivateMessages value={account}>
+      <History place={place} liveFeed={liveFeed} />
+    </PrivateMessages>,
+  );
+  const result = within(view.container);
+  act(() => {
+    account
+      .add(place, "", false, "pending")
+      .update("Pending action", <button type="button">Confirm retry</button>);
+  });
+  const confirm = result.getByRole("button", { name: "Confirm retry" });
+  confirm.focus();
+  for (const top of [0, 200]) {
+    act(() => {
+      pane.scrollTop = top;
+      pane.dispatchEvent(new Event("scroll"));
+    });
+    expect(result.getByRole("button", { name: "Confirm retry" })).toBe(
+      document.activeElement,
+    );
+    expect(
+      !!document.activeElement?.closest(".historical-private-message"),
+    ).toBe(top === 0);
+  }
+});
+
+test("dismissing a receipt beside a read-only draft returns focus to the conversation header", () => {
+  const account = privateMessages();
+  const place = { channelId: "room" };
+  account.add(place, "Receipt", true);
+  const view = render(
+    <PrivateMessages value={account}>
+      <section className="channels-conversation">
+        <div className="channels-pane-head">
+          <h2 tabIndex={-1}>Channel</h2>
+        </div>
+        <Days place={place} />
+        <div className="draft-box">
+          <textarea readOnly />
+        </div>
+      </section>
+    </PrivateMessages>,
+  );
+  const result = within(view.container);
+  act(() =>
+    result.getByRole("button", { name: "Dismiss private response" }).click(),
+  );
+  expect(result.queryByText("Receipt")).toBeNull();
+  expect(document.activeElement).toBe(
+    result.getByRole("heading", { name: "Channel" }),
+  );
+});

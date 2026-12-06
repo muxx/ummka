@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { createRef } from "react";
+import { type ComponentProps, createRef, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { rememberComposerText } from "../mattermost/composer-text-history.ts";
@@ -24,13 +24,66 @@ import {
   ComposerFormattingPreferences,
   observeComposerFormatting,
 } from "./composer-formatting-preferences.ts";
-import { DraftComposer } from "./DraftComposer.tsx";
+import { DraftComposer as ComposerField } from "./DraftComposer.tsx";
+import {
+  HistoricalPrivateMessage,
+  PrivateMessages,
+  PrivateSystemMessage,
+  privateMessages,
+  usePrivateMessages,
+  usePrivateMessageWindow,
+} from "./PrivateSystemMessages.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import * as fileDrop from "./use-composer-file-drop.ts";
 import type { ComposerCommandSource } from "./use-composer-suggestions.tsx";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
+function DraftComposer({
+  historical,
+  ...props
+}: ComponentProps<typeof ComposerField> & { historical?: boolean }) {
+  const [personal] = useState(privateMessages);
+  return (
+    <PrivateMessages value={personal}>
+      {historical ? (
+        <section aria-label="Conversation messages">
+          <TestHistory {...props} />
+        </section>
+      ) : (
+        <TestResponses {...props} />
+      )}
+      <ComposerField {...props} />
+    </PrivateMessages>
+  );
+}
+function TestHistory({
+  channelId,
+  rootId,
+  language,
+}: ComponentProps<typeof ComposerField>) {
+  const personal = usePrivateMessageWindow({ channelId, rootId });
+  return (
+    <HistoricalPrivateMessage notices={personal.nearby} locale={language} />
+  );
+}
+function TestResponses({
+  channelId,
+  rootId,
+  language,
+}: ComponentProps<typeof ComposerField>) {
+  return (
+    <section aria-label="Conversation messages">
+      {usePrivateMessages({ channelId, rootId }).map((notice) => (
+        <PrivateSystemMessage
+          key={notice.id}
+          notice={notice}
+          locale={language}
+        />
+      ))}
+    </section>
+  );
+}
 function storage(rid = 1) {
   const rows = new Map<string, ComposerDraft>();
   const key = (place: DraftLocation) =>
@@ -910,7 +963,9 @@ test("Enter on a quick emoji in a thread reacts to its latest reply and clears o
     expect(input.value).toBe(message);
     expect(rows.get(channelKey + root.id)).toEqual(unchanged);
     await act(async () => accept());
-    await screen.findByText("Added :eyes:.");
+    await within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    ).findByText("Added 👀.");
     await waitFor(() => expect(input.value).toBe(""));
     expect(connection.readPostReactions).toHaveBeenCalledExactlyOnceWith(
       reply.id,
@@ -1904,7 +1959,10 @@ test.each(["saved", "storageUnavailable"] as const)(
     const input = await field();
     expect(input.value).toBe(message);
     fireEvent.click(await screen.findByRole("button", { name: "Run command" }));
-    await screen.findByText("Response from the first attempt");
+    const timeline = within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    );
+    await timeline.findByText("Response from the first attempt");
     rows.set(place, {
       message,
       revision: "second-attempt",
@@ -1912,7 +1970,7 @@ test.each(["saved", "storageUnavailable"] as const)(
     });
     fireEvent(window, new Event("focus"));
     await waitFor(() =>
-      expect(screen.queryByText("Response from the first attempt")).toBeNull(),
+      expect(screen.queryByText(/server answered/i)).toBeNull(),
     );
     expect(input.value).toBe(message);
     expect(input.readOnly).toBe(true);
@@ -2357,3 +2415,296 @@ test("quick reactions get classified before the post limit", async () => {
   expect(send.disabled).toBe(true);
   expect(connection.submitDraft).not.toHaveBeenCalled();
 });
+
+test.each([
+  { responseType: "", text: "" },
+  { responseType: "ephemeral", text: "  " },
+  { responseType: "in_channel", text: "Done 👍" },
+])(
+  "successful $responseType command leaves the conversation free of synthetic acknowledgements",
+  async (response) => {
+    const { connection, rows } = storage();
+    const props = { ...inputs(connection), online: true };
+    props.sendContext.route.mockResolvedValue({ kind: "command" });
+    props.sendContext.performOther.mockImplementationOnce(async () => {
+      const draft = { message: "", revision: "finished" };
+      rows.set("A/", draft);
+      return {
+        kind: "command",
+        answer: {
+          kind: "answered",
+          attemptRevision: "sent",
+          settlement: "saved",
+          draft,
+          result: { kind: "executed", response },
+        },
+      };
+    });
+    render(<DraftComposer {...props} />);
+    const input = await field();
+    fireEvent.change(input, { target: { value: "/deployer example --help" } });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Выполнить команду" }),
+    );
+    await waitFor(() => expect(input.value).toBe(""));
+    expect(screen.queryAllByRole("article")).toHaveLength(0);
+    expect(
+      screen.queryByText(/Команда выполнена|Command completed/),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /Dismiss|Убрать/ })).toBeNull();
+  },
+);
+
+test("an unknown command in a thread offers plain text only for its rejected revision", async () => {
+  const { connection } = storage();
+  const props = {
+    ...inputs(connection),
+    language: "en" as const,
+    rootId: "thread",
+    online: true,
+  };
+  props.sendContext.route.mockResolvedValue({ kind: "command" });
+  props.sendContext.performOther.mockImplementationOnce(async () => ({
+    kind: "command",
+    answer: {
+      kind: "answered",
+      attemptRevision: "sent",
+      settlement: "saved",
+      draft: await connection.readDraft({ channelId: "A", rootId: "thread" }),
+      result: { kind: "unknownCommand" },
+    },
+  }));
+  render(<DraftComposer {...props} />);
+  const input = await field();
+  fireEvent.change(input, { target: { value: "/missing" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Run command" }));
+  const card = await screen.findByRole("article", {
+    name: /Only visible to you/,
+  });
+  const asText = within(card).getByRole("button", {
+    name: "Send as a message",
+  });
+  expect(
+    within(card).getByText("The server doesn’t recognize this command."),
+  ).toBeTruthy();
+  fireEvent.change(input, { target: { value: "/replacement" } });
+  await waitFor(() => expect(asText.isConnected).toBe(false));
+  expect(connection.submitDraft).not.toHaveBeenCalled();
+});
+
+test.each([true, false])(
+  "an acknowledged private reply survives draft recovery in anchored history (read failure: %s)",
+  async (readFails) => {
+    const { connection, rows } = storage();
+    const props = {
+      ...inputs(connection),
+      language: "en" as const,
+      online: true,
+    };
+    props.sendContext.route.mockResolvedValue({ kind: "command" });
+    props.sendContext.performOther.mockImplementationOnce(async () => {
+      rows.set("A/", {
+        message: "/deployer",
+        revision: "attempt",
+        commandPending: true,
+      });
+      if (readFails)
+        connection.readDraft.mockRejectedValueOnce(
+          "history_storage_unavailable",
+        );
+      return {
+        kind: "command",
+        answer: {
+          kind: "answered",
+          attemptRevision: "attempt",
+          settlement: "storageUnavailable",
+          result: {
+            kind: "executed",
+            response: { responseType: "ephemeral", text: "Deployment receipt" },
+          },
+        },
+      };
+    });
+    render(<DraftComposer {...props} historical />);
+    const input = await field();
+    fireEvent.change(input, { target: { value: "/deployer" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Run command" }));
+    const history = within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    );
+    if (readFails) {
+      await history.findByText(
+        "The server responded. Couldn’t read the saved draft on this device.",
+      );
+      expect(history.getByText("Deployment receipt")).toBeTruthy();
+      expect(history.queryByText(/couldn’t confirm the result/i)).toBeNull();
+      fireEvent(window, new Event("focus"));
+    }
+    await history.findByRole("button", { name: "Run again" });
+    expect(history.getByText("Deployment receipt")).toBeTruthy();
+    expect(input.readOnly).toBe(true);
+    expect(props.sendContext.performOther).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(["Edit text", "Clear field"])(
+  "pending command controls follow the editor into older history after a failed %s",
+  async (label) => {
+    const { connection, rows } = storage();
+    rows.set("A/", {
+      message: "/me test",
+      revision: "pending",
+      commandPending: true,
+    });
+    const props = {
+      ...inputs(connection),
+      online: true,
+      language: "en" as const,
+    };
+    props.sendContext.resolveAttempt.mockRejectedValueOnce(
+      "history_storage_unavailable",
+    );
+    const view = render(<DraftComposer {...props} />);
+    await screen.findByRole("button", { name: label });
+    view.rerender(<DraftComposer {...props} historical />);
+    fireEvent.click(await screen.findByRole("button", { name: label }));
+    await within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    ).findByText("Couldn’t update the draft on this device.");
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: label }).disabled,
+    ).toBe(false);
+    expect(screen.queryByText(/couldn’t confirm the result/i)).toBeNull();
+    expect(props.sendContext.performOther).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["Run anyway", "Cancel"])(
+  "pending retry confirmation keeps focus on %s across timelines",
+  async (label) => {
+    const { connection, rows } = storage();
+    rows.set("A/", {
+      message: "/me test",
+      revision: "pending",
+      commandPending: true,
+    });
+    const props = {
+      ...inputs(connection),
+      online: true,
+      language: "en" as const,
+    };
+    const view = render(<DraftComposer {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Run again" }));
+    screen.getByRole("button", { name: label }).focus();
+    for (const historical of [true, false]) {
+      view.rerender(<DraftComposer {...props} historical={historical} />);
+      expect(document.activeElement).toBe(
+        await screen.findByRole("button", { name: label }),
+      );
+      expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
+    }
+    expect(props.sendContext.resolveAttempt).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["reaction", "unconfirmed"] as const)(
+  "a %s result stays visible if reading the draft fails in older history",
+  async (kind) => {
+    const { connection, rows } = storage();
+    const props = {
+      ...inputs(connection),
+      online: true,
+      language: "en" as const,
+    };
+    props.sendContext.route.mockResolvedValue(
+      kind === "reaction"
+        ? { kind: "reaction", action: "add", emoji: "eyes" }
+        : { kind: "command" },
+    );
+    props.sendContext.performOther.mockImplementationOnce(async () => {
+      connection.readDraft.mockRejectedValueOnce("history_storage_unavailable");
+      if (kind === "reaction")
+        return {
+          kind: "reaction",
+          emoji: "eyes",
+          answer: { kind: "applied", action: "add" },
+        };
+      rows.set("A/", {
+        message: "/deploy",
+        revision: "attempt",
+        commandPending: true,
+      });
+      return {
+        kind: "command",
+        answer: { kind: "unconfirmed", attemptRevision: "attempt" },
+      };
+    });
+    render(<DraftComposer {...props} historical />);
+    const input = await field();
+    fireEvent.change(input, {
+      target: { value: kind === "reaction" ? "+:eyes:" : "/deploy" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: kind === "reaction" ? /reaction|send/i : "Run command",
+      }),
+    );
+    const history = within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    );
+    await history.findByText("Couldn’t read the saved draft on this device.");
+    expect(
+      history.getByText(
+        kind === "reaction" ? /Added/ : /command may have run/i,
+      ),
+    ).toBeTruthy();
+    if (kind === "unconfirmed") {
+      expect(history.queryByRole("button", { name: "Run again" })).toBeNull();
+      fireEvent(window, new Event("focus"));
+      await history.findByRole("button", { name: "Run again" });
+    }
+    expect(props.sendContext.performOther).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each([
+  [true, true],
+  [true, false],
+  [false, true],
+  [false, false],
+])(
+  "a replaced command attempt leaves its uncertainty in the original conversation (historical %s, replacement pending %s)",
+  async (historical, replacementPending) => {
+    const { connection, rows } = storage();
+    const props = {
+      ...inputs(connection),
+      online: true,
+      language: "en" as const,
+    };
+    props.sendContext.route.mockResolvedValue({ kind: "command" });
+    props.sendContext.performOther.mockImplementationOnce(async () => {
+      rows.set("A/", {
+        message: "later draft",
+        revision: "later",
+        commandPending: replacementPending ? true : undefined,
+      });
+      return {
+        kind: "command",
+        answer: { kind: "unconfirmed", attemptRevision: "previous" },
+      };
+    });
+    render(<DraftComposer {...props} historical={historical} />);
+    const input = await field();
+    fireEvent.change(input, { target: { value: "/deploy" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Run command" }));
+    const history = within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    );
+    await history.findByText(/command may have run/i);
+    expect(input.value).toBe("later draft");
+    expect(!!history.queryByRole("button", { name: "Run again" })).toBe(
+      replacementPending,
+    );
+    expect(props.sendContext.performOther).toHaveBeenCalledTimes(1);
+  },
+);

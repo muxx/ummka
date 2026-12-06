@@ -7,7 +7,7 @@ import {
 } from "./post-reaction-actions.ts";
 import type { openThreadReplyWindow } from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import { channelPageSize } from "./workspace-data.ts";
+import { channelPageSize, workspaceFailure } from "./workspace-data.ts";
 
 type Account = Pick<
   WorkspaceConnection,
@@ -92,26 +92,31 @@ export async function submitChannelReaction(
     draft.isCurrent() &&
     (!thread || ownsThread(thread.getSnapshot(), channelId, rootId));
   let postId: string | null | undefined;
-  if (thread && rootId !== undefined) {
-    const state = thread.getSnapshot();
-    if (!state.root) return { kind: "historyUnknown" } as const;
-    if (!ownsThread(state, channelId, rootId))
-      return { kind: "changed" } as const;
-    postId = threadTarget(state, channelId, rootId);
-  } else {
-    const page = await account.readChannelWindow({
-      kind: "latest",
-      channelId,
-      collapsedThreads,
-      limit: channelPageSize,
-    });
-    postId = page ? latestReactionTarget(channelId, page.posts) : undefined;
+  let rows: Awaited<ReturnType<Account["readPostReactions"]>>;
+  try {
+    if (thread && rootId !== undefined) {
+      const state = thread.getSnapshot();
+      if (!state.root) return { kind: "historyUnknown" } as const;
+      if (!ownsThread(state, channelId, rootId))
+        return { kind: "changed" } as const;
+      postId = threadTarget(state, channelId, rootId);
+    } else {
+      const page = await account.readChannelWindow({
+        kind: "latest",
+        channelId,
+        collapsedThreads,
+        limit: channelPageSize,
+      });
+      postId = page ? latestReactionTarget(channelId, page.posts) : undefined;
+    }
+    signal.throwIfAborted();
+    if (!current()) return { kind: "changed" } as const;
+    if (postId === undefined) return { kind: "historyUnknown" } as const;
+    if (!postId) return { kind: "noTarget" } as const;
+    rows = await account.readPostReactions(postId, signal);
+  } catch (error) {
+    return reactionFailure(error, signal, "lookupFailed");
   }
-  signal.throwIfAborted();
-  if (!current()) return { kind: "changed" } as const;
-  if (postId === undefined) return { kind: "historyUnknown" } as const;
-  if (!postId) return { kind: "noTarget" } as const;
-  const rows = await account.readPostReactions(postId, signal);
   signal.throwIfAborted();
   if (!current()) return { kind: "changed" } as const;
   const decision = postReactionDecision(
@@ -131,9 +136,13 @@ export async function submitChannelReaction(
   );
   if (decision !== "add" && decision !== "remove")
     return { kind: decision } as const;
-  if (decision === "add")
-    await account.addOwnReaction(postId, request.emoji, signal);
-  else await account.removeOwnReaction(postId, request.emoji, signal);
+  try {
+    if (decision === "add")
+      await account.addOwnReaction(postId, request.emoji, signal);
+    else await account.removeOwnReaction(postId, request.emoji, signal);
+  } catch (error) {
+    return reactionFailure(error, signal, "changeUnconfirmed");
+  }
   // A confirmed change still belongs to its original conversation if the user has switched panes.
   // Compare-and-save prevents both a replacement draft and newer text in another window being cleared.
   if (signal.aborted || !current())
@@ -150,4 +159,16 @@ export async function submitChannelReaction(
     return { kind: "appliedWithDraftError", action: decision } as const;
   }
   return { kind: "applied", action: decision } as const;
+}
+
+function reactionFailure(
+  error: unknown,
+  signal: AbortSignal,
+  kind: "lookupFailed" | "changeUnconfirmed",
+) {
+  signal.throwIfAborted();
+  const issue = workspaceFailure(error, "network");
+  if (issue === "session" || issue === "unauthorized") throw error;
+  if (issue === "forbidden") return { kind: "permissionDenied" } as const;
+  return { kind };
 }

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { PendingCommandAction } from "./resolve-pending-command.ts";
 
@@ -43,6 +43,8 @@ export function PendingCommandActions({
   interrupted,
   online,
   busy,
+  asking,
+  setAsking,
   act,
 }: {
   language: EntryLanguage;
@@ -51,10 +53,11 @@ export function PendingCommandActions({
   interrupted: boolean;
   online: boolean;
   busy: boolean;
+  asking: boolean;
+  setAsking: (next: boolean) => void;
   act: (action: PendingCommandAction) => void;
 }) {
   const text = copy[language];
-  const [asking, setAsking] = useState(false);
   const first = useRef<HTMLButtonElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
   const moveFocus = useRef(false);

@@ -145,6 +145,7 @@ import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { ReadingPaneLoading } from "./PanelState.tsx";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
+import { PrivateMessagesWithoutHistory } from "./PrivateSystemMessages.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
 import { ProfileCardSettings } from "./ProfileCard.tsx";
 import {
@@ -6383,6 +6384,13 @@ export function ChannelsWorkspace({
               message={text.positionLost}
               label={text.latest}
               retry={timeline.showLatest}
+            />
+          )}
+          {timeline.status === "positionLost" && chosen && !historyDenied && (
+            <PrivateMessagesWithoutHistory
+              key={chosen}
+              channelId={chosen}
+              locale={language}
             />
           )}
           {channelVisit.retry &&

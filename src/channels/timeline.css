@@ -580,33 +580,51 @@
 }
 
 .private-system-message {
+  --private-icon-size: var(--post-avatar-width, 30px);
+  --private-dismiss-size: 24px;
   background: var(--thread-root-wash);
   color: var(--muted);
 }
 .private-system-message > svg {
   grid-area: 1 / 1;
+  width: var(--private-icon-size);
+  height: var(--private-icon-size);
   color: var(--accent);
 }
 .private-system-message header {
-  flex-wrap: wrap;
+  position: relative;
+  align-items: center;
+}
+.private-system-message header > strong {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--private-icon-size);
+}
+.private-system-message[data-dismissible] .timeline-post-body {
+  padding-right: var(--private-dismiss-size);
 }
 .private-system-message header small {
   white-space: nowrap;
 }
 .private-notice-dismiss {
-  margin-inline-start: auto;
+  position: absolute;
+  left: 100%;
+  top: calc((var(--private-icon-size) - var(--private-dismiss-size)) / 2);
+  width: var(--private-dismiss-size);
+  height: var(--private-dismiss-size);
+  padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
   cursor: pointer;
-  min-width: 24px;
-  min-height: 24px;
 }
 @media (pointer: coarse), (max-width: 740px) {
-  .private-notice-dismiss {
-    min-width: 44px;
-    min-height: 44px;
+  .private-system-message {
+    --private-dismiss-size: 44px;
+  }
+  .private-system-message[data-dismissible] {
+    padding-top: 8px;
   }
 }
 .private-system-message .published-post {

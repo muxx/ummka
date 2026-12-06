@@ -6,9 +6,14 @@ import {
   useRef,
   useState,
 } from "react";
+import type { EntryLanguage } from "../entry/language.ts";
 import type { resolveComposerSubmission } from "./composer-submission.ts";
 import type { MentionConfirmation } from "./DraftPostConfirmation.tsx";
-import type { ActionFeedback } from "./draft-action-feedback.ts";
+import {
+  type ActionFeedback,
+  draftActionFeedback,
+} from "./draft-action-feedback.ts";
+import { draftCopy } from "./draft-copy.ts";
 import type { SubmitDraftFiles } from "./draft-editor.ts";
 import type { VisibleDraft } from "./open-visible-draft.ts";
 import { PrivateMessages } from "./PrivateSystemMessages.tsx";
@@ -16,8 +21,8 @@ import {
   prepareVisiblePost,
   type VisiblePostContext,
 } from "./prepare-visible-post.ts";
-
 import type { PendingCommandAction } from "./resolve-pending-command.ts";
+import { workspaceFailure } from "./workspace-data.ts";
 
 type PreparedDraft = NonNullable<
   Awaited<ReturnType<VisibleDraft["prepareSubmission"]>>
@@ -43,6 +48,7 @@ export type DraftSendContext = {
     prepared: PreparedDraft & {
       revision: string;
       opener: HTMLTextAreaElement | null;
+      group: symbol;
       announce?: (text: string) => void;
     },
     signal: AbortSignal,
@@ -59,10 +65,11 @@ export function useDraftSend(
   context: DraftSendContext | undefined,
   online: boolean,
   field: RefObject<HTMLTextAreaElement | null>,
-  sessionIssue: (issue: "unauthorized") => void,
-  report: (error: unknown) => void,
+  sessionIssue: (issue: "session" | "unauthorized") => void,
+  report: (error: unknown, command?: boolean) => void,
   announce?: (message: string) => void,
   maxPostSize?: number,
+  language: EntryLanguage = "en",
 ) {
   const personal = useContext(PrivateMessages);
   const active = useRef<ActiveSend | null>(null);
@@ -149,6 +156,7 @@ export function useDraftSend(
     const signal = ownedSignal(controller);
     const action: ActiveSend = { controller };
     active.current = action;
+    let command = false;
     setBusy(true);
     try {
       const prepared = await editor.prepareSubmission(signal, submitFiles);
@@ -166,17 +174,16 @@ export function useDraftSend(
       if (!prepared.isCurrent() || signal.aborted) return;
       if (route.kind !== "post") {
         if (prepared.revision === null) return;
+        command = true;
         action.awaitingDraftWrite = route.kind === "command";
         setRunningCommand(route.kind === "command");
+        const group = Symbol();
         const answer = await context.performOther(
           route,
-          { ...prepared, revision: prepared.revision, opener, announce },
+          { ...prepared, revision: prepared.revision, opener, announce, group },
           signal,
         );
-        if (!signal.aborted) {
-          present(answer);
-          await editor.refresh();
-        }
+        await presentAndRefresh(answer, signal, group);
         return;
       }
       if (maxPostSize !== undefined && prepared.message.length > maxPostSize) {
@@ -198,28 +205,74 @@ export function useDraftSend(
         setConfirmation(decision.confirmation);
       } else await post(prepared);
     } catch (error) {
-      if (!signal.aborted) report(error);
+      if (!signal.aborted) report(error, command);
     } finally {
       if (!action.confirmPost) finish(controller);
     }
   }
-  function present(feedback: ActionFeedback) {
-    if (
-      personal &&
-      feedback.kind === "command" &&
-      feedback.answer.kind === "answered" &&
-      feedback.answer.result.kind === "executed"
-    ) {
-      const response = feedback.answer.result.response;
-      if (response.responseType === "ephemeral" && response.text) {
-        personal.add(editor.location, response.text);
-        announce?.(response.text);
-        if (feedback.answer.settlement === "storageUnavailable")
-          setFeedback({ ...feedback, delivered: true });
+  async function presentAndRefresh(
+    feedback: ActionFeedback,
+    signal: AbortSignal,
+    submission = Symbol(),
+  ) {
+    const answer = feedback.kind === "command" ? feedback.answer : undefined;
+    if (answer?.kind === "answered" && answer.settlement !== "saved")
+      personal?.acknowledge(editor.location, answer.attemptRevision);
+    if (!signal.aborted && answer && answer.kind !== "attemptNotSaved")
+      setFeedback(feedback);
+    const group =
+      answer?.kind === "answered" || answer?.kind === "unconfirmed"
+        ? answer.attemptRevision
+        : answer?.kind === "attemptNotSaved"
+          ? answer.revision
+          : answer?.kind === "conflict" && answer.draft.commandPending
+            ? (answer.draft.revision ?? submission)
+            : submission;
+    const inDraftRow =
+      answer?.kind === "unconfirmed" ||
+      (answer?.kind === "conflict" && answer.draft.commandPending) ||
+      (answer?.kind === "answered" &&
+        answer.result.kind === "unknownCommand" &&
+        answer.settlement === "saved");
+    const result = draftActionFeedback(feedback, language);
+    if (result) {
+      if (!inDraftRow || signal.aborted)
+        personal?.add(editor.location, result, true, group);
+      if (!signal.aborted) announce?.(result);
+    }
+    if (signal.aborted) return;
+    try {
+      await editor.refresh();
+      if (!signal.aborted && inDraftRow && result) {
+        const state = editor.getSnapshot();
+        const expected =
+          answer?.kind === "answered" && answer.settlement === "saved"
+            ? answer.draft.revision
+            : group;
+        if (
+          state.stored.revision !== expected ||
+          state.conflict ||
+          state.message !== state.stored.message ||
+          (answer?.kind !== "answered" && !state.stored.commandPending)
+        ) {
+          personal?.add(editor.location, result, true, group);
+        }
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      const issue = workspaceFailure(error, "storage");
+      if (issue === "session" || issue === "unauthorized") {
+        sessionIssue(issue);
         return;
       }
+      const problem =
+        answer?.kind === "answered"
+          ? draftCopy[language].answeredDraftReadFailed
+          : draftCopy[language].draftReadFailed;
+      const text = inDraftRow && result ? result + "\n\n" + problem : problem;
+      personal?.add(editor.location, text, true, group);
+      announce?.(text);
     }
-    setFeedback(feedback);
   }
   async function resolveAttempt(
     action: PendingCommandAction,
@@ -245,7 +298,6 @@ export function useDraftSend(
     active.current = { controller, awaitingDraftWrite: true };
     setBusy(true);
     setRunningCommand(action === "repeat");
-    setFeedback(null);
     announce?.("");
     try {
       const result = await context.resolveAttempt(
@@ -254,7 +306,6 @@ export function useDraftSend(
         action,
       );
       if (!signal.aborted) {
-        present(result);
         if (
           result.kind === "command" &&
           result.answer.kind === "answered" &&
@@ -262,10 +313,25 @@ export function useDraftSend(
         )
           sessionIssue("unauthorized");
       }
-      await editor.refresh();
+      await presentAndRefresh(result, signal);
       if (!signal.aborted) focus();
     } catch (error) {
-      if (!signal.aborted) report(error);
+      if (!signal.aborted) {
+        const issue = workspaceFailure(
+          error,
+          action === "repeat" ? "network" : "storage",
+        );
+        if (issue === "session" || issue === "unauthorized")
+          sessionIssue(issue);
+        else {
+          const message =
+            action === "repeat"
+              ? draftCopy[language].commandFailed
+              : draftCopy[language].saveFailed;
+          personal?.add(editor.location, message, true, revision);
+          announce?.(message);
+        }
+      }
     } finally {
       finish(controller);
     }

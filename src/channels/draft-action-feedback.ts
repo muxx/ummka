@@ -1,12 +1,14 @@
 import type { EntryLanguage } from "../entry/language.ts";
+import { draftCopy } from "./draft-copy.ts";
 import type { submitChannelReaction } from "./submit-channel-reaction.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type Command = Awaited<ReturnType<WorkspaceConnection["submitDraftCommand"]>>;
 type Reaction = Awaited<ReturnType<typeof submitChannelReaction>>;
 export type ActionFeedback =
-  | { kind: "search" | "leave" }
-  | { kind: "command"; answer: Command; delivered?: true }
+  | { kind: "search"; draftClearFailed?: boolean }
+  | { kind: "leave" }
+  | { kind: "command"; answer: Command }
   | { kind: "changedPendingCommand"; action: "edit" | "clear" }
   | { kind: "reaction"; answer: Reaction; emoji: string }
   | { kind: "localCommand"; trigger: string }
@@ -35,11 +37,13 @@ export function draftActionFeedback(
   const ru = lang === "ru";
   switch (action.kind) {
     case "leave":
-    case "search":
       return "";
+    case "search":
+      return action.draftClearFailed
+        ? draftCopy[lang].searchDraftClearFailed
+        : "";
     case "changedPendingCommand":
-      if (action.action === "clear")
-        return ru ? "Поле очищено." : "Draft cleared.";
+      if (action.action === "clear") return "";
       return ru
         ? "Текст можно править. Следующая отправка выполнит команду заново."
         : "You can edit the text. Sending it will run the command again.";
@@ -107,6 +111,14 @@ export function draftActionFeedback(
           return ru
             ? "На сообщении уже максимум разных реакций."
             : "This message has reached its limit for distinct reactions.";
+        case "lookupFailed":
+          return ru
+            ? "Не удалось проверить сообщение и его реакции. Попробуйте ещё раз."
+            : "Couldn’t check the message and its reactions. Try again.";
+        case "changeUnconfirmed":
+          return ru
+            ? "Не удалось подтвердить изменение реакции. Проверьте реакции на сообщении перед повтором."
+            : "Couldn’t confirm the reaction change. Check the message before trying again.";
         case "appliedWithDraftError":
           return ru
             ? "Реакция изменена. Не удалось очистить черновик."
@@ -130,6 +142,8 @@ function commandText(answer: Command, lang: EntryLanguage): string {
     ? "Сервер мог выполнить команду. Проверьте результат перед повтором."
     : "The command may have run. Check its result before trying again.";
   switch (answer.kind) {
+    case "attemptNotSaved":
+      return draftCopy[lang].saveFailed;
     case "offline":
       return ru
         ? "Для выполнения команды нужна связь."
@@ -146,15 +160,11 @@ function commandText(answer: Command, lang: EntryLanguage): string {
       switch (answer.result.kind) {
         case "executed":
           return answer.result.response.responseType === "ephemeral" &&
-            answer.result.response.text
+            answer.result.response.text?.trim()
             ? answer.result.response.text
-            : ru
-              ? "Команда выполнена."
-              : "Command completed.";
+            : "";
         case "unknownCommand":
-          return ru
-            ? "На сервере нет такой команды."
-            : "The server doesn’t recognize this command.";
+          return draftCopy[lang].unknownCommand;
         case "unauthorized":
           return ru
             ? "Войдите снова, чтобы выполнить команду."
