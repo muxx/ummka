@@ -90,6 +90,9 @@
   padding: 8px;
   font-size: 0.875rem;
 }
+.settings-updates .settings-check {
+  cursor: pointer;
+}
 .settings-check input {
   height: 16px;
   width: 16px;

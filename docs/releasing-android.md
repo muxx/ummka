@@ -27,3 +27,7 @@ Push a `vX.Y.Z` tag matching `package.json` to publish a signed ARM64 APK and a 
 ## Verify the published APK
 
 Follow the [release guide](releasing.md). After CI publishes the release, download `ummka-android-arm64.apk` from GitHub Releases and install it on an ARM64 Android device. The release uses application ID `muxx.ummka`. Earlier `.dev` builds install separately. If you have a debug build of `muxx.ummka`, back up any data you need before uninstalling it to install the release APK signed with your release key.
+
+## Verify update analytics after upgrade and restore
+
+Use a disposable emulator and a test project token. Trigger a check before and after an in-place APK upgrade and verify that the installation ID stays the same. Restore the app into a fresh installation, trigger another check and verify that it has a new installation ID. Repeat with analytics disabled before backup. The restored app should retain the disabled setting and continue checking for updates without sending events.

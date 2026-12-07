@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { version } from "../../package.json";
 import { targetPlatform } from "../build-platform";
 
@@ -17,20 +18,22 @@ export function sharesUpdateStatistics() {
   }
 }
 
-export function setUpdateStatistics(enabled: boolean) {
+let preferenceRevision = 0;
+export async function setUpdateStatistics(enabled: boolean) {
+  preferenceRevision++;
+  localStorage.setItem(storageKey, "off");
+  await invoke("update_statistics_identity", { action: "forget" });
   if (enabled) localStorage.removeItem(storageKey);
-  else localStorage.setItem(storageKey, "off");
 }
 
 export async function captureUpdateCheck(mode: UpdateCheckMode) {
   const token = import.meta.env.UMMKA_POSTHOG_PROJECT_TOKEN;
-  if (!token) return;
-  let distinctId = localStorage.getItem(storageKey);
-  if (distinctId === "off") return;
-  if (!distinctId) {
-    distinctId = crypto.randomUUID();
-    localStorage.setItem(storageKey, distinctId);
-  }
+  if (!token || !sharesUpdateStatistics()) return;
+  const revision = preferenceRevision;
+  const distinctId = await invoke<string>("update_statistics_identity", {
+    action: "get_or_create",
+  });
+  if (revision !== preferenceRevision || !sharesUpdateStatistics()) return;
   await fetch(endpoint, {
     method: "POST",
     credentials: "omit",

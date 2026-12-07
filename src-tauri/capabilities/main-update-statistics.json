@@ -1,0 +1,7 @@
+{
+  "identifier": "main-update-statistics",
+  "description": "The local main WebView can manage its update statistics UUID.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-update-statistics-identity"]
+}

@@ -1,3 +1,4 @@
+import * as core from "@tauri-apps/api/core";
 import {
   act,
   cleanup,
@@ -31,6 +32,10 @@ import {
 } from "./client";
 import * as telemetry from "./telemetry";
 
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof core>()),
+  invoke: vi.fn(),
+}));
 vi.mock("../build-platform", () => ({
   isAndroid: true,
   isMobile: true,
@@ -549,6 +554,7 @@ test("starting installation in Settings restores the dismissed card through fail
 });
 
 test("the app usage setting persists opt-out and manual updates remain available", async () => {
+  vi.mocked(core.invoke).mockResolvedValue(null);
   const configured = vi
     .spyOn(telemetry, "statisticsConfigured", "get")
     .mockReturnValue(true);

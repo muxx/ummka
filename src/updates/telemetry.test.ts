@@ -1,4 +1,5 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { version } from "../../package.json";
 import {
   captureUpdateCheck,
@@ -6,6 +7,17 @@ import {
   sharesUpdateStatistics,
 } from "./telemetry";
 
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+beforeEach(() => {
+  let id: string | null = null;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command !== "update_statistics_identity")
+      throw Error("Unexpected native command");
+    if (args && "action" in args && args.action === "forget") id = null;
+    else id ??= crypto.randomUUID();
+    return id;
+  });
+});
 const build = vi.hoisted(() => ({ targetPlatform: "darwin" }));
 vi.mock("../build-platform", () => build);
 afterEach(() => {
@@ -55,11 +67,11 @@ test("keeps an installation ID across checks and forgets it on opt-out", async (
   await captureUpdateCheck("automatic");
   await captureUpdateCheck("manual");
   expect(id(0)).toEqual(id(1));
-  setUpdateStatistics(false);
+  await setUpdateStatistics(false);
   expect(sharesUpdateStatistics()).toBe(false);
   await captureUpdateCheck("automatic");
   expect(post).toHaveBeenCalledTimes(2);
-  setUpdateStatistics(true);
+  await setUpdateStatistics(true);
   await captureUpdateCheck("automatic");
   expect(id(2)).not.toEqual(id(0));
 });
@@ -85,3 +97,21 @@ test.each(["linux", "windows", "android", "ios"])(
     expect(payload.properties.platform).toBe(platform);
   },
 );
+
+test("an opt-out cancels a check waiting for its native installation ID", async () => {
+  vi.stubEnv("UMMKA_POSTHOG_PROJECT_TOKEN", "test-token");
+  const post = vi.fn();
+  vi.stubGlobal("fetch", post);
+  let deliver!: (id: string) => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise<string>((resolve) => {
+      deliver = resolve;
+    }),
+  );
+  const pending = captureUpdateCheck("automatic");
+  await setUpdateStatistics(false);
+  await setUpdateStatistics(true);
+  deliver(crypto.randomUUID());
+  await pending;
+  expect(post).not.toHaveBeenCalled();
+});

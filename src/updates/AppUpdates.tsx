@@ -141,6 +141,7 @@ export function UpdateSettings({
 }) {
   const update = useContext(Updates);
   const [sharing, setSharing] = useState(sharesUpdateStatistics);
+  const [savingStatistics, setSavingStatistics] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const ru = language === "ru";
   const notice = update?.settingsNotice;
@@ -176,18 +177,23 @@ export function UpdateSettings({
           )}
           {statisticsConfigured && (
             <>
-              <label>
+              <label className="settings-check">
                 <input
                   type="checkbox"
                   checked={sharing}
-                  onChange={(event) => {
+                  disabled={savingStatistics}
+                  onChange={async (event) => {
                     const enabled = event.currentTarget.checked;
+                    setSavingStatistics(true);
                     try {
-                      setUpdateStatistics(enabled);
+                      await setUpdateStatistics(enabled);
                       setSharing(enabled);
                       setSaveFailed(false);
                     } catch {
+                      setSharing(sharesUpdateStatistics());
                       setSaveFailed(true);
+                    } finally {
+                      setSavingStatistics(false);
                     }
                   }}
                 />{" "}
@@ -472,7 +478,7 @@ export function AppUpdates({
   language: EntryLanguage;
   children: ReactNode;
 }) {
-  if (!updatesFromGitHub) return children;
+  if (!updatesFromGitHub || !(usesMacOSOverlay || isAndroid)) return children;
   return <UpdateProvider language={language}>{children}</UpdateProvider>;
 }
 const day = 24 * 60 * 60 * 1000;
