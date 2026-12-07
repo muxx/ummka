@@ -50,6 +50,7 @@ pub(super) struct Session {
     pub(super) events: Mutex<super::events::WindowEvents>,
     // A new observer resumes only after the previous reader releases its committed position.
     pub(super) event_position: AsyncMutex<Option<crate::realtime::EventCursor>>,
+    pub(super) membership_position: Mutex<Option<crate::realtime::EventCursor>>,
     pub(super) history: super::history::LocalHistory,
     pub(super) lifetime: CancellationToken,
 }
@@ -76,6 +77,7 @@ impl Session {
             resources: Mutex::default(),
             events: Mutex::default(),
             event_position: AsyncMutex::default(),
+            membership_position: Mutex::default(),
             history: super::history::LocalHistory::new(),
             lifetime,
         }
