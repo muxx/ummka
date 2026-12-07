@@ -242,14 +242,13 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     save_text(&mut other, CHANNEL, None, "other account")?;
     seed_sidebar(&mut first)?;
     assert!(first.select_sidebar_channel(TEAM, CHANNEL)?.is_some());
-    for (team, room) in [
-        (TEAM, DM),
-        (TEAM, GROUP),
-        (OTHER_TEAM, CHANNEL),
-        (TEAM, EMPTY_EDITOR),
-    ] {
-        assert!(first.begin_channel_membership_update(team, room)?.is_none());
+    for room in [DM, GROUP, EMPTY_EDITOR] {
+        assert!(first.begin_channel_membership_update(TEAM, room)?.is_none());
     }
+    assert!(matches!(
+        first.begin_channel_membership_update(OTHER_TEAM, CHANNEL),
+        Err(HistoryError::InvalidDirectory)
+    ));
 
     let plain = seed_history(&mut first)?;
     let pending = queue(&mut first, CHANNEL, EMPTY_EDITOR)?;
@@ -366,11 +365,10 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
         )
     })?;
     assert_eq!(username, "shared");
-    assert!(
-        reopened
-            .begin_channel_membership_update(OTHER_TEAM, CHANNEL)?
-            .is_none()
-    );
+    assert!(matches!(
+        reopened.begin_channel_membership_update(OTHER_TEAM, CHANNEL),
+        Err(HistoryError::InvalidDirectory)
+    ));
     let still_absent = reopened
         .begin_channel_membership_update(TEAM, CHANNEL)?
         .unwrap();
