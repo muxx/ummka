@@ -256,6 +256,17 @@ export async function checkReadStateEvents(
     } finally {
       await stream.close();
     }
+    const previousThread = await threads.getUserThread(thread);
+    assert.ok(previousThread.lastReplyAt);
+    await threads.updateThreadReadForUser({
+      ...thread,
+      timestamp: previousThread.lastReplyAt + 1,
+    });
+    assert.equal((await threads.getUserThread(thread)).unreadReplies, 0);
+    const totals = () =>
+      threads.getUserThreads({ userId: "me", teamId, totalsOnly: true });
+    const before = (await totals()).totalUnreadThreads;
+    assert.ok(typeof before === "number");
     await send(channelId, "A new reply in the followed thread", root);
     const updated = await sockets[1].until(
       (frame) =>
@@ -265,7 +276,8 @@ export async function checkReadStateEvents(
     );
     assert.equal(updated.broadcast?.user_id, owner.id);
     assert.equal(updated.broadcast?.team_id, teamId);
-    assert.ok(((await threads.getUserThread(thread)).unreadReplies ?? 0) > 0);
+    assert.equal((await threads.getUserThread(thread)).unreadReplies, 1);
+    assert.equal((await totals()).totalUnreadThreads, before + 1);
   } finally {
     try {
       await Promise.all(sockets.map((socket) => socket.close()));
