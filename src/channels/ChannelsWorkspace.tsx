@@ -6033,7 +6033,11 @@ export function ChannelsWorkspace({
                     onDismiss={closed}
                     currentPresence={currentPresence}
                     onAccountAnnouncement={(value, tone) => {
-                      if (tone) reportFeedback(value, { tone });
+                      if (tone)
+                        reportFeedback(value, {
+                          tone,
+                          waitForDialogClose: true,
+                        });
                       else
                         setPresenceAnnouncement({ rid: connection.rid, value });
                     }}

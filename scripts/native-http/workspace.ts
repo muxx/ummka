@@ -333,6 +333,9 @@ export async function respondToWorkspace(
       return json(
         {
           id: member,
+          username: "fixture-author",
+          roles: "system_user",
+          auth_service: "",
           update_at: Date.now(),
           props: { customStatus: JSON.stringify(visible.customStatus ?? {}) },
         },

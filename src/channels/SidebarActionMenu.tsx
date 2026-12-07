@@ -288,6 +288,7 @@ export function SidebarMenuItem({
   label,
   detail,
   description,
+  actionDescription,
   unavailable,
   current,
   tile,
@@ -300,6 +301,7 @@ export function SidebarMenuItem({
   label: string;
   detail?: string;
   description?: string;
+  actionDescription?: string;
   unavailable?: boolean;
   current?: boolean;
   tile?: boolean;
@@ -318,7 +320,14 @@ export function SidebarMenuItem({
       aria-label={
         description ? label : detail ? `${label} ${detail}` : undefined
       }
-      aria-describedby={description ? descriptionId : undefined}
+      aria-describedby={
+        [
+          description && descriptionId,
+          actionDescription && `${descriptionId}-action`,
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
       aria-disabled={unavailable || undefined}
       aria-current={current || undefined}
       disabled={disabled}
@@ -338,6 +347,11 @@ export function SidebarMenuItem({
           </small>
         )}
       </span>
+      {actionDescription && (
+        <span hidden id={`${descriptionId}-action`}>
+          {actionDescription}
+        </span>
+      )}
       {current && (
         <span className="sidebar-action-menu__current">
           <SidebarActionIcon name="check" />

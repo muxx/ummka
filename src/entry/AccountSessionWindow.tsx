@@ -257,8 +257,9 @@ export function AccountSessionWindow({
               custom ? <CustomStatusMark status={custom} /> : <StatusFace />
             }
             option="custom"
-            label={custom ? custom.text || statusText.title : statusText.set}
+            label={custom?.label ?? statusText.set}
             detail={custom?.until}
+            actionDescription={custom ? statusText.edit : undefined}
             onClick={() => setChild("custom")}
           />
         )}

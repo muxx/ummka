@@ -263,7 +263,9 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
     selector: '.workspace-feedback[data-shown="true"] span',
   });
   click(avatar);
-  click(await ui.findByRole("button", { name: /On duty/u }));
+  await ui.findByRole("button", { name: /On duty/u });
+  click(ui.getByRole("button", { name: "My profile" }));
+  click(await ui.findByRole("button", { name: "Edit custom status" }));
   const again = within(
     await ui.findByRole("dialog", { name: "Custom status" }),
   );
@@ -272,10 +274,18 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
     if (clear.hasAttribute("disabled")) throw Error("Reading status");
   });
   click(clear);
-  await waitFor(() => {
-    if (ui.queryByRole("dialog", { name: "Custom status" }))
-      throw Error("Clearing status");
+  click(again.getByRole("button", { name: "Back" }));
+  const card = within(await ui.findByRole("dialog", { name: "My profile" }));
+  const setStatus = await card.findByRole("button", {
+    name: "Set a custom status",
   });
+  if (document.activeElement !== setStatus)
+    throw Error("The confirmed clear moved focus away from the card action");
+  const toast = { selector: '.workspace-feedback[data-shown="true"] span' };
+  if (ui.queryByText("Status cleared", toast))
+    throw Error("The workspace started the notice while the card was open");
+  click(card.getByRole("button", { name: "Close" }));
+  await ui.findByText("Status cleared", toast);
   click(avatar);
   await ui.findByRole("button", { name: "Set a custom status" });
   click(

@@ -5006,7 +5006,7 @@ export function webviewServers(
         "custom-status-finish",
         "live-own-status-put",
         "live-own-status-clear",
-        ...Array.from({ length: 4 }, () => "live-own-status-read"),
+        ...Array.from({ length: 5 }, () => "live-own-status-read"),
         ...Array.from({ length: 2 }, () => "live-own-status-recent"),
         "account-notifications-start",
         "account-notifications-finish",

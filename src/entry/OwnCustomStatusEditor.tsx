@@ -149,7 +149,6 @@ export function OwnCustomStatusEditor({
   useLayoutEffect(() => {
     if (model.busy || !model.issue) return;
     const origin = submittedFocus.current;
-    submittedFocus.current = null;
     if (
       !origin ||
       !["uncertain", "refused", "changed", "unchanged"].includes(model.issue)
@@ -161,14 +160,18 @@ export function OwnCustomStatusEditor({
       active !== origin.button &&
       active !== document.body &&
       active !== dialog.current
-    )
+    ) {
+      submittedFocus.current = null;
       return;
+    }
     const target =
       model.issue !== "uncertain" && origin.clear && clearAction.current
         ? clearAction.current
         : primary.current;
-    if (target && !target.disabled) target.focus({ preventScroll: true });
-  }, [model.busy, model.issue]);
+    if (!workspace.online || !target || target.disabled) return;
+    submittedFocus.current = null;
+    target.focus({ preventScroll: true });
+  }, [model.busy, model.issue, workspace.online]);
   useLayoutEffect(() => {
     const target = suggestionFocus.current;
     suggestionFocus.current = null;

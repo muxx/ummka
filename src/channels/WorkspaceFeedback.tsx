@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 
@@ -14,6 +15,7 @@ type FeedbackOptions = {
   check?: boolean;
   tone: "error" | "success" | "info";
   announcementOnly?: boolean;
+  waitForDialogClose?: boolean;
   route?: string;
 };
 
@@ -36,6 +38,19 @@ type FeedbackState = {
   announcement: FeedbackMessage | null;
 };
 const emptyFeedback: FeedbackState = { notice: null, announcement: null };
+
+function watchDialogs(update: () => void) {
+  const observer = new MutationObserver(update);
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ["open"],
+  });
+  return () => observer.disconnect();
+}
+
+const ignoreDialogs = () => () => {};
+const hasDialog = () => Boolean(document.querySelector("dialog[open]"));
 
 function useExpiry(
   message: FeedbackMessage | null,
@@ -71,8 +86,22 @@ export function useWorkspaceFeedback(
           : current,
     );
   }, []);
-  useExpiry(notice, expire);
-  useExpiry(announcement, expire);
+  const watchesDialogs = Boolean(
+    (notice?.shown && notice.options.waitForDialogClose) ||
+      (announcement?.shown && announcement.options.waitForDialogClose),
+  );
+  const dialogOpen = useSyncExternalStore(
+    watchesDialogs ? watchDialogs : ignoreDialogs,
+    () => watchesDialogs && hasDialog(),
+  );
+  const visibleNotice =
+    dialogOpen && notice?.options.waitForDialogClose ? null : notice;
+  const visibleAnnouncement =
+    dialogOpen && announcement?.options.waitForDialogClose
+      ? null
+      : announcement;
+  useExpiry(visibleNotice, expire);
+  useExpiry(visibleAnnouncement, expire);
   useLayoutEffect(() => {
     active.current = owner;
     const clear = () => setState(emptyFeedback);
@@ -130,7 +159,12 @@ export function useWorkspaceFeedback(
     });
   }, []);
 
-  return { notice, announcement, report, setActiveRoutes };
+  return {
+    notice: visibleNotice,
+    announcement: visibleAnnouncement,
+    report,
+    setActiveRoutes,
+  };
 }
 
 export function WorkspaceFeedback({

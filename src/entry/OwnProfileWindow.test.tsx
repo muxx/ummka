@@ -3,6 +3,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -12,10 +13,15 @@ import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import "../channels/workspace-dom.test-utils.ts";
+import { ProfileCardSettings } from "../channels/profile-card-settings.ts";
 import {
   useAccountPolicy,
   useDeviceOnline,
 } from "../channels/use-workspace-read.ts";
+import {
+  useWorkspaceFeedback,
+  workspaceFeedbackDuration,
+} from "../channels/WorkspaceFeedback.tsx";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import { StatusWriteRefusal } from "../mattermost/own-custom-status.ts";
@@ -84,18 +90,24 @@ function TestAccount({
         Account
       </button>
       {open && (
-        <AccountSessionWindow
-          key={current.connection.rid}
-          workspace={current}
-          language="en"
-          accountName="Irina Severova"
-          address="first.example.test/mm"
-          ownProfile={cached}
-          onDismiss={() => setOpen(false)}
-          anchor={() => null}
-          compact={false}
-          onAccountAnnouncement={announce}
-        />
+        <ProfileCardSettings
+          value={{
+            statusProfiles: accountProfilesFor(current.connection.lifetime),
+          }}
+        >
+          <AccountSessionWindow
+            key={current.connection.rid}
+            workspace={current}
+            language="en"
+            accountName="Irina Severova"
+            address="first.example.test/mm"
+            ownProfile={cached}
+            onDismiss={() => setOpen(false)}
+            anchor={() => null}
+            compact={false}
+            onAccountAnnouncement={announce}
+          />
+        </ProfileCardSettings>
       )}
     </>
   );
@@ -1056,8 +1068,11 @@ test.each([
       fireEvent.change(textBox("Status"), { target: { value: "Edited" } });
     button(action).focus();
     click(action);
+    f.show({ online: false });
     if (moved) button("Cancel").focus();
     await act(async () => reject(new TypeError("disconnected")));
+    expect((button("Check") as HTMLButtonElement).disabled).toBe(true);
+    f.show({ online: true });
     expect(document.activeElement).toBe(button(moved ? "Cancel" : "Check"));
   },
 );
@@ -1105,3 +1120,55 @@ test.each(["Save", "Clear status"])(
     expect(document.activeElement).toBe(button(action));
   },
 );
+
+test("keeps status feedback for the full reading interval after the profile card closes", async () => {
+  vi.useFakeTimers();
+  const account = { lifetime: new AbortController().signal };
+  const card = document.createElement("dialog");
+  document.body.append(card);
+  card.showModal();
+  const { result } = renderHook(() => useWorkspaceFeedback(account, "team"));
+  try {
+    act(() =>
+      result.current.report("Status saved", {
+        tone: "success",
+        waitForDialogClose: true,
+      }),
+    );
+    expect(result.current.notice).toBeNull();
+    act(() => vi.advanceTimersByTime(workspaceFeedbackDuration + 500));
+    await act(async () => card.close());
+    expect(result.current.notice?.message).toBe("Status saved");
+    expect(result.current.notice?.shown).toBe(true);
+    act(() => vi.advanceTimersByTime(workspaceFeedbackDuration));
+    expect(result.current.notice?.shown).toBe(false);
+  } finally {
+    card.remove();
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("the avatar menu names an emoji-only custom status", () => {
+  fixture({
+    customStatuses: true,
+    cached: {
+      ...identity,
+      customStatus: {
+        updateAt: 5,
+        status: {
+          emoji: "headphones",
+          text: "",
+          expiresAt: null,
+        },
+      },
+    },
+  });
+  click("Account");
+  expect(
+    screen.getByRole("button", {
+      name: ":headphones:",
+      description: "Edit custom status",
+    }),
+  ).toBeTruthy();
+});
