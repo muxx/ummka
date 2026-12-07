@@ -164,6 +164,7 @@ type ScrollProps = {
   page: LocalChannelWindow | null;
   edgeReads: TimelineEdgeReads;
   onAutoPage?: TimelineProps["onReadEdge"];
+  canReadNewer: boolean;
   messages: readonly TimelineMessage[];
   restoredPosition?: TimelineProps["restoredPosition"];
   unread?: LiveUnread;
@@ -254,6 +255,7 @@ class TimelineScroller extends Component<ScrollProps> {
     let postId: string | undefined;
     if (
       distance <= threshold &&
+      (direction === "older" || this.props.canReadNewer) &&
       edge?.kind === "more" &&
       !this.props.edgeReads[direction] &&
       !duplicate(direction, edge.postId)
@@ -1012,6 +1014,11 @@ export function ChannelTimeline({
   const limited = Boolean(
     inaccessibleBefore || page?.firstInaccessiblePostTime,
   );
+  const canReadNewer = !offline || !onLoadLatest || Boolean(savedNewer);
+  function readEdge(direction: TimelineDirection, postId: string) {
+    cancelLatestJump();
+    onReadEdge?.(direction, postId);
+  }
   function gapMarker(postId: string) {
     const read = edgeReads[postId];
     const busy = edgeLoading(edgeReads);
@@ -1037,7 +1044,7 @@ export function ChannelTimeline({
             description={description}
             disabled={offline}
             busy={busy}
-            run={() => onReadEdge?.("older", postId)}
+            run={() => readEdge("older", postId)}
           />
         )}
       </PageEdge>
@@ -1053,11 +1060,11 @@ export function ChannelTimeline({
     const action =
       edge.kind === "more" &&
       onReadEdge &&
-      (direction !== "newer" || !offline || !onLoadLatest || savedNewer)
+      (direction === "older" || canReadNewer)
         ? {
             label: direction === "older" ? text.readOlder : text.readNewer,
             busy: edgeLoading(edgeReads),
-            run: () => onReadEdge(direction, edge.postId),
+            run: () => readEdge(direction, edge.postId),
           }
         : undefined;
     const description =
@@ -1210,6 +1217,7 @@ export function ChannelTimeline({
         page={page}
         edgeReads={edgeReads}
         onAutoPage={onReadEdge}
+        canReadNewer={canReadNewer}
         onScrollIntent={cancelLatestJump}
         messages={ordered}
         historical={!!page && page.newer.kind !== "end"}

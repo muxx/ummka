@@ -2575,6 +2575,29 @@ test("a held scrollbar can reverse after a failed page and leaves the failed edg
   ]);
 });
 
+test("offline scrolling stops at the last saved message", () => {
+  const history = page(post("saved", 2), post("first", 1));
+  history.newer = { kind: "more", postId: "unsaved" };
+  const read = vi.fn();
+  const load = vi.fn();
+  render(
+    <ChannelTimeline
+      {...base}
+      page={history}
+      offline
+      savedNewer={false}
+      onReadEdge={read}
+      onLoadLatest={load}
+    />,
+  );
+  expect(
+    screen.queryByRole("button", { name: "Show later messages" }),
+  ).toBeNull();
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  fireEvent.wheel(pane, { deltaY: 72 });
+  expect(read).not.toHaveBeenCalled();
+});
+
 test("the neutral jump focuses the latest row and hides at the end", () => {
   const load = vi.fn<(signal: AbortSignal) => Promise<string | null>>();
   render(
@@ -2659,6 +2682,44 @@ test.each(["cancel", "success", "failure"] as const)(
       expect(pane.scrollTop).toBe(50);
     }
     expect(fail).toHaveBeenCalledTimes(outcome === "failure" ? 1 : 0);
+  },
+);
+
+test.each([
+  ["newer", "Show later messages", "latest"],
+  ["older", "Show earlier messages", "previous"],
+] as const)(
+  "opening a %s page cancels the pending latest jump",
+  async (direction, name, postId) => {
+    let finish!: (id: string | null) => void;
+    const load = vi.fn(
+      (_signal: AbortSignal) =>
+        new Promise<string | null>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const read = vi.fn();
+    const fail = vi.fn();
+    const history = page(post("saved", 1));
+    history.older = { kind: "more", postId: "previous" };
+    history.newer = { kind: "more", postId: "latest" };
+    render(
+      <ChannelTimeline
+        {...base}
+        page={history}
+        onReadEdge={read}
+        onLoadLatest={load}
+        onLatestError={fail}
+      />,
+    );
+    const jump = screen.getByRole("button", { name: "Jump to latest message" });
+    fireEvent.click(jump);
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(load.mock.calls[0][0].aborted).toBe(true);
+    expect(read).toHaveBeenCalledExactlyOnceWith(direction, postId);
+    await act(async () => finish(null));
+    expect(jump.getAttribute("aria-busy")).toBeNull();
+    expect(fail).not.toHaveBeenCalled();
   },
 );
 

@@ -114,6 +114,7 @@ type Edge = { direction: TimelineDirection; postId: string };
 type Prefetch = {
   controller: AbortController;
   after?: StartedHistoryRead & { postId: string };
+  shared?: boolean;
 };
 type EdgeRead = { postId: string } & (
   | { status: "loading" }
@@ -323,8 +324,10 @@ export function createTimelineReader(
 
   function interruptPrefetch(postId?: string) {
     if (!prefetch || prefetch.controller.signal.aborted) return;
-    if (prefetch.after && prefetch.after.postId === postId)
+    if (prefetch.after && prefetch.after.postId === postId) {
+      prefetch.shared = true;
       return prefetch.after;
+    }
     prefetch.controller.abort();
   }
 
@@ -397,7 +400,7 @@ export function createTimelineReader(
           operation.after = { postId, result, confirmedCounts };
           const confirmation = await result;
           operation.after = undefined;
-          if (signal.aborted) return;
+          if (signal.aborted || operation.shared) return;
           if (confirmation.kind === "inaccessible") {
             clearPage("inaccessible", confirmation.firstInaccessiblePostTime);
             return;
@@ -406,7 +409,7 @@ export function createTimelineReader(
       } catch (error) {
         if (signal.aborted) return;
         prefetchFailed = true;
-        if (pending) return;
+        if (operation.shared || pending) return;
         const failure = workspaceFailure(error, "network");
         if (
           failure === "forbidden" ||
@@ -1143,7 +1146,8 @@ export function createTimelineReader(
       visible = next;
       checkSavedEnd();
       if (next) startPrefetch();
-      else interruptPrefetch();
+      // The foreground edge owns a shared page even when the thread covers it.
+      else if (!prefetch?.shared) interruptPrefetch();
     },
     setOnline(next: boolean) {
       const first = online === undefined;

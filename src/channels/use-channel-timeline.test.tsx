@@ -2355,6 +2355,33 @@ test("starts a fresh foreground page if hiding cancelled the shared prefetch", a
   expect(view.result.current.page?.posts).toEqual([...posts].reverse());
 });
 
+test("finishes an edge page shared with the foreground when a thread hides the channel", async () => {
+  const { native, posts, visit, requests, held, hold, save } =
+    catchUpHistory(5);
+  hold();
+  const view = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  const signal = native.refreshChannelHistory.mock.lastCall?.[1];
+  let edge: Promise<void> | undefined;
+  act(() => {
+    edge = view.result.current.loadEdge("newer", posts[2].id);
+  });
+  await waitFor(() =>
+    expect(view.result.current.edges.newer?.status).toBe("loading"),
+  );
+  view.rerender({ visit, visible: false });
+  expect(signal?.aborted).toBe(false);
+  view.rerender({ visit, visible: true });
+  await act(async () => {
+    save(posts.length);
+    held.resolve();
+    await edge;
+  });
+  expect(requests()).toEqual([posts[1].id]);
+  expect(view.result.current.edges.newer).toBeUndefined();
+  expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+});
+
 test("reconnecting during a saved jump lands offline's target and resumes prefetch", async () => {
   const { native, posts, save, visit, requests } = catchUpHistory(127);
   save(72);
