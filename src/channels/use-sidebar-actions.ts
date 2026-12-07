@@ -24,6 +24,7 @@ type Action = {
   target: "team" | "conversation" | "preferences";
   keys: string[];
   preview?: Preview;
+  onWriteFailure?: () => void;
   retainPreview?: () => boolean;
   departure?: { channelId: string; confirmed: () => boolean };
   previewPreferences?: (current: SidebarPreferences) => SidebarPreferences;
@@ -154,6 +155,11 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
   function blocked(keys: string[]) {
     return pending.find((op) => op.keys.some((key) => keys.includes(key)));
   }
+  function reportWriteFailure(op: Pending) {
+    if (!active) return;
+    op.onWriteFailure?.();
+    active.report(sidebarCategoryCopy[active.language].commandFailed);
+  }
   async function check(op: Pending) {
     const { signal } = op;
     if (signal.aborted) return finish(op);
@@ -261,8 +267,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       );
       if (signal.aborted) return finish(op);
       if (written === false) {
-        if (active)
-          active.report(sidebarCategoryCopy[active.language].commandFailed);
+        reportWriteFailure(op);
         finish(op);
         return;
       }
@@ -272,8 +277,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       if (queued.signal.aborted) return;
       op.projected = false;
       const issue = origin?.failure(error, signal);
-      if (active && issue !== "closed")
-        active.report(sidebarCategoryCopy[active.language].commandFailed);
+      if (issue !== "closed") reportWriteFailure(op);
       if (
         signal.aborted ||
         issue === "closed" ||

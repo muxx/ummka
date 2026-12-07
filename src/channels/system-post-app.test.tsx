@@ -4785,11 +4785,11 @@ test("settings show a committed display preference during the write and restore 
     Object.assign(new EventTarget(), { matches: false }),
   );
   const { account } = publishedConversation("Pending settings");
-  let refuse!: (value: boolean) => void;
+  const pending = new Map<string, (result: boolean) => void>();
   const write = vi.fn(
-    () =>
+    (setting: { kind: string }) =>
       new Promise<boolean>((resolve) => {
-        refuse = resolve;
+        pending.set(setting.kind, resolve);
       }),
   );
   Object.assign(account, {
@@ -4820,7 +4820,17 @@ test("settings show a committed display preference during the write and restore 
   await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
   expect(previews.disabled).toBe(true);
   expect(previews.checked).toBe(!before);
-  await act(async () => refuse(false));
+  const clock = dialog.getByRole("button", { name: /^Time / });
+  fireEvent.click(clock);
+  const next = clock.textContent?.includes("24-hour") ? /12-hour/ : /24-hour/;
+  fireEvent.click(await screen.findByRole("option", { name: next }));
+  await waitFor(() => expect(pending.has("clock")).toBe(true));
+  await act(async () => pending.get("linkPreviews")?.(false));
+  expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
+  expect(dialog.getByText("Saving…")).toBeTruthy();
+  await act(async () => pending.get("clock")?.(false));
+  expect(dialog.getByText("Couldn’t save “Time”.")).toBeTruthy();
+  expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
   expect(previews.checked).toBe(before);
   expect(previews.disabled).toBe(false);
 });

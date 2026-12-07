@@ -1,5 +1,6 @@
 import {
   type RefObject,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -11,7 +12,7 @@ import AppearanceEditor from "../appearance/AppearanceEditor";
 import { AppearanceMark } from "../appearance/AppearanceMark";
 import { windowAppearance } from "../appearance/window";
 import { isMobile, usesMacOSOverlay } from "../build-platform";
-import { WindowDialog } from "../controls/WindowDialog";
+import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog";
 import { WindowSelect } from "../controls/WindowSelect";
 import { saveDeviceSpelling, useDeviceSpelling } from "../device/spelling";
 import { AccountSecuritySettings } from "../entry/AccountSecuritySettings";
@@ -31,7 +32,10 @@ import {
   changeConversationLimit,
   type SidebarCommandContext,
 } from "./SidebarCommands";
+import { workspaceFeedbackDuration } from "./WorkspaceFeedback";
 import "./workspace-settings.css";
+
+type PreferenceFailure = { key: string; title: string; expires: number };
 
 const sectionIcons = {
   notifications: "bell",
@@ -84,7 +88,7 @@ const labels = {
 
 export default function WorkspaceSettings({
   language,
-  compact,
+  compact: compactWindow,
   request,
   opener,
   server,
@@ -94,7 +98,6 @@ export default function WorkspaceSettings({
   saveDrafts,
   preferences,
   workspace,
-  feedback,
 }: {
   language: EntryLanguage;
   compact: boolean;
@@ -106,9 +109,29 @@ export default function WorkspaceSettings({
   sidebar: SidebarCommandContext | null;
   saveDrafts: SaveUpdateDrafts;
   workspace: TeamWorkspace;
-  feedback: { sequence: number; message: string; shown: boolean } | null;
   preferences: WorkspacePreferences | null;
 }) {
+  const compact = compactWindow || prefersActionSheet(compactWindow);
+  const [failures, setFailures] = useState<PreferenceFailure[]>([]);
+  function failed(key: string, title: string) {
+    const expires = Date.now() + workspaceFeedbackDuration;
+    setFailures((previous) => [
+      ...previous.filter((item) => item.key !== key),
+      { key, title, expires },
+    ]);
+  }
+  const firstExpiry = failures[0]?.expires;
+  useEffect(() => {
+    if (firstExpiry === undefined) return;
+    const timer = window.setTimeout(
+      () =>
+        setFailures((current) =>
+          current.filter((item) => item.expires > firstExpiry),
+        ),
+      Math.max(0, firstExpiry - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [firstExpiry]);
   const text = labels[language],
     id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -295,6 +318,7 @@ export default function WorkspaceSettings({
                 preferences={preferences}
                 language={language}
                 lockNames={server?.lockNameFormat ?? true}
+                failed={failed}
                 linkPreviewsEnabled={server?.linkPreviewsEnabled === true}
                 desktop={!isMobile}
               />
@@ -337,7 +361,10 @@ export default function WorkspaceSettings({
                     const limit = conversationLimits.find(
                       (n) => String(n) === value,
                     );
-                    if (limit) changeConversationLimit(sidebar, limit);
+                    if (limit)
+                      changeConversationLimit(sidebar, limit, () =>
+                        failed("limit", text.limit),
+                      );
                   }}
                 />
               ) : (
@@ -352,7 +379,7 @@ export default function WorkspaceSettings({
                   context={sidebar}
                   section={active}
                   language={language}
-                  feedback={feedback}
+                  failures={failures}
                 />
               )}
           </section>
@@ -462,14 +489,13 @@ function PreferenceFeedback({
   context,
   section,
   language,
-  feedback,
+  failures,
 }: {
   context: SidebarCommandContext;
   section: "messages" | "display" | "sidebar";
   language: EntryLanguage;
-  feedback: { sequence: number; message: string; shown: boolean } | null;
+  failures: PreferenceFailure[];
 }) {
-  const previous = useRef(feedback?.sequence);
   const keys =
     section === "display"
       ? [
@@ -484,30 +510,37 @@ function PreferenceFeedback({
         : ["send"];
   const operation = context.actions.blocked(keys),
     ru = language === "ru";
-  if (operation?.phase === "retry")
-    return (
-      <div className="settings-result" role="status">
-        {ru
-          ? "Не удалось подтвердить изменение."
-          : "Couldn’t confirm the change."}{" "}
-        <button
-          type="button"
-          disabled={!context.online}
-          onClick={() => context.actions.retry(operation)}
-        >
-          {ru ? "Проверить" : "Check"}
-        </button>
-      </div>
-    );
-  if (operation)
-    return (
-      <p className="settings-result" role="status">
-        {ru ? "Сохраняем…" : "Saving…"}
-      </p>
-    );
-  return feedback?.shown && feedback.sequence !== previous.current ? (
-    <p className="settings-result" role="status">
-      {feedback.message}
-    </p>
-  ) : null;
+  return (
+    <>
+      {failures
+        .filter((item) => keys.includes(item.key))
+        .map((item) => (
+          <p key={item.key} className="settings-result" role="alert">
+            {ru
+              ? `Не удалось сохранить «${item.title}».`
+              : `Couldn’t save “${item.title}”.`}
+          </p>
+        ))}
+      {operation?.phase === "retry" ? (
+        <div className="settings-result" role="status">
+          {ru
+            ? "Не удалось подтвердить изменение."
+            : "Couldn’t confirm the change."}{" "}
+          <button
+            type="button"
+            disabled={!context.online}
+            onClick={() => context.actions.retry(operation)}
+          >
+            {ru ? "Проверить" : "Check"}
+          </button>
+        </div>
+      ) : (
+        operation && (
+          <p className="settings-result" role="status">
+            {ru ? "Сохраняем…" : "Saving…"}
+          </p>
+        )
+      )}
+    </>
+  );
 }

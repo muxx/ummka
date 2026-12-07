@@ -1,6 +1,8 @@
 import {
   createContext,
   type ReactNode,
+  type Ref,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
@@ -110,13 +112,27 @@ const Updates = createContext<{
   language: EntryLanguage;
 } | null>(null);
 
-export function UpdateEntry() {
+function useUpdateActionFocus(target: RefObject<HTMLButtonElement | null>) {
+  return useCallback(
+    (button: HTMLButtonElement | null) => {
+      if (button)
+        return () => {
+          if (document.activeElement === button)
+            target.current?.focus({ preventScroll: true });
+        };
+    },
+    [target],
+  );
+}
+
+export function UpdateEntry({ ref }: { ref?: Ref<HTMLButtonElement> }) {
   const update = useContext(Updates);
   if (!update) return null;
   return (
     <button
       type="button"
       className="entry-secondary"
+      ref={ref}
       disabled={update.installing}
       onClick={update.manual}
     >
@@ -134,6 +150,8 @@ export function UpdateSettings({
   const update = useContext(Updates);
   const ru = language === "ru";
   const notice = update?.settingsNotice;
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const actionRef = useUpdateActionFocus(checkButton);
   return (
     <section className="settings-updates">
       <h3>{ru ? "Версия и обновления" : "Version and updates"}</h3>
@@ -148,11 +166,12 @@ export function UpdateSettings({
               : "Ummka checks at startup and once a day."}
           </p>
           <p role="status">{notice?.text}</p>
-          <UpdateEntry />
+          <UpdateEntry ref={checkButton} />
           {notice?.action && (
             <button
               type="button"
               className="entry-secondary"
+              ref={actionRef}
               disabled={update.refreshing || !notice.run}
               onClick={() => notice.run?.(saveDrafts)}
             >
@@ -340,12 +359,7 @@ export function UpdateNotice({
     };
   }, []);
   const close = useRef<HTMLButtonElement>(null);
-  const actionRef = useCallback((button: HTMLButtonElement | null) => {
-    if (button)
-      return () => {
-        if (document.activeElement === button) close.current?.focus();
-      };
-  }, []);
+  const actionRef = useUpdateActionFocus(close);
   if (!update) return null;
   const w = words[update.language];
   return (

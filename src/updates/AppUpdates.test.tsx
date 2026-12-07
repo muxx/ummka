@@ -464,10 +464,16 @@ test("the compact card follows the reading surface past fixed controls and a lat
 });
 
 test("settings keeps a dismissed update available and reports a manual failure and retry inline", async () => {
+  let complete!: (result: null) => void;
   vi.mocked(checkUpdate)
     .mockResolvedValueOnce(available)
     .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValueOnce(null);
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
   render(
     <AppUpdates language="en">
       <UpdateNotice />
@@ -484,8 +490,15 @@ test("settings keeps a dismissed update available and reports a manual failure a
   fireEvent.click(within(card).getByRole("button", { name: /Dismiss|Hide/ }));
   expect(settings.getByRole("button", { name: "Download" })).toBeTruthy();
   fireEvent.click(settings.getByRole("button", { name: "Check now" }));
-  await settings.findByRole("button", { name: "Retry" });
-  fireEvent.click(settings.getByRole("button", { name: "Retry" }));
+  const retry = await settings.findByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      settings.getByRole("button", { name: "Check now" }),
+    ),
+  );
+  await act(async () => complete(null));
   await settings.findByText(/up to date/);
   expect(checkUpdate).toHaveBeenCalledTimes(3);
 });

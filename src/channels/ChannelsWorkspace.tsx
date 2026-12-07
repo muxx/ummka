@@ -6664,7 +6664,6 @@ export function ChannelsWorkspace({
             saveDrafts={saveUpdateDrafts}
             sidebar={sidebarContext}
             workspace={workspace}
-            feedback={feedback}
             preferences={settings}
             language={language}
             close={() => setSettingsOpen(null)}

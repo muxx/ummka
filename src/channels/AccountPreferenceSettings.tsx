@@ -16,6 +16,7 @@ export function AccountPreferenceSettings({
   lockNames,
   desktop,
   linkPreviewsEnabled,
+  failed,
 }: {
   page: "display" | "messages";
   preferences: WorkspacePreferences | null;
@@ -24,6 +25,7 @@ export function AccountPreferenceSettings({
   lockNames: boolean;
   desktop: boolean;
   linkPreviewsEnabled: boolean;
+  failed: (key: string, title: string) => void;
 }) {
   const ru = language === "ru";
   const label = (r: string, e: string) => (ru ? r : e);
@@ -47,13 +49,14 @@ export function AccountPreferenceSettings({
       );
   const disabled = (kind: AccountDisplaySetting["kind"]) =>
     !context.online || !!context.actions.blocked([kind]);
-  function save(setting: AccountDisplaySetting) {
+  function save(setting: AccountDisplaySetting, title: string) {
     if (!context?.online || (setting.kind === "nameFormat" && lockNames))
       return;
     const { connection, actions } = context;
     actions.run({
       target: "preferences",
       keys: [setting.kind],
+      onWriteFailure: () => failed(setting.kind, title),
       previewPreferences: (current) =>
         previewAccountDisplaySetting(current, setting),
       write: (signal) =>
@@ -74,7 +77,9 @@ export function AccountPreferenceSettings({
           type="checkbox"
           checked={checked}
           disabled={disabled(kind)}
-          onChange={(event) => save({ kind, value: event.target.checked })}
+          onChange={(event) =>
+            save({ kind, value: event.target.checked }, title)
+          }
         />
         {title}
       </label>
@@ -85,7 +90,7 @@ export function AccountPreferenceSettings({
     title: string,
     value: string,
     options: readonly (readonly [string, string])[],
-    onChange: (value: string) => void,
+    mutation: (value: string) => AccountDisplaySetting | undefined,
     locked?: string,
   ) {
     return (
@@ -93,7 +98,10 @@ export function AccountPreferenceSettings({
         label={title}
         value={value}
         options={options.map(([value, label]) => ({ value, label }))}
-        onChange={onChange}
+        onChange={(value) => {
+          const setting = mutation(value);
+          if (setting) save(setting, title);
+        }}
         disabled={disabled(kind) || !!locked}
         disabledReason={locked || reason}
       />
@@ -137,7 +145,7 @@ export function AccountPreferenceSettings({
           ],
           (value) => {
             if (value === "enter" || value === "mod" || value === "code")
-              save({ kind: "send", value });
+              return { kind: "send", value };
           },
         )}
       </div>
@@ -170,8 +178,10 @@ export function AccountPreferenceSettings({
             ["expanded", label("Развёрнуты", "Expanded")],
             ["collapsed", label("Свёрнуты", "Collapsed")],
           ],
-          (value) =>
-            save({ kind: "collapsePreviews", value: value === "collapsed" }),
+          (value) => ({
+            kind: "collapsePreviews",
+            value: value === "collapsed",
+          }),
         )}
       <h4>{label("Люди и время", "People and time")}</h4>
       {select(
@@ -192,7 +202,7 @@ export function AccountPreferenceSettings({
             value === "full_name" ||
             value === "nickname_full_name"
           )
-            save({ kind: "nameFormat", value });
+            return { kind: "nameFormat", value };
         },
         lockNames
           ? label(
@@ -209,7 +219,7 @@ export function AccountPreferenceSettings({
           ["24", label("24 часа · 16:05", "24-hour · 16:05")],
           ["12", label("12 часов · 4:05 PM", "12-hour · 4:05 PM")],
         ],
-        (value) => save({ kind: "clock", value: value === "24" }),
+        (value) => ({ kind: "clock", value: value === "24" }),
       )}
       {reason && <p>{reason}</p>}
     </div>

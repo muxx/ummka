@@ -8,6 +8,8 @@ import {
 } from "react";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 
+export const workspaceFeedbackDuration = 2600;
+
 type FeedbackOptions = {
   check?: boolean;
   announcementOnly?: boolean;
@@ -40,7 +42,7 @@ function useFeedbackMessage(owner: FeedbackOwner) {
           ? null
           : { ...current, shown: false };
       });
-    }, 2600);
+    }, workspaceFeedbackDuration);
     return () => window.clearTimeout(timer);
   }, [current]);
   return [current, setMessage] as const;
