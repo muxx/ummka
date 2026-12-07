@@ -505,30 +505,35 @@ impl AccountHistory {
             )?.execute(params![load.team,load.observation])?;
             // A move retires old-team receipts immediately. Only membership evidence
             // newer than the departure, from another team, reopens the channel.
-            let mut moved = tx.prepare_cached(
-                "WITH changes AS MATERIALIZED (
-                    SELECT m.channel_id, (m.departed=1 AND m.departed_team<>?1
-                        AND m.departed_order<?2) AS rejoined
-                    FROM sidebar_channel c JOIN channel_team_observation o USING(channel_id)
-                    JOIN channel_membership_change m USING(channel_id)
-                    WHERE c.team_id=?1 AND o.team_id=?1 AND o.observation=?2
-                      AND (m.team_id<>?1 OR rejoined)
-                 )
-                 UPDATE channel_membership_change SET team_id=?1,
+            let mut affected = tx.prepare_cached(
+                "SELECT m.channel_id,m.departed,
+                    (m.departed_team IS NOT NULL AND m.departed_team<>?1 AND m.departed_order<?2) AS rejoined
+                 FROM sidebar_channel c JOIN channel_team_observation o USING(channel_id)
+                 JOIN channel_membership_change m USING(channel_id)
+                 WHERE c.team_id=?1 AND o.team_id=?1 AND o.observation=?2
+                   AND (m.team_id<>?1 OR rejoined)"
+            )?;
+            let changed = affected.query_map(params![load.team,load.observation], |row| {
+                Ok((row.get::<_,String>(0)?,row.get::<_,bool>(1)?,row.get::<_,bool>(2)?))
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut reconcile = tx.prepare_cached(
+                "UPDATE channel_membership_change SET team_id=?1,
                     pending=CASE WHEN team_id=?1 THEN pending END,
                     observed_member=CASE WHEN team_id=?1 THEN observed_member END,
-                    departed=CASE WHEN changes.rejoined THEN 0 ELSE departed END,
-                    departed_team=CASE WHEN changes.rejoined THEN NULL ELSE departed_team END,
-                    departed_order=CASE WHEN changes.rejoined THEN NULL ELSE departed_order END,
-                    empty_revision=lower(hex(randomblob(16)))
-                 FROM changes WHERE channel_membership_change.channel_id=changes.channel_id
-                 RETURNING channel_id,departed"
+                    departed=CASE WHEN ?3 THEN 0 ELSE departed END,
+                    departed_team=CASE WHEN ?3 THEN NULL ELSE departed_team END,
+                    departed_order=CASE WHEN ?3 THEN NULL ELSE departed_order END,
+                    empty_revision=CASE WHEN departed=1 AND ?3 THEN lower(hex(randomblob(16))) ELSE empty_revision END
+                 WHERE channel_id=?2"
             )?;
-            let changed = moved.query_map(params![load.team,load.observation], |row| Ok((row.get::<_,String>(0)?,row.get::<_,bool>(1)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            for (channel, still_departed) in changed {
-                if !still_departed {
-                    super::posts::advance_deletion_revision(tx, &channel)?;
+            for (channel, departed, rejoined) in changed {
+                reconcile.execute(params![load.team, channel, rejoined])?;
+                if rejoined {
+                    tx.prepare_cached("DELETE FROM permalink_restriction WHERE channel_id=?1 AND post_id=''")?
+                        .execute([&channel])?;
+                }
+                if !departed || rejoined {
+                    super::posts::advance_membership_revision(tx, &channel)?;
                 }
             }
             tx.execute("DELETE FROM sidebar_channel WHERE team_id=?1 AND kind IN ('O','P') AND EXISTS

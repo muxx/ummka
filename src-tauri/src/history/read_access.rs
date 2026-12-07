@@ -46,19 +46,19 @@ impl super::AccountHistory {
                 params![channel, member],
             )?;
             if member {
-                let restored = tx.execute(
-                    "UPDATE channel_membership_change SET departed=0, departed_team=NULL, departed_order=NULL, empty_revision=lower(hex(randomblob(16)))
-                     WHERE channel_id=?1 AND departed=1",
-                    [channel],
-                )?;
-                if restored != 0 {
-                    super::posts::advance_deletion_revision(tx, channel)?;
-                }
-                tx.execute(
-                    "DELETE FROM permalink_restriction WHERE channel_id=?1 AND post_id=''",
-                    [channel],
-                )?;
+                super::departure::restore_membership(tx, channel)?;
             } else {
+                let order = super::posts::advance_membership_revision(tx, channel)?;
+                // Record the event separately from completion of a local leave.
+                // Only a channel with a confirmed team can be reopened by a move.
+                tx.execute(
+                    "INSERT INTO channel_membership_change(channel_id,team_id,departed_team,departed_order)
+                     SELECT channel_id,team_id,team_id,?2 FROM channel_team_observation
+                     WHERE channel_id=?1 AND team_id IS NOT NULL
+                     ON CONFLICT(channel_id) DO UPDATE SET departed_team=excluded.departed_team,
+                        departed_order=excluded.departed_order",
+                    params![channel, order],
+                )?;
                 tx.execute(
                     "INSERT OR IGNORE INTO permalink_restriction(channel_id,post_id) VALUES(?1,'')",
                     [channel],

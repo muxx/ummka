@@ -956,16 +956,10 @@ mod tests {
         assert_eq!(retry(rid, proof), Err(json!("unknown_history_load")));
         assert_eq!(draft(&root), "");
         assert_eq!(draft(&other), "saved");
-        observer
-            .blocking_lock()
-            .write(|tx| {
-                tx.execute(
-                    "INSERT INTO channel_membership_change(channel_id,team_id,empty_revision)
-                 VALUES (?1,?2,lower(hex(randomblob(16))))",
-                    [&channel, &"t".repeat(26)],
-                )
-            })
-            .unwrap();
+        let mut current = observer.blocking_lock();
+        current.set_permalink_membership(&channel, false).unwrap();
+        current.set_permalink_membership(&channel, true).unwrap();
+        drop(current);
         assert_eq!(retry(rid, superseded), Ok(json!({"kind":"unavailable"})));
         assert_eq!(retry(rid, superseded), Err(json!("unknown_history_load")));
 
