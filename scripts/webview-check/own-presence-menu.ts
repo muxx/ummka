@@ -72,7 +72,10 @@ export async function checkOwnPresenceMenu(
     await waitFor(() => {
       if (
         document.activeElement !==
-        duration.getByRole("button", { name: "2 hours" })
+        within(ui.getByRole("dialog", { name: "Do not disturb" })).getByRole(
+          "button",
+          { name: "2 hours" },
+        )
       )
         throw Error(
           "Native Back did not return from the warning to the chosen duration",
