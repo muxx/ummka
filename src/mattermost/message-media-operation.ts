@@ -6,6 +6,16 @@ export async function messageMediaOperation<T>(
   args: Record<string, unknown>,
   signal: AbortSignal,
 ): Promise<T> {
+  return withMessageMediaOperation(rid, signal, (owner) =>
+    invoke<T>(command, { ...args, ...owner }),
+  );
+}
+
+export async function withMessageMediaOperation<T>(
+  rid: number,
+  signal: AbortSignal,
+  run: (owner: { rid: number; operation: number }) => Promise<T>,
+): Promise<T> {
   signal.throwIfAborted();
   const operation = await invoke<number>("prepare_message_media", { rid });
   const owner = { rid, operation };
@@ -16,7 +26,7 @@ export async function messageMediaOperation<T>(
   signal.addEventListener("abort", close, { once: true });
   try {
     signal.throwIfAborted();
-    return await invoke<T>(command, { ...args, ...owner });
+    return await run(owner);
   } finally {
     signal.removeEventListener("abort", close);
     close();

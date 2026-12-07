@@ -59,9 +59,8 @@ mod reclamation;
 pub use lifecycle::AccountHistory;
 pub use post_acknowledgements::PostAcknowledgements;
 pub(crate) use posts::{
-    CachedPostObservation, CachedPostRead, CardImageVisibility, DocumentAccess, DocumentPost,
-    OwnPostLoad, OwnPostTarget, OwnPostWrite, PostEventWrite, PostObservation, SignedDocument,
-    ThreadPreview,
+    CachedPostObservation, CachedPostRead, CardImageVisibility, DocumentAccess, OwnPostLoad,
+    OwnPostTarget, OwnPostWrite, PostEventWrite, PostObservation, ThreadPreview,
 };
 pub use posts::{ChannelPostLoad, PageCommit, PageWrite, PostChange, StoredPost};
 mod schedule;

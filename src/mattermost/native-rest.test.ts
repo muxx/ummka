@@ -1614,17 +1614,32 @@ test("Linux refreshes the signed post before reopening a rejoined team's documen
     "https://chat.example.test",
     userId,
   );
+  get.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
   let current = false;
+  let archived = false;
+  let nextOperation = 7;
   ipc.mockImplementation(async (command, args) => {
     switch (command) {
       case "prepare_message_media":
-        return 7;
+        return nextOperation++;
       case "read_message_document":
         if (!current) throw { refreshPost: channelId };
         return "# Cached";
       case "begin_channel_history_load":
         return 12;
       case "store_channel_history_changes":
+        if (!archived) {
+          expect(args).toMatchObject({ changes: [], archived: [postId] });
+          archived = true;
+          return {
+            kind: "applied",
+            confirmed: [],
+            changes: [],
+            archived: [postId],
+          };
+        }
         expect(args).toMatchObject({
           rid: 9,
           load: 12,
@@ -1652,11 +1667,21 @@ test("Linux refreshes the signed post before reopening a rejoined team's documen
   try {
     await expect(
       account.readMessageDocument?.(postId, fileId, true, signal),
+    ).rejects.toBe("unavailable");
+    expect(archived).toBe(true);
+    await expect(
+      account.readMessageDocument?.(postId, fileId, true, signal),
     ).resolves.toBe("# Cached");
     await expect(
       account.readMessageDocument?.(postId, sibling, false, signal),
     ).resolves.toBe("# Cached");
-    expect(get).toHaveBeenCalledOnce();
+    const operationsFor = (command: string) =>
+      ipc.mock.calls
+        .filter(([name]) => name === command)
+        .map(([, args]) => args.operation);
+    expect(operationsFor("read_message_document")).toEqual([7, 8, 8, 9]);
+    expect(operationsFor("close_message_media")).toEqual([7, 8, 9]);
+    expect(get).toHaveBeenCalledTimes(2);
     expect(details).toHaveBeenCalledOnce();
   } finally {
     get.mockRestore();

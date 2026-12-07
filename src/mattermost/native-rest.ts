@@ -209,7 +209,10 @@ import {
   readPostAnchor,
   retryPostObservation,
 } from "./message-anchors.ts";
-import { messageMediaOperation } from "./message-media-operation.ts";
+import {
+  messageMediaOperation,
+  withMessageMediaOperation,
+} from "./message-media-operation.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import {
   readGroupLinkDestination,
@@ -1264,7 +1267,7 @@ export async function openAccountRestConnection(
     channelId: string,
     postId: string,
     active: AbortSignal,
-    includeFileDetails = false,
+    documentFile?: string,
   ) {
     const load = await historyWriter.begin(channelId);
     const changes: ReturnType<typeof channelPostChange>[] = [];
@@ -1295,7 +1298,7 @@ export async function openAccountRestConnection(
       change?.kind === "save" ? change.attachments : undefined;
     const ids = attachments?.fileIds ?? [];
     if (
-      includeFileDetails &&
+      documentFile &&
       attachments &&
       ids.some(
         (id) =>
@@ -1333,7 +1336,13 @@ export async function openAccountRestConnection(
           withheldBodies(committed.archived),
         );
       }
-      return !denied;
+      return (
+        !denied &&
+        (!documentFile ||
+          (ids.includes(documentFile) &&
+            committed.kind === "applied" &&
+            committed.confirmed.includes(postId)))
+      );
     });
   }
 
@@ -1960,34 +1969,44 @@ export async function openAccountRestConnection(
       signal: AbortSignal,
       workspace?: number,
     ) {
-      return withAccountLifetime(async (active) => {
-        const read = () =>
-          messageMediaOperation<string>(
-            rid,
-            "read_message_document",
-            { postId, fileId, online, workspace },
-            active,
-          );
-        try {
-          return await read();
-        } catch (error) {
-          if (
-            !online ||
-            !postId ||
-            !error ||
-            typeof error !== "object" ||
-            !("refreshPost" in error) ||
-            !isMattermostId(error.refreshPost)
-          )
-            throw error;
-          active.throwIfAborted();
-          if (
-            !(await refreshStoredPost(error.refreshPost, postId, active, true))
-          )
-            throw "unavailable";
-          return read();
-        }
-      }, signal);
+      return withAccountLifetime(
+        (active) =>
+          withMessageMediaOperation(rid, active, async (owner) => {
+            const read = () =>
+              invoke<string>("read_message_document", {
+                ...owner,
+                postId,
+                fileId,
+                online,
+                workspace,
+              });
+            try {
+              return await read();
+            } catch (error) {
+              if (
+                !online ||
+                !postId ||
+                !error ||
+                typeof error !== "object" ||
+                !("refreshPost" in error) ||
+                !isMattermostId(error.refreshPost)
+              )
+                throw error;
+              active.throwIfAborted();
+              if (
+                !(await refreshStoredPost(
+                  error.refreshPost,
+                  postId,
+                  active,
+                  fileId,
+                ))
+              )
+                throw "unavailable";
+              return read();
+            }
+          }),
+        signal,
+      );
     },
     ...((isAndroid || targetPlatform === "darwin") && {
       saveMessageFile(

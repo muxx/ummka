@@ -23,6 +23,7 @@ type Document = std::sync::Arc<crate::device_document::SelectedDocument>;
 struct MediaAction {
     cancel: CancellationToken,
     selection: Option<(uuid::Uuid, Document)>,
+    opened: std::sync::OnceLock<i64>,
 }
 
 #[derive(serde::Serialize)]
@@ -54,6 +55,7 @@ pub(crate) fn open_draft_preview<R: Runtime>(
                 .add(MediaAction {
                     cancel,
                     selection: Some((file, doc)),
+                    opened: Default::default(),
                 });
             Ok(DraftPreview {
                 id: file.to_string(),
@@ -94,6 +96,7 @@ pub(crate) fn prepare_message_media<R: Runtime>(
         .add(MediaAction {
             cancel,
             selection: None,
+            opened: Default::default(),
         }))
 }
 
@@ -152,7 +155,7 @@ pub(crate) async fn read_message_document<R: Runtime>(
     tokio::select! {
         biased;
         () = cancel.cancelled() => Err(Error::Cancelled),
-        result = read_stored_document(&owner, &accounts, post_id, file_id, online, cancel) => result,
+        result = read_stored_document(&owner, &accounts, post_id, file_id, online, &action) => result,
     }
 }
 
@@ -175,60 +178,55 @@ async fn read_stored_document(
     post_id: Option<String>,
     file_id: String,
     online: bool,
-    cancel: &CancellationToken,
+    action: &MediaAction,
 ) -> Result<String, Error> {
-    use crate::history::{DocumentAccess, SignedDocument};
-    let authorize = |signed: Option<SignedDocument>| {
+    use crate::history::DocumentAccess;
+    let cancel = &action.cancel;
+    let opened = match action.opened.get() {
+        Some(order) => *order,
+        None => {
+            let order = owner
+                .with_history(accounts, |history| history.document_observation())
+                .await
+                .map_err(|_| Error::Unavailable)?;
+            *action.opened.get_or_init(|| order)
+        }
+    };
+    let authorize = |channel: Option<String>| {
         let post = post_id.clone();
         let file = file_id.clone();
         owner.with_history(accounts, move |history| {
-            history.document_access(post.as_deref(), &file, signed.as_ref())
+            history.document_access(post.as_deref(), &file, channel.as_deref(), opened)
         })
     };
-    let (signed, access) = match authorize(None).await.map_err(|_| Error::Unavailable)? {
-        access @ DocumentAccess::Granted { .. } => (None, access),
-        DocumentAccess::RefreshPost(channel) if online => return Err(Error::RefreshPost(channel)),
-        DocumentAccess::NeedsDescriptor(observation) if online => {
-            let info = owner
-                .http
-                .viewer_file(post_id.as_deref().unwrap_or_default(), &file_id, cancel)
-                .await
-                .map_err(|e| match e {
-                    crate::rest::viewer_file::ViewerFileError::Cancelled => Error::Cancelled,
-                    _ => Error::Unavailable,
-                })?;
-            if !crate::history::text_document(
-                Some(&info.mime),
-                info.extension.as_deref(),
-                Some(&info.name),
-            ) {
-                return Err(Error::Unavailable);
-            }
-            let post = match post_id.as_deref() {
-                Some(post) => Some(
-                    owner
-                        .http
-                        .attachment_post(&info.channel, post, &file_id)
-                        .await
-                        .map_err(|_| Error::Unavailable)?,
-                ),
-                None => None,
-            };
-            let signed = Some(SignedDocument {
-                channel: info.channel,
-                post,
-                observation,
-            });
-            let access = authorize(signed.clone())
-                .await
-                .map_err(|_| Error::Unavailable)?;
-            if !matches!(access, DocumentAccess::Granted { .. }) {
-                return Err(Error::Unavailable);
-            }
-            (signed, access)
+    let mut access = authorize(None).await.map_err(|_| Error::Unavailable)?;
+    let mut descriptor_channel = None;
+    if matches!(access, DocumentAccess::NeedsDescriptor) && online {
+        let info = owner
+            .http
+            .viewer_file(post_id.as_deref().unwrap_or_default(), &file_id, cancel)
+            .await
+            .map_err(|e| match e {
+                crate::rest::viewer_file::ViewerFileError::Cancelled => Error::Cancelled,
+                _ => Error::Unavailable,
+            })?;
+        if !crate::history::text_document(
+            Some(&info.mime),
+            info.extension.as_deref(),
+            Some(&info.name),
+        ) {
+            return Err(Error::Unavailable);
         }
+        descriptor_channel = Some(info.channel);
+        access = authorize(descriptor_channel.clone())
+            .await
+            .map_err(|_| Error::Unavailable)?;
+    }
+    match access {
+        DocumentAccess::Granted { .. } => {}
+        DocumentAccess::RefreshPost(channel) if online => return Err(Error::RefreshPost(channel)),
         _ => return Err(Error::Unavailable),
-    };
+    }
     let cache = owner
         .http
         .original_cache(accounts)
@@ -247,7 +245,11 @@ async fn read_stored_document(
             .ok_or(Error::Unavailable)?
     };
     let content = read_text(tokio::fs::File::from_std(file)).await?;
-    if authorize(signed).await.map_err(|_| Error::Unavailable)? != access {
+    if authorize(descriptor_channel)
+        .await
+        .map_err(|_| Error::Unavailable)?
+        != access
+    {
         return Err(Error::Unavailable);
     }
     Ok(content)

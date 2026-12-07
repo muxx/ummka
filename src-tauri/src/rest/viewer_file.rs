@@ -1,5 +1,4 @@
 //! The file-specific grant used before an Android handoff. The server owns identity, name and MIME.
-use crate::history::DocumentPost;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -128,64 +127,7 @@ async fn read(
         .ok_or(ViewerFileError::InvalidFile)
 }
 
-#[derive(Deserialize)]
-struct AttachmentPost {
-    id: String,
-    channel_id: String,
-    root_id: String,
-    delete_at: i64,
-    create_at: i64,
-    file_ids: Vec<String>,
-}
-
-impl AttachmentPost {
-    fn checked_post(
-        self,
-        channel: &str,
-        post: &str,
-        file: &str,
-    ) -> Result<DocumentPost, ViewerFileError> {
-        if self.id != post
-            || self.channel_id != channel
-            || self.create_at <= 0
-            || self.delete_at != 0
-            || !self.file_ids.iter().any(|id| id == file)
-        {
-            return Err(ViewerFileError::InvalidFile);
-        }
-        if !self.root_id.is_empty()
-            && (!super::is_mattermost_id(&self.root_id) || self.root_id == post)
-        {
-            return Err(ViewerFileError::InvalidFile);
-        }
-        Ok(DocumentPost {
-            created: self.create_at,
-            root: (!self.root_id.is_empty()).then_some(self.root_id),
-        })
-    }
-}
-
 impl super::RestConnection {
-    pub(crate) async fn attachment_post(
-        &self,
-        channel: &str,
-        post: &str,
-        file: &str,
-    ) -> Result<DocumentPost, ViewerFileError> {
-        let mut response = self.signed_post(post).await?;
-        if response.status() != reqwest::StatusCode::OK {
-            return Err(ViewerFileError::UnexpectedStatus(
-                response.status().as_u16(),
-            ));
-        }
-        let bytes = crate::native_http::limited_body(&mut response, super::MAX_POST_BYTES)
-            .await
-            .ok_or(ViewerFileError::InvalidFile)?;
-        let source: AttachmentPost =
-            serde_json::from_slice(&bytes).map_err(|_| ViewerFileError::InvalidFile)?;
-        source.checked_post(channel, post, file)
-    }
-
     pub(crate) async fn viewer_file(
         &self,
         post: &str,
@@ -220,49 +162,6 @@ impl super::RestConnection {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn published_text_requires_a_live_post_with_the_selected_attachment() {
-        let post = "p".repeat(26);
-        let channel = "c".repeat(26);
-        let file = "f".repeat(26);
-        let root = "r".repeat(26);
-        let source = json!({"id":post,"channel_id":channel,"file_ids":[file],"root_id":root,"create_at":100,"delete_at":0});
-        let check = |value| {
-            serde_json::from_value::<AttachmentPost>(value)
-                .ok()?
-                .checked_post(&channel, &post, &file)
-                .ok()
-        };
-        assert_eq!(
-            check(source.clone()),
-            Some(DocumentPost {
-                root: Some(root),
-                created: 100
-            })
-        );
-        let mut top = source.clone();
-        top["root_id"] = json!("");
-        assert_eq!(
-            check(top),
-            Some(DocumentPost {
-                root: None,
-                created: 100
-            })
-        );
-        for (field, invalid) in [
-            ("id", json!(channel)),
-            ("channel_id", json!(post)),
-            ("file_ids", json!([])),
-            ("delete_at", json!(1)),
-            ("root_id", json!(post)),
-            ("root_id", json!("invalid")),
-        ] {
-            let mut item = source.clone();
-            item[field] = invalid;
-            assert_eq!(check(item), None);
-        }
-    }
 
     #[test]
     fn only_the_selected_published_file_has_a_usable_display_name_and_media_type() {

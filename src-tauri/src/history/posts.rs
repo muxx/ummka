@@ -94,23 +94,10 @@ pub enum ChannelEventDetails {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DocumentPost {
-    pub(crate) root: Option<String>,
-    pub(crate) created: i64,
-}
-
-#[derive(Clone)]
-pub(crate) struct SignedDocument {
-    pub(crate) channel: String,
-    pub(crate) post: Option<DocumentPost>,
-    pub(crate) observation: i64,
-}
-
 #[derive(PartialEq, Eq)]
 pub(crate) enum DocumentAccess {
     Denied,
-    NeedsDescriptor(i64),
+    NeedsDescriptor,
     RefreshPost(String),
     Granted {
         channel: String,
@@ -1112,97 +1099,79 @@ impl AccountHistory {
         })
     }
 
-    /// Authorize the attachment, its post and the signed scope in one SQLite snapshot.
+    pub(crate) fn document_observation(&mut self) -> Result<i64, HistoryError> {
+        self.read(|tx| Ok(reactions::projection(tx).optional()?.unwrap_or_default()))
+    }
+
+    /// Check the published attachment and any denials since this viewer opened in one snapshot.
     pub(crate) fn document_access(
         &mut self,
         post: Option<&str>,
         file: &str,
-        signed: Option<&SignedDocument>,
+        descriptor_channel: Option<&str>,
+        opened: i64,
     ) -> Result<DocumentAccess, HistoryError> {
         if post.is_some_and(|id| !is_mattermost_id(id)) {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| {
-            let local = if let Some(id) = post {
-                if super::read_access::known_hidden(tx, id)? {
-                    return Ok(DocumentAccess::Denied);
-                }
-                tx.prepare_cached(READ)?
-                    .query_row([id], StoredPost::from_row)
-                    .optional()?
-            } else {
-                None
-            };
             let id = post.unwrap_or_default();
-            let root = signed
-                .and_then(|s| s.post.as_ref())
-                .and_then(|p| p.root.as_deref());
-            let attachment = local.as_ref().and_then(|row| row.text_attachment(file));
-            let channel = local
-                .as_ref()
-                .map(|p| p.channel_id.as_str())
-                .or_else(|| signed.map(|s| s.channel.as_str()));
-            if let Some(channel) = channel {
-                if channel_post_revoked(tx, channel, id, root)? {
+            let local = tx.prepare_cached(READ)?
+                .query_row([id], StoredPost::from_row).optional()?;
+            let (body_channel, denied, confirmed) = tx.prepare_cached(
+                "SELECT channel_id,denied_at,confirmed_at FROM history_body_access WHERE post_id=?1",
+            )?.query_row([id], |r| Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+            ))).optional()?.unwrap_or_default();
+            let channel = local.as_ref().map(|p| p.channel_id.as_str())
+                .or(body_channel.as_deref())
+                .or(descriptor_channel);
+            let Some(channel) = channel else {
+                return Ok(DocumentAccess::NeedsDescriptor);
+            };
+            let root = local.as_ref().and_then(|p| p.root_id.as_deref());
+            if descriptor_channel.is_some_and(|c| c != channel)
+                || denied.is_some_and(|order| order > opened)
+                || last_channel_invalidation(tx, channel)?.is_some_and(|order| order > opened)
+                || channel_post_revoked(tx, channel, id, root)?
+            {
+                return Ok(DocumentAccess::Denied);
+            }
+            use super::directory::DocumentTeamAccess;
+            match super::directory::document_team_access(tx, channel)? {
+                DocumentTeamAccess::Departed => return Ok(DocumentAccess::Denied),
+                DocumentTeamAccess::ConfirmAfter(order) if order > opened => {
                     return Ok(DocumentAccess::Denied);
                 }
-                use super::directory::DocumentTeamAccess;
-                match super::directory::document_team_access(tx, channel)? {
-                    DocumentTeamAccess::Departed => return Ok(DocumentAccess::Denied),
-                    DocumentTeamAccess::ConfirmAfter(departure) => {
-                        if signed.is_some_and(|proof| proof.observation < departure) {
-                            return Ok(DocumentAccess::Denied);
-                        }
-                        if local.is_some() {
-                            let confirmed = tx.prepare_cached(
-                                "SELECT 1 FROM history_body_access WHERE post_id=?1 AND confirmed_at>?2"
-                            )?.exists(params![id,departure])?;
-                            if !confirmed {
-                                return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
-                            }
-                        }
-                    }
-                    DocumentTeamAccess::Current => {}
+                DocumentTeamAccess::ConfirmAfter(order)
+                    if post.is_some() && confirmed.is_none_or(|stamp| stamp <= order) => {
+                    return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
                 }
-                if attachment == Some(false)
-                    || local.as_ref().is_some_and(|row| {
-                        signed.is_some_and(|s| {
-                            s.channel != row.channel_id || row.root_id.as_deref() != root
-                        })
-                    })
-                {
+                _ => {}
+            }
+            if post.is_some() {
+                let Some(row) = local.as_ref() else {
+                    return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
+                };
+                if super::read_access::document_cutoff(tx, channel, id, root, row.create_at, opened)? {
                     return Ok(DocumentAccess::Denied);
                 }
-                if let Some(proof) = signed {
-                    if last_channel_invalidation(tx, channel)?
-                        .is_some_and(|order| order > proof.observation)
-                    {
-                        return Ok(DocumentAccess::Denied);
-                    }
-                    if let Some(post) = &proof.post
-                        && super::read_access::document_cutoff(
-                            tx,
-                            channel,
-                            id,
-                            root,
-                            post.created,
-                            proof.observation,
-                        )?
-                    {
-                        return Ok(DocumentAccess::Denied);
-                    }
+                if super::read_access::known_hidden(tx, id)? {
+                    return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
                 }
-                if signed.is_some() || attachment == Some(true) {
-                    return Ok(DocumentAccess::Granted {
-                        channel: channel.to_owned(),
-                        membership: membership_revision(tx, channel)?,
-                        deletion: deletion_revision(tx, channel)?,
-                    });
+                match row.text_attachment(file) {
+                    Some(false) => return Ok(DocumentAccess::Denied),
+                    None => return Ok(DocumentAccess::RefreshPost(channel.to_owned())),
+                    Some(true) => {}
                 }
             }
-            Ok(DocumentAccess::NeedsDescriptor(
-                reactions::projection(tx).optional()?.unwrap_or_default(),
-            ))
+            Ok(DocumentAccess::Granted {
+                channel: channel.to_owned(),
+                membership: membership_revision(tx, channel)?,
+                deletion: deletion_revision(tx, channel)?,
+            })
         })
     }
 

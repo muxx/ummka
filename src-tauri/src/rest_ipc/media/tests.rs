@@ -78,6 +78,24 @@ impl Fixture {
         .await
     }
 
+    async fn confirm_reply(&self) {
+        self.store_post(
+            1,
+            Some(ROOT),
+            json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"table.csv"}]}),
+        )
+        .await;
+    }
+
+    async fn discover_post(&self, server: &Server, operation: ResourceId) {
+        let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(self.read(true, operation), server.describe(POST))
+        })
+        .await
+        .unwrap();
+        assert!(matches!(read, Err(Error::RefreshPost(channel)) if channel == CHANNEL));
+    }
+
     async fn observe_post(&self, version: i64, attached: bool) {
         let attachments = if attached {
             json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"table.csv"}]})
@@ -90,7 +108,7 @@ impl Fixture {
     async fn store_post(&self, version: i64, root: Option<&str>, attachments: serde_json::Value) {
         let post = serde_json::from_value(json!({
             "kind":"save","id":POST,"rootId":root,"channelId":CHANNEL,"userId":USER,
-            "createAt":1,"updateAt":version,"editAt":0,"type":"","message":"",
+            "createAt":100,"updateAt":100+version,"editAt":0,"type":"","message":"",
             "hashtags":"","isPinned":false,"attachments":attachments
         }))
         .unwrap();
@@ -260,15 +278,6 @@ impl Server {
         .await;
     }
 
-    async fn confirm_reply(&self) {
-        let post = json!({"id":POST,"channel_id":CHANNEL,"root_id":ROOT,"create_at":100,"delete_at":0,"file_ids":[FILE]});
-        respond(
-            &mut self.request(&format!("posts/{POST}")).await,
-            &post.to_string(),
-        )
-        .await;
-    }
-
     async fn original_request(&self) -> Transfer {
         #[cfg(target_os = "android")]
         respond(
@@ -297,6 +306,38 @@ async fn standalone_document_needs_a_signed_descriptor_and_is_unavailable_offlin
     assert_eq!(result.unwrap(), "# Notes");
     drop(server);
     assert!(matches!(read(false).await, Err(Error::Unavailable)));
+}
+
+#[tokio::test]
+async fn search_and_id_only_previews_require_stored_file_details_then_reopen_offline() {
+    for id_only in [false, true] {
+        let (f, server) = network_fixture().await;
+        let open = f.operation();
+        if id_only {
+            f.store_post(1, Some(ROOT), json!({"fileIds":[FILE]})).await;
+            assert!(
+                matches!(f.read(true, open).await, Err(Error::RefreshPost(channel)) if channel == CHANNEL)
+            );
+        } else {
+            f.discover_post(&server, open).await;
+        }
+        assert!(matches!(
+            f.read(false, f.operation()).await,
+            Err(Error::Unavailable)
+        ));
+        f.confirm_reply().await;
+        let bytes = async {
+            respond(&mut server.original_request().await, "a,b").await;
+        };
+        let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(f.read(true, open), bytes)
+        })
+        .await
+        .unwrap();
+        assert_eq!(read.unwrap(), "a,b");
+        drop(server);
+        assert_eq!(f.read(false, f.operation()).await.unwrap(), "a,b");
+    }
 }
 
 #[tokio::test]
@@ -359,11 +400,11 @@ async fn pending_text_reads_honor_channel_post_and_thread_revocations() {
                 .await;
             }
             let operation = f.operation();
+            if !cached {
+                f.discover_post(&server, operation).await;
+                f.confirm_reply().await;
+            }
             let serve = async {
-                if !cached {
-                    server.describe(POST).await;
-                    server.confirm_reply().await;
-                }
                 let mut stream = server.original_request().await;
                 session(&f.view(), f.rid)
                     .unwrap()
@@ -410,24 +451,22 @@ async fn uncached_reply_honors_its_deleted_root_during_metadata_lookup_and_on_re
         let info = json!({"id":FILE,"post_id":POST,"channel_id":CHANNEL,
                           "name":"notes.md","mime_type":"text/markdown"});
         respond(&mut metadata, &info.to_string()).await;
-        server.confirm_reply().await;
     };
     let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::join!(f.read(true, operation), serve)
     })
     .await
     .unwrap();
-    assert!(matches!(read, Err(Error::Unavailable)));
-    let retry = async {
-        server.describe(POST).await;
-        server.confirm_reply().await;
-    };
-    let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::join!(f.read(true, operation), retry)
-    })
-    .await
-    .unwrap();
-    assert!(matches!(read, Err(Error::Unavailable)));
+    assert!(matches!(read, Err(Error::RefreshPost(channel)) if channel == CHANNEL));
+    f.confirm_reply().await;
+    assert!(matches!(
+        f.read(true, operation).await,
+        Err(Error::Unavailable)
+    ));
+    assert!(matches!(
+        f.read(true, f.operation()).await,
+        Err(Error::Unavailable)
+    ));
 }
 
 #[tokio::test]
@@ -435,9 +474,9 @@ async fn signed_text_read_observes_a_new_body_denial_and_a_later_confirmed_post(
     use crate::rest_ipc::history::{begin_channel_history_load, store_channel_history_changes};
     let (f, server) = network_fixture().await;
     let operation = f.operation();
+    f.discover_post(&server, operation).await;
+    f.confirm_reply().await;
     let serve = async {
-        server.describe(POST).await;
-        server.confirm_reply().await;
         let mut original = server.original_request().await;
         let load = begin_channel_history_load(f.view(), f.rid, CHANNEL.into())
             .await
@@ -464,13 +503,21 @@ async fn signed_text_read_observes_a_new_body_denial_and_a_later_confirmed_post(
         f.read(false, operation).await,
         Err(Error::Unavailable)
     ));
+    let retry = f.operation();
+    assert!(
+        matches!(f.read(true, retry).await, Err(Error::RefreshPost(channel)) if channel == CHANNEL)
+    );
     f.store_post(
         2,
         Some(ROOT),
         json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"table.csv"}]}),
     )
     .await;
-    assert_eq!(f.read(false, operation).await.unwrap(), "a,b");
+    assert_eq!(f.read(false, retry).await.unwrap(), "a,b");
+    assert!(matches!(
+        f.read(true, operation).await,
+        Err(Error::Unavailable)
+    ));
 }
 
 #[tokio::test]
@@ -482,9 +529,15 @@ async fn signed_document_rechecks_the_current_attachment_and_ordered_history_lim
             f.store_post(1, Some(ROOT), json!({"fileIds":[FILE]})).await;
         }
         let operation = f.operation();
+        if change == "remove" {
+            assert!(
+                matches!(f.read(true, operation).await, Err(Error::RefreshPost(channel)) if channel == CHANNEL)
+            );
+        } else {
+            f.discover_post(&server, operation).await;
+        }
+        f.confirm_reply().await;
         let serve = async {
-            server.describe(POST).await;
-            server.confirm_reply().await;
             let mut original = server.original_request().await;
             if change == "remove" {
                 f.store_post(2, Some(ROOT), json!({"fileIds":[],"files":[]}))
@@ -577,6 +630,7 @@ async fn team_departure_revokes_pending_and_offline_private_channel_documents() 
         })
         .await
         .unwrap();
+    let op = f.operation();
     assert!(matches!(f.read(false, op).await, Err(Error::Unavailable)));
     assert!(
         matches!(f.read(true, op).await, Err(Error::RefreshPost(channel)) if channel == CHANNEL)
