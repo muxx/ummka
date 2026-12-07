@@ -7,7 +7,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { usesMacOSOverlay } from "../build-platform.ts";
+import {
+  hasPrimaryShortcutModifier,
+  usesCommandKey,
+} from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ResultStepFailure } from "../entry/use-result-browser.ts";
@@ -160,9 +163,7 @@ export function CollectionResultSteps({
       event.isComposing ||
       event.altKey ||
       event.code !== "KeyG" ||
-      !(usesMacOSOverlay
-        ? event.metaKey && !event.ctrlKey
-        : event.ctrlKey && !event.metaKey) ||
+      !hasPrimaryShortcutModifier(event) ||
       document.querySelector("dialog[open]")
     )
       return;
@@ -183,7 +184,7 @@ export function CollectionResultSteps({
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
   }, []);
-  const shortcut = usesMacOSOverlay ? "Meta+G" : "Control+G";
+  const shortcut = usesCommandKey ? "Meta+G" : "Control+G";
   const explanation = useId();
   const prev = search ? text.searchPrevious : text.previous;
   const next = search ? text.searchNext : text.next;

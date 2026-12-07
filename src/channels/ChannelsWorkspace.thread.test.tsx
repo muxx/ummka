@@ -92,7 +92,10 @@ import {
 import * as channelHistoryReader from "./use-channel-timeline.ts";
 import * as workspaceSearch from "./use-workspace-search.tsx";
 import { createWorkingDraftList } from "./working-draft-list.ts";
-import { mockedProfileRefresh } from "./workspace-dom.test-utils.ts";
+import {
+  mockedProfileRefresh,
+  workspaceCommandModifier,
+} from "./workspace-dom.test-utils.ts";
 
 function mockPointerHit(hit: () => Element) {
   const descriptor = Object.getOwnPropertyDescriptor(
@@ -12845,8 +12848,7 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
   const shortcut = {
     key: "k",
     code: "KeyK",
-    ctrlKey: buildPlatform.isAndroid,
-    metaKey: !buildPlatform.isAndroid,
+    ...workspaceCommandModifier(),
   };
   fireEvent.keyDown(document, shortcut);
   expect(document.querySelector(".quick-switch-dialog[open]")).toBeNull();
@@ -19125,6 +19127,8 @@ test.skipIf(!usesMacOSOverlay)(
 );
 
 test("the desktop Find shortcut focuses the scoped query and preserves its draft", async () => {
+  const command = buildPlatform.targetPlatform === "darwin";
+  vi.spyOn(buildPlatform, "usesMacOSOverlay", "get").mockReturnValue(!command);
   const account = mount(true);
   const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #General…",
@@ -19132,14 +19136,14 @@ test("the desktop Find shortcut focuses the scoped query and preserves its draft
   const shortcut = {
     code: "KeyF",
     key: "а",
-    metaKey: usesMacOSOverlay,
-    ctrlKey: !usesMacOSOverlay,
+    metaKey: command,
+    ctrlKey: !command,
   };
   composer.focus();
   for (const modifiers of [
     { altKey: true },
     { metaKey: true, ctrlKey: true },
-    { metaKey: !usesMacOSOverlay, ctrlKey: usesMacOSOverlay },
+    { metaKey: !command, ctrlKey: command },
     { isComposing: true },
   ]) {
     expect(fireEvent.keyDown(composer, { ...shortcut, ...modifiers })).toBe(
@@ -19172,18 +19176,34 @@ test("the desktop Find shortcut focuses the scoped query and preserves its draft
 });
 
 test("the conversation shortcut leaves Quick Switch in control", async () => {
+  const command = buildPlatform.targetPlatform === "darwin";
+  vi.spyOn(buildPlatform, "usesMacOSOverlay", "get").mockReturnValue(!command);
   mount(true, true);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Find a channel" }),
+  const trigger = await screen.findByRole("button", { name: "Find a channel" });
+  expect(trigger.getAttribute("aria-keyshortcuts")).toBe(
+    command ? "Meta+K" : "Control+K",
   );
+  expect(trigger.querySelector("kbd")?.textContent).toBe(
+    command ? "⌘K" : "Ctrl+K",
+  );
+  fireEvent.keyDown(trigger, {
+    code: "KeyK",
+    metaKey: !command,
+    ctrlKey: command,
+  });
+  expect(screen.queryByRole("dialog", { name: "Find a channel" })).toBeNull();
+  fireEvent.keyDown(trigger, {
+    code: "KeyK",
+    metaKey: command,
+    ctrlKey: !command,
+  });
   const chooser = await screen.findByRole("dialog", { name: "Find a channel" });
   const field = within(chooser).getByRole("combobox");
   fireEvent.keyDown(field, {
     code: "KeyF",
     key: "F",
     shiftKey: true,
-    metaKey: usesMacOSOverlay,
-    ctrlKey: !usesMacOSOverlay,
+    ...workspaceCommandModifier(),
   });
   expect(screen.getAllByRole("dialog")).toEqual([chooser]);
   expect(document.activeElement).toBe(field);

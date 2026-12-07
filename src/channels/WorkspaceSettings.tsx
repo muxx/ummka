@@ -11,7 +11,7 @@ import { version } from "../../package.json";
 import AppearanceEditor from "../appearance/AppearanceEditor";
 import { AppearanceMark } from "../appearance/AppearanceMark";
 import { windowAppearance } from "../appearance/window";
-import { isMobile, usesMacOSOverlay } from "../build-platform";
+import { isMobile, usesCommandKey } from "../build-platform";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog";
 import { WindowSelect } from "../controls/WindowSelect";
 import { saveDeviceSpelling, useDeviceSpelling } from "../device/spelling";
@@ -448,7 +448,7 @@ export default function WorkspaceSettings({
 
 function KeyboardShortcuts({ language }: { language: EntryLanguage }) {
   const ru = language === "ru",
-    mod = usesMacOSOverlay ? "⌘" : "Ctrl";
+    mod = usesCommandKey ? "⌘" : "Ctrl";
   const items = [
     [ru ? "Открыть настройки" : "Open settings", mod + " ,"],
     [
