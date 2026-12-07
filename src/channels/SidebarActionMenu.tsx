@@ -1,4 +1,11 @@
-import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
@@ -278,6 +285,8 @@ export function SidebarMenuItem({
   icon,
   label,
   detail,
+  description,
+  unavailable,
   current,
   tile,
   option,
@@ -285,9 +294,11 @@ export function SidebarMenuItem({
   disabled,
   destructive,
 }: {
-  icon: keyof typeof paths;
+  icon: keyof typeof paths | ReactElement;
   label: string;
   detail?: string;
+  description?: string;
+  unavailable?: boolean;
   current?: boolean;
   tile?: boolean;
   option?: string;
@@ -295,22 +306,34 @@ export function SidebarMenuItem({
   disabled?: boolean;
   destructive?: boolean;
 }) {
+  const descriptionId = useId();
   return (
     <button
       type="button"
       className={tile ? "channel-favorite-tile" : "collection-channel-action"}
       data-destructive={destructive || undefined}
       data-sidebar-menu-option={option ?? ""}
-      aria-label={detail ? `${label} ${detail}` : undefined}
+      aria-label={
+        description ? label : detail ? `${label} ${detail}` : undefined
+      }
+      aria-describedby={description ? descriptionId : undefined}
+      aria-disabled={unavailable || undefined}
       aria-current={current || undefined}
       disabled={disabled}
-      onClick={(event) => onClick(event.detail === 0)}
+      onClick={(event) => {
+        if (!unavailable) onClick(event.detail === 0);
+      }}
     >
-      <SidebarActionIcon name={icon} />
+      {typeof icon === "string" ? <SidebarActionIcon name={icon} /> : icon}
       <span>
         {label}
-        {detail && (
-          <small className="sidebar-action-menu__detail">{detail}</small>
+        {(description || detail) && (
+          <small
+            id={description ? descriptionId : undefined}
+            className="sidebar-action-menu__detail"
+          >
+            {description ?? detail}
+          </small>
         )}
       </span>
       {current && (
