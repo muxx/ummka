@@ -3769,6 +3769,10 @@ export function webviewServers(
           "attachment-search-results",
           "recipient-picker-ime-back",
           "presence-back",
+          "account-notifications-start",
+          "account-notifications-finish",
+          "live-notification-write",
+          ...Array.from({ length: 3 }, () => "live-notification-read"),
           "own-profile-start",
           "own-profile-finish",
           "own-profile-ime",
@@ -3892,6 +3896,26 @@ export function webviewServers(
       assert.equal(name, ["warning", "form"][presenceBack.length]);
       if (!(await press(pressWorkspaceBack))) return;
       presenceBack.push(name);
+    } else if (
+      step === "account-notifications-start" ||
+      step === "account-notifications-finish"
+    ) {
+      assert(!visits.includes(step));
+      if (step === "account-notifications-start") {
+        liveVisibility.accountNotifications = {
+          desktop: "mention",
+          desktop_sound: "true",
+          desktop_notification_sound: "Bing",
+          "plugin.fixture": "unchanged",
+        };
+      } else {
+        assert.equal(
+          liveVisibility.accountNotifications?.desktop_notification_sound,
+          "Ripple",
+        );
+        delete liveVisibility.accountNotifications;
+      }
+      visits.push(step);
     } else if (step === "own-profile-start" || step === "own-profile-finish") {
       assert(!visits.includes(step));
       assert.equal(

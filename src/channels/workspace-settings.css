@@ -145,6 +145,40 @@
 .settings-fields .window-select__reason {
   flex-basis: 100%;
 }
+.account-notifications section .window-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 8px;
+}
+.account-notifications .window-select__label {
+  font-weight: normal;
+}
+.account-notifications section .window-select__trigger {
+  width: min(16rem, 55%);
+  background: var(--canvas);
+  border-color: var(--field-border);
+}
+.account-notifications .settings-check small {
+  display: block;
+  color: var(--muted);
+}
+.workspace-settings__body[data-compact]
+  .account-notifications
+  section
+  .window-select {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-inline: 0;
+}
+.workspace-settings__body[data-compact]
+  .account-notifications
+  section
+  .window-select__trigger {
+  width: 100%;
+}
 .settings-shortcuts {
   margin: 0;
 }

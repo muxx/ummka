@@ -18,7 +18,10 @@ import {
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
-import { checkOwnProfileEditor } from "./own-profile-editor.ts";
+import {
+  checkAccountNotifications,
+  checkOwnProfileEditor,
+} from "./own-profile-editor.ts";
 import { checkDesktopEditPaste } from "./own-published-post.ts";
 import {
   verifyAttachmentReturn,
@@ -1046,6 +1049,9 @@ export async function checkDesktopBack(port: string, server: string) {
   );
   await fixtureStep("browser-own-profile-editor", () =>
     checkOwnProfileEditor(host, channel, port),
+  );
+  await fixtureStep("browser-account-notifications", () =>
+    checkAccountNotifications(host, channel, port),
   );
   const opener = within(town).getByRole("button", { name: "Message actions" });
   await fixtureStep("open-desktop-thread", () =>

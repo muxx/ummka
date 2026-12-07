@@ -187,6 +187,7 @@ export type WorkspaceFixtureState = {
   customCategoryDrag?: boolean;
   townFavorite?: boolean;
   checkedOwnPresence?: boolean;
+  accountNotifications?: Record<string, string>;
   ownProfileActive?: boolean;
   ownProfile?: {
     reads: number;
@@ -289,6 +290,31 @@ export async function respondToWorkspace(
       },
       name ? "live-composer-mention-people" : "live-composer-mention-empty",
     );
+  }
+  if (
+    visible?.accountNotifications &&
+    (path === "users/me" || path === "users/me/patch")
+  ) {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    const props = visible.accountNotifications;
+    if (path === "users/me") {
+      assert.equal(req.method, "GET");
+      return json(
+        { id: member, notify_props: props },
+        "live-notification-read",
+      );
+    }
+    assert.equal(req.method, "PUT");
+    const patch = await readJson(req);
+    assert.deepEqual(patch, {
+      notify_props: {
+        ...props,
+        desktop_sound: "true",
+        desktop_notification_sound: "Ripple",
+      },
+    });
+    props.desktop_notification_sound = "Ripple";
+    return json({ id: member, notify_props: props }, "live-notification-write");
   }
   if (
     visible?.ownProfileActive &&
