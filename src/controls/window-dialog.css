@@ -23,14 +23,14 @@
 }
 @media (hover: hover) {
   .window-dialog
-    .form-action:where(:not([data-tone])):hover:not(
-      :disabled,
+    .form-action:not([data-tone]):hover:not(:disabled):not(
       [aria-disabled="true"]
     ) {
     background: var(--row-hover);
   }
 }
-.window-dialog .form-action:is(:disabled, [aria-disabled="true"]) {
+.window-dialog .form-action:disabled,
+.window-dialog .form-action[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }

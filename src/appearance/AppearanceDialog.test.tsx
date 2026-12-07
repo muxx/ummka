@@ -136,25 +136,28 @@ test.each([
   },
 );
 
-test("each failed apply reveals feedback within the form and keeps button focus", () => {
-  open("en");
-  const status = screen.getByRole("status");
-  const fields = status.parentElement;
-  if (!fields) throw Error("Missing scrollable appearance fields");
-  Object.defineProperty(fields, "scrollHeight", { value: 275 });
-  const apply = screen.getByRole("button", { name: "Apply colors" });
-  fireEvent.change(screen.getByLabelText("Selected channel"), {
-    target: { value: auroraColors.light.navigation },
-  });
-  apply.focus();
-  fireEvent.click(apply);
-  expect(fields.scrollTop).toBe(275);
-  expect(document.activeElement).toBe(apply);
-  fields.scrollTop = 0;
-  fireEvent.click(apply);
-  expect(fields.scrollTop).toBe(275);
-  expect(document.activeElement).toBe(apply);
-});
+test.each([auroraColors.light.navigation, auroraColors.light.selected])(
+  "each apply of %s reveals feedback and keeps button focus",
+  (value) => {
+    open("en");
+    const status = screen.getByRole("status");
+    const fields = status.parentElement;
+    if (!fields) throw Error("Missing scrollable appearance fields");
+    Object.defineProperty(fields, "scrollHeight", { value: 275 });
+    const apply = screen.getByRole("button", { name: "Apply colors" });
+    fireEvent.change(screen.getByLabelText("Selected channel"), {
+      target: { value },
+    });
+    apply.focus();
+    fireEvent.click(apply);
+    expect(fields.scrollTop).toBe(275);
+    expect(document.activeElement).toBe(apply);
+    fields.scrollTop = 0;
+    fireEvent.click(apply);
+    expect(fields.scrollTop).toBe(275);
+    expect(document.activeElement).toBe(apply);
+  },
+);
 
 test("an open editor tracks another window and keeps a failed save available for retry", () => {
   open("ru");

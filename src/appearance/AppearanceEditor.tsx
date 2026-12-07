@@ -117,8 +117,9 @@ export default function AppearanceEditor({
   }
   useLayoutEffect(() => {
     const scroll = fields.current;
-    if (error && scroll) scroll.scrollTop = scroll.scrollHeight;
-  }, [error]);
+    if (scroll && (error || applied?.key === paletteKey))
+      scroll.scrollTop = scroll.scrollHeight;
+  }, [error, applied, paletteKey]);
   function edit(action: () => void) {
     setApplied(null);
     try {
