@@ -615,7 +615,8 @@ function ThreadContent({
       state.root &&
       !state.unavailable &&
       (state.up.status === "ready" || state.up.status === "end") &&
-      (state.down.status === "ready" || state.down.status === "end"),
+      (state.down.status === "end" ||
+        (!replyToRead && state.down.status === "ready")),
   );
   const [failedTarget, setFailedTarget] = useState<string>();
   const [checkingVisit, setCheckingVisit] = useState<ThreadReadVisit>();

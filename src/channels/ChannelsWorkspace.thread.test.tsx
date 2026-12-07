@@ -9921,6 +9921,29 @@ test.each(["before", "after"] as const)(
       cursor(anchor),
     );
     expect(pane.scrollTop).toBe(42);
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    const last = {
+      ...peer,
+      id: "l".repeat(26),
+      createAt: 500,
+      message: "Last reply beyond the forward gap",
+    };
+    account.readThreadPage.mockResolvedValueOnce({
+      ...page,
+      replies: [last],
+      next: null,
+    });
+    const edge = pane.querySelector('[data-thread-edge="down"]');
+    const load = edge && intersections.get(edge);
+    if (!load) throw Error("Missing final forward intersection");
+    await act(async () => load());
+    await thread.findByText(last.message);
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    expect(account.markFollowedThreadRead.mock.lastCall?.[2]).toBeGreaterThan(
+      last.createAt,
+    );
   },
 );
 
