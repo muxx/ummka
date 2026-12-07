@@ -502,14 +502,14 @@ impl PostChange {
 pub(super) fn advance_deletion_revision(
     tx: &Transaction<'_>,
     channel: &str,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<i64> {
     let observation = reserve_observation(tx)?;
     tx.execute(
         "INSERT INTO history_channel_deletion (channel_id, revision, observation) VALUES (?1, 1, ?2)
          ON CONFLICT(channel_id) DO UPDATE SET revision = revision + 1, observation=excluded.observation",
         params![channel, observation],
     )?;
-    Ok(())
+    Ok(observation)
 }
 
 fn deletion_revision(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<i64> {
@@ -1037,14 +1037,16 @@ impl AccountHistory {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| {
-            if let Some(team) = source_team
-                && !tx.prepare_cached(
-                    "SELECT 1 FROM joined_team t LEFT JOIN permalink_team_departure d USING(team_id)
-                     WHERE t.name=?1 AND (d.observation IS NULL OR d.observation <
-                         (SELECT confirmed_at FROM history_body_access WHERE post_id=?2))"
-                )?.exists(params![team,id])?
-            {
-                return Ok(None);
+            if let Some(name) = source_team {
+                let Some(team) = super::departure::joined_permalink_team(tx, member_channel, name)? else {
+                    return Ok(None);
+                };
+                if tx.prepare_cached(
+                    "SELECT 1 FROM permalink_team_departure WHERE team_id=?1 AND observation >=
+                     coalesce((SELECT confirmed_at FROM history_body_access WHERE post_id=?2),0)"
+                )?.exists(params![team,id])? {
+                    return Ok(None);
+                }
             }
             if let Some(channel) = member_channel
                 && (super::departure::is_departed(tx, channel)? || tx.query_row(

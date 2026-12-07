@@ -16,6 +16,7 @@ import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { copyToClipboard, useClipboardGrant } from "./post-action-scope.ts";
 import { firstGrapheme } from "./profile-initials.ts";
 import { profileLocalClock, profileTimeCopy } from "./profile-local-time.ts";
+import { useMinuteClock } from "./use-minute-clock.ts";
 import type { OwnPresence } from "./use-own-presence.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./profile-card.css";
@@ -249,17 +250,7 @@ function ProfileLocalTime({
     () => profileLocalClock(language, timeZone, readerZone, hourCycle),
     [language, timeZone, readerZone, hourCycle],
   );
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      const time = Date.now();
-      setNow(time);
-      timer = setTimeout(tick, 60_000 - (time % 60_000));
-    };
-    tick();
-    return () => clearTimeout(timer);
-  }, []);
+  const now = useMinuteClock();
   const { clock, difference } = format(now);
   const text = profileTimeCopy[language];
   return (

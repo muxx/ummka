@@ -239,8 +239,31 @@ export function useWorkspaceThreadInbox(
     setSelection(null);
     setListReturn(undefined);
   }, [accessDenied, discardSelection, inbox]);
-  useEffect(() => {
-    if (online && inbox) void inbox.refreshReadState();
+  const followedUpdate = useRef<() => void>(undefined);
+  useLayoutEffect(() => {
+    if (!online || !inbox) return;
+    const owner = new AbortController();
+    let running = false;
+    let dirty = false;
+    const refresh = async () => {
+      dirty = true;
+      if (running) return;
+      running = true;
+      try {
+        while (dirty && !owner.signal.aborted) {
+          dirty = false;
+          await inbox.checkReadState(owner.signal);
+        }
+      } finally {
+        running = false;
+      }
+    };
+    followedUpdate.current = refresh;
+    void refresh();
+    return () => {
+      followedUpdate.current = undefined;
+      owner.abort();
+    };
   }, [online, inbox]);
   useEffect(() => {
     for (const status of [state?.page.status, state?.totals.status]) {
@@ -549,6 +572,7 @@ export function useWorkspaceThreadInbox(
         : "waiting";
   return {
     model: inbox,
+    refreshAfterActivity: () => followedUpdate.current?.(),
     windows,
     state,
     opened: Boolean(inbox && visited.current),

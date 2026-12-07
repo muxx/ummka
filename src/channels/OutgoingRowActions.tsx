@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import "../controls/text-action.css";
 import { isAndroid } from "../build-platform.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { outgoingCopy } from "./outgoing-copy.ts";
@@ -23,7 +24,6 @@ type Props = {
   resend: WorkspaceConnection["resendPost"];
   refresh: () => void;
   accepted?: DraftSendContext["acceptedReply"];
-  notify: (message: string) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 
@@ -35,7 +35,6 @@ export function OutgoingRowActions({
   resend,
   refresh,
   accepted,
-  notify,
   sessionIssue,
 }: Props) {
   const scope = useContext(PostActionScope);
@@ -82,15 +81,17 @@ export function OutgoingRowActions({
       if (outcome?.kind === "accepted" && outcome.post.id)
         accepted?.(outcome.post.id, post.pendingId);
       if (outcome?.kind === "unauthorized") sessionIssue("unauthorized");
-      else if (result.kind === "unavailable") notify(copy.changed);
-      else if (result.kind === "offline") notify(copy.offline);
+      else if (result.kind === "unavailable")
+        scope?.notify(pane, copy.changed, "error");
+      else if (result.kind === "offline")
+        scope?.notify(pane, copy.offline, "error");
     } catch (error) {
       if (!pane?.isConnected) return;
       refresh();
       const reason = workspaceFailure(error, "storage");
       if (reason === "session" || reason === "unauthorized")
         sessionIssue(reason);
-      else notify(copy.resendFailed);
+      else scope?.notify(pane, copy.resendFailed, "error");
     } finally {
       active.current = false;
       setBusy(false);
@@ -107,11 +108,15 @@ export function OutgoingRowActions({
   if (asking && state.actions.retry !== undefined)
     return (
       <>
-        <p id={warningId} className="timeline-delivery">
+        <p
+          id={warningId}
+          className="timeline-delivery timeline-delivery-warning"
+        >
           {copy.duplicateRisk}
         </p>
         <div className="timeline-local-actions">
           <button
+            className="text-action"
             ref={confirmButton}
             onKeyDown={cancelOnEscape}
             type="button"
@@ -122,6 +127,7 @@ export function OutgoingRowActions({
             {copy.sendAnyway}
           </button>
           <button
+            className="text-action"
             type="button"
             onKeyDown={cancelOnEscape}
             onClick={() => ask(false)}
@@ -152,7 +158,8 @@ export function OutgoingRowActions({
           post.message,
           scope?.copyGuard(button) ?? isCurrent,
         );
-        if (copied && isCurrent()) notify(copy.copied);
+        if (copied && isCurrent())
+          scope?.notify(button, copy.copied, "success");
       } else {
         const removed = await dismiss({
           pendingId: post.pendingId,
@@ -163,12 +170,14 @@ export function OutgoingRowActions({
         const refused =
           state.kind === "refused" ||
           (state.kind === "previousLogin" && state.outcome.kind === "refused");
-        notify(
+        scope?.notify(
+          pane,
           removed
             ? refused
               ? copy.removed
               : copy.removedLocally
             : copy.changed,
+          removed ? "success" : "error",
         );
         if (
           hadFocus &&
@@ -185,7 +194,12 @@ export function OutgoingRowActions({
         (failure === "session" || failure === "unauthorized")
       )
         sessionIssue(failure);
-      else notify(action === "copy" ? copy.copyFailed : copy.removeFailed);
+      else
+        scope?.notify(
+          button,
+          action === "copy" ? copy.copyFailed : copy.removeFailed,
+          "error",
+        );
     } finally {
       active.current = false;
       setBusy(false);
@@ -196,6 +210,7 @@ export function OutgoingRowActions({
     <div className="timeline-local-actions">
       {state.actions.retry !== undefined && (
         <button
+          className="text-action"
           ref={retryButton}
           type="button"
           aria-disabled={!state.actions.retry || busy}
@@ -208,6 +223,7 @@ export function OutgoingRowActions({
       )}
       {state.actions.copy && allowed && (
         <button
+          className="text-action"
           type="button"
           aria-disabled={busy}
           onClick={(e) => void act(e.currentTarget, "copy")}
@@ -217,6 +233,7 @@ export function OutgoingRowActions({
       )}
       {state.actions.dismiss && (
         <button
+          className="text-action"
           type="button"
           aria-disabled={busy}
           onClick={(e) => void act(e.currentTarget, "dismiss")}

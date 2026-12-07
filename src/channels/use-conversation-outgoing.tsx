@@ -90,7 +90,6 @@ export function useConversationOutgoing({
   sessionIssue,
 }: Props) {
   const [pages, setPages] = useState(1);
-  const [actionNotice, notify] = useState("");
   const retry = useRef<(() => void) | null>(null);
   const [slice, setSlice] = useState(emptySlice);
   const copy = outgoingCopy[locale];
@@ -231,7 +230,10 @@ export function useConversationOutgoing({
       return (
         <>
           {description && (
-            <small className="timeline-delivery">{description}</small>
+            <p className="timeline-delivery">
+              <strong>{description.title}</strong>
+              {description.detail && <> {description.detail}</>}
+            </p>
           )}
           <OutgoingRowActions
             key={JSON.stringify([
@@ -244,7 +246,6 @@ export function useConversationOutgoing({
             dismiss={connection.dismissPendingPost}
             resend={connection.resendPost}
             refresh={() => retry.current?.()}
-            notify={notify}
             accepted={accepted}
             sessionIssue={sessionIssue}
           />
@@ -253,11 +254,6 @@ export function useConversationOutgoing({
     },
     localNotice: enabled && (
       <>
-        {actionNotice && (
-          <div className="workspace-notice" role="status">
-            {actionNotice}
-          </div>
-        )}
         {slice.failed && (
           <div className="workspace-notice" role="alert">
             {copy.readFailed}

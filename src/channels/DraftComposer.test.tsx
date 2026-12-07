@@ -33,6 +33,7 @@ import {
   usePrivateMessages,
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import * as fileDrop from "./use-composer-file-drop.ts";
 import type { ComposerCommandSource } from "./use-composer-suggestions.tsx";
@@ -527,6 +528,91 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   expect(next.searchCustomEmoji).not.toHaveBeenCalled();
   expect(connection.rememberRecentEmoji).toHaveBeenCalledOnce();
   expect(next.rememberRecentEmoji).not.toHaveBeenCalled();
+});
+
+test("the opening toolbar has no focusable help link before the draft is ready", async () => {
+  const { connection } = storage();
+  let resolve!: (value: ComposerDraft) => void;
+  connection.readDraft.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  connection.readSavedComposerPreferences.mockResolvedValue({
+    formattingBarHidden: { post: false, comment: null, edit: null },
+  });
+  const preferences = observeComposerFormatting({
+    ...connection,
+    subscribeToWorkspacePreferences: () => () => {},
+    updateFormattingBarPreference: vi.fn(),
+  });
+  try {
+    const view = render(
+      <ComposerFormattingPreferences value={preferences}>
+        <PublishedLinkNavigation
+          value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+        >
+          <DraftComposer {...inputs(connection)} />
+        </PublishedLinkNavigation>
+      </ComposerFormattingPreferences>,
+    );
+    await waitFor(() =>
+      expect(
+        view.container.querySelector(
+          ".draft-opening .composer-help-placeholder",
+        ),
+      ).toBeTruthy(),
+    );
+    expect(
+      view.container.querySelector(
+        ".draft-opening a, .draft-opening textarea:not(:disabled), .draft-opening button:not(:disabled)",
+      ),
+    ).toBeNull();
+    await act(async () => resolve({ message: "", revision: null }));
+    expect(
+      view.container.querySelector(".composer-markdown-help a"),
+    ).toBeTruthy();
+  } finally {
+    preferences.close();
+  }
+});
+
+test("switching again while storage opens keeps the new location in control", async () => {
+  const { connection, rows } = storage();
+  rows.set("C/", { message: "Current destination", revision: "3" });
+  const props = inputs(connection);
+  const view = render(<DraftComposer {...props} />);
+  await field();
+  const live = view.container.querySelector(".draft-announcement[role=status]");
+  await waitFor(() => expect(live?.textContent).toBe(""));
+  let resolve!: (draft: ComposerDraft) => void;
+  connection.readDraft.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  view.rerender(<DraftComposer {...props} channelId="B" />);
+  expect(view.container.querySelector(".draft-opening[inert]")).toBeTruthy();
+  expect(screen.getByText("Открываем черновик…")).toBe(live);
+  expect(
+    view.container
+      .querySelector(".composer-preview-toggle")
+      ?.getAttribute("aria-pressed"),
+  ).toBe("false");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  view.rerender(<DraftComposer {...props} channelId="C" />);
+  const current = await field();
+  await act(async () =>
+    resolve({ message: "Late draft from B", revision: "2" }),
+  );
+  expect(live?.isConnected).toBe(true);
+  await waitFor(() => expect(live?.textContent).toBe(""));
+  expect(current.value).toBe("Current destination");
+  expect(current.isConnected).toBe(true);
+  expect(connection.saveDraft).not.toHaveBeenCalled();
+  expect(connection.submitDraft).not.toHaveBeenCalled();
 });
 
 test("leaving a channel with the emoji picker open leaves the next draft alone", async () => {
@@ -1905,13 +1991,34 @@ test("losing connectivity after handing off a command still displays its saved a
   const view = render(<DraftComposer {...props} />);
   const input = await field();
   fireEvent.change(input, { target: { value: "/me ready" } });
+  const wrap = input.closest<HTMLElement>(".draft-wrap");
+  expect.assert(wrap);
+  const first = wrap.firstElementChild;
+  const statuses = within(wrap).getAllByRole("status");
   fireEvent.click(screen.getByRole("button", { name: "Выполнить команду" }));
   await waitFor(() =>
     expect(props.sendContext.performOther).toHaveBeenCalledOnce(),
   );
+  expect(statuses).toContain(await screen.findByText("Команда выполняется…"));
+  expect(wrap.firstElementChild).toBe(first);
   view.rerender(<DraftComposer {...props} online={false} />);
+  const pending = rows.get("A/");
+  expect.assert(pending);
+  let finishRead!: () => void;
+  connection.readDraft.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      finishRead = resolve;
+    });
+    return pending;
+  });
   await act(async () => finish());
+  expect(statuses).toContain(
+    await screen.findByText(/Сервер мог выполнить команду/),
+  );
+  expect(input.readOnly).toBe(true);
+  await act(async () => finishRead());
   await screen.findByText(/Связь прервалась после передачи/);
+  expect(screen.queryByText("Команда выполняется…")).toBeNull();
   expect(input.readOnly).toBe(true);
   expect(
     screen.getByRole<HTMLButtonElement>("button", { name: "Выполнить ещё раз" })

@@ -679,7 +679,7 @@ function mount(
     ),
     retireDeliveredPosts: vi.fn().mockResolvedValue(0),
     getOutgoingPostState: (post: PendingPost) =>
-      outgoingRowState(post, false, true),
+      outgoingRowState(post, undefined, true),
     subscribeToPostActivity: vi.fn(() => () => {}),
   };
   const viewer = options.viewer ?? userId;
@@ -3153,7 +3153,15 @@ test("the workspace offers an explicit return after the last visible message is 
   pane.scrollTop = 100;
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
   row.getBoundingClientRect = () => new DOMRect(0, -8, 100, 36);
-  expect(screen.getByText("Opening draft…")).toBeTruthy();
+  expect(screen.getByText("Opening draft…").className).toBe(
+    "draft-announcement",
+  );
+  expect(
+    document.querySelector(".draft-opening[inert] .draft-box"),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("textbox", { name: "Message #General…" }),
+  ).toBeNull();
   releaseDraft();
   const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #General…",
@@ -5433,6 +5441,80 @@ test.runIf(isAndroid)(
     await act(async () => allow(true));
     expect(write).not.toHaveBeenCalled();
     expect(screen.queryByText("Message link copied.")).toBeNull();
+  },
+);
+
+test.skipIf(isAndroid)(
+  "outgoing and published clipboard actions share one workspace notice",
+  async () => {
+    const write = fixtureClipboard();
+    mount(true, true, { pending: pendingCopyPost });
+    fireEvent.click(await screen.findByRole("button", { name: "Copy text" }));
+    await screen.findByText("Text copied.");
+    const open = await rowActions(root.message);
+    fireEvent.click(open);
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Copy link" }),
+    );
+    await screen.findByText("Message link copied.");
+    expect(
+      document.querySelectorAll('.workspace-feedback[data-shown="true"]'),
+    ).toHaveLength(1);
+    write.mockRejectedValueOnce(new Error("clipboard"));
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    await screen.findByText("Couldn’t copy the text.");
+    fireEvent.click(open);
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Copy link" }),
+    );
+    const success = await screen.findByText("Message link copied.");
+    expect(success.closest(".workspace-announcement")).toBeTruthy();
+    expect(
+      screen
+        .getByText("Couldn’t copy the text.")
+        .closest('.workspace-feedback[data-shown="true"]'),
+    ).toBeTruthy();
+  },
+);
+
+test.skipIf(isAndroid).each(["save", "copy"] as const)(
+  "a %s error stays visible when the other action succeeds",
+  async (failed) => {
+    const clipboard = fixtureClipboard();
+    const account = mount(true, true, { pending: pendingCopyPost });
+    const copy = async () =>
+      fireEvent.click(await screen.findByRole("button", { name: "Copy text" }));
+    const save = async () => {
+      fireEvent.click(await rowActions(root.message));
+      fireEvent.click(
+        (await savingMenu()).getByRole("button", { name: "Save" }),
+      );
+    };
+    const refusal =
+      failed === "save"
+        ? "Couldn’t save the message. The server refused the request."
+        : "Couldn’t copy the text.";
+    if (failed === "save") {
+      account.writeSavedPost.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      await save();
+    } else {
+      clipboard.mockRejectedValueOnce(new Error("clipboard"));
+      await copy();
+    }
+    const error = await screen.findByText(refusal);
+    if (failed === "save") await copy();
+    else await save();
+    const success = await screen.findByText(
+      failed === "save"
+        ? "Text copied."
+        : "Saved. Only you can see your saved messages.",
+    );
+    expect(success.closest(".workspace-announcement")).toBeTruthy();
+    expect(
+      error.closest('.workspace-feedback[data-shown="true"]'),
+    ).toBeTruthy();
   },
 );
 
@@ -13708,7 +13790,7 @@ async function openPresence(label: string) {
   fireEvent.click(menu.getByRole("button", { name: "Status " + label }));
   return {
     owner,
-    choices: within(await screen.findByRole("dialog", { name: "Presence" })),
+    choices: within(await screen.findByRole("dialog", { name: "Status" })),
   };
 }
 test("choosing own presence with the keyboard keeps the channel draft and returns focus only after a successful save", async () => {
@@ -13718,6 +13800,23 @@ test("choosing own presence with the keyboard keeps the channel draft and return
   });
   fireEvent.change(draft, { target: { value: "Draft before menu" } });
   const { owner, choices } = await openPresence("Online");
+  expect(
+    choices
+      .getByRole("button", { name: "Online", current: true })
+      .querySelector('.presence-mark[data-presence="online"]'),
+  ).toBeTruthy();
+  expect(
+    choices.getByRole("button", {
+      name: "Invisible",
+      description: "Appear offline to others",
+    }),
+  ).toBeTruthy();
+  expect(
+    choices.getByRole("button", {
+      name: "Do not disturb",
+      description: "Pause notifications",
+    }),
+  ).toBeTruthy();
   const away = choices.getByRole("button", { name: "Away" });
   away.focus();
   await userEvent.setup().keyboard("{Enter}");
@@ -13808,7 +13907,7 @@ test("cancelling the duration and status dialogs restores each invoking control"
   expect(document.activeElement).toBe(
     choices.getByRole("button", { name: "Do not disturb" }),
   );
-  fireEvent(await screen.findByRole("dialog", { name: "Presence" }), cancel());
+  fireEvent(await screen.findByRole("dialog", { name: "Status" }), cancel());
   const account = within(await screen.findByRole("dialog"));
   expect(document.activeElement).toBe(
     account.getByRole("button", { name: "Status Away" }),
@@ -13938,6 +14037,31 @@ test("an offline user and an unavailable status keep their distinct account acti
   expect(unknown.writes).toHaveLength(0);
 });
 
+test("the status menu stays usable for an unrepresentable DND deadline", async () => {
+  const fixture = presenceFixture("away");
+  const { choices } = await openPresence("Away");
+  fixture.replyToRead("dnd", Number.MAX_SAFE_INTEGER);
+  await act(async () => fixture.readStatus("dnd"));
+  expect(
+    choices.getByRole("button", {
+      name: "Do not disturb",
+      current: true,
+      description: "Pause notifications",
+    }),
+  ).toBeTruthy();
+  fireEvent.click(choices.getByRole("button", { name: "Online" }));
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  await act(async () => fixture.writes[0].reply());
+});
+test("Out of Office is marked as current in the Status menu", async () => {
+  presenceFixture("ooo");
+  const { choices } = await openPresence("Out of office");
+  const row = choices
+    .getByText("Automatic replies are on")
+    .closest("[aria-current=true]");
+  expect(row?.textContent).toContain("Out of office");
+  expect(choices.queryByRole("button", { name: "Out of office" })).toBeNull();
+});
 test("a remote presence change updates the default focus but respects the row the user reached", async () => {
   const fixture = presenceFixture("away");
   const { choices } = await openPresence("Away");
@@ -13958,6 +14082,23 @@ test("a remote presence change updates the default focus but respects the row th
   await act(async () => fixture.readStatus("invisible"));
   expect(invisible.getAttribute("aria-current")).toBe("true");
   expect(fixture.writes).toHaveLength(0);
+});
+
+test("returning to the initial presence row keeps that keyboard choice across a remote update", async () => {
+  const fixture = presenceFixture("away");
+  const { choices } = await openPresence("Away");
+  const keyboard = userEvent.setup();
+  await keyboard.keyboard("{End}{ArrowUp}{ArrowUp}");
+  const away = choices.getByRole("button", { name: "Away" });
+  expect(document.activeElement).toBe(away);
+  await act(async () => fixture.readStatus("online"));
+  expect(
+    choices.getByRole("button", { name: "Online", current: true }),
+  ).toBeTruthy();
+  await keyboard.keyboard("{Enter}");
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  expect(fixture.writes[0].body).toEqual({ user_id: userId, status: "away" });
+  await act(async () => fixture.writes[0].reply());
 });
 
 test("the open presence menu disables selection on a missing row and returns focus to the account heading", async () => {
@@ -16554,6 +16695,10 @@ test("marking a reply in its mounted thread waits for its own receipt and preser
       expect.any(Function),
     ),
   );
+  expect(pane.getByText("Marking the thread unread…").className).toBe(
+    "post-action-announcement",
+  );
+  expect(thread.querySelector(".thread-view-status")).toBeNull();
   expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
   expect(account.recordChannelUnread).not.toHaveBeenCalled();
   fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
@@ -17318,6 +17463,52 @@ test.each([true, false])(
   },
 );
 
+test("a direct conversation stays open while a followed reply updates the Threads navigation", async () => {
+  const eventSlot: { current: OpenEventTarget | null } = { current: null };
+  const account = mount(true, true, { direct: "D", eventSlot });
+  const counts = {
+    total: 2,
+    totalUnreadThreads: 0,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  };
+  account.readFollowedThreadTotals.mockResolvedValue(counts);
+  const channel = await screen.findByText(root.message);
+  const nav = await screen.findByRole("button", { name: "Threads" });
+  expect(nav.querySelector(".workspace-unread")).toBeNull();
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...counts,
+    totalUnreadThreads: 1,
+  });
+  async function updated() {
+    const owner = eventSlot.current;
+    if (!owner) throw Error("Missing mounted conversation");
+    await act(async () =>
+      owner.apply(
+        { kind: "followedThreadsChanged", change: "updated" },
+        owner.signal,
+      ),
+    );
+  }
+  await updated();
+  expect(nav.querySelector(".workspace-unread")).toBeTruthy();
+  await updated();
+  expect(nav.getAttribute("aria-label")).toMatch(/: 1$/);
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...counts,
+    totalUnreadThreads: 1,
+    totalUnreadMentions: 2,
+  });
+  await updated();
+  expect(nav.querySelector(".workspace-count")?.textContent).toBe("2");
+  account.readFollowedThreadTotals.mockResolvedValue(counts);
+  await updated();
+  expect(nav.getAttribute("aria-label")).toBe("Threads");
+  expect(channel.isConnected).toBe(true);
+  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});
+
 test.each(["thread", "teamThreads"] as const)(
   "a remote %s read updates a shared DM in another team and preserves an open draft",
   async (scope) => {
@@ -17435,6 +17626,58 @@ test("personal channel events refresh the signed sidebar even while only the Thr
   );
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
+
+test.each(["finish", "unmount"] as const)(
+  "a held Threads refresh releases the DM and coalesces later notices until %s",
+  async (end) => {
+    const account = mount(true, true, { direct: "D", accountEvents: true });
+    await screen.findByText(root.message);
+    await screen.findByRole("button", {
+      name: /^Threads, unread discussions: 1/,
+    });
+    const held =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadTotals"]>>>();
+    const totals = {
+      total: 2,
+      totalUnreadThreads: 0,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    };
+    account.readFollowedThreadTotals
+      .mockClear()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue(totals);
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const activity = {
+      kind: "followedThreadsChanged",
+      change: "updated",
+    } as const;
+    const acknowledged = vi.fn();
+    try {
+      await act(async () => {
+        void account.deliverAccountNotice(activity).then(acknowledged);
+      });
+      await waitFor(() => expect(acknowledged).toHaveBeenCalledOnce());
+      await act(() =>
+        account.deliverAccountNotice({ kind: "posts", changes: [liveRoot] }),
+      );
+      expect(account.refreshChannelHistory).toHaveBeenCalled();
+      await act(() => account.deliverAccountNotice(activity));
+      await act(() => account.deliverAccountNotice(activity));
+      expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(1);
+      if (end === "unmount") {
+        const signal = account.readFollowedThreadTotals.mock.calls[0][1];
+        account.unmount();
+        expect(signal?.aborted).toBe(true);
+      }
+    } finally {
+      await act(async () => held.resolve(totals));
+    }
+    expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(
+      end === "finish" ? 2 : 1,
+    );
+  },
+);
 
 test.each(["thread notice", "reconnect"])(
   "retiring a %s releases the mounted Threads inbox",
@@ -18482,6 +18725,53 @@ test.skipIf(!usesMacOSOverlay)(
   },
 );
 
+test("the desktop Find shortcut focuses the scoped query and preserves its draft", async () => {
+  const account = mount(true);
+  const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  const shortcut = {
+    code: "KeyF",
+    key: "а",
+    metaKey: usesMacOSOverlay,
+    ctrlKey: !usesMacOSOverlay,
+  };
+  composer.focus();
+  for (const modifiers of [
+    { altKey: true },
+    { metaKey: true, ctrlKey: true },
+    { metaKey: !usesMacOSOverlay, ctrlKey: usesMacOSOverlay },
+    { isComposing: true },
+  ]) {
+    expect(fireEvent.keyDown(composer, { ...shortcut, ...modifiers })).toBe(
+      true,
+    );
+  }
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(fireEvent.keyDown(composer, shortcut)).toBe(!buildPlatform.isDesktop);
+  if (!buildPlatform.isDesktop) {
+    expect(screen.queryByRole("dialog")).toBeNull();
+    return;
+  }
+  const field = await screen.findByRole<HTMLInputElement>("combobox", {
+    name: "Search messages",
+  });
+  expect(field.value).toBe("in:General ");
+  fireEvent.change(field, { target: { value: "in:General shipped" } });
+  const submit = within(screen.getByRole("dialog")).getByRole("button", {
+    name: "Search",
+  });
+  submit.focus();
+  fireEvent.keyDown(submit, { ...shortcut, repeat: true });
+  expect(document.activeElement).toBe(submit);
+  fireEvent.keyDown(submit, shortcut);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("in:General shipped");
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(document.activeElement).toBe(composer);
+  expect(account.readPostSearchPage).not.toHaveBeenCalled();
+});
+
 test("the conversation shortcut leaves Quick Switch in control", async () => {
   mount(true, true);
   fireEvent.click(
@@ -18540,6 +18830,10 @@ test.each([
     fireEvent.change(keyboard, { target: { value: "on:2024-02-2" } });
     await screen.findByRole("listbox");
     fireEvent.keyDown(keyboard, shortcut);
+    expect(document.activeElement).toBe(keyboard);
+    expect(keyboard.value).toBe("on:2024-02-2");
+    fireEvent.keyDown(keyboard, { key: "Escape" });
+    fireEvent.keyDown(keyboard, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(composer);
     expect(composer.value).toBe("local message draft");

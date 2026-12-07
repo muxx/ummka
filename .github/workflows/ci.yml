@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  POSTHOG_PROJECT_TOKEN: ${{ github.ref_type == 'tag' && vars.POSTHOG_PROJECT_TOKEN || '' }}
+
 jobs:
   javascript:
     concurrency:
@@ -46,6 +49,35 @@ jobs:
           cache: npm
       - run: npm ci --omit=dev --ignore-scripts
       - run: make check-mattermost-${{ matrix.version }}
+
+  linux:
+    concurrency:
+      group: native-host-linux-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Install Linux native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          cache-bin: false
+      - run: npm ci
+      - run: make check-linux
 
   macos:
     if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'no-macos/')

@@ -174,7 +174,8 @@ export async function checkWindowEvents(
     applying = false,
     first = true,
     reconciled = false,
-    appliedRead = false;
+    appliedRead = false,
+    updatedThread = false;
   const observed = account.observeChannelEvents(async (notice, signal) => {
     if (applying) throw Error("overlapping account notifications");
     applying = true;
@@ -192,9 +193,22 @@ export async function checkWindowEvents(
         appliedRead = true;
         return;
       }
-      if (notice.kind === "reconcile") {
+      if (notice.kind === "followedThreadsChanged") {
         if (
           !appliedRead ||
+          updatedThread ||
+          reconciled ||
+          notice.change !== "updated"
+        )
+          throw Error(
+            "Unexpected followed thread update before queue replacement",
+          );
+        updatedThread = true;
+        return;
+      }
+      if (notice.kind === "reconcile") {
+        if (
+          !updatedThread ||
           replayedCount !== expectedReplay.length ||
           reconciled
         )

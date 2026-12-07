@@ -145,6 +145,7 @@ export function useWorkspaceSearch(
   const text = searchCopy[language];
   const [form, setForm] = useState<SearchForm | null>(null);
   const nextFormId = useRef(0);
+  const queryInput = useRef<HTMLInputElement>(null);
   const closeChoices = useRef<(() => boolean) | null>(null);
   const open = form !== null;
   const [pending, setPending] = useState<SearchOwner | null>(null);
@@ -566,7 +567,6 @@ export function useWorkspaceSearch(
       return true;
     },
     dismiss,
-    closeDialog,
     leaveResults,
     abortPending: navigation.cancelOpening,
     back: open
@@ -580,6 +580,10 @@ export function useWorkspaceSearch(
       room: Parameters<typeof searchChannelValue>[0] | null,
       opener: HTMLElement | null,
     ) {
+      if (open) {
+        queryInput.current?.focus();
+        return;
+      }
       if (!room) {
         edit(retainedDraft, opener);
         return;
@@ -646,6 +650,7 @@ export function useWorkspaceSearch(
           account={connection}
           team={team}
           anchor={trigger}
+          input={queryInput}
           closeChoices={closeChoices}
           nameFormat={names.format ?? "username"}
           roomName={names.roomName}

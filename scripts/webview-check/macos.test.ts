@@ -12,9 +12,23 @@ import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
 import { systemRequestChannel } from "./link-examples.ts";
 import { isGitHubHostedMac, watchWebviewSteps } from "./macos.ts";
 
-import { fullscreenReceipt } from "./macos-fullscreen.ts";
+import { fullscreenReceipt, waitForCompactFrame } from "./macos-fullscreen.ts";
 import { matchMacLinkTrace } from "./macos-links.ts";
 import { checkWebviewFailure } from "./webview-receipt.ts";
+
+test("the fullscreen receipt waits for the compact preference and reports the last stale frame", async () => {
+  const stale = "100 100 1180 750 0 0 1920 1080";
+  const values = [undefined, stale, "100 100 680 750 0 0 1920 1080"];
+  const { signal } = new AbortController();
+  await waitForCompactFrame(async () => values.shift(), signal);
+  assert.equal(values.length, 0);
+  await assert.rejects(
+    waitForCompactFrame(async () => stale, signal, 0),
+    {
+      message: `Expected a saved 680 px frame, last preference: ${stale}`,
+    },
+  );
+});
 
 test("system link failure carries its diagnostic in the first terminal record", () => {
   for (const prefix of ["", "I RustStdoutStderr: "]) {

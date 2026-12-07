@@ -26,6 +26,7 @@ pub(crate) fn listen(view: PlatformWebview) {
                 "right-down" => (124, NSEventType::KeyDown),
                 "right-up" => (124, NSEventType::KeyUp),
                 "escape" => (53, NSEventType::KeyDown),
+                "find" => (3, NSEventType::KeyDown),
                 "enter" => (36, NSEventType::KeyDown),
                 _ => break,
             };
@@ -58,7 +59,12 @@ pub(crate) fn listen(view: PlatformWebview) {
                         .occlusionState()
                         .contains(NSWindowOcclusionState::Visible),
                 ));
-                webview.keyDown(&key_event(NSEventType::KeyDown, window_number, key_code));
+                let event = key_event(kind, window_number, key_code);
+                if key_code == 3 {
+                    window.sendEvent(&event);
+                } else {
+                    webview.keyDown(&event);
+                }
                 let _ = stdout_line(format_args!("UMMKA_KEY_PHASE keydown-returned"));
 
                 // The browser acknowledges arrow scrolling before asking for the release.
@@ -96,6 +102,7 @@ fn key_up(webview: &NSResponder, window_number: NSInteger, key_code: u16) {
 fn key_event(kind: NSEventType, window_number: NSInteger, key_code: u16) -> Retained<NSEvent> {
     // Deliver to the fixture's WKWebView even if its NSWindow is not the key window.
     let key = match key_code {
+        3 => ns_string!("f"),
         124 => ns_string!("\u{f703}"),
         53 => ns_string!("\u{1b}"),
         36 => ns_string!("\r"),
@@ -104,7 +111,7 @@ fn key_event(kind: NSEventType, window_number: NSInteger, key_code: u16) -> Reta
     NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
         kind,
         NSPoint::ZERO,
-        NSEventModifierFlags::empty(),
+        if key_code == 3 { NSEventModifierFlags::Command } else { NSEventModifierFlags::empty() },
         NSProcessInfo::processInfo().systemUptime(),
         window_number,
         None,

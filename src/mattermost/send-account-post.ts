@@ -30,26 +30,29 @@ export async function deliverAccountPost(
   userId: string,
   pending: PendingPost,
   receipts: Receipts,
+  requestSettled?: () => void,
 ): Promise<DeliveryResult> {
   let post: Post;
   try {
-    post = await posts.createPost({
-      createPostRequest: {
-        channelId: pending.channelId,
-        message: pending.message,
-        pendingPostId: pending.pendingId,
-        ...(pending.rootId !== null && { rootId: pending.rootId }),
-        ...(pending.files.length > 0 && {
-          fileIds: pending.files.map((file) => file.id),
-        }),
-        ...(pending.publication?.props !== undefined && {
-          props: pending.publication.props,
-        }),
-        ...(pending.publication?.priority !== undefined && {
-          metadata: { priority: pending.publication.priority },
-        }),
-      },
-    });
+    post = await posts
+      .createPost({
+        createPostRequest: {
+          channelId: pending.channelId,
+          message: pending.message,
+          pendingPostId: pending.pendingId,
+          ...(pending.rootId !== null && { rootId: pending.rootId }),
+          ...(pending.files.length > 0 && {
+            fileIds: pending.files.map((file) => file.id),
+          }),
+          ...(pending.publication?.props !== undefined && {
+            props: pending.publication.props,
+          }),
+          ...(pending.publication?.priority !== undefined && {
+            metadata: { priority: pending.publication.priority },
+          }),
+        },
+      })
+      .finally(requestSettled);
   } catch (error) {
     const result = await mutationFailure(error);
     if (result.kind !== "refused") return result;

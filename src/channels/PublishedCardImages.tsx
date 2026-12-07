@@ -4,6 +4,7 @@ import {
   type RefObject,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -13,10 +14,19 @@ import {
 import { createPortal } from "react-dom";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import {
+  CardImagePostUnavailable,
+  CardImageTemporarilyUnavailable,
+} from "../mattermost/card-image-frame.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
-import { ImageStage, MediaHeader } from "./MediaViewer.tsx";
+import {
+  ImageStage,
+  MediaDownloads,
+  MediaHeader,
+  MediaSave,
+} from "./MediaViewer.tsx";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import { PublishedPostLink } from "./PublishedPostLink.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
@@ -49,13 +59,30 @@ function orderedImagePlaces(cards: readonly IntegrationCard[]) {
   );
 }
 
+// A post can be visible in the timeline and the thread pane at the same time.
+const postAccessEvents = new WeakMap<Connection, EventTarget>();
+function accessEvents(connection: Connection) {
+  let events = postAccessEvents.get(connection);
+  if (!events) {
+    events = new EventTarget();
+    postAccessEvents.set(connection, events);
+  }
+  return events;
+}
+
 function openObservation(
   connection: Connection,
   { channelId, id: postId, updateAt }: Target,
   owner: AbortSignal,
 ) {
   const target = { channelId, postId };
-  let view: Promise<NativeView> | undefined;
+  let shared:
+    | {
+        view: Promise<NativeView>;
+        lifetime: AbortController;
+        readers: number;
+      }
+    | undefined;
   return async (
     place: Omit<ReadRequest, "updateAt">,
     signal: AbortSignal,
@@ -63,14 +90,40 @@ function openObservation(
   ) => {
     const active = AbortSignal.any([owner, signal]);
     active.throwIfAborted();
+    let view: NativeView;
     if (!retry) {
-      view ??= connection.openCardImageView(target, owner);
-      return (await view).readImage({ ...place, updateAt }, active);
+      if (!shared) {
+        const lifetime = new AbortController();
+        const view = connection.openCardImageView(
+          target,
+          AbortSignal.any([owner, lifetime.signal]),
+        );
+        shared = { view, lifetime, readers: 0 };
+      }
+      const current = shared;
+      current.readers++;
+      signal.addEventListener(
+        "abort",
+        () => {
+          if (--current.readers === 0) {
+            current.lifetime.abort();
+            shared = undefined;
+          }
+        },
+        { once: true },
+      );
+      view = await current.view;
+    } else {
+      // A deliberate retry can confirm the post again without interrupting other roles.
+      view = await connection.openCardImageView(target, active);
     }
-    // A deliberate retry can confirm the post again without interrupting other roles.
-    const attempt = await connection.openCardImageView(target, active);
-    // The attempt owns the image address for as long as this place remains visible.
-    return attempt.readImage({ ...place, updateAt }, active);
+    try {
+      return await view.readImage({ ...place, updateAt }, active);
+    } catch (error) {
+      if (!active.aborted && error instanceof CardImagePostUnavailable)
+        accessEvents(connection).dispatchEvent(new Event(postId));
+      throw error;
+    }
   };
 }
 
@@ -92,58 +145,70 @@ export function useVisibleCardImages(
   );
   const order = useMemo(() => orderedImagePlaces(cards), [cards]);
   const { channelId, id, updateAt } = target ?? {};
-  const revision = JSON.stringify([channelId, id, updateAt, order]);
-  const [bound, bind] = useState<{
-    revision: string;
+  const postKey = JSON.stringify([channelId, id]);
+  const connection = account?.connection;
+  const [denied, setDenied] = useState<{
+    connection: Connection;
+    postKey: string;
+    updateAt?: number;
+  }>();
+  const onDenied = useEffectEvent(() => {
+    if (connection) setDenied({ connection, postKey, updateAt });
+  });
+  const [visible, setVisible] = useState<{
+    near: boolean;
+    postKey: string;
     connection: Connection;
     signal: AbortSignal;
-    read: ReadFrame;
   }>();
-
-  const connection = account?.connection;
   useLayoutEffect(() => {
     const element = root.current;
-    if (!element || !enabled || !connection || !channelId || !id || !updateAt)
-      return;
+    if (!element || !enabled || !connection || !id) return;
     const owner = new AbortController();
     const observer = new IntersectionObserver(
       (entries) => {
-        if (
-          owner.signal.aborted ||
-          !entries.some((entry) => entry.isIntersecting)
-        )
-          return;
-        observer.disconnect();
-        bind({
-          revision,
-          connection,
-          signal: owner.signal,
-          read: openObservation(
+        const entry = entries[entries.length - 1];
+        if (!owner.signal.aborted && entry)
+          setVisible({
+            postKey,
             connection,
-            { channelId, id, updateAt },
-            owner.signal,
-          ),
-        });
+            signal: owner.signal,
+            near: entry.isIntersecting,
+          });
       },
       { root: element.closest(".timeline-scroll"), rootMargin: "240px 0px" },
     );
+    accessEvents(connection).addEventListener(id, onDenied, {
+      signal: owner.signal,
+    });
     observer.observe(element);
     return () => {
       observer.disconnect();
       owner.abort();
     };
-  }, [enabled, root, connection, revision, channelId, id, updateAt]);
-
-  return enabled
-    ? {
-        revision,
-        read:
-          bound?.revision === revision &&
-          bound.connection === connection &&
-          !bound.signal.aborted
-            ? bound.read
-            : undefined,
-      }
+  }, [enabled, root, connection, postKey, id]);
+  const scope =
+    visible?.postKey === postKey &&
+    visible.connection === connection &&
+    !visible.signal.aborted
+      ? visible.signal
+      : undefined;
+  // A reordered snapshot can replace a signed slot even at the same timestamp.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The signed reader belongs to the ordered image places.
+  const read = useMemo(
+    () =>
+      scope && connection && channelId && id && updateAt
+        ? openObservation(connection, { channelId, id, updateAt }, scope)
+        : undefined,
+    [scope, connection, channelId, id, updateAt, order],
+  );
+  const hidden =
+    denied &&
+    denied.connection === connection &&
+    denied.postKey === postKey &&
+    denied.updateAt === updateAt;
+  return enabled && !hidden
+    ? { postKey, scope, read, near: visible?.near === true }
     : null;
 }
 
@@ -155,6 +220,9 @@ const copy = {
     loading: "Loading image",
     unavailable: "Image could not be loaded",
     retry: "Retry",
+    checking: "Checking download",
+    changed: "The image at this link has changed",
+    downloadUnavailable: "Download temporarily unavailable",
     preview: "Preview",
     close: "Close image",
   },
@@ -163,6 +231,9 @@ const copy = {
     loading: "Загружаем изображение",
     unavailable: "Изображение не загрузилось",
     retry: "Повторить",
+    checking: "Проверяем скачивание",
+    changed: "Картинка по этой ссылке изменилась",
+    downloadUnavailable: "Скачивание временно недоступно",
     preview: "Предпросмотр",
     close: "Закрыть изображение",
   },
@@ -181,26 +252,83 @@ function imageBounds(role: Role) {
 }
 
 function CardImageViewer({
-  source,
-  onError,
+  frame,
+  read,
+  card,
+  onUnavailable,
   origin,
   close,
   label,
   locale,
-  format,
-  size,
-  save,
 }: {
-  save?: (signal: AbortSignal) => Promise<void>;
-  source: string;
-  onError: () => void;
+  frame: Extract<ImageState, { kind: "ready" }>;
+  read: ReadFrame;
+  card: number;
+  onUnavailable: (kind: "failure" | "absent") => void;
   origin: HTMLButtonElement;
   close: () => void;
   label: string;
   locale: EntryLanguage;
-  format: Frame["format"];
-  size: Size;
 }) {
+  const [attempt, setAttempt] = useState(0);
+  const [checked, setChecked] = useState<{
+    read: ReadFrame;
+    attempt: number;
+    save?: Frame["saveOriginal"];
+    issue?: "downloadUnavailable" | "changed";
+  }>();
+  const unavailable = useEffectEvent(onUnavailable);
+  useEffect(() => {
+    if (read === frame.read) return;
+    const request = new AbortController();
+    void read(
+      { card, role: "image", ...imageBounds("image") },
+      request.signal,
+      attempt > 0,
+    )
+      .then((current) => {
+        if (request.signal.aborted) return;
+        if (!current) unavailable("absent");
+        else if (current.originalDigest !== frame.originalDigest)
+          setChecked({ read, attempt, issue: "changed" });
+        else setChecked({ read, attempt, save: current.saveOriginal });
+      })
+      .catch((cause) => {
+        if (request.signal.aborted) return;
+        if (cause instanceof CardImageTemporarilyUnavailable)
+          setChecked({ read, attempt, issue: "downloadUnavailable" });
+        else unavailable("failure");
+      });
+    return () => request.abort();
+  }, [read, frame, attempt, card]);
+  const confirmed =
+    read === frame.read
+      ? { save: frame.save, issue: undefined }
+      : checked?.read === read && checked.attempt === attempt
+        ? checked
+        : undefined;
+  const issue = confirmed?.issue;
+  const downloads = useContext(MediaDownloads);
+  const imageHost = useRef<HTMLDivElement>(null);
+  const imageFailed = useEffectEvent(() => onUnavailable("failure"));
+  useLayoutEffect(() => {
+    // Reuse the element decoded by the signed read. A new src assignment can
+    // request the old revision again even when its grant is still alive.
+    const image = frame.image;
+    const host = imageHost.current;
+    if (!host) return;
+    image.draggable = false;
+    image.addEventListener("error", imageFailed);
+    host.append(image);
+    return () => {
+      image.removeEventListener("error", imageFailed);
+      image.remove();
+      image.style.removeProperty("transform");
+    };
+  }, [frame.image]);
+  useLayoutEffect(() => {
+    frame.image.alt = label;
+  }, [frame.image, label]);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const summary = useId();
@@ -248,19 +376,36 @@ function CardImageViewer({
         language={locale}
         close={close}
         closeLabel={copy[locale].close}
-        save={save}
+        actions={
+          downloads && (
+            <>
+              <small role="status">{issue ? copy[locale][issue] : ""}</small>
+              {(confirmed?.save || ((!confirmed || issue) && frame.save)) && (
+                <MediaSave
+                  language={locale}
+                  name={label}
+                  save={confirmed?.save}
+                  confirmation={
+                    issue
+                      ? {
+                          label: copy[locale].retry,
+                          retry: () => setAttempt((n) => n + 1),
+                        }
+                      : !confirmed
+                        ? { label: copy[locale].checking }
+                        : undefined
+                  }
+                />
+              )}
+            </>
+          )
+        }
       />
       <ImageStage language={locale} close={close}>
-        <img
-          src={source}
-          onError={onError}
-          alt={label}
-          draggable={false}
-          style={{ aspectRatio: `${size.width} / ${size.height}` }}
-        />
+        <div ref={imageHost} style={{ display: "contents" }} />
       </ImageStage>
       <span hidden id={summary}>
-        {format} · {copy[locale].preview}
+        {frame.format} · {copy[locale].preview}
       </span>
     </WindowDialog>,
     document.body,
@@ -269,12 +414,15 @@ function CardImageViewer({
 
 type ImageState =
   | { kind: "loading"; reservedFailure?: true }
-  | { kind: "failure" | "absent" }
+  | { kind: "failure" | "absent"; read: ReadFrame }
   | {
       kind: "ready";
+      scope: CardImages["scope"];
       read: ReadFrame;
       size: Size;
       url: string;
+      originalDigest: string;
+      image: HTMLImageElement;
       save?: (signal: AbortSignal) => Promise<void>;
       format: Frame["format"];
     };
@@ -309,14 +457,18 @@ export function PublishedCardImage({
   const retried = useRef(0);
   const [opening, open] = useState<{
     button: HTMLButtonElement;
-    read: ReadFrame;
+    scope: AbortSignal;
   }>();
-  const read = images.read;
-  const ready = state.kind === "ready" && state.read === read;
-  const canLoad = state.kind !== "failure" && state.kind !== "absent";
+  const painted = useRef<AbortController | undefined>(undefined);
+  useLayoutEffect(() => () => painted.current?.abort(), []);
+  const { read, scope } = images;
+  const ready = state.kind === "ready" && state.scope === scope && !!scope;
+  const viewer = opening?.scope === scope ? opening?.button : undefined;
+  const visible = images.near;
+  const settled = ready || (state.kind !== "loading" && state.read === read);
 
   useEffect(() => {
-    if (!read || !canLoad) return;
+    if (!read || settled || !visible) return;
     const request = new AbortController();
     const deliberate = retry !== retried.current;
     retried.current = retry;
@@ -331,32 +483,39 @@ export function PublishedCardImage({
             scroll.current = { pane, before: old.height };
         }
       }
+      painted.current?.abort();
+      painted.current = status.kind === "ready" ? request : undefined;
+      if (status.kind !== "ready") open(undefined);
       setState(status);
     };
     void read({ card, role, ...imageBounds(role) }, request.signal, deliberate)
       .then((frame) => {
         if (request.signal.aborted) return;
         if (!frame) {
-          commit({ kind: "absent" });
+          commit({ kind: "absent", read });
           return;
         }
 
         commit({
           kind: "ready",
+          scope,
           read,
           size: { width: frame.sourceWidth, height: frame.sourceHeight },
           format: frame.format,
           url: frame.url,
+          originalDigest: frame.originalDigest,
+          image: frame.image,
           save: frame.saveOriginal,
         });
       })
       .catch(() => {
-        if (!request.signal.aborted) commit({ kind: "failure" });
+        if (request.signal.aborted) return;
+        commit({ kind: "failure", read });
       });
     return () => {
-      request.abort();
+      if (painted.current !== request) request.abort();
     };
-  }, [read, retry, role, card, large, canLoad, owner]);
+  }, [read, scope, retry, role, card, large, settled, visible, owner]);
 
   useLayoutEffect(() => {
     const anchor = scroll.current;
@@ -367,8 +526,10 @@ export function PublishedCardImage({
     if (delta) setTimelineScrollTop(anchor.pane, anchor.pane.scrollTop + delta);
   });
 
-  function displayFailed() {
-    setState((current) => (current === state ? { kind: "failure" } : current));
+  function invalidate(kind: "failure" | "absent") {
+    if (!read) return;
+    painted.current?.abort();
+    setState((current) => (current === state ? { kind, read } : current));
     open(undefined);
   }
   if (state.kind === "absent") return null;
@@ -381,7 +542,9 @@ export function PublishedCardImage({
         data-ready={ready || undefined}
         aria-hidden="true"
       >
-        {ready && <img src={state.url} alt="" onError={displayFailed} />}
+        {ready && (
+          <img src={state.url} alt="" onError={() => invalidate("failure")} />
+        )}
       </span>
     );
   const size = state.kind === "ready" ? state.size : hint;
@@ -414,7 +577,11 @@ export function PublishedCardImage({
       )}
       {site && ready ? (
         <PublishedPostLink target={publishedLinkTarget(site)} label={label}>
-          <img src={state.url} alt={label} onError={displayFailed} />
+          <img
+            src={state.url}
+            alt={label}
+            onError={() => invalidate("failure")}
+          />
         </PublishedPostLink>
       ) : (
         <button
@@ -428,7 +595,7 @@ export function PublishedCardImage({
             ready ? text.open(label) : failed ? undefined : text.loading
           }
           onClick={(event) => {
-            if (ready) open({ read: state.read, button: event.currentTarget });
+            if (ready) open({ button: event.currentTarget, scope });
             else if (failed) {
               setState({ kind: "loading", reservedFailure: true });
               setRetry((value) => value + 1);
@@ -436,20 +603,21 @@ export function PublishedCardImage({
           }}
         >
           {failed && text.retry}
-          {ready && <img src={state.url} alt="" onError={displayFailed} />}
+          {ready && (
+            <img src={state.url} alt="" onError={() => invalidate("failure")} />
+          )}
         </button>
       )}
-      {ready && opening && opening.read === read && (
+      {ready && viewer && read && (
         <CardImageViewer
-          source={state.url}
-          save={state.save}
-          onError={displayFailed}
-          origin={opening.button}
+          frame={state}
+          read={read}
+          card={card}
+          onUnavailable={invalidate}
+          origin={viewer}
           close={() => open(undefined)}
           label={label}
           locale={locale}
-          format={state.format}
-          size={state.size}
         />
       )}
     </div>

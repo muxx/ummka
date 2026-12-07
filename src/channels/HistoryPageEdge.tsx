@@ -42,7 +42,7 @@ export function HistoryPageAction({
 }: PageAction & { description?: string }) {
   return (
     <button
-      className="page-edge__action"
+      className="page-edge__action text-action"
       type="button"
       aria-label={description ? `${description} ${label}` : undefined}
       disabled={disabled}

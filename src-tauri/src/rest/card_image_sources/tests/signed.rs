@@ -138,7 +138,7 @@ async fn cached_versions_and_replaced_observations_stop_before_the_network() -> 
     let old = window.observe(49)?;
     assert_eq!(
         old.select(&PLACES[..1]).await.unwrap_err(),
-        CardImageError::Superseded
+        CardImageError::VersionMismatch
     );
     let same_version = window.observe(50)?;
     let current = window.observe(50)?;

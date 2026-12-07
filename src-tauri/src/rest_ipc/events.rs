@@ -1,9 +1,9 @@
 use super::{Session, exchange::ExchangeError, session};
 use crate::realtime::{
     ChannelPostChange, ChannelTyping, Continuity, EventActivity, EventAvailability,
-    EventConnectionError, EventRoute, EventSettings, OwnDraftChange, OwnPostReminderReceipt,
-    OwnReadChange, OwnScheduledPostChange, PostReactionAddress, ProfilePictureChange,
-    ProfileStatusChange, TypingSlot,
+    EventConnectionError, EventRoute, EventSettings, FollowedThreadChange, OwnDraftChange,
+    OwnPostReminderReceipt, OwnReadChange, OwnScheduledPostChange, PostReactionAddress,
+    ProfilePictureChange, ProfileStatusChange, TypingSlot,
 };
 use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
@@ -31,7 +31,9 @@ pub(crate) enum Notice {
         addresses: Vec<PostReactionAddress>,
     },
     OwnChannelMembership(OwnChannelMembership),
-    FollowedThreadsChanged,
+    FollowedThreadsChanged {
+        change: FollowedThreadChange,
+    },
     ChannelStateChanged {
         archived: bool,
         #[serde(rename = "channelId")]
@@ -506,7 +508,7 @@ enum Address {
     Reaction(PostReactionAddress),
     Membership(OwnChannelMembership),
     TeamDeparture(String),
-    FollowedThreadsChanged,
+    FollowedThreadsChanged(FollowedThreadChange),
     ChannelStateChanged { channel_id: String, archived: bool },
     ThreadModeChanged,
     CollapsePreference(bool),
@@ -648,8 +650,8 @@ impl crate::realtime::EventConsumer for WindowSink {
         if continuity == Continuity::ReplacedConnection {
             return Ok(Some(Address::Reconcile));
         }
-        if event.own_thread_follow_change(self.account.user_id())? {
-            return Ok(Some(Address::FollowedThreadsChanged));
+        if let Some(change) = event.followed_thread_change(self.account.user_id())? {
+            return Ok(Some(Address::FollowedThreadsChanged(change)));
         }
         if let Some(channel) = event
             .archived_channel(self.account.user_id())
@@ -829,7 +831,9 @@ impl crate::realtime::EventConsumer for WindowSink {
                         joined_teams: Some(teams),
                     }
                 }
-                Address::FollowedThreadsChanged => Notice::FollowedThreadsChanged,
+                Address::FollowedThreadsChanged(change) => {
+                    Notice::FollowedThreadsChanged { change }
+                }
                 Address::ChannelStateChanged {
                     channel_id,
                     archived,

@@ -1,5 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, test, vi } from "vitest";
+import {
+  CardImagePostUnavailable,
+  CardImageTemporarilyUnavailable,
+} from "./card-image-frame.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -175,14 +179,37 @@ test("failed and empty card reads release their grant while the view stays open"
     },
   );
   try {
-    for (const outcome of ["empty", "decode", "metadata", "success"]) {
+    for (const outcome of [
+      "empty",
+      "decode",
+      "metadata",
+      "unavailable",
+      "timeout",
+      "newerPost",
+      "denied",
+      "success",
+    ]) {
       ipc.mockResolvedValueOnce(outcome);
       if (outcome === "metadata")
         ipc.mockRejectedValueOnce(new Error("metadata"));
       else
         ipc.mockResolvedValueOnce({
-          status: outcome === "empty" ? 204 : 200,
-          picture: { format: 1, sourceWidth: 10, sourceHeight: 10 },
+          status:
+            (
+              {
+                empty: 204,
+                unavailable: 503,
+                timeout: 504,
+                newerPost: 409,
+                denied: 403,
+              } as Record<string, number>
+            )[outcome] ?? 200,
+          picture: {
+            originalDigest: Array(32).fill(0),
+            format: 1,
+            sourceWidth: 10,
+            sourceHeight: 10,
+          },
         });
       if (outcome === "decode")
         decode.mockRejectedValueOnce(new Error("decode"));
@@ -204,6 +231,16 @@ test("failed and empty card reads release their grant while the view stays open"
           path: outcome,
         });
         caller.abort();
+      } else if (
+        outcome === "unavailable" ||
+        outcome === "timeout" ||
+        outcome === "newerPost"
+      ) {
+        await expect(read).rejects.toBeInstanceOf(
+          CardImageTemporarilyUnavailable,
+        );
+      } else if (outcome === "denied") {
+        await expect(read).rejects.toBeInstanceOf(CardImagePostUnavailable);
       } else await expect(read).rejects.toThrow();
       expect(ipc).toHaveBeenCalledWith("revoke_image_source", {
         path: outcome,
@@ -223,7 +260,12 @@ test("a cancelled reader and a superseded revision settle while another decode o
   const metadata = deferred<unknown>();
   const result = {
     status: 200,
-    picture: { sourceWidth: 10, sourceHeight: 10, format: 1 },
+    picture: {
+      originalDigest: Array(32).fill(0),
+      sourceWidth: 10,
+      sourceHeight: 10,
+      format: 1,
+    },
   };
   let decodes = 0;
   let grants = 0;

@@ -14,3 +14,12 @@
 5. Edit the generated GitHub release notes in English. Describe the user-visible changes and keep the link to the full changelog.
 
 For signing setup and platform checks, see [macOS](releasing-macos.md) and [Android](releasing-android.md).
+
+## Update check analytics
+
+Tagged builds with `UMMKA_RELEASE_UPDATES=1` use the repository variable `POSTHOG_PROJECT_TOKEN` (the public project token for PostHog US). All updater platforms use the same event, `update_check_started`. It counts a random installation UUID and records the installed app version, Tauri platform and check mode. Development and CI test runs do not need a token.
+
+Keep **Discard client IP data** enabled in the PostHog project's privacy settings. The app disables GeoIP enrichment and person profiles for this event. Turning off app usage analytics in update settings deletes the local UUID and leaves update checks enabled.
+
+
+The UUID survives in-place upgrades and account switches. Android cloud backup and device transfer exclude its native identity directory. They can restore the opt-out preference with the other settings. A restored installation generates its own UUID on its first enabled check.

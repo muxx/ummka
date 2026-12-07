@@ -482,7 +482,7 @@ test("a failed startup snapshot retries without another post and remote bulk rea
     count = 0;
     a.listener.notice(
       login,
-      { kind: "followedThreadsChanged" },
+      { kind: "followedThreadsChanged", change: "following" },
       connection.lifetime,
     );
     await vi.advanceTimersByTimeAsync(0);
@@ -490,7 +490,7 @@ test("a failed startup snapshot retries without another post and remote bulk rea
     count = 1;
     a.listener.notice(
       login,
-      { kind: "followedThreadsChanged" },
+      { kind: "followedThreadsChanged", change: "updated" },
       connection.lifetime,
     );
     await vi.advanceTimersByTimeAsync(0);

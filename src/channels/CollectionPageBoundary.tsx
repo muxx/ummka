@@ -89,7 +89,7 @@ export function CollectionPageBoundary({
         data-collection-page={direction}
         ref={button}
         type="button"
-        className="page-edge__action"
+        className="page-edge__action text-action"
         aria-label={failed ? t.retryPage(actionName) : t.loadPage(actionName)}
         disabled={!usable || pending}
         data-waiting={pending || undefined}
