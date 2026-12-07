@@ -456,6 +456,8 @@ export async function openAccountRestConnection(
     originals.close();
   }
   // A dispatched account preference is a committed user action, even if its panel closes.
+  // A confirmed profile is the response to this request. A prior unconfirmed
+  // full-map write may still commit later on the server, including for this login.
   async function updateOwnNotification(
     change:
       | OwnNotificationChange

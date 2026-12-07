@@ -107,6 +107,9 @@ impl NotificationChange {
 pub(crate) enum NotificationError {
     InvalidNotificationResponse,
     ResponseDeadline,
+    ProfileWriteUnconfirmed {
+        cause: Box<NotificationError>,
+    },
     EmailIntervalUnconfirmed {
         attempted: Interval,
         cause: Box<NotificationError>,
@@ -121,6 +124,19 @@ pub(crate) enum NotificationError {
     Server {
         status: u16,
     },
+}
+
+impl NotificationError {
+    fn after_profile_put(self) -> Self {
+        match self {
+            Self::Server { status: 400..=499 } if !matches!(self, Self::Server { status: 408 }) => {
+                self
+            }
+            cause => Self::ProfileWriteUnconfirmed {
+                cause: Box::new(cause),
+            },
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -257,7 +273,8 @@ impl RestConnection {
                 put_json(own_url("/patch")?, json!({"notify_props":expected})),
                 token,
             )
-            .await?;
+            .await
+            .map_err(NotificationError::after_profile_put)?;
         // PreUpdate normalizes mention_keys on both supported servers. 12.1 also trims whitespace.
         if let (Some(before), Some(after)) = (
             expected.get_mut("mention_keys"),
@@ -277,7 +294,7 @@ impl RestConnection {
             before.clone_from(after);
         }
         if confirmed.id != account.user_id() || confirmed.notify_props != expected {
-            return Err(NotificationError::InvalidNotificationResponse);
+            return Err(NotificationError::InvalidNotificationResponse.after_profile_put());
         }
         // Only fields consumed by the account form cross the WebView boundary.
         confirmed.notify_props.retain(|name, _| {
@@ -455,7 +472,9 @@ pub(crate) async fn check_wire(
             .unwrap()
     };
     let (timeout, saved) = tokio::join!(stalled, successor);
-    assert!(matches!(timeout, Err(NotificationError::ResponseDeadline)));
+    assert!(
+        matches!(timeout, Err(NotificationError::ProfileWriteUnconfirmed { ref cause }) if matches!(**cause,NotificationError::ResponseDeadline))
+    );
     assert_eq!(saved["desktop_threads"], "mention");
     assert_eq!(saved["push_threads"], "all");
     third.send(control("arm-read")).await?;
@@ -476,6 +495,41 @@ pub(crate) async fn check_wire(
         .await
         .unwrap();
     assert_eq!(latest["channel"], "true");
+    third.send(control("cut-next")).await?;
+    let disconnected = third
+        .update_own_notification(NotificationChange::DesktopThreads(true))
+        .await;
+    assert!(matches!(
+        disconnected,
+        Err(NotificationError::ProfileWriteUnconfirmed { .. })
+    ));
+    let fourth = make()?.for_account(&account, &user).await?;
+    fourth.send(control("delay-next")).await?;
+    let late = third
+        .update_own_notification(NotificationChange::Push(Level::None))
+        .await;
+    assert!(
+        matches!(late, Err(NotificationError::ProfileWriteUnconfirmed {ref cause}) if matches!(**cause, NotificationError::ResponseDeadline))
+    );
+    let next = fourth
+        .update_own_notification(NotificationChange::Channel(false))
+        .await
+        .unwrap();
+    assert_eq!(next["channel"], "false");
+    assert_eq!(next["desktop_threads"], "all");
+    fourth.send(control("finish-late")).await?;
+    let actual: Profile = serde_json::from_str(
+        &fourth
+            .send(Request::new(
+                Method::GET,
+                format!("{site}/api/v4/users/me").parse()?,
+            ))
+            .await?
+            .text()
+            .await?,
+    )?;
+    assert_eq!(actual.notify_props["push"], "none");
+    assert_eq!(actual.notify_props["channel"], "true");
     Ok(())
 }
 

@@ -261,3 +261,27 @@ test.each([
     await account.close();
   },
 );
+
+test("an ambiguous profile PUT preserves its cause and can be reconciled with a profile read", async () => {
+  const ipc = vi.mocked(invoke);
+  ipc.mockResolvedValueOnce(31);
+  const account = await openAccountRestConnection(
+    "https://first.example.test/site",
+    userId,
+  );
+  const error = {
+    profile_write_unconfirmed: { cause: "invalid_notification_response" },
+  };
+  ipc.mockRejectedValueOnce(error);
+  await expect(
+    account.updateOwnNotification({ kind: "channel", value: true }),
+  ).rejects.toEqual(error);
+  vi.spyOn(UsersApi.prototype, "getUser").mockResolvedValue({
+    id: userId,
+    notifyProps: { channel: "true" },
+  });
+  await expect(account.readOwnNotificationSettings()).resolves.toEqual({
+    channel: "true",
+  });
+  await account.close();
+});

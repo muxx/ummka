@@ -17,6 +17,16 @@ export function accountNotificationFixture() {
   const expectedIntervals = ["0", "0", "0", "900"];
   let refuseFirstEmail = true;
   let refuseVerification = true;
+  let cutNext = false;
+  let delayNext = false;
+  let finishLate!: () => void;
+  let committed!: () => void;
+  const late = new Promise<void>((resolve) => {
+    finishLate = resolve;
+  });
+  const persisted = new Promise<void>((resolve) => {
+    committed = resolve;
+  });
   let stallNextRead = false;
   let markReading!: () => void;
   const reading = new Promise<void>((resolve) => {
@@ -38,6 +48,20 @@ export function accountNotificationFixture() {
     if (!req.url?.startsWith(me)) return false;
     assert.equal(req.headers.authorization, "Bearer fixture-notifications");
     res.setHeader("Content-Type", "application/json");
+    if (
+      req.url === me + "?gate=cut-next" ||
+      req.url === me + "?gate=delay-next"
+    ) {
+      cutNext = req.url.endsWith("cut-next");
+      delayNext = req.url.endsWith("delay-next");
+      res.end("{}");
+      return true;
+    }
+    if (req.url === me + "?gate=finish-late") {
+      finishLate();
+      void persisted.then(() => res.end("{}"));
+      return true;
+    }
     if (req.url === me + "?gate=arm-read") {
       stallNextRead = true;
       res.end("{}");
@@ -130,7 +154,18 @@ export function accountNotificationFixture() {
       const stall =
         patch.notify_props.desktop_threads === "mention" &&
         props.desktop_threads === undefined;
+      const delayed = delayNext;
+      if (delayed) {
+        delayNext = false;
+        await late;
+      }
       Object.assign(props, patch.notify_props);
+      if (delayed) committed();
+      if (cutNext) {
+        cutNext = false;
+        res.write('{"id":', () => res.destroy());
+        return;
+      }
       if (stall) {
         res.write('{"id":');
         markStalled();
