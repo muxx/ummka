@@ -1025,12 +1025,10 @@ test.each([
   "an uncertain %s restores Check focus unless focus moved (%s)",
   async (action, moved) => {
     const f = fixture({ customStatuses: true });
-    f.connection.readOwnCustomStatus = vi
-      .fn()
-      .mockResolvedValue({
-        duration: "",
-        status: { emoji: "headphones", text: "", expiresAt: null },
-      });
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+      duration: "",
+      status: { emoji: "headphones", text: "", expiresAt: null },
+    });
     f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
     let reject!: (error: Error) => void;
     f.connection.writeOwnCustomStatus = vi.fn(
