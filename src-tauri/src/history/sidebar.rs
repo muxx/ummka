@@ -496,6 +496,21 @@ impl AccountHistory {
             let changed = tx.execute("UPDATE sidebar_team SET pending = NULL, published = 1 WHERE team_id = ?1 AND pending = ?2",params![load.team,load.id])?;
             if changed == 0 { return Ok(false); }
             data.replace(tx,&load.team,load.observation)?;
+            tx.prepare_cached(
+                "INSERT INTO channel_team_observation(channel_id,team_id,observation)
+                 SELECT channel_id,CASE WHEN kind IN ('O','P') THEN team_id END,?2
+                 FROM sidebar_channel WHERE team_id=?1 AND delete_at=0
+                 ON CONFLICT(channel_id) DO UPDATE SET team_id=excluded.team_id,observation=excluded.observation
+                 WHERE excluded.observation>channel_team_observation.observation"
+            )?.execute(params![load.team,load.observation])?;
+            // A membership request for the previous team cannot finish a move.
+            tx.prepare_cached(
+                "UPDATE channel_membership_change SET team_id=?1,pending=NULL,observed_member=NULL,
+                         empty_revision=lower(hex(randomblob(16)))
+                 WHERE team_id<>?1 AND channel_id IN (
+                   SELECT c.channel_id FROM sidebar_channel c JOIN channel_team_observation o USING(channel_id)
+                   WHERE c.team_id=?1 AND o.team_id=?1 AND o.observation=?2)"
+            )?.execute(params![load.team,load.observation])?;
             // A lagging replica can still list a channel after this account confirmed its departure.
             tx.execute("DELETE FROM sidebar_channel WHERE team_id=?1 AND channel_id IN
                 (SELECT channel_id FROM channel_membership_change WHERE team_id=?1 AND departed=1)", [&load.team])?;

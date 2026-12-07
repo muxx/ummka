@@ -1348,3 +1348,117 @@ fn signed_channel_events_refresh_one_joined_catalog_for_each_known_channel() {
     })
     .unwrap();
 }
+
+#[test]
+fn moved_channel_keeps_its_new_team_across_crossed_reads_and_roster_cleanup() {
+    for departed in [TEAM, OTHER] {
+        let root = tempdir().unwrap();
+        let mut db = open(root.path());
+        teams(&mut db, &[TEAM, OTHER]);
+        let mut data = sidebar(2);
+        data.channels[1].kind = "P".into();
+        let channel = &data.channels[1].id;
+        save(&mut db, TEAM, &data);
+        let pending = db
+            .begin_channel_membership_update(TEAM, channel)
+            .unwrap()
+            .unwrap();
+        let earlier = db.begin_sidebar_load(TEAM).unwrap().unwrap();
+        let moved = db.begin_sidebar_load(OTHER).unwrap().unwrap();
+        let moved_order = moved.observation;
+        assert!(db.store_sidebar(moved, &data).unwrap());
+        assert!(db.store_sidebar(earlier, &data).unwrap());
+        assert!(
+            !db.finish_channel_membership_update(&pending, false)
+                .unwrap()
+        );
+        assert!(
+            db.begin_channel_membership_update(TEAM, channel)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            db.begin_channel_membership_update(OTHER, channel)
+                .unwrap()
+                .is_some()
+        );
+
+        let stale = db.begin_sidebar_load(departed).unwrap().unwrap();
+        db.remove_departed_team(departed).unwrap();
+        let remaining = if departed == TEAM { OTHER } else { TEAM };
+        teams(&mut db, &[remaining]);
+        teams(&mut db, &[TEAM, OTHER]);
+        assert!(!db.store_sidebar(stale, &data).unwrap());
+        drop(db);
+        let mut reopened = open(root.path());
+        let scope = |db: &mut AccountHistory, id: &str| {
+            db.read(|tx| {
+                tx.query_row(
+                    "SELECT team_id, observation FROM channel_team_observation WHERE channel_id=?1",
+                    [id],
+                    |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)),
+                )
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            scope(&mut reopened, channel),
+            (Some(OTHER.to_owned()), moved_order)
+        );
+        assert_eq!(
+            scope(&mut reopened, &data.channels[0].id),
+            (None, moved_order)
+        );
+    }
+}
+
+#[test]
+fn v80_sidebars_migrate_only_unambiguous_channel_scopes() {
+    let root = tempdir().unwrap();
+    let mut old = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..80]).unwrap();
+    let owner = old.restore(&account()).unwrap();
+    old.write(&owner, |tx| {
+        for team in [TEAM, OTHER] {
+            tx.execute("INSERT INTO sidebar_team(team_id,published,selection_version) VALUES (?1,1,lower(hex(randomblob(16))))", [team])?;
+            let mut add = tx.prepare("INSERT INTO sidebar_channel(team_id,position,channel_id,kind,name,display_name,header,purpose,delete_at,muted)
+               VALUES (?1,?2,?3,?4,'room','Room','','',0,0)")?;
+            add.execute(params![team,0,"direct","D"])?;
+            add.execute(params![team,1,"conflict","P"])?;
+            if team == TEAM {
+                add.execute(params![team,2,"room","O"])?;
+                add.execute(params![team,3,"old-membership","P"])?;
+            }
+        }
+        tx.execute("INSERT INTO channel_membership_change(channel_id,team_id) VALUES('old-membership',?1)", [OTHER])?;
+        Ok(())
+    }).unwrap();
+    drop(old);
+    let mut migrations: Vec<_> = MIGRATIONS[..81]
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect();
+    migrations.push(Migration {
+        statements: &[
+            include_str!("../migrations/0082_observe_saved_channel_teams.sql"),
+            "SELECT * FROM missing_table",
+        ],
+        objects: MIGRATIONS[81].objects,
+    });
+    assert!(HistoryDatabase::open_with(root.path(), URL, &migrations).is_err());
+    let mut db = open(root.path());
+    db.read(|tx| {
+        let mut q = tx.prepare("SELECT channel_id, team_id, observation FROM channel_team_observation ORDER BY channel_id")?;
+        let rows = q.query_map([], |r| Ok((r.get::<_,String>(0)?, r.get::<_,Option<String>>(1)?,r.get::<_,i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(rows, vec![("direct".into(),None,0),("room".into(),Some(TEAM.into()),0)]);
+        Ok(())
+    }).unwrap();
+    drop(db);
+    assert!(matches!(
+        HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..80]),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    assert!(open(root.path()).read_sidebar(TEAM).unwrap().is_some());
+}
