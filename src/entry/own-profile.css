@@ -122,14 +122,6 @@
   justify-self: stretch;
 }
 @media (max-width: 740px) {
-  .own-profile-dialog:not(.profile-card-dialog) .directory-join-close {
-    position: relative;
-  }
-  .own-profile-dialog:not(.profile-card-dialog) .directory-join-close::before {
-    position: absolute;
-    inset: -6px;
-    content: "";
-  }
   .own-profile-names-grid {
     grid-template-columns: minmax(0, 1fr);
   }

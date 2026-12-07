@@ -284,14 +284,6 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.workspace-presence-menu .context-panel-header--dialog button {
-  position: relative;
-}
-.workspace-presence-menu .context-panel-header--dialog button::before {
-  content: "";
-  position: absolute;
-  inset: -6px;
-}
 @media (max-width: 740px) {
   .workspace-presence-menu {
     max-height: 89dvh;

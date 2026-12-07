@@ -58,6 +58,12 @@
 .window-dialog[data-presentation="alert"] button {
   min-height: 44px;
 }
+.window-dialog[data-presentation="alert"] header button,
+.own-profile-dialog[data-presentation="screen"] .directory-join-close {
+  min-width: 48px;
+  min-height: 48px;
+  margin: -6px;
+}
 .window-dialog[data-presentation="task"] {
   --sheet-inset: 0px;
   --sheet-clearance: max(24px, var(--window-dialog-safe-top));
