@@ -1,8 +1,9 @@
 //! Android Keystore protects the key. SQLite commits the encrypted value and its account together.
 mod keystore;
+pub(super) use keystore::revoke_viewers;
 
 use super::{CredentialError, CredentialStore, Removal};
-use crate::history::{AccountHistory, HistoryDatabase, originals::OriginalLocations};
+use crate::history::AccountHistory;
 use crate::rest::is_mattermost_id;
 use crate::sessions::{Account, SessionToken, validate_installation};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -33,14 +34,6 @@ impl AndroidCredentialStore {
             cache: path.with_extension("cache"),
             path,
         }
-    }
-
-    fn originals(&self, account: &Account) -> Result<OriginalLocations, CredentialError> {
-        Ok(OriginalLocations::new(
-            self.private_root()?,
-            &self.cache,
-            account,
-        ))
     }
 
     fn private_root(&self) -> Result<&Path, CredentialError> {
@@ -109,12 +102,7 @@ impl AndroidCredentialStore {
         {
             return Ok(Removal::Superseded);
         }
-        HistoryDatabase::purge_account(self.private_root()?, account)?;
-        let originals = self.originals(account)?;
-        keystore::revoke_viewers(&originals.scope)?;
-        originals
-            .purge()
-            .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
+        super::files::remove(self.private_root()?, &self.cache, account)?;
         tx.execute(
             "DELETE FROM sessions WHERE installation=?1 AND user_id=?2",
             [account.installation(), account.user_id()],
@@ -172,16 +160,7 @@ impl CredentialStore for AndroidCredentialStore {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let ids = Self::stored_ids(&tx, account.installation())?;
         super::allow_account(account, &ids)?;
-        HistoryDatabase::retire_existing(self.private_root()?, account, !ids.is_empty())?;
-        // The platform writer excludes a new history binding until old reservations are retired.
-        let originals = self.originals(account)?;
-        keystore::revoke_viewers(&originals.scope)?;
-        if ids.is_empty() {
-            originals.purge()
-        } else {
-            originals.retire()
-        }
-        .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
+        super::files::prepare_login(self.private_root()?, &self.cache, account, !ids.is_empty())?;
         let empty = tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sessions)", [], |r| {
             r.get(0)
         })?;

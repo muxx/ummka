@@ -48,7 +48,7 @@ fn path(method: &jni::strings::JNIStr) -> Result<String, CredentialError> {
     })
 }
 
-pub(super) fn revoke_viewers(scope: &str) -> Result<(), CredentialError> {
+pub(in crate::credentials) fn revoke_viewers(scope: &str) -> Result<(), CredentialError> {
     with_vault(|env, vault| {
         let scope = env.new_string(scope)?;
         env.call_method(
