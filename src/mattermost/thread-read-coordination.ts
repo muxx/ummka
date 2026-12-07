@@ -222,7 +222,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               | {
                   kind: "auto";
                   reply?: ThreadReadReply;
-                  window?: ThreadReadWindow;
+                  prepareWindow?: () => ThreadReadWindow;
                 }
               | Manual,
             observer?: AbortSignal,
@@ -266,6 +266,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             const onAbort = () => rejectAbort(signal.reason);
             signal.addEventListener("abort", onAbort, { once: true });
             let markedPost: ThreadMarkPost | undefined;
+            let dispatchedWindow: ThreadReadWindow | undefined;
             async function request() {
               if (command.kind === "unread") {
                 startDeadline();
@@ -292,12 +293,18 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               return connection.markFollowedThreadRead(
                 teamId,
                 rootId,
-                command.kind === "auto" && command.reply
-                  ? Math.max(
-                      Date.now(),
-                      command.reply.createAt + 1,
-                      (command.window?.through ?? 0) + 1,
-                    )
+                command.kind === "auto" &&
+                  (command.reply || command.prepareWindow)
+                  ? () => {
+                      dispatchedWindow = command.prepareWindow?.();
+                      return command.reply
+                        ? Math.max(
+                            Date.now(),
+                            command.reply.createAt + 1,
+                            (dispatchedWindow?.through ?? 0) + 1,
+                          )
+                        : undefined;
+                    }
                   : undefined,
                 signal,
                 onSend,
@@ -311,7 +318,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               if (mark && command.kind === "auto") {
                 entryConfirmed = true;
                 if (command.reply) covered.add(command.reply.id);
-                for (const row of command.window?.rows ?? [])
+                for (const row of dispatchedWindow?.rows ?? [])
                   if (row.createAt <= mark.lastViewedAt) covered.add(row.id);
               }
               if (mark && command.kind !== "auto") {
@@ -444,8 +451,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             ): Promise<Outcome> {
               // A newer reply may arrive while the previous receipt is in flight.
               // Only the still-mounted observer for the latest delivery may continue.
-              if (root.autoWrite && reply && !observer.aborted)
-                prepareWindow?.();
+              if (reply && !observer.aborted) prepareWindow?.();
               while (root.autoWrite) {
                 try {
                   await waitForActiveRead(observer, root.autoWrite);
@@ -463,7 +469,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               )
                 return notSent("busy");
               const pending = write(
-                { kind: "auto", reply, window: prepareWindow?.() },
+                { kind: "auto", reply, prepareWindow },
                 observer,
               );
               root.autoWrite = pending;

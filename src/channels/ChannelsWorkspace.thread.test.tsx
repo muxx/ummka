@@ -389,6 +389,16 @@ function mount(
     ...(options.additionalProfiles ?? []),
   ];
   const profileRefresh = mockedProfileRefresh(storedProfiles);
+  const writeThreadRead =
+    vi.fn<
+      (
+        team: string,
+        root: string,
+        through?: number,
+        signal?: AbortSignal,
+        sent?: () => void,
+      ) => ReturnType<Connection["markFollowedThreadRead"]>
+    >();
   const connection = {
     openCardImageView: vi.fn<Connection["openCardImageView"]>(),
     observeChannelEvents: vi
@@ -472,7 +482,19 @@ function mount(
         new ResponseError(new Response(null, { status: 404 })),
       ),
     markThreadUnreadFromPost: vi.fn<Connection["markThreadUnreadFromPost"]>(),
-    markFollowedThreadRead: vi.fn<Connection["markFollowedThreadRead"]>(),
+    markFollowedThreadRead(
+      ...[team, root, at, signal, sent]: Parameters<
+        Connection["markFollowedThreadRead"]
+      >
+    ) {
+      return writeThreadRead(
+        team,
+        root,
+        typeof at === "function" ? at() : at,
+        signal,
+        sent,
+      );
+    },
     readTeamSidebar: vi
       .fn()
       .mockResolvedValue({ selectedChannel: general, data }),
@@ -837,6 +859,7 @@ function mount(
   let reactionObservation = 1000;
   return {
     ...connection,
+    markFollowedThreadRead: writeThreadRead,
     accountConnection: workspace.connection,
     messageNavigation: workspace.messages,
     visits: channelVisitsFor(workspace.connection),
@@ -20032,4 +20055,56 @@ test("a queued live write includes later verified replies when the opening write
       live.resolve(outcome(own.createAt + 1));
     });
   }
+});
+
+test("a later refusal cannot leave a retry button for a deleted live reply", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, openThread, deliver } = liveWorkspace();
+  const mark = {
+    id: root.id,
+    lastViewedAt: 300,
+    unreadReplies: 0,
+    unreadMentions: 0,
+    following: true as const,
+  };
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  account.readFollowedThreadState.mockResolvedValue(mark);
+  account.readThreadPage.mockResolvedValue(page);
+  const write = deferred<typeof mark>();
+  account.markFollowedThreadRead.mockImplementation((_t, _r, _at, _s, sent) => {
+    sent?.();
+    return write.promise;
+  });
+  const pane = within(await openThread());
+  await pane.findByText(reply.message);
+  const peer = {
+    ...reply,
+    id: liveReply.postId,
+    userId: foreign,
+    createAt: 350,
+    message: "Soon deleted reply",
+  };
+  account.readThreadPage.mockResolvedValue({ ...page, replies: [peer, reply] });
+  await deliver(liveReply);
+  await pane.findByText(peer.message);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  account.readThreadPage.mockResolvedValue(page);
+  account.applyChannelPostEvents.mockResolvedValue({
+    result: { kind: "applied" },
+    changes: [{ kind: "remove", id: peer.id, channelId: general }],
+  });
+  await deliver({
+    kind: "deleted",
+    channelId: general,
+    rootId: root.id,
+    postId: peer.id,
+  });
+  expect(pane.queryByText(peer.message)).toBeNull();
+  await act(async () =>
+    write.reject(new ResponseError(new Response(null, { status: 400 }))),
+  );
+  expect(pane.queryByText("Couldn’t mark this discussion as read.")).toBeNull();
+  expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
 });

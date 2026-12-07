@@ -818,3 +818,29 @@ test("a reply queued behind the opening receipt is skipped only if the opening w
   );
   expect(proof.writes).toHaveLength(2);
 });
+
+test("a live receipt samples the verified replies after the team-wide transport slot opens", async () => {
+  const proof = fixture();
+  const response = deferred<Response>();
+  proof.request.mockReturnValueOnce(response.promise);
+  const teamRead = proof.connection.markTeamThreadsRead(team);
+  await sent(proof, 1);
+  const foreign = { id: reply, createAt: Date.now() + 10000 };
+  const own = { id: "z".repeat(26), createAt: foreign.createAt + 1000 };
+  let rows = [foreign];
+  const sample = vi.fn(() => ({
+    rows,
+    through: rows[rows.length - 1].createAt,
+  }));
+  const read = proof.visit.auto(observer().signal, foreign, sample);
+  await vi.waitFor(() => expect(sample).toHaveBeenCalled());
+  rows = [foreign, own];
+  expect(proof.writes).toHaveLength(1);
+  response.resolve(Response.json({ status: "OK" }));
+  await teamRead;
+  expect((await read).kind).toBe("confirmed");
+  expect(proof.writes[1].path).toMatch(
+    new RegExp(`/read/${own.createAt + 1}$`),
+  );
+  expect(proof.visit.coversReply(own.id)).toBe(true);
+});

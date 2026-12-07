@@ -617,7 +617,7 @@ function ThreadContent({
       (state.up.status === "ready" || state.up.status === "end") &&
       (state.down.status === "ready" || state.down.status === "end"),
   );
-  const [readFailed, setReadFailed] = useState(false);
+  const [failedTarget, setFailedTarget] = useState<string>();
   const [checkingVisit, setCheckingVisit] = useState<ThreadReadVisit>();
   const checking = readVisit !== undefined && checkingVisit === readVisit;
   const checkRequest = useRef<{
@@ -665,13 +665,14 @@ function ThreadContent({
   const retryRead = useRef<(() => void) | null>(null);
   const marked = useRef<string>(undefined);
   const readTarget = replyToRead?.id ?? "entry";
+  const readFailed = canMark && failedTarget === readTarget;
   const finishMark = useEffectEvent(() => {
     if (
       !readVisit?.getAutoReview() &&
       document.activeElement === readAction.current
     )
       focusHeading();
-    setReadFailed(false);
+    setFailedTarget(undefined);
   });
   useEffect(() => {
     if (!online || !canMark || marked.current === readTarget) return;
@@ -697,7 +698,7 @@ function ThreadContent({
           finishMark();
         }
       } catch {
-        if (readVisit?.isCurrent()) setReadFailed(true);
+        if (readVisit?.isCurrent()) setFailedTarget(readTarget);
       } finally {
         if (attempt === current) attempt = undefined;
       }
