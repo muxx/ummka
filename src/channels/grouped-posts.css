@@ -60,15 +60,6 @@
     .timeline-post:not([data-continuation]) {
     --timeline-message-block-padding: 7px;
   }
-  :is(.channel-timeline, .thread-window)
-    .timeline-post:not([data-continuation])
-    > .timeline-post-body
-    > header
-    > strong {
-    font: inherit;
-    font-size: 0.9375rem;
-    font-weight: 650;
-  }
 }
 .timeline-post[data-continuation] {
   padding-block: var(--timeline-group-start) var(--timeline-group-end);
@@ -94,6 +85,9 @@
 :where(.channel-timeline[data-hour12], .thread-window)
   .timeline-continuation-time {
   justify-self: end;
+}
+.timeline-sending + .timeline-continuation-time {
+  visibility: hidden;
 }
 :root[data-keyboard-navigation]
   .timeline-post:focus-within
@@ -129,7 +123,7 @@
   align-self: start;
   padding-block-start: 0.31rem;
 }
-.timeline-post header time:has(> .timeline-sending) {
+.timeline-post[data-outgoing="sending"] header time {
   position: relative;
 }
 .timeline-post header time > .timeline-sending {

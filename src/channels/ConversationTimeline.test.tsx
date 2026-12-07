@@ -10,9 +10,13 @@ import {
 import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { isAndroid, isMobile } from "../build-platform.ts";
-import type { PendingPost } from "../mattermost/account-delivery.ts";
+import {
+  accountDelivery,
+  type PendingPost,
+} from "../mattermost/account-delivery.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
+import { createPostActivity } from "../mattermost/post-activity.ts";
 import {
   ConversationTimeline,
   useChannelSwitchFade,
@@ -201,7 +205,7 @@ function account(rows: PendingPost[], online = false) {
       },
     ),
     getOutgoingPostState: (post: PendingPost) =>
-      outgoingRowState(post, false, online),
+      outgoingRowState(post, undefined, online),
   };
   return { connection, changed: () => listener(), saved };
 }
@@ -262,7 +266,7 @@ test("preserves both tie orders and matches only a confirmed post of the same au
   ];
   const localRows = records.map((post) => ({
     ...post,
-    state: outgoingRowState(post, false, true),
+    state: outgoingRowState(post, undefined, true),
   }));
   const shown = conversationRows(
     history,
@@ -299,7 +303,7 @@ test("preserves both tie orders and matches only a confirmed post of the same au
   ).toEqual(history.map((p) => p.id).reverse());
   const sameText = conversationRows(
     [server("different", 1)],
-    [{ ...pending(1), state: outgoingRowState(pending(1), false, true) }],
+    [{ ...pending(1), state: outgoingRowState(pending(1), undefined, true) }],
     "general",
     null,
     "me",
@@ -339,6 +343,141 @@ test("opens the bounded tail and reads an earlier page only on request", async (
   expect(screen.queryByText("No history saved on this device yet.")).toBeNull();
 });
 
+test("a server response before the clock deadline stays quiet during receipt persistence", async () => {
+  vi.useFakeTimers();
+  const confirmed = {
+    id: "p".repeat(26),
+    userId: "me",
+    channelId: "general",
+    rootId: "",
+    deleteAt: 0,
+  };
+  let respond!: (post: typeof confirmed) => void;
+  const response = new Promise<typeof confirmed>((resolve) => {
+    respond = resolve;
+  });
+  let commit!: (matched: boolean) => void;
+  const write = vi.fn().mockReturnValue(
+    new Promise<boolean>((resolve) => {
+      commit = resolve;
+    }),
+  );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke: write });
+  try {
+    const local = pending(1, { message: "Accepted by server" });
+    const store = account([local], true);
+    const delivery = accountDelivery(
+      1,
+      (fn) => fn(),
+      { createPost: () => response },
+      "me",
+      createPostActivity(),
+      vi.fn(),
+      vi.fn(),
+    );
+    store.connection.getOutgoingPostState = delivery.getOutgoingPostState;
+    store.connection.subscribeToPostActivity.mockImplementation(
+      delivery.subscribeToPostActivity,
+    );
+    const send = await delivery.submitStagedDraft(async () => ({
+      kind: "created",
+      post: local,
+      draft: { message: "", revision: "sent" },
+    }));
+    if (send.kind !== "sending") throw Error("Expected an active request");
+    await act(async () => {
+      render(
+        <ConversationTimeline
+          {...view}
+          page={page()}
+          connection={store.connection}
+        />,
+      );
+    });
+    expect(screen.getByText(local.message)).toBeTruthy();
+    act(() => vi.advanceTimersByTime(2999));
+    await act(async () => respond(confirmed));
+    expect(write.mock.calls[0]?.[0]).toBe("confirm_post_delivery");
+    expect(delivery.isPostSending(local)).toBe(true);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(screen.queryByRole("img", { name: "Sending…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+    store.saved[0] = { ...local, confirmedPostId: confirmed.id };
+    await act(async () => {
+      commit(true);
+      await send.completion;
+    });
+    expect(delivery.isPostSending(local)).toBe(false);
+    expect(screen.queryByRole("img", { name: "Sending…" })).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each(["quick", "slow", "refused"] as const)(
+  "shows a clock only after three seconds of an active request (%s)",
+  async (outcome) => {
+    vi.useFakeTimers();
+    try {
+      const local = pending(1, { message: "Первое из трёх" });
+      const store = account([local], true);
+      const activity = createPostActivity();
+      const attempt = activity.start(local);
+      store.connection.subscribeToPostActivity.mockImplementation(
+        activity.subscribe,
+      );
+      store.connection.getOutgoingPostState = (post) =>
+        outgoingRowState(post, activity.current(post), true);
+      await act(async () => {
+        render(
+          <ConversationTimeline
+            {...view}
+            page={page()}
+            connection={store.connection}
+          />,
+        );
+      });
+      const row = screen.getByText(local.message).closest("article");
+      const header = row?.querySelector(".timeline-author-line");
+      expect(header?.querySelector("time")).toBeTruthy();
+      const clock = () => screen.queryByRole("img", { name: "Sending…" });
+      expect(clock()).toBeNull();
+      act(() => vi.advanceTimersByTime(2999));
+      expect(clock()).toBeNull();
+      if (outcome === "slow") {
+        act(() => vi.advanceTimersByTime(1));
+        expect(clock()?.closest("article")).toBe(row);
+        expect(row?.querySelector('[role="status"]')).toBeNull();
+      }
+      store.saved[0] =
+        outcome === "refused"
+          ? {
+              ...local,
+              refusal: { status: 403, code: "forbidden", message: "Read only" },
+            }
+          : { ...local, confirmedPostId: "accepted" };
+      let readReceipt!: (records: PendingPost[]) => void;
+      store.connection.readPendingPosts.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            readReceipt = resolve;
+          }),
+      );
+      act(() => attempt.release());
+      act(() => vi.advanceTimersByTime(3000));
+      expect(clock()).toBeNull();
+      expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+      await act(async () => readReceipt(store.saved));
+      expect(clock()).toBeNull();
+      expect(row?.querySelector(".timeline-author-line")).toBe(header);
+      if (outcome === "refused")
+        expect(screen.getByText(/Read only/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test.each([true, false])(
   "preserves the sending row through receipt refresh (accepted=%s)",
   async (accepted) => {
@@ -350,9 +489,14 @@ test.each([true, false])(
       aiAttribution: { kind: "none" },
     });
     const store = account([local], true);
+    const request = new AbortController();
+    const attempt = {
+      startedAt: performance.now() - 3_000,
+      finished: request.signal,
+    };
     let sending = true;
     store.connection.getOutgoingPostState = (post) =>
-      outgoingRowState(post, sending, true);
+      outgoingRowState(post, sending ? attempt : undefined, true);
     const props = {
       ...view,
       author: () => ({ name: "Ada", isBot: false }),
@@ -368,7 +512,7 @@ test.each([true, false])(
       );
     }
     const rendered = render(timeline());
-    const indicator = await screen.findByText("Sending…");
+    const indicator = await screen.findByRole("img", { name: "Sending…" });
     const row = indicator.closest("article");
     expect(row?.hasAttribute("data-continuation")).toBe(true);
     const link = screen.getByRole("link", { name: url });
@@ -387,9 +531,12 @@ test.each([true, false])(
         }),
     );
     sending = false;
-    act(() => store.changed());
+    act(() => {
+      request.abort();
+      store.changed();
+    });
     rendered.rerender(timeline());
-    expect(screen.getByText("Sending…")).toBe(indicator);
+    expect(screen.queryByRole("img", { name: "Sending…" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
 
     const receipt = { ...local, confirmedPostId: accepted ? "accepted" : null };
@@ -404,7 +551,7 @@ test.each([true, false])(
       return;
     }
     expect(row?.hasAttribute("data-continuation")).toBe(true);
-    expect(screen.queryByText("Sending…")).toBeNull();
+    expect(screen.queryByRole("img", { name: "Sending…" })).toBeNull();
     expect(screen.getByRole("link", { name: url })).toBe(link);
     link.focus();
     rendered.rerender(
@@ -427,14 +574,20 @@ test("joins an own history update to its receipt before painting it beside the l
   const store = account([local], true);
   let saving = true;
   store.connection.getOutgoingPostState = (post) =>
-    outgoingRowState(post, saving, true);
+    outgoingRowState(
+      post,
+      saving
+        ? { startedAt: 0, finished: new AbortController().signal }
+        : undefined,
+      true,
+    );
   const props = {
     ...view,
     page: page(server("first", 1)),
     connection: store.connection,
   };
   const rendered = render(<ConversationTimeline {...props} />);
-  const outgoing = (await screen.findByText("Sending…")).closest("article");
+  const outgoing = (await screen.findByText(local.message)).closest("article");
   let finish!: (records: PendingPost[]) => void;
   store.connection.readPendingPosts.mockImplementationOnce(
     () =>
@@ -564,8 +717,12 @@ test("distinguishes an active send, a definite refusal, an uncertain retry and a
     code: "api.context.permissions.app_error",
     message: "server diagnostic",
   };
+  const attempt = { startedAt: 0, finished: new AbortController().signal };
   const label = (post: PendingPost, sending = false) =>
-    outgoingDescription(outgoingRowState(post, sending, true), "ru");
+    outgoingDescription(
+      outgoingRowState(post, sending ? attempt : undefined, true),
+      "ru",
+    );
   expect(label(pending(1), true)).toBe("Отправляется…");
   expect(label(pending(1, { refusal }))).toContain("Не отправлено");
   expect(label(pending(1, { retryRefusal: refusal }))).toContain(
@@ -724,7 +881,7 @@ test("going offline during confirmation prevents dispatch; a replaced attempt ne
   const store = account([pending(12)], true);
   let online = true;
   store.connection.getOutgoingPostState = (post) =>
-    outgoingRowState(post, false, online);
+    outgoingRowState(post, undefined, online);
   render(<ConversationTimeline {...view} connection={store.connection} />);
   fireEvent.click(await screen.findByRole("button", { name: "Send again" }));
   online = false;
