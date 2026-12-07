@@ -88,3 +88,28 @@ test("read, set and clear release rejected exchanges and preserve the original H
   }
   expect(cancel).toHaveBeenCalledTimes(3);
 });
+
+test("accepts a text-only status with the canonical zero time and rejects an empty or timed zero status", async () => {
+  const fetchApi = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+    Response.json({ status: "OK" }),
+  );
+  const config = new Configuration({ basePath, fetchApi });
+  const status = {
+    emoji: "",
+    text: "On call",
+    expiresAt: "0001-01-01T00:00:00Z",
+  };
+  await writeOwnCustomStatus(config, status);
+  expect(JSON.parse(String(fetchApi.mock.calls[0][1]?.body))).toEqual({
+    emoji: "",
+    text: "On call",
+    expires_at: status.expiresAt,
+  });
+  await expect(
+    writeOwnCustomStatus(config, { ...status, text: "" }),
+  ).rejects.toThrow();
+  await expect(
+    writeOwnCustomStatus(config, { ...status, duration: "one_hour" }),
+  ).rejects.toThrow();
+  expect(fetchApi).toHaveBeenCalledOnce();
+});

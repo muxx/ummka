@@ -42,6 +42,21 @@ export async function checkCustomUserStatus(
       text: "On duty",
       expiresAt: expiresAt.getTime(),
     });
+    await writeOwnCustomStatus(owner, {
+      emoji: "",
+      text: "On call",
+      expiresAt: "0001-01-01T00:00:00Z",
+    });
+    const textOnly = {
+      emoji: "speech_balloon",
+      text: "On call",
+      expiresAt: null,
+    };
+    assert.deepEqual(
+      (await readOwnCustomStatus(owner, author.id)).status?.status,
+      textOnly,
+    );
+    assert.deepEqual((await read())[0].customStatus?.status, textOnly);
     const longName =
       "people_holding_hands_medium_light_skin_tone_medium_light_skin_tone";
     await writeOwnCustomStatus(owner, { emoji: longName, text: "" });

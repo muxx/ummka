@@ -65,12 +65,16 @@ export async function writeOwnCustomStatus(
   const api = new StatusApi(config);
   if (value) {
     const { emoji, text, duration = "", expiresAt } = value;
+    const noExpiry =
+      expiresAt === undefined ||
+      (typeof expiresAt === "string" &&
+        /^0001-01-01T00:00:00(?:\.0{1,9})?(?:Z|[+-]00:00)$/.test(expiresAt));
     if (
-      !isStatusEmojiName(emoji) ||
       typeof text !== "string" ||
       Array.from(text).length > 100 ||
+      (emoji === "" ? !text.trim() : !isStatusEmojiName(emoji)) ||
       !statusDurations.some((item) => item === duration) ||
-      (expiresAt === undefined
+      (noExpiry
         ? duration !== ""
         : !(
             typeof expiresAt === "string" && Date.parse(expiresAt) > Date.now()
