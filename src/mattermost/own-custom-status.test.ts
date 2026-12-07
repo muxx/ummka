@@ -41,9 +41,20 @@ test("writes only the signed owner and counts Unicode code points", async () => 
     }),
   ).rejects.toThrow();
   expect(fetchApi).toHaveBeenCalledTimes(1);
+  const timed = {
+    emoji: "apple",
+    text: "",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  await writeOwnCustomStatus(config, timed);
+  expect(JSON.parse(String(fetchApi.mock.calls[1][1]?.body))).toEqual({
+    emoji: "apple",
+    text: "",
+    expires_at: timed.expiresAt,
+  });
   await writeOwnCustomStatus(config, null);
-  expect(fetchApi.mock.calls[1][1]?.method).toBe("DELETE");
-  expect(fetchApi.mock.calls[1][1]?.body).toBeUndefined();
+  expect(fetchApi.mock.calls[2][1]?.method).toBe("DELETE");
+  expect(fetchApi.mock.calls[2][1]?.body).toBeUndefined();
 });
 
 test("rejects a malformed receipt and another user's readback", async () => {

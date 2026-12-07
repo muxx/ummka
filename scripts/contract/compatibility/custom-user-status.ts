@@ -28,7 +28,6 @@ export async function checkCustomUserStatus(
   await writeOwnCustomStatus(owner, {
     emoji: "eye",
     text: "On duty",
-    duration: "date_and_time",
     expiresAt: expiresAt.toISOString(),
   });
   const read = () =>

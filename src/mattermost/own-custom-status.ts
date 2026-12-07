@@ -70,9 +70,11 @@ export async function writeOwnCustomStatus(
       typeof text !== "string" ||
       Array.from(text).length > 100 ||
       !statusDurations.some((item) => item === duration) ||
-      (duration
-        ? !(typeof expiresAt === "string" && Date.parse(expiresAt) > Date.now())
-        : expiresAt !== undefined)
+      (expiresAt === undefined
+        ? duration !== ""
+        : !(
+            typeof expiresAt === "string" && Date.parse(expiresAt) > Date.now()
+          ))
     )
       throw TypeError("Invalid own custom status.");
   }
