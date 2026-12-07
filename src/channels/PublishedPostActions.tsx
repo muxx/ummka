@@ -20,6 +20,7 @@ import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { draftCopy } from "./draft-copy.ts";
 import {
   ownPublishedPostCopy,
   postEditLimitLabel,
@@ -576,7 +577,7 @@ function ActionDialog({
               }}
             >
               <ReplyIcon size={18} />
-              Reply
+              {draftCopy[language].quoteReply}
             </button>
           )}
           <SaveButton

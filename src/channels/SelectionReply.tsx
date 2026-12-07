@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useEffectEvent, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { EntryLanguage } from "../entry/language.ts";
+import { draftCopy } from "./draft-copy.ts";
 import { elementAt, quoteSelection } from "./quote-selection.ts";
 import { ReplyIcon } from "./ReplyIcon.tsx";
 import "./selection-reply.css";
@@ -381,10 +382,13 @@ export function SelectionReply({
       hide();
     };
   }, [field, inThread, channelId]);
+  const reply = draftCopy[language].quoteReply;
   const label =
     language === "ru"
-      ? "Reply — процитировать выделенное в " + (inThread ? "треде" : "канале")
-      : "Reply with selection in " + (inThread ? "thread" : "channel");
+      ? reply +
+        " — процитировать выделенное в " +
+        (inThread ? "треде" : "канале")
+      : reply + " with selection in " + (inThread ? "thread" : "channel");
   return createPortal(
     <button
       type="button"
@@ -394,7 +398,7 @@ export function SelectionReply({
       aria-label={label}
     >
       <ReplyIcon size={15} />
-      Reply
+      {reply}
     </button>,
     document.body,
   );

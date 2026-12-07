@@ -10,9 +10,11 @@ import { afterEach, expect, test, vi } from "vitest";
 import { SelectionReply } from "./SelectionReply.tsx";
 
 function Pane({
+  language = "en",
   thread,
   insert,
 }: {
+  language?: "en" | "ru";
   thread?: boolean;
   insert: (text: string) => void;
 }) {
@@ -35,7 +37,7 @@ function Pane({
       </div>
       <SelectionReply
         field={field}
-        language="en"
+        language={language}
         channelId="c"
         inThread={Boolean(thread)}
         insert={insert}
@@ -74,7 +76,7 @@ test("keyboard and pointer selections target their own writable pane and reject 
   render(
     <>
       <Pane insert={channel} />
-      <Pane thread insert={thread} />
+      <Pane thread language="ru" insert={thread} />
     </>,
   );
   const body = screen.getByText("thread text");
@@ -89,8 +91,9 @@ test("keyboard and pointer selections target their own writable pane and reject 
   fireEvent.keyDown(body, { key: "ArrowRight", shiftKey: true });
   select();
   const reply = screen.getByRole("button", {
-    name: "Reply with selection in thread",
+    name: "Ответить — процитировать выделенное в треде",
   });
+  expect(reply.textContent).toBe("Ответить");
   expect(
     screen.queryByRole("button", { name: "Reply with selection in channel" }),
   ).toBeNull();
