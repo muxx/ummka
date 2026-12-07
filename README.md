@@ -15,9 +15,11 @@ Currently **in alpha**.
 
 - macOS and Android. iOS, Windows, and Linux are planned.
 - Extremely fast
-- A clean, modern interface
+- A clean, modern, native interface
 - Open Mattermost links directly in the app
 - Customizable light and dark themes
+- Reply to a message or quote part of it in your reply
+- Preview images, CSV files, Markdown, and PDFs
 
 Client-side Mattermost plugins are outside the project scope.
 
