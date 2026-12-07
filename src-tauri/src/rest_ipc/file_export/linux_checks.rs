@@ -11,7 +11,7 @@ use crate::{
     sessions::fixture::{TestVault, using},
 };
 use gtk::prelude::*;
-use std::{future::ready, sync::Arc};
+use std::{future::ready, sync::Arc, time::Duration};
 use tauri::{Manager, Webview};
 use tokio_util::sync::CancellationToken;
 
@@ -94,6 +94,19 @@ async fn exercise(window: tauri::WebviewWindow) {
             choose_file(&chooser, &path);
             if matches!(action, Action::DeclineReplace | Action::Replace) {
                 let question = modal_child(&parent, gtk::MessageDialog::static_type());
+                let opening = tokio::runtime::Handle::current().block_on(async {
+                    tokio::time::timeout(
+                        Duration::from_secs(3),
+                        picker::pick(
+                            &parent,
+                            picker::SelectionMode::Multiple,
+                            &CancellationToken::new(),
+                        ),
+                    )
+                    .await
+                    .expect("Open must return while the replacement question is visible")
+                });
+                assert!(matches!(opening, Err(picker::PresentationError::Busy)));
                 xdotool(&["windowfocus", "--sync", &question]);
                 xdotool(&[
                     "key",
@@ -124,6 +137,14 @@ async fn exercise(window: tauri::WebviewWindow) {
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
         close_message_media(view.clone(), rid, grant).unwrap();
         close_message_media(view.clone(), rid, op).unwrap();
+        if matches!(action, Action::DeclineReplace | Action::Replace) {
+            let cancel = CancellationToken::new();
+            let (opening, ()) = tokio::join!(
+                picker::pick(&window, picker::SelectionMode::Multiple, &cancel),
+                on_chooser(&window, |dialog| dialog.response(gtk::ResponseType::Cancel))
+            );
+            assert!(matches!(opening, Err(picker::PresentationError::Cancelled)));
+        }
     }
 }
 
