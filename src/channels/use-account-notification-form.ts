@@ -149,6 +149,7 @@ export function useAccountNotificationForm(
       );
     }
     async function commit() {
+      if (signal.aborted) return;
       try {
         const profile = await connection.updateOwnNotification(change);
         if (signal.aborted) return;
@@ -185,7 +186,8 @@ export function useAccountNotificationForm(
         }
       }
     }
-    const task = (writes.get(connection) ?? Promise.resolve()).then(commit);
+    const previous = writes.get(connection);
+    const task = previous ? previous.then(commit) : commit();
     writes.set(connection, task);
     void task.finally(() => {
       if (writes.get(connection) === task) writes.delete(connection);

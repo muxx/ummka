@@ -509,3 +509,126 @@ test("a write acknowledged during reconnect does not unlock editing before the f
   await screen.findByText("Saved “@channel, @here, @all”.");
   expect(channel.checked).toBe(false);
 });
+
+test("closing the panel lets an issued write finish and discards a selection still queued locally", async () => {
+  let finish!: () => void;
+  const connection = {
+    readOwnNotificationSettings: async () => ({
+      desktopNotificationSound: "Bing",
+      channel: "true",
+    }),
+    updateOwnNotification: vi.fn(
+      () =>
+        new Promise<{ desktopNotificationSound: string; channel: string }>(
+          (resolve) => {
+            finish = () =>
+              resolve({ desktopNotificationSound: "Ripple", channel: "true" });
+          },
+        ),
+    ),
+  };
+  const view = render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "@channel, @here, @all" }),
+  );
+  view.unmount();
+  await act(async () => finish());
+  expect(connection.updateOwnNotification.mock.calls).toEqual([
+    [{ kind: "sound", value: "Ripple" }],
+  ]);
+});
+test("retry follows the current delivery policy", async () => {
+  const values = { push: "mention" };
+  const connection = {
+    readOwnNotificationSettings: async () => values,
+    updateOwnNotification: vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      )
+      .mockResolvedValueOnce({ push: "none" }),
+  };
+  const sessionIssue = vi.fn();
+  const panel = (push: boolean) => (
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      delivery={{ push, email: false }}
+      language="en"
+      online
+      sessionIssue={sessionIssue}
+    />
+  );
+  const view = render(panel(true));
+  const section = (
+    await screen.findByRole("heading", { name: "Mobile" })
+  ).closest("section");
+  if (!section) throw Error("Missing Mobile section");
+  fireEvent.click(
+    within(section).getByRole("button", { name: /Notify me about/ }),
+  );
+  fireEvent.click(screen.getByRole("option", { name: "Nothing" }));
+  await screen.findByRole("alert");
+  view.rerender(panel(false));
+  const retry = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Retry",
+  });
+  expect(retry.disabled).toBe(true);
+  fireEvent.click(retry);
+  expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
+  view.rerender(panel(true));
+  fireEvent.click(retry);
+  await screen.findByText("Saved “Notify me about”.");
+});
+test("thread controls follow confirmed levels while a level change can still roll back", async () => {
+  let refuse!: () => void;
+  const connection = {
+    readOwnNotificationSettings: async () => ({ desktop: "all" }),
+    updateOwnNotification: vi.fn(
+      () =>
+        new Promise<never>((_res, rej) => {
+          refuse = () =>
+            rej(new ResponseError(new Response(null, { status: 403 })));
+        }),
+    ),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Notify me about All new messages",
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole("option", { name: "Mentions and keywords" }),
+  );
+  const level = screen.getByRole("button", {
+    name: "Notify me about Mentions and keywords",
+  });
+  level.focus();
+  expect(
+    screen.queryByRole("checkbox", { name: "Followed thread replies" }),
+  ).toBeNull();
+  await act(async () => refuse());
+  expect(document.activeElement).toBe(level);
+  expect(
+    screen.queryByRole("checkbox", { name: "Followed thread replies" }),
+  ).toBeNull();
+});

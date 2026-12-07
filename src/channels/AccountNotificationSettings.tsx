@@ -39,6 +39,15 @@ export function AccountNotificationSettings({
   const { values, profile, failed, disabled, retry, save, changes } =
     useAccountNotificationForm(connection, confirmed, online, sessionIssue);
   const labels = notificationCopy[language];
+  function available(kind: string) {
+    if ((kind === "push" || kind === "pushThreads") && delivery?.push !== true)
+      return false;
+    if (kind === "desktopThreads" || kind === "pushThreads") {
+      const device = kind === "desktopThreads" ? "desktop" : "push";
+      return collapsedThreads && (profile?.[device] || "mention") === "mention";
+    }
+    return true;
+  }
   function level(kind: "desktop" | "push", title: string) {
     const value = values?.[kind];
     if (!value) return null;
@@ -262,7 +271,7 @@ export function AccountNotificationSettings({
                 <button
                   type="button"
                   className="entry-secondary"
-                  disabled={disabled}
+                  disabled={disabled || !available(change.kind)}
                   onClick={() => {
                     beforeRetry?.();
                     save(change, title);
@@ -294,11 +303,7 @@ export function AccountNotificationSettings({
             const known = rows.filter(([key]) => {
               if (key !== "desktopSound" && values[key] === undefined)
                 return false;
-              if (key === "desktopThreads")
-                return collapsedThreads && values.desktop === "mention";
-              if (key === "pushThreads")
-                return collapsedThreads && values.push === "mention";
-              return true;
+              return available(key);
             });
             return (
               known.length > 0 && (
