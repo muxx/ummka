@@ -126,6 +126,43 @@ pub(crate) enum NotificationError {
     },
 }
 
+#[derive(Default)]
+enum WriteProgress {
+    #[default]
+    Reading,
+    ApplyingInterval(Interval),
+    VerifiedInterval(Interval),
+    ApplyingProfile(Option<Interval>),
+}
+
+impl WriteProgress {
+    fn interrupted(self, cause: TransportError) -> NotificationError {
+        let cause = NotificationError::Transport(cause);
+        match self {
+            Self::Reading => cause,
+            Self::ApplyingInterval(attempted) => NotificationError::EmailIntervalUnconfirmed {
+                attempted,
+                cause: Box::new(cause),
+            },
+            Self::VerifiedInterval(interval) => NotificationError::EmailIntervalStored {
+                interval,
+                cause: Box::new(cause),
+            },
+            Self::ApplyingProfile(interval) => {
+                let cause = cause.after_profile_put();
+                if let Some(interval) = interval {
+                    NotificationError::EmailIntervalStored {
+                        interval,
+                        cause: Box::new(cause),
+                    }
+                } else {
+                    cause
+                }
+            }
+        }
+    }
+}
+
 impl NotificationError {
     fn after_profile_put(self) -> Self {
         match self {
@@ -215,6 +252,7 @@ impl RestConnection {
         token: &SessionToken,
         account: &crate::sessions::Account,
         change: NotificationChange,
+        progress: &mut WriteProgress,
     ) -> Result<Properties, NotificationError> {
         let own = format!("{}/api/v4/users/me", account.installation());
         let url = |suffix: &str| {
@@ -227,6 +265,7 @@ impl RestConnection {
                 attempted: value,
                 cause: Box::new(cause),
             };
+            *progress = WriteProgress::ApplyingInterval(value);
             let status: Value = self
                 .notify_document(put_json(url("/preferences")?, json!([pref])), token)
                 .await
@@ -253,12 +292,13 @@ impl RestConnection {
             {
                 return Err(unconfirmed(NotificationError::InvalidNotificationResponse));
             }
+            *progress = WriteProgress::VerifiedInterval(value);
         }
         let interval = match change {
             NotificationChange::EmailInterval(value) => Some(value),
             _ => None,
         };
-        self.save_notification_profile(token, account, change, url)
+        self.save_notification_profile(token, account, change, url, progress)
             .await
             .map_err(|cause| match interval {
                 Some(interval) => NotificationError::EmailIntervalStored {
@@ -275,6 +315,7 @@ impl RestConnection {
         account: &crate::sessions::Account,
         change: NotificationChange,
         own_url: impl Fn(&str) -> Result<Url, NotificationError>,
+        progress: &mut WriteProgress,
     ) -> Result<Properties, NotificationError> {
         let read = self.notify_document(Request::new(Method::GET, own_url("")?), token);
         let before: Profile = if matches!(change, NotificationChange::EmailInterval(_)) {
@@ -291,6 +332,10 @@ impl RestConnection {
             return Err(NotificationError::InvalidNotificationResponse);
         }
         let mut expected = before.notify_props;
+        *progress = WriteProgress::ApplyingProfile(match change {
+            NotificationChange::EmailInterval(value) => Some(value),
+            _ => None,
+        });
         change.apply(&mut expected);
         let mut confirmed: Profile = self
             .notify_document(
@@ -346,21 +391,23 @@ impl RestConnection {
         let session = self.account.as_ref().ok_or(NotificationError::Transport(
             TransportError::SessionUnavailable,
         ))?;
+        let mut progress = WriteProgress::default();
+        let stage = &mut progress;
         session
             .dispatch(|token| async move {
                 let _guard = tokio::select! {
                     biased;
                     _ = self.owner.cancelled() => return Err(TransportError::SessionUnavailable),
-                    guard = session.notification_writes.lock() => guard,
+                    guard = session.profile_writes.lock() => guard,
                 };
                 // Once dispatched the server may commit even if this REST handle closes.
                 // Account retirement is still authoritative via AccountSession::dispatch.
                 Ok(self
-                    .save_notification(&token, session.account(), change)
+                    .save_notification(&token, session.account(), change, stage)
                     .await)
             })
             .await
-            .map_err(NotificationError::Transport)?
+            .map_err(|error| progress.interrupted(error))?
     }
 }
 
@@ -472,14 +519,25 @@ pub(crate) async fn check_wire(
                 .account
                 .as_ref()
                 .unwrap()
-                .notification_writes
+                .profile_writes
                 .try_lock()
+                .is_err()
+        );
+        let edit = second.send(put_json(
+            format!("{site}/api/v4/users/me/patch").parse().unwrap(),
+            json!({"nickname":"Desk"}),
+        ));
+        tokio::pin!(edit);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), &mut edit)
+                .await
                 .is_err()
         );
         let next = second.update_own_notification(NotificationChange::Channel(true));
         let release = second.send(control("release"));
-        let (saved, released) = tokio::join!(next, release);
+        let (patched, saved, released) = tokio::join!(edit, next, release);
         released.unwrap();
+        assert_eq!(patched.unwrap().status(), StatusCode::OK);
         let saved = saved.unwrap();
         assert_eq!(saved["push"], "all");
         assert_eq!(saved["channel"], "true");
@@ -554,6 +612,42 @@ pub(crate) async fn check_wire(
     )?;
     assert_eq!(actual.notify_props["push"], "none");
     assert_eq!(actual.notify_props["channel"], "true");
+    let read_own = || {
+        Request::new(
+            Method::GET,
+            format!("{site}/api/v4/users/me").parse().unwrap(),
+        )
+    };
+    let fresh: Value = serde_json::from_str(&fourth.send(read_own()).await?.text().await?)?;
+    assert_eq!(fresh["nickname"], "Desk");
+    assert_eq!(fresh["notify_props"]["desktop_sound"], "false");
+
+    fourth.send(control("retire-read")).await?;
+    let partial =
+        fourth.update_own_notification(NotificationChange::EmailInterval(Interval::Never));
+    let retire = async {
+        fourth.send(control("await-retirement")).await.unwrap();
+        account.forget(&site, &user).await.unwrap();
+    };
+    let (result, ()) = tokio::join!(partial, retire);
+    assert!(
+        matches!(result, Err(NotificationError::EmailIntervalStored { interval: Interval::Never, ref cause }) if matches!(**cause, NotificationError::Transport(TransportError::SessionUnavailable)))
+    );
+
+    account
+        .activate(&site, &user, "fixture-notifications")
+        .await?;
+    let next_login = make()?.for_account(&account, &user).await?;
+    next_login.send(control("retire-put")).await?;
+    let sending = next_login.update_own_notification(NotificationChange::Channel(false));
+    let retire = async {
+        next_login.send(control("await-retirement")).await.unwrap();
+        account.forget(&site, &user).await.unwrap();
+    };
+    let (result, ()) = tokio::join!(sending, retire);
+    assert!(
+        matches!(result, Err(NotificationError::ProfileWriteUnconfirmed { ref cause }) if matches!(**cause, NotificationError::Transport(TransportError::SessionUnavailable)))
+    );
     Ok(())
 }
 

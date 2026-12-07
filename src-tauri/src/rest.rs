@@ -416,12 +416,18 @@ impl RestConnection {
             ErrorBodyPolicy,
         ) -> T,
     ) -> Result<T, TransportError> {
-        let policy = self.check_request(&request)?;
+        let operation = self.checked_operation(&request)?;
+        let policy = operation.error_body;
         let Some(account) = &self.account else {
             return Ok(receive(self.http.send(request).await?, None, policy));
         };
         account
             .dispatch(|token| async move {
+                let _profile_write = if matches!(operation.body, Some(BodyKind::OwnProfilePatch)) {
+                    Some(account.profile_writes.lock().await)
+                } else {
+                    None
+                };
                 token.authorize(&mut request);
                 Ok(receive(
                     self.http.send(request).await?,
@@ -436,6 +442,13 @@ impl RestConnection {
         &self,
         request: &Request,
     ) -> Result<ErrorBodyPolicy, TransportError> {
+        Ok(self.checked_operation(request)?.error_body)
+    }
+
+    fn checked_operation(
+        &self,
+        request: &Request,
+    ) -> Result<&'static Operation<'static>, TransportError> {
         let url = request.url();
         if url.scheme() != self.base.scheme()
             || url.host() != self.base.host()
@@ -468,7 +481,7 @@ impl RestConnection {
         {
             return Err(TransportError::OperationDenied);
         }
-        Ok(operation.error_body)
+        Ok(operation)
     }
 }
 

@@ -12,9 +12,13 @@ export function accountNotificationFixture() {
     desktop_notification_sound: "Upstairs",
     "plugin.fixture": "unchanged",
   };
+  let nickname = "";
+  let retireAt: "read" | "put" | undefined;
+  let markRetirement!: () => void;
+  let retirement: Promise<void>;
   let refuse = true;
   let interval: unknown;
-  const expectedIntervals = ["0", "0", "0", "900"];
+  const expectedIntervals = ["0", "0", "0", "900", "0"];
   let refuseFirstEmail = true;
   let refuseVerification = true;
   let cutNext = false;
@@ -48,6 +52,21 @@ export function accountNotificationFixture() {
     if (!req.url?.startsWith(me)) return false;
     assert.equal(req.headers.authorization, "Bearer fixture-notifications");
     res.setHeader("Content-Type", "application/json");
+    if (
+      req.url === me + "?gate=retire-read" ||
+      req.url === me + "?gate=retire-put"
+    ) {
+      retireAt = req.url.endsWith("-read") ? "read" : "put";
+      retirement = new Promise<void>((resolve) => {
+        markRetirement = resolve;
+      });
+      res.end("{}");
+      return true;
+    }
+    if (req.url === me + "?gate=await-retirement") {
+      void retirement.then(() => res.end("{}"));
+      return true;
+    }
     if (
       req.url === me + "?gate=cut-next" ||
       req.url === me + "?gate=delay-next"
@@ -113,12 +132,17 @@ export function accountNotificationFixture() {
     }
     if (req.method === "GET") {
       assert.equal(req.url, me);
+      if (retireAt === "read") {
+        retireAt = undefined;
+        markRetirement();
+        return true;
+      }
       if (stallNextRead) {
         stallNextRead = false;
         markReading();
         return true;
       }
-      res.end(JSON.stringify({ id: user, notify_props: props }));
+      res.end(JSON.stringify({ id: user, nickname, notify_props: props }));
       return true;
     }
     assert.equal(req.url, me + "/patch");
@@ -139,6 +163,19 @@ export function accountNotificationFixture() {
     });
     req.on("end", async () => {
       const patch = JSON.parse(body);
+      if (Object.hasOwn(patch, "nickname")) {
+        assert.deepEqual(patch, { nickname: "Desk" });
+        nickname = patch.nickname;
+        res.end(JSON.stringify({ id: user, nickname, notify_props: props }));
+        return;
+      }
+      if (retireAt === "put") {
+        retireAt = undefined;
+        markRetirement();
+        return;
+      }
+      // Mattermost commits the profile snapshot it loaded at the start of this handler.
+      const previousNickname = nickname;
       assert.deepEqual(Object.keys(patch), ["notify_props"]);
       assert.equal(patch.notify_props["plugin.fixture"], "unchanged");
       assert.equal(patch.notify_props.desktop_notification_sound, "Upstairs");
@@ -159,6 +196,7 @@ export function accountNotificationFixture() {
         delayNext = false;
         await late;
       }
+      nickname = previousNickname;
       props = { ...patch.notify_props };
       // Capture the two forms returned by the real supported servers, independently of host Unicode.
       if (props.mention_keys === "OPS, releases,İ,ΟΣ,Ɤ")
@@ -174,7 +212,7 @@ export function accountNotificationFixture() {
         markStalled();
         return;
       }
-      res.end(JSON.stringify({ id: user, notify_props: props }));
+      res.end(JSON.stringify({ id: user, nickname, notify_props: props }));
     });
     return true;
   };
