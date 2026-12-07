@@ -1,0 +1,62 @@
+import { expect, test, vi } from "vitest";
+import { Configuration } from "../../vendor/mattermost/index.js";
+import {
+  readOwnCustomStatus,
+  writeOwnCustomStatus,
+} from "./own-custom-status.ts";
+
+const userId = "a".repeat(26);
+const basePath = "https://status.test";
+
+test("writes only the signed owner and counts Unicode code points", async () => {
+  const fetchApi = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+    Response.json({ status: "OK" }),
+  );
+  const config = new Configuration({ basePath, fetchApi });
+  const text = "🍎".repeat(100);
+  await writeOwnCustomStatus(config, { emoji: "apple", text });
+  expect(fetchApi.mock.calls[0][0]).toBe(
+    `${basePath}/api/v4/users/me/status/custom`,
+  );
+  expect(JSON.parse(String(fetchApi.mock.calls[0][1]?.body))).toEqual({
+    emoji: "apple",
+    text,
+  });
+  await expect(
+    writeOwnCustomStatus(config, { emoji: "apple", text: `${text}🍎` }),
+  ).rejects.toThrow();
+  await expect(
+    writeOwnCustomStatus(config, {
+      emoji: "apple",
+      text: "",
+      duration: "today",
+    }),
+  ).rejects.toThrow();
+  await expect(
+    writeOwnCustomStatus(config, {
+      emoji: "apple",
+      text: "",
+      duration: "date_and_time",
+      expiresAt: "2000-01-01T00:00:00Z",
+    }),
+  ).rejects.toThrow();
+  expect(fetchApi).toHaveBeenCalledTimes(1);
+  await writeOwnCustomStatus(config, null);
+  expect(fetchApi.mock.calls[1][1]?.method).toBe("DELETE");
+  expect(fetchApi.mock.calls[1][1]?.body).toBeUndefined();
+});
+
+test("rejects a malformed receipt and another user's readback", async () => {
+  const config = new Configuration({
+    basePath,
+    fetchApi: async () => Response.json({ status: "unknown" }),
+  });
+  await expect(writeOwnCustomStatus(config, null)).rejects.toThrow(
+    /confirmation/,
+  );
+  const own = new Configuration({
+    basePath,
+    fetchApi: async () => Response.json({ id: "b".repeat(26), update_at: 100 }),
+  });
+  await expect(readOwnCustomStatus(own, userId)).rejects.toThrow(/profile/);
+});

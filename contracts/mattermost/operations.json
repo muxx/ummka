@@ -341,6 +341,23 @@
     "body": "json"
   },
   {
+    "file": "status.yaml",
+    "method": "PUT",
+    "path": "/api/v4/users/{user_id}/status/custom",
+    "id": "UpdateUserCustomStatus",
+    "body": "json",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
+    "file": "status.yaml",
+    "method": "DELETE",
+    "path": "/api/v4/users/{user_id}/status/custom",
+    "id": "UnsetUserCustomStatus",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
     "file": "users.yaml",
     "method": "GET",
     "path": "/api/v4/users/username/{username}",

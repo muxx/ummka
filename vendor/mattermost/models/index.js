@@ -72,6 +72,7 @@ export * from './Timezone.js';
 export * from './UpdateChannelBookmarkRequest.js';
 export * from './UpdateChannelBookmarkResponse.js';
 export * from './UpdateScheduledPostRequest.js';
+export * from './UpdateUserCustomStatusRequest.js';
 export * from './UpdateUserStatusRequest.js';
 export * from './UploadFile201Response.js';
 export * from './User.js';

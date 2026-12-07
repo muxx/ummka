@@ -18,7 +18,7 @@ export type StatusPerson = {
   customStatus?: CustomUserStatusObservation;
 };
 
-export function customUserStatus(value: unknown): CustomUserStatus | null {
+export function decodeCustomUserStatus(value: unknown) {
   // User.props is a string map in the Mattermost server model.
   if (typeof value !== "string") return null;
   let fields: unknown;
@@ -45,7 +45,14 @@ export function customUserStatus(value: unknown): CustomUserStatus | null {
     finite && typeof expires_at === "string" ? Date.parse(expires_at) : null;
   if (finite && (expiresAt === null || !Number.isFinite(expiresAt)))
     return null;
-  return { emoji: name || "speech_balloon", text: label, expiresAt };
+  return {
+    status: { emoji: name || "speech_balloon", text: label, expiresAt },
+    duration: typeof duration === "string" ? duration : "",
+  };
+}
+
+export function customUserStatus(value: unknown): CustomUserStatus | null {
+  return decodeCustomUserStatus(value)?.status ?? null;
 }
 
 export function profileCustomStatus(

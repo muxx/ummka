@@ -741,6 +741,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn custom_status_writes_require_the_signed_me_route() {
+        let base = "https://fixture.test/team/chat";
+        let user = "u".repeat(26);
+        let sessions = AccountSessions::default();
+        sessions.activate(base, &user, "test-token").await.unwrap();
+        let anonymous = RestConnection::new(base).unwrap();
+        let signed = RestConnection::new(base)
+            .unwrap()
+            .for_account(&sessions, &user)
+            .await
+            .unwrap();
+        for method in [reqwest::Method::PUT, reqwest::Method::DELETE] {
+            for (route, allowed) in [
+                ("/api/v4/users/me/status/custom".to_owned(), true),
+                (format!("/api/v4/users/{user}/status/custom"), false),
+                (
+                    "/api/v4/users/me/status/custom?user_id=other".to_owned(),
+                    false,
+                ),
+                ("/api/v4/users/me/status/custom/recent".to_owned(), false),
+            ] {
+                let mut request = Request::new(
+                    method.clone(),
+                    Url::parse(&format!("{base}{route}")).unwrap(),
+                );
+                if method == reqwest::Method::PUT {
+                    request
+                        .headers_mut()
+                        .insert(CONTENT_TYPE, "application/json".parse().unwrap());
+                    *request.body_mut() = Some(r#"{"emoji":"wave","text":""}"#.into());
+                }
+                assert_eq!(
+                    signed.check_request(&request).is_ok(),
+                    allowed,
+                    "{method} {route}"
+                );
+                assert_eq!(
+                    anonymous.check_request(&request),
+                    Err(TransportError::OperationDenied)
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn own_profile_patch_requires_the_signed_me_route_and_four_string_fields() {
         let base = "https://fixture.test/team/chat";
         let user = "u".repeat(26);

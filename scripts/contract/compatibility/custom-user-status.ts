@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import {
+  readOwnCustomStatus,
+  writeOwnCustomStatus,
+} from "../../../src/mattermost/own-custom-status.ts";
 import { loadVisibleProfiles } from "../../../src/mattermost/visible-profiles.ts";
 import { loadWorkspaceServerPolicy } from "../../../src/mattermost/workspace-server.ts";
 import { Configuration } from "../../../vendor/mattermost/index.js";
@@ -17,26 +21,22 @@ export async function checkCustomUserStatus(
     true,
   );
   const expiresAt = new Date(Date.now() + 3_600_000);
-  const endpoint = `${base}/api/v4/users/${author.id}/status/custom`;
-  const headers = {
-    Authorization: `Bearer ${author.token}`,
-    "Content-Type": "application/json",
-  };
-  const saved = await fetch(endpoint, {
-    method: "PUT",
-    headers,
-    body: JSON.stringify({
-      emoji: "eye",
-      text: "On duty",
-      duration: "date_and_time",
-      expires_at: expiresAt.toISOString(),
-    }),
+  const owner = new Configuration({
+    basePath: base,
+    accessToken: author.token,
   });
-  assert.equal(saved.status, 200);
-  await saved.body?.cancel();
+  await writeOwnCustomStatus(owner, {
+    emoji: "eye",
+    text: "On duty",
+    duration: "date_and_time",
+    expiresAt: expiresAt.toISOString(),
+  });
   const read = () =>
     loadVisibleProfiles(reader, { ids: [author.id], usernames: [] });
   try {
+    const own = await readOwnCustomStatus(owner, author.id);
+    assert.equal(own.status?.duration, "date_and_time");
+    assert.equal(own.status?.status.expiresAt, expiresAt.getTime());
     const [profile] = await read();
     assert.deepEqual(profile.customStatus?.status, {
       emoji: "eye",
@@ -44,10 +44,9 @@ export async function checkCustomUserStatus(
       expiresAt: expiresAt.getTime(),
     });
   } finally {
-    const cleared = await fetch(endpoint, { method: "DELETE", headers });
-    assert.equal(cleared.status, 200);
-    await cleared.body?.cancel();
+    await writeOwnCustomStatus(owner, null);
   }
+  assert.equal((await readOwnCustomStatus(owner, author.id)).status, null);
   const [profile] = await read();
   assert.equal(profile.customStatus?.status, null);
 }

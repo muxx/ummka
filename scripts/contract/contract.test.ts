@@ -136,6 +136,7 @@ import {
   correctUserAutocompleteModel,
   userAutocompletePath,
 } from "./user-autocomplete-correction.ts";
+import { correctCustomStatusWrite } from "./user-status-correction.ts";
 
 const sources = process.env.UMMKA_CONTRACT_SOURCES;
 const work = process.env.UMMKA_CONTRACT_WORK;
@@ -1409,6 +1410,14 @@ test("retains the catalog operations, security and transitive models", () => {
         source,
         object(at(read("channels-12.1.0.yaml"), key), path),
       );
+    if (
+      source.operationId === "UpdateUserCustomStatus" ||
+      source.operationId === "UnsetUserCustomStatus"
+    )
+      expected = correctCustomStatusWrite(
+        source,
+        object(at(read("status-12.1.0.yaml"), key), path),
+      );
     if (source.operationId === "AddTeamMember")
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddChannelMember")
@@ -2312,6 +2321,7 @@ function copySources() {
     "sharedchannels.yaml",
     "roles-12.1.0.yaml",
     "channels-12.1.0.yaml",
+    "status-12.1.0.yaml",
     "teams-12.1.0.yaml",
     "users-12.1.0.yaml",
     "files-12.1.0.yaml",
