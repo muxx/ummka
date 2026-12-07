@@ -8,7 +8,7 @@ export const macNotificationCenter: DesktopNotificationPlatform = {
   authorize: () => invoke("authorize_mac_notifications"),
   badgesEnabled: () => invoke("mac_badges_enabled"),
   setBadgeLabel: (label) => getCurrentWindow().setBadgeLabel(label),
-  currentAccountId: getCurrentAccountId,
+  currentAccountId: (server) => getCurrentAccountId(server),
   hasOtherLogin: (rid) =>
     invoke<boolean>("mac_has_other_login", { rid }).catch((error: unknown) => {
       if (error === "credential_storage_unavailable") return true;
