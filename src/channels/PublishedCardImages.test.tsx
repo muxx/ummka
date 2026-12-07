@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { CardImageTemporarilyUnavailable } from "../mattermost/card-image-frame.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
@@ -542,6 +543,43 @@ test("opening a retained image keeps it visible while confirming the current dow
   fireEvent.click(within(dialog).getByRole("button", { name: /Download/ }));
   expect(save).toHaveBeenCalledOnce();
   page.unmount();
+});
+
+test("a temporary download check failure keeps the open image until retry or confirmed removal", async () => {
+  const save = vi.fn();
+  const readImage = vi
+    .fn()
+    .mockResolvedValueOnce({ ...sample(1), saveOriginal: save })
+    .mockRejectedValueOnce(new CardImageTemporarilyUnavailable())
+    .mockResolvedValueOnce({ ...sample(2), saveOriginal: save })
+    .mockResolvedValueOnce(null);
+  const openCardImageView = vi.fn().mockResolvedValue({ readImage });
+  const account = { openCardImageView };
+  const cards = [picture("Result")];
+  const page = render(view(account, cards));
+  show(true);
+  const trigger = await screen.findByRole("button", {
+    name: "Open image: Result",
+  });
+  fireEvent.click(trigger);
+  const original = openCardImageView.mock.calls[0][1];
+  const dialog = screen.getByRole("dialog");
+  const inlineImage = trigger.querySelector("img");
+  page.rerender(view(account, cards, 401));
+  const retry = await within(dialog).findByRole("button", { name: "Retry" });
+  expect(trigger.querySelector("img")).toBe(inlineImage);
+  expect(dialog.querySelector("img")?.src).toBe(sample(1).url);
+  expect(original.aborted).toBe(false);
+  expect(within(dialog).queryByRole("button", { name: /Download/ })).toBeNull();
+  fireEvent.click(retry);
+  fireEvent.click(
+    await within(dialog).findByRole("button", { name: /Download/ }),
+  );
+  expect(save).toHaveBeenCalledOnce();
+  expect(original.aborted).toBe(true);
+  page.rerender(view(account, cards, 402));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(page.container.querySelector("img")).toBeNull();
 });
 
 test("retry confirms only the failed role and retains the adjacent image", async () => {

@@ -13,10 +13,12 @@ import {
 import { createPortal } from "react-dom";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import { CardImageTemporarilyUnavailable } from "../mattermost/card-image-frame.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { ImageStage, MediaHeader } from "./MediaViewer.tsx";
+import { PanelRetry } from "./PanelState.tsx";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import { PublishedPostLink } from "./PublishedPostLink.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
@@ -176,6 +178,7 @@ const copy = {
     loading: "Loading image",
     unavailable: "Image could not be loaded",
     retry: "Retry",
+    downloadUnavailable: "Download temporarily unavailable",
     preview: "Preview",
     close: "Close image",
   },
@@ -184,6 +187,7 @@ const copy = {
     loading: "Загружаем изображение",
     unavailable: "Изображение не загрузилось",
     retry: "Повторить",
+    downloadUnavailable: "Скачивание временно недоступно",
     preview: "Предпросмотр",
     close: "Закрыть изображение",
   },
@@ -211,7 +215,9 @@ function CardImageViewer({
   format,
   size,
   save,
+  retryDownload,
 }: {
+  retryDownload?: () => void;
   save?: (signal: AbortSignal) => Promise<void>;
   source: string;
   onError: () => void;
@@ -270,6 +276,16 @@ function CardImageViewer({
         close={close}
         closeLabel={copy[locale].close}
         save={save}
+        actions={
+          retryDownload && (
+            <>
+              <small role="status">{copy[locale].downloadUnavailable}</small>
+              <PanelRetry onClick={retryDownload}>
+                {copy[locale].retry}
+              </PanelRetry>
+            </>
+          )
+        }
       />
       <ImageStage language={locale} close={close}>
         <img
@@ -333,6 +349,7 @@ export function PublishedCardImage({
     button: HTMLButtonElement;
     scope: AbortSignal;
   }>();
+  const [unconfirmed, setUnconfirmed] = useState<ReadFrame>();
   const painted = useRef<AbortController | undefined>(undefined);
   useLayoutEffect(() => () => painted.current?.abort(), []);
   const { read, scope } = images;
@@ -341,7 +358,8 @@ export function PublishedCardImage({
   // Keep the decoded grant while its URL is displayed. An open viewer needs a
   // current signed grant to download the original.
   const settled =
-    state.kind !== "loading" && (state.read === read || (ready && !viewer));
+    state.kind !== "loading" &&
+    (state.read === read || (ready && (!viewer || unconfirmed === read)));
 
   useEffect(() => {
     if (!read || settled) return;
@@ -361,6 +379,7 @@ export function PublishedCardImage({
       }
       painted.current?.abort();
       painted.current = status.kind === "ready" ? request : undefined;
+      setUnconfirmed(undefined);
       if (status.kind !== "ready") open(undefined);
       setState(status);
     };
@@ -382,13 +401,18 @@ export function PublishedCardImage({
           save: frame.saveOriginal,
         });
       })
-      .catch(() => {
-        if (!request.signal.aborted) commit({ kind: "failure", read });
+      .catch((cause) => {
+        if (request.signal.aborted) return;
+        if (ready && cause instanceof CardImageTemporarilyUnavailable) {
+          setUnconfirmed(() => read);
+          return;
+        }
+        commit({ kind: "failure", read });
       });
     return () => {
       if (painted.current !== request) request.abort();
     };
-  }, [read, scope, retry, role, card, large, settled, owner]);
+  }, [read, scope, retry, role, card, large, settled, ready, owner]);
 
   useLayoutEffect(() => {
     const anchor = scroll.current;
@@ -479,6 +503,14 @@ export function PublishedCardImage({
         <CardImageViewer
           source={state.url}
           save={state.read === read ? state.save : undefined}
+          retryDownload={
+            read && unconfirmed === read
+              ? () => {
+                  setUnconfirmed(undefined);
+                  setRetry((count) => count + 1);
+                }
+              : undefined
+          }
           onError={displayFailed}
           origin={viewer}
           close={() => open(undefined)}

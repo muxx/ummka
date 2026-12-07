@@ -4,7 +4,7 @@ use super::{
     is_mattermost_id,
 };
 use crate::history::{AccountHistory, CardImageVisibility, HistoryError};
-use crate::native_http::{NativeHttp, limited_body};
+use crate::native_http::{BoundedBodyError, NativeHttp, bounded_body};
 use crate::sessions::AccountSessions;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use reqwest::{Method, Request, StatusCode};
@@ -546,9 +546,13 @@ impl RestConnection {
             }
             status => return Err(CardImageError::Status(status.as_u16())),
         }
-        let bytes = limited_body(&mut response, MAX_POST_BYTES)
-            .await
-            .ok_or(CardImageError::UnexpectedPost)?;
+        let bytes =
+            bounded_body(&mut response, MAX_POST_BYTES)
+                .await
+                .map_err(|error| match error {
+                    BoundedBodyError::TooLarge => CardImageError::UnexpectedPost,
+                    BoundedBodyError::Network => CardImageError::Transport(TransportError::Network),
+                })?;
         post_images(&bytes, channel_id, post_id, update_at)
     }
 }

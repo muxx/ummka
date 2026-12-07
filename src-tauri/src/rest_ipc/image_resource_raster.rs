@@ -145,6 +145,35 @@ fn attachment_status(error: image_pixels::ImageError) -> StatusCode {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "android"))]
+fn card_image_status(error: crate::rest::card_image_sources::CardImageRasterError) -> StatusCode {
+    use crate::rest::{
+        TransportError,
+        card_image_delivery::CardImageDeliveryError as Delivery,
+        card_image_sources::{CardImageError as Selection, CardImageRasterError},
+    };
+    match error {
+        CardImageRasterError::Delivery(Delivery::Selection(Selection::Status(504))) => {
+            StatusCode::GATEWAY_TIMEOUT
+        }
+        CardImageRasterError::Delivery(
+            Delivery::Selection(
+                Selection::Status(408 | 429 | 500..=599)
+                | Selection::Transport(TransportError::Network),
+            )
+            | Delivery::Status(408 | 429 | 500..=599)
+            | Delivery::Transport(TransportError::Network),
+        ) => StatusCode::SERVICE_UNAVAILABLE,
+        CardImageRasterError::Delivery(Delivery::Selection(
+            Selection::Unavailable | Selection::Transport(TransportError::SessionUnavailable),
+        )) => StatusCode::FORBIDDEN,
+        CardImageRasterError::Delivery(Delivery::Selection(Selection::Superseded)) => {
+            StatusCode::GONE
+        }
+        _ => StatusCode::BAD_GATEWAY,
+    }
+}
+
 impl Raster {
     pub(super) async fn read(
         &self,
@@ -188,18 +217,7 @@ impl Raster {
                 let frame = observation
                     .raster(*place, *width, *height, cancel)
                     .await
-                    .map_err(|error| {
-                        use crate::rest::card_image_delivery::CardImageDeliveryError::Selection;
-                        use crate::rest::card_image_sources::{
-                            CardImageError, CardImageRasterError,
-                        };
-                        match error {
-                            CardImageRasterError::Delivery(Selection(CardImageError::Status(
-                                504,
-                            ))) => S::GATEWAY_TIMEOUT,
-                            _ => S::BAD_GATEWAY,
-                        }
-                    })?
+                    .map_err(card_image_status)?
                     .ok_or(S::NO_CONTENT)?;
                 let info = PictureInfo {
                     source_width: frame.source_width,
@@ -231,7 +249,7 @@ impl Raster {
                 observation
                     .select(&[*place])
                     .await
-                    .map_err(|_| S::FORBIDDEN)?;
+                    .map_err(|error| card_image_status(error.into()))?;
             }
         }
         let response = Response::builder();
@@ -273,6 +291,29 @@ fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, StatusCode> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[test]
+    fn card_image_confirmation_distinguishes_network_from_lost_access() {
+        use super::{StatusCode, card_image_status};
+        use crate::rest::{TransportError, card_image_sources::CardImageError};
+        for (error, expected) in [
+            (
+                CardImageError::Transport(TransportError::Network),
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (CardImageError::Status(502), StatusCode::SERVICE_UNAVAILABLE),
+            (CardImageError::Status(504), StatusCode::GATEWAY_TIMEOUT),
+            (CardImageError::Unavailable, StatusCode::FORBIDDEN),
+            (
+                CardImageError::Transport(TransportError::SessionUnavailable),
+                StatusCode::FORBIDDEN,
+            ),
+            (CardImageError::Superseded, StatusCode::GONE),
+        ] {
+            assert_eq!(card_image_status(error.into()), expected);
+        }
+    }
+
     #[test]
     fn prepared_raster_preserves_pixels_and_bounds() {
         let rgba = [11, 121, 73, 127, 241, 0, 9, 255];
