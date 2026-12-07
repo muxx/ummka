@@ -570,6 +570,7 @@ function ActionDialog({
           {quoteDraft && (
             <button
               type="button"
+              ref={openThread ? undefined : action}
               onClick={() => {
                 if (dismissed.current || !scope.isCurrent(anchor)) return;
                 flushSync(dismiss);
