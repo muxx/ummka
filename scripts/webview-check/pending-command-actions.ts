@@ -42,11 +42,22 @@ export async function checkPendingCommandActions(
   flushSync(() =>
     fireEvent.click(ui.getByRole("button", { name: "Run anyway" })),
   );
-  await ui.findByText(
+  const receipt = await ui.findByText(
     "The fixture received the confirmed repeat.",
     { selector: ".private-system-message p" },
     { timeout: 10000 },
   );
+  const row = receipt.closest("article");
+  const mark = row?.querySelector(":scope > svg")?.getBoundingClientRect();
+  const author = row?.querySelector("header strong")?.getBoundingClientRect();
+  if (
+    !mark ||
+    !author ||
+    mark.width !== 17 ||
+    mark.height !== 17 ||
+    Math.abs(mark.top + mark.height / 2 - (author.top + author.height / 2)) > 1
+  )
+    throw Error("private response icon must align with the first author line");
   await waitFor(async () => {
     const stored = await account.readDraft(location);
     if (
