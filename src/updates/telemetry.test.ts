@@ -98,20 +98,30 @@ test.each(["linux", "windows", "android", "ios"])(
   },
 );
 
-test("an opt-out cancels a check waiting for its native installation ID", async () => {
+test("opt-out waits for a pending native write and removes the UUID before completing", async () => {
   vi.stubEnv("UMMKA_POSTHOG_PROJECT_TOKEN", "test-token");
   const post = vi.fn();
   vi.stubGlobal("fetch", post);
-  let deliver!: (id: string) => void;
-  vi.mocked(invoke).mockReturnValueOnce(
-    new Promise<string>((resolve) => {
-      deliver = resolve;
-    }),
-  );
-  const pending = captureUpdateCheck("automatic");
-  await setUpdateStatistics(false);
-  await setUpdateStatistics(true);
-  deliver(crypto.randomUUID());
-  await pending;
+  let storedId: string | null = null;
+  let finishWrite!: () => void;
+  vi.mocked(invoke).mockImplementation(async (_command, args) => {
+    if (args && "action" in args && args.action === "forget") {
+      storedId = null;
+    } else {
+      await new Promise<void>((resolve) => {
+        finishWrite = resolve;
+      });
+      storedId = crypto.randomUUID();
+    }
+    return storedId;
+  });
+  const firstCheck = captureUpdateCheck("automatic");
+  await vi.waitFor(() => expect(finishWrite).toBeTypeOf("function"));
+  const disable = setUpdateStatistics(false);
+  const secondCheck = captureUpdateCheck("manual");
+  finishWrite();
+  await Promise.all([firstCheck, disable, secondCheck]);
+  expect(storedId).toBeNull();
+  expect(sharesUpdateStatistics()).toBe(false);
   expect(post).not.toHaveBeenCalled();
 });

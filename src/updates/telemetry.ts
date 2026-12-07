@@ -19,21 +19,45 @@ export function sharesUpdateStatistics() {
 }
 
 let preferenceRevision = 0;
-export async function setUpdateStatistics(enabled: boolean) {
+// A completed opt-out must delete even an identity that was being created.
+let identityQueue = Promise.resolve();
+function withIdentity<T>(operation: () => Promise<T>) {
+  const result = identityQueue.then(operation);
+  identityQueue = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
+}
+
+export function setUpdateStatistics(enabled: boolean) {
   preferenceRevision++;
-  localStorage.setItem(storageKey, "off");
-  await invoke("update_statistics_identity", { action: "forget" });
-  if (enabled) localStorage.removeItem(storageKey);
+  return withIdentity(async () => {
+    if (enabled) {
+      localStorage.removeItem(storageKey);
+    } else {
+      await invoke("update_statistics_identity", { action: "forget" });
+      localStorage.setItem(storageKey, "off");
+    }
+  });
 }
 
 export async function captureUpdateCheck(mode: UpdateCheckMode) {
   const token = import.meta.env.UMMKA_POSTHOG_PROJECT_TOKEN;
   if (!token || !sharesUpdateStatistics()) return;
   const revision = preferenceRevision;
-  const distinctId = await invoke<string>("update_statistics_identity", {
-    action: "get_or_create",
+  const distinctId = await withIdentity(async () => {
+    if (revision !== preferenceRevision || !sharesUpdateStatistics()) return;
+    return invoke<string>("update_statistics_identity", {
+      action: "get_or_create",
+    });
   });
-  if (revision !== preferenceRevision || !sharesUpdateStatistics()) return;
+  if (
+    !distinctId ||
+    revision !== preferenceRevision ||
+    !sharesUpdateStatistics()
+  )
+    return;
   await fetch(endpoint, {
     method: "POST",
     credentials: "omit",

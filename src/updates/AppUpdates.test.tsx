@@ -554,7 +554,9 @@ test("starting installation in Settings restores the dismissed card through fail
 });
 
 test("the app usage setting persists opt-out and manual updates remain available", async () => {
-  vi.mocked(core.invoke).mockResolvedValue(null);
+  vi.mocked(core.invoke)
+    .mockRejectedValueOnce(Error("Cannot remove identity"))
+    .mockResolvedValue(null);
   const configured = vi
     .spyOn(telemetry, "statisticsConfigured", "get")
     .mockReturnValue(true);
@@ -570,6 +572,14 @@ test("the app usage setting persists opt-out and manual updates remain available
     });
     expect(box.checked).toBe(true);
     fireEvent.click(box);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not save this setting.",
+    );
+    expect(box.checked).toBe(true);
+    expect(box.disabled).toBe(false);
+    fireEvent.click(box);
+    await waitFor(() => expect(box.checked).toBe(false));
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(telemetry.sharesUpdateStatistics()).toBe(false);
     await waitFor(() => expect(checkUpdate).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));

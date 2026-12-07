@@ -190,7 +190,6 @@ export function UpdateSettings({
                       setSharing(enabled);
                       setSaveFailed(false);
                     } catch {
-                      setSharing(sharesUpdateStatistics());
                       setSaveFailed(true);
                     } finally {
                       setSavingStatistics(false);
