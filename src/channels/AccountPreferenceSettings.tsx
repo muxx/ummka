@@ -82,7 +82,7 @@ export function AccountPreferenceSettings({
       write: (signal) =>
         connection.updateAccountDisplaySetting(setting, signal),
       verify: async (signal, runtime) =>
-        (await connection.refreshJoinedTeams(signal)) &&
+        (await connection.refreshJoinedTeams(signal, "passive")) &&
         runtime.reloadPreferences(),
     });
   }
@@ -96,10 +96,11 @@ export function AccountPreferenceSettings({
         <input
           type="checkbox"
           checked={checked}
-          disabled={disabled(kind)}
-          onChange={(event) =>
-            save({ kind, value: event.target.checked }, title)
-          }
+          aria-disabled={disabled(kind) || undefined}
+          onChange={(event) => {
+            if (!disabled(kind))
+              save({ kind, value: event.target.checked }, title);
+          }}
         />
         {title}
       </label>

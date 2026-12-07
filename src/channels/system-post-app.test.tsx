@@ -28,6 +28,7 @@ import {
   openAccountRestConnection,
 } from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
+import { createDirectoryReadQueue } from "../mattermost/sidebar-read-queue";
 import {
   type SidebarPreferences,
   sidebarPreferences,
@@ -4780,7 +4781,7 @@ test.each([false, true])(
   },
 );
 
-test.each(["refusal", "readback"] as const)(
+test.each(["refusal", "readback", "queued read"] as const)(
   "settings keep parallel writes actionable after a %s",
   async (failure) => {
     vi.stubGlobal("matchMedia", () =>
@@ -4818,15 +4819,48 @@ test.each(["refusal", "readback"] as const)(
       name: "Link previews",
     });
     const before = previews.checked;
+    act(() => previews.focus());
     fireEvent.click(previews);
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
-    expect(previews.disabled).toBe(true);
+    expect(previews.getAttribute("aria-disabled")).toBe("true");
+    expect(previews.checked).toBe(!before);
+    expect(document.activeElement).toBe(previews);
+    fireEvent.click(previews);
+    expect(write).toHaveBeenCalledTimes(1);
     expect(previews.checked).toBe(!before);
     const clock = dialog.getByRole("button", { name: /^Time / });
     fireEvent.click(clock);
     const next = clock.textContent?.includes("24-hour") ? /12-hour/ : /24-hour/;
     fireEvent.click(await screen.findByRole("option", { name: next }));
     await waitFor(() => expect(pending.has("clock")).toBe(true));
+    if (failure === "queued read") {
+      const queue = createDirectoryReadQueue("concurrent");
+      let finishRead: () => void = () => {};
+      const hold = new Promise<void>((resolve) => {
+        finishRead = resolve;
+      });
+      const reads = vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          await hold;
+          return true;
+        })
+        .mockResolvedValue(true);
+      const refresh = vi.fn(
+        (signal: AbortSignal, priority: "action" | "passive" = "action") =>
+          queue[priority](signal, reads),
+      );
+      Object.assign(account, { refreshJoinedTeams: refresh });
+      await act(async () => pending.get("linkPreviews")?.(true));
+      await act(async () => pending.get("clock")?.(true));
+      expect(refresh).toHaveBeenCalledTimes(2);
+      expect(reads).toHaveBeenCalledTimes(1);
+      await act(async () => finishRead());
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(previews.hasAttribute("aria-disabled")).toBe(false);
+      expect(dialog.queryByRole("button", { name: /^Check “/ })).toBeNull();
+      return;
+    }
     if (failure === "readback") {
       account.refreshJoinedTeams.mockResolvedValueOnce(false);
       await act(async () => pending.get("clock")?.(true));
@@ -4842,7 +4876,7 @@ test.each(["refusal", "readback"] as const)(
       expect(document.activeElement?.className).toBe(
         "workspace-settings__panel",
       );
-      expect(previews.disabled).toBe(true);
+      expect(previews.getAttribute("aria-disabled")).toBe("true");
       await act(async () => pending.get("linkPreviews")?.(false));
       return;
     }
@@ -4853,7 +4887,7 @@ test.each(["refusal", "readback"] as const)(
     expect(dialog.getByText("Couldn’t save “Time”.")).toBeTruthy();
     expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
     expect(previews.checked).toBe(before);
-    expect(previews.disabled).toBe(false);
+    expect(previews.hasAttribute("aria-disabled")).toBe(false);
   },
 );
 test("the Settings shortcut returns focus to the composer and keeps the draft", async () => {

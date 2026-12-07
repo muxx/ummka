@@ -75,7 +75,7 @@ export function changeConversationLimit(
           signal,
         ),
       verify: async (signal, runtime) =>
-        (await connection.refreshJoinedTeams(signal)) &&
+        (await connection.refreshJoinedTeams(signal, "passive")) &&
         runtime.reloadPreferences(),
     })
   );

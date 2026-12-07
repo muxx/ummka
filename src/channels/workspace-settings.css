@@ -201,7 +201,10 @@
   border-bottom: 1px solid var(--divider);
   border-radius: 0;
 }
-.workspace-settings[data-presentation="screen"] header button {
+.appearance-dialog.workspace-settings[data-presentation="screen"] {
+  width: 100%;
+}
+.workspace-settings[data-presentation="screen"] button {
   min-width: 44px;
   min-height: 44px;
 }
@@ -217,9 +220,6 @@
   min-height: 44px;
 }
 @media (max-width: 740px) {
-  .appearance-dialog.workspace-settings[data-presentation="screen"] {
-    width: 100%;
-  }
   .workspace-settings__panel {
     padding: 14px 16px;
   }

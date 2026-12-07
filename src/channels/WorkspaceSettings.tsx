@@ -359,10 +359,14 @@ export default function WorkspaceSettings({
                 <WindowSelect
                   label={text.limit}
                   value={String(sidebar.limit)}
-                  options={conversationLimits.map((n) => ({
-                    label: String(n),
-                    value: String(n),
-                  }))}
+                  options={[
+                    ...new Set<number>([...conversationLimits, sidebar.limit]),
+                  ]
+                    .sort((a, b) => a - b)
+                    .map((n) => ({
+                      label: String(n),
+                      value: String(n),
+                    }))}
                   disabled={
                     !sidebar.online || !!sidebar.actions.blocked(["limit"])
                   }
