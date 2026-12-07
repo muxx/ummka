@@ -148,11 +148,49 @@ function channelViewDelivery(
     () => {
       clearTimeout(timer);
       backlog.length = 0;
+      activityChannels.clear();
       posted.clear();
       changed.clear();
     },
     { once: true },
   );
+
+  function recover(error: unknown, notice?: Notice) {
+    if (stop.aborted) return;
+    if (typeof directoryProblem(error) === "string") {
+      fail(error);
+      return;
+    }
+    compact(notice);
+    if (timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      void drain();
+    }, delay);
+    delay = Math.min(delay * 2, 60_000);
+  }
+
+  let activityPending = false;
+  async function deliverActivity() {
+    if (activityPending) return;
+    activityPending = true;
+    try {
+      while (!stop.aborted && (activityChannels.size || deletedReply)) {
+        const notice = {
+          kind: "postActivity" as const,
+          channelIds: [...activityChannels],
+          deletedReply,
+        };
+        activityChannels.clear();
+        deletedReply = false;
+        await apply(notice, stop);
+      }
+    } catch (error) {
+      recover(error);
+    } finally {
+      activityPending = false;
+    }
+  }
 
   async function drain() {
     if (active || stop.aborted || timer !== undefined) return;
@@ -172,14 +210,6 @@ function channelViewDelivery(
             ? { kind: "reconcile", recoverUnreadChannel }
             : { kind: "reconcile" };
           snapshot = false;
-        } else if (activityChannels.size || deletedReply) {
-          notice = {
-            kind: "postActivity",
-            channelIds: [...activityChannels],
-            deletedReply,
-          };
-          activityChannels.clear();
-          deletedReply = false;
         } else if (posted.size) {
           notice = takeBatch(posted);
         } else notice = backlog.shift();
@@ -196,17 +226,7 @@ function channelViewDelivery(
           recoverUnreadChannel = undefined;
       }
     } catch (error) {
-      if (stop.aborted) return;
-      if (typeof directoryProblem(error) === "string") {
-        fail(error);
-        return;
-      }
-      compact(notice);
-      timer = setTimeout(() => {
-        timer = undefined;
-        void drain();
-      }, delay);
-      delay = Math.min(delay * 2, 60_000);
+      recover(error, notice);
     } finally {
       active = false;
     }
@@ -223,13 +243,12 @@ function channelViewDelivery(
         );
         for (const id of outside.channelIds) activityChannels.add(id);
         deletedReply ||= outside.deletedReply;
+        if (outside.channelIds.length || outside.deletedReply)
+          void deliverActivity();
         const changes = notice.changes.filter(
           (change) => change.channelId === channel,
         );
-        if (!changes.length) {
-          void drain();
-          return;
-        }
+        if (!changes.length) return;
         notice = { kind: "posts", changes };
       }
       if (backlog.length >= 64) compact();
