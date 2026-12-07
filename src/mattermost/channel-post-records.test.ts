@@ -65,6 +65,43 @@ function decode(postRecord: object) {
   return row;
 }
 
+it("keeps valid channel mentions from a signed post and distinguishes partial and empty maps", () => {
+  const source = { ...post, message: "Ask in ~ummka or ~retired" };
+  const props = {
+    channel_mentions: {
+      ummka: { display_name: "Ummka", team_name: "workspace", id: channel },
+      retired: { display_name: "Retired", team_name: "../other" },
+      "../other": { display_name: "Other", team_name: "workspace" },
+    },
+  };
+  const withMentions = channelPostChange(
+    channel,
+    root,
+    decode({ ...source, props }),
+  );
+  expect(withMentions).toHaveProperty("channelMentions", {
+    ummka: { displayName: "Ummka", teamName: "workspace" },
+  });
+  const partial = channelPostChange(channel, root, decode(source), {
+    priority: "partial",
+  });
+  expect(partial).not.toHaveProperty("channelMentions");
+  const empty = channelPostChange(channel, root, decode(source));
+  expect(empty).toHaveProperty("channelMentions", {});
+  if (
+    withMentions.kind !== "save" ||
+    partial.kind !== "save" ||
+    empty.kind !== "save"
+  )
+    throw Error("Missing projected posts");
+  expect(
+    mergePostObservation(withMentions, partial, "refresh").channelMentions,
+  ).toBe(withMentions.channelMentions);
+  expect(
+    mergePostObservation(withMentions, empty, "refresh").channelMentions,
+  ).toEqual({});
+});
+
 it("reads the subject of channel events separately from their author", () => {
   const memberId = "b".repeat(26);
   const source = {

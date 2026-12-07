@@ -1107,6 +1107,189 @@ test.each(["up", "down"] as const)(
   },
 );
 
+test.each([false, true])(
+  "refreshes a visible reply's channel mentions without a body edit (initial link=%s)",
+  async (linked) => {
+    const reply = { ...local("a", 100), message: "Ask in ~ummka." };
+    const mentions = { ummka: { displayName: "Ummka", teamName: "workspace" } };
+    const initial = page(
+      [
+        {
+          ...reply,
+          channelMentions: linked ? mentions : {},
+          channelMentionsObservation: "1",
+        },
+      ],
+      cursor(reply),
+    );
+    const changed = page(
+      [
+        {
+          ...reply,
+          channelMentions: linked ? {} : mentions,
+          channelMentionsObservation: "2",
+        },
+      ],
+      cursor(reply),
+    );
+    const reconciled = page(
+      [
+        {
+          ...reply,
+          channelMentions: linked ? mentions : {},
+          channelMentionsObservation: "4",
+        },
+      ],
+      cursor(reply),
+    );
+    const held = pendingPage();
+    const readThreadPage = vi
+      .fn()
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(changed)
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce(reconciled);
+    const view = openThreadReplyWindow({ readThreadPage }, scope);
+    const visible = () =>
+      view.getSnapshot().replies.find(({ id }) => id === reply.id);
+    await view.open();
+    expect(visible()?.channelMentions).toEqual(
+      initial.replies[0].channelMentions,
+    );
+    await view.more("up");
+    expect(visible()?.channelMentions).toEqual(
+      changed.replies[0].channelMentions,
+    );
+
+    const slow = view.more("up");
+    await Promise.resolve();
+    expect(readThreadPage).toHaveBeenCalledTimes(3);
+    await view.refreshEvents(true, [], [], new AbortController().signal);
+    expect(visible()?.channelMentions).toEqual(
+      initial.replies[0].channelMentions,
+    );
+    held.resolve(changed);
+    await slow;
+    expect(visible()).toMatchObject({
+      updateAt: reply.updateAt,
+      message: reply.message,
+    });
+    expect(visible()?.channelMentions).toEqual(
+      initial.replies[0].channelMentions,
+    );
+    expect(readThreadPage).toHaveBeenCalledTimes(4);
+    view.close();
+  },
+);
+
+test.each([false, true])(
+  "applies a signed edit's channel mentions over a late equal-version page (initial link=%s)",
+  async (linked) => {
+    const mentions = { ummka: { displayName: "Ummka", teamName: "workspace" } };
+    const reply = {
+      ...local("a", 100),
+      message: "Ask in ~ummka.",
+      channelMentions: linked ? mentions : {},
+      channelMentionsObservation: "10",
+    };
+    const held = pendingPage();
+    const signedEdit = {
+      ...reply,
+      kind: "save" as const,
+      channelMentions: linked ? {} : mentions,
+      channelMentionsObservation: "12",
+    };
+    const readThreadPage = vi
+      .fn()
+      .mockResolvedValueOnce(page([reply], cursor(reply)))
+      .mockReturnValueOnce(held.promise);
+    const view = openThreadReplyWindow({ readThreadPage }, scope);
+    const visible = () =>
+      view.getSnapshot().replies.find(({ id }) => id === reply.id);
+    await view.open();
+    const loading = view.more("up");
+    await Promise.resolve();
+    expect(readThreadPage).toHaveBeenCalledTimes(2);
+    await view.refreshEvents(
+      false,
+      [{ kind: "edited", channelId, rootId, postId: reply.id }],
+      [signedEdit],
+      new AbortController().signal,
+    );
+    expect(visible()?.channelMentions).toEqual(signedEdit.channelMentions);
+    held.resolve(page([{ ...reply, channelMentionsObservation: "11" }]));
+    await loading;
+    expect(visible()?.channelMentions).toEqual(signedEdit.channelMentions);
+    expect(visible()?.channelMentionsObservation).toBe("12");
+    expect(visible()?.updateAt).toBe(reply.updateAt);
+    view.close();
+  },
+);
+
+test.each([false, true])(
+  "keeps a signed edit while a reply waits for its author (initial link=%s)",
+  async (linked) => {
+    const mentions = { ummka: { displayName: "Ummka", teamName: "workspace" } };
+    const reply = {
+      ...local("a", 100),
+      userId: diskAuthor,
+      message: "Ask in ~ummka.",
+      channelMentions: linked ? mentions : {},
+      channelMentionsObservation: "19",
+    };
+    const edited = {
+      ...reply,
+      kind: "save" as const,
+      channelMentions: linked ? {} : mentions,
+      channelMentionsObservation: "20",
+    };
+    const labels = pendingPage<typeof savedProfiles>();
+    const readThreadPage = vi.fn(async () => page([reply]));
+    const readSavedProfiles = vi.fn(() => labels.promise);
+    const view = openThreadReplyWindow(
+      { readThreadPage, readSavedProfiles },
+      scope,
+    );
+    const opening = view.open();
+    await vi.waitFor(() => expect(readSavedProfiles).toHaveBeenCalledOnce());
+    expect(view.getSnapshot().replies).toHaveLength(0);
+    const applyChannelPostEvents = vi.fn(async () => ({
+      result: { kind: "applied" as const },
+      changes: [edited],
+    }));
+    await applyOpenChannelEvents(
+      {
+        refreshChannelHistory: vi.fn(),
+        readSavedPost: async () => reply,
+        readThreadPage,
+        applyChannelPostEvents,
+      },
+      {
+        channelId,
+        collapsedThreads: true,
+        page: null,
+        visibleIds: [],
+        thread: view,
+        threadOnly: true,
+      },
+      {
+        kind: "posts",
+        changes: [{ kind: "edited", channelId, rootId, postId: reply.id }],
+      },
+      new AbortController().signal,
+    );
+    expect(applyChannelPostEvents).toHaveBeenCalledOnce();
+    labels.resolve(savedProfiles);
+    await opening;
+    const visible = view.getSnapshot().replies[0];
+    expect(visible.message).toBe(reply.message);
+    expect(visible.channelMentions).toEqual(edited.channelMentions);
+    expect(visible.channelMentionsObservation).toBe("20");
+    expect(readThreadPage).toHaveBeenCalledOnce();
+    view.close();
+  },
+);
+
 test("a subscriber can request the next page when the first page finishes", async () => {
   const a = local("a", 130),
     b = local("b", 125);

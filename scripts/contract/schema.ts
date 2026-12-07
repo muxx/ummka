@@ -133,7 +133,10 @@ import {
   correctUserAutocomplete,
   correctUserAutocompleteModel,
 } from "./user-autocomplete-correction.ts";
-import { correctUserStatus } from "./user-status-correction.ts";
+import {
+  correctCustomStatusWrite,
+  correctUserStatus,
+} from "./user-status-correction.ts";
 
 const methods = new Set([
   "get",
@@ -720,6 +723,11 @@ export function buildSpecification(
         operation,
         read("sharedchannels.yaml"),
         path,
+      );
+    else if (id === "UpdateUserCustomStatus" || id === "UnsetUserCustomStatus")
+      paths[path][method] = correctCustomStatusWrite(
+        operation,
+        object(object(read("status-12.1.0.yaml")[path], path)[method], id),
       );
     else if (id === "PatchUser")
       paths[path][method] = correctOwnProfilePatch(

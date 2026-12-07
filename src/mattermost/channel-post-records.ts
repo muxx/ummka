@@ -27,6 +27,27 @@ type AiAttribution =
 
 type DisplayPriority = "standard" | "important" | "urgent" | "other";
 
+export type PostChannelMentions = Readonly<
+  Record<string, { displayName: string; teamName: string }>
+>;
+
+export type StoredChannelMentions = {
+  channelMentions: PostChannelMentions;
+  channelMentionsObservation: string;
+};
+
+export type ChannelMentionSnapshots = Record<string, StoredChannelMentions>;
+
+export function attachChannelMentionSnapshot(
+  change: ChannelPostChange,
+  snapshots?: ChannelMentionSnapshots,
+): ChannelPostChange {
+  const mentions = snapshots?.[change.id];
+  return change.kind === "save" && mentions
+    ? { ...change, ...mentions }
+    : change;
+}
+
 export type PostAcknowledgements =
   | { kind: "notRequested" }
   | {
@@ -150,6 +171,9 @@ export function channelPostChange(
     ? cardObservation.cards
     : receivedIntegrationCards(post, embeds);
   const channelEvent = channelEventDetails(type, userId, post.props);
+  const channelMentions = message.includes("~")
+    ? readChannelMentions(post.props, priority)
+    : undefined;
   const fromWebhook = webhookOrigin(post.props);
   const displayPriority = readDisplayPriority(
     post.metadata?.priority?.priority,
@@ -174,6 +198,7 @@ export function channelPostChange(
     ...(acknowledgements && { acknowledgements }),
     ...(reminderTarget && { reminderTarget }),
     ...(channelEvent && { channelEvent }),
+    ...(channelMentions && { channelMentions }),
     ...(attachments && { attachments }),
     ...(reactions !== undefined && { reactions }),
     ...(cards !== undefined && { cards }),
@@ -195,6 +220,25 @@ export function channelPostChange(
     hashtags,
     isPinned,
   };
+}
+
+function readChannelMentions(
+  props: Post["props"],
+  coverage: "full" | "partial",
+): PostChannelMentions | undefined {
+  const raw: unknown =
+    props && Object.getOwnPropertyDescriptor(props, "channel_mentions")?.value;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    return coverage === "full" ? {} : undefined;
+  const mentions: [string, { displayName: string; teamName: string }][] = [];
+  for (const [name, value] of Object.entries(raw)) {
+    if (!/^[a-z0-9_-][a-z0-9._-]{0,63}$/u.test(name)) continue;
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const { display_name: displayName, team_name: teamName } = value;
+    if (typeof displayName === "string" && isChannelsTeamName(teamName))
+      mentions.push([name, { displayName, teamName }]);
+  }
+  return Object.fromEntries(mentions);
 }
 
 function hasReminderProps(props: unknown) {
@@ -318,6 +362,7 @@ export type ChannelPostChange =
   | Extract<ReceivedPostChange, { kind: "remove" }>
   | (Extract<ReceivedPostChange, { kind: "save" }> & {
       cachedProjection?: true;
+      channelMentionsObservation?: string;
       reminderObservation?: string;
       reminderUpdateAt?: number;
     });
@@ -379,10 +424,56 @@ export function mergePostReminder<T extends ReminderObservation>(
     : { ...row, reminderTarget, reminderObservation, reminderUpdateAt };
 }
 
+type ChannelMentionObservation = Partial<StoredChannelMentions> & {
+  updateAt: number;
+  message?: string;
+};
+
+export function newerStoredChannelMentions(
+  previous: ChannelMentionObservation,
+  received: ChannelMentionObservation,
+) {
+  return received.updateAt !== previous.updateAt
+    ? received.updateAt > previous.updateAt
+    : BigInt(received.channelMentionsObservation ?? 0) >
+        BigInt(previous.channelMentionsObservation ?? 0);
+}
+
+export function mergePostChannelMentions<T extends ChannelMentionObservation>(
+  row: T,
+  previous: ChannelMentionObservation,
+  received: ChannelMentionObservation,
+  preferEqual: boolean,
+): T {
+  if (received.updateAt < previous.updateAt) return row;
+  const newer = received.updateAt > previous.updateAt;
+  const priorOrder = previous.channelMentionsObservation;
+  const receivedOrder = received.channelMentionsObservation;
+  // SQLite stamps are comparable across signed edits, point reads and thread pages.
+  const acceptsEqual =
+    receivedOrder !== undefined
+      ? newerStoredChannelMentions(previous, received)
+      : priorOrder === undefined &&
+        (preferEqual || previous.channelMentions === undefined);
+  const selected =
+    received.channelMentions !== undefined &&
+    received.message === row.message &&
+    (newer || acceptsEqual)
+      ? received
+      : previous.message === row.message
+        ? previous
+        : undefined;
+  const channelMentions = selected?.channelMentions;
+  const channelMentionsObservation = selected?.channelMentionsObservation;
+  return row.channelMentions === channelMentions &&
+    row.channelMentionsObservation === channelMentionsObservation
+    ? row
+    : { ...row, channelMentions, channelMentionsObservation };
+}
+
 /** Merge typed observations under the same version rules as the native history writer. */
 export function mergePostObservation<
-  T extends {
-    updateAt: number;
+  T extends ChannelMentionObservation & {
     type?: string;
     channelEvent?: ChannelEventDetails;
     fromWebhook?: boolean;
@@ -409,11 +500,17 @@ export function mergePostObservation<
   const newer = received.updateAt > previous.updateAt;
   const selected =
     newer || (!older && equal === "refresh") ? received : previous;
-  const row =
+  const withReminder =
     retainEarlierReminder || (!older && !newer)
       ? mergePostReminder(selected, previous, received)
       : selected;
-  if (older) return row;
+  if (older) return withReminder;
+  const row = mergePostChannelMentions(
+    withReminder,
+    previous,
+    received,
+    equal === "refresh",
+  );
   const channelEvent =
     previous.type !== received.type
       ? row.channelEvent

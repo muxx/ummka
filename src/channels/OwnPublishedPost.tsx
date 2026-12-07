@@ -622,6 +622,7 @@ export function OwnPostInlineEditor({
           <strong>{text.onServer}</strong>
           <PublishedPostBody
             message={remote.post.message}
+            source={remote.post}
             locale={language}
             authorName=""
           />
