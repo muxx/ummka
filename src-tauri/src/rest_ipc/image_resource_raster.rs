@@ -7,6 +7,7 @@ use crate::rest::RestConnection;
 use crate::rest::card_image_sources::{CardImageObservation, CardImagePlace, CardImageRole};
 use crate::sessions::AccountSessions;
 use serde::{Deserialize, Serialize};
+#[cfg(any(target_os = "macos", target_os = "android"))]
 use std::sync::Arc;
 use tauri::http::{Response, StatusCode};
 use tokio_util::sync::CancellationToken;

@@ -15,6 +15,7 @@ impl From<Error> for CredentialError {
 pub(super) struct Keyring {
     service: SecretService<'static>,
     application: String,
+    profile: String,
 }
 
 pub(super) enum Destination<'a> {
@@ -23,10 +24,11 @@ pub(super) enum Destination<'a> {
 }
 
 impl Keyring {
-    pub(super) fn connect(application: &str) -> Result<Self, CredentialError> {
+    pub(super) fn connect(application: &str, profile: String) -> Result<Self, CredentialError> {
         Ok(Self {
             service: SecretService::connect(EncryptionType::Dh)?,
             application: application.to_owned(),
+            profile,
         })
     }
 
@@ -38,6 +40,7 @@ impl Keyring {
         let mut attributes = HashMap::from([
             ("xdg:schema", "io.github.muxx.ummka.Session"),
             ("application", self.application.as_str()),
+            ("profile", self.profile.as_str()),
             ("installation", installation),
         ]);
         if let Some(user) = user {

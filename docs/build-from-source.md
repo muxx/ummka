@@ -15,7 +15,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2
 make check-linux
 ```
 
-Saving a file uses a GTK dialog on Linux, including on KDE. CI exercises the dialog on isolated X11 and Wayland displays. Signed account tests use a fixture while Linux credential storage is in development.
+Saving a file uses a GTK dialog on Linux, including on KDE. CI exercises the dialog on isolated X11 and Wayland displays. Session restoration uses the desktop Secret Service. CI checks it against a disposable keyring on a private D-Bus. A separate XDG data profile has separate sessions and cached originals.
 
 **macOS on Apple Silicon.** Install Xcode with the macOS SDK. CI uses Xcode 26.6. Run the checks and open the release bundle.
 

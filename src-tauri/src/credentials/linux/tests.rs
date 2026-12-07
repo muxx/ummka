@@ -38,6 +38,20 @@ fn saved_session_process() {
             ));
             sessions.activate(BASE, USER, "renewed").await.unwrap();
         }),
+        "separate-profile" => tauri::async_runtime::block_on(async {
+            assert_eq!(sessions.current_account_id(BASE).await.unwrap(), None);
+            sessions
+                .activate(BASE, OTHER, "separate-profile")
+                .await
+                .unwrap();
+            assert_eq!(
+                sessions.current_account_id(BASE).await.unwrap().as_deref(),
+                Some(OTHER)
+            );
+        }),
+        "alias-profile" => {
+            assert!(store().read(&account).unwrap().unwrap().secret() == b"renewed");
+        }
         "conditional" => {
             let store = store();
             assert_eq!(
