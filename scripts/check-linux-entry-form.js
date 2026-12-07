@@ -37,10 +37,11 @@ const pid = Number(ARGV[0]);
 const desktop = Atspi.get_desktop(0);
 const deadline = GLib.get_monotonic_time() + 30_000_000;
 const context = GLib.MainContext.default();
-// libatspi uses this private domain/code when a WebKit accessible disappears
-// during a synchronous read. Every other error still fails the check.
+// A WebKit subtree can change during any synchronous AT-SPI call. libatspi
+// reports both removed applications and D-Bus failures for removed objects
+// in the same error domain. Start each observation at the desktop again.
 const atspiError = GLib.quark_from_string("atspi_error");
-const applicationGone = 0;
+let lastReadError;
 
 function hasPackagedForm() {
   for (let index = 0; index < desktop.get_child_count(); index++) {
@@ -66,16 +67,14 @@ while (true) {
   try {
     if (hasPackagedForm()) break;
   } catch (error) {
-    if (
-      !(
-        error instanceof GLib.Error &&
-        error.matches(atspiError, applicationGone)
-      )
-    )
+    if (!(error instanceof GLib.Error && error.domain === atspiError))
       throw error;
+    lastReadError = error;
   }
   if (GLib.get_monotonic_time() >= deadline) {
-    throw new Error("Missing server connection form in the packaged window");
+    throw new Error("Missing server connection form in the packaged window", {
+      cause: lastReadError,
+    });
   }
   GLib.usleep(200_000);
 }
