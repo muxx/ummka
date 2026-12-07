@@ -129,8 +129,11 @@ jobs:
       - name: Compile the production macOS binary for signing
         if: github.ref_type == 'tag'
         env:
+          VITE_POSTHOG_PROJECT_TOKEN: ${{ vars.POSTHOG_PROJECT_TOKEN }}
           UMMKA_RELEASE_UPDATES: "1"
-        run: npm run tauri -- build --no-bundle -- --locked
+        run: |
+          : "${VITE_POSTHOG_PROJECT_TOKEN:?Missing PostHog project token}"
+          npm run tauri -- build --no-bundle -- --locked
       - name: Sign and notarize the macOS release
         if: github.ref_type == 'tag'
         env:
@@ -307,9 +310,11 @@ jobs:
       - name: Build the Android release APK
         if: github.ref_type == 'tag' && matrix.task == 'check-android-package'
         env:
+          VITE_POSTHOG_PROJECT_TOKEN: ${{ vars.POSTHOG_PROJECT_TOKEN }}
           UMMKA_RELEASE_UPDATES: "1"
           UMMKA_APP_LINK_HOSTS: ${{ vars.UMMKA_APP_LINK_HOSTS }}
         run: |
+          : "${VITE_POSTHOG_PROJECT_TOKEN:?Missing PostHog project token}"
           TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/entry/EntryWindow.test.tsx
           node scripts/release-app-links.ts android
           npm run tauri -- android build --apk --target aarch64 -- --locked

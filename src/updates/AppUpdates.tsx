@@ -24,6 +24,11 @@ import {
   nativeUpdateMenu,
   openInstallSettings,
 } from "./client";
+import {
+  setUpdateStatistics,
+  sharesUpdateStatistics,
+  statisticsConfigured,
+} from "./telemetry";
 import "./updates.css";
 
 const words = {
@@ -135,6 +140,8 @@ export function UpdateSettings({
   saveDrafts?: SaveUpdateDrafts;
 }) {
   const update = useContext(Updates);
+  const [sharing, setSharing] = useState(sharesUpdateStatistics);
+  const [saveFailed, setSaveFailed] = useState(false);
   const ru = language === "ru";
   const notice = update?.settingsNotice;
   const checkButton = useRef<HTMLButtonElement>(null);
@@ -166,6 +173,41 @@ export function UpdateSettings({
             >
               {notice.action}
             </button>
+          )}
+          {statisticsConfigured && (
+            <>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={sharing}
+                  onChange={(event) => {
+                    const enabled = event.currentTarget.checked;
+                    try {
+                      setUpdateStatistics(enabled);
+                      setSharing(enabled);
+                      setSaveFailed(false);
+                    } catch {
+                      setSaveFailed(true);
+                    }
+                  }}
+                />{" "}
+                {ru
+                  ? "Отправлять статистику проверок обновлений"
+                  : "Share update check statistics"}
+              </label>
+              <p>
+                {ru
+                  ? "PostHog получает случайный ID установки, версию Ummka, платформу и способ проверки."
+                  : "PostHog receives a random installation ID, the Ummka version, platform, and whether the check was manual or automatic."}
+              </p>
+              {saveFailed && (
+                <p role="alert">
+                  {ru
+                    ? "Не удалось сохранить настройку."
+                    : "Could not save this setting."}
+                </p>
+              )}
+            </>
           )}
         </>
       )}
@@ -482,7 +524,7 @@ function UpdateProvider({
     if (manual) setPhase("checking");
     setRefreshing(true);
     try {
-      const result = await checkUpdate();
+      const result = await checkUpdate(manual ? "manual" : "automatic");
       downloaded.current = result?.downloaded ?? false;
       setVersionOffered(result?.version ?? "");
       if (result?.readOnlyVolume) setPhase("moveApp");

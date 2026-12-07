@@ -86,6 +86,8 @@ test("an arriving release leaves focus in the editor and stays dismissed until t
   expect(screen.queryByText("Ummka 0.1.8")).toBeNull();
   click("Проверить сейчас");
   await screen.findByText("Ummka 0.1.8");
+  expect(checkUpdate).toHaveBeenNthCalledWith(1, "automatic");
+  expect(checkUpdate).toHaveBeenNthCalledWith(2, "manual");
   expect((editor as HTMLTextAreaElement).value).toBe("Черновик");
 });
 test("a daily refresh keeps keyboard focus on the existing offer", async () => {
