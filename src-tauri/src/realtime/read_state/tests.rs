@@ -123,9 +123,15 @@ fn rejects_partial_personal_receipts_without_broadening_the_scope() {
 fn only_the_recipient_refreshes_followed_threads_after_replies_and_follow_changes() {
     for (name, expected) in [
         ("thread_updated", FollowedThreadChange::Updated),
-        ("thread_follow_changed", FollowedThreadChange::Following),
+        (
+            "thread_follow_changed",
+            FollowedThreadChange::Following {
+                thread_id: POST.into(),
+                following: false,
+            },
+        ),
     ] {
-        let mut event = frame(name, json!({}), TEAM, "");
+        let mut event = frame(name, json!({"thread_id":POST,"state":false}), TEAM, "");
         assert_eq!(event.followed_thread_change(USER), Ok(Some(expected)));
         assert_eq!(event.followed_thread_change(OTHER), Ok(None));
         event.broadcast.remove("user_id");

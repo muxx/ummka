@@ -30,3 +30,18 @@ export type ChannelPostChange = {
       authorId?: never;
     }
 );
+
+/** The sidebar needs addresses and server counters, never historical post bodies. */
+export function postActivity(changes: readonly ChannelPostChange[]) {
+  const channels = new Set<string>();
+  let deletedReply = false;
+  for (const change of changes) {
+    if (change.kind === "created") channels.add(change.channelId);
+    if (change.kind === "deleted" && change.rootId) deletedReply = true;
+  }
+  return {
+    kind: "postActivity" as const,
+    channelIds: [...channels],
+    deletedReply,
+  };
+}

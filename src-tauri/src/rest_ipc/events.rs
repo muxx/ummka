@@ -32,6 +32,7 @@ pub(crate) enum Notice {
     },
     OwnChannelMembership(OwnChannelMembership),
     FollowedThreadsChanged {
+        #[serde(flatten)]
         change: FollowedThreadChange,
     },
     ChannelStateChanged {

@@ -14,6 +14,7 @@ export type FixtureFrame = {
   event?: string;
   seq?: number;
   data?: {
+    state?: boolean;
     channel_times?: Record<string, number>;
     should_ack?: boolean;
     preferences?: string;

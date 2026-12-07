@@ -158,7 +158,38 @@ export function openThreadFollowControl(
     }
   }
 
+  function refresh() {
+    if (signal.aborted) return;
+    if (running) readAfter = true;
+    else void execute();
+  }
+
+  function applyMembership(value: boolean) {
+    observingPage = false;
+    reader.rememberFollowing(value);
+    publish({ value, phase: "ready" });
+  }
+
   return {
+    reconcile() {
+      // Until an explicit confirmation, history reconciliation supplies the subscription.
+      if (!observingPage) refresh();
+    },
+    confirmMembership(id: string, value: boolean) {
+      if (id !== rootId || signal.aborted) return;
+      if (running) {
+        readAfter = true;
+        return;
+      }
+      applyMembership(value);
+    },
+    confirmUnread(atSend?: State) {
+      if (signal.aborted) return;
+      // The unread receipt implies following at the time of the server write.
+      // Another device may already have changed it before the receipt arrived.
+      if (running || atSend !== state) refresh();
+      else applyMembership(true);
+    },
     getSnapshot: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -176,13 +207,7 @@ export function openThreadFollowControl(
       return execute(!state.value);
     },
     check: () => (state.phase === "pending" ? Promise.resolve() : execute()),
-    acceptedReply() {
-      if (running) {
-        readAfter = true;
-        return;
-      }
-      void execute();
-    },
+    acceptedReply: refresh,
     close() {
       lifetime.abort();
       unsubscribe();

@@ -17,6 +17,7 @@ import type {
   ChannelPostChange,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
+import { postActivity } from "../mattermost/channel-post-event.ts";
 import { customUserStatus } from "../mattermost/custom-user-status.ts";
 import type { ReadStateCheck } from "../mattermost/native-rest.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
@@ -46,7 +47,7 @@ type WorkspaceNotice =
   | ChannelReactionNotice
   | Extract<
       ChannelEventNotice,
-      { kind: "ownReadChange" | "followedThreadsChanged" }
+      { kind: "ownReadChange" | "followedThreadsChanged" | "postActivity" }
     >;
 
 function changedChannels(notice: WorkspaceNotice) {
@@ -103,7 +104,11 @@ export function useAccountPostObserver(
       | { controller: AbortController; signal: AbortSignal }
       | undefined;
 
-    function readCatalogs(ids: readonly string[] | null, signal: AbortSignal) {
+    function readCatalogs(
+      ids: readonly string[] | null,
+      signal: AbortSignal,
+      completion: NonNullable<Parameters<ReadStateCheck>[4]>,
+    ) {
       const state = readSettings();
       const team = state?.preferredTeam;
       if (!team) return;
@@ -115,13 +120,7 @@ export function useAccountPostObserver(
           signal,
           visits.publishMany,
           (key, read, delivery, denied) =>
-            state.check(
-              key,
-              read,
-              delivery,
-              denied,
-              ids === null ? "throughRetries" : "afterChannelWrites",
-            ),
+            state.check(key, read, delivery, denied, completion),
           (id) => {
             const target = catalog.current;
             return target?.teamId === id ? target.view : undefined;
@@ -142,7 +141,7 @@ export function useAccountPostObserver(
       const run = { controller, signal };
       unfinished = run;
       if (signal.aborted) return;
-      void Promise.resolve(readCatalogs(null, signal))
+      void Promise.resolve(readCatalogs(null, signal, "throughRetries"))
         .catch((error) => {
           if (!signal.aborted) readSettings()?.report(error);
         })
@@ -161,9 +160,28 @@ export function useAccountPostObserver(
         startCatalogs(owner.signal);
     }
 
+    function refreshPostChannels(ids: string[]) {
+      if (ids.length)
+        void Promise.resolve(
+          readCatalogs(ids, owner.signal, "postActivity"),
+        ).catch((error) => {
+          if (!owner.signal.aborted) readSettings()?.report(error);
+        });
+    }
+
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
+      if (notice.kind === "posts" || notice.kind === "postActivity") {
+        if (notice.kind === "postActivity" || !notice.activityDelivered) {
+          const activity =
+            notice.kind === "posts" ? postActivity(notice.changes) : notice;
+          refreshPostChannels(activity.channelIds);
+          if (activity.deletedReply) await applyWorkspace(activity, delivery);
+        }
+        if (notice.kind === "posts") await applyWorkspace(notice, delivery);
+        return;
+      }
       if (notice.kind === "profileStatus") {
         authorsFor(current).observeStatus(
           notice.userId,
@@ -198,7 +216,6 @@ export function useAccountPostObserver(
       if (
         notice.kind !== "ownReadChange" &&
         notice.kind !== "followedThreadsChanged" &&
-        notice.kind !== "posts" &&
         notice.kind !== "reconcile" &&
         notice.kind !== "reactions"
       )
@@ -211,7 +228,7 @@ export function useAccountPostObserver(
         await reconcileReadScopes(signal, [
           applyWorkspace(notice, delivery),
           ids
-            ? readCatalogs(ids, signal)
+            ? readCatalogs(ids, signal, "afterChannelWrites")
             : reconcileMountedProfiles(current, signal, sessionIssue),
         ]);
         signal.throwIfAborted();

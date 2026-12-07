@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { isMobile } from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
-import type { ChannelPostChange } from "./channel-post-event.ts";
+import type { ChannelPostChange, postActivity } from "./channel-post-event.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
 
 export type {
@@ -10,7 +10,7 @@ export type {
 } from "./channel-post-event.ts";
 
 export type ChannelHistoryNotice =
-  | { kind: "posts"; changes: ChannelPostChange[] }
+  | { kind: "posts"; changes: ChannelPostChange[]; activityDelivered?: true }
   | {
       kind: "reconcile";
       joinedTeams?: string[];
@@ -74,7 +74,14 @@ export type ChannelEventNotice =
       rootId: string | null;
       ageMs: number;
     }
-  | { kind: "followedThreadsChanged"; change: "following" | "updated" }
+  | { kind: "followedThreadsChanged"; change: "updated" }
+  | {
+      kind: "followedThreadsChanged";
+      change: "following";
+      threadId: string;
+      following: boolean;
+    }
+  | ReturnType<typeof postActivity>
   | { kind: "channelStateChanged"; channelId: string; archived: boolean }
   | { kind: "threadModeChanged" }
   | { kind: "collapsePreference"; collapsed: boolean }
@@ -122,7 +129,7 @@ type Packet =
       receipt: string;
       generation: number;
       notice:
-        | Exclude<ChannelEventNotice, { kind: "typing" }>
+        | Exclude<ChannelEventNotice, { kind: "typing" | "postActivity" }>
         | (Extract<ChannelEventNotice, { kind: "typing" }> & {
             decodedOffsetMs: number;
           });

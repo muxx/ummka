@@ -238,3 +238,67 @@ test("a reconnect waits through catalog retries and retirement cancels the queue
   expect(read).toHaveBeenCalledTimes(3);
   owner.abort();
 });
+
+test("post bursts publish a slow channel count and coalesce the remaining reads behind its writes", async () => {
+  vi.useFakeTimers();
+  const owner = new AbortController();
+  const barrier = vi.fn(
+    async (work: () => Promise<void>, _ids?: readonly string[]) => work(),
+  );
+  const check = createReadStateChecks(owner.signal, barrier, vi.fn());
+  const published: number[] = [];
+  const schedule = (version: number) =>
+    check(
+      "channel/a",
+      async (signal) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        signal.throwIfAborted();
+        published.push(version);
+      },
+      owner.signal,
+      undefined,
+      "postActivity",
+    );
+  await schedule(1);
+  await vi.advanceTimersByTimeAsync(40);
+  await schedule(2);
+  await vi.advanceTimersByTimeAsync(40);
+  await schedule(3);
+  await vi.advanceTimersByTimeAsync(30);
+  expect(published).toEqual([1]);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(published).toEqual([1, 3]);
+  expect(barrier.mock.calls.map((call) => call[1])).toEqual([["a"], ["a"]]);
+  owner.abort();
+});
+
+test("later posts retain Retry-After and a personal mark can supersede the delayed count", async () => {
+  vi.useFakeTimers();
+  const owner = new AbortController();
+  const check = createReadStateChecks(owner.signal, (task) => task(), vi.fn());
+  const rateLimited = vi
+    .fn()
+    .mockRejectedValue(
+      new ResponseError(
+        new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+      ),
+    );
+  const post = vi.fn().mockResolvedValue(true);
+  const mark = vi.fn().mockResolvedValue(true);
+  await check(
+    "channel/a",
+    rateLimited,
+    owner.signal,
+    undefined,
+    "postActivity",
+  );
+  await vi.advanceTimersByTimeAsync(1);
+  await check("channel/a", post, owner.signal, undefined, "postActivity");
+  await vi.advanceTimersByTimeAsync(4990);
+  expect(post).not.toHaveBeenCalled();
+  await check("channel/a", mark, owner.signal, undefined, "afterChannelWrites");
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(mark).toHaveBeenCalledOnce();
+  expect(post).not.toHaveBeenCalled();
+  owner.abort();
+});

@@ -116,6 +116,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
         {
           channelId: string;
           commands: ManualTarget;
+          beforeUnread?: () => void;
           accept: (
             action: Manual["kind"],
             mark: ReadState | null,
@@ -167,6 +168,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             postId?: string,
             checked?: boolean,
           ) => void,
+          beforeUnread?: () => void,
         ) {
           checkTarget(target);
           const { teamId, channelId, rootId } = target;
@@ -283,6 +285,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   rootId: post.rootId,
                   createAt: post.createAt,
                 };
+                visits.get(rootId)?.beforeUnread?.();
                 return connection.markThreadUnreadFromPost(
                   teamId,
                   post,
@@ -542,6 +545,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
           visits.set(rootId, {
             channelId,
             commands,
+            beforeUnread,
             detach,
             accept(action, mark, postId, checked) {
               if (!available()) return;

@@ -1,6 +1,9 @@
 import { withAbortSignals } from "../device/abort-signal.ts";
 import { directoryProblem } from "./account-directory-error.ts";
-import { channelPostEventBatchSize } from "./channel-post-event.ts";
+import {
+  channelPostEventBatchSize,
+  postActivity,
+} from "./channel-post-event.ts";
 import {
   getCurrentAccountId,
   openAccountRestConnection,
@@ -90,6 +93,12 @@ function channelViewDelivery(
 ) {
   const backlog: Notice[] = [];
   const recoveryLimit = 128;
+  const activityChannels = new Set<string>();
+  let deletedReply = false;
+  const threadActivity = new Map<
+    string,
+    Extract<Notice, { kind: "followedThreadsChanged" }>
+  >();
   let recoverUnreadChannel: string | undefined;
   type Post = Extract<Notice, { kind: "posts" }>["changes"][number];
   const posted = new Map<string, Extract<Post, { kind: "created" }>>();
@@ -143,11 +152,57 @@ function channelViewDelivery(
     () => {
       clearTimeout(timer);
       backlog.length = 0;
+      activityChannels.clear();
+      threadActivity.clear();
       posted.clear();
       changed.clear();
     },
     { once: true },
   );
+
+  function recover(error: unknown, notice?: Notice) {
+    if (stop.aborted) return;
+    if (typeof directoryProblem(error) === "string") {
+      fail(error);
+      return;
+    }
+    compact(notice);
+    if (timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      void drain();
+    }, delay);
+    delay = Math.min(delay * 2, 60_000);
+  }
+
+  let activityPending = false;
+  async function deliverActivity() {
+    if (activityPending) return;
+    activityPending = true;
+    try {
+      while (!stop.aborted) {
+        if (activityChannels.size || deletedReply) {
+          const notice = {
+            kind: "postActivity" as const,
+            channelIds: [...activityChannels],
+            deletedReply,
+          };
+          activityChannels.clear();
+          deletedReply = false;
+          await apply(notice, stop);
+        }
+        const thread = threadActivity.entries().next().value;
+        if (thread) {
+          threadActivity.delete(thread[0]);
+          await apply(thread[1], stop);
+        } else if (!activityChannels.size && !deletedReply) return;
+      }
+    } catch (error) {
+      recover(error);
+    } finally {
+      activityPending = false;
+    }
+  }
 
   async function drain() {
     if (active || stop.aborted || timer !== undefined) return;
@@ -174,7 +229,14 @@ function channelViewDelivery(
           delay = 1000;
           return;
         }
-        await apply(notice, stop);
+        // Every post delivered by this filtered pool has already contributed
+        // its activity, including posts retained during snapshot recovery.
+        await apply(
+          notice.kind === "posts" && viewChannel
+            ? { ...notice, activityDelivered: true }
+            : notice,
+          stop,
+        );
         if (
           notice.kind === "reconcile" &&
           !snapshot &&
@@ -183,17 +245,7 @@ function channelViewDelivery(
           recoverUnreadChannel = undefined;
       }
     } catch (error) {
-      if (stop.aborted) return;
-      if (typeof directoryProblem(error) === "string") {
-        fail(error);
-        return;
-      }
-      compact(notice);
-      timer = setTimeout(() => {
-        timer = undefined;
-        void drain();
-      }, delay);
-      delay = Math.min(delay * 2, 60_000);
+      recover(error, notice);
     } finally {
       active = false;
     }
@@ -202,8 +254,21 @@ function channelViewDelivery(
     start: drain,
     receive(notice: Notice) {
       if (stop.aborted) return;
+      if (notice.kind === "followedThreadsChanged" && viewChannel) {
+        threadActivity.set(
+          notice.change === "following" ? notice.threadId : "",
+          notice,
+        );
+        void deliverActivity();
+        return;
+      }
       if (notice.kind === "posts" && viewChannel) {
         const channel = viewChannel();
+        const activity = postActivity(notice.changes);
+        for (const id of activity.channelIds) activityChannels.add(id);
+        deletedReply ||= activity.deletedReply;
+        if (activity.channelIds.length || activity.deletedReply)
+          void deliverActivity();
         const changes = notice.changes.filter(
           (change) => change.channelId === channel,
         );

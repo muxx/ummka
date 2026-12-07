@@ -228,6 +228,7 @@ function mount(
     pending?: PendingPost;
     writable?: boolean;
     directDesign?: boolean;
+    mutedDesign?: boolean;
     otherTeamDraft?: boolean;
     privateChannel?: boolean;
     leaveRule?: "town-square" | "guest" | "group";
@@ -295,6 +296,8 @@ function mount(
         channelId: id,
         userId,
         roles: "writer",
+        ...(id === design &&
+          options.mutedDesign && { notifyProps: { markUnread: "mention" } }),
         msgCountRoot: options.unreadCategory ? 0 : undefined,
       },
     })),
@@ -17479,6 +17482,383 @@ test.each([true, false])(
       await pane.findByRole("separator", { name: "Unread replies" });
       expect(account.markThreadUnreadFromPost).toHaveBeenCalledTimes(2);
     }
+  },
+);
+
+test.each([
+  { label: "ordinary post", expected: true },
+  { label: "flat reply", collapsed: false, rootPost: false, expected: true },
+  { label: "collapsed reply", rootPost: false, expected: false },
+  { label: "muted channel", muted: true, expected: false },
+  { label: "muted mention", muted: true, mentions: 1, expected: true },
+  { label: "direct message", direct: true, expected: true },
+])(
+  "a new post updates the neighboring sidebar row for $label",
+  async ({
+    collapsed = true,
+    muted,
+    rootPost = true,
+    mentions = 0,
+    direct,
+    expected,
+  }) => {
+    const account = mount(collapsed, true, {
+      accountEvents: true,
+      second: true,
+      mutedDesign: muted,
+      directDesign: direct,
+    });
+    const active = await screen.findByText(root.message);
+    const saved: TeamSidebar = await account.readTeamSidebar();
+    const row = saved.data.channels.find((r) => r.id === design);
+    if (!row) throw Error("Missing neighboring channel");
+    const unread = {
+      ...row,
+      totalMsgCount: 10,
+      totalMsgCountRoot: rootPost ? 10 : 9,
+      mentionCount: mentions,
+      mentionCountRoot: mentions,
+      msgCount: 9,
+      msgCountRoot: 9,
+      lastViewedAt: 50,
+    };
+    account.refreshReadSidebars.mockImplementation(
+      async (_team, ids, _signal, publish) => {
+        expect(ids).toEqual([design]);
+        publish([
+          channelReadReceipt({
+            channel: unread,
+            memberOrder: "55",
+            totalOrder: "55",
+          }),
+        ]);
+      },
+    );
+    const neighbor = () =>
+      document.querySelector<HTMLButtonElement>(
+        ".sidebar-conversation-row:not([aria-current])",
+      );
+    expect(neighbor()?.hasAttribute("data-unread")).toBeFalsy();
+    await act(() =>
+      account.deliverAccountNotice({
+        kind: "posts",
+        changes: [{ ...liveRoot, channelId: design }],
+      }),
+    );
+    expect(account.refreshReadSidebars).toHaveBeenCalled();
+    const target = neighbor();
+    if (!target)
+      throw Error("Missing neighboring sidebar row after signed read");
+    expect(target.hasAttribute("data-unread")).toBe(expected);
+    if (mentions) expect(target.textContent).toContain(String(mentions));
+    expect(active.isConnected).toBe(true);
+  },
+);
+
+test.each([0, 1])(
+  "deleting a reply while another channel is open leaves %i unread threads",
+  async (remaining) => {
+    const account = mount(true, true, { accountEvents: true });
+    const nav = await screen.findByRole("button", {
+      name: /^Threads, unread discussions: 1/,
+    });
+    account.readFollowedThreadTotals.mockResolvedValue({
+      total: 2,
+      totalUnreadThreads: remaining,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    });
+
+    await act(() =>
+      account.deliverAccountNotice({
+        kind: "posts",
+        changes: [
+          {
+            kind: "deleted",
+            channelId: design,
+            postId: reply.id,
+            rootId: root.id,
+          },
+        ],
+      }),
+    );
+    expect(!!nav.querySelector(".workspace-unread")).toBe(Boolean(remaining));
+    expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  },
+);
+
+test("the neighboring channel shows its first unread count while newer post batches are still arriving", async () => {
+  const account = mount(true, true, { accountEvents: true, second: true });
+  await screen.findByText(root.message);
+  const saved: TeamSidebar = await account.readTeamSidebar();
+  const row = saved.data.channels.find((r) => r.id === design);
+  if (!row) throw Error("Missing neighboring channel");
+  const receipt = channelReadReceipt({
+    channel: {
+      ...row,
+      totalMsgCount: 10,
+      totalMsgCountRoot: 10,
+      msgCount: 9,
+      msgCountRoot: 9,
+      lastViewedAt: 50,
+    },
+    memberOrder: "55",
+    totalOrder: "55",
+  });
+  const first = deferred<void>(),
+    trailing = deferred<void>();
+  const signals: AbortSignal[] = [];
+  account.refreshReadSidebars.mockImplementation(
+    async (_team, _ids, delivery, publish, check) => {
+      await check(
+        `channel/${design}`,
+        async (signal) => {
+          signals.push(signal);
+          await (signals.length === 1 ? first : trailing).promise;
+          signal.throwIfAborted();
+          publish([receipt]);
+        },
+        delivery,
+      );
+    },
+  );
+  const post = () =>
+    act(() =>
+      account.deliverAccountNotice({
+        kind: "posts",
+        changes: [{ ...liveRoot, channelId: design }],
+      }),
+    );
+  try {
+    await post();
+    await waitFor(() => expect(signals).toHaveLength(1));
+    for (let i = 0; i < 8; i++) await post();
+    expect(signals[0].aborted).toBe(false);
+    await act(async () => first.resolve());
+    await waitFor(() =>
+      expect(
+        document
+          .querySelector(".sidebar-conversation-row:not([aria-current])")
+          ?.hasAttribute("data-unread"),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(signals).toHaveLength(2));
+  } finally {
+    await act(async () => {
+      first.resolve();
+      trailing.resolve();
+    });
+  }
+});
+
+test("a compact thread covers its channel timeline for live sidebar marks", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("innerHeight", 844);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  compactScreenMotion();
+  const account = mount(true, true, { accountEvents: true });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  await screen.findByRole("complementary", { name: "Thread" });
+  expect(
+    document.querySelector(".channels-panes")?.getAttribute("data-page"),
+  ).toBe("thread");
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  account.refreshReadSidebars.mockClear();
+  await act(() =>
+    account.deliverAccountNotice({
+      kind: "posts",
+      changes: [{ ...liveRoot, channelId: general }],
+    }),
+  );
+  expect(account.refreshReadSidebars.mock.calls.map((args) => args[1])).toEqual(
+    [[general]],
+  );
+});
+
+test("marking a reply unread confirms the open bell before any follow echo", async () => {
+  const { account, openThread, target } = liveWorkspace();
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: { ...root, isFollowing: true },
+  });
+  const panel = await openThread();
+  const pane = within(panel);
+  const bell = await pane.findByRole("button", {
+    name: "Follow thread",
+    pressed: true,
+  });
+  const owner = target();
+  await act(() =>
+    owner.apply(
+      {
+        kind: "followedThreadsChanged",
+        change: "following",
+        threadId: root.id,
+        following: false,
+      },
+      owner.signal,
+    ),
+  );
+  expect(bell.getAttribute("aria-pressed")).toBe("false");
+  account.markThreadUnreadFromPost.mockResolvedValue({
+    id: root.id,
+    lastViewedAt: reply.createAt - 1,
+    unreadReplies: 1,
+    unreadMentions: 0,
+  });
+  fireEvent.click(await rowActions(reply.message, panel));
+  fireEvent.click(
+    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+  );
+  await pane.findByRole("separator", { name: "Unread replies" });
+  expect(bell.getAttribute("aria-pressed")).toBe("true");
+  expect(account.setThreadFollowing).not.toHaveBeenCalled();
+});
+
+test("a remote unfollow during a delayed manual unread receipt keeps the server's subscription", async () => {
+  const { account, openThread, target } = liveWorkspace();
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: { ...root, isFollowing: true },
+  });
+  const held =
+    deferred<Awaited<ReturnType<Connection["markThreadUnreadFromPost"]>>>();
+  account.markThreadUnreadFromPost.mockReturnValueOnce(held.promise);
+  const panel = await openThread();
+  const pane = within(panel);
+  const bell = await pane.findByRole("button", {
+    name: "Follow thread",
+    pressed: true,
+  });
+  fireEvent.click(await rowActions(reply.message, panel));
+  fireEvent.click(
+    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+  );
+  await waitFor(() =>
+    expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce(),
+  );
+  const owner = target();
+  await act(() =>
+    owner.apply(
+      {
+        kind: "followedThreadsChanged",
+        change: "following",
+        threadId: root.id,
+        following: false,
+      },
+      owner.signal,
+    ),
+  );
+  expect(bell.getAttribute("aria-pressed")).toBe("false");
+  account.readThreadPage
+    .mockClear()
+    .mockResolvedValue({ ...page, root: { ...root, isFollowing: false } });
+  await act(async () =>
+    held.resolve({
+      id: root.id,
+      lastViewedAt: reply.createAt - 1,
+      unreadReplies: 1,
+      unreadMentions: 0,
+    }),
+  );
+  await pane.findByRole("separator", { name: "Unread replies" });
+  expect(bell.getAttribute("aria-pressed")).toBe("false");
+  expect(
+    account.readThreadPage.mock.calls.filter(([scope]) => scope.perPage === 1),
+  ).toHaveLength(1);
+  expect(account.setThreadFollowing).not.toHaveBeenCalled();
+});
+
+test("the sidebar receives root posts in the channel of an open Global Threads discussion", async () => {
+  const account = mount(true, true, { accountEvents: true });
+  const source = inboxRow(account);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+  account.refreshReadSidebars.mockClear();
+  const [, , , , , historyChannel] = account.observeChannelEvents.mock.calls[0];
+  expect(historyChannel?.()).toBe(source.channelId);
+  await act(() =>
+    account.deliverAccountNotice({
+      kind: "posts",
+      changes: [{ ...liveRoot, channelId: source.channelId }],
+    }),
+  );
+  expect(account.refreshReadSidebars.mock.calls.map((args) => args[1])).toEqual(
+    [[source.channelId]],
+  );
+  expect(pane.isConnected).toBe(true);
+});
+
+test.each(["channel", "Threads"])(
+  "remote subscription changes update only the matching open bell from %s",
+  async (entry) => {
+    const { account, openThread, target } = liveWorkspace();
+    const source = entry === "Threads" ? inboxRow(account) : root;
+    account.readFollowedThreadState.mockResolvedValue({
+      id: source.id,
+      following: true,
+      lastViewedAt: 200,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    });
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: {
+        ...source,
+        rootId: "",
+        messageSource: undefined,
+        isFollowing: true,
+      },
+      replies: [{ ...reply, rootId: source.id, channelId: source.channelId }],
+    });
+    if (entry === "Threads") {
+      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Review this build/ }),
+      );
+    }
+    const pane = within(
+      entry === "channel"
+        ? await openThread()
+        : await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const bell = await pane.findByRole("button", {
+      name: "Follow thread",
+      pressed: true,
+    });
+    async function remote(threadId: string, following: boolean) {
+      const owner = target();
+      await act(() =>
+        owner.apply(
+          {
+            kind: "followedThreadsChanged",
+            change: "following",
+            threadId,
+            following,
+          },
+          owner.signal,
+        ),
+      );
+    }
+    await remote(reply.id, false);
+    expect(bell.getAttribute("aria-pressed")).toBe("true");
+    account.readFollowedThreads.mockResolvedValue({
+      items: [],
+      nextBefore: null,
+    });
+    await remote(source.id, false);
+    expect(bell.getAttribute("aria-pressed")).toBe("false");
+    await remote(source.id, true);
+    expect(bell.getAttribute("aria-pressed")).toBe("true");
+    expect(account.setThreadFollowing).not.toHaveBeenCalled();
   },
 );
 

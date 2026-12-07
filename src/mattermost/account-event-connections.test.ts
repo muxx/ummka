@@ -797,3 +797,120 @@ test("background route retries release per-attempt listeners on the older WebVie
     vi.useRealTimers();
   }
 });
+
+test.each([false, true])(
+  "activity reaches the workspace independently of filtered channel history (history held: %s)",
+  async (busy) => {
+    let receive!: Parameters<Account["observeChannelEvents"]>[0];
+    const owner = new AbortController();
+    vi.mocked(openAccountRestConnection).mockResolvedValue({
+      lifetime: owner.signal,
+      close: async () => {},
+      observeChannelEvents: (apply: typeof receive) => {
+        receive = apply;
+        return new Promise<void>(() => {});
+      },
+    } as unknown as Account);
+    const pool = accountEventConnections({
+      opened: vi.fn(),
+      closed: vi.fn(),
+      notice: vi.fn(),
+    });
+    const lease = await pool.acquire("north", "u");
+    const held = deferred<void>();
+    const apply = vi.fn<typeof receive>().mockImplementation(async (notice) => {
+      if (busy && notice.kind === "posts") await held.promise;
+    });
+    const watching = lease.observeChannelEvents(
+      apply,
+      owner.signal,
+      undefined,
+      undefined,
+      undefined,
+      () => "open",
+    );
+    const other = {
+      kind: "created" as const,
+      channelId: "other",
+      postId: "p",
+      rootId: null,
+      audience: { mentioned: true, following: false },
+      notification: {},
+    };
+    const shown = { ...other, channelId: "open", postId: "shown" };
+    const raw = {
+      kind: "posts",
+      changes: [shown],
+      activityDelivered: true,
+    } as const;
+    try {
+      if (busy) {
+        await receive({ kind: "posts", changes: [shown] }, owner.signal);
+        await vi.waitFor(() =>
+          expect(apply).toHaveBeenCalledWith(raw, expect.any(AbortSignal)),
+        );
+      }
+      const deletion = {
+        kind: "deleted" as const,
+        channelId: "open",
+        rootId: "root",
+        postId: "gone",
+      };
+      await receive(
+        {
+          kind: "posts",
+          changes: [other, { ...other, postId: "p2" }, shown, deletion],
+        },
+        owner.signal,
+      );
+      const activity = {
+        kind: "postActivity",
+        channelIds: ["other", "open"],
+        deletedReply: true,
+      };
+      await vi.waitFor(() =>
+        expect(apply).toHaveBeenCalledWith(activity, expect.any(AbortSignal)),
+      );
+      const reply = {
+        kind: "followedThreadsChanged",
+        change: "updated",
+      } as const;
+      const membership = {
+        kind: "followedThreadsChanged",
+        change: "following",
+        threadId: "root",
+        following: false,
+      } as const;
+      await receive(reply, owner.signal);
+      await receive(membership, owner.signal);
+      await vi.waitFor(() =>
+        expect(apply).toHaveBeenCalledWith(membership, expect.any(AbortSignal)),
+      );
+      expect(apply).toHaveBeenCalledWith(reply, expect.any(AbortSignal));
+      if (busy)
+        expect(
+          apply.mock.calls.filter(([n]) => n.kind === "posts"),
+        ).toHaveLength(1);
+      held.resolve();
+      const mixed = {
+        kind: "posts",
+        changes: [shown, deletion],
+        activityDelivered: true,
+      };
+      await vi.waitFor(() =>
+        expect(apply).toHaveBeenCalledWith(mixed, expect.any(AbortSignal)),
+      );
+      expect(
+        apply.mock.calls.filter(
+          ([n]) => n.kind === "postActivity" && n.deletedReply,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      held.resolve();
+      owner.abort();
+      await watching;
+      await lease.close();
+      pool.close();
+    }
+  },
+);

@@ -160,6 +160,11 @@ const copy = {
   },
 } as const;
 type Reader = ReturnType<typeof openThreadReplyWindow>;
+export type OpenThreadSession = {
+  reader: Reader;
+  following?: ReturnType<typeof openThreadFollowControl>;
+};
+
 type Following = ReturnType<typeof openThreadFollowControl>;
 type WindowState = ReturnType<Reader["getSnapshot"]>;
 type Direction = "up" | "down";
@@ -194,7 +199,7 @@ type Props = {
   author: TimelineAuthor;
   nameFormat: NameFormat;
   sessionIssue: (issue: "session" | "unauthorized") => void;
-  eventReader: RefObject<Reader | null>;
+  eventReader: RefObject<OpenThreadSession | null>;
   historyByChannel?: ReadonlyMap<string, ChannelHistoryAccess>;
   liveUnread?: LiveUnread;
   onOpened?: () => void;
@@ -261,6 +266,7 @@ export function ThreadPane(props: Props) {
     props.reading?.initial,
     props.online,
     props.sessionIssue,
+    eventReader,
   );
   const [opening, setOpening] = useState<{
     retained?: ParkedThreadWindow;
@@ -324,7 +330,7 @@ export function ThreadPane(props: Props) {
         : undefined;
     let following = follow(reader);
     setSession({ reader, following, retained });
-    eventReader.current = reader;
+    eventReader.current = { reader, following };
     const unsubscribe = connection.subscribeToChannelHistory(
       post.channelId,
       (_source, changes, _order, _dispatch, reaction, access) => {
@@ -343,7 +349,7 @@ export function ThreadPane(props: Props) {
             restored,
           );
           following = follow(reader);
-          eventReader.current = reader;
+          eventReader.current = { reader, following };
           setSession({
             reader,
             following,
@@ -369,7 +375,7 @@ export function ThreadPane(props: Props) {
         });
     });
     return () => {
-      if (eventReader.current === reader) eventReader.current = null;
+      if (eventReader.current?.reader === reader) eventReader.current = null;
       unsubscribe();
       unregister?.();
       following?.close();
@@ -408,10 +414,6 @@ export function ThreadPane(props: Props) {
     for (const [postId, kind] of historyAccess.unavailablePosts ?? [])
       reader.restrictHistory({ kind, postId });
   }, [session, historyAccess, post, read.denied]);
-  useEffect(() => {
-    if (read.manual?.status === "confirmed" && read.manual.postId)
-      eventReader.current?.rememberFollowing(true);
-  }, [eventReader, read.manual]);
   if (!session)
     return <ReadingPaneLoading message={copy[props.locale].loading} />;
   // Recovery creates a new history window even when this visit originally had parked replies.

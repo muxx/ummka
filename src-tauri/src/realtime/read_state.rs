@@ -62,10 +62,14 @@ fn number(value: &Value) -> Result<u64, EventConnectionError> {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(
+    tag = "change",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum FollowedThreadChange {
     Updated,
-    Following,
+    Following { thread_id: String, following: bool },
 }
 
 impl ServerEvent {
@@ -73,12 +77,29 @@ impl ServerEvent {
         &self,
         user: &str,
     ) -> Result<Option<FollowedThreadChange>, EventConnectionError> {
-        let change = match self.name.as_str() {
-            "thread_updated" => FollowedThreadChange::Updated,
-            "thread_follow_changed" => FollowedThreadChange::Following,
-            _ => return Ok(None),
-        };
-        Ok((self.broadcast_address("user_id")? == user).then_some(change))
+        if !matches!(
+            self.name.as_str(),
+            "thread_updated" | "thread_follow_changed"
+        ) || self.broadcast_address("user_id")? != user
+        {
+            return Ok(None);
+        }
+        Ok(Some(if self.name == "thread_updated" {
+            FollowedThreadChange::Updated
+        } else {
+            FollowedThreadChange::Following {
+                thread_id: id(self
+                    .data
+                    .get("thread_id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(invalid)?)?,
+                following: self
+                    .data
+                    .get("state")
+                    .and_then(Value::as_bool)
+                    .ok_or_else(invalid)?,
+            }
+        }))
     }
 
     pub fn own_read_change(

@@ -208,7 +208,7 @@ import {
 } from "./TeamChannelDirectory.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
-import { ThreadPane } from "./ThreadPane.tsx";
+import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import type { openThreadReplyWindow } from "./thread-reply-window.ts";
@@ -491,9 +491,7 @@ export function ChannelsWorkspace({
   const eventSlot = events?.active;
   const catalogSlot = events?.catalog;
   const retryEvents = events?.retry;
-  const eventThread = useRef<ReturnType<typeof openThreadReplyWindow> | null>(
-    null,
-  );
+  const eventThread = useRef<OpenThreadSession | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const linkDestination = useRef<{
     request: SystemPostRequest;
@@ -3410,7 +3408,7 @@ export function ChannelsWorkspace({
       if (channelId !== eventChannel) return;
       channelUnread.restrict(access);
       threadUnread.restrict(access);
-      const reader = eventThread.current;
+      const reader = eventThread.current?.reader;
       if (reader?.channelId === channelId)
         reader.restrictHistory(
           access,
@@ -3457,7 +3455,7 @@ export function ChannelsWorkspace({
   );
   const receiveSourceDeletion = useEffectEvent(
     (channelId: string, postId: string) => {
-      const reader = eventThread.current;
+      const reader = eventThread.current?.reader;
       if (
         connection.lifetime.aborted ||
         channelId !== eventChannel ||
@@ -3540,7 +3538,7 @@ export function ChannelsWorkspace({
         if (row.published) visible.add(row.id);
     };
     if (!inbox.visible) find(timeline.viewport.current);
-    if (eventThread.current?.channelId === eventChannel)
+    if (eventThread.current?.reader.channelId === eventChannel)
       find(host.current?.querySelector<HTMLElement>(".thread-feed"));
     return Array.from(visible, (postId) => ({
       channelId: eventChannel,
@@ -3556,12 +3554,12 @@ export function ChannelsWorkspace({
     async (
       notice: Exclude<
         Parameters<OpenEventTarget["apply"]>[0],
-        { kind: "ownReadChange" | "followedThreadsChanged" }
+        { kind: "ownReadChange" | "followedThreadsChanged" | "postActivity" }
       >,
       signal: AbortSignal,
     ) => {
       if (!eventChannel || !settings) return;
-      const thread = eventThread.current;
+      const thread = eventThread.current?.reader;
       const activeReader =
         thread?.channelId === eventChannel && thread.rootId === eventRoot
           ? thread
@@ -3723,8 +3721,20 @@ export function ChannelsWorkspace({
   );
   const receive = useEffectEvent<OpenEventTarget["apply"]>(
     async (notice, signal) => {
-      if (notice.kind === "followedThreadsChanged") {
-        inbox.refreshAfterActivity();
+      if (
+        notice.kind === "followedThreadsChanged" ||
+        notice.kind === "postActivity"
+      ) {
+        if (
+          notice.kind === "followedThreadsChanged" &&
+          notice.change === "following"
+        )
+          eventThread.current?.following?.confirmMembership(
+            notice.threadId,
+            notice.following,
+          );
+        if (notice.kind === "followedThreadsChanged" || notice.deletedReply)
+          inbox.refreshAfterActivity();
         return;
       }
       if (notice.kind === "ownReadChange") {
@@ -3740,6 +3750,7 @@ export function ChannelsWorkspace({
       }
       const history = receiveHistory(notice, signal);
       if (notice.kind === "reconcile") {
+        eventThread.current?.following?.reconcile();
         await reconcileReadScopes(signal, [
           history,
           inbox.model?.refreshReadState(signal),
@@ -3905,7 +3916,7 @@ export function ChannelsWorkspace({
     pane?.addEventListener("scroll", scroll, { capture: true, passive: true });
     window.addEventListener("online", foreground);
     document.addEventListener("visibilitychange", foreground);
-    const unsubscribe = eventThread.current?.subscribe(schedule);
+    const unsubscribe = eventThread.current?.reader.subscribe(schedule);
     schedule();
     return () => {
       if (frame !== undefined) window.cancelAnimationFrame(frame);
@@ -4518,7 +4529,7 @@ export function ChannelsWorkspace({
       const channelRow = frame?.querySelector<HTMLElement>(
         `.channels-conversation ${selector}`,
       );
-      const root = eventThread.current?.getSnapshot();
+      const root = eventThread.current?.reader.getSnapshot();
       const inThread =
         root?.root?.id === id
           ? root.root

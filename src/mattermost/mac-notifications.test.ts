@@ -482,7 +482,12 @@ test("a failed startup snapshot retries without another post and remote bulk rea
     count = 0;
     a.listener.notice(
       login,
-      { kind: "followedThreadsChanged", change: "following" },
+      {
+        kind: "followedThreadsChanged",
+        change: "following",
+        threadId: "root",
+        following: false,
+      },
       connection.lifetime,
     );
     await vi.advanceTimersByTimeAsync(0);
