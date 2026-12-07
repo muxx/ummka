@@ -144,6 +144,9 @@ import {
   type PostEventWrite,
 } from "./channel-post-event-history.ts";
 import {
+  attachChannelMentionSnapshot,
+  type ChannelMentionSnapshots,
+  type ChannelPostChange as CommittedPostChange,
   channelPostChange,
   type PostAcknowledgements,
   type StoredChannelMentions,
@@ -1121,14 +1124,22 @@ export async function openAccountRestConnection(
       const { previewAccess, ...result } = await invoke<
         {
           previewAccess?: CheckedThreadPreviews;
-        } & Result & { confirmed: string[]; withheld?: string[] }
+        } & Result & {
+            confirmed: string[];
+            withheld?: string[];
+            channelMentionSnapshots?: ChannelMentionSnapshots;
+          }
       >("store_channel_history_page", {
         rid,
         load,
         page: previews.length ? { ...page, mountedPreviews: previews } : page,
       });
       if (previewAccess) historyChanges.publishPreviews(previewAccess);
-      return result as Result & { confirmed: string[]; withheld?: string[] };
+      return result as Result & {
+        confirmed: string[];
+        withheld?: string[];
+        channelMentionSnapshots?: ChannelMentionSnapshots;
+      };
     },
     cancel: async (load: number) => {
       try {
@@ -1198,16 +1209,15 @@ export async function openAccountRestConnection(
     readAndPublishPostReactions,
     accountLifetime.signal,
   );
-  function historyChangesForNotice(
-    changes: readonly ReturnType<typeof channelPostChange>[],
-  ) {
+  function historyChangesForNotice(changes: readonly CommittedPostChange[]) {
     // Readers get the committed SQLite observations even if REST responses crossed.
     return changes.map((change) => {
       if (
         change.kind === "remove" ||
         (change.reactions === undefined &&
           change.acknowledgements === undefined &&
-          change.channelMentions === undefined &&
+          (change.channelMentions === undefined ||
+            change.channelMentionsObservation !== undefined) &&
           change.reminderTarget === undefined)
       )
         return change;
@@ -1215,10 +1225,17 @@ export async function openAccountRestConnection(
         reactions: _reactions,
         acknowledgements: _acknowledgements,
         channelMentions: _channelMentions,
+        channelMentionsObservation: _channelMentionsObservation,
         reminderTarget: _reminderTarget,
         ...post
       } = change;
-      return post;
+      return {
+        ...post,
+        ...(change.channelMentionsObservation !== undefined && {
+          channelMentions: change.channelMentions,
+          channelMentionsObservation: change.channelMentionsObservation,
+        }),
+      };
     });
   }
   let latestPolicyRead: symbol | undefined;
@@ -2387,7 +2404,6 @@ export async function openAccountRestConnection(
                 cards: (CardSnapshot | null)[];
                 reactions: (ReactionSnapshot | null)[];
                 acknowledgements: (PostAcknowledgements | null)[];
-                channelMentionSnapshots?: (StoredChannelMentions | null)[];
                 reminders?: (StoredPostReminder | null)[];
               }
             | { kind: "superseded" }
@@ -2399,7 +2415,14 @@ export async function openAccountRestConnection(
             changes,
           });
           const accepted = new Set(stored.confirmed);
-          const confirmed = changes.filter((post) => accepted.has(post.id));
+          const confirmed = changes
+            .filter((post) => accepted.has(post.id))
+            .map((post) =>
+              attachChannelMentionSnapshot(
+                post,
+                stored.channelMentionSnapshots,
+              ),
+            );
           if (
             stored.kind === "superseded" ||
             (!accepted.has(rootId) && !stored.newerBodies?.[rootId])
@@ -2418,8 +2441,6 @@ export async function openAccountRestConnection(
             stored.cards.length !== changes.length ||
             stored.reactions.length !== changes.length ||
             stored.acknowledgements.length !== changes.length ||
-            (stored.channelMentionSnapshots &&
-              stored.channelMentionSnapshots.length !== changes.length) ||
             (stored.reminders && stored.reminders.length !== changes.length)
           )
             throw new TypeError("Incomplete cached thread observations.");
@@ -2458,7 +2479,7 @@ export async function openAccountRestConnection(
               reactions: reactions?.reactions,
               reactionObservation: reactions?.observation,
               acknowledgements: stored.acknowledgements[index] ?? undefined,
-              ...stored.channelMentionSnapshots?.[index],
+              ...stored.channelMentionSnapshots?.[post.id],
               ...(current.type === "reminder" && stored.reminders?.[index]),
               cards: snapshot?.cards,
               cardRevision: snapshot

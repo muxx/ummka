@@ -36,6 +36,18 @@ export type StoredChannelMentions = {
   channelMentionsObservation: string;
 };
 
+export type ChannelMentionSnapshots = Record<string, StoredChannelMentions>;
+
+export function attachChannelMentionSnapshot(
+  change: ChannelPostChange,
+  snapshots?: ChannelMentionSnapshots,
+): ChannelPostChange {
+  const mentions = snapshots?.[change.id];
+  return change.kind === "save" && mentions
+    ? { ...change, ...mentions }
+    : change;
+}
+
 export type PostAcknowledgements =
   | { kind: "notRequested" }
   | {

@@ -442,8 +442,6 @@ pub enum PageWrite {
         reactions: Vec<Option<ReactionSnapshot>>,
         acknowledgements: Vec<Option<PostAcknowledgements>>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        channel_mention_snapshots: Option<Box<[Option<StoredChannelMentions>]>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
         reminders: Option<Vec<Option<StoredPostReminder>>>,
     },
     /// A removal was accepted in this channel since the load began. Retain the caller's cursor.
@@ -460,6 +458,8 @@ pub struct PageCommit {
     #[serde(flatten)]
     pub window: PageWrite,
     pub confirmed: Vec<String>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub channel_mention_snapshots: HashMap<String, StoredChannelMentions>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1458,6 +1458,7 @@ impl AccountHistory {
                 let mut receipt = PageCommit {
                     window: PageWrite::Superseded,
                     confirmed: vec![],
+                    channel_mention_snapshots: HashMap::new(),
                     withheld: vec![],
                     preview_access: None,
                     retained_order: vec![],
@@ -1467,6 +1468,8 @@ impl AccountHistory {
                 }
 
                 receipt.window = write_page(tx, &load, changes, page, &mut receipt)?;
+                receipt.channel_mention_snapshots =
+                    confirmed_channel_mentions(tx, changes, &receipt.confirmed)?;
                 if let Some((channel_id, thread_id)) =
                     page.and_then(ChannelHistoryPage::restricted_scope)
                 {
@@ -1603,8 +1606,7 @@ fn write_page(
             let mut read = tx.prepare_cached(
                             "SELECT cards,card_update_at,card_observation,reactions,
                                     acknowledgement_observation,acknowledgements,
-                                    reminder_observation,reminder_target,reminder_update_at,c.pending_id,p.channel_mentions,
-                                    CAST(p.channel_mentions_observation AS TEXT)
+                                    reminder_observation,reminder_target,reminder_update_at,c.pending_id
                                FROM history_post p LEFT JOIN post_confirmation c ON c.post_id=p.id
                                WHERE p.id=?1 AND p.channel_id=?2",
                         )?;
@@ -1613,7 +1615,6 @@ fn write_page(
             let mut reactions = Vec::with_capacity(changes.len());
             let mut acknowledgements = Vec::with_capacity(changes.len());
             let mut reminders = Vec::with_capacity(changes.len());
-            let mut channel_mentions = Vec::with_capacity(changes.len());
             for change in changes {
                 let (id, channel) = change.identity()?;
                 // A page can still own its cursor after losing a body edit to a newer read.
@@ -1634,27 +1635,19 @@ fn write_page(
                     reactions.push(None);
                     acknowledgements.push(None);
                     reminders.push(None);
-                    channel_mentions.push(None);
                     continue;
                 }
-                let (
-                    card_snapshot,
-                    reaction_rows,
-                    acknowledgement_state,
-                    reminder,
-                    pending_id,
-                    mentions,
-                ) = read.query_row(params![id, channel], |row| {
-                    Ok((
-                        cards::snapshot(row)?,
-                        reactions::from_row(row, 3, id, channel)?
-                            .map(|rows| ReactionSnapshot::at(rows, projection)),
-                        post_acknowledgements::from_row(row, 4, 5)?,
-                        post_reminders::from_row(row, 6, 7, id)?,
-                        row.get::<_, Option<String>>(9)?,
-                        StoredChannelMentions::from_row(row, 10)?,
-                    ))
-                })?;
+                let (card_snapshot, reaction_rows, acknowledgement_state, reminder, pending_id) =
+                    read.query_row(params![id, channel], |row| {
+                        Ok((
+                            cards::snapshot(row)?,
+                            reactions::from_row(row, 3, id, channel)?
+                                .map(|rows| ReactionSnapshot::at(rows, projection)),
+                            post_acknowledgements::from_row(row, 4, 5)?,
+                            post_reminders::from_row(row, 6, 7, id)?,
+                            row.get::<_, Option<String>>(9)?,
+                        ))
+                    })?;
                 if let Some(pending_id) = pending_id {
                     pending_post_ids.insert(id.to_owned(), pending_id);
                 }
@@ -1662,7 +1655,6 @@ fn write_page(
                 reactions.push(reaction_rows);
                 acknowledgements.push(acknowledgement_state);
                 reminders.push(reminder);
-                channel_mentions.push(mentions);
             }
             let reminders = reminders.iter().any(Option::is_some).then_some(reminders);
             return Ok(PageWrite::Thread {
@@ -1671,10 +1663,6 @@ fn write_page(
                 cards,
                 reactions,
                 acknowledgements,
-                channel_mention_snapshots: channel_mentions
-                    .iter()
-                    .any(Option::is_some)
-                    .then(|| channel_mentions.into_boxed_slice()),
                 reminders,
             });
         }
@@ -1688,6 +1676,31 @@ fn write_page(
         );
     }
     Ok(PageWrite::Applied)
+}
+
+fn confirmed_channel_mentions(
+    tx: &Transaction<'_>,
+    changes: &[PostChange],
+    confirmed: &[String],
+) -> rusqlite::Result<HashMap<String, StoredChannelMentions>> {
+    let confirmed: HashSet<_> = confirmed.iter().map(String::as_str).collect();
+    let mut snapshots = HashMap::new();
+    let mut read = tx.prepare_cached(
+        "SELECT channel_mentions, CAST(channel_mentions_observation AS TEXT)
+         FROM history_post WHERE id=?1 AND update_at=?2",
+    )?;
+    for change in changes {
+        if let PostChange::Save(post) = change
+            && post.message.contains('~')
+            && confirmed.contains(post.id.as_str())
+            && let Some(snapshot) = read.query_row(params![post.id, post.update_at], |row| {
+                StoredChannelMentions::from_row(row, 0)
+            })?
+        {
+            snapshots.insert(post.id.clone(), snapshot);
+        }
+    }
+    Ok(snapshots)
 }
 
 fn confirm_visible_changes<'a>(

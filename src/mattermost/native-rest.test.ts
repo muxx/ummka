@@ -21,6 +21,7 @@ import {
   createAccountRosterCheck,
   createReadStateChecks,
 } from "../channels/read-state-checks.ts";
+import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import * as eventBridge from "./account-channel-events.ts";
 import * as emoji from "./account-custom-emoji.ts";
@@ -177,6 +178,103 @@ test("connections to the same account share commits and release their own listen
   expect(second).toHaveBeenCalledTimes(2);
   expect(active).not.toHaveBeenCalled();
   await account.close();
+});
+
+test("a committed channel page restores a thread reply with its channel mentions", async () => {
+  const { channelId, collapsedThreads } = localQuery;
+  const rootId = "r".repeat(26);
+  const replyId = "p".repeat(26);
+  const userId = "u".repeat(26);
+  const row = {
+    id: replyId,
+    channelId,
+    rootId,
+    userId,
+    createAt: 100,
+    updateAt: 100,
+    editAt: 0,
+    deleteAt: 0,
+    type: "",
+    message: "Ask in ~general.",
+    hashtags: "",
+    isPinned: false,
+  };
+  const channelMentions = {
+    general: { displayName: "General", teamName: "workspace" },
+  };
+  const committed = { channelMentions, channelMentionsObservation: "21" };
+  ipc
+    .mockResolvedValueOnce(27)
+    .mockResolvedValueOnce(18)
+    .mockResolvedValueOnce({
+      kind: "applied",
+      confirmed: [replyId],
+      channelMentionSnapshots: { [replyId]: committed },
+    });
+  const getPosts = vi
+    .spyOn(PostsApi.prototype, "getPostsForChannel")
+    .mockResolvedValue({
+      order: [replyId],
+      posts: {
+        [replyId]: {
+          ...row,
+          props: {
+            channel_mentions: {
+              general: {
+                display_name: "Earlier label",
+                team_name: "workspace",
+              },
+            },
+          },
+        },
+      },
+    });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  const reader = openThreadReplyWindow(
+    {
+      lifetime: account.lifetime,
+      readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+      readThreadPage: async () => ({
+        kind: "page",
+        root: { ...row, id: rootId, rootId: "", message: "Root" },
+        replies: [
+          { ...row, channelMentions, channelMentionsObservation: "19" },
+        ],
+        next: null,
+      }),
+    },
+    { channelId, rootId, collapsedThreads },
+  );
+  const unsubscribe = account.subscribeToChannelHistory(
+    channelId,
+    (_signal, changes) => {
+      if (changes) reader.confirmBodies(changes);
+    },
+  );
+  try {
+    await reader.open();
+    expect(reader.getSnapshot().replies[0]).toHaveProperty(
+      "channelMentions",
+      channelMentions,
+    );
+    reader.restrictHistory({ kind: "body", postId: replyId });
+    expect(reader.getSnapshot().replies).toHaveLength(0);
+    await account.refreshChannelHistory({
+      kind: "latest",
+      channelId,
+      collapsedThreads,
+    });
+    expect(reader.getSnapshot().replies).toHaveLength(1);
+    expect(reader.getSnapshot().replies[0]).toMatchObject(committed);
+  } finally {
+    unsubscribe();
+    reader.close();
+    getPosts.mockRestore();
+    await account.close();
+  }
 });
 
 test("an account history listener receives the order from a focused channel tail", async () => {

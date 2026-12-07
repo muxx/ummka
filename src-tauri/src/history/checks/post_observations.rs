@@ -3,8 +3,8 @@ use super::{
     posts::{CHANNEL, ROOT},
 };
 use crate::history::{
-    AccountHistory, CachedPostRead, HistoryDatabase, HistoryError, PageWrite, PostChange,
-    PostObservation,
+    AccountHistory, CachedPostRead, ChannelHistoryPage, HistoryDatabase, HistoryError, PageWrite,
+    PostChange, PostObservation,
     posts::{AiAttribution, DisplayPriority, KNOWN_POST_CHANNEL, READ},
     schema::{MIGRATIONS, Migration},
     windows::read::LATEST,
@@ -227,6 +227,38 @@ fn channel_mentions_backfill_migrated_posts_and_follow_observation_order()
         page(VERSION + 3, "Edited".into(), json!(null)),
     )?;
     assert!(reader.read_post(ROOT)?.unwrap().channel_mentions.is_none());
+    Ok(())
+}
+
+#[test]
+fn channel_page_reports_committed_mentions_for_confirmed_post_versions() -> Result<(), HistoryError>
+{
+    let directory = tempfile::tempdir().unwrap();
+    let identity = account(URL, ALICE);
+    let mut reader = AccountHistory::open(directory.path(), &identity)?;
+    let mentions = json!({"ummka": {"displayName": "Ummka", "teamName": "workspace"}});
+    let page = |mention_map| -> ChannelHistoryPage {
+        serde_json::from_value(json!({
+            "source": {"kind":"latest"}, "channelId": CHANNEL, "collapsedThreads": false,
+            "order": [ROOT], "changes": [{
+                "kind":"save", "id":ROOT,"channelId":CHANNEL,"userId":ALICE,
+                "createAt":VERSION,"updateAt":VERSION,"editAt":0,"type":"",
+                "message":"Ask in ~ummka", "hashtags":"", "isPinned":false,
+                "channelMentions":mention_map,
+            }],
+        }))
+        .unwrap()
+    };
+    let first = reader.begin_channel_load(CHANNEL)?;
+    let receipt = reader.commit_channel_window(first, &page(mentions.clone()))?;
+    let snapshot = serde_json::to_value(&receipt.channel_mention_snapshots[ROOT]).unwrap();
+    assert_eq!(snapshot["channelMentions"], mentions);
+    let order = snapshot["channelMentionsObservation"].as_str().unwrap();
+    let second = reader.begin_channel_load(CHANNEL)?;
+    let cleared = reader.commit_channel_window(second, &page(json!({})))?;
+    let snapshot = serde_json::to_value(&cleared.channel_mention_snapshots[ROOT]).unwrap();
+    assert_eq!(snapshot["channelMentions"], json!({}));
+    assert_ne!(snapshot["channelMentionsObservation"], order);
     Ok(())
 }
 
