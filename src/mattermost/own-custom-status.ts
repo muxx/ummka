@@ -1,9 +1,11 @@
 import {
   type Configuration,
+  ResponseError,
   StatusApi,
   type UpdateUserCustomStatusRequest,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
+import { releaseErrorBody } from "./account-directory-error.ts";
 import {
   decodeCustomUserStatus,
   isStatusEmojiName,
@@ -20,12 +22,19 @@ const statusDurations = [
   "date_and_time",
 ] as const;
 
+async function releaseStatusError(error: unknown): Promise<never> {
+  if (error instanceof ResponseError) await releaseErrorBody(error);
+  throw error;
+}
+
 export async function readOwnCustomStatus(
   config: Configuration,
   userId: string,
   signal?: AbortSignal,
 ) {
-  const user = await new UsersApi(config).getUser({ userId: "me" }, { signal });
+  const user = await new UsersApi(config)
+    .getUser({ userId: "me" }, { signal })
+    .catch(releaseStatusError);
   signal?.throwIfAborted();
   if (
     !isMattermostId(userId) ||
@@ -67,12 +76,13 @@ export async function writeOwnCustomStatus(
     )
       throw TypeError("Invalid own custom status.");
   }
-  const receipt = value
-    ? await api.updateUserCustomStatus(
+  const receipt = await (value
+    ? api.updateUserCustomStatus(
         { userId: "me", updateUserCustomStatusRequest: value },
         { signal },
       )
-    : await api.unsetUserCustomStatus({ userId: "me" }, { signal });
+    : api.unsetUserCustomStatus({ userId: "me" }, { signal })
+  ).catch(releaseStatusError);
   signal?.throwIfAborted();
   if (receipt.status !== "OK")
     throw TypeError("Unexpected custom status confirmation.");

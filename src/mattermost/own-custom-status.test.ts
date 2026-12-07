@@ -60,3 +60,20 @@ test("rejects a malformed receipt and another user's readback", async () => {
   });
   await expect(readOwnCustomStatus(own, userId)).rejects.toThrow(/profile/);
 });
+
+test("read, set and clear release rejected exchanges and preserve the original HTTP status", async () => {
+  const cancel = vi.fn();
+  const config = new Configuration({
+    basePath,
+    fetchApi: async () =>
+      new Response(new ReadableStream({ cancel }), { status: 403 }),
+  });
+  for (const run of [
+    () => readOwnCustomStatus(config, userId),
+    () => writeOwnCustomStatus(config, { emoji: "wave", text: "" }),
+    () => writeOwnCustomStatus(config, null),
+  ]) {
+    await expect(run()).rejects.toMatchObject({ response: { status: 403 } });
+  }
+  expect(cancel).toHaveBeenCalledTimes(3);
+});
