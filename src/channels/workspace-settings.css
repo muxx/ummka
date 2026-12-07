@@ -330,15 +330,15 @@
   margin: 0;
   accent-color: var(--accent);
 }
-.settings-check:has(> input:not(:disabled, [aria-disabled="true"])) {
+.settings-check:not([data-disabled]) {
   cursor: pointer;
 }
 @media (hover: hover) {
-  .settings-check:has(> input:not(:disabled, [aria-disabled="true"])):hover {
+  .settings-check:not([data-disabled]):hover {
     background: var(--row-hover);
   }
 }
-.settings-check:has(> input:is(:disabled, [aria-disabled="true"])) {
+.settings-check[data-disabled] {
   opacity: 0.6;
   cursor: default;
 }
@@ -461,7 +461,7 @@
 .workspace-settings__panel .settings-updates .settings-check {
   justify-self: stretch;
 }
-.settings-updates .settings-check[data-saving] {
+.settings-updates .settings-check[data-disabled] {
   opacity: 1;
 }
 

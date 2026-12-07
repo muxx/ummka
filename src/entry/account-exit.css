@@ -70,11 +70,13 @@
 }
 
 @media (max-width: 740px) {
-  .account-exit-window[data-presentation="alert"] .directory-join-close {
+  .account-exit-window header .directory-join-close {
     position: relative;
+  }
+  .account-exit-window[data-presentation="alert"] .directory-join-close {
     min-height: 32px;
   }
-  .account-exit-window header button::before {
+  .account-exit-window header .directory-join-close::before {
     content: "";
     position: absolute;
     inset: -6px;

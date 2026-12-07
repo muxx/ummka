@@ -485,7 +485,10 @@ function DeviceTextSettings({ language }: { language: EntryLanguage }) {
   return (
     <section className="settings-group">
       <h4>{ru ? "Текст и файлы" : "Text and files"}</h4>
-      <label className="settings-check">
+      <label
+        className="settings-check"
+        data-disabled={enabled === null || undefined}
+      >
         <input
           type="checkbox"
           checked={enabled === true}

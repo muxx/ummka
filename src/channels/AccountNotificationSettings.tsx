@@ -134,7 +134,7 @@ export function AccountNotificationSettings({
         (item) => item.change.kind === kind && item.status === "pending",
       );
     return (
-      <label className="settings-check">
+      <label className="settings-check" data-disabled={disabled || undefined}>
         <input
           ref={kind !== "channel" ? returnFocusToLevel : undefined}
           type="checkbox"

@@ -182,7 +182,9 @@ export function UpdateSettings({
             <>
               <label
                 className="settings-check"
-                data-saving={update.statistics.status === "saving" || undefined}
+                data-disabled={
+                  update.statistics.status === "saving" || undefined
+                }
               >
                 <input
                   type="checkbox"

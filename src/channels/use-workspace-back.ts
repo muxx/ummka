@@ -1,8 +1,7 @@
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { useEffect, useEffectEvent } from "react";
-
-import { openDialog } from "../controls/open-dialog.ts";
 import { isAndroid } from "../build-platform.ts";
+import { openDialog } from "../controls/open-dialog.ts";
 import { useInstallingUpdate } from "../updates/AppUpdates.tsx";
 
 export function useWorkspaceBack(

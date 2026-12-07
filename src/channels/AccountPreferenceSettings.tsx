@@ -106,15 +106,19 @@ export function AccountPreferenceSettings({
     title: string,
     checked: boolean,
   ) {
+    const unavailable = disabled(kind);
     return (
-      <label className="settings-check">
+      <label
+        className="settings-check"
+        data-disabled={unavailable || undefined}
+      >
         <input
           type="checkbox"
           checked={checked}
-          aria-disabled={disabled(kind) || undefined}
+          aria-disabled={unavailable || undefined}
           aria-describedby={reason && offlineId}
           onChange={(event) => {
-            if (!disabled(kind))
+            if (!unavailable)
               save({ kind, value: event.target.checked }, title);
           }}
         />
