@@ -80,11 +80,16 @@ export function compactPostText(
         case "lineBreak":
           separate(link);
           break;
-        case "linkLabel":
+        case "linkLabel": {
+          const start = length;
           link = node;
           readInlines(node.children, styles);
+          // A whitespace-only label leaves a separator without a focusable link.
+          if (length === start && pendingSpace?.link === node)
+            pendingSpace.link = undefined;
           link = undefined;
           break;
+        }
         default:
           readInlines(node.children, [...styles, node.kind]);
       }

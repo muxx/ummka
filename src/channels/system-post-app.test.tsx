@@ -6632,7 +6632,7 @@ test("signed channel fields share the compact and full readers across directory 
   const guide = "https://docs.example.org/guide";
   const schedule = "https://docs.example.org/schedule";
   const literal = "https://docs.example.org/releases";
-  const source = `**Release** [Guide](${guide}) and [Schedule](${schedule}) :wave: · code \`:wave:\`. *Current checks.* ${literal}`;
+  const source = `**Release** [Guide](${guide}) and [Schedule](${schedule}) :wave: · code \`:wave:\`. *Current checks.*[ ](https://docs.example.org/blank)${literal}`;
   const { account } = namedPost({ homeHeader: source, homePurpose: source });
   account.readSavedTeamRoles.mockResolvedValue({
     systemRoles: "",
@@ -6739,6 +6739,7 @@ test("signed channel fields share the compact and full readers across directory 
   );
   if (!topic) throw new Error("Missing channel topic");
   await formatted(topic);
+  expect(topic.textContent).toContain(`Current checks. ${literal}`);
   expect(
     within(topic)
       .getAllByRole("link")
