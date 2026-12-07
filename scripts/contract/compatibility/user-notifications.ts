@@ -1,10 +1,27 @@
 import assert from "node:assert/strict";
-import { Configuration, UsersApi } from "../../../vendor/mattermost/index.js";
+import {
+  readOwnEmailInterval,
+  writeOwnEmailInterval,
+} from "../../../src/mattermost/channel-notifications.ts";
+import {
+  Configuration,
+  PreferencesApi,
+  UsersApi,
+} from "../../../vendor/mattermost/index.js";
 
-export async function checkUserNotifications(base: string, token: string) {
-  const own = new UsersApi(
-    new Configuration({ basePath: base, accessToken: token }),
+export async function checkUserNotifications(
+  base: string,
+  token: string,
+  otherToken: string,
+) {
+  const config = new Configuration({ basePath: base, accessToken: token });
+  const own = new UsersApi(config);
+  const other = new UsersApi(
+    new Configuration({ basePath: base, accessToken: otherToken }),
   );
+  const otherBefore = await other.getUser({ userId: "me" });
+  const active = await own.getUser({ userId: "me" });
+  assert.ok(active.id && otherBefore.id !== active.id);
   const me = base + "/api/v4/users/me";
   const headers = {
     Authorization: `Bearer ${token}`,
@@ -42,6 +59,7 @@ export async function checkUserNotifications(base: string, token: string) {
         desktop_threads: desktop,
         push_threads: push,
         desktop_notification_sound: "Crackle",
+        "plugin.fixture": "unchanged 😀",
       };
       await setFixture(preferences);
       const raw = await rawSettings();
@@ -55,7 +73,28 @@ export async function checkUserNotifications(base: string, token: string) {
       );
       assert.equal(saved?.desktopSound, original.desktop_sound);
     }
+    const muted = { ...(await rawSettings()), desktop_sound: "false" };
+    await setFixture(muted);
+    assert.deepEqual(await rawSettings(), muted);
+    assert.equal((await rawSettings()).desktop_notification_sound, "Crackle");
+    assert.deepEqual(
+      (await other.getUser({ userId: "me" })).notifyProps,
+      otherBefore.notifyProps,
+    );
+    assert.equal(await readOwnEmailInterval(config, active.id), null);
+    await writeOwnEmailInterval(config, active.id, "900");
+    assert.deepEqual(await rawSettings(), muted);
   } finally {
+    await new PreferencesApi(config).deletePreferences({
+      userId: "me",
+      preference: [
+        {
+          userId: active.id,
+          category: "notifications",
+          name: "email_interval",
+        },
+      ],
+    });
     await setFixture(original);
     assert.deepEqual(await rawSettings(), original);
   }

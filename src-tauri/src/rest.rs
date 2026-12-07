@@ -14,6 +14,7 @@ use serde::Deserialize;
 use std::sync::{Arc, LazyLock};
 use tokio_util::sync::CancellationToken;
 
+pub(crate) mod account_notifications;
 pub mod file_transfer;
 pub mod file_upload;
 pub mod original_cache;

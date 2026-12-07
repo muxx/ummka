@@ -606,3 +606,19 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
 
 #[cfg(all(test, desktop))]
 mod tests;
+
+#[tauri::command]
+pub(crate) async fn update_own_notification<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    change: crate::rest::account_notifications::NotificationChange,
+) -> Result<(), crate::rest::account_notifications::NotificationError> {
+    use crate::rest::account_notifications::NotificationError;
+    let owner = session(&webview, rid)
+        .map_err(|_| NotificationError::Transport(TransportError::SessionUnavailable))?;
+    tokio::select! {
+        biased;
+        _ = owner.lifetime.cancelled() => Err(NotificationError::Transport(TransportError::SessionUnavailable)),
+        result = owner.http.update_own_notification(change) => result,
+    }
+}

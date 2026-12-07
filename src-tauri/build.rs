@@ -72,6 +72,7 @@ fn main() {
         "open_external_post_link",
         "pending_channels_link",
         "acknowledge_channels_link",
+        "update_own_notification",
         "open_rest_connection",
         "grant_image_source",
         "image_source_result",

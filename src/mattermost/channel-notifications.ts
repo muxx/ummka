@@ -6,6 +6,56 @@ import {
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isMattermostId } from "./model-fields.ts";
+import { readOwnPreferences } from "./navigation-data.ts";
+import { writeOwnPreferences } from "./preference-write.ts";
+
+export type OwnNotificationChange =
+  | { kind: "desktop" | "push"; value: "all" | "mention" | "none" }
+  | { kind: "desktopThreads" | "pushThreads" | "channel"; value: boolean }
+  | {
+      kind: "sound";
+      value:
+        | "Off"
+        | "Bing"
+        | "Crackle"
+        | "Down"
+        | "Hello"
+        | "Ripple"
+        | "Upstairs";
+    };
+
+export type EmailInterval = "0" | "30" | "900" | "3600";
+
+export async function readOwnEmailInterval(
+  config: Configuration,
+  userId: string,
+  signal?: AbortSignal,
+) {
+  const rows = await readOwnPreferences(config, userId, { signal });
+  return (
+    rows.find(
+      (row) =>
+        row.category === "notifications" && row.name === "email_interval",
+    )?.value ?? null
+  );
+}
+
+export async function writeOwnEmailInterval(
+  config: Configuration,
+  userId: string,
+  value: EmailInterval,
+  signal?: AbortSignal,
+) {
+  if (!isMattermostId(userId) || !["0", "30", "900", "3600"].includes(value))
+    throw new TypeError("Invalid Mattermost email interval.");
+  await writeOwnPreferences(
+    config,
+    [{ userId, category: "notifications", name: "email_interval", value }],
+    signal,
+  );
+  if ((await readOwnEmailInterval(config, userId, signal)) !== value)
+    throw new TypeError("Mattermost did not confirm the email interval.");
+}
 
 const accountFields = [
   "desktop",
