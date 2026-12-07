@@ -1326,6 +1326,12 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &[SERVER_MEMBERSHIP_REVISION],
         objects: SERVER_MEMBERSHIP_OBJECTS,
     },
+    Migration {
+        statements: &[include_str!(
+            "migrations/0084_observe_saved_channel_leaves.sql"
+        )],
+        objects: SERVER_MEMBERSHIP_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
