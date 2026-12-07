@@ -17,6 +17,15 @@ export function accountNotificationFixture() {
   const expectedIntervals = ["0", "0", "0", "900"];
   let refuseFirstEmail = true;
   let refuseVerification = true;
+  let stallNextRead = false;
+  let markReading!: () => void;
+  const reading = new Promise<void>((resolve) => {
+    markReading = resolve;
+  });
+  let markStalled!: () => void;
+  const stalled = new Promise<void>((resolve) => {
+    markStalled = resolve;
+  });
   let markReceived!: () => void;
   let finishWrite!: () => void;
   const received = new Promise<void>((resolve) => {
@@ -29,6 +38,19 @@ export function accountNotificationFixture() {
     if (!req.url?.startsWith(me)) return false;
     assert.equal(req.headers.authorization, "Bearer fixture-notifications");
     res.setHeader("Content-Type", "application/json");
+    if (req.url === me + "?gate=arm-read") {
+      stallNextRead = true;
+      res.end("{}");
+      return true;
+    }
+    if (req.url === me + "?gate=reading") {
+      void reading.then(() => res.end("{}"));
+      return true;
+    }
+    if (req.url === me + "?gate=stalled") {
+      void stalled.then(() => res.end("{}"));
+      return true;
+    }
     if (req.url === me + "?gate=received") {
       void received.then(() => res.end("{}"));
       return true;
@@ -67,6 +89,11 @@ export function accountNotificationFixture() {
     }
     if (req.method === "GET") {
       assert.equal(req.url, me);
+      if (stallNextRead) {
+        stallNextRead = false;
+        markReading();
+        return true;
+      }
       res.end(JSON.stringify({ id: user, notify_props: props }));
       return true;
     }
@@ -100,7 +127,15 @@ export function accountNotificationFixture() {
         markReceived();
         await release;
       }
+      const stall =
+        patch.notify_props.desktop_threads === "mention" &&
+        props.desktop_threads === undefined;
       Object.assign(props, patch.notify_props);
+      if (stall) {
+        res.write('{"id":');
+        markStalled();
+        return;
+      }
       props.mention_keys = "ops,releases";
       res.end(JSON.stringify({ id: user, notify_props: props }));
     });

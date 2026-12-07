@@ -106,6 +106,7 @@ impl NotificationChange {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum NotificationError {
     InvalidNotificationResponse,
+    ResponseDeadline,
     EmailIntervalUnconfirmed {
         attempted: Interval,
         cause: Box<NotificationError>,
@@ -144,24 +145,29 @@ impl RestConnection {
         mut request: Request,
         token: &SessionToken,
     ) -> Result<T, NotificationError> {
-        token.authorize(&mut request);
-        let mut response = self
-            .http
-            .send(request)
-            .await
-            .map_err(NotificationError::Transport)?;
-        if response.status() != StatusCode::OK {
-            return Err(NotificationError::Server {
-                status: response.status().as_u16(),
-            });
-        }
-        let bytes = limited_body(&mut response, 1024 * 1024)
-            .await
-            .ok_or(NotificationError::InvalidNotificationResponse)?;
-        if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
-            return Err(NotificationError::InvalidNotificationResponse);
-        }
-        serde_json::from_slice(&bytes).map_err(|_| NotificationError::InvalidNotificationResponse)
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            token.authorize(&mut request);
+            let mut response = self
+                .http
+                .send(request)
+                .await
+                .map_err(NotificationError::Transport)?;
+            if response.status() != StatusCode::OK {
+                return Err(NotificationError::Server {
+                    status: response.status().as_u16(),
+                });
+            }
+            let bytes = limited_body(&mut response, 1024 * 1024)
+                .await
+                .ok_or(NotificationError::InvalidNotificationResponse)?;
+            if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+                return Err(NotificationError::InvalidNotificationResponse);
+            }
+            serde_json::from_slice(&bytes)
+                .map_err(|_| NotificationError::InvalidNotificationResponse)
+        })
+        .await
+        .map_err(|_| NotificationError::ResponseDeadline)?
     }
 
     async fn save_notification(
@@ -230,9 +236,17 @@ impl RestConnection {
         change: NotificationChange,
         own_url: impl Fn(&str) -> Result<Url, NotificationError>,
     ) -> Result<Properties, NotificationError> {
-        let before: Profile = self
-            .notify_document(Request::new(Method::GET, own_url("")?), token)
-            .await?;
+        let read = self.notify_document(Request::new(Method::GET, own_url("")?), token);
+        let before: Profile = if matches!(change, NotificationChange::EmailInterval(_)) {
+            // The interval is already stored. Its dependent profile write still belongs to this login.
+            read.await?
+        } else {
+            tokio::select! {
+                biased;
+                _ = self.owner.cancelled() => return Err(NotificationError::Transport(TransportError::SessionUnavailable)),
+                profile = read => profile?,
+            }
+        };
         if before.id != account.user_id() {
             return Err(NotificationError::InvalidNotificationResponse);
         }
@@ -431,6 +445,37 @@ pub(crate) async fn check_wire(
     };
     let (saved, ()) = tokio::join!(closed, after_close);
     assert_eq!(saved.unwrap()["push"], "all");
+    let third = make()?.for_account(&account, &user).await?;
+    let stalled = second.update_own_notification(NotificationChange::DesktopThreads(false));
+    let successor = async {
+        third.send(control("stalled")).await.unwrap();
+        third
+            .update_own_notification(NotificationChange::PushThreads(true))
+            .await
+            .unwrap()
+    };
+    let (timeout, saved) = tokio::join!(stalled, successor);
+    assert!(matches!(timeout, Err(NotificationError::ResponseDeadline)));
+    assert_eq!(saved["desktop_threads"], "mention");
+    assert_eq!(saved["push_threads"], "all");
+    third.send(control("arm-read")).await?;
+    let reading = second.update_own_notification(NotificationChange::Channel(false));
+    let cancel_read = async {
+        third.send(control("reading")).await.unwrap();
+        second.lifetime().cancel();
+    };
+    let (aborted, ()) = tokio::join!(reading, cancel_read);
+    assert!(matches!(
+        aborted,
+        Err(NotificationError::Transport(
+            TransportError::SessionUnavailable
+        ))
+    ));
+    let latest = third
+        .update_own_notification(NotificationChange::Push(Level::Mention))
+        .await
+        .unwrap();
+    assert_eq!(latest["channel"], "true");
     Ok(())
 }
 

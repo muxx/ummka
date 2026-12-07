@@ -250,8 +250,8 @@ test.each([
       id: userId,
       notifyProps: { email: "true" },
     });
-    await expect(account.readOwnEmailChoice()).resolves.toEqual({
-      interval: "0",
+    await expect(account.readOwnEmailInterval()).resolves.toBe("0");
+    await expect(account.readOwnNotificationSettings()).resolves.toEqual({
       email: "true",
     });
     ipc.mockResolvedValueOnce({ email: "false" });

@@ -2572,14 +2572,11 @@ export async function openAccountRestConnection(
       );
     },
     updateOwnNotification,
-    readOwnEmailChoice(signal?: AbortSignal) {
-      return withAccountLifetime(async (active) => {
-        const [interval, profile] = await Promise.all([
-          readOwnEmailInterval(config, userId, active),
-          readOwnNotificationSettings(config, userId, active),
-        ]);
-        return { interval, email: profile.email };
-      }, signal);
+    readOwnEmailInterval(signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => readOwnEmailInterval(config, userId, active),
+        signal,
+      );
     },
     updateOwnEmailInterval(value: EmailInterval, signal?: AbortSignal) {
       return updateOwnNotification({ kind: "emailInterval", value }, signal);
