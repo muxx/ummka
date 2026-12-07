@@ -3,10 +3,12 @@ import { WindowSelect } from "../controls/WindowSelect";
 import type { EntryLanguage } from "../entry/language";
 import {
   type AccountDisplaySetting,
+  matchesAccountDisplaySetting,
   previewAccountDisplaySetting,
 } from "../mattermost/account-display-setting";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences";
 import type { SidebarCommandContext } from "./SidebarCommands";
+import { verifyPreference } from "./use-sidebar-actions";
 
 export const accountPreferenceNames = {
   ru: {
@@ -86,9 +88,9 @@ export function AccountPreferenceSettings({
         previewAccountDisplaySetting(current, setting),
       write: (signal) =>
         connection.updateAccountDisplaySetting(setting, signal),
-      verify: async (signal, runtime) =>
-        (await connection.refreshJoinedTeams(signal, "passive")) &&
-        runtime.reloadPreferences(),
+      verify: verifyPreference(connection, (current) =>
+        matchesAccountDisplaySetting(current, setting),
+      ),
     });
   }
   function toggle(

@@ -36,6 +36,7 @@ import {
   previewChannel,
   previewRead,
   type SidebarActions,
+  verifyPreference,
 } from "./use-sidebar-actions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
@@ -74,9 +75,10 @@ export function changeConversationLimit(
           { kind: "conversationLimit", value },
           signal,
         ),
-      verify: async (signal, runtime) =>
-        (await connection.refreshJoinedTeams(signal, "passive")) &&
-        runtime.reloadPreferences(),
+      verify: verifyPreference(
+        connection,
+        (current) => current.limit === value,
+      ),
     })
   );
 }

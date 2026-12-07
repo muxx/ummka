@@ -18,7 +18,9 @@ type Runtime = {
   catalog: SidebarCategoryCatalog;
   report: ReportWorkspaceFeedback;
   language: EntryLanguage;
-  reloadPreferences: () => Promise<unknown>;
+  reloadPreferences: () => Promise<Awaited<
+    ReturnType<WorkspaceConnection["readWorkspaceSettings"]>
+  > | null>;
 };
 type Action = {
   target: "team" | "conversation" | "preferences";
@@ -137,6 +139,23 @@ export function previewRead(
   });
 }
 
+const preferenceMismatch = Symbol("signed preference differs");
+
+export function verifyPreference(
+  connection: Pick<WorkspaceConnection, "refreshJoinedTeams">,
+  matches: (preferences: SidebarPreferences) => boolean | undefined,
+): NonNullable<Action["verify"]> {
+  return async (signal, runtime) => {
+    if (!(await connection.refreshJoinedTeams(signal, "passive"))) return false;
+    const snapshot = await runtime.reloadPreferences();
+    const match = snapshot?.preferences
+      ? matches(snapshot.preferences)
+      : undefined;
+    if (match === undefined) return false;
+    return match || preferenceMismatch;
+  };
+}
+
 function createActions(connection: WorkspaceConnection, teamId: string) {
   const listeners = new Set<() => void>();
   let pending: Pending[] = [];
@@ -205,6 +224,11 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       // A reopened workspace must publish the read through its own observer.
       if (active?.catalog.scope !== runtime.catalog.scope) {
         await check(op);
+        return;
+      }
+      if (result === preferenceMismatch) {
+        finish(op);
+        reportWriteFailure(op);
         return;
       }
       if (typeof result === "function") result();

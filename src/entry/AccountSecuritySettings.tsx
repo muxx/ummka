@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { PanelRetry, PanelState } from "../channels/PanelState.tsx";
 import { workspaceFailure } from "../channels/workspace-data.ts";
+import { useFocusOnRemoval } from "../controls/use-focus-on-removal";
 import type { OwnAccountSecurity } from "../mattermost/own-account-security.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
 import {
@@ -49,6 +50,8 @@ export function AccountSecuritySettings({
   const { connection, online, serverUrl, sessionIssue } = workspace;
   const text = accountSecurityCopy[language];
   const noteId = useId();
+  const browserButton = useRef<HTMLButtonElement>(null);
+  const actionRef = useFocusOnRemoval(browserButton);
   const browserHandoff = useRef<typeof connection | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [read, setRead] = useState<Read>();
@@ -172,6 +175,7 @@ export function AccountSecuritySettings({
                   <button
                     type="button"
                     className="account-security__action"
+                    ref={browserButton}
                     aria-label={text.openWeb}
                     aria-description={text.inBrowser}
                     aria-disabled={!online || undefined}
@@ -200,6 +204,7 @@ export function AccountSecuritySettings({
                 <button
                   type="button"
                   className="account-security__action"
+                  ref={actionRef}
                   aria-label={`${row.action.label}: ${row.label}`}
                   aria-description={text.inBrowser}
                   aria-disabled={!online || undefined}

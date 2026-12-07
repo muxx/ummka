@@ -4790,7 +4790,13 @@ test.each([false, true])(
   },
 );
 
-test.each(["refusal", "readback", "queued read"] as const)(
+test.each([
+  "refusal",
+  "readback",
+  "queued read",
+  "mismatch",
+  "lost write",
+] as const)(
   "settings keep parallel writes actionable after a %s",
   async (failure) => {
     vi.stubGlobal("matchMedia", () =>
@@ -4798,9 +4804,11 @@ test.each(["refusal", "readback", "queued read"] as const)(
     );
     const { account } = publishedConversation("Pending settings");
     const pending = new Map<string, (result: boolean) => void>();
+    let loseResponse: (error: Error) => void = () => {};
     const write = vi.fn(
       (setting: { kind: string }) =>
-        new Promise<boolean>((resolve) => {
+        new Promise<boolean>((resolve, reject) => {
+          if (setting.kind === "linkPreviews") loseResponse = reject;
           pending.set(setting.kind, resolve);
         }),
     );
@@ -4837,11 +4845,37 @@ test.each(["refusal", "readback", "queued read"] as const)(
     fireEvent.click(previews);
     expect(write).toHaveBeenCalledTimes(1);
     expect(previews.checked).toBe(!before);
+    if (failure === "mismatch" || failure === "lost write") {
+      await act(async () => {
+        if (failure === "mismatch") pending.get("linkPreviews")?.(true);
+        else loseResponse(new TypeError("Connection lost"));
+      });
+      await dialog.findByText("Couldn’t save “Link previews”.");
+      expect(dialog.queryByText("Saved “Link previews”.")).toBeNull();
+      expect(previews.checked).toBe(before);
+      expect(previews.hasAttribute("aria-disabled")).toBe(false);
+      return;
+    }
     const clock = dialog.getByRole("button", { name: /^Time / });
     fireEvent.click(clock);
-    const next = clock.textContent?.includes("24-hour") ? /12-hour/ : /24-hour/;
+    const useMilitaryTime = !clock.textContent?.includes("24-hour");
+    const next = useMilitaryTime ? /24-hour/ : /12-hour/;
     fireEvent.click(await screen.findByRole("option", { name: next }));
     await waitFor(() => expect(pending.has("clock")).toBe(true));
+    if (failure !== "refusal") {
+      account.readWorkspaceSettings.mockResolvedValue({
+        ...settings,
+        server: { ...settings.server, linkPreviewsEnabled: true },
+        preferences: {
+          ...settings.preferences,
+          display: {
+            ...settings.preferences.display,
+            useMilitaryTime,
+            linkPreviews: failure === "queued read" ? !before : before,
+          },
+        },
+      });
+    }
     if (failure === "queued read") {
       const queue = createDirectoryReadQueue("concurrent");
       let finishRead: () => void = () => {};
@@ -4904,6 +4938,59 @@ test.each(["refusal", "readback", "queued read"] as const)(
     expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
     expect(previews.checked).toBe(before);
     expect(previews.hasAttribute("aria-disabled")).toBe(false);
+  },
+);
+test.each([25, 40])(
+  "Sidebar reports the signed limit %s after changing a custom limit",
+  async (confirmedLimit) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = publishedConversation("Signed sidebar limit");
+    const baseline = await account.readWorkspaceSettings();
+    const snapshot = (limit: number) => ({
+      ...baseline,
+      preferences: { ...baseline.preferences, limit },
+    });
+    account.readWorkspaceSettings.mockResolvedValue(snapshot(25));
+    const write = vi.fn(async () => {
+      account.readWorkspaceSettings.mockResolvedValue(snapshot(confirmedLimit));
+      return true;
+    });
+    Object.assign(account, {
+      updateSidebarDisplaySetting: write,
+      readOwnNotificationSettings: vi
+        .fn()
+        .mockResolvedValue({ desktop: "mention" }),
+    });
+    await openSyntheticDesign();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Sidebar" }) ??
+        dialog.getByRole("button", { name: "Sidebar" }),
+    );
+    fireEvent.click(
+      await dialog.findByRole("button", { name: /Direct messages to show 25/ }),
+    );
+    fireEvent.click(await screen.findByRole("option", { name: "40" }));
+    expect(
+      await dialog.findByText(
+        confirmedLimit === 40
+          ? "Saved “Direct messages to show”."
+          : "Couldn’t save “Direct messages to show”.",
+      ),
+    ).toBeTruthy();
+    expect(
+      dialog
+        .getByRole("button", {
+          name: new RegExp("Direct messages to show " + confirmedLimit),
+        })
+        .getAttribute("aria-disabled"),
+    ).toBeNull();
+    expect(write).toHaveBeenCalledOnce();
   },
 );
 test.each(["Notifications", "Sign-in and security"] as const)(

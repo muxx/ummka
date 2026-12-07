@@ -2,7 +2,6 @@ import {
   createContext,
   type ReactNode,
   type Ref,
-  type RefObject,
   useCallback,
   useContext,
   useEffect,
@@ -16,6 +15,7 @@ import {
   updatesFromGitHub,
   usesMacOSOverlay,
 } from "../build-platform";
+import { useFocusOnRemoval } from "../controls/use-focus-on-removal";
 import type { EntryLanguage } from "../entry/language";
 import {
   checkUpdate,
@@ -112,19 +112,6 @@ const Updates = createContext<{
   language: EntryLanguage;
 } | null>(null);
 
-function useUpdateActionFocus(target: RefObject<HTMLButtonElement | null>) {
-  return useCallback(
-    (button: HTMLButtonElement | null) => {
-      if (button)
-        return () => {
-          if (document.activeElement === button)
-            target.current?.focus({ preventScroll: true });
-        };
-    },
-    [target],
-  );
-}
-
 export function UpdateEntry({ ref }: { ref?: Ref<HTMLButtonElement> }) {
   const update = useContext(Updates);
   if (!update) return null;
@@ -151,7 +138,7 @@ export function UpdateSettings({
   const ru = language === "ru";
   const notice = update?.settingsNotice;
   const checkButton = useRef<HTMLButtonElement>(null);
-  const actionRef = useUpdateActionFocus(checkButton);
+  const actionRef = useFocusOnRemoval(checkButton);
   return (
     <section className="settings-updates">
       <h3>{ru ? "Версия и обновления" : "Version and updates"}</h3>
@@ -361,7 +348,7 @@ export function UpdateNotice({
     };
   }, []);
   const close = useRef<HTMLButtonElement>(null);
-  const actionRef = useUpdateActionFocus(close);
+  const actionRef = useFocusOnRemoval(close);
   if (!update) return null;
   const w = words[update.language];
   return (

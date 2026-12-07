@@ -22,6 +22,36 @@ function composerKeys(value: "enter" | "mod" | "code") {
   };
 }
 
+const displayFields = {
+  clock: "useMilitaryTime",
+  quickReactions: "oneClickReactionsEnabled",
+  collapsePreviews: "collapsePreviews",
+  linkPreviews: "linkPreviews",
+} as const;
+
+export function matchesAccountDisplaySetting(
+  current: SidebarPreferences,
+  setting: AccountDisplaySetting,
+) {
+  if (setting.kind === "send") {
+    const keys = current.composerKeys;
+    if (!keys) return undefined;
+    const mode = keys.sendOnCtrlEnter
+      ? "mod"
+      : keys.codeBlockOnCtrlEnter
+        ? "code"
+        : "enter";
+    return mode === setting.value;
+  }
+  if (setting.kind === "nameFormat")
+    return current.nameFormat === setting.value;
+  if (!current.display) return undefined;
+  const value =
+    current.display[displayFields[setting.kind]] ??
+    setting.kind === "linkPreviews";
+  return value === setting.value;
+}
+
 export function previewAccountDisplaySetting(
   current: SidebarPreferences,
   setting: AccountDisplaySetting,
@@ -31,15 +61,12 @@ export function previewAccountDisplaySetting(
   if (setting.kind === "nameFormat")
     return { ...current, nameFormat: setting.value };
   if (!current.display) return current;
-  const field = {
-    clock: "useMilitaryTime",
-    quickReactions: "oneClickReactionsEnabled",
-    collapsePreviews: "collapsePreviews",
-    linkPreviews: "linkPreviews",
-  } as const;
   return {
     ...current,
-    display: { ...current.display, [field[setting.kind]]: setting.value },
+    display: {
+      ...current.display,
+      [displayFields[setting.kind]]: setting.value,
+    },
   };
 }
 
