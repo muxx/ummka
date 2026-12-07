@@ -3153,7 +3153,15 @@ test("the workspace offers an explicit return after the last visible message is 
   pane.scrollTop = 100;
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
   row.getBoundingClientRect = () => new DOMRect(0, -8, 100, 36);
-  expect(screen.getByText("Opening draft…")).toBeTruthy();
+  expect(screen.getByText("Opening draft…").className).toBe(
+    "draft-announcement",
+  );
+  expect(
+    document.querySelector(".draft-opening[inert] .draft-box"),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("textbox", { name: "Message #General…" }),
+  ).toBeNull();
   releaseDraft();
   const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #General…",
@@ -5433,6 +5441,80 @@ test.runIf(isAndroid)(
     await act(async () => allow(true));
     expect(write).not.toHaveBeenCalled();
     expect(screen.queryByText("Message link copied.")).toBeNull();
+  },
+);
+
+test.skipIf(isAndroid)(
+  "outgoing and published clipboard actions share one workspace notice",
+  async () => {
+    const write = fixtureClipboard();
+    mount(true, true, { pending: pendingCopyPost });
+    fireEvent.click(await screen.findByRole("button", { name: "Copy text" }));
+    await screen.findByText("Text copied.");
+    const open = await rowActions(root.message);
+    fireEvent.click(open);
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Copy link" }),
+    );
+    await screen.findByText("Message link copied.");
+    expect(
+      document.querySelectorAll('.workspace-feedback[data-shown="true"]'),
+    ).toHaveLength(1);
+    write.mockRejectedValueOnce(new Error("clipboard"));
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    await screen.findByText("Couldn’t copy the text.");
+    fireEvent.click(open);
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Copy link" }),
+    );
+    const success = await screen.findByText("Message link copied.");
+    expect(success.closest(".workspace-announcement")).toBeTruthy();
+    expect(
+      screen
+        .getByText("Couldn’t copy the text.")
+        .closest('.workspace-feedback[data-shown="true"]'),
+    ).toBeTruthy();
+  },
+);
+
+test.skipIf(isAndroid).each(["save", "copy"] as const)(
+  "a %s error stays visible when the other action succeeds",
+  async (failed) => {
+    const clipboard = fixtureClipboard();
+    const account = mount(true, true, { pending: pendingCopyPost });
+    const copy = async () =>
+      fireEvent.click(await screen.findByRole("button", { name: "Copy text" }));
+    const save = async () => {
+      fireEvent.click(await rowActions(root.message));
+      fireEvent.click(
+        (await savingMenu()).getByRole("button", { name: "Save" }),
+      );
+    };
+    const refusal =
+      failed === "save"
+        ? "Couldn’t save the message. The server refused the request."
+        : "Couldn’t copy the text.";
+    if (failed === "save") {
+      account.writeSavedPost.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      await save();
+    } else {
+      clipboard.mockRejectedValueOnce(new Error("clipboard"));
+      await copy();
+    }
+    const error = await screen.findByText(refusal);
+    if (failed === "save") await copy();
+    else await save();
+    const success = await screen.findByText(
+      failed === "save"
+        ? "Text copied."
+        : "Saved. Only you can see your saved messages.",
+    );
+    expect(success.closest(".workspace-announcement")).toBeTruthy();
+    expect(
+      error.closest('.workspace-feedback[data-shown="true"]'),
+    ).toBeTruthy();
   },
 );
 
@@ -16613,6 +16695,10 @@ test("marking a reply in its mounted thread waits for its own receipt and preser
       expect.any(Function),
     ),
   );
+  expect(pane.getByText("Marking the thread unread…").className).toBe(
+    "post-action-announcement",
+  );
+  expect(thread.querySelector(".thread-view-status")).toBeNull();
   expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
   expect(account.recordChannelUnread).not.toHaveBeenCalled();
   fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));

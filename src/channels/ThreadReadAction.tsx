@@ -73,7 +73,9 @@ export function ThreadReadAction({
     value: string;
     transient?: boolean;
   }>();
-  const showStatus = useEffectEvent(status);
+  const showStatus = useEffectEvent((value: string) => {
+    if (placement !== "list") status(value);
+  });
   useEffect(() => {
     if (!feedback) return;
     showStatus(feedback.value);
@@ -91,7 +93,10 @@ export function ThreadReadAction({
   ) {
     if (placement === "list") {
       if (kind !== "progress")
-        status(value, { announcementOnly: kind === "success" });
+        status(value, {
+          announcementOnly: kind === "success",
+          tone: kind === "success" ? "success" : "error",
+        });
     } else setFeedback({ value, transient: kind === "success" });
   }
   const unread = action === "read";
