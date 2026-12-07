@@ -18511,6 +18511,50 @@ test.each(["channel", "thread"])(
   },
 );
 
+test("every native Check for Updates opens Application even after switching settings tabs", async () => {
+  vi.stubGlobal("innerWidth", 1280);
+  vi.stubGlobal("innerHeight", 800);
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const support = vi
+    .spyOn(buildPlatform, "updatesFromGitHub", "get")
+    .mockReturnValue(true);
+  const mac = vi
+    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+    .mockReturnValue(true);
+  const menu = vi
+    .spyOn(updateClient, "nativeUpdateMenu")
+    .mockReturnValue(() => {});
+  const check = vi.spyOn(updateClient, "checkUpdate").mockResolvedValue(null);
+  onTestFinished(() => {
+    support.mockRestore();
+    mac.mockRestore();
+    menu.mockRestore();
+    check.mockRestore();
+  });
+  mount(true, true, { updateReady: true });
+  await screen.findByRole("button", { name: "Settings" });
+  await waitFor(() => expect(menu.mock.calls.length).toBeGreaterThan(0));
+  const open = menu.mock.calls.at(-1)?.[1];
+  if (!open) throw Error("Missing native menu");
+  await act(async () => open());
+  const dialog = within(await screen.findByRole("dialog"));
+  await dialog.findByRole("heading", { name: "Version and updates" });
+  const back = dialog.queryByRole("button", { name: "Back" });
+  if (back) fireEvent.click(back);
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  expect(
+    dialog.queryByRole("heading", { name: "Version and updates" }),
+  ).toBeNull();
+  const checked = check.mock.calls.length;
+  await act(async () => open());
+  await dialog.findByRole("heading", { name: "Version and updates" });
+  expect(check).toHaveBeenCalledTimes(checked + 1);
+});
 test("the full-screen drawer covers update actions and a running install locks the drawer", async () => {
   const support = vi
     .spyOn(buildPlatform, "updatesFromGitHub", "get")

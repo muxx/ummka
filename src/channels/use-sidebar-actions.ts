@@ -3,6 +3,7 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import { WriteSuperseded } from "../mattermost/mutation-error.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import type { SidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -25,7 +26,7 @@ type Action = {
   preview?: Preview;
   retainPreview?: () => boolean;
   departure?: { channelId: string; confirmed: () => boolean };
-  limit?: number;
+  previewPreferences?: (current: SidebarPreferences) => SidebarPreferences;
   receiptTimeout?: number;
   write: (signal: AbortSignal, dispatch: () => void) => Promise<unknown>;
   verify?: (
@@ -423,6 +424,15 @@ export function useSidebarActions(
     },
     [departed],
   );
+  const projectPreferences = useMemo(
+    () => (current: SidebarPreferences) => {
+      for (const op of accountPending)
+        if (op.projected && op.previewPreferences)
+          current = op.previewPreferences(current);
+      return current;
+    },
+    [accountPending],
+  );
   const display = useMemo(() => {
     const current = available(sidebar);
     if (!current) return null;
@@ -452,7 +462,7 @@ export function useSidebarActions(
     retryAll() {
       for (const op of pending) retry(op);
     },
-    limit: pending.find((op) => op.projected && op.limit !== undefined)?.limit,
+    projectPreferences,
   };
 }
 export type SidebarActions = ReturnType<typeof useSidebarActions>;

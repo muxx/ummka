@@ -85,9 +85,8 @@ const labels = {
 export default function WorkspaceSettings({
   language,
   compact,
-  initial,
+  request,
   opener,
-  returnFocus,
   server,
   close,
   applied,
@@ -99,9 +98,8 @@ export default function WorkspaceSettings({
 }: {
   language: EntryLanguage;
   compact: boolean;
-  initial: "home" | "app";
+  request: { initial: "home" | "app"; returnFocus: HTMLElement | null };
   opener: RefObject<HTMLButtonElement | null>;
-  returnFocus: HTMLElement | null;
   server: ServerPolicy | null;
   close: () => void;
   applied: (message: string) => void;
@@ -115,8 +113,12 @@ export default function WorkspaceSettings({
     id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, select] = useState<Section | null>(
-    initial === "app" ? "app" : null,
+    request.initial === "app" ? "app" : null,
   );
+  useLayoutEffect(() => {
+    if (request.initial === "app") select("app");
+  }, [request]);
+  const returnFocus = request.returnFocus;
   const active = selected ?? (compact ? null : "notifications");
   const appearance = useSyncExternalStore(
     windowAppearance.subscribe,
@@ -272,6 +274,7 @@ export default function WorkspaceSettings({
             role={compact ? undefined : "tabpanel"}
             aria-labelledby={compact ? id : id + active}
             className="workspace-settings__panel"
+            data-appearance-editor={active === "appearance" || undefined}
           >
             {!compact && <h3>{text[active]}</h3>}
             {active === "notifications" && (

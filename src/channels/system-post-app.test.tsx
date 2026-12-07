@@ -4776,6 +4776,50 @@ test.each([false, true])(
   },
 );
 
+test("settings show a committed display preference during the write and restore it on refusal", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Pending settings");
+  let refuse!: (value: boolean) => void;
+  const write = vi.fn(
+    () =>
+      new Promise<boolean>((resolve) => {
+        refuse = resolve;
+      }),
+  );
+  Object.assign(account, {
+    updateAccountDisplaySetting: write,
+    readOwnNotificationSettings: vi
+      .fn()
+      .mockResolvedValue({ desktop: "mention" }),
+  });
+  const settings = await account.readWorkspaceSettings();
+  account.readWorkspaceSettings.mockResolvedValue({
+    ...settings,
+    server: { ...settings.server, linkPreviewsEnabled: true },
+  });
+  await openSyntheticDesign();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  const previews = await dialog.findByRole<HTMLInputElement>("checkbox", {
+    name: "Link previews",
+  });
+  const before = previews.checked;
+  fireEvent.click(previews);
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+  expect(previews.disabled).toBe(true);
+  expect(previews.checked).toBe(!before);
+  await act(async () => refuse(false));
+  expect(previews.checked).toBe(before);
+  expect(previews.disabled).toBe(false);
+});
 test("the Settings shortcut returns focus to the composer and keeps the draft", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),

@@ -1165,20 +1165,17 @@ export function ChannelsWorkspace({
       recent.current.add(chosen);
     }
   }, [chosen, draftAddress]);
-  const baseSettings = useMemo(
-    () =>
-      policy.user && policy.server.value
-        ? effectiveWorkspacePreferences(policy.user, policy.server.value)
-        : null,
-    [policy.user, policy.server.value],
+  const projectPreferences = sidebarActions.projectPreferences;
+  const userPreferences = useMemo(
+    () => policy.user && projectPreferences(policy.user),
+    [policy.user, projectPreferences],
   );
-  const pendingLimit = sidebarActions.limit;
   const settings = useMemo(
     () =>
-      baseSettings && pendingLimit !== undefined
-        ? { ...baseSettings, limit: pendingLimit }
-        : baseSettings,
-    [baseSettings, pendingLimit],
+      userPreferences && policy.server.value
+        ? effectiveWorkspacePreferences(userPreferences, policy.server.value)
+        : null,
+    [userPreferences, policy.server.value],
   );
   const historyAccessScope = useMemo(
     () => ({
@@ -4461,7 +4458,7 @@ export function ChannelsWorkspace({
     connection,
     userId,
     server: policy.server.value,
-    keys: policy.user?.composerKeys,
+    keys: userPreferences?.composerKeys,
     online,
     files: composerFiles,
     upload: (id) =>
@@ -5144,7 +5141,7 @@ export function ChannelsWorkspace({
           direct: target.kind === "D" || target.kind === "G",
         }}
         maxPostSize={policy.server.value?.maxPostSize}
-        keys={policy.user?.composerKeys}
+        keys={userPreferences?.composerKeys}
         sendContext={channelDraftActions(
           workspace,
           target,
@@ -6660,10 +6657,9 @@ export function ChannelsWorkspace({
       {settingsOpen && (
         <Suspense fallback={null}>
           <WorkspaceSettings
-            key={connection.rid + settingsOpen.initial}
+            key={connection.rid}
             compact={compact}
-            initial={settingsOpen.initial}
-            returnFocus={settingsOpen.returnFocus}
+            request={settingsOpen}
             server={policy.server.value}
             saveDrafts={saveUpdateDrafts}
             sidebar={sidebarContext}
@@ -6861,7 +6857,7 @@ export function ChannelsWorkspace({
                 <PublishedReaderWindow value={reader.value}>
                   <SearchPostHighlight value={searchHighlight}>
                     <ComposerEmojiModal value={setComposerEmoji}>
-                      <DisplayPreferences value={policy.user?.display}>
+                      <DisplayPreferences value={userPreferences?.display}>
                         <OwnPublishedPost value={ownPublished}>
                           <PublishedReactions value={publishedReactions}>
                             <MediaDownloads

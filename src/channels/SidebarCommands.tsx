@@ -66,7 +66,7 @@ export function changeConversationLimit(
     actions.run({
       target: "preferences",
       keys: ["limit"],
-      limit: value,
+      previewPreferences: (current) => ({ ...current, limit: value }),
       write: (signal) =>
         connection.updateSidebarDisplaySetting(
           { kind: "conversationLimit", value },

@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
+import { directoryProblem } from "./account-directory-error.ts";
 import {
   ownAccountSecurity,
   readOwnAccountSecurity,
@@ -232,4 +233,19 @@ test("an aborted read stops before and after the requests", async () => {
     readOwnAccountSecurity(config, owner, controller.signal),
   ).rejects.toThrow();
   expect(fetchApi).not.toHaveBeenCalled();
+});
+
+test("security releases all failed responses when parallel account reads are refused", async () => {
+  const cancelled = vi.fn();
+  const { config, fetchApi } = reader(
+    () =>
+      new Response(new ReadableStream({ cancel: cancelled }), { status: 503 }),
+  );
+  const error = await readOwnAccountSecurity(config, owner).catch(
+    (error) => error,
+  );
+  expect(error).toBeInstanceOf(ResponseError);
+  directoryProblem(error);
+  expect(fetchApi).toHaveBeenCalledTimes(3);
+  await vi.waitFor(() => expect(cancelled).toHaveBeenCalledTimes(3));
 });

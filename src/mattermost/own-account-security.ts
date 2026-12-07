@@ -5,6 +5,7 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { readClientObject } from "./installation-profile.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import { readDirectory } from "./navigation-data.ts";
 
 /** Mattermost `User.auth_service` values. An empty string is email sign-in. */
 export type SignInMethod =
@@ -141,11 +142,19 @@ export async function readOwnAccountSecurity(
   if (!isMattermostId(userId)) throw TypeError("Invalid Mattermost account.");
   const system = new SystemApi(config);
   const format = { format: "old" };
-  const [own, settings, license] = await Promise.all([
-    new UsersApi(config).getUser({ userId: "me" }, { signal }),
-    readClientObject(system.getClientConfigRaw(format, { signal })),
-    readClientObject(system.getClientLicenseRaw(format, { signal })),
-  ]);
+  const [own, settings, license] = await readDirectory(signal, (request) =>
+    Promise.all([
+      request((options) =>
+        new UsersApi(config).getUser({ userId: "me" }, options),
+      ),
+      request((options) =>
+        readClientObject(system.getClientConfigRaw(format, options)),
+      ),
+      request((options) =>
+        readClientObject(system.getClientLicenseRaw(format, options)),
+      ),
+    ]),
+  );
   signal?.throwIfAborted();
   if (own?.id !== userId)
     throw TypeError("Unexpected Mattermost own profile identity.");

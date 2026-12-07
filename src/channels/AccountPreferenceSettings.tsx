@@ -1,7 +1,10 @@
 import { usesMacOSOverlay } from "../build-platform";
 import { WindowSelect } from "../controls/WindowSelect";
 import type { EntryLanguage } from "../entry/language";
-import type { AccountDisplaySetting } from "../mattermost/account-display-setting";
+import {
+  type AccountDisplaySetting,
+  previewAccountDisplaySetting,
+} from "../mattermost/account-display-setting";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences";
 import type { SidebarCommandContext } from "./SidebarCommands";
 
@@ -51,6 +54,8 @@ export function AccountPreferenceSettings({
     actions.run({
       target: "preferences",
       keys: [setting.kind],
+      previewPreferences: (current) =>
+        previewAccountDisplaySetting(current, setting),
       write: (signal) =>
         connection.updateAccountDisplaySetting(setting, signal),
       verify: async (signal, runtime) =>

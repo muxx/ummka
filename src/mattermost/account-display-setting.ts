@@ -2,6 +2,8 @@ import type { Configuration } from "../../vendor/mattermost/index.js";
 import { isMattermostId } from "./model-fields.ts";
 import { writeOwnPreferences } from "./preference-write.ts";
 
+import type { SidebarPreferences } from "./workspace-preferences.ts";
+
 export type AccountDisplaySetting =
   | {
       kind: "clock" | "quickReactions" | "collapsePreviews" | "linkPreviews";
@@ -12,6 +14,34 @@ export type AccountDisplaySetting =
       value: "username" | "nickname_full_name" | "full_name";
     }
   | { kind: "send"; value: "enter" | "mod" | "code" };
+
+function composerKeys(value: "enter" | "mod" | "code") {
+  return {
+    sendOnCtrlEnter: value === "mod",
+    codeBlockOnCtrlEnter: value !== "enter",
+  };
+}
+
+export function previewAccountDisplaySetting(
+  current: SidebarPreferences,
+  setting: AccountDisplaySetting,
+): SidebarPreferences {
+  if (setting.kind === "send")
+    return { ...current, composerKeys: composerKeys(setting.value) };
+  if (setting.kind === "nameFormat")
+    return { ...current, nameFormat: setting.value };
+  if (!current.display) return current;
+  const field = {
+    clock: "useMilitaryTime",
+    quickReactions: "oneClickReactionsEnabled",
+    collapsePreviews: "collapsePreviews",
+    linkPreviews: "linkPreviews",
+  } as const;
+  return {
+    ...current,
+    display: { ...current.display, [field[setting.kind]]: setting.value },
+  };
+}
 
 const displayKeys = {
   clock: "use_military_time",
@@ -37,18 +67,19 @@ export async function writeAccountDisplaySetting(
     setting?.kind === "send" &&
     ["enter", "mod", "code"].includes(setting.value)
   ) {
+    const keys = composerKeys(setting.value);
     return writeOwnPreferences(
       config,
       [
         preference(
           "advanced_settings",
           "send_on_ctrl_enter",
-          setting.value === "mod",
+          keys.sendOnCtrlEnter,
         ),
         preference(
           "advanced_settings",
           "code_block_ctrl_enter",
-          setting.value !== "enter",
+          keys.codeBlockOnCtrlEnter,
         ),
       ],
       signal,
