@@ -3297,7 +3297,8 @@ test("canceling a pending search edit and the account dialog leaves the channel 
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
 
-test("the selected platform owns Back only while its thread is open", async () => {
+test("the wide workspace owns Back only while its thread is open", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const listen = vi.mocked(onBackButtonPress);
   listen.mockClear();
   mount(true);

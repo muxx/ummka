@@ -498,6 +498,7 @@ export function ChannelsWorkspace({
     position: LinkDestinationPosition;
   }>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
+  const bearButton = useRef<HTMLButtonElement>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
   const createdComposer = useRef<string | null>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
@@ -763,6 +764,10 @@ export function ChannelsWorkspace({
     if (!drawerOpener && opener?.isConnected)
       opener.focus({ preventScroll: true });
   }, [drawerOpener]);
+  function openChannelDrawer(opener: HTMLButtonElement) {
+    rememberChannelReading();
+    setPage({ opener, covering: contentPage });
+  }
   function dismissDrawer() {
     restoreDrawerFocus.current = drawerOpener;
     setPage(contentPage);
@@ -4571,6 +4576,13 @@ export function ChannelsWorkspace({
       readingReturn?.back(settings.collapsedThreads);
   }
   const backWorkspace = workspaceBack();
+  const backToChannelDrawer =
+    isAndroid && compact && page === "conversation" && chosen && !inbox.visible
+      ? () => {
+          const opener = bearButton.current;
+          if (opener) openChannelDrawer(opener);
+        }
+      : null;
   useWorkspaceBack(
     attachments.backOwner ?? overlayOpen,
     backWorkspace,
@@ -4584,7 +4596,7 @@ export function ChannelsWorkspace({
       !pinsFromInfo &&
       !fileDestination
       ? backToReading
-      : backWorkspace,
+      : (backWorkspace ?? backToChannelDrawer),
   );
   useEffect(() => {
     const request = position?.system;
@@ -5908,6 +5920,7 @@ export function ChannelsWorkspace({
         }
         returnInThread={compact && Boolean(activeThread)}
         accountRef={accountButton}
+        bearRef={bearButton}
         draftRef={
           inbox.visible || directoryOpen || draftVisible
             ? undefined
@@ -6079,8 +6092,7 @@ export function ChannelsWorkspace({
             return;
           }
           if (isAndroid && compact) {
-            rememberChannelReading();
-            setPage({ opener, covering: contentPage });
+            openChannelDrawer(opener);
             return;
           }
           if (draftVisible) {

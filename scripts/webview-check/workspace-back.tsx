@@ -810,6 +810,36 @@ export async function verifyWorkspaceBack(
           "Channel information did not return to its opener and channel draft",
         );
     });
+    if (!mac)
+      await fixtureStep("channel-drawer-native-back", async () => {
+        const bear = ui.getByRole("button", { name: "Open channels" });
+        const feed = opener.closest(".timeline-scroll");
+        if (!feed || bear.getAttribute("aria-expanded") !== "false")
+          throw Error("Expected the channel with its drawer closed");
+        const offset = () =>
+          opener.getBoundingClientRect().top - feed.getBoundingClientRect().top;
+        const before = offset();
+        await press("channel-drawer-open");
+        await waitFor(() => {
+          if (bear.getAttribute("aria-expanded") !== "true")
+            throw Error("Android Back did not open the channel drawer");
+          ui.getByRole("button", { name: /Town Square/, current: "page" });
+        });
+        await press("channel-drawer-close");
+        await waitFor(() => {
+          if (
+            bear.getAttribute("aria-expanded") !== "false" ||
+            document.activeElement !== bear ||
+            !channel.getClientRects().length ||
+            channel.value !== channelText ||
+            !opener.isConnected ||
+            Math.abs(offset() - before) > 1
+          )
+            throw Error(
+              "Closing the channel drawer lost focus or reading state",
+            );
+        });
+      });
     const mobileNav = ui.queryByRole("button", { name: "Channels" });
     if (mobileNav) flushSync(() => fireEvent.click(mobileNav));
     const directory = ui.getByRole("button", { name: /^Team menu,/ });

@@ -391,8 +391,13 @@ export function webviewServers(
     "quick-switch-scroll-edge",
     "quick-switch-ime-back",
   ];
+  const channelDrawerBackSteps = [
+    "back-channel-drawer-open",
+    "back-channel-drawer-close",
+  ];
   let stepIndex = 0;
   let quickSwitchImeStep = 0;
+  let channelDrawerBackStep = 0;
   let pressWorkspaceBack: ((owner?: "Activity") => Promise<void>) | undefined;
   function fixtureReceipt() {
     let resolve!: () => void;
@@ -3725,6 +3730,7 @@ export function webviewServers(
       (collectionBackSteps.includes(step) ||
         directoryImeSteps.includes(step) ||
         quickSwitchImeSteps.includes(step) ||
+        channelDrawerBackSteps.includes(step) ||
         backSteps.some((label) => step === `back-${label}`) ||
         [
           "format-right",
@@ -4096,6 +4102,12 @@ export function webviewServers(
       )
         return;
       attachmentSearch = "results";
+    } else if (step && channelDrawerBackSteps.includes(step)) {
+      assert.equal(step, channelDrawerBackSteps[channelDrawerBackStep]);
+      const sendBack = pressWorkspaceBack;
+      assert(androidIme && sendBack, "expected Android Back input");
+      if (!(await press(() => sendBack("Activity")))) return;
+      channelDrawerBackStep++;
     } else if (step?.startsWith("back-")) {
       assert.equal(step, "back-" + backSteps[stepIndex]);
       const sendBack = pressWorkspaceBack;
@@ -5169,6 +5181,8 @@ export function webviewServers(
         "live-members",
       );
       assert.equal(stepIndex, backSteps.length);
+      if (platform === "android")
+        assert.equal(channelDrawerBackStep, channelDrawerBackSteps.length);
       expected.push(
         "composer-emoji-catalog",
         "composer-emoji-catalog",

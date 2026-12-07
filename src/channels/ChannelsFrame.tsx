@@ -66,6 +66,7 @@ type FrameProps = {
   accountPresence?: OwnPresenceSource;
   accountMenu?: (status: OwnPresence | undefined) => ReactNode;
   accountRef?: RefObject<HTMLButtonElement | null>;
+  bearRef?: RefObject<HTMLButtonElement | null>;
   channel: { id: string; title: string } | null;
   workspaceSection?: boolean;
   emptyTitle: string;
@@ -193,6 +194,7 @@ export function ChannelsFrame({
   accountPresence,
   accountMenu,
   accountRef,
+  bearRef,
   channel,
   workspaceSection,
   emptyTitle,
@@ -643,6 +645,7 @@ export function ChannelsFrame({
         >
           {isAndroid && (
             <button
+              ref={bearRef}
               type="button"
               className="channels-bear-menu"
               aria-label={
