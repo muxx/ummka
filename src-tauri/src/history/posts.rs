@@ -1148,6 +1148,25 @@ impl AccountHistory {
                 if channel_post_revoked(tx, channel, id, root)? {
                     return Ok(DocumentAccess::Denied);
                 }
+                use super::directory::DocumentTeamAccess;
+                match super::directory::document_team_access(tx, channel)? {
+                    DocumentTeamAccess::Departed => return Ok(DocumentAccess::Denied),
+                    DocumentTeamAccess::ConfirmAfter(departure) => {
+                        if let Some(proof) = signed {
+                            if proof.observation < departure {
+                                return Ok(DocumentAccess::Denied);
+                            }
+                        } else {
+                            let confirmed = tx.prepare_cached(
+                                "SELECT 1 FROM history_body_access WHERE post_id=?1 AND confirmed_at>?2"
+                            )?.exists(params![id,departure])?;
+                            if !confirmed {
+                                return Ok(DocumentAccess::NeedsDescriptor(reactions::projection(tx)?));
+                            }
+                        }
+                    }
+                    DocumentTeamAccess::Current => {}
+                }
                 if let Some(proof) = signed {
                     if last_channel_invalidation(tx, channel)?
                         .is_some_and(|order| order > proof.observation)

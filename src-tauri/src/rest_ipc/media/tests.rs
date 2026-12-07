@@ -519,3 +519,73 @@ async fn signed_document_rechecks_the_current_attachment_and_ordered_history_lim
         }
     }
 }
+
+#[tokio::test]
+async fn team_departure_revokes_pending_and_offline_private_channel_documents() {
+    const TEAM: &str = "tttttttttttttttttttttttttt";
+    let (f, server) = network_fixture().await;
+    f.observe_post(1, true).await;
+    let owner = session(&f.view(), f.rid).unwrap();
+    let accounts = f.window.state::<AccountSessions>();
+    owner.with_history(&accounts, |history| {
+        let teams: Vec<crate::history::DirectoryTeam> = serde_json::from_value(json!([{"id":TEAM,"name":"source","displayName":"Source"}])).unwrap();
+        let data = serde_json::from_value(json!({"channels":[{"id":CHANNEL,"kind":"P","name":"private",
+            "displayName":"Private","header":"","purpose":"","deleteAt":0,"muted":false}],"categories":[]})).unwrap();
+        let load = history.begin_team_directory_load()?;
+        assert!(history.store_team_directory(load, &teams, None)?);
+        let load = history.begin_sidebar_load(TEAM)?.unwrap();
+        assert!(history.store_sidebar(load, &data)?);
+        Ok(())
+    }).await.unwrap();
+    let op = f.operation();
+    let serve = async {
+        let mut original = server.original_request().await;
+        owner
+            .with_history(&accounts, |history| {
+                assert!(history.remove_departed_team(TEAM)?.is_empty());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        respond(&mut original, "a,b").await;
+    };
+    let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(f.read(true, op), serve)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(read, Err(Error::Unavailable)));
+    // A cold roster refresh also removes the old sidebar.
+    owner
+        .with_history(&accounts, |history| {
+            let load = history.begin_team_directory_load()?;
+            assert!(history.store_team_directory(load, &[], None)?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(matches!(f.read(false, op).await, Err(Error::Unavailable)));
+    // Rejoining the team cannot restore an older cached post on its own.
+    owner
+        .with_history(&accounts, |history| {
+            let teams: Vec<crate::history::DirectoryTeam> =
+                serde_json::from_value(json!([{"id":TEAM,"name":"source","displayName":"Source"}]))
+                    .unwrap();
+            let load = history.begin_team_directory_load()?;
+            assert!(history.store_team_directory(load, &teams, None)?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(matches!(f.read(false, op).await, Err(Error::Unavailable)));
+    f.observe_post(2, true).await;
+    assert_eq!(f.read(false, op).await.unwrap(), "a,b");
+    owner
+        .with_history(&accounts, |history| {
+            history.remove_departed_team("oooooooooooooooooooooooooo")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(f.read(false, op).await.unwrap(), "a,b");
+}
