@@ -9,13 +9,13 @@ use crate::{
     },
     sessions::fixture::{TestVault, using},
 };
+use gtk::prelude::*;
 use std::{
     future::{Future, ready},
     path::Path,
     process::Command,
     sync::Arc,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tauri::{Manager, Webview, WebviewWindowBuilder};
 use tokio_util::sync::CancellationToken;
@@ -46,30 +46,38 @@ fn xdotool(args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
 
-// Only interact with the modal child of the specified fixture window on this isolated display.
-fn modal_child(parent: &str, exclude: &str) -> String {
-    let expected = format!("0x{:x}", parent.parse::<u64>().unwrap());
-    let until = Instant::now() + Duration::from_secs(8);
-    loop {
-        for id in xdotool(&["search", "--onlyvisible", "--name", ".*"])
-            .lines()
-            .filter(|id| *id != exclude)
-        {
-            let property = Command::new("xprop")
-                .args(["-id", id, "WM_TRANSIENT_FOR"])
-                .output()
-                .unwrap();
-            if String::from_utf8_lossy(&property.stdout)
-                .split_whitespace()
-                .last()
-                == Some(&expected)
-            {
-                return id.into();
-            }
-        }
-        assert!(Instant::now() < until, "missing modal child of {parent}");
-        thread::sleep(Duration::from_millis(50));
-    }
+// Resolve the owned dialog on GTK's thread before the driver sends real X11 input.
+fn modal_child(parent: &tauri::WebviewWindow, kind: gtk::glib::Type) -> String {
+    let (send, receive) = std::sync::mpsc::channel();
+    let window = parent.clone();
+    parent
+        .run_on_main_thread(move || {
+            let owner = window.gtk_window().unwrap().upcast::<gtk::Window>();
+            gtk::glib::timeout_add_local(Duration::from_millis(25), move || {
+                let child = gtk::Window::list_toplevels()
+                    .into_iter()
+                    .filter(|widget| widget.type_().is_a(kind) && widget.is_mapped())
+                    .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+                    .find(|child| child.transient_for().as_ref() == Some(&owner));
+                if let Some(child) = child {
+                    let xid = child
+                        .window()
+                        .unwrap()
+                        .downcast::<gdkx11::X11Window>()
+                        .unwrap()
+                        .xid();
+                    let _ = send.send(xid);
+                    gtk::glib::ControlFlow::Break
+                } else {
+                    gtk::glib::ControlFlow::Continue
+                }
+            });
+        })
+        .unwrap();
+    receive
+        .recv_timeout(Duration::from_secs(8))
+        .unwrap_or_else(|error| panic!("missing owned GTK {kind}: {error}"))
+        .to_string()
 }
 
 fn choose_file(chooser: &str, path: &Path) {
@@ -136,17 +144,9 @@ async fn exercise(window: tauri::WebviewWindow) {
         if !matches!(action, Action::New) {
             std::fs::write(&path, b"previous").unwrap();
         }
+        let parent = window.clone();
         let driver = tokio::task::spawn_blocking(move || {
-            let main = xdotool(&[
-                "search",
-                "--onlyvisible",
-                "--sync",
-                "--limit",
-                "1",
-                "--name",
-                "^Ummka draft export$",
-            ]);
-            let chooser = modal_child(&main, "");
+            let chooser = modal_child(&parent, gtk::FileChooserDialog::static_type());
             assert_eq!(xdotool(&["getwindowname", &chooser]), "Save As");
             if matches!(action, Action::ClosePreview) {
                 close_message_media(active, rid, grant).unwrap();
@@ -154,7 +154,7 @@ async fn exercise(window: tauri::WebviewWindow) {
             }
             choose_file(&chooser, &path);
             if matches!(action, Action::DeclineReplace | Action::Replace) {
-                let question = modal_child(&main, &chooser);
+                let question = modal_child(&parent, gtk::MessageDialog::static_type());
                 xdotool(&["windowfocus", "--sync", &question]);
                 xdotool(&[
                     "key",
@@ -226,7 +226,6 @@ fn draft_save_uses_gtk_and_keeps_the_selection_scoped() {
 #[test]
 #[ignore = "requires the isolated headless Wayland display"]
 fn closing_the_wayland_picker_releases_its_parent() {
-    use gtk::prelude::*;
     run_window(|window| async move {
         for _ in 0..2 {
             let cancel = CancellationToken::new();
