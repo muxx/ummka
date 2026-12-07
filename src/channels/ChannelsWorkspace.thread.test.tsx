@@ -12306,7 +12306,10 @@ function mockNativeFilePicker() {
   });
 }
 
-function readyEditFiles(retainedFileIds: string[] = []) {
+function readyEditFiles(
+  retainedFileIds: string[] = [],
+  pickerResult?: Promise<void>,
+) {
   const close = vi.fn(async () => {});
   const file = {
     id: "local-id",
@@ -12323,6 +12326,7 @@ function readyEditFiles(retainedFileIds: string[] = []) {
     let retained = [...retainedFileIds];
     return {
       choose: async () => {
+        await pickerResult;
         attached = true;
         return [{ kind: "added" as const, file }];
       },
@@ -12342,6 +12346,36 @@ function readyEditFiles(retainedFileIds: string[] = []) {
   });
   return { openEdit, close };
 }
+
+test.runIf(buildPlatform.isAndroid)(
+  "Android edit skips the busy paperclip during keyboard navigation",
+  async () => {
+    const picker = deferred<void>();
+    const { openEdit } = readyEditFiles([], picker.promise);
+    mount(true, true, {
+      directoryPermissions: [...ownPostRights, "upload_file"],
+      fileActions: { openEdit },
+    });
+    await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    if (!field.form) throw Error("Missing edit form");
+    const form = within(field.form);
+    const clip = form.getByRole<HTMLButtonElement>("button", {
+      name: "Attach a file",
+    });
+    fireEvent.click(clip);
+    const format = form.getByRole("button", { name: "Formatting" });
+    format.focus();
+    await userEvent.setup().tab();
+    expect(document.activeElement).not.toBe(clip);
+    expect(clip.disabled).toBe(true);
+    await act(async () => picker.resolve());
+    await form.findByRole("button", { name: "Remove notes.txt" });
+    expect(clip.disabled).toBe(false);
+  },
+);
 
 test.each(["retained", "added"] as const)(
   "Escape from a %s attachment returns to the unsaved message edit",

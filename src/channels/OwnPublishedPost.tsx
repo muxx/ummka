@@ -586,9 +586,11 @@ export function OwnPostInlineEditor({
                     disabled={
                       !actions.online ||
                       locking ||
-                      Boolean(fileView?.syncFailed)
+                      Boolean(
+                        fileView?.syncFailed || (isMobile && fileView?.busy),
+                      )
                     }
-                    unavailable={fileView?.busy}
+                    unavailable={!isMobile && fileView?.busy}
                     choose={(onSelected) =>
                       void files.choose(upload, undefined, onSelected)
                     }
