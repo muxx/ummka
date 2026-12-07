@@ -23,7 +23,7 @@ export async function checkOwnPresenceMenu(
     click(avatar);
     const account = within(await ui.findByRole("dialog"));
     click(account.getByRole("button", { name: "Status " + status }));
-    return within(await ui.findByRole("dialog", { name: "Presence" }));
+    return within(await ui.findByRole("dialog", { name: "Status" }));
   }
   async function openDuration(choices: ReturnType<typeof within>) {
     click(choices.getByRole("button", { name: "Do not disturb" }));
@@ -82,7 +82,7 @@ export async function checkOwnPresenceMenu(
   } finally {
     await control.close();
   }
-  const returned = within(await ui.findByRole("dialog", { name: "Presence" }));
+  const returned = within(await ui.findByRole("dialog", { name: "Status" }));
   if (
     document.activeElement !==
     returned.getByRole("button", { name: "Do not disturb" })

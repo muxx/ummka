@@ -1,5 +1,4 @@
 import {
-  type KeyboardEvent,
   useEffectEvent,
   useId,
   useLayoutEffect,
@@ -8,14 +7,19 @@ import {
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { ContextPanelHeader } from "../channels/ContextPanelHeader.tsx";
+import { useAccountHourCycle } from "../channels/display-preferences.ts";
+import {
+  SidebarActionIcon,
+  SidebarActionMenu,
+  SidebarMenuItem,
+} from "../channels/SidebarActionMenu.tsx";
+import { useMinuteClock } from "../channels/use-minute-clock.ts";
 import {
   currentBadge,
   type OwnPresence,
   type OwnPresenceSource,
 } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy.ts";
-import { observeAnchoredMenu } from "../controls/anchored-menu";
-import { prefersActionSheet } from "../controls/WindowDialog";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import type { OwnPresenceChoice } from "../mattermost/account-presence.ts";
@@ -25,10 +29,17 @@ import {
   confirmsChoice,
   type PresenceRow,
 } from "./own-presence-confirmation.ts";
+import { PresenceMark } from "./PresenceMark.tsx";
 
 export const presenceMenuCopy = {
   en: {
-    title: "Presence",
+    title: "Status",
+    dnd: "Pause notifications",
+    invisible: "Appear offline to others",
+    responder: "Automatic replies are on",
+    until: (time: string) => `Until ${time}`,
+    tomorrow: ", tomorrow",
+    indefinite: "Until you turn it off",
     times: [
       "30 minutes",
       "1 hour",
@@ -43,7 +54,13 @@ export const presenceMenuCopy = {
     unavailable: "Presence is unavailable.",
   },
   ru: {
-    title: "Статус присутствия",
+    title: "Статус",
+    dnd: "Без уведомлений",
+    invisible: "Для других — не в сети",
+    responder: "Автоответ включён",
+    until: (time: string) => `до ${time}`,
+    tomorrow: ", завтра",
+    indefinite: "Пока не выключите сами",
     times: ["30 минут", "1 час", "2 часа", "До завтра", "До отключения"],
     back: "Назад",
     close: "Закрыть",
@@ -53,8 +70,10 @@ export const presenceMenuCopy = {
   },
 } as const;
 const durations = [30, 60, 120, -1, 0] as const;
-function tomorrowAtNine() {
-  const date = new Date();
+function deadline(minutes: number, now: number) {
+  if (minutes === 0) return 0;
+  if (minutes !== -1) return Math.floor(now / 1000) + minutes * 60;
+  const date = new Date(now);
   date.setDate(date.getDate() + 1);
   date.setHours(9, 0, 0, 0);
   return Math.floor(date.getTime() / 1000);
@@ -67,6 +86,7 @@ type Confirmation = {
 
 export function OwnPresenceMenu({
   anchor,
+  accountName,
   compact,
   current,
   ownerId,
@@ -77,6 +97,7 @@ export function OwnPresenceMenu({
   back,
   close,
 }: {
+  accountName: string;
   anchor: () => HTMLButtonElement | null;
   compact: boolean;
   current: OwnPresence | undefined;
@@ -103,16 +124,24 @@ export function OwnPresenceMenu({
   const safe = useRef<HTMLButtonElement>(null);
   const apply = useRef<HTMLButtonElement>(null);
 
-  const options = useRef<HTMLUListElement>(null);
+  const hourCycle = useAccountHourCycle();
+  const clock = new Intl.DateTimeFormat(language, {
+    hour: "numeric",
+    minute: "2-digit",
+    hourCycle,
+  });
   const lastChoice = useRef<(typeof choices)[number]>(null);
   const automaticFocus = useRef<HTMLButtonElement>(null);
-  const movedFocus = useRef(false);
+
   const title = useId();
   const currentChoice = choices.find((status) => status === current);
   const available = Boolean(current);
   const live = connected && document.visibilityState === "visible";
   const busy = inFlight !== undefined;
   const step = plan ? "confirm" : page;
+  const now = useMinuteClock(
+    step === "duration" || (step === "list" && current === "dnd"),
+  );
   const locked = step === "confirm" && busy;
   const latest = current ? observer.get(ownerId) : undefined;
   const other = plan && !busy && latest?.status !== "ooo" ? latest : undefined;
@@ -121,44 +150,36 @@ export function OwnPresenceMenu({
     plan && other && confirmsChoice(other, plan.choice),
   );
 
+  useLayoutEffect(
+    () => () => {
+      pending.current?.abort();
+    },
+    [],
+  );
   useLayoutEffect(() => {
+    if (step !== "confirm") return;
     const node = dialog.current;
     node?.showModal();
-    return () => {
-      pending.current?.abort();
-      pending.current = null;
-      node?.close();
-    };
-  }, []);
-  useLayoutEffect(() => {
-    const node = dialog.current;
-    if (!node || step === "confirm") return;
-    const stop = observeAnchoredMenu(
-      node,
-      () => {
-        const element = anchor();
-        return element ? { element, align: "right" } : undefined;
-      },
-      { actionSheet: () => prefersActionSheet(compact) },
-    );
-    return () => {
-      stop();
-      // Confirmation uses the centered alert layout on the same dialog.
-      node.style.removeProperty("left");
-      node.style.removeProperty("top");
-    };
-  }, [anchor, compact, step]);
+    return () => node?.close();
+  }, [step]);
   useLayoutEffect(() => {
     if (step === "duration")
       dialog.current
-        ?.querySelector<HTMLButtonElement>(`[data-minutes="${minutes}"]`)
+        ?.querySelector<HTMLButtonElement>(
+          `[data-sidebar-menu-option="${minutes}"]`,
+        )
         ?.focus();
   }, [step, minutes]);
   useLayoutEffect(() => {
-    if (step !== "list" || movedFocus.current) return;
+    if (step !== "list") return;
+    if (
+      automaticFocus.current?.isConnected &&
+      document.activeElement !== automaticFocus.current
+    )
+      return;
     const status = lastChoice.current ?? currentChoice ?? "online";
-    const target = options.current?.querySelector<HTMLButtonElement>(
-      `[data-status="${status}"]`,
+    const target = dialog.current?.querySelector<HTMLButtonElement>(
+      `[data-sidebar-menu-option="${status}"]`,
     );
     automaticFocus.current = target ?? null;
     target?.focus({ preventScroll: true });
@@ -166,7 +187,6 @@ export function OwnPresenceMenu({
   useLayoutEffect(() => {
     if (step !== "confirm") return;
     automaticFocus.current = null;
-    movedFocus.current = false;
     const target =
       changed || plan?.state === "confirm" ? safe.current : apply.current;
     target?.focus({ preventScroll: true });
@@ -204,7 +224,6 @@ export function OwnPresenceMenu({
     } else if (page === "list") back();
     else {
       automaticFocus.current = null;
-      movedFocus.current = false;
       setPage("list");
     }
   }
@@ -228,12 +247,7 @@ export function OwnPresenceMenu({
       status === "dnd"
         ? {
             status,
-            dndEndTime:
-              duration === 0
-                ? 0
-                : duration === -1
-                  ? tomorrowAtNine()
-                  : Math.floor(Date.now() / 1000) + duration * 60,
+            dndEndTime: deadline(duration, Date.now()),
           }
         : { status };
     if (current === "ooo") setPlan({ choice, state: "confirm" });
@@ -294,26 +308,6 @@ export function OwnPresenceMenu({
     }
   }
 
-  function navigateOptions(event: KeyboardEvent<HTMLUListElement>) {
-    if (!(event.target instanceof HTMLButtonElement)) return;
-    const buttons = [...event.currentTarget.querySelectorAll("button")];
-    const index = buttons.indexOf(event.target);
-    if (index < 0) return;
-    const move =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? buttons.length - 1
-          : event.key === "ArrowUp"
-            ? (index + buttons.length - 1) % buttons.length
-            : event.key === "ArrowDown"
-              ? (index + 1) % buttons.length
-              : undefined;
-    if (move === undefined) return;
-    event.preventDefault();
-    buttons[move].focus();
-  }
-
   const durationDisabled = !available || !live || busy;
   const feedback =
     step === "duration" && !live ? (
@@ -325,21 +319,110 @@ export function OwnPresenceMenu({
     ) : failed ? (
       <p role="alert">{text.failed}</p>
     ) : null;
+  if (!plan) {
+    const list = page === "list";
+    function until(seconds: number) {
+      const date = new Date(seconds * 1000);
+      const time = text.until(clock.format(date));
+      if (date.toDateString() === new Date(now).toDateString()) return time;
+      const tomorrow = new Date(now);
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      return (
+        time +
+        (date.toDateString() === tomorrow.toDateString()
+          ? text.tomorrow
+          : ", " + date.toLocaleDateString(language))
+      );
+    }
+    const dndDetail =
+      latest?.status !== "dnd"
+        ? text.dnd
+        : latest.dndEndTime
+          ? until(latest.dndEndTime)
+          : text.times[4];
+    return (
+      <SidebarActionMenu
+        id="workspace-presence-options"
+        dialogRef={dialog}
+        title={list ? text.title : labels.dnd}
+        subtitle={list ? accountName : text.title}
+        align="right"
+        icon="presence"
+        compact={compact}
+        language={language}
+        anchor={anchor}
+        dismiss={closeMenu}
+        closeLabel={text.close}
+        back={goBack}
+      >
+        {list && current === "ooo" && (
+          <div className="presence-current-note">
+            <PresenceMark status="ooo" />
+            <span>
+              {labels.ooo}
+              <small>{text.responder}</small>
+            </span>
+            <SidebarActionIcon
+              name="check"
+              className="presence-current-note__check"
+            />
+          </div>
+        )}
+        {list
+          ? choices.map((status) => (
+              <SidebarMenuItem
+                key={status}
+                icon={<PresenceMark status={status} />}
+                label={labels[status]}
+                description={
+                  status === "invisible"
+                    ? text.invisible
+                    : status === "dnd"
+                      ? dndDetail
+                      : undefined
+                }
+                option={status}
+                current={current === status}
+                unavailable={durationDisabled}
+                onClick={() => {
+                  if (!canConnect()) return;
+                  lastChoice.current = status;
+                  if (status === "dnd") {
+                    setMinutes(60);
+                    setFailed(false);
+                    setPage("duration");
+                  } else choose(status === "invisible" ? "offline" : status);
+                }}
+              />
+            ))
+          : durations.map((duration, index) => (
+              <SidebarMenuItem
+                key={duration}
+                option={String(duration)}
+                icon="recent"
+                label={text.times[index]}
+                description={
+                  duration ? until(deadline(duration, now)) : text.indefinite
+                }
+                unavailable={durationDisabled}
+                onClick={() => {
+                  setMinutes(duration);
+                  choose("dnd", duration);
+                }}
+              />
+            ))}
+        {feedback}
+      </SidebarActionMenu>
+    );
+  }
   return (
     <WindowDialog
-      presentation={step === "confirm" ? "alert" : "actions"}
+      presentation="alert"
       ref={dialog}
       className="workspace-presence-menu modal-layout"
-      data-step={step}
+      data-step="confirm"
       aria-labelledby={title}
       onBackdropDismiss={closeMenu}
-      onFocusCapture={() => {
-        if (
-          automaticFocus.current &&
-          document.activeElement !== automaticFocus.current
-        )
-          movedFocus.current = true;
-      }}
       onCancel={(event) => {
         event.preventDefault();
         goBack();
@@ -348,15 +431,7 @@ export function OwnPresenceMenu({
       <ContextPanelHeader
         id={title}
         heading={heading}
-        title={
-          plan
-            ? other
-              ? confirmation.changedTitle
-              : confirmation.title
-            : page === "duration"
-              ? labels.dnd
-              : text.title
-        }
+        title={other ? confirmation.changedTitle : confirmation.title}
         dialog
         back={{ label: text.back, run: goBack, disabled: locked }}
         close={{
@@ -366,74 +441,7 @@ export function OwnPresenceMenu({
           disabled: locked,
         }}
       />
-      {step === "list" ? (
-        <ul className="modal-scroll" ref={options} onKeyDown={navigateOptions}>
-          {choices.map((status) => (
-            <li key={status}>
-              <button
-                type="button"
-                data-status={status}
-                aria-current={current === status ? "true" : undefined}
-                aria-disabled={!available || !live || busy || undefined}
-                onClick={() => {
-                  if (!available || !canConnect()) return;
-                  lastChoice.current = status;
-                  if (status === "dnd") {
-                    setMinutes(60);
-                    setFailed(false);
-                    setPage("duration");
-                  } else choose(status === "invisible" ? "offline" : status);
-                }}
-              >
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.65"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  {current === status ? (
-                    <path d="m5 12 4 4L19 6" />
-                  ) : (
-                    <>
-                      <circle cx="12" cy="8" r="3.5" />
-                      <path d="M5 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2" />
-                    </>
-                  )}
-                </svg>
-                <span>{labels[status]}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : step === "duration" ? (
-        <>
-          <ul className="modal-scroll" onKeyDown={navigateOptions}>
-            {durations.map((duration, index) => (
-              <li key={duration}>
-                <button
-                  type="button"
-                  data-minutes={duration}
-                  aria-disabled={durationDisabled || undefined}
-                  onClick={() => {
-                    if (durationDisabled) return;
-                    setMinutes(duration);
-                    choose("dnd", duration);
-                  }}
-                >
-                  {text.times[index]}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {feedback}
-        </>
-      ) : (
-        plan && renderConfirmation(plan)
-      )}
-      {step === "list" && feedback}
+      {renderConfirmation(plan)}
     </WindowDialog>
   );
 
@@ -441,11 +449,7 @@ export function OwnPresenceMenu({
     const status =
       labels[choice.status === "offline" ? "invisible" : choice.status];
     const time = choice.dndEndTime
-      ? new Intl.DateTimeFormat(language, {
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: false,
-        }).format(choice.dndEndTime * 1000)
+      ? clock.format(choice.dndEndTime * 1000)
       : undefined;
     const label = confirmation.action(status, choice.status === "dnd");
     const checking = !other && state === "unknown";

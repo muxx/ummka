@@ -13708,7 +13708,7 @@ async function openPresence(label: string) {
   fireEvent.click(menu.getByRole("button", { name: "Status " + label }));
   return {
     owner,
-    choices: within(await screen.findByRole("dialog", { name: "Presence" })),
+    choices: within(await screen.findByRole("dialog", { name: "Status" })),
   };
 }
 test("choosing own presence with the keyboard keeps the channel draft and returns focus only after a successful save", async () => {
@@ -13718,6 +13718,23 @@ test("choosing own presence with the keyboard keeps the channel draft and return
   });
   fireEvent.change(draft, { target: { value: "Draft before menu" } });
   const { owner, choices } = await openPresence("Online");
+  expect(
+    choices
+      .getByRole("button", { name: "Online", current: true })
+      .querySelector('.presence-mark[data-presence="online"]'),
+  ).toBeTruthy();
+  expect(
+    choices.getByRole("button", {
+      name: "Invisible",
+      description: "Appear offline to others",
+    }),
+  ).toBeTruthy();
+  expect(
+    choices.getByRole("button", {
+      name: "Do not disturb",
+      description: "Pause notifications",
+    }),
+  ).toBeTruthy();
   const away = choices.getByRole("button", { name: "Away" });
   away.focus();
   await userEvent.setup().keyboard("{Enter}");
@@ -13808,7 +13825,7 @@ test("cancelling the duration and status dialogs restores each invoking control"
   expect(document.activeElement).toBe(
     choices.getByRole("button", { name: "Do not disturb" }),
   );
-  fireEvent(await screen.findByRole("dialog", { name: "Presence" }), cancel());
+  fireEvent(await screen.findByRole("dialog", { name: "Status" }), cancel());
   const account = within(await screen.findByRole("dialog"));
   expect(document.activeElement).toBe(
     account.getByRole("button", { name: "Status Away" }),

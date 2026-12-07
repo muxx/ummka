@@ -6013,21 +6013,23 @@ export function ChannelsWorkspace({
         accountMenu={
           accountOverlay?.kind === "account"
             ? (currentPresence) => (
-                <AccountSessionWindow
-                  key={connection.rid}
-                  workspace={workspace}
-                  language={language}
-                  accountName={accountName}
-                  ownProfile={own}
-                  address={serverAddress}
-                  anchor={() => accountButton.current}
-                  compact={compact}
-                  onDismiss={closed}
-                  currentPresence={currentPresence}
-                  onPresenceAnnouncement={(value) =>
-                    setPresenceAnnouncement({ rid: connection.rid, value })
-                  }
-                />
+                <DisplayPreferences value={displayPreferences}>
+                  <AccountSessionWindow
+                    key={connection.rid}
+                    workspace={workspace}
+                    language={language}
+                    accountName={accountName}
+                    ownProfile={own}
+                    address={serverAddress}
+                    anchor={() => accountButton.current}
+                    compact={compact}
+                    onDismiss={closed}
+                    currentPresence={currentPresence}
+                    onPresenceAnnouncement={(value) =>
+                      setPresenceAnnouncement({ rid: connection.rid, value })
+                    }
+                  />
+                </DisplayPreferences>
               )
             : undefined
         }
