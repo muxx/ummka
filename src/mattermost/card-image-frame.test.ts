@@ -201,7 +201,12 @@ test("failed and empty card reads release their grant while the view stays open"
                 denied: 403,
               } as Record<string, number>
             )[outcome] ?? 200,
-          picture: { format: 1, sourceWidth: 10, sourceHeight: 10 },
+          picture: {
+            originalDigest: Array(32).fill(0),
+            format: 1,
+            sourceWidth: 10,
+            sourceHeight: 10,
+          },
         });
       if (outcome === "decode")
         decode.mockRejectedValueOnce(new Error("decode"));
@@ -252,7 +257,12 @@ test("a cancelled reader and a superseded revision settle while another decode o
   const metadata = deferred<unknown>();
   const result = {
     status: 200,
-    picture: { sourceWidth: 10, sourceHeight: 10, format: 1 },
+    picture: {
+      originalDigest: Array(32).fill(0),
+      sourceWidth: 10,
+      sourceHeight: 10,
+      format: 1,
+    },
   };
   let decodes = 0;
   let grants = 0;

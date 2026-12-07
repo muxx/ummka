@@ -41,6 +41,7 @@ test("the Open Graph heading and its illustration open the same page", async () 
           scope: new AbortController().signal,
           read: async () => ({
             url: "/sample.png",
+            originalDigest: "sample",
             width: 32,
             height: 32,
             sourceWidth: 32,

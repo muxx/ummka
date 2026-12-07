@@ -29,6 +29,7 @@ const picture = (title: string): IntegrationCard => ({
   fields: [],
 });
 const sample = (red: number) => ({
+  originalDigest: "same-original",
   sourceWidth: 24,
   sourceHeight: 48,
   format: "image/png" as const,
@@ -524,7 +525,7 @@ test("opening a retained image keeps it visible while confirming the current dow
   });
   const readImage = vi
     .fn()
-    .mockResolvedValueOnce(sample(1))
+    .mockResolvedValueOnce({ ...sample(1), saveOriginal: vi.fn() })
     .mockReturnValueOnce(next);
   const openCardImageView = vi.fn().mockResolvedValue({ readImage });
   const account = { openCardImageView };
@@ -542,8 +543,9 @@ test("opening a retained image keeps it visible while confirming the current dow
   expect(original.aborted).toBe(false);
   await waitFor(() => expect(readImage.mock.calls[1][0].updateAt).toBe(401));
   await act(async () => confirm({ ...sample(2), saveOriginal: save }));
-  expect(original.aborted).toBe(true);
-  expect(dialog.querySelector("img")?.src).toBe(sample(2).url);
+  expect(original.aborted).toBe(false);
+  expect(dialog.querySelector("img")?.src).toBe(sample(1).url);
+  expect(trigger.querySelector("img")?.src).toBe(sample(1).url);
   fireEvent.click(within(dialog).getByRole("button", { name: /Download/ }));
   expect(save).toHaveBeenCalledOnce();
   page.unmount();
@@ -575,12 +577,17 @@ test("a temporary download check failure keeps the open image until retry or con
   expect(dialog.querySelector("img")?.src).toBe(sample(1).url);
   expect(original.aborted).toBe(false);
   expect(within(dialog).queryByRole("button", { name: /Download/ })).toBeNull();
+  retry.focus();
   fireEvent.click(retry);
-  fireEvent.click(
-    await within(dialog).findByRole("button", { name: /Download/ }),
-  );
+  expect(document.activeElement).toBe(retry);
+  const download = await within(dialog).findByRole("button", {
+    name: /Download/,
+  });
+  expect(download).toBe(retry);
+  expect(document.activeElement).toBe(download);
+  fireEvent.click(download);
   expect(save).toHaveBeenCalledOnce();
-  expect(original.aborted).toBe(true);
+  expect(original.aborted).toBe(false);
   page.rerender(view(account, cards, 402));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(page.container.querySelector("img")).toBeNull();
@@ -590,7 +597,7 @@ test("a newer reply confirms the open viewer after the server supersedes its rev
   const save = vi.fn();
   const readImage = vi
     .fn()
-    .mockResolvedValueOnce(sample(1))
+    .mockResolvedValueOnce({ ...sample(1), saveOriginal: vi.fn() })
     .mockRejectedValueOnce(new CardImageTemporarilyUnavailable())
     .mockResolvedValueOnce({ ...sample(2), saveOriginal: save });
   const account = {
@@ -612,6 +619,36 @@ test("a newer reply confirms the open viewer after the server supersedes its rev
     400, 401, 402,
   ]);
   expect(within(dialog).queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+test("a new original at the same URL cannot replace or download over the displayed image", async () => {
+  const save = vi.fn();
+  const readImage = vi
+    .fn()
+    .mockResolvedValueOnce({ ...sample(1), saveOriginal: save })
+    .mockResolvedValueOnce({
+      ...sample(2),
+      originalDigest: "different-original",
+      saveOriginal: save,
+    });
+  const account = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const cards = [picture("Result")];
+  const page = render(view(account, cards));
+  show(true);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open image: Result" }),
+  );
+  const dialog = screen.getByRole("dialog");
+  const status = within(dialog).getByRole("status");
+  page.rerender(view(account, cards, 401));
+  await within(dialog).findByRole("button", { name: "Retry" });
+  expect(within(dialog).getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("The image at this link has changed");
+  expect(dialog.querySelector("img")?.src).toBe(sample(1).url);
+  expect(within(dialog).queryByRole("button", { name: /Download/ })).toBeNull();
+  expect(save).not.toHaveBeenCalled();
 });
 
 test("retry confirms only the failed role and retains the adjacent image", async () => {

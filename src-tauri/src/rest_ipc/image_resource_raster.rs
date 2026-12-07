@@ -121,7 +121,6 @@ pub(super) struct PictureInfo {
     source_width: u32,
     source_height: u32,
     pub(super) format: u32,
-    #[serde(skip)]
     pub(super) original_digest: [u8; 32],
 }
 

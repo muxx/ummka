@@ -4,6 +4,7 @@ import {
   type RefObject,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -17,7 +18,12 @@ import { CardImageTemporarilyUnavailable } from "../mattermost/card-image-frame.
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
-import { ImageStage, MediaHeader } from "./MediaViewer.tsx";
+import {
+  ImageStage,
+  MediaDownloads,
+  MediaHeader,
+  MediaSave,
+} from "./MediaViewer.tsx";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import { PublishedPostLink } from "./PublishedPostLink.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
@@ -177,6 +183,8 @@ const copy = {
     loading: "Loading image",
     unavailable: "Image could not be loaded",
     retry: "Retry",
+    checking: "Checking download",
+    changed: "The image at this link has changed",
     downloadUnavailable: "Download temporarily unavailable",
     preview: "Preview",
     close: "Close image",
@@ -186,6 +194,8 @@ const copy = {
     loading: "Загружаем изображение",
     unavailable: "Изображение не загрузилось",
     retry: "Повторить",
+    checking: "Проверяем скачивание",
+    changed: "Картинка по этой ссылке изменилась",
     downloadUnavailable: "Скачивание временно недоступно",
     preview: "Предпросмотр",
     close: "Закрыть изображение",
@@ -205,28 +215,63 @@ function imageBounds(role: Role) {
 }
 
 function CardImageViewer({
-  source,
-  onError,
+  frame,
+  read,
+  card,
+  onUnavailable,
   origin,
   close,
   label,
   locale,
-  format,
-  size,
-  save,
-  retryDownload,
 }: {
-  retryDownload?: () => void;
-  save?: (signal: AbortSignal) => Promise<void>;
-  source: string;
-  onError: () => void;
+  frame: Extract<ImageState, { kind: "ready" }>;
+  read: ReadFrame;
+  card: number;
+  onUnavailable: (kind: "failure" | "absent") => void;
   origin: HTMLButtonElement;
   close: () => void;
   label: string;
   locale: EntryLanguage;
-  format: Frame["format"];
-  size: Size;
 }) {
+  const [attempt, setAttempt] = useState(0);
+  const [checked, setChecked] = useState<{
+    read: ReadFrame;
+    attempt: number;
+    save?: Frame["saveOriginal"];
+    issue?: "downloadUnavailable" | "changed";
+  }>();
+  const unavailable = useEffectEvent(onUnavailable);
+  useEffect(() => {
+    if (read === frame.read) return;
+    const request = new AbortController();
+    void read(
+      { card, role: "image", ...imageBounds("image") },
+      request.signal,
+      attempt > 0,
+    )
+      .then((current) => {
+        if (request.signal.aborted) return;
+        if (!current) unavailable("absent");
+        else if (current.originalDigest !== frame.originalDigest)
+          setChecked({ read, attempt, issue: "changed" });
+        else setChecked({ read, attempt, save: current.saveOriginal });
+      })
+      .catch((cause) => {
+        if (request.signal.aborted) return;
+        if (cause instanceof CardImageTemporarilyUnavailable)
+          setChecked({ read, attempt, issue: "downloadUnavailable" });
+        else unavailable("failure");
+      });
+    return () => request.abort();
+  }, [read, frame, attempt, card]);
+  const confirmed =
+    read === frame.read
+      ? { save: frame.save, issue: undefined }
+      : checked?.read === read && checked.attempt === attempt
+        ? checked
+        : undefined;
+  const issue = confirmed?.issue;
+  const downloads = useContext(MediaDownloads);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const summary = useId();
@@ -274,33 +319,42 @@ function CardImageViewer({
         language={locale}
         close={close}
         closeLabel={copy[locale].close}
-        save={save}
         actions={
-          retryDownload && (
+          downloads && (
             <>
-              <small role="status">{copy[locale].downloadUnavailable}</small>
-              <button
-                type="button"
-                className="media-action media-action--text"
-                onClick={retryDownload}
-              >
-                {copy[locale].retry}
-              </button>
+              <small role="status">{issue ? copy[locale][issue] : ""}</small>
+              {(confirmed?.save || ((!confirmed || issue) && frame.save)) && (
+                <MediaSave
+                  language={locale}
+                  name={label}
+                  save={confirmed?.save}
+                  confirmation={
+                    issue
+                      ? {
+                          label: copy[locale].retry,
+                          retry: () => setAttempt((n) => n + 1),
+                        }
+                      : !confirmed
+                        ? { label: copy[locale].checking }
+                        : undefined
+                  }
+                />
+              )}
             </>
           )
         }
       />
       <ImageStage language={locale} close={close}>
         <img
-          src={source}
-          onError={onError}
+          src={frame.url}
+          onError={() => onUnavailable("failure")}
           alt={label}
           draggable={false}
-          style={{ aspectRatio: `${size.width} / ${size.height}` }}
+          style={{ aspectRatio: `${frame.size.width} / ${frame.size.height}` }}
         />
       </ImageStage>
       <span hidden id={summary}>
-        {format} · {copy[locale].preview}
+        {frame.format} · {copy[locale].preview}
       </span>
     </WindowDialog>,
     document.body,
@@ -316,6 +370,7 @@ type ImageState =
       read: ReadFrame;
       size: Size;
       url: string;
+      originalDigest: string;
       save?: (signal: AbortSignal) => Promise<void>;
       format: Frame["format"];
     };
@@ -352,18 +407,13 @@ export function PublishedCardImage({
     button: HTMLButtonElement;
     scope: AbortSignal;
   }>();
-  const [unconfirmed, setUnconfirmed] = useState<ReadFrame>();
   const painted = useRef<AbortController | undefined>(undefined);
   useLayoutEffect(() => () => painted.current?.abort(), []);
   const { read, scope } = images;
   const ready = state.kind === "ready" && state.scope === scope && !!scope;
   const viewer = opening?.scope === scope ? opening?.button : undefined;
-  // Keep the decoded grant while its URL is displayed. An open viewer needs a
-  // current signed grant to download the original.
-  const visible = images.near || !!viewer;
-  const settled =
-    state.kind !== "loading" &&
-    (state.read === read || (ready && (!viewer || unconfirmed === read)));
+  const visible = images.near;
+  const settled = ready || (state.kind !== "loading" && state.read === read);
 
   useEffect(() => {
     if (!read || settled || !visible) return;
@@ -383,7 +433,6 @@ export function PublishedCardImage({
       }
       painted.current?.abort();
       painted.current = status.kind === "ready" ? request : undefined;
-      setUnconfirmed(undefined);
       if (status.kind !== "ready") open(undefined);
       setState(status);
     };
@@ -402,21 +451,18 @@ export function PublishedCardImage({
           size: { width: frame.sourceWidth, height: frame.sourceHeight },
           format: frame.format,
           url: frame.url,
+          originalDigest: frame.originalDigest,
           save: frame.saveOriginal,
         });
       })
-      .catch((cause) => {
+      .catch(() => {
         if (request.signal.aborted) return;
-        if (ready && cause instanceof CardImageTemporarilyUnavailable) {
-          setUnconfirmed(() => read);
-          return;
-        }
         commit({ kind: "failure", read });
       });
     return () => {
       if (painted.current !== request) request.abort();
     };
-  }, [read, scope, retry, role, card, large, settled, visible, ready, owner]);
+  }, [read, scope, retry, role, card, large, settled, visible, owner]);
 
   useLayoutEffect(() => {
     const anchor = scroll.current;
@@ -427,12 +473,10 @@ export function PublishedCardImage({
     if (delta) setTimelineScrollTop(anchor.pane, anchor.pane.scrollTop + delta);
   });
 
-  function displayFailed() {
+  function invalidate(kind: "failure" | "absent") {
     if (!read) return;
     painted.current?.abort();
-    setState((current) =>
-      current === state ? { kind: "failure", read } : current,
-    );
+    setState((current) => (current === state ? { kind, read } : current));
     open(undefined);
   }
   if (state.kind === "absent") return null;
@@ -445,7 +489,9 @@ export function PublishedCardImage({
         data-ready={ready || undefined}
         aria-hidden="true"
       >
-        {ready && <img src={state.url} alt="" onError={displayFailed} />}
+        {ready && (
+          <img src={state.url} alt="" onError={() => invalidate("failure")} />
+        )}
       </span>
     );
   const size = state.kind === "ready" ? state.size : hint;
@@ -478,7 +524,11 @@ export function PublishedCardImage({
       )}
       {site && ready ? (
         <PublishedPostLink target={publishedLinkTarget(site)} label={label}>
-          <img src={state.url} alt={label} onError={displayFailed} />
+          <img
+            src={state.url}
+            alt={label}
+            onError={() => invalidate("failure")}
+          />
         </PublishedPostLink>
       ) : (
         <button
@@ -500,28 +550,21 @@ export function PublishedCardImage({
           }}
         >
           {failed && text.retry}
-          {ready && <img src={state.url} alt="" onError={displayFailed} />}
+          {ready && (
+            <img src={state.url} alt="" onError={() => invalidate("failure")} />
+          )}
         </button>
       )}
-      {ready && viewer && (
+      {ready && viewer && read && (
         <CardImageViewer
-          source={state.url}
-          save={state.read === read ? state.save : undefined}
-          retryDownload={
-            read && unconfirmed === read
-              ? () => {
-                  setUnconfirmed(undefined);
-                  setRetry((count) => count + 1);
-                }
-              : undefined
-          }
-          onError={displayFailed}
+          frame={state}
+          read={read}
+          card={card}
+          onUnavailable={invalidate}
           origin={viewer}
           close={() => open(undefined)}
           label={label}
           locale={locale}
-          format={state.format}
-          size={state.size}
         />
       )}
     </div>
