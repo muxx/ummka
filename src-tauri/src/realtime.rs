@@ -56,6 +56,22 @@ impl EventCursor {
     pub fn next_sequence(&self) -> i64 {
         self.next_sequence
     }
+
+    /// Track a projection that commits before the WebView acknowledges the frame.
+    pub(crate) fn apply_once<E>(
+        self,
+        committed: &mut Option<Self>,
+        apply: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        if committed.as_ref().is_some_and(|last| {
+            last.connection_id == self.connection_id && last.next_sequence >= self.next_sequence
+        }) {
+            return Ok(());
+        }
+        apply()?;
+        *committed = Some(self);
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

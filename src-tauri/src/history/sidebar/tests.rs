@@ -1533,8 +1533,10 @@ fn old_draft_revisions_survive_the_server_membership_upgrade_and_rollback() {
 #[test]
 fn migrated_observer_leave_reopens_only_after_a_new_destination_request() {
     let root = tempdir().unwrap();
-    let rows = sidebar(2);
+    let rows = sidebar(6);
     let channel = &rows.channels[1].id;
+    let same_source = &rows.channels[3].id;
+    let different_sources = &rows.channels[5].id;
     let other = "uuuuuuuuuuuuuuuuuuuuuuuuuu";
     let deleted = "pppppppppppppppppppppppppp";
     let mut database = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..82]).unwrap();
@@ -1550,15 +1552,23 @@ fn migrated_observer_leave_reopens_only_after_a_new_destination_request() {
     };
     teams(&mut old, &[TEAM, OTHER]);
     save(&mut old, TEAM, &rows);
+    let previous = old.begin_sidebar_load(OTHER).unwrap().unwrap();
     old.write(|tx| {
         tx.execute(
-            "INSERT INTO permalink_restriction(channel_id,post_id) VALUES(?1,''),(?1,?2),(?3,'')",
-            params![channel, deleted, other],
+            "INSERT INTO permalink_restriction(channel_id,post_id) VALUES(?1,''),(?1,?2),(?3,''),(?4,''),(?5,'')",
+            params![channel, deleted, other, same_source, different_sources],
         )?;
+        for (id, source) in [(same_source, TEAM), (different_sources, OTHER)] {
+            tx.execute(
+                "INSERT INTO channel_membership_change(channel_id,team_id,departed,
+                      empty_revision,departed_team,departed_order)
+                 VALUES(?1,?2,1,lower(hex(randomblob(16))),?2,1)",
+                params![id, source],
+            )?;
+        }
         Ok(())
     })
     .unwrap();
-    let previous = old.begin_sidebar_load(OTHER).unwrap().unwrap();
     let mut broken = MIGRATIONS[..83]
         .iter()
         .map(|m| Migration {
@@ -1593,15 +1603,67 @@ fn migrated_observer_leave_reopens_only_after_a_new_destination_request() {
         .unwrap()
     };
     assert!(db.store_sidebar(previous, &rows).unwrap());
-    assert!(restricted(&mut db, channel, ""));
+    for id in [channel, same_source, different_sources] {
+        assert!(restricted(&mut db, id, ""));
+    }
     save(&mut db, TEAM, &rows);
     assert!(restricted(&mut db, channel, ""));
     save(&mut db, OTHER, &rows);
     drop(db);
     let mut db = open(root.path());
     assert!(!restricted(&mut db, channel, ""));
+    assert!(!restricted(&mut db, same_source, ""));
+    assert!(restricted(&mut db, different_sources, ""));
+    db.set_permalink_membership(different_sources, true)
+        .unwrap();
+    assert!(!restricted(&mut db, different_sources, ""));
     assert!(restricted(&mut db, channel, deleted));
     assert!(restricted(&mut db, other, ""));
+}
+
+#[test]
+fn replaying_a_membership_notice_preserves_a_subsequent_signed_sidebar() {
+    use crate::realtime::{IncomingFrame, read_frame};
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    teams(&mut db, &[TEAM, OTHER]);
+    let data = sidebar(2);
+    let channel = &data.channels[1].id;
+    save(&mut db, TEAM, &data);
+    let IncomingFrame::Event { after: start, .. } = read_frame(
+        br#"{"event":"hello","seq":0,"data":{"connection_id":"ssssssssssssssssssssssssss"},"broadcast":{}}"#, None,
+    ).unwrap() else { panic!("expected queue"); };
+    let IncomingFrame::Event { after: leave, .. } = read_frame(
+        br#"{"event":"user_removed","seq":1,"data":{},"broadcast":{}}"#,
+        Some(&start),
+    )
+    .unwrap() else {
+        panic!("expected membership frame");
+    };
+
+    let mut committed = None;
+    leave
+        .clone()
+        .apply_once(&mut committed, || {
+            db.set_permalink_membership(channel, false)
+        })
+        .unwrap();
+    let after_leave = db.card_image_visibility(channel, USER).unwrap();
+    assert!(after_leave.membership_revision.is_some());
+    save(&mut db, OTHER, &data);
+    let restored = db.card_image_visibility(channel, USER).unwrap();
+    leave
+        .apply_once(&mut committed, || {
+            db.set_permalink_membership(channel, false)
+        })
+        .unwrap();
+    let replayed = db.card_image_visibility(channel, USER).unwrap();
+    assert_ne!(
+        after_leave.membership_revision,
+        restored.membership_revision
+    );
+    assert!(db.begin_permalink_rejoin(OTHER, channel).unwrap().is_none());
+    assert_eq!(replayed.membership_revision, restored.membership_revision);
 }
 
 #[test]
