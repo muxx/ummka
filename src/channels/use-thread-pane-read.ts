@@ -173,9 +173,7 @@ export function useThreadPaneRead(
       const outcome = await visit.auto(signal, reply, window);
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
-        const refresh = inbox.confirmRead(outcome.mark, through);
-        if (finishPreview) finishPreview();
-        await refresh;
+        void inbox.confirmRead(outcome.mark, through);
         return outcome.mark;
       }
       if (outcome.kind === "unknown") {
@@ -315,7 +313,7 @@ export function useThreadPaneRead(
     canAutoRead:
       actionState === "ready" &&
       Boolean(mark) &&
-      (!manual || (manualObserved && manual.mark?.unreadReplies === 0)),
+      (!manual || (manualObserved && !visit?.preservesManualUnread())),
     lastViewedAt:
       mark && mark.unreadReplies > 0 ? mark.lastViewedAt : undefined,
     confirmView,

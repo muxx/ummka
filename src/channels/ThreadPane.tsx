@@ -692,8 +692,8 @@ function ThreadContent({
       attempt = current;
       try {
         const confirmed = await mark(current.signal);
-        if (!current.signal.aborted && confirmed) {
-          marked.current = readTarget;
+        if (confirmed && readVisit?.isCurrent()) {
+          if (!current.signal.aborted) marked.current = readTarget;
           finishMark();
         }
       } catch {
@@ -715,7 +715,7 @@ function ThreadContent({
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", read);
     };
-  }, [online, canMark, readTarget]);
+  }, [online, canMark, readTarget, readVisit]);
   const [savedRoot, setSavedRoot] = useState<LocalPost | null>(null);
   const [localFailure, setLocalFailure] = useState<ReturnType<
     typeof workspaceFailure

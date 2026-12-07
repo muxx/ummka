@@ -19809,7 +19809,7 @@ test.each([340, 360])(
       id: post.id,
       lastViewedAt: through,
       unreadMentions: 0,
-      unreadReplies: 0,
+      unreadReplies: through < arrival.createAt ? 1 : 0,
     };
     const held = deferred<typeof read>();
     account.markFollowedThreadRead
@@ -19866,3 +19866,56 @@ test.each([340, 360])(
     );
   },
 );
+
+test("a confirmed live retry dismisses its error before the inbox totals finish refreshing", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, openThread, deliver } = liveWorkspace();
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const mark = {
+    id: root.id,
+    lastViewedAt: 300,
+    unreadReplies: 0,
+    unreadMentions: 0,
+    following: true as const,
+  };
+  account.readFollowedThreadState.mockResolvedValue(mark);
+  account.readThreadPage.mockResolvedValue(page);
+  account.markFollowedThreadRead
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 400 })),
+    )
+    .mockResolvedValue({ ...mark, lastViewedAt: 401 });
+  const pane = within(await openThread());
+  await pane.findByText(reply.message);
+  const next = {
+    ...reply,
+    id: liveReply.postId,
+    userId: foreign,
+    createAt: 400,
+    message: "Replied during this visit",
+  };
+  account.readThreadPage.mockResolvedValue({ ...page, replies: [next, reply] });
+  await deliver(liveReply);
+  const error = "Couldn’t mark this discussion as read.";
+  await pane.findByText(error);
+  const totals =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadTotals"]>>>();
+  account.readFollowedThreadTotals.mockReturnValue(totals.promise);
+  fireEvent.click(pane.getByRole("button", { name: "Try again" }));
+  try {
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() => expect(pane.queryByText(error)).toBeNull());
+    expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
+  } finally {
+    await act(async () =>
+      totals.resolve({
+        total: 1,
+        totalUnreadThreads: 0,
+        totalUnreadMentions: 0,
+        totalUnreadUrgentMentions: 0,
+      }),
+    );
+  }
+});

@@ -117,6 +117,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
           channelId: string;
           commands: ManualTarget;
           accept: (
+            action: Manual["kind"],
             mark: ReadState | null,
             postId?: string,
             checked?: boolean,
@@ -316,7 +317,9 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               if (mark && command.kind !== "auto") {
                 setUncertainty();
                 if (!lifetime.signal.aborted && !revoked)
-                  visits.get(rootId)?.accept(mark, markedPost?.id);
+                  visits
+                    .get(rootId)
+                    ?.accept(command.kind, mark, markedPost?.id);
               }
             } catch (error) {
               const status =
@@ -360,6 +363,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             detach,
             getUncertainty: () => root.unknown,
             coversReply: (id: string) => covered.has(id),
+            preservesManualUnread: () => manual,
             isCurrent: () =>
               visit.attached &&
               root.visit === visit &&
@@ -425,7 +429,9 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                     state.lastViewedAt === post.createAt - 1
                       ? post.id
                       : undefined;
-                  visits.get(rootId)?.accept(state, selected, true);
+                  visits
+                    .get(rootId)
+                    ?.accept(unknown.action, state, selected, true);
                 }
                 notifyActions(rootId);
               }
@@ -526,9 +532,11 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             channelId,
             commands,
             detach,
-            accept(mark, postId, checked) {
+            accept(action, mark, postId, checked) {
               if (!available()) return;
-              manual = !mark || mark.unreadReplies > 0;
+              manual =
+                !mark ||
+                (action === "unread" && (!checked || mark.unreadReplies > 0));
               if (!manual) entryConfirmed = true;
               onManual?.(mark, postId, checked);
             },
