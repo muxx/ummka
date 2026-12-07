@@ -203,6 +203,7 @@ export function SearchDialog({
   submit,
   retainedDraft,
   anchor,
+  input,
   closeChoices,
   nameFormat,
   roomName,
@@ -222,6 +223,7 @@ export function SearchDialog({
   submit: (query: SearchInput, draft: SearchDraft) => void;
   retainedDraft: RefObject<SearchDraft | null>;
   anchor: RefObject<HTMLElement | null>;
+  input: RefObject<HTMLInputElement | null>;
   closeChoices: RefObject<(() => boolean) | null>;
   nameFormat: NameFormat;
   roomName: SearchRoomName;
@@ -229,7 +231,6 @@ export function SearchDialog({
   issue: string | null;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const input = useRef<HTMLInputElement>(null);
   const recents = useRef<HTMLUListElement>(null);
   const title = useId();
   const [draft, setDraft] = useState(initial);
@@ -243,7 +244,7 @@ export function SearchDialog({
     if (!validation) return;
     input.current?.focus();
     input.current?.setSelectionRange(validation.caret, validation.caret);
-  }, [validation]);
+  }, [input, validation]);
   const { terms, scope: chosenScope, removed = [] } = draft;
   const changeDraft = useCallback(
     (next: SearchDraft) => {
@@ -338,7 +339,7 @@ export function SearchDialog({
     observer.observe(modal);
     observer.observe(row);
     return () => observer.disconnect();
-  }, [compact]);
+  }, [compact, input]);
   function run(submitted: SearchDraft) {
     const value = submitted.terms.trim();
     if (pending || selected === undefined) return;

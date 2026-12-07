@@ -333,6 +333,7 @@ export function webviewServers(
   let onMacStep: ((stage: string) => void) | undefined;
   let macFullscreenPointer: FullscreenPointer | undefined;
   let controlRequests = 0;
+  let sendFind: (() => Promise<void>) | undefined;
   let sendRight: (() => Promise<void>) | undefined;
   let releaseRight: (() => Promise<void>) | undefined;
   let sendEnter: (() => Promise<void>) | undefined;
@@ -3732,6 +3733,7 @@ export function webviewServers(
         channelDrawerBackSteps.includes(step) ||
         backSteps.some((label) => step === `back-${label}`) ||
         [
+          "desktop-find",
           "format-right",
           "format-right-up",
           "format-link",
@@ -4154,6 +4156,9 @@ export function webviewServers(
         heldFormatKey = undefined;
         formatKeys.push(name);
       }
+    } else if (step === "desktop-find") {
+      assert(sendFind, "Missing desktop Find driver");
+      if (!(await press(sendFind))) return;
     } else if (step === "format-link") {
       assert(
         sendEnter &&
@@ -4354,6 +4359,7 @@ export function webviewServers(
       const back = () => send("escape");
       onMacStep = completed;
       pressWorkspaceBack = back;
+      sendFind = () => send("find");
       sendRight = () => send("right-down");
       releaseRight = () => send("right-up");
       sendEnter = () => send("enter");
@@ -4364,6 +4370,7 @@ export function webviewServers(
           "Only the active fixture can release input",
         );
         pressWorkspaceBack = undefined;
+        sendFind = undefined;
         sendRight = undefined;
         releaseRight = undefined;
         sendEnter = undefined;

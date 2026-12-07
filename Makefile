@@ -8,7 +8,7 @@ check-js:
 	npm run unused
 	node --test scripts/release-app-links.test.ts
 	npm test
-	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts -t "Linux |opens a native account by installation"
+	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts -t "Linux |the desktop Find shortcut|opens a native account by installation"
 
 check-mattermost: check-mattermost-10.10.1 check-mattermost-12.1.0
 
