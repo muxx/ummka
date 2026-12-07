@@ -67,6 +67,7 @@ export function WindowSelect<Value extends string>({
   disabled = false,
   commitUnchanged = false,
   disabledReason,
+  hint,
   describedBy,
   onChange,
 }: {
@@ -76,6 +77,7 @@ export function WindowSelect<Value extends string>({
   disabled?: boolean;
   commitUnchanged?: boolean;
   disabledReason?: string;
+  hint?: string;
   describedBy?: string;
   onChange: (value: Value) => void;
 }) {
@@ -101,7 +103,8 @@ export function WindowSelect<Value extends string>({
       disabledReason,
     ]),
   );
-  const description = [describedBy, disabledReason && `${id}-reason`]
+  const detail = disabledReason || hint;
+  const description = [describedBy, detail && `${id}-reason`]
     .filter(Boolean)
     .join(" ");
 
@@ -238,9 +241,9 @@ export function WindowSelect<Value extends string>({
           <path d="m4 6 4 4 4-4" />
         </svg>
       </button>
-      {disabledReason && (
+      {detail && (
         <p className="window-select__reason" id={`${id}-reason`}>
-          {disabledReason}
+          {detail}
         </p>
       )}
       {createPortal(

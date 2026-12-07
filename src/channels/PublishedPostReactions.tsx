@@ -957,7 +957,7 @@ function ReactionPeople({
       ref={dialog}
       className={
         profile
-          ? "directory-join-dialog reaction-profile-dialog"
+          ? "directory-join-dialog profile-card-dialog reaction-profile-dialog"
           : "post-reaction-people"
       }
       aria-label={profile ? scope.text.profile : scope.text.participants}

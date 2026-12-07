@@ -151,7 +151,7 @@ export function UpdateSettings({
   const checkButton = useRef<HTMLButtonElement>(null);
   const actionRef = useFocusOnRemoval(checkButton);
   return (
-    <section className="settings-updates">
+    <section className="settings-group settings-updates">
       <h3>{ru ? "Версия и обновления" : "Version and updates"}</h3>
       <p>
         {ru ? "Установленная версия" : "Installed version"} · Ummka {version}

@@ -33,6 +33,31 @@ export function prefersActionSheet(compact = window.innerWidth <= 740) {
   );
 }
 
+export function useDialogViewport(dialog: RefObject<HTMLDialogElement | null>) {
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    const viewport = window.visualViewport;
+    if (!node || !viewport) return;
+    const measure = () => {
+      node.style.setProperty(
+        "--window-dialog-viewport-height",
+        `${viewport.height}px`,
+      );
+      node.style.setProperty(
+        "--window-dialog-viewport-top",
+        `${viewport.offsetTop}px`,
+      );
+    };
+    measure();
+    viewport.addEventListener("resize", measure);
+    viewport.addEventListener("scroll", measure);
+    return () => {
+      viewport.removeEventListener("resize", measure);
+      viewport.removeEventListener("scroll", measure);
+    };
+  }, [dialog]);
+}
+
 export function useModalDialog(
   dialog: RefObject<HTMLDialogElement | null>,
   initialFocus: RefObject<HTMLElement | null>,
@@ -50,10 +75,12 @@ export function useModalDialog(
 export function DialogCloseButton({
   className,
   label,
+  disabled,
   onClick,
 }: {
   className: string;
   label: string;
+  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -61,6 +88,7 @@ export function DialogCloseButton({
       className={className}
       type="button"
       aria-label={label}
+      disabled={disabled}
       onClick={onClick}
     >
       <svg

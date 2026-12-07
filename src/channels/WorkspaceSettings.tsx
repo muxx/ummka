@@ -49,12 +49,12 @@ type PreferenceResult = {
 const sectionIcons = {
   notifications: "bell",
   appearance: "palette",
-  display: "screen",
+  display: "eye",
   sidebar: "sidebar",
-  messages: "chat",
+  messages: "send",
   security: "lock",
   shortcuts: "keyboard",
-  app: "app",
+  app: "desktop",
 } as const;
 const sections = (
   Object.keys(sectionIcons) as (keyof typeof sectionIcons)[]
@@ -235,7 +235,7 @@ export default function WorkspaceSettings({
             aria-label={text.back}
             onClick={back}
           >
-            ←
+            <SidebarActionIcon name="back" />
           </button>
         )}
         <h2 id={id}>{compact && active ? text[active] : text.title}</h2>
@@ -296,11 +296,6 @@ export default function WorkspaceSettings({
                     <small id={`${id}-${key}-summary`}>{summaries[key]}</small>
                   )}
                 </span>
-                {compact && (
-                  <span className="settings-chevron" aria-hidden="true">
-                    ›
-                  </span>
-                )}
               </button>
             ))}
           </nav>
@@ -318,6 +313,13 @@ export default function WorkspaceSettings({
             data-appearance-editor={active === "appearance" || undefined}
           >
             {!compact && <h3>{text[active]}</h3>}
+            {(active === "appearance" || active === "app") && (
+              <p className="settings-note">
+                {language === "ru"
+                  ? "Только на этом устройстве."
+                  : "On this device only."}
+              </p>
+            )}
             {active === "notifications" && (
               <AccountNotificationSettings
                 beforeRetry={focusSection}
@@ -371,6 +373,11 @@ export default function WorkspaceSettings({
               (sidebar ? (
                 <WindowSelect
                   label={text.limit}
+                  hint={
+                    language === "ru"
+                      ? "Непрочитанные и открытая беседа видны всегда. То же — «Показывать» в меню «Личных сообщений»."
+                      : "Unread conversations and the open conversation always stay visible. You can also change this under Show in the Direct Messages menu."
+                  }
                   value={String(sidebar.limit)}
                   options={[
                     ...new Set<number>([...conversationLimits, sidebar.limit]),
@@ -399,7 +406,7 @@ export default function WorkspaceSettings({
                   }}
                 />
               ) : (
-                <p>{text.unavailable}</p>
+                <p className="settings-note">{text.unavailable}</p>
               ))}
             {sidebar &&
               (active === "messages" ||
@@ -475,7 +482,7 @@ function DeviceTextSettings({ language }: { language: EntryLanguage }) {
     [error, failed] = useState(false),
     ru = language === "ru";
   return (
-    <section className="settings-fields">
+    <section className="settings-group">
       <h4>{ru ? "Текст и файлы" : "Text and files"}</h4>
       <label className="settings-check">
         <input
@@ -594,6 +601,7 @@ function PreferenceFeedback({
                 : `Couldn’t confirm “${names[key]}”.`}{" "}
               <button
                 type="button"
+                className="entry-secondary"
                 disabled={!context.online}
                 onClick={() => {
                   beforeRetry();

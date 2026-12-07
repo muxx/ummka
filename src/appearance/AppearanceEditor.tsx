@@ -188,6 +188,7 @@ export default function AppearanceEditor({
       </div>
       <footer className="appearance-actions">
         <button
+          className="entry-secondary"
           type="button"
           onClick={() =>
             edit(() => {

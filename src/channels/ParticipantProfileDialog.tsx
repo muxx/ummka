@@ -224,7 +224,7 @@ export function ParticipantProfileDialog({
     <WindowDialog
       presentation="task"
       ref={dialog}
-      className="directory-join-dialog reaction-profile-dialog"
+      className="directory-join-dialog profile-card-dialog reaction-profile-dialog"
       data-profile-anchor={anchor || undefined}
       aria-label={text.profile}
       onCancel={(event) => {

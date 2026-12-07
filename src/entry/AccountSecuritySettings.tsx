@@ -174,7 +174,7 @@ export function AccountSecuritySettings({
                   {" "}
                   <button
                     type="button"
-                    className="account-security__action"
+                    className="entry-secondary"
                     ref={browserButton}
                     aria-label={text.openWeb}
                     aria-description={text.inBrowser}
@@ -203,7 +203,7 @@ export function AccountSecuritySettings({
               {actions && row.action && (
                 <button
                   type="button"
-                  className="account-security__action"
+                  className="entry-secondary"
                   ref={actionRef}
                   aria-label={`${row.action.label}: ${row.label}`}
                   aria-description={text.inBrowser}

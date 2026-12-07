@@ -1,4 +1,5 @@
-.own-profile-dialog:not([data-presentation]) {
+.own-profile-dialog:not([data-presentation]),
+.window-dialog.own-profile-discard {
   width: min(560px, calc(100vw - 24px));
 }
 .directory-join-dialog.own-profile-dialog::backdrop {
@@ -17,8 +18,12 @@
 .own-profile-dialog .own-profile-back {
   flex: none;
 }
-.own-profile-dialog .modal-form[hidden] {
-  display: none;
+.own-profile-dialog[data-presentation="screen"] .modal-form,
+.own-profile-dialog[data-presentation="screen"] .own-profile-fields {
+  flex: 1;
+}
+.own-profile-dialog[data-presentation="screen"] .own-profile-fields {
+  align-content: start;
 }
 .own-profile-fields .own-profile-field label {
   gap: 6px;
@@ -85,36 +90,48 @@
   justify-content: flex-end;
   gap: 8px;
 }
-.own-profile-footer .own-profile-actions {
-  padding-block-start: 6px;
+.own-profile-footer .create-channel-status:empty {
+  position: absolute;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
 }
 .own-profile-actions button[aria-disabled="true"] {
   opacity: 0.65;
   cursor: default;
 }
-.directory-join-dialog .own-profile-discard button:last-child {
-  background: var(--error);
-  color: var(--canvas);
+.own-profile-footer .own-profile-actions {
+  padding-top: 6px;
 }
-.own-profile-card-body {
-  justify-items: start;
+.own-profile-discard::backdrop {
+  background: #06183966;
+}
+.own-profile-dialog .profile-card-controls {
+  gap: 12px;
 }
 .own-profile-card-body .own-profile-saved:empty {
   display: none;
 }
 .own-profile-card-body .own-profile-presence {
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 0.84rem;
+  line-height: 1.48;
 }
 .own-profile-card-body .own-profile-edit {
   justify-self: stretch;
+  min-height: 34px;
+  border: 1px solid var(--strong-divider);
+  border-radius: 6px;
+  padding: 8px 13px;
+  font-size: 0.83rem;
   font-weight: 600;
 }
 @media (max-width: 740px) {
-  .own-profile-dialog .directory-join-close {
+  .own-profile-dialog:not(.profile-card-dialog) .directory-join-close {
     position: relative;
   }
-  .own-profile-dialog .directory-join-close::before {
+  .own-profile-dialog:not(.profile-card-dialog) .directory-join-close::before {
     position: absolute;
     inset: -6px;
     content: "";

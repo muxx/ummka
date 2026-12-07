@@ -38,21 +38,22 @@ async function nativeInput(
   }
 }
 
-function checkMobileHeading(surface: ReturnType<typeof within>) {
+function checkMobileHeading(surface: ReturnType<typeof within>, size: 32 | 44) {
   if (!isAndroid) return;
   for (const name of ["Back", "Close"]) {
     const button = surface.getByRole("button", { name });
     const { width, height, left, right, top, bottom } =
       button.getBoundingClientRect();
+    const inset = size === 32 ? -5 : 1;
     const corners = [
-      [left - 5, top - 5],
-      [right + 5, top - 5],
-      [left - 5, bottom + 5],
-      [right + 5, bottom + 5],
+      [left + inset, top + inset],
+      [right - inset, top + inset],
+      [left + inset, bottom - inset],
+      [right - inset, bottom - inset],
     ] as const;
     if (
-      width !== 32 ||
-      height !== 32 ||
+      width !== size ||
+      height !== size ||
       corners.some(
         ([x, y]) =>
           document.elementFromPoint(x, y)?.closest("button") !== button,
@@ -79,14 +80,14 @@ export async function checkOwnProfileEditor(
   click(await ui.findByRole("button", { name: "My profile" }));
   const card = async () =>
     within(await ui.findByRole("dialog", { name: "My profile" }));
-  checkMobileHeading(await card());
+  checkMobileHeading(await card(), 44);
   const openEditor = async () => {
     click((await card()).getByRole("button", { name: "Edit profile" }));
     const dialog = await ui.findByRole<HTMLDialogElement>("dialog", {
       name: "Edit profile",
     });
     const form = within(dialog);
-    checkMobileHeading(form);
+    checkMobileHeading(form, 32);
     const field = (name: string) =>
       form.getByRole<HTMLInputElement>("textbox", { name });
     await waitFor(() => {
@@ -189,6 +190,14 @@ export async function checkOwnProfileEditor(
   const discard = within(
     await ui.findByRole("dialog", { name: "Discard profile changes?" }),
   );
+  if (
+    isAndroid &&
+    (!third.dialog.open ||
+      third.dialog.dataset.presentation !== "screen" ||
+      discard.getByRole("button", { name: "Keep editing" }).closest("dialog")
+        ?.dataset.presentation !== "alert")
+  )
+    throw Error("Profile discard must open as a compact confirmation");
   const keep = discard.getByRole("button", { name: "Keep editing" });
   if (document.activeElement !== keep)
     throw Error("Discard profile changes did not focus the safe action");

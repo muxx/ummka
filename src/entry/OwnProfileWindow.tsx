@@ -196,7 +196,7 @@ export function OwnProfileWindow({
     <WindowDialog
       presentation="task"
       ref={dialog}
-      className="directory-join-dialog own-profile-dialog modal-layout"
+      className="directory-join-dialog own-profile-dialog profile-card-dialog modal-layout"
       aria-labelledby={title}
       onBackdropDismiss={close}
       onCancel={(event) => {
@@ -205,6 +205,7 @@ export function OwnProfileWindow({
       }}
     >
       <OwnProfileHeading
+        card
         id={title}
         title={copy.mine}
         back={back}
@@ -220,11 +221,9 @@ export function OwnProfileWindow({
         username={known.username ?? undefined}
         note={note}
         language={language}
-        presence={online ? presence : undefined}
       >
         {name && online && presence && (
-          // The portrait already names the presence for assistive technology.
-          <p className="own-profile-presence" aria-hidden="true">
+          <p className="own-profile-presence">
             {workspaceCopy[language].presence[presence]}
           </p>
         )}

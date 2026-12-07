@@ -1,14 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { CustomStatusDetail } from "../channels/CustomUserStatus.tsx";
 import { ProfileAvatar } from "../channels/ProfileAvatar";
-import { initials } from "../channels/profile-initials";
+import { firstGrapheme } from "../channels/profile-initials";
 import {
   SidebarActionMenu,
   SidebarMenuItem,
 } from "../channels/SidebarActionMenu";
 import type { OwnPresence } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { DialogCloseButton, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow";
 import type { EntryLanguage } from "./language";
@@ -170,14 +170,20 @@ export function AccountSessionWindow({
         id="workspace-account-menu"
         align="right"
         title={accountName || address}
-        subtitle={accountName ? address : undefined}
+        subtitle={
+          ownProfile?.isGuest
+            ? language === "ru"
+              ? "Гостевой аккаунт"
+              : "Guest account"
+            : undefined
+        }
         closeLabel={workspaceCopy[language].close}
         icon="user"
         mark={
           accountName ? (
             <span className="account-menu-avatar">
               <ProfileAvatar profile={ownProfile}>
-                {initials(accountName)}
+                {firstGrapheme(accountName.toLocaleUpperCase())}
               </ProfileAvatar>
             </span>
           ) : undefined
@@ -217,6 +223,7 @@ export function AccountSessionWindow({
         <SidebarMenuItem
           icon="logout"
           label={text.signOut}
+          description={address}
           onClick={() => setPage(cleanup ? "cleanup" : "confirm")}
         />
       </SidebarActionMenu>
@@ -236,15 +243,12 @@ export function AccountSessionWindow({
         <h1 id={titleId} tabIndex={-1} ref={heading}>
           {text[page]}
         </h1>
-        <button
-          type="button"
-          className="workspace-menu-close"
-          aria-label={text.close}
+        <DialogCloseButton
+          className="directory-join-close"
+          label={text.close}
           disabled={busy}
           onClick={onDismiss}
-        >
-          ×
-        </button>
+        />
       </header>
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users scroll this region even when it contains only text. */}
       <section className="modal-scroll" aria-labelledby={titleId} tabIndex={0}>

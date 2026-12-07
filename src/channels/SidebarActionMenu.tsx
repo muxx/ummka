@@ -19,10 +19,12 @@ const optionsSelector =
 const paths = {
   palette:
     "M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-3.7 1.6 1.6 0 0 1 1-2.8h2.5a3.5 3.5 0 0 0 3.5-3.5 8 8 0 0 0-9-8Zm-5 8h.1m3-4h.1m5 0h.1m3 4h.1",
-  screen: "M3 4h18v13H3z M9 21h6m-3-4v4",
+  eye: "M2 12s3.4-7 10-7 10 7 10 7-3.4 7-10 7-10-7-10-7Z M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
   sidebar: "M3 4h18v16H3z M9 4v16",
+  send: "M10 14 21 3 M21 3l-6.5 18a.5.5 0 0 1-1 0L10 14 3 10.5a.5.5 0 0 1 0-1Z",
   keyboard: "M2 5h20v14H2z M5 9h1m2 0h1m2 0h1m2 0h1m2 0h1M6 14h12",
-  app: "M3 4h18v16H3z M3 9h18",
+  desktop:
+    "M3 5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z M7 20h10 M9 16v4 M15 16v4",
 
   ...channelKindIconPaths,
   user: "M8 8a4 4 0 1 0 8 0a4 4 0 0 0 -8 0 M4 21a8 8 0 0 1 16 0",

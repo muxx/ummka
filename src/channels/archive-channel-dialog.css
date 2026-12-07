@@ -8,13 +8,3 @@
   font-size: 0.84rem;
   line-height: 1.48;
 }
-.directory-join-dialog.archive-channel-dialog
-  footer
-  .archive-action:last-child {
-  background: var(--danger-fill);
-  color: var(--on-danger);
-  padding: 8px 13px;
-  border-radius: 6px;
-  font-size: 0.83rem;
-  font-weight: 600;
-}

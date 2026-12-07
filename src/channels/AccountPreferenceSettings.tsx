@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { usesMacOSOverlay } from "../build-platform";
 import { WindowSelect } from "../controls/WindowSelect";
 import type { EntryLanguage } from "../entry/language";
@@ -53,6 +54,7 @@ export function AccountPreferenceSettings({
   failed: (key: string, title: string) => void;
 }) {
   const ru = language === "ru";
+  const offlineId = useId();
   const label = (r: string, e: string) => (ru ? r : e);
   const names = accountPreferenceNames[language];
   const mod = usesMacOSOverlay ? "⌘" : "Ctrl";
@@ -73,6 +75,12 @@ export function AccountPreferenceSettings({
         "Для изменения подключитесь к серверу.",
         "Connect to the server to change this setting.",
       );
+  // One notice explains the offline state; each control refers to it.
+  const offline = reason && (
+    <p className="settings-offline" id={offlineId}>
+      {reason}
+    </p>
+  );
   const disabled = (kind: AccountDisplaySetting["kind"]) =>
     !context.online || !!context.actions.blocked([kind]);
   function save(setting: AccountDisplaySetting, title: string) {
@@ -104,6 +112,7 @@ export function AccountPreferenceSettings({
           type="checkbox"
           checked={checked}
           aria-disabled={disabled(kind) || undefined}
+          aria-describedby={reason && offlineId}
           onChange={(event) => {
             if (!disabled(kind))
               save({ kind, value: event.target.checked }, title);
@@ -131,7 +140,8 @@ export function AccountPreferenceSettings({
           if (setting) save(setting, title);
         }}
         disabled={disabled(kind) || !!locked}
-        disabledReason={locked || reason}
+        disabledReason={locked}
+        describedBy={reason && offlineId}
       />
     );
   }
@@ -142,7 +152,8 @@ export function AccountPreferenceSettings({
         ? "code"
         : "enter";
     return (
-      <div className="settings-fields">
+      <div className="settings-fields" data-page="messages">
+        {offline}
         <h4>{label("Редактор", "Composer")}</h4>
         {select(
           "send",
@@ -182,6 +193,7 @@ export function AccountPreferenceSettings({
   if (!display) return null;
   return (
     <div className="settings-fields">
+      {offline}
       {(desktop || linkPreviewsEnabled) && (
         <h4>{label("Сообщения", "Messages")}</h4>
       )}
@@ -250,7 +262,6 @@ export function AccountPreferenceSettings({
         ],
         (value) => ({ kind: "clock", value: value === "24" }),
       )}
-      {reason && <p>{reason}</p>}
     </div>
   );
 }

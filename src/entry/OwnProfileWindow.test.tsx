@@ -380,6 +380,8 @@ test("keeps input offline and restores the selection after cancelling discard", 
   for (const dismiss of [() => click("Cancel"), back, clickBackdrop]) {
     dismiss();
     expect(document.activeElement).toBe(button("Keep editing"));
+    expect(last.closest("dialog")?.open).toBe(true);
+    expect(last.closest("form")?.hidden).toBe(false);
     back();
     expect(document.activeElement).toBe(last);
     expect([
@@ -693,8 +695,7 @@ test("the card names the current presence under the profile, as in the prototype
   const line = dialog.getByText("Do not disturb", {
     selector: ".own-profile-presence",
   });
-  // The portrait keeps the spoken presence, so the visible line is not read twice.
-  expect(line.getAttribute("aria-hidden")).toBe("true");
+  expect(line.getAttribute("aria-hidden")).toBeNull();
   expect(
     dialog.getAllByText("Do not disturb", {
       ignore: "[aria-hidden] *, [aria-hidden]",

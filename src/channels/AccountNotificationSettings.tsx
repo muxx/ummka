@@ -265,7 +265,7 @@ export function AccountNotificationSettings({
     <>
       <div className="settings-fields account-notifications">
         {!online && (
-          <p role="status">
+          <p className="settings-offline" role="status">
             {ru ? "Нет подключения к серверу." : "You’re offline."}
           </p>
         )}
@@ -383,19 +383,19 @@ export function AccountNotificationSettings({
             {changes.map(({ change, title, status }) => {
               if (status === "pending")
                 return (
-                  <p key={change.kind}>
+                  <p key={change.kind} data-state="pending">
                     {ru ? `Сохраняем «${title}»…` : `Saving “${title}”…`}
                   </p>
                 );
               if (status === "saved")
                 return (
-                  <p key={change.kind}>
+                  <p key={change.kind} data-state="done">
                     {ru ? `Сохранено: ${title}.` : `Saved “${title}”.`}
                   </p>
                 );
               if (status === "verified")
                 return (
-                  <p key={change.kind}>
+                  <p key={change.kind} data-state="done">
                     {ru
                       ? `Проверили «${title}». Показано значение с сервера.`
                       : `Checked “${title}”. Showing the server’s current setting.`}
