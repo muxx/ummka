@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "targets": ["deb"],
+    "publisher": "Ummka contributors",
+    "homepage": "https://github.com/muxx/ummka",
+    "category": "SocialNetworking",
+    "shortDescription": "Desktop client for Mattermost",
+    "linux": {
+      "deb": { "section": "net" }
+    }
+  }
+}
