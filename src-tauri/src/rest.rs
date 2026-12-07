@@ -47,6 +47,8 @@ struct Operation<'a> {
     method: &'a str,
     path: &'a str,
     body: Option<BodyKind>,
+    #[serde(default, rename = "profileWrite")]
+    profile_write: bool,
     #[serde(default, rename = "selfOnly")]
     self_only: bool,
     #[serde(default, rename = "noQuery")]
@@ -439,8 +441,8 @@ impl RestConnection {
         let Some(account) = &self.account else {
             return Ok(receive(self.http.send(request).await?, None, policy));
         };
-        if matches!(operation.body, Some(BodyKind::OwnProfilePatch)) {
-            let response = self.send_own_profile_patch(account, request).await?;
+        if operation.profile_write {
+            let response = self.send_own_profile_write(account, request).await?;
             return account
                 .dispatch(
                     |token| async move { Ok(receive(response, Some((account, &token)), policy)) },
@@ -459,7 +461,7 @@ impl RestConnection {
             .await
     }
 
-    async fn send_own_profile_patch(
+    async fn send_own_profile_write(
         &self,
         account: &Arc<AccountSession>,
         mut request: Request,
@@ -471,7 +473,7 @@ impl RestConnection {
             _ = session_end.cancelled() => return Err(TransportError::SessionUnavailable),
             guard = account.profile_writes.clone().lock_owned() => guard,
         };
-        // Once issued, this PUT can commit even if the editor closes. Keep the queue
+        // Once issued, a profile write can commit even if the editor closes. Keep the queue
         // owned by the native request until the server responds or its deadline expires.
         let http = self.http.clone();
         let account = account.clone();

@@ -29,6 +29,7 @@
     "path": "/api/v4/users/{user_id}/patch",
     "id": "PatchUser",
     "body": "ownProfilePatch",
+    "profileWrite": true,
     "selfOnly": true,
     "noQuery": true
   },
@@ -346,6 +347,7 @@
     "path": "/api/v4/users/{user_id}/status/custom",
     "id": "UpdateUserCustomStatus",
     "body": "json",
+    "profileWrite": true,
     "selfOnly": true,
     "noQuery": true
   },
@@ -354,6 +356,7 @@
     "method": "DELETE",
     "path": "/api/v4/users/{user_id}/status/custom",
     "id": "UnsetUserCustomStatus",
+    "profileWrite": true,
     "selfOnly": true,
     "noQuery": true
   },

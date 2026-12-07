@@ -4178,6 +4178,7 @@ test("own profile patch is self-scoped, preserves profile strings and the comple
         path,
         id: "PatchUser",
         body: "ownProfilePatch",
+        profileWrite: true,
         selfOnly: true,
         noQuery: true,
       },
