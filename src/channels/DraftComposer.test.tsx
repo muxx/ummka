@@ -1916,7 +1916,21 @@ test("losing connectivity after handing off a command still displays its saved a
   expect(statuses).toContain(await screen.findByText("Команда выполняется…"));
   expect(wrap.firstElementChild).toBe(first);
   view.rerender(<DraftComposer {...props} online={false} />);
+  const pending = rows.get("A/");
+  expect.assert(pending);
+  let finishRead!: () => void;
+  connection.readDraft.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      finishRead = resolve;
+    });
+    return pending;
+  });
   await act(async () => finish());
+  expect(statuses).toContain(
+    await screen.findByText(/Сервер мог выполнить команду/),
+  );
+  expect(input.readOnly).toBe(true);
+  await act(async () => finishRead());
   await screen.findByText(/Связь прервалась после передачи/);
   expect(screen.queryByText("Команда выполняется…")).toBeNull();
   expect(input.readOnly).toBe(true);

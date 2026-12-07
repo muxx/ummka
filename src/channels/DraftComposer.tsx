@@ -1156,7 +1156,10 @@ function DraftField({
         resolve={sending.resolveAttempt}
       />
       <span className="draft-announcement" role="status">
-        {sending.runningCommand ? copy.runningCommand : announcement}
+        {sending.runningCommand && copy.runningCommand}
+      </span>
+      <span className="draft-announcement" role="status">
+        {announcement}
       </span>
       {attachments && (
         <span className="draft-announcement" role="status">
