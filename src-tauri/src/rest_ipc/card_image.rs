@@ -252,7 +252,7 @@ impl From<CardImageError> for ImageError {
             CardImageError::InvalidTarget | CardImageError::UnexpectedPost => Self::Invalid,
             CardImageError::Unavailable => Self::Unavailable,
             CardImageError::Status(status) => Self::UnexpectedStatus { status },
-            CardImageError::Superseded => Self::Superseded,
+            CardImageError::Superseded | CardImageError::VersionMismatch => Self::Superseded,
             CardImageError::Transport(cause) => image_transport(cause),
         }
     }

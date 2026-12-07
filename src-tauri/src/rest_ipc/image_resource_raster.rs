@@ -167,6 +167,9 @@ fn card_image_status(error: crate::rest::card_image_sources::CardImageRasterErro
         CardImageRasterError::Delivery(Delivery::Selection(
             Selection::Unavailable | Selection::Transport(TransportError::SessionUnavailable),
         )) => StatusCode::FORBIDDEN,
+        CardImageRasterError::Delivery(Delivery::Selection(Selection::VersionMismatch)) => {
+            StatusCode::CONFLICT
+        }
         CardImageRasterError::Delivery(Delivery::Selection(Selection::Superseded)) => {
             StatusCode::GONE
         }
@@ -308,6 +311,7 @@ mod tests {
                 CardImageError::Transport(TransportError::SessionUnavailable),
                 StatusCode::FORBIDDEN,
             ),
+            (CardImageError::VersionMismatch, StatusCode::CONFLICT),
             (CardImageError::Superseded, StatusCode::GONE),
         ] {
             assert_eq!(card_image_status(error.into()), expected);

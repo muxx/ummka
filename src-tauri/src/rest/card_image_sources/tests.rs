@@ -90,7 +90,10 @@ fn rejects_a_wrong_deleted_or_different_version_post() {
         check(&item, POST, POST, 400),
         CardImageError::UnexpectedPost
     );
-    assert_eq!(check(&item, CHANNEL, POST, 401), CardImageError::Superseded);
+    assert_eq!(
+        check(&item, CHANNEL, POST, 401),
+        CardImageError::VersionMismatch
+    );
     item["delete_at"] = json!(500);
     assert_eq!(
         check(&item, CHANNEL, POST, 400),

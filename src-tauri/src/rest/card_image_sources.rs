@@ -95,6 +95,7 @@ struct SignedCardImages(Vec<Card>);
 pub enum CardImageError {
     InvalidTarget,
     UnexpectedPost,
+    VersionMismatch,
     Status(u16),
     Unavailable,
     Superseded,
@@ -105,6 +106,7 @@ impl fmt::Display for CardImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidTarget => f.write_str("Invalid card image target"),
+            Self::VersionMismatch => f.write_str("Signed post version has changed"),
             Self::UnexpectedPost => f.write_str("Invalid signed post response"),
             Self::Status(status) => write!(f, "Unexpected signed post HTTP status {status}"),
             Self::Unavailable => f.write_str("Post unavailable for card image selection"),
@@ -357,7 +359,6 @@ impl CardImageObservation {
         let confirmed = pending.await?;
         let before = &confirmed.visibility;
         let current = self.window.visibility().await?;
-        check_version(&current, self.update_at)?;
         if (before.post_version.is_some() && current.post_version.is_none())
             || (current.departed && !before.departed)
         {
@@ -371,6 +372,7 @@ impl CardImageObservation {
         {
             return Err(CardImageError::Superseded);
         }
+        check_version(&current, self.update_at)?;
         Ok(confirmed)
     }
 }
@@ -380,7 +382,7 @@ fn check_version(visibility: &CardImageVisibility, update_at: i64) -> Result<(),
         .post_version
         .is_some_and(|current| current > update_at)
     {
-        return Err(CardImageError::Superseded);
+        return Err(CardImageError::VersionMismatch);
     }
     Ok(())
 }
@@ -425,8 +427,10 @@ fn post_images(
         Some(deleted) if deleted > 0 => return Err(CardImageError::Unavailable),
         _ => return Err(CardImageError::UnexpectedPost),
     }
-    if post["update_at"].as_i64() != Some(update_at) {
-        return Err(CardImageError::Superseded);
+    match post["update_at"].as_i64() {
+        Some(version) if version == update_at => {}
+        Some(version) if version > 0 => return Err(CardImageError::VersionMismatch),
+        _ => return Err(CardImageError::UnexpectedPost),
     }
     let metadata = &post["metadata"];
     let mut cards = Vec::new();

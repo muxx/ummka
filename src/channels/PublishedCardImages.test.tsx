@@ -502,7 +502,11 @@ test("a reply keeps the root image and its grant until the link changes", async 
   }
   expect(readImage).toHaveBeenCalledTimes(1);
   expect(openCardImageView).toHaveBeenCalledTimes(1);
+  show(false);
   page.rerender(view(account, [link("Second")], 403));
+  expect(readImage).toHaveBeenCalledTimes(1);
+  expect(openCardImageView).toHaveBeenCalledTimes(1);
+  show(true);
   expect(image?.isConnected).toBe(false);
   await screen.findByRole("button", { name: "Open image: Second" });
   expect(original.aborted).toBe(true);
@@ -580,6 +584,34 @@ test("a temporary download check failure keeps the open image until retry or con
   page.rerender(view(account, cards, 402));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(page.container.querySelector("img")).toBeNull();
+});
+
+test("a newer reply confirms the open viewer after the server supersedes its revision", async () => {
+  const save = vi.fn();
+  const readImage = vi
+    .fn()
+    .mockResolvedValueOnce(sample(1))
+    .mockRejectedValueOnce(new CardImageTemporarilyUnavailable())
+    .mockResolvedValueOnce({ ...sample(2), saveOriginal: save });
+  const account = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const cards = [picture("Result")];
+  const page = render(view(account, cards));
+  show(true);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open image: Result" }),
+  );
+  const dialog = screen.getByRole("dialog");
+  page.rerender(view(account, cards, 401));
+  await within(dialog).findByRole("button", { name: "Retry" });
+  page.rerender(view(account, cards, 402));
+  await within(dialog).findByRole("button", { name: /Download/ });
+  expect(dialog).toBe(screen.getByRole("dialog"));
+  expect(readImage.mock.calls.map(([place]) => place.updateAt)).toEqual([
+    400, 401, 402,
+  ]);
+  expect(within(dialog).queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 test("retry confirms only the failed role and retains the adjacent image", async () => {

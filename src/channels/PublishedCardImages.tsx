@@ -18,7 +18,6 @@ import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { ImageStage, MediaHeader } from "./MediaViewer.tsx";
-import { PanelRetry } from "./PanelState.tsx";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import { PublishedPostLink } from "./PublishedPostLink.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
@@ -122,6 +121,7 @@ export function useVisibleCardImages(
   const postKey = JSON.stringify([channelId, id]);
   const connection = account?.connection;
   const [visible, setVisible] = useState<{
+    near: boolean;
     postKey: string;
     connection: Connection;
     signal: AbortSignal;
@@ -132,13 +132,14 @@ export function useVisibleCardImages(
     const owner = new AbortController();
     const observer = new IntersectionObserver(
       (entries) => {
-        if (
-          owner.signal.aborted ||
-          !entries.some((entry) => entry.isIntersecting)
-        )
-          return;
-        observer.disconnect();
-        setVisible({ postKey, connection, signal: owner.signal });
+        const entry = entries[entries.length - 1];
+        if (!owner.signal.aborted && entry)
+          setVisible({
+            postKey,
+            connection,
+            signal: owner.signal,
+            near: entry.isIntersecting,
+          });
       },
       { root: element.closest(".timeline-scroll"), rootMargin: "240px 0px" },
     );
@@ -152,22 +153,20 @@ export function useVisibleCardImages(
     visible?.postKey === postKey &&
     visible.connection === connection &&
     !visible.signal.aborted
-      ? visible
+      ? visible.signal
       : undefined;
   // A reordered snapshot can replace a signed slot even at the same timestamp.
   // biome-ignore lint/correctness/useExhaustiveDependencies: The signed reader belongs to the ordered image places.
   const read = useMemo(
     () =>
-      scope && channelId && id && updateAt
-        ? openObservation(
-            scope.connection,
-            { channelId, id, updateAt },
-            scope.signal,
-          )
+      scope && connection && channelId && id && updateAt
+        ? openObservation(connection, { channelId, id, updateAt }, scope)
         : undefined,
-    [scope, channelId, id, updateAt, order],
+    [scope, connection, channelId, id, updateAt, order],
   );
-  return enabled ? { postKey, scope: scope?.signal, read } : null;
+  return enabled
+    ? { postKey, scope, read, near: visible?.near === true }
+    : null;
 }
 
 type CardImages = NonNullable<ReturnType<typeof useVisibleCardImages>>;
@@ -280,9 +279,13 @@ function CardImageViewer({
           retryDownload && (
             <>
               <small role="status">{copy[locale].downloadUnavailable}</small>
-              <PanelRetry onClick={retryDownload}>
+              <button
+                type="button"
+                className="media-action media-action--text"
+                onClick={retryDownload}
+              >
                 {copy[locale].retry}
-              </PanelRetry>
+              </button>
             </>
           )
         }
@@ -357,12 +360,13 @@ export function PublishedCardImage({
   const viewer = opening?.scope === scope ? opening?.button : undefined;
   // Keep the decoded grant while its URL is displayed. An open viewer needs a
   // current signed grant to download the original.
+  const visible = images.near || !!viewer;
   const settled =
     state.kind !== "loading" &&
     (state.read === read || (ready && (!viewer || unconfirmed === read)));
 
   useEffect(() => {
-    if (!read || settled) return;
+    if (!read || settled || !visible) return;
     const request = new AbortController();
     const deliberate = retry !== retried.current;
     retried.current = retry;
@@ -412,7 +416,7 @@ export function PublishedCardImage({
     return () => {
       if (painted.current !== request) request.abort();
     };
-  }, [read, scope, retry, role, card, large, settled, ready, owner]);
+  }, [read, scope, retry, role, card, large, settled, visible, ready, owner]);
 
   useLayoutEffect(() => {
     const anchor = scroll.current;

@@ -136,7 +136,11 @@ export async function openCardImageView(
         const result = await waitForImageRead(address.result(active), active);
         active.throwIfAborted();
         if (result?.status === 204) return null;
-        if (result?.status === 503 || result?.status === 504)
+        if (
+          result?.status === 409 ||
+          result?.status === 503 ||
+          result?.status === 504
+        )
           throw new CardImageTemporarilyUnavailable(
             "Card image temporarily unavailable",
           );

@@ -182,6 +182,7 @@ test("failed and empty card reads release their grant while the view stays open"
       "metadata",
       "unavailable",
       "timeout",
+      "newerPost",
       "denied",
       "success",
     ]) {
@@ -196,6 +197,7 @@ test("failed and empty card reads release their grant while the view stays open"
                 empty: 204,
                 unavailable: 503,
                 timeout: 504,
+                newerPost: 409,
                 denied: 403,
               } as Record<string, number>
             )[outcome] ?? 200,
@@ -221,7 +223,11 @@ test("failed and empty card reads release their grant while the view stays open"
           path: outcome,
         });
         caller.abort();
-      } else if (outcome === "unavailable" || outcome === "timeout") {
+      } else if (
+        outcome === "unavailable" ||
+        outcome === "timeout" ||
+        outcome === "newerPost"
+      ) {
         await expect(read).rejects.toBeInstanceOf(
           CardImageTemporarilyUnavailable,
         );
