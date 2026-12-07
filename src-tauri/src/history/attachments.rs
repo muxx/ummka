@@ -72,11 +72,12 @@ impl AttachmentFormat {
 }
 
 impl StoredPost {
-    /// None means the post grants this file ID but carries no format metadata.
+    /// None means history lacks an attachment record or its file details.
     pub(crate) fn permits_attachment(&self, id: &str, format: AttachmentFormat) -> Option<bool> {
-        let Some(attachments) = self.attachments.as_ref().filter(|a| !a.hidden()) else {
+        let attachments = self.attachments.as_ref()?;
+        if attachments.hidden() {
             return Some(false);
-        };
+        }
         if let Some(file) = attachments.files.iter().flatten().find(|f| f.id == id) {
             if file.archived == Some(true) {
                 return Some(false);

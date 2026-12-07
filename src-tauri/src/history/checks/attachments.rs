@@ -108,6 +108,10 @@ fn migration(root: &Path) -> Result<(), HistoryError> {
     assert_eq!(post.message, "old");
     assert_eq!(post.attachments, None);
     assert_eq!(
+        post.permits_attachment(FILE, crate::history::AttachmentFormat::Original),
+        None
+    );
+    assert_eq!(
         old.read(&owner, |_| Ok(())),
         Err(HistoryError::UnsupportedSchema)
     );

@@ -245,6 +245,15 @@ async fn desktop_export_rechecks_the_message_before_publishing_the_original() {
     let op = operation();
     let (discovered, ()) = tokio::join!(save(op, Source::Cache, true), server.describe(POST));
     assert!(matches!(discovered, Err(ExportError::RefreshPost {channel}) if channel == CHANNEL));
+    // Before attachment records existed, history could contain only the post itself.
+    f.store_post(0, None, serde_json::Value::Null).await;
+    assert!(matches!(
+        save(operation(), Source::Cache, false).await,
+        Err(ExportError::Unavailable)
+    ));
+    assert!(
+        matches!(save(op, Source::Cache, true).await, Err(ExportError::RefreshPost {channel}) if channel == CHANNEL)
+    );
     f.store_post(1, None, attached).await;
     assert!(matches!(
         save(op, Source::Cache, true).await,
