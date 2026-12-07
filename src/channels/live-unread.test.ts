@@ -693,18 +693,19 @@ test("a visit chooses the latest accessible mounted delivery and retires only co
     ...post(id),
     rootId: "thread",
   }));
+  const verified = () => true;
   const address = (id: string) => ({ ...event(id), rootId: "thread" });
   unread.record([address(a.id), address(b.id)], [a, b], [], "me", "away", true);
-  expect(unread.getLatestReply([a, b])?.id).toBe(b.id);
+  expect(unread.getLatestReply([a, b], "me", verified)?.id).toBe(b.id);
   unread.restrict({ kind: "body", postId: b.id });
-  expect(unread.getLatestReply([a, b])?.id).toBe(a.id);
+  expect(unread.getLatestReply([a, b], "me", verified)?.id).toBe(a.id);
   unread.record([address(c.id)], [], [], "me", "away", false);
   unread.record({ kind: "signed-page" }, [c], [], "me", "away", true);
-  expect(unread.getLatestReply([a])?.id).toBe(a.id);
+  expect(unread.getLatestReply([a], "me", verified)?.id).toBe(a.id);
   const covered = new Set([a.id]);
   const isCovered = (id: string) => covered.has(id);
   unread.retireCovered(isCovered);
-  expect(unread.getLatestReply([a, b, c])?.id).toBe(c.id);
+  expect(unread.getLatestReply([a, b, c], "me", verified)?.id).toBe(c.id);
   covered.add(c.id);
   unread.retireCovered(isCovered);
   unread.record(
@@ -715,5 +716,7 @@ test("a visit chooses the latest accessible mounted delivery and retires only co
     "away",
     true,
   );
-  expect(unread.getLatestReply([a, b, c], isCovered)).toBeUndefined();
+  expect(
+    unread.getLatestReply([a, b, c], "me", verified, isCovered),
+  ).toBeUndefined();
 });

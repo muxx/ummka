@@ -313,6 +313,7 @@ export function useThreadPaneRead(
     ),
     readThrough: mark?.lastViewedAt,
     canAutoRead:
+      actionState === "ready" &&
       Boolean(mark) &&
       (!manual || (manualObserved && manual.mark?.unreadReplies === 0)),
     lastViewedAt:

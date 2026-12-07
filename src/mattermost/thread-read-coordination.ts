@@ -471,7 +471,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 (root.active && root.active.action !== "auto")
               )
                 return Promise.resolve(notSent("busy"));
-              manual = true;
+              if (command.kind === "unread") manual = true;
               if (root.unknown) {
                 // Consuming the permission to proceed does not settle the old write.
                 setUncertainty({ action: root.unknown.action });

@@ -572,7 +572,13 @@ function ThreadContent({
   );
   const arrival = useSyncExternalStore(
     liveUnread?.subscribe ?? noSubscription,
-    () => liveUnread?.getLatestReply(state.replies, readVisit?.coversReply),
+    () =>
+      liveUnread?.getLatestReply(
+        state.replies,
+        userId,
+        reader.isReplyVerified,
+        readVisit?.coversReply,
+      ),
   );
   const replyToRead =
     arrival && readThrough !== undefined && arrival.createAt > readThrough
@@ -586,6 +592,7 @@ function ThreadContent({
     );
     if (confirmed && readVisit)
       liveUnread?.retireCovered(readVisit.coversReply);
+    return confirmed;
   });
   const [opened, setOpened] = useState<Reader>();
   const missingMembership = manual?.status === "checked" && !manual.mark;
@@ -684,8 +691,8 @@ function ThreadContent({
       const current = new AbortController();
       attempt = current;
       try {
-        await mark(current.signal);
-        if (!current.signal.aborted) {
+        const confirmed = await mark(current.signal);
+        if (!current.signal.aborted && confirmed) {
           marked.current = readTarget;
           finishMark();
         }

@@ -985,6 +985,7 @@ export function openThreadReplyWindow(
         });
     },
     getSnapshot: () => state,
+    isReplyVerified: (id: string) => verified.has(id),
     readReceiptWindow() {
       const rows = state.replies.filter((row) => verified.has(row.id));
       return {
