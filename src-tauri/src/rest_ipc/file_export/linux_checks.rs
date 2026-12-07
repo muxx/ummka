@@ -165,9 +165,11 @@ fn closing_the_wayland_picker_releases_its_parent() {
                 panel::choose(view.window(), Some("test.bin".into()), &cancel),
                 async {
                     on_chooser(&window, |dialog| {
-                        assert_eq!(
-                            WidgetExt::display(&dialog).type_().name(),
-                            "GdkWaylandDisplay"
+                        let display = WidgetExt::display(&dialog);
+                        assert_eq!(display.type_().name(), "GdkWaylandDisplay");
+                        assert!(
+                            display.default_seat().is_some(),
+                            "missing Wayland input seat"
                         );
                     })
                     .await;
@@ -184,9 +186,11 @@ fn closing_the_wayland_picker_releases_its_parent() {
                 picker::pick(&window, picker::SelectionMode::Multiple, &cancel),
                 async {
                     on_chooser(&window, |dialog| {
-                        assert_eq!(
-                            WidgetExt::display(&dialog).type_().name(),
-                            "GdkWaylandDisplay"
+                        let display = WidgetExt::display(&dialog);
+                        assert_eq!(display.type_().name(), "GdkWaylandDisplay");
+                        assert!(
+                            display.default_seat().is_some(),
+                            "missing Wayland input seat"
                         );
                     })
                     .await;
