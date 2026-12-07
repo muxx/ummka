@@ -13,7 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { isMobile } from "../build-platform.ts";
 import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
@@ -30,9 +30,15 @@ import {
   PostReactionPeopleAction,
   PostReactionToolbar,
 } from "./PublishedPostReactions.tsx";
-import { copyToClipboard, type PostActionScope } from "./post-action-scope.ts";
+import {
+  copyToClipboard,
+  type PostActionScope,
+  type QuoteDraft,
+} from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostSummary } from "./published-post-summary.ts";
+import { quoteMarkdown } from "./quote-selection.ts";
+import { ReplyIcon } from "./ReplyIcon.tsx";
 import {
   OwnPublishedPost,
   type PostSurface,
@@ -49,6 +55,7 @@ type PublishedActions = {
   language: EntryLanguage;
   surface?: PostSurface;
   openThread?: () => void;
+  quoteDraft?: QuoteDraft;
   postTime?: PostTime;
   editedLabel?: string;
 };
@@ -73,6 +80,7 @@ export function PublishedPostActions({
   language,
   surface = "channel",
   openThread,
+  quoteDraft,
   postTime,
   editedLabel,
   scope,
@@ -146,6 +154,7 @@ export function PublishedPostActions({
             surface={surface}
             scope={scope}
             openThread={thread}
+            quoteDraft={quoteDraft}
             bookmark={bookmark}
             postTime={postTime}
             editedLabel={editedLabel}
@@ -269,6 +278,7 @@ function ActionDialog({
   surface,
   scope,
   openThread,
+  quoteDraft,
   bookmark,
   postTime,
   editedLabel,
@@ -282,6 +292,7 @@ function ActionDialog({
   surface: PostSurface;
   scope: Scope;
   openThread?: () => void;
+  quoteDraft?: QuoteDraft;
   bookmark: ReturnType<typeof savePresentation>;
   postTime?: PostTime;
   editedLabel?: string;
@@ -553,6 +564,19 @@ function ActionDialog({
                 <path d="M21 14l-3-3h-7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v10M14 15v2a1 1 0 0 1-1 1H6l-3 3V11a1 1 0 0 1 1-1h2" />
               </svg>
               {scope.canReply ? text.reply : text.openThread}
+            </button>
+          )}
+          {quoteDraft && (
+            <button
+              type="button"
+              onClick={() => {
+                if (dismissed.current || !scope.isCurrent(anchor)) return;
+                flushSync(dismiss);
+                quoteDraft.insert(quoteMarkdown(post.message));
+              }}
+            >
+              <ReplyIcon size={18} />
+              Reply
             </button>
           )}
           <SaveButton

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { composerPostMentions } from "./composer-mentions.ts";
 import { publishedPostDocument } from "./published-post-document.ts";
-import { quoteSelection } from "./quote-selection.ts";
+import { quoteMarkdown, quoteSelection } from "./quote-selection.ts";
 
 function fragment(
   html: string,
@@ -376,4 +376,10 @@ test("omits a touched endpoint row with no selected cell content", () => {
     '<table><thead><tr><th>Label</th></tr></thead><tbody><tr><td id="first">First row</td></tr><tr><td id="second">Second row</td></tr></tbody></table>';
   const message = fragment(html, ["#first", 2], ["#second", 0]);
   expect(message).toBe("> |  |\n> | --- |\n> | rst row |\n\n");
+});
+
+test("quotes every source line, preserving authored Markdown and trailing blank lines", () => {
+  expect(quoteMarkdown("__важно__\r\n\r\n> вложенная\n    код\n")).toBe(
+    "> __важно__\n>\n> > вложенная\n>     код\n>\n\n",
+  );
 });

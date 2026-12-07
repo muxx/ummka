@@ -19247,3 +19247,87 @@ test.skipIf(!isAndroid && !usesMacOSOverlay).each([
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
   },
 );
+
+test("Reply from a message menu quotes the whole post into the editor that owns the menu", async () => {
+  const markdown = "A __bold__ line\n\n> nested";
+  mount(true, true, {
+    contents: { message: markdown },
+    threadRootText: markdown,
+  });
+  const expected = "> A __bold__ line\n>\n> > nested\n\n";
+  const command = vi.fn(() => true);
+  const old = Object.getOwnPropertyDescriptor(document, "execCommand");
+  Object.defineProperty(document, "execCommand", {
+    configurable: true,
+    value: command,
+  });
+  const choose = async (container: Element) => {
+    const more = container.querySelector<HTMLButtonElement>(
+      ".timeline-post-actions",
+    );
+    expect.assert(more);
+    fireEvent.click(more);
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: "Reply" }));
+  };
+  try {
+    const channel = (await screen.findByRole("textbox", {
+      name: "Message #General…",
+    })) as HTMLTextAreaElement;
+    fireEvent.change(channel, { target: { value: "draft" } });
+    channel.setSelectionRange(1, 1);
+    const row = document.querySelector(
+      '.channels-conversation [data-post-id="' + root.id + '"]',
+    );
+    expect.assert(row);
+    await choose(row);
+    expect(document.activeElement).toBe(channel);
+    expect(channel.selectionStart).toBe(5);
+    expect(command).toHaveBeenLastCalledWith(
+      "insertText",
+      false,
+      "\n\n" + expected,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = (await screen.findByRole("textbox", {
+      name: "Reply in thread…",
+    })) as HTMLTextAreaElement;
+    const pane = thread.closest(".thread-window");
+    expect.assert(pane);
+    await waitFor(() =>
+      expect(
+        pane.querySelector('[data-post-id="' + reply.id + '"]'),
+      ).toBeTruthy(),
+    );
+    const threadRow = pane.querySelector('[data-post-id="' + reply.id + '"]');
+    expect.assert(threadRow);
+    await choose(threadRow);
+    expect(command).toHaveBeenLastCalledWith("insertText", false, expected);
+    expect(document.activeElement).toBe(thread);
+    expect(channel.value).toBe("draft");
+  } finally {
+    if (old) Object.defineProperty(document, "execCommand", old);
+    else Reflect.deleteProperty(document, "execCommand");
+  }
+});
+
+test.each([
+  { name: "no message text", options: { contents: { message: " " } } },
+  { name: "an archived channel", options: { archived: true } },
+])("omits menu Reply for $name", async ({ options }) => {
+  mount(true, true, options);
+  const more = await waitFor(() => {
+    const button = document.querySelector<HTMLButtonElement>(
+      '.channels-conversation [data-post-id="' +
+        root.id +
+        '"] .timeline-post-actions',
+    );
+    expect.assert(button);
+    return button;
+  });
+  fireEvent.click(more);
+  const menu = within(await screen.findByRole("dialog"));
+  expect(menu.queryByRole("button", { name: "Reply" })).toBeNull();
+});

@@ -181,10 +181,14 @@ export function quoteSelection(range: Range, body: HTMLElement) {
   )
     return "";
   const markdown = format.turndown(root);
-  return markdown
-    ? markdown
-        .split("\n")
-        .map((line) => (line ? "> " + line : ">"))
-        .join("\n") + "\n\n"
-    : "";
+  return markdown ? quoteMarkdown(markdown) : "";
+}
+
+export function quoteMarkdown(markdown: string) {
+  return (
+    markdown
+      .split(/\r\n?|\n/u)
+      .map((line) => (line ? "> " + line : ">"))
+      .join("\n") + "\n\n"
+  );
 }

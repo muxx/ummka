@@ -377,9 +377,17 @@ export function TimelinePost({
     onOpenThread
       ? () => onOpenThread(post)
       : undefined;
-  const bodyOpensThread = Boolean(
-    onOpenThread && !post.outgoing && !system && post.type !== "burn_on_read",
-  );
+  const quotable = !post.outgoing && !system && post.type !== "burn_on_read";
+  const bodyOpensThread = Boolean(onOpenThread && quotable);
+  const target = actionScope?.quoteDrafts?.[surface];
+  const quoteDraft =
+    quotable &&
+    !edit &&
+    post.message.trim() &&
+    target?.channelId === post.channelId &&
+    (!inThread || target.rootId === (post.rootId || post.id))
+      ? target
+      : undefined;
   const hasMenu = Boolean(
     actionScope &&
       (post.outgoing ||
@@ -574,6 +582,7 @@ export function TimelinePost({
               {hasMenu && actionScope && (
                 <PublishedPostActions
                   scope={actionScope}
+                  quoteDraft={quoteDraft}
                   post={post}
                   reactionPost={stored.outgoing ? undefined : stored}
                   author={name}
@@ -641,11 +650,7 @@ export function TimelinePost({
           ) : (
             <PostBodyDisclosure locale={locale}>
               <PublishedPostBody
-                quoteVersion={
-                  !post.outgoing && !system && post.type !== "burn_on_read"
-                    ? post.updateAt
-                    : undefined
-                }
+                quoteVersion={quotable ? post.updateAt : undefined}
                 message={post.message}
                 source={post}
                 mentionProfiles={mentionProfiles}

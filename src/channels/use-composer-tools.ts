@@ -2,6 +2,7 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
   type RefObject,
+  useCallback,
   useContext,
   useId,
   useLayoutEffect,
@@ -77,6 +78,7 @@ export function useComposerTools({
     null,
   );
   const [preview, setPreview] = useState(false);
+  const closePreview = useCallback(() => setPreview(false), []);
   const [emoji, setEmoji] = useState<{
     anchor: HTMLButtonElement;
     keyboard: boolean;
@@ -362,6 +364,7 @@ export function useComposerTools({
     emoji: availableEmoji,
     toggleFormatting,
     togglePreview,
+    closePreview,
     format,
     openEmoji,
     closeEmoji,
