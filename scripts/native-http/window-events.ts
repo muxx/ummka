@@ -11,6 +11,7 @@ export function windowEventsFixture() {
   const textFile = "t".repeat(26);
   const imageFile = "f".repeat(26);
   let visits = 0;
+  let firstSocket: Duplex | undefined;
   const hello = (connection_id: string) =>
     eventTextFrame(
       JSON.stringify({
@@ -70,6 +71,16 @@ export function windowEventsFixture() {
     },
   );
   return {
+    control(step: string | null) {
+      if (step !== "window-history-held") return false;
+      assert(
+        visits === 1 && firstSocket && !firstSocket.destroyed,
+        "Expected the first connected window with its edit pending",
+      );
+      firstSocket.write(secondPost);
+      firstSocket = undefined;
+      return true;
+    },
     upgrade(req: IncomingMessage, socket: Duplex) {
       const url = new URL(req.url ?? "/", "https://localhost");
       assert.equal(url.pathname, "/team/chat/api/v4/websocket");
@@ -94,7 +105,8 @@ export function windowEventsFixture() {
       console.log("Window event fixture accepted connection", visits);
       upgradeEventSocket(req, socket);
       if (visits === 1) {
-        socket.write(Buffer.concat([hello(queue), post(1), secondPost]));
+        firstSocket = socket;
+        socket.write(Buffer.concat([hello(queue), post(1)]));
       } else if (visits === 2) {
         socket.end(
           Buffer.concat([

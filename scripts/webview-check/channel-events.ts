@@ -153,6 +153,7 @@ export async function checkWindowEvents(
   account: Account,
   other: Account,
   route: (allowed: boolean) => Promise<void>,
+  releaseNextPost: () => Promise<void>,
 ) {
   await prepareDeletion(account);
   const entered = deferred(),
@@ -328,7 +329,11 @@ export async function checkWindowEvents(
     await Promise.race([entered.promise, observed, isolated, timeout]);
     if (isAndroid) {
       phase = "project the next post before acknowledging history";
-      await Promise.race([earlyPost.promise, observed, timeout]);
+      await Promise.race([
+        releaseNextPost().then(() => earlyPost.promise),
+        observed,
+        timeout,
+      ]);
     }
     phase = "cancel the pending edit";
     setOnline(false);

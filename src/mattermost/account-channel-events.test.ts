@@ -159,10 +159,12 @@ test("decoded Android activity reaches the workspace while history keeps its nat
     await vi.waitFor(() => expect(receipts).toEqual(["history", "follow"]));
     expect(apply).toHaveBeenCalledTimes(3);
     send({ kind: "activity", generation: 1, notice: neighboring });
+    expect(refreshReadSidebars).toHaveBeenCalledOnce();
     expect(apply).toHaveBeenCalledTimes(3);
     owner.abort();
     hook.unmount();
     send({ kind: "activity", generation: 0, notice: neighboring });
+    expect(refreshReadSidebars).toHaveBeenCalledOnce();
     expect(apply).toHaveBeenCalledTimes(3);
   } finally {
     held.resolve();

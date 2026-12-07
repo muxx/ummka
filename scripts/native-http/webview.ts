@@ -3715,6 +3715,7 @@ export function webviewServers(
       return;
     }
     if (
+      windowEvents.control(step) ||
       (await storedAcknowledgements.control(step)) ||
       storedReminders.control(step) ||
       (await openSchedule.control(step, url.searchParams.get("case") ?? "")) ||
