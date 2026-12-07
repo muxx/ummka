@@ -5239,7 +5239,7 @@ test.each([
     const actions = within(
       screen.getByRole("dialog", { name: "Message actions" }),
     );
-    expect(actions.getByRole("button", { name: "Save" })).toBe(
+    expect(actions.getByRole("button", { name: "Reply" })).toBe(
       document.activeElement,
     );
     expect(actions.queryByRole("button", { name: /thread/i })).toBeNull();
@@ -19261,13 +19261,16 @@ test("Reply from a message menu quotes the whole post into the editor that owns 
     configurable: true,
     value: command,
   });
-  const choose = async (container: Element) => {
+  const choose = async (container: Element, firstAction: string) => {
     const more = container.querySelector<HTMLButtonElement>(
       ".timeline-post-actions",
     );
     expect.assert(more);
     fireEvent.click(more);
     const dialog = within(await screen.findByRole("dialog"));
+    expect(document.activeElement).toBe(
+      dialog.getByRole("button", { name: firstAction }),
+    );
     fireEvent.click(dialog.getByRole("button", { name: "Reply" }));
   };
   try {
@@ -19280,7 +19283,7 @@ test("Reply from a message menu quotes the whole post into the editor that owns 
       '.channels-conversation [data-post-id="' + root.id + '"]',
     );
     expect.assert(row);
-    await choose(row);
+    await choose(row, "Reply in thread");
     expect(document.activeElement).toBe(channel);
     expect(channel.selectionStart).toBe(5);
     expect(command).toHaveBeenLastCalledWith(
@@ -19303,7 +19306,7 @@ test("Reply from a message menu quotes the whole post into the editor that owns 
     );
     const threadRow = pane.querySelector('[data-post-id="' + reply.id + '"]');
     expect.assert(threadRow);
-    await choose(threadRow);
+    await choose(threadRow, "Reply");
     expect(command).toHaveBeenLastCalledWith("insertText", false, expected);
     expect(document.activeElement).toBe(thread);
     expect(channel.value).toBe("draft");
