@@ -146,6 +146,7 @@ import {
 import {
   channelPostChange,
   type PostAcknowledgements,
+  type StoredChannelMentions,
   type StoredPostReminder,
 } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
@@ -2386,9 +2387,7 @@ export async function openAccountRestConnection(
                 cards: (CardSnapshot | null)[];
                 reactions: (ReactionSnapshot | null)[];
                 acknowledgements: (PostAcknowledgements | null)[];
-                channelMentions?: (NonNullable<
-                  LocalPost["channelMentions"]
-                > | null)[];
+                channelMentionSnapshots?: (StoredChannelMentions | null)[];
                 reminders?: (StoredPostReminder | null)[];
               }
             | { kind: "superseded" }
@@ -2419,8 +2418,8 @@ export async function openAccountRestConnection(
             stored.cards.length !== changes.length ||
             stored.reactions.length !== changes.length ||
             stored.acknowledgements.length !== changes.length ||
-            (stored.channelMentions &&
-              stored.channelMentions.length !== changes.length) ||
+            (stored.channelMentionSnapshots &&
+              stored.channelMentionSnapshots.length !== changes.length) ||
             (stored.reminders && stored.reminders.length !== changes.length)
           )
             throw new TypeError("Incomplete cached thread observations.");
@@ -2439,8 +2438,7 @@ export async function openAccountRestConnection(
             cardRevision?: CardRevision;
             reactionObservation?: string;
             acknowledgements?: PostAcknowledgements;
-            channelMentions?: LocalPost["channelMentions"];
-          } & Partial<StoredPostReminder> => {
+          } & Partial<StoredPostReminder & StoredChannelMentions> => {
             const snapshot = stored.cards[index];
             const reactions = stored.reactions[index];
             const winner = stored.newerBodies?.[post.id];
@@ -2460,7 +2458,7 @@ export async function openAccountRestConnection(
               reactions: reactions?.reactions,
               reactionObservation: reactions?.observation,
               acknowledgements: stored.acknowledgements[index] ?? undefined,
-              channelMentions: stored.channelMentions?.[index] ?? undefined,
+              ...stored.channelMentionSnapshots?.[index],
               ...(current.type === "reminder" && stored.reminders?.[index]),
               cards: snapshot?.cards,
               cardRevision: snapshot
@@ -2568,8 +2566,7 @@ export async function openAccountRestConnection(
                 changed: boolean;
                 cards: CardSnapshot | null;
                 acknowledgements: PostAcknowledgements | null;
-                channelMentions?: LocalPost["channelMentions"];
-              } & Partial<StoredPostReminder>)
+              } & Partial<StoredPostReminder & StoredChannelMentions>)
           >("finish_cached_post_observation", {
             rid,
             load,
@@ -2615,6 +2612,8 @@ export async function openAccountRestConnection(
                   acknowledgements: accepted.acknowledgements ?? undefined,
                   channelMentions:
                     accepted.channelMentions ?? post.channelMentions,
+                  channelMentionsObservation:
+                    accepted.channelMentionsObservation,
                   ...(post.type === "reminder" && {
                     reminderTarget: accepted.reminderTarget,
                     reminderObservation: accepted.reminderObservation,

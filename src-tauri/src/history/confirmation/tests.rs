@@ -69,6 +69,7 @@ fn saved(post: DeliveryPost) -> PostChange {
         display_priority: None,
         ai_attribution: None,
         channel_mentions: None,
+        channel_mentions_observation: None,
         thread_summary: None,
         attachments: None,
         cards: None,

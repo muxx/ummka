@@ -1113,11 +1113,33 @@ test.each([false, true])(
     const reply = { ...local("a", 100), message: "Ask in ~ummka." };
     const mentions = { ummka: { displayName: "Ummka", teamName: "workspace" } };
     const initial = page(
-      [{ ...reply, channelMentions: linked ? mentions : {} }],
+      [
+        {
+          ...reply,
+          channelMentions: linked ? mentions : {},
+          channelMentionsObservation: "1",
+        },
+      ],
       cursor(reply),
     );
     const changed = page(
-      [{ ...reply, channelMentions: linked ? {} : mentions }],
+      [
+        {
+          ...reply,
+          channelMentions: linked ? {} : mentions,
+          channelMentionsObservation: "2",
+        },
+      ],
+      cursor(reply),
+    );
+    const reconciled = page(
+      [
+        {
+          ...reply,
+          channelMentions: linked ? mentions : {},
+          channelMentionsObservation: "4",
+        },
+      ],
       cursor(reply),
     );
     const held = pendingPage();
@@ -1126,7 +1148,7 @@ test.each([false, true])(
       .mockResolvedValueOnce(initial)
       .mockResolvedValueOnce(changed)
       .mockReturnValueOnce(held.promise)
-      .mockResolvedValueOnce(initial);
+      .mockResolvedValueOnce(reconciled);
     const view = openThreadReplyWindow({ readThreadPage }, scope);
     const visible = () =>
       view.getSnapshot().replies.find(({ id }) => id === reply.id);
@@ -1156,6 +1178,50 @@ test.each([false, true])(
       initial.replies[0].channelMentions,
     );
     expect(readThreadPage).toHaveBeenCalledTimes(4);
+    view.close();
+  },
+);
+
+test.each([false, true])(
+  "applies a signed edit's channel mentions over a late equal-version page (initial link=%s)",
+  async (linked) => {
+    const mentions = { ummka: { displayName: "Ummka", teamName: "workspace" } };
+    const reply = {
+      ...local("a", 100),
+      message: "Ask in ~ummka.",
+      channelMentions: linked ? mentions : {},
+      channelMentionsObservation: "10",
+    };
+    const held = pendingPage();
+    const signedEdit = {
+      ...reply,
+      kind: "save" as const,
+      channelMentions: linked ? {} : mentions,
+      channelMentionsObservation: "12",
+    };
+    const readThreadPage = vi
+      .fn()
+      .mockResolvedValueOnce(page([reply], cursor(reply)))
+      .mockReturnValueOnce(held.promise);
+    const view = openThreadReplyWindow({ readThreadPage }, scope);
+    const visible = () =>
+      view.getSnapshot().replies.find(({ id }) => id === reply.id);
+    await view.open();
+    const loading = view.more("up");
+    await Promise.resolve();
+    expect(readThreadPage).toHaveBeenCalledTimes(2);
+    await view.refreshEvents(
+      false,
+      [{ kind: "edited", channelId, rootId, postId: reply.id }],
+      [signedEdit],
+      new AbortController().signal,
+    );
+    expect(visible()?.channelMentions).toEqual(signedEdit.channelMentions);
+    held.resolve(page([{ ...reply, channelMentionsObservation: "11" }]));
+    await loading;
+    expect(visible()?.channelMentions).toEqual(signedEdit.channelMentions);
+    expect(visible()?.channelMentionsObservation).toBe("12");
+    expect(visible()?.updateAt).toBe(reply.updateAt);
     view.close();
   },
 );

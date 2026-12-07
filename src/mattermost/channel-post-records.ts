@@ -31,6 +31,11 @@ export type PostChannelMentions = Readonly<
   Record<string, { displayName: string; teamName: string }>
 >;
 
+export type StoredChannelMentions = {
+  channelMentions: PostChannelMentions;
+  channelMentionsObservation: string;
+};
+
 export type PostAcknowledgements =
   | { kind: "notRequested" }
   | {
@@ -345,6 +350,7 @@ export type ChannelPostChange =
   | Extract<ReceivedPostChange, { kind: "remove" }>
   | (Extract<ReceivedPostChange, { kind: "save" }> & {
       cachedProjection?: true;
+      channelMentionsObservation?: string;
       reminderObservation?: string;
       reminderUpdateAt?: number;
     });
@@ -406,14 +412,48 @@ export function mergePostReminder<T extends ReminderObservation>(
     : { ...row, reminderTarget, reminderObservation, reminderUpdateAt };
 }
 
+type ChannelMentionObservation = Partial<StoredChannelMentions> & {
+  updateAt: number;
+  message?: string;
+};
+
+export function mergePostChannelMentions<T extends ChannelMentionObservation>(
+  row: T,
+  previous: T,
+  received: T,
+  preferEqual: boolean,
+): T {
+  if (received.updateAt < previous.updateAt) return row;
+  const newer = received.updateAt > previous.updateAt;
+  const priorOrder = previous.channelMentionsObservation;
+  const receivedOrder = received.channelMentionsObservation;
+  // SQLite stamps are comparable across signed edits, point reads and thread pages.
+  const acceptsEqual =
+    receivedOrder !== undefined
+      ? BigInt(receivedOrder) > BigInt(priorOrder ?? 0)
+      : priorOrder === undefined &&
+        (preferEqual || previous.channelMentions === undefined);
+  const selected =
+    received.channelMentions !== undefined &&
+    received.message === row.message &&
+    (newer || acceptsEqual)
+      ? received
+      : previous.message === row.message
+        ? previous
+        : undefined;
+  const channelMentions = selected?.channelMentions;
+  const channelMentionsObservation = selected?.channelMentionsObservation;
+  return row.channelMentions === channelMentions &&
+    row.channelMentionsObservation === channelMentionsObservation
+    ? row
+    : { ...row, channelMentions, channelMentionsObservation };
+}
+
 /** Merge typed observations under the same version rules as the native history writer. */
 export function mergePostObservation<
-  T extends {
-    updateAt: number;
-    message?: string;
+  T extends ChannelMentionObservation & {
     type?: string;
     channelEvent?: ChannelEventDetails;
-    channelMentions?: PostChannelMentions;
     fromWebhook?: boolean;
     displayPriority?: DisplayPriority;
     aiAttribution?: AiAttribution;
@@ -428,7 +468,6 @@ export function mergePostObservation<
   received: T,
   equal: "keep" | "refresh",
   {
-    allowEqualChannelMentions = equal === "refresh",
     allowEqualPriority = false,
     allowEqualReactions = true,
     retainEarlierReminder = true,
@@ -439,24 +478,23 @@ export function mergePostObservation<
   const newer = received.updateAt > previous.updateAt;
   const selected =
     newer || (!older && equal === "refresh") ? received : previous;
-  const row =
+  const withReminder =
     retainEarlierReminder || (!older && !newer)
       ? mergePostReminder(selected, previous, received)
       : selected;
-  if (older) return row;
+  if (older) return withReminder;
+  const row = mergePostChannelMentions(
+    withReminder,
+    previous,
+    received,
+    equal === "refresh",
+  );
   const channelEvent =
     previous.type !== received.type
       ? row.channelEvent
       : newer
         ? (received.channelEvent ?? previous.channelEvent)
         : (previous.channelEvent ?? received.channelEvent);
-  const channelMentions =
-    newer || allowEqualChannelMentions
-      ? (received.channelMentions ??
-        (received.message === previous.message
-          ? previous.channelMentions
-          : undefined))
-      : (previous.channelMentions ?? received.channelMentions);
   const fromWebhook = newer
     ? (received.fromWebhook ?? previous.fromWebhook)
     : (previous.fromWebhook ?? received.fromWebhook);
@@ -477,7 +515,6 @@ export function mergePostObservation<
   const acknowledgements =
     received.acknowledgements ?? previous.acknowledgements;
   return row.channelEvent === channelEvent &&
-    row.channelMentions === channelMentions &&
     row.fromWebhook === fromWebhook &&
     row.aiAttribution === aiAttribution &&
     row.displayPriority === displayPriority &&
@@ -488,7 +525,6 @@ export function mergePostObservation<
     : {
         ...row,
         ...(channelEvent && { channelEvent }),
-        ...(channelMentions && { channelMentions }),
         fromWebhook,
         aiAttribution,
         displayPriority,

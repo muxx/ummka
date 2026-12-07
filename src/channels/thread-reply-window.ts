@@ -8,6 +8,7 @@ import { eventProfileIds } from "../mattermost/channel-event-details.ts";
 import {
   channelPostChange,
   type ChannelPostChange as HistoryChange,
+  mergePostChannelMentions,
   mergePostObservation,
   mergePostReminder,
   newerStoredReminder,
@@ -108,6 +109,7 @@ type ThreadPost = Post & {
   cardRevision?: CardRevision;
   acknowledgements?: LocalPost["acknowledgements"];
   channelMentions?: LocalPost["channelMentions"];
+  channelMentionsObservation?: LocalPost["channelMentionsObservation"];
   reminderTarget?: LocalPost["reminderTarget"];
   reminderObservation?: LocalPost["reminderObservation"];
   reminderUpdateAt?: number;
@@ -139,6 +141,7 @@ function visibleRow(
     }),
     ...(post.channelMentions !== undefined && {
       channelMentions: post.channelMentions,
+      channelMentionsObservation: post.channelMentionsObservation,
     }),
     ...(post.reminderTarget !== undefined && {
       reminderTarget: post.reminderTarget,
@@ -249,7 +252,6 @@ export function openThreadReplyWindow(
   let followingStamp = 0;
   let followingRemembered = false;
   const priorityByPost = new Map<string, number>();
-  const channelMentionsByPost = new Map<string, number>();
   const reactionsByPost = new Map<string, number>();
   // A committed edit can arrive while a signed page is still preparing its authors.
   const reminderEdits = new Map<
@@ -360,7 +362,6 @@ export function openThreadReplyWindow(
     seen.clear();
     verified.clear();
     priorityByPost.clear();
-    channelMentionsByPost.clear();
     reactionsByPost.clear();
     storedReactions.clear();
     reminderEdits.clear();
@@ -439,15 +440,6 @@ export function openThreadReplyWindow(
     equal: "keep" | "refresh",
     stamp: number,
   ) {
-    const allowEqualChannelMentions =
-      (channelMentionsByPost.get(row.id) ?? 0) < stamp;
-    if (
-      row.channelMentions !== undefined &&
-      (!prior ||
-        row.updateAt > prior.updateAt ||
-        (row.updateAt === prior.updateAt && allowEqualChannelMentions))
-    )
-      channelMentionsByPost.set(row.id, stamp);
     const allowEqualPriority = (priorityByPost.get(row.id) ?? 0) < stamp;
     if (
       row.displayPriority !== undefined &&
@@ -468,7 +460,6 @@ export function openThreadReplyWindow(
       reactionsByPost.set(row.id, stamp);
     const merged = withReminderEdit(
       mergePostObservation<LocalPost>(prior, row, equal, {
-        allowEqualChannelMentions,
         allowEqualPriority,
         allowEqualReactions,
       }),
@@ -691,7 +682,11 @@ export function openThreadReplyWindow(
               ...(storedReactions.has(row.id) && { reactions: row.reactions }),
             }
           : row;
-      return mergePostReminder(next, row, change);
+      return mergePostReminder(
+        mergePostChannelMentions(next, row, change, true),
+        row,
+        change,
+      );
     };
     const replies = state.replies
       .filter((row) => !deleted.has(row.id))

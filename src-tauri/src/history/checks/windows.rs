@@ -40,6 +40,7 @@ fn save(id: &str, stamp: i64) -> PostChange {
         display_priority: None,
         ai_attribution: None,
         channel_mentions: None,
+        channel_mentions_observation: None,
         thread_summary: None,
         attachments: None,
         cards: None,

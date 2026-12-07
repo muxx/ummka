@@ -49,6 +49,8 @@ pub struct StoredPost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) channel_mentions: Option<ChannelMentions>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(super) channel_mentions_observation: Option<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub has_saved_event_reply: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_webhook: Option<bool>,
@@ -110,6 +112,26 @@ fn read_channel_mentions(
 pub struct PostChannelMention {
     display_name: String,
     team_name: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredChannelMentions {
+    channel_mentions: ChannelMentions,
+    channel_mentions_observation: String,
+}
+
+impl StoredChannelMentions {
+    fn from_row(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Self>> {
+        read_channel_mentions(row, column)?
+            .map(|channel_mentions| {
+                Ok(Self {
+                    channel_mentions,
+                    channel_mentions_observation: row.get(column + 1)?,
+                })
+            })
+            .transpose()
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -394,8 +416,8 @@ pub(crate) enum CachedPostRead {
     Superseded,
     Cached {
         changed: bool,
-        #[serde(rename = "channelMentions", skip_serializing_if = "Option::is_none")]
-        channel_mentions: Option<ChannelMentions>,
+        #[serde(flatten)]
+        channel_mentions: Option<Box<StoredChannelMentions>>,
         cards: Option<CardSnapshot>,
         acknowledgements: Option<PostAcknowledgements>,
         #[serde(flatten)]
@@ -420,7 +442,7 @@ pub enum PageWrite {
         reactions: Vec<Option<ReactionSnapshot>>,
         acknowledgements: Vec<Option<PostAcknowledgements>>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        channel_mentions: Option<Box<[Option<ChannelMentions>]>>,
+        channel_mention_snapshots: Option<Box<[Option<StoredChannelMentions>]>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         reminders: Option<Vec<Option<StoredPostReminder>>>,
     },
@@ -483,7 +505,7 @@ pub(super) const READ: &str =
                   SELECT 1 FROM history_post reply WHERE reply.root_id=p.id
                      AND EXISTS (SELECT 1 FROM history_visible_post visible
                                  WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END,
-              p.channel_mentions
+              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT)
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -585,6 +607,7 @@ impl StoredPost {
                 })
                 .transpose()?,
             channel_mentions: read_channel_mentions(row, 31)?,
+            channel_mentions_observation: row.get(32)?,
             id,
             channel_id,
             user_id: row.get(2)?,
@@ -1149,7 +1172,8 @@ impl AccountHistory {
                         "SELECT cards,card_update_at,card_observation,
                                 acknowledgement_observation,acknowledgements,
                                 reminder_observation,reminder_target,reminder_update_at,
-                                CASE WHEN update_at=?3 THEN channel_mentions END
+                                CASE WHEN update_at=?3 THEN channel_mentions END,
+                                CAST(channel_mentions_observation AS TEXT)
                            FROM history_post WHERE id=?1 AND channel_id=?2",
                     )?
                     .query_row(
@@ -1159,7 +1183,7 @@ impl AccountHistory {
                                 cards::snapshot(row)?,
                                 post_acknowledgements::from_row(row, 3, 4)?,
                                 post_reminders::from_row(row, 5, 6, &ticket.post_id)?,
-                                read_channel_mentions(row, 8)?,
+                                StoredChannelMentions::from_row(row, 8)?.map(Box::new),
                             ))
                         },
                     )
@@ -1579,7 +1603,8 @@ fn write_page(
             let mut read = tx.prepare_cached(
                             "SELECT cards,card_update_at,card_observation,reactions,
                                     acknowledgement_observation,acknowledgements,
-                                    reminder_observation,reminder_target,reminder_update_at,c.pending_id,p.channel_mentions
+                                    reminder_observation,reminder_target,reminder_update_at,c.pending_id,p.channel_mentions,
+                                    CAST(p.channel_mentions_observation AS TEXT)
                                FROM history_post p LEFT JOIN post_confirmation c ON c.post_id=p.id
                                WHERE p.id=?1 AND p.channel_id=?2",
                         )?;
@@ -1627,7 +1652,7 @@ fn write_page(
                         post_acknowledgements::from_row(row, 4, 5)?,
                         post_reminders::from_row(row, 6, 7, id)?,
                         row.get::<_, Option<String>>(9)?,
-                        read_channel_mentions(row, 10)?,
+                        StoredChannelMentions::from_row(row, 10)?,
                     ))
                 })?;
                 if let Some(pending_id) = pending_id {
@@ -1646,7 +1671,7 @@ fn write_page(
                 cards,
                 reactions,
                 acknowledgements,
-                channel_mentions: channel_mentions
+                channel_mention_snapshots: channel_mentions
                     .iter()
                     .any(Option::is_some)
                     .then(|| channel_mentions.into_boxed_slice()),

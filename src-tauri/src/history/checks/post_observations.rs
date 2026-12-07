@@ -200,7 +200,9 @@ fn channel_mentions_backfill_migrated_posts_and_follow_observation_order()
         panic!("expected a cached post");
     };
     assert!(!changed);
-    assert_eq!(serde_json::to_value(channel_mentions).unwrap(), json!({}));
+    let committed = serde_json::to_value(channel_mentions).unwrap();
+    assert_eq!(committed["channelMentions"], json!({}));
+    assert!(committed["channelMentionsObservation"].is_string());
 
     // A partial response with an unchanged body leaves the last observation intact.
     apply(
