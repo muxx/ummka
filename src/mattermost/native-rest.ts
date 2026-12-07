@@ -6,7 +6,6 @@ import {
   CommandsApi,
   Configuration,
   FilesApi,
-  type PatchUserRequest,
   type Post,
   PostsApi,
   ResponseError,
@@ -251,7 +250,10 @@ import {
   type OwnProfilePolicy,
   prepareOwnProfileEditability,
 } from "./own-profile-editability.ts";
-import { patchOwnProfileFields } from "./own-profile-fields.ts";
+import {
+  type OwnProfilePatch,
+  patchOwnProfileFields,
+} from "./own-profile-fields.ts";
 import { createPostActivity } from "./post-activity.ts";
 import { readPostFiles } from "./post-attachments.ts";
 import { accountCollectionActions } from "./post-collection-actions.ts";
@@ -2849,7 +2851,7 @@ export async function openAccountRestConnection(
     readPostDestination(postId: string, signal?: AbortSignal) {
       return readWhileOpen(() => readPostDestination(posts, postId, signal));
     },
-    patchOwnProfileFields(changes: PatchUserRequest, signal?: AbortSignal) {
+    patchOwnProfileFields(changes: OwnProfilePatch, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) => patchOwnProfileFields(config, userId, changes, active),
         signal,

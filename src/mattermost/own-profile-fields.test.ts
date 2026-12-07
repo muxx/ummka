@@ -94,6 +94,8 @@ test("invalid actor, fields, values and empty patches never reach transport", as
     { position: 17 },
     { first_name: "raw key" },
     { firstName: "Owner", email: "other@example.test" },
+    { notifyProps: { desktop: "all" } },
+    { notify_props: { desktop: "all" } },
     { username: "other" },
     { id: userId },
     { roles: "system_admin" },

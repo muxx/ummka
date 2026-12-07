@@ -174,6 +174,9 @@ users.getUsers({page: "0"});
 (await users.getUserByUsername({ username: "fixture:remote" })) satisfies User;
 (await users.getUserByEmail({ email: "fixture+dm@example.test" })) satisfies User;
 (await users.patchUser({ userId: "me", patchUserRequest: { firstName: "Ada", lastName: "", nickname: "", position: "" } })) satisfies User;
+(await users.patchUser({ userId: "me", patchUserRequest: { notifyProps: { "plugin.fixture": "kept" } } })) satisfies User;
+// @ts-expect-error Mattermost notification properties are string values.
+users.patchUser({ userId: "me", patchUserRequest: { notifyProps: { desktop: false } } });
 // @ts-expect-error The write is bound to the signed owner.
 users.patchUser({ userId: "another-user", patchUserRequest: { firstName: "Ada" } });
 // @ts-expect-error The user's login and other account fields have independent operations.

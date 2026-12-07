@@ -31,12 +31,12 @@ export async function checkUserNotifications(
     return (await response.json()).notify_props as Record<string, string>;
   };
   const setFixture = async (props: Record<string, string>) => {
-    const response = await fetch(me + "/patch", {
-      method: "PUT",
-      headers,
-      body: JSON.stringify({ notify_props: props }),
+    const response = await own.patchUserRaw({
+      userId: "me",
+      patchUserRequest: { notifyProps: props },
     });
-    assert.equal(response.status, 200);
+    assert.equal(response.raw.status, 200);
+    assert.equal((await response.value()).id, active.id);
   };
   const original = await rawSettings();
   const fresh = (await own.getUser({ userId: "me" })).notifyProps;
