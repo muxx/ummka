@@ -1,6 +1,6 @@
 use super::{ChannelHistoryPage, PostChange, PostObservation, WindowSource};
 use rusqlite::{OptionalExtension, Transaction, params};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(super) const CHANNEL_CUTOFF: &str =
     "SELECT cutoff FROM history_access WHERE channel_id=?1 AND thread_id=''";
@@ -28,15 +28,8 @@ impl super::AccountHistory {
             let mut deny = tx.prepare_cached(
                 "INSERT OR IGNORE INTO permalink_restriction(channel_id,post_id) VALUES(?1,?2)",
             )?;
-            let mut changed_channels = HashSet::new();
             for (channel, post) in deleted {
-                if deny.execute(params![channel, post])? != 0 {
-                    changed_channels.insert(channel);
-                }
-            }
-            // An in-flight descriptor may belong to a reply whose root is not cached.
-            for channel in changed_channels {
-                super::posts::advance_deletion_revision(tx, channel)?;
+                deny.execute(params![channel, post])?;
             }
             Ok(())
         })
@@ -65,11 +58,11 @@ impl super::AccountHistory {
                     "DELETE FROM permalink_restriction WHERE channel_id=?1 AND post_id=''",
                     [channel],
                 )?;
-            } else if tx.execute(
-                "INSERT OR IGNORE INTO permalink_restriction(channel_id,post_id) VALUES(?1,'')",
-                [channel],
-            )? != 0 {
-                super::posts::advance_deletion_revision(tx, channel)?;
+            } else {
+                tx.execute(
+                    "INSERT OR IGNORE INTO permalink_restriction(channel_id,post_id) VALUES(?1,'')",
+                    [channel],
+                )?;
             }
             Ok(())
         })

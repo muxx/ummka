@@ -6,6 +6,7 @@ use crate::history::PostChange;
 use crate::models::LoginRequest;
 use crate::native_http::NativeHttp;
 use crate::sessions::fixture::{TestVault, using};
+use reqwest::{Method, Request};
 use serde::Deserialize;
 use std::path::Path;
 

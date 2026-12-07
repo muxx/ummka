@@ -186,7 +186,10 @@ async fn read_stored_document(
             let Some(visible) = history.read_post(&post)? else {
                 return Ok(None);
             };
-            if !history.can_read_document(&visible.channel_id, &post, None)? {
+            if history
+                .document_access_revision(&visible.channel_id, &post, None)?
+                .is_none()
+            {
                 return Ok(Some(false));
             }
             Ok(visible.text_attachment(&file))
@@ -194,20 +197,16 @@ async fn read_stored_document(
     };
     // A file opened from a panel or draft may have no local post. Its signed
     // descriptor authorizes this read while the channel visibility stays current.
-    let channel_access = |channel: String, started: i64| {
+    let channel_access = |channel: String, root: Option<String>| {
         let post = post_id.clone().unwrap_or_default();
         owner.with_history(accounts, move |history| {
-            history.can_read_document(&channel, &post, Some(started))
+            history.document_access_revision(&channel, &post, root.as_deref())
         })
     };
     let confirmed = match authorize().await.map_err(|_| Error::Unavailable)? {
         Some(true) => None,
         Some(false) => return Err(Error::Unavailable),
         None if online => {
-            let started = owner
-                .with_history(accounts, |history| history.document_read_observation())
-                .await
-                .map_err(|_| Error::Unavailable)?;
             let info = owner
                 .http
                 .viewer_file(post_id.as_deref().unwrap_or_default(), &file_id, cancel)
@@ -223,13 +222,19 @@ async fn read_stored_document(
             ) {
                 return Err(Error::Unavailable);
             }
-            if !channel_access(info.channel.clone(), started)
+            let root = match post_id.as_deref() {
+                Some(post) => owner
+                    .http
+                    .attachment_post_root(&info.channel, post, &file_id)
+                    .await
+                    .map_err(|_| Error::Unavailable)?,
+                None => None,
+            };
+            let proof = channel_access(info.channel.clone(), root.clone())
                 .await
                 .map_err(|_| Error::Unavailable)?
-            {
-                return Err(Error::Unavailable);
-            }
-            Some((info.channel, started))
+                .ok_or(Error::Unavailable)?;
+            Some((info.channel, root, proof))
         }
         None => return Err(Error::Unavailable),
     };
@@ -256,9 +261,12 @@ async fn read_stored_document(
         return Err(Error::Unavailable);
     }
     let visible = match confirmed {
-        Some((channel, started)) => channel_access(channel, started)
-            .await
-            .map_err(|_| Error::Unavailable)?,
+        Some((channel, root, proof)) => {
+            channel_access(channel, root)
+                .await
+                .map_err(|_| Error::Unavailable)?
+                == Some(proof)
+        }
         None => local == Some(true),
     };
     if !visible {

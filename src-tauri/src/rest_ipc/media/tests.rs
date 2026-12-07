@@ -260,6 +260,16 @@ impl Server {
         .await;
     }
 
+    async fn confirm_reply(&self) {
+        let post =
+            json!({"id":POST,"channel_id":CHANNEL,"root_id":ROOT,"delete_at":0,"file_ids":[FILE]});
+        respond(
+            &mut self.request(&format!("posts/{POST}")).await,
+            &post.to_string(),
+        )
+        .await;
+    }
+
     async fn original_request(&self) -> Transfer {
         #[cfg(target_os = "android")]
         respond(
@@ -353,6 +363,7 @@ async fn pending_text_reads_honor_channel_post_and_thread_revocations() {
             let serve = async {
                 if !cached {
                     server.describe(POST).await;
+                    server.confirm_reply().await;
                 }
                 let mut stream = server.original_request().await;
                 session(&f.view(), f.rid)
@@ -385,7 +396,7 @@ async fn pending_text_reads_honor_channel_post_and_thread_revocations() {
 }
 
 #[tokio::test]
-async fn descriptor_cannot_confirm_a_read_started_before_a_channel_deletion() {
+async fn uncached_reply_honors_its_deleted_root_during_metadata_lookup_and_on_retry() {
     let (f, server) = network_fixture().await;
     let operation = f.operation();
     let serve = async {
@@ -400,9 +411,20 @@ async fn descriptor_cannot_confirm_a_read_started_before_a_channel_deletion() {
         let info = json!({"id":FILE,"post_id":POST,"channel_id":CHANNEL,
                           "name":"notes.md","mime_type":"text/markdown"});
         respond(&mut metadata, &info.to_string()).await;
+        server.confirm_reply().await;
     };
     let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::join!(f.read(true, operation), serve)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(read, Err(Error::Unavailable)));
+    let retry = async {
+        server.describe(POST).await;
+        server.confirm_reply().await;
+    };
+    let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(f.read(true, operation), retry)
     })
     .await
     .unwrap();

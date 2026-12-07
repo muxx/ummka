@@ -94,6 +94,12 @@ pub enum ChannelEventDetails {
     },
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct DocumentAccessRevision {
+    membership: Option<String>,
+    deletion: i64,
+}
+
 /// Only invalidation markers are read by the native card source selector.
 pub(crate) struct CardImageVisibility {
     pub(crate) membership_revision: Option<String>,
@@ -512,15 +518,20 @@ pub(super) fn advance_deletion_revision(
     Ok(())
 }
 
-fn channel_post_revoked(tx: &Transaction<'_>, channel: &str, post: &str) -> rusqlite::Result<bool> {
+fn channel_post_revoked(
+    tx: &Transaction<'_>,
+    channel: &str,
+    post: &str,
+    signed_root: Option<&str>,
+) -> rusqlite::Result<bool> {
     if super::departure::is_departed(tx, channel)? {
         return Ok(true);
     }
     tx.prepare_cached(
         "SELECT 1 FROM permalink_restriction WHERE channel_id=?1
-         AND post_id IN ('',?2,(SELECT root_id FROM history_post WHERE id=?2))",
+         AND post_id IN ('',?2,?3,(SELECT root_id FROM history_post WHERE id=?2))",
     )?
-    .exists(params![channel, post])
+    .exists(params![channel, post, signed_root])
 }
 
 fn deletion_revision(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<i64> {
@@ -1058,7 +1069,7 @@ impl AccountHistory {
                 return Ok(None);
             }
             if let Some(channel) = member_channel
-                && channel_post_revoked(tx, channel, id)?
+                && channel_post_revoked(tx, channel, id, None)?
             {
                 return Ok(None);
             }
@@ -1076,24 +1087,20 @@ impl AccountHistory {
         })
     }
 
-    pub(crate) fn document_read_observation(&mut self) -> Result<i64, HistoryError> {
-        self.read(|tx| Ok(reactions::projection(tx).optional()?.unwrap_or_default()))
-    }
-
-    pub(crate) fn can_read_document(
+    pub(crate) fn document_access_revision(
         &mut self,
         channel: &str,
         post: &str,
-        descriptor_started: Option<i64>,
-    ) -> Result<bool, HistoryError> {
+        signed_root: Option<&str>,
+    ) -> Result<Option<DocumentAccessRevision>, HistoryError> {
         self.read(|tx| {
-            if channel_post_revoked(tx, channel, post)? {
-                return Ok(false);
+            if channel_post_revoked(tx, channel, post, signed_root)? {
+                return Ok(None);
             }
-            if let Some(started) = descriptor_started {
-                return Ok(last_channel_invalidation(tx, channel)?.is_none_or(|at| at <= started));
-            }
-            Ok(true)
+            Ok(Some(DocumentAccessRevision {
+                membership: membership_revision(tx, channel)?,
+                deletion: deletion_revision(tx, channel)?,
+            }))
         })
     }
 

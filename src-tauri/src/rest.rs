@@ -19,6 +19,10 @@ pub mod file_upload;
 pub mod original_cache;
 pub(crate) mod viewer_file;
 
+// A direct post can carry up to 800,000 serialized property runes and an image
+// metadata map with the original URLs as keys. Keep the complete read bounded.
+const MAX_POST_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum BodyKind {
@@ -400,6 +404,18 @@ impl RestConnection {
 
     pub(crate) fn has_account(&self) -> bool {
         self.account.is_some()
+    }
+
+    async fn signed_post(&self, post: &str) -> Result<Response, TransportError> {
+        if !self.has_account() {
+            return Err(TransportError::SessionUnavailable);
+        }
+        let mut url = self.base.clone();
+        url.path_segments_mut()
+            .map_err(|_| TransportError::OutsideInstallation)?
+            .pop_if_empty()
+            .extend(["api", "v4", "posts", post]);
+        self.send(Request::new(reqwest::Method::GET, url)).await
     }
 
     pub async fn send(&self, request: Request) -> Result<Response, TransportError> {
