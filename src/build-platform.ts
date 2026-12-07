@@ -1,6 +1,9 @@
 // Vite and Vitest both preserve the Tauri target as a string.
 export const targetPlatform: string = import.meta.env.UMMKA_PLATFORM;
 
+export const isDesktop = ["darwin", "windows", "linux"].includes(
+  targetPlatform,
+);
 export const isAndroid = targetPlatform === "android";
 export const isMobile = isAndroid || targetPlatform === "ios";
 export const hasDocumentPicker = isAndroid || targetPlatform === "darwin";

@@ -22,7 +22,7 @@ const exec = promisify(execFile);
 const freshAppArgs = ["-ApplePersistenceIgnoreState", "YES"];
 
 type SendMacKey = (
-  key: "right-down" | "right-up" | "escape" | "enter",
+  key: "right-down" | "right-up" | "escape" | "enter" | "find",
 ) => Promise<void>;
 export type KeyDriver = (
   send: SendMacKey,
