@@ -14002,6 +14002,23 @@ test("a remote presence change updates the default focus but respects the row th
   expect(fixture.writes).toHaveLength(0);
 });
 
+test("returning to the initial presence row keeps that keyboard choice across a remote update", async () => {
+  const fixture = presenceFixture("away");
+  const { choices } = await openPresence("Away");
+  const keyboard = userEvent.setup();
+  await keyboard.keyboard("{End}{ArrowUp}{ArrowUp}");
+  const away = choices.getByRole("button", { name: "Away" });
+  expect(document.activeElement).toBe(away);
+  await act(async () => fixture.readStatus("online"));
+  expect(
+    choices.getByRole("button", { name: "Online", current: true }),
+  ).toBeTruthy();
+  await keyboard.keyboard("{Enter}");
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  expect(fixture.writes[0].body).toEqual({ user_id: userId, status: "away" });
+  await act(async () => fixture.writes[0].reply());
+});
+
 test("the open presence menu disables selection on a missing row and returns focus to the account heading", async () => {
   const fixture = presenceFixture("away");
   const { owner, choices } = await openPresence("Away");

@@ -131,7 +131,7 @@ export function OwnPresenceMenu({
     hourCycle,
   });
   const lastChoice = useRef<(typeof choices)[number]>(null);
-  const automaticFocus = useRef<HTMLButtonElement>(null);
+  const userMovedFocus = useRef(false);
 
   const title = useId();
   const currentChoice = choices.find((status) => status === current);
@@ -171,22 +171,25 @@ export function OwnPresenceMenu({
         ?.focus();
   }, [step, minutes]);
   useLayoutEffect(() => {
-    if (step !== "list") return;
-    if (
-      automaticFocus.current?.isConnected &&
-      document.activeElement !== automaticFocus.current
-    )
+    if (step !== "list") {
+      userMovedFocus.current = false;
       return;
+    }
+    if (userMovedFocus.current) return;
     const status = lastChoice.current ?? currentChoice ?? "online";
     const target = dialog.current?.querySelector<HTMLButtonElement>(
       `[data-sidebar-menu-option="${status}"]`,
     );
-    automaticFocus.current = target ?? null;
-    target?.focus({ preventScroll: true });
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    const rememberNavigation = () => {
+      userMovedFocus.current = true;
+    };
+    target.addEventListener("blur", rememberNavigation);
+    return () => target.removeEventListener("blur", rememberNavigation);
   }, [step, currentChoice]);
   useLayoutEffect(() => {
     if (step !== "confirm") return;
-    automaticFocus.current = null;
     const target =
       changed || plan?.state === "confirm" ? safe.current : apply.current;
     target?.focus({ preventScroll: true });
@@ -222,10 +225,7 @@ export function OwnPresenceMenu({
     if (plan) {
       setPlan(undefined);
     } else if (page === "list") back();
-    else {
-      automaticFocus.current = null;
-      setPage("list");
-    }
+    else setPage("list");
   }
   function closeMenu() {
     if (plan && pending.current) return;
