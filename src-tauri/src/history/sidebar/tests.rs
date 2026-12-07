@@ -1429,7 +1429,8 @@ fn v80_sidebars_migrate_only_unambiguous_channel_scopes() {
             }
         }
         tx.execute("UPDATE sidebar_channel SET delete_at=100 WHERE team_id=?1 AND channel_id IN ('conflict','room')",[TEAM])?;
-        tx.execute("INSERT INTO channel_membership_change(channel_id,team_id) VALUES('old-membership',?1)", [OTHER])?;
+        tx.execute("INSERT INTO history_channel_deletion(channel_id,revision,observation) VALUES('old-membership',1,34)", [])?;
+        tx.execute("INSERT INTO channel_membership_change(channel_id,team_id,departed,empty_revision) VALUES('old-membership',?1,1,lower(hex(randomblob(16))))", [OTHER])?;
         Ok(())
     }).unwrap();
     drop(old);
@@ -1453,6 +1454,8 @@ fn v80_sidebars_migrate_only_unambiguous_channel_scopes() {
         let mut q = tx.prepare("SELECT channel_id, team_id, observation FROM channel_team_observation ORDER BY channel_id")?;
         let rows = q.query_map([], |r| Ok((r.get::<_,String>(0)?, r.get::<_,Option<String>>(1)?,r.get::<_,i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         assert_eq!(rows, vec![("direct".into(),None,0),("room".into(),Some(TEAM.into()),0)]);
+        let departure: (String, i64) = tx.query_row("SELECT departed_team,departed_order FROM channel_membership_change WHERE channel_id='old-membership'", [], |row| Ok((row.get(0)?,row.get(1)?)))?;
+        assert_eq!(departure, (OTHER.into(),34));
         Ok(())
     }).unwrap();
     drop(db);
@@ -1501,6 +1504,119 @@ fn destination_membership_after_a_completed_leave_restores_the_moved_channel() {
     assert_eq!(
         db.read_sidebar(OTHER).unwrap().unwrap().data.channels.len(),
         1
+    );
+}
+
+#[test]
+fn crossed_move_separates_new_team_receipts_from_the_confirmed_departure() {
+    for explicit_join in [true, false] {
+        let root = tempdir().unwrap();
+        let mut db = open(root.path());
+        teams(&mut db, &[TEAM, OTHER]);
+        let rows = sidebar(2);
+        let channel = &rows.channels[1].id;
+        save(&mut db, TEAM, &rows);
+        let crossed = db.begin_sidebar_load(OTHER).unwrap().unwrap();
+        let leave = db
+            .begin_channel_membership_update(TEAM, channel)
+            .unwrap()
+            .unwrap();
+        assert!(db.finish_channel_membership_update(&leave, false).unwrap());
+        let stale_join = db
+            .begin_channel_membership_update(TEAM, channel)
+            .unwrap()
+            .unwrap();
+        assert!(db.store_sidebar(crossed, &rows).unwrap());
+        drop(db);
+        let mut db = open(root.path());
+        assert!(
+            !db.finish_channel_membership_update(&stale_join, true)
+                .unwrap()
+        );
+        assert_eq!(
+            db.read_sidebar(OTHER).unwrap().unwrap().data.channels.len(),
+            1
+        );
+        let fresh = db.begin_sidebar_load(OTHER).unwrap().unwrap();
+        let pending = db
+            .begin_channel_membership_update(OTHER, channel)
+            .unwrap()
+            .unwrap();
+        if explicit_join {
+            assert!(db.finish_channel_membership_update(&pending, true).unwrap());
+            assert!(!db.store_sidebar(fresh, &rows).unwrap());
+            save(&mut db, OTHER, &rows);
+        } else {
+            // Evicting posts on an event overflow is independent of membership.
+            db.discard_channel_history(channel).unwrap();
+            assert!(db.store_sidebar(fresh, &rows).unwrap());
+        }
+        assert!(
+            !db.read(|tx| super::super::departure::is_departed(tx, channel))
+                .unwrap()
+        );
+        assert_eq!(
+            db.read_sidebar(OTHER).unwrap().unwrap().data.channels,
+            rows.channels
+        );
+        if !explicit_join {
+            // The refresh reopened B; a later leave reserved in B must still complete.
+            assert!(
+                db.finish_channel_membership_update(&pending, false)
+                    .unwrap()
+            );
+            save(&mut db, OTHER, &rows);
+            assert_eq!(
+                db.read_sidebar(OTHER).unwrap().unwrap().data.channels.len(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn a_quote_keeps_reading_the_confirmed_channel_after_its_original_team_changes() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    teams(&mut db, &[TEAM, OTHER]);
+    let rows = sidebar(2);
+    let channel = &rows.channels[1].id;
+    let post = "pppppppppppppppppppppppppp";
+    save(&mut db, TEAM, &rows);
+    let load = db.begin_channel_load(channel).unwrap();
+    let change = serde_json::from_value(serde_json::json!({
+        "kind":"save","id":post,"channelId":channel,"userId":USER,
+        "createAt":12,"updateAt":12,"editAt":0,"type":"","message":"quoted body",
+        "hashtags":"","isPinned":false
+    }))
+    .unwrap();
+    db.apply_channel_page(load, &[change]).unwrap();
+    save(&mut db, OTHER, &rows);
+    assert!(db.begin_permalink_rejoin(TEAM, channel).unwrap().is_none());
+    db.remove_departed_team(TEAM).unwrap();
+    assert!(
+        db.read_post_for_team(post, Some(channel), Some(TEAM))
+            .unwrap()
+            .is_some()
+    );
+    db.set_permalink_membership(channel, false).unwrap();
+    assert!(
+        db.read_post_for_team(post, Some(channel), Some(TEAM))
+            .unwrap()
+            .is_none()
+    );
+    let rejoin = db.begin_permalink_rejoin(TEAM, channel).unwrap().unwrap();
+    assert!(db.finish_channel_membership_update(&rejoin, true).unwrap());
+    assert!(
+        db.read_post_for_team(post, Some(channel), Some(TEAM))
+            .unwrap()
+            .is_some()
+    );
+    db.remove_departed_team(OTHER).unwrap();
+    assert!(
+        db.read_post_for_team(post, Some(channel), Some(TEAM))
+            .unwrap()
+            .is_none()
     );
 }
 

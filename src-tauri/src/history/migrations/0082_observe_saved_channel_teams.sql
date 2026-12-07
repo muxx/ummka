@@ -1,3 +1,8 @@
+UPDATE channel_membership_change SET departed_team=team_id,
+    departed_order=coalesce((SELECT observation FROM history_channel_deletion d
+                             WHERE d.channel_id=channel_membership_change.channel_id),0)
+WHERE departed=1;
+
 -- Old sidebars have no request order. Keep only a single consistent scope.
 WITH saved AS (
     SELECT c.channel_id, CASE WHEN c.kind IN ('O','P') THEN c.team_id ELSE '' END AS scope

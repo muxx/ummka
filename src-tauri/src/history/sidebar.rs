@@ -503,22 +503,33 @@ impl AccountHistory {
                  ON CONFLICT(channel_id) DO UPDATE SET team_id=excluded.team_id,observation=excluded.observation
                  WHERE excluded.observation>channel_team_observation.observation"
             )?.execute(params![load.team,load.observation])?;
-            // Only a newer membership in a different team can restore a local departure.
-            // A lagging list from the same team must continue to hide the channel.
+            // A move retires old-team receipts immediately. Only membership evidence
+            // newer than the departure, from another team, reopens the channel.
             let mut moved = tx.prepare_cached(
-                "UPDATE channel_membership_change SET team_id=?1,pending=NULL,observed_member=NULL,
-                         departed=0,empty_revision=lower(hex(randomblob(16)))
-                 WHERE team_id<>?1 AND channel_id IN (
-                   SELECT c.channel_id FROM sidebar_channel c JOIN channel_team_observation o USING(channel_id)
-                   WHERE c.team_id=?1 AND o.team_id=?1 AND o.observation=?2)
-                   AND (departed=0 OR NOT EXISTS(SELECT 1 FROM history_channel_deletion d
-                       WHERE d.channel_id=channel_membership_change.channel_id AND d.observation>=?2))
-                 RETURNING channel_id"
+                "WITH changes AS MATERIALIZED (
+                    SELECT m.channel_id, (m.departed=1 AND m.departed_team<>?1
+                        AND m.departed_order<?2) AS rejoined
+                    FROM sidebar_channel c JOIN channel_team_observation o USING(channel_id)
+                    JOIN channel_membership_change m USING(channel_id)
+                    WHERE c.team_id=?1 AND o.team_id=?1 AND o.observation=?2
+                      AND (m.team_id<>?1 OR rejoined)
+                 )
+                 UPDATE channel_membership_change SET team_id=?1,
+                    pending=CASE WHEN team_id=?1 THEN pending END,
+                    observed_member=CASE WHEN team_id=?1 THEN observed_member END,
+                    departed=CASE WHEN changes.rejoined THEN 0 ELSE departed END,
+                    departed_team=CASE WHEN changes.rejoined THEN NULL ELSE departed_team END,
+                    departed_order=CASE WHEN changes.rejoined THEN NULL ELSE departed_order END,
+                    empty_revision=lower(hex(randomblob(16)))
+                 FROM changes WHERE channel_membership_change.channel_id=changes.channel_id
+                 RETURNING channel_id,departed"
             )?;
-            let changed = moved.query_map(params![load.team,load.observation], |row| row.get::<_,String>(0))?
+            let changed = moved.query_map(params![load.team,load.observation], |row| Ok((row.get::<_,String>(0)?,row.get::<_,bool>(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            for channel in changed {
-                super::posts::advance_deletion_revision(tx, &channel)?;
+            for (channel, still_departed) in changed {
+                if !still_departed {
+                    super::posts::advance_deletion_revision(tx, &channel)?;
+                }
             }
             tx.execute("DELETE FROM sidebar_channel WHERE team_id=?1 AND kind IN ('O','P') AND EXISTS
                 (SELECT 1 FROM channel_membership_change m WHERE m.channel_id=sidebar_channel.channel_id AND m.departed=1)", [&load.team])?;
