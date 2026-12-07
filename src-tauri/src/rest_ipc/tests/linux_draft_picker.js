@@ -12,5 +12,6 @@
 })()
   .catch((error) => ({ error }))
   .then((result) => {
-    location.href = "/result?receipt=" + encodeURIComponent(JSON.stringify(result));
+    location.href =
+      "/result?receipt=" + encodeURIComponent(JSON.stringify(result));
   });
