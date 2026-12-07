@@ -45,6 +45,7 @@ rustix = { version = "=1.1.6", features = ["fs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "=0.18.2"
+secret-service = { version = "=5.2.0", features = ["rt-async-io-crypto-rust"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "=0.22.4"
