@@ -94,6 +94,12 @@ pub enum ChannelEventDetails {
     },
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct DocumentAccessRevision {
+    membership: Option<String>,
+    deletion: i64,
+}
+
 /// Only invalidation markers are read by the native card source selector.
 pub(crate) struct CardImageVisibility {
     pub(crate) membership_revision: Option<String>,
@@ -510,6 +516,17 @@ pub(super) fn advance_deletion_revision(
         params![channel, observation],
     )?;
     Ok(())
+}
+
+fn channel_post_revoked(tx: &Transaction<'_>, channel: &str, post: &str) -> rusqlite::Result<bool> {
+    if super::departure::is_departed(tx, channel)? {
+        return Ok(true);
+    }
+    tx.prepare_cached(
+        "SELECT 1 FROM permalink_restriction WHERE channel_id=?1
+         AND post_id IN ('',?2,(SELECT root_id FROM history_post WHERE id=?2))",
+    )?
+    .exists(params![channel, post])
 }
 
 fn deletion_revision(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<i64> {
@@ -1047,9 +1064,7 @@ impl AccountHistory {
                 return Ok(None);
             }
             if let Some(channel) = member_channel
-                && (super::departure::is_departed(tx, channel)? || tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM permalink_restriction WHERE channel_id=?1 AND post_id IN ('',?2,(SELECT root_id FROM history_post WHERE id=?2)))",
-                    params![channel,id], |row| row.get::<_, bool>(0))?)
+                && channel_post_revoked(tx, channel, id)?
             {
                 return Ok(None);
             }
@@ -1064,6 +1079,22 @@ impl AccountHistory {
                         member_channel.is_none_or(|channel| post.channel_id == channel)
                     })
                 })
+        })
+    }
+
+    pub(crate) fn document_access_revision(
+        &mut self,
+        channel: &str,
+        post: &str,
+    ) -> Result<Option<DocumentAccessRevision>, HistoryError> {
+        self.read(|tx| {
+            if channel_post_revoked(tx, channel, post)? {
+                return Ok(None);
+            }
+            Ok(Some(DocumentAccessRevision {
+                membership: membership_revision(tx, channel)?,
+                deletion: deletion_revision(tx, channel)?,
+            }))
         })
     }
 

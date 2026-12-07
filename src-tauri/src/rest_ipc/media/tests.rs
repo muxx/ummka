@@ -15,6 +15,7 @@ use tokio::{
 };
 
 const POST: &str = "pppppppppppppppppppppppppp";
+const ROOT: &str = "rrrrrrrrrrrrrrrrrrrrrrrrrr";
 const FILE: &str = "ffffffffffffffffffffffffff";
 const CHANNEL: &str = "cccccccccccccccccccccccccc";
 const USER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -83,8 +84,12 @@ impl Fixture {
         } else {
             json!({"fileIds":[],"files":[]})
         };
+        self.store_post(version, None, attachments).await;
+    }
+
+    async fn store_post(&self, version: i64, root: Option<&str>, attachments: serde_json::Value) {
         let post = serde_json::from_value(json!({
-            "kind":"save","id":POST,"channelId":CHANNEL,"userId":USER,
+            "kind":"save","id":POST,"rootId":root,"channelId":CHANNEL,"userId":USER,
             "createAt":1,"updateAt":version,"editAt":0,"type":"","message":"",
             "hashtags":"","isPinned":false,"attachments":attachments
         }))
@@ -245,6 +250,16 @@ impl Server {
         input.into_inner()
     }
 
+    async fn describe(&self, post: &str) {
+        let metadata = json!({"id":FILE,"post_id":post,"channel_id":CHANNEL,
+                              "name":"notes.md","mime_type":"text/markdown"});
+        respond(
+            &mut self.request(&format!("files/{FILE}/info")).await,
+            &metadata.to_string(),
+        )
+        .await;
+    }
+
     async fn original_request(&self) -> Transfer {
         #[cfg(target_os = "android")]
         respond(
@@ -262,13 +277,7 @@ async fn standalone_document_needs_a_signed_descriptor_and_is_unavailable_offlin
     let op = f.operation();
     let read = |online| read_message_document(f.view(), f.rid, op, None, FILE.into(), online, None);
     let serve = async {
-        let metadata =
-            json!({"id":FILE,"channel_id":CHANNEL,"name":"notes.md","mime_type":"text/markdown"});
-        respond(
-            &mut server.request(&format!("files/{FILE}/info")).await,
-            &metadata.to_string(),
-        )
-        .await;
+        server.describe("").await;
         respond(&mut server.original_request().await, "# Notes").await;
     };
     let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
@@ -321,6 +330,59 @@ async fn pending_read_observes_attachment_removal_and_cancellation() {
                     Err(Error::Cancelled)
                 ));
             }
+        }
+    }
+}
+
+#[tokio::test]
+async fn pending_text_reads_honor_channel_post_and_thread_revocations() {
+    // A reply may be cached, or the file descriptor may be the only local evidence.
+    for cached in [true, false] {
+        for deleted in [None, Some(POST), Some(ROOT)] {
+            if !cached && deleted == Some(ROOT) {
+                continue; // Only a stored reply identifies its root.
+            }
+            let (f, server) = network_fixture().await;
+            if cached {
+                f.store_post(
+                    1,
+                    Some(ROOT),
+                    json!({"fileIds":[FILE],
+                    "files":[{"id":FILE,"name":"table.csv"}]}),
+                )
+                .await;
+            }
+            let operation = f.operation();
+            let serve = async {
+                if !cached {
+                    server.describe(POST).await;
+                }
+                let mut stream = server.original_request().await;
+                session(&f.view(), f.rid)
+                    .unwrap()
+                    .with_history(
+                        &f.window.state::<AccountSessions>(),
+                        move |history| match deleted {
+                            Some(post) => {
+                                history.revoke_deleted_bodies(&[(CHANNEL.into(), post.into())])
+                            }
+                            None => history.set_permalink_membership(CHANNEL, false),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                respond(&mut stream, "a,b").await;
+            };
+            let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+                tokio::join!(f.read(true, operation), serve)
+            })
+            .await
+            .unwrap();
+            assert!(matches!(read, Err(Error::Unavailable)));
+            assert!(matches!(
+                f.read(false, operation).await,
+                Err(Error::Unavailable)
+            ));
         }
     }
 }

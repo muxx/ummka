@@ -187,8 +187,8 @@ async fn read_stored_document(
                 return Ok(None);
             };
             if history
-                .card_image_visibility(&visible.channel_id, &post)?
-                .departed
+                .document_access_revision(&visible.channel_id, &post)?
+                .is_none()
             {
                 return Ok(Some(false));
             }
@@ -200,8 +200,7 @@ async fn read_stored_document(
     let channel_access = |channel: String| {
         let post = post_id.clone().unwrap_or_default();
         owner.with_history(accounts, move |history| {
-            let state = history.card_image_visibility(&channel, &post)?;
-            Ok((!state.departed).then_some((state.membership_revision, state.deletion_revision)))
+            history.document_access_revision(&channel, &post)
         })
     };
     let confirmed = match authorize().await.map_err(|_| Error::Unavailable)? {
