@@ -1905,13 +1905,20 @@ test("losing connectivity after handing off a command still displays its saved a
   const view = render(<DraftComposer {...props} />);
   const input = await field();
   fireEvent.change(input, { target: { value: "/me ready" } });
+  const wrap = input.closest<HTMLElement>(".draft-wrap");
+  expect.assert(wrap);
+  const first = wrap.firstElementChild;
+  const statuses = within(wrap).getAllByRole("status");
   fireEvent.click(screen.getByRole("button", { name: "Выполнить команду" }));
   await waitFor(() =>
     expect(props.sendContext.performOther).toHaveBeenCalledOnce(),
   );
+  expect(statuses).toContain(await screen.findByText("Команда выполняется…"));
+  expect(wrap.firstElementChild).toBe(first);
   view.rerender(<DraftComposer {...props} online={false} />);
   await act(async () => finish());
   await screen.findByText(/Связь прервалась после передачи/);
+  expect(screen.queryByText("Команда выполняется…")).toBeNull();
   expect(input.readOnly).toBe(true);
   expect(
     screen.getByRole<HTMLButtonElement>("button", { name: "Выполнить ещё раз" })
