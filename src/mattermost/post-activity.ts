@@ -47,11 +47,14 @@ export function createPostActivity() {
         active.set(key, { topic, startedAt: performance.now(), controller });
         events.dispatchEvent(new Event(topic));
       }
-      return () => {
-        controller.abort();
-        if (active.get(key)?.controller !== controller) return;
-        active.delete(key);
-        events?.dispatchEvent(new Event(topic));
+      return {
+        requestSettled: () => controller.abort(),
+        release() {
+          controller.abort();
+          if (active.get(key)?.controller !== controller) return;
+          active.delete(key);
+          events?.dispatchEvent(new Event(topic));
+        },
       };
     },
     close() {

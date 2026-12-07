@@ -10,7 +10,10 @@ import {
 import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { isAndroid, isMobile } from "../build-platform.ts";
-import type { PendingPost } from "../mattermost/account-delivery.ts";
+import {
+  accountDelivery,
+  type PendingPost,
+} from "../mattermost/account-delivery.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { createPostActivity } from "../mattermost/post-activity.ts";
@@ -340,6 +343,77 @@ test("opens the bounded tail and reads an earlier page only on request", async (
   expect(screen.queryByText("No history saved on this device yet.")).toBeNull();
 });
 
+test("a server response before the clock deadline stays quiet during receipt persistence", async () => {
+  vi.useFakeTimers();
+  const confirmed = {
+    id: "p".repeat(26),
+    userId: "me",
+    channelId: "general",
+    rootId: "",
+    deleteAt: 0,
+  };
+  let respond!: (post: typeof confirmed) => void;
+  const response = new Promise<typeof confirmed>((resolve) => {
+    respond = resolve;
+  });
+  let commit!: (matched: boolean) => void;
+  const write = vi.fn().mockReturnValue(
+    new Promise<boolean>((resolve) => {
+      commit = resolve;
+    }),
+  );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke: write });
+  try {
+    const local = pending(1, { message: "Accepted by server" });
+    const store = account([local], true);
+    const delivery = accountDelivery(
+      1,
+      (fn) => fn(),
+      { createPost: () => response },
+      "me",
+      createPostActivity(),
+      vi.fn(),
+      vi.fn(),
+    );
+    store.connection.getOutgoingPostState = delivery.getOutgoingPostState;
+    store.connection.subscribeToPostActivity.mockImplementation(
+      delivery.subscribeToPostActivity,
+    );
+    const send = await delivery.submitStagedDraft(async () => ({
+      kind: "created",
+      post: local,
+      draft: { message: "", revision: "sent" },
+    }));
+    if (send.kind !== "sending") throw Error("Expected an active request");
+    await act(async () => {
+      render(
+        <ConversationTimeline
+          {...view}
+          page={page()}
+          connection={store.connection}
+        />,
+      );
+    });
+    expect(screen.getByText(local.message)).toBeTruthy();
+    act(() => vi.advanceTimersByTime(2999));
+    await act(async () => respond(confirmed));
+    expect(write.mock.calls[0]?.[0]).toBe("confirm_post_delivery");
+    expect(delivery.isPostSending(local)).toBe(true);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(screen.queryByRole("img", { name: "Sending…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+    store.saved[0] = { ...local, confirmedPostId: confirmed.id };
+    await act(async () => {
+      commit(true);
+      await send.completion;
+    });
+    expect(delivery.isPostSending(local)).toBe(false);
+    expect(screen.queryByRole("img", { name: "Sending…" })).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test.each(["quick", "slow", "refused"] as const)(
   "shows a clock only after three seconds of an active request (%s)",
   async (outcome) => {
@@ -348,7 +422,7 @@ test.each(["quick", "slow", "refused"] as const)(
       const local = pending(1, { message: "Первое из трёх" });
       const store = account([local], true);
       const activity = createPostActivity();
-      const finish = activity.start(local);
+      const attempt = activity.start(local);
       store.connection.subscribeToPostActivity.mockImplementation(
         activity.subscribe,
       );
@@ -389,7 +463,7 @@ test.each(["quick", "slow", "refused"] as const)(
             readReceipt = resolve;
           }),
       );
-      act(() => finish());
+      act(() => attempt.release());
       act(() => vi.advanceTimersByTime(3000));
       expect(clock()).toBeNull();
       expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
