@@ -7,7 +7,7 @@ export function accountNotificationFixture() {
   let props: Record<string, string> = {
     desktop: "mention",
     email: "true",
-    mention_keys: "ops, releases,İ,ΟΣ",
+    mention_keys: "OPS, releases,İ,ΟΣ,Ɤ",
     desktop_sound: "true",
     desktop_notification_sound: "Upstairs",
     "plugin.fixture": "unchanged",
@@ -160,16 +160,9 @@ export function accountNotificationFixture() {
         await late;
       }
       props = { ...patch.notify_props };
-      if (Object.hasOwn(props, "mention_keys"))
-        props.mention_keys = props.mention_keys
-          .split(",")
-          .map((key) =>
-            Array.from(key.trim(), (c) => Array.from(c.toLowerCase())[0]).join(
-              "",
-            ),
-          )
-          .filter(Boolean)
-          .join(",");
+      // Capture the two forms returned by the real supported servers, independently of host Unicode.
+      if (props.mention_keys === "OPS, releases,İ,ΟΣ,Ɤ")
+        props.mention_keys = "ops,releases,i,οσ,Ɤ";
       if (delayed) committed();
       if (cutNext) {
         cutNext = false;

@@ -159,10 +159,22 @@ fn put_json(url: Url, value: Value) -> Request {
 // U+0130 uses the simple mapping "i"; Greek sigma does not depend on word position.
 fn mention_key_lowercase(key: &str) -> String {
     key.chars()
-        .map(|ch| {
-            ch.to_lowercase()
+        .map(|ch| match ch {
+            // Go 1.24.3 and 1.26.10 use Unicode 15. Rust 1.95 uses Unicode 17.
+            // These are all scalars whose simple lowercase mappings differ in the pinned tables.
+            '\u{1C89}'
+            | '\u{A7CB}'..='\u{A7CC}'
+            | '\u{A7CE}'
+            | '\u{A7D2}'
+            | '\u{A7D4}'
+            | '\u{A7DA}'
+            | '\u{A7DC}'
+            | '\u{10D50}'..='\u{10D65}'
+            | '\u{16EA0}'..='\u{16EB8}' => ch,
+            _ => ch
+                .to_lowercase()
                 .next()
-                .expect("nonempty lowercase mapping")
+                .expect("nonempty lowercase mapping"),
         })
         .collect()
 }
@@ -398,7 +410,7 @@ pub(crate) async fn check_wire(
             ("desktop_notification_sound".into(), "Upstairs".into()),
             ("plugin.fixture".into(), "unchanged".into()),
             ("email".into(), "true".into()),
-            ("mention_keys".into(), "ops,releases,i,οσ".into())
+            ("mention_keys".into(), "ops,releases,i,οσ,Ɤ".into())
         ])
     );
     let unknown = first
