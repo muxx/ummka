@@ -1,6 +1,7 @@
+use crate::sessions::Account;
 use serde::Serialize;
 use std::{collections::VecDeque, sync::Mutex};
-use tauri::{AppHandle, RunEvent, Runtime, State};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, RunEvent, Runtime, State, Url};
 
 #[derive(Clone, Serialize)]
 pub(crate) struct Delivery {
@@ -27,14 +28,12 @@ pub(crate) struct QueueHead {
 #[derive(Default)]
 struct Pending {
     links: VecDeque<Delivery>,
-    #[cfg(any(test, target_os = "android", target_os = "macos", target_os = "ios"))]
     last_id: u64,
 }
 
 #[derive(Default)]
 pub(crate) struct ChannelsLinks(Mutex<Pending>);
 
-#[cfg(any(test, target_os = "android", target_os = "macos", target_os = "ios"))]
 fn canonical_link(url: &tauri::Url) -> Option<String> {
     const MAX_LINK_BYTES: usize = 8192;
     // Tauri delivers a parsed URL. Validate the address that can reach the router.
@@ -67,29 +66,9 @@ fn canonical_link(url: &tauri::Url) -> Option<String> {
     Some(href.into())
 }
 
-#[cfg(any(test, target_os = "android", target_os = "macos", target_os = "ios"))]
 impl ChannelsLinks {
     /// Accept only the address itself. Authentication callbacks with parameters never reach the view.
-    fn offer(&self, url: &tauri::Url) -> Result<bool, ()> {
-        self.enqueue(url, None)
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(crate) fn offer_notification(
-        &self,
-        url: &tauri::Url,
-        account: &crate::sessions::Account,
-    ) -> Result<bool, ()> {
-        self.enqueue(
-            url,
-            Some(Recipient {
-                server_url: account.installation().to_string(),
-                user_id: account.user_id().to_string(),
-            }),
-        )
-    }
-
-    fn enqueue(&self, url: &tauri::Url, recipient: Option<Recipient>) -> Result<bool, ()> {
+    fn offer(&self, url: &Url, account: Option<&Account>) -> Result<bool, ()> {
         let Some(href) = canonical_link(url) else {
             return Ok(false);
         };
@@ -102,26 +81,47 @@ impl ChannelsLinks {
         state.links.push_back(Delivery {
             id,
             href,
-            recipient,
+            recipient: account.map(|owner| Recipient {
+                server_url: owner.installation().to_owned(),
+                user_id: owner.user_id().to_owned(),
+            }),
         });
         Ok(true)
+    }
+}
+
+/// Keep the queue available to a late subscriber. Only the main view gets a wakeup.
+#[cfg_attr(
+    not(any(test, target_os = "android", target_os = "macos", target_os = "ios")),
+    expect(
+        dead_code,
+        reason = "The native link adapter has yet to be connected on this platform"
+    )
+)]
+pub(crate) fn deliver<R: Runtime>(
+    app: &AppHandle<R>,
+    urls: impl IntoIterator<Item = Url>,
+    account: Option<&Account>,
+    activate: impl FnOnce(),
+) {
+    let inbox = app.state::<ChannelsLinks>();
+    let mut accepted = false;
+    for url in urls {
+        match inbox.offer(&url, account) {
+            Ok(added) => accepted |= added,
+            Err(()) => eprintln!("The external link inbox is full."),
+        }
+    }
+    if accepted {
+        activate();
+        let _ = app.emit_to(EventTarget::webview("main"), "channels-link-available", ());
     }
 }
 
 pub(crate) fn receive<R: Runtime>(_app: &AppHandle<R>, _event: RunEvent) {
     #[cfg(any(target_os = "android", target_os = "macos", target_os = "ios"))]
     if let RunEvent::Opened { urls } = _event {
-        use tauri::{Emitter, EventTarget, Manager};
-
-        let inbox = _app.state::<ChannelsLinks>();
-        let mut accepted = false;
-        for url in urls {
-            match inbox.offer(&url) {
-                Ok(added) => accepted |= added,
-                Err(()) => eprintln!("The external link inbox is full."),
-            }
-        }
-        if accepted {
+        deliver(_app, urls, None, || {
             #[cfg(target_os = "macos")]
             if let Some(window) = _app.get_webview_window("main")
                 && matches!(window.is_minimized(), Ok(true))
@@ -129,9 +129,7 @@ pub(crate) fn receive<R: Runtime>(_app: &AppHandle<R>, _event: RunEvent) {
                 // LaunchServices can activate the application and leave the window in the Dock.
                 let _ = window.unminimize().and_then(|()| window.show());
             }
-            // The destination may still be starting. Reading the head on subscription covers this case.
-            let _ = _app.emit_to(EventTarget::webview("main"), "channels-link-available", ());
-        }
+        });
     }
 }
 

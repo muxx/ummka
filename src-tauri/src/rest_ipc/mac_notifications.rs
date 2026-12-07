@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::OnceLock;
-use tauri::{AppHandle, Emitter, EventTarget, Manager, ResourceId, Runtime, Webview};
+use tauri::{AppHandle, Manager, ResourceId, Runtime, Webview};
 use tokio::sync::oneshot;
 
 type Reply = extern "C" fn(*mut c_void, bool);
@@ -51,20 +51,14 @@ extern "C" fn open_post(server: *const c_char, user: *const c_char, href: *const
     let Ok(url) = tauri::Url::parse(href) else {
         return;
     };
-    if app
-        .state::<crate::channels_links::ChannelsLinks>()
-        .offer_notification(&url, &owner)
-        != Ok(true)
-    {
-        return;
-    }
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window
-            .unminimize()
-            .and_then(|()| window.show())
-            .and_then(|()| window.set_focus());
-    }
-    let _ = app.emit_to(EventTarget::webview("main"), "channels-link-available", ());
+    crate::channels_links::deliver(app, [url], Some(&owner), || {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window
+                .unminimize()
+                .and_then(|()| window.show())
+                .and_then(|()| window.set_focus());
+        }
+    });
 }
 extern "C" fn complete(context: *mut c_void, ok: bool) {
     // Each native completion consumes exactly one sender, even if its IPC caller has gone.

@@ -3,9 +3,8 @@ use crate::ipc_test::{LOCAL, invoke, sibling};
 use serde_json::{Value, json};
 use tauri::{Manager, Url, WebviewWindowBuilder, test::mock_builder};
 
-#[cfg(target_os = "macos")]
 #[test]
-fn platform_delivery_before_and_after_the_main_view_emits_only_a_wakeup() {
+fn batch_delivery_before_and_after_the_main_view_emits_only_a_wakeup() {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -15,7 +14,12 @@ fn platform_delivery_before_and_after_the_main_view_emits_only_a_wakeup() {
     let link = Url::parse("https://chat.example.test/prefix/team/channels/town-square").unwrap();
     let custom_link =
         Url::parse("ummka://chat.example.test/prefix/team/channels/town-square").unwrap();
-    let deliver = |urls| receive(app.handle(), RunEvent::Opened { urls });
+    let activations = std::cell::Cell::new(0);
+    let deliver = |urls| {
+        super::deliver(app.handle(), urls, None, || {
+            activations.set(activations.get() + 1)
+        })
+    };
     deliver(vec![custom_link.clone()]);
     let window = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
@@ -54,6 +58,7 @@ fn platform_delivery_before_and_after_the_main_view_emits_only_a_wakeup() {
     deliver(vec![
         Url::parse("https://chat.example.test/oauth?code=private").unwrap(),
     ]);
+    assert_eq!(activations.get(), 1);
     assert_eq!(wakeups.load(Ordering::SeqCst), 0);
     deliver(vec![link, custom_link]);
     assert_eq!(wakeups.load(Ordering::SeqCst), 1);
@@ -67,6 +72,13 @@ fn platform_delivery_before_and_after_the_main_view_emits_only_a_wakeup() {
     assert!(ack("3"));
     assert_eq!(head(), Value::Null);
     assert_eq!(wakeups.load(Ordering::SeqCst), 1);
+    let link = Url::parse("https://chat.test/team/channels/test").unwrap();
+    // A partially accepted batch wakes the view once. A full inbox leaves the window alone.
+    deliver(vec![link.clone(); 33]);
+    deliver(vec![link]);
+    assert_eq!(head()["waiting"], 31);
+    assert_eq!(activations.get(), 3);
+    assert_eq!(wakeups.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -94,21 +106,21 @@ fn receives_only_https_destinations_and_bounds_pending_memory() {
         "ummka://chat.test/team\\channels/town-square",
         "ummka://chat.test%5cother.test/team",
     ] {
-        assert_eq!(inbox.offer(&Url::parse(href).unwrap()), Ok(false));
+        assert_eq!(inbox.offer(&Url::parse(href).unwrap(), None), Ok(false));
     }
     let max = format!(
         "https://chat.test/{}",
         "x".repeat(8192 - "https://chat.test/".len())
     );
     assert_eq!(
-        inbox.offer(&Url::parse(&(max.clone() + "x")).unwrap()),
+        inbox.offer(&Url::parse(&(max.clone() + "x")).unwrap(), None),
         Ok(false)
     );
     let url = Url::parse(&max).unwrap();
     for _ in 0..32 {
-        assert_eq!(inbox.offer(&url), Ok(true));
+        assert_eq!(inbox.offer(&url, None), Ok(true));
     }
-    assert_eq!(inbox.offer(&url), Err(()));
+    assert_eq!(inbox.offer(&url, None), Err(()));
     let state = inbox.0.lock().unwrap();
     assert_eq!(state.links.len(), 32);
     assert_eq!(state.links.front().unwrap().id, "1");
@@ -132,15 +144,18 @@ fn custom_links_canonicalize_to_https_and_preserve_installation_paths() {
             "https://chat.example.test/work/team/channels/town-square",
         ),
     ] {
-        assert_eq!(inbox.offer(&Url::parse(input).unwrap()), Ok(true));
+        assert_eq!(inbox.offer(&Url::parse(input).unwrap(), None), Ok(true));
         let state = inbox.0.lock().unwrap();
         assert_eq!(state.links.back().unwrap().href, expected);
     }
 
     let prefix = "ummka://[::1]:443/team/";
     let max = format!("{prefix}{}", "x".repeat(8192 - prefix.len()));
-    assert_eq!(inbox.offer(&Url::parse(&max).unwrap()), Ok(true));
-    assert_eq!(inbox.offer(&Url::parse(&(max + "x")).unwrap()), Ok(false),);
+    assert_eq!(inbox.offer(&Url::parse(&max).unwrap(), None), Ok(true));
+    assert_eq!(
+        inbox.offer(&Url::parse(&(max + "x")).unwrap(), None),
+        Ok(false),
+    );
 }
 
 #[test]
@@ -148,8 +163,8 @@ fn only_local_main_can_inspect_or_acknowledge_the_first_delivery() {
     let app = crate::build(mock_builder(), crate::context()).unwrap();
     let inbox = app.state::<ChannelsLinks>();
     let url = Url::parse("https://[::1]:8443/Login%20Site/team/channels/town-square").unwrap();
-    assert_eq!(inbox.offer(&url), Ok(true));
-    assert_eq!(inbox.offer(&url), Ok(true));
+    assert_eq!(inbox.offer(&url, None), Ok(true));
+    assert_eq!(inbox.offer(&url, None), Ok(true));
     let window = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();
@@ -194,16 +209,16 @@ fn only_local_main_can_inspect_or_acknowledge_the_first_delivery() {
     assert!(!ack("2"));
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn a_notification_queued_before_the_webview_retains_its_server_and_user() {
-    let inbox = ChannelsLinks::default();
+    let app = crate::build(mock_builder(), crate::context()).unwrap();
+    let inbox = app.state::<ChannelsLinks>();
     let server = "https://south.example.test/prefix";
     let user = "a".repeat(26);
     let account = crate::sessions::Account::new(server, &user).unwrap();
     let href = format!("{server}/garden/pl/{}", "b".repeat(26));
     let url = Url::parse(&href).unwrap();
-    assert_eq!(inbox.offer_notification(&url, &account), Ok(true));
+    super::deliver(app.handle(), [url], Some(&account), || {});
     let state = inbox.0.lock().unwrap();
     let delivery = serde_json::to_value(state.links.front().unwrap()).unwrap();
     assert_eq!(
