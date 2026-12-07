@@ -92,7 +92,10 @@ import {
 import * as channelHistoryReader from "./use-channel-timeline.ts";
 import * as workspaceSearch from "./use-workspace-search.tsx";
 import { createWorkingDraftList } from "./working-draft-list.ts";
-import { mockedProfileRefresh } from "./workspace-dom.test-utils.ts";
+import {
+  mockedProfileRefresh,
+  workspaceCommandModifier,
+} from "./workspace-dom.test-utils.ts";
 
 function mockPointerHit(hit: () => Element) {
   const descriptor = Object.getOwnPropertyDescriptor(
@@ -12845,8 +12848,7 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
   const shortcut = {
     key: "k",
     code: "KeyK",
-    ctrlKey: buildPlatform.isAndroid,
-    metaKey: !buildPlatform.isAndroid,
+    ...workspaceCommandModifier(),
   };
   fireEvent.keyDown(document, shortcut);
   expect(document.querySelector(".quick-switch-dialog[open]")).toBeNull();
