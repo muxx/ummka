@@ -759,3 +759,88 @@ test("checking an uncertain manual receipt publishes the signed state to the pan
   expect(proof.writes).toHaveLength(1);
   unsubscribe();
 });
+
+test("an active thread coalesces superseded replies behind its opening write and preserves a later manual unread", async () => {
+  const proof = fixture();
+  const response = deferred<Response>();
+  proof.request.mockReturnValueOnce(response.promise);
+  const opening = proof.visit.auto(observer().signal);
+  await sent(proof, 1);
+  const superseded = observer();
+  const first = proof.visit.auto(superseded.signal, {
+    id: reply,
+    createAt: 201,
+  });
+  superseded.abort();
+  const latest = { id: "z".repeat(26), createAt: Date.now() + 2000 };
+  const last = proof.visit.auto(observer().signal, latest);
+  expect(proof.writes).toHaveLength(1);
+  expect(await first).toMatchObject({ kind: "not-sent", reason: "cancelled" });
+  response.resolve(proof.applyRead(timestamp(proof)));
+  expect((await opening).kind).toBe("confirmed");
+  expect((await last).kind).toBe("confirmed");
+  expect(proof.writes[1].path).toMatch(
+    new RegExp(`/read/${latest.createAt + 1}$`),
+  );
+  expect((await proof.visit.auto(observer().signal, latest)).kind).toBe(
+    "not-sent",
+  );
+  expect((await proof.visit.manual(unreadCommand())).kind).toBe("confirmed");
+  expect(
+    (
+      await proof.visit.auto(observer().signal, {
+        id: reply,
+        createAt: latest.createAt + 1,
+      })
+    ).kind,
+  ).toBe("not-sent");
+  expect(proof.writes.map((w) => w.method)).toEqual(["PUT", "PUT", "POST"]);
+});
+
+test("a reply queued behind the opening receipt is skipped only if the opening window covered it", async () => {
+  const proof = fixture();
+  const response = deferred<Response>();
+  proof.request.mockReturnValueOnce(response.promise);
+  const known = { id: reply, createAt: 200 };
+  const later = { id: "x".repeat(26), createAt: 200 };
+  const opening = proof.visit.auto(observer().signal, undefined, () => ({
+    rows: [known],
+    through: 200,
+  }));
+  await sent(proof, 1);
+  const replay = proof.visit.auto(observer().signal, known);
+  response.resolve(proof.applyRead(timestamp(proof)));
+  expect((await opening).kind).toBe("confirmed");
+  expect((await replay).kind).toBe("not-sent");
+  expect(proof.writes).toHaveLength(1);
+  expect((await proof.visit.auto(observer().signal, later)).kind).toBe(
+    "confirmed",
+  );
+  expect(proof.writes).toHaveLength(2);
+});
+
+test("a live receipt samples the verified replies after the team-wide transport slot opens", async () => {
+  const proof = fixture();
+  const response = deferred<Response>();
+  proof.request.mockReturnValueOnce(response.promise);
+  const teamRead = proof.connection.markTeamThreadsRead(team);
+  await sent(proof, 1);
+  const foreign = { id: reply, createAt: Date.now() + 10000 };
+  const own = { id: "z".repeat(26), createAt: foreign.createAt + 1000 };
+  let rows = [foreign];
+  const sample = vi.fn(() => ({
+    rows,
+    through: rows[rows.length - 1].createAt,
+  }));
+  const read = proof.visit.auto(observer().signal, foreign, sample);
+  await vi.waitFor(() => expect(sample).toHaveBeenCalled());
+  rows = [foreign, own];
+  expect(proof.writes).toHaveLength(1);
+  response.resolve(Response.json({ status: "OK" }));
+  await teamRead;
+  expect((await read).kind).toBe("confirmed");
+  expect(proof.writes[1].path).toMatch(
+    new RegExp(`/read/${own.createAt + 1}$`),
+  );
+  expect(proof.visit.coversReply(own.id)).toBe(true);
+});

@@ -5413,12 +5413,11 @@ test.each([
       totalUnreadMentions: 0,
       totalUnreadUrgentMentions: 0,
     }));
-    account.markFollowedThreadRead.mockImplementation(
-      async (_team, id, lastViewedAt = Date.now()) => {
-        read = true;
-        return { id, lastViewedAt, unreadReplies: 0, unreadMentions: 0 };
-      },
-    );
+    account.markFollowedThreadRead.mockImplementation(async (_team, id, at) => {
+      const lastViewedAt = (typeof at === "function" ? at() : at) ?? Date.now();
+      read = true;
+      return { id, lastViewedAt, unreadReplies: 0, unreadMentions: 0 };
+    });
     account.setThreadFollowing.mockImplementation(
       async (_team, _post, next) => {
         following = next;

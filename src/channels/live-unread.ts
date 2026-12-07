@@ -70,8 +70,11 @@ export function adoptPostOrder<T extends { createAt: number }>(
   for (const [id, post] of ordered) posts.set(id, post);
 }
 
-export function createLiveUnread() {
+export function createLiveUnread(threadRoot?: string | null) {
   let state = empty;
+  // Only a posted address paired with a verified row can advance a live receipt.
+  const posted = new Map<string, number>();
+  let arrivalOrder = 0;
   let atEnd = true;
   let entry: string | null = null;
   let entrySettled = false;
@@ -168,6 +171,43 @@ export function createLiveUnread() {
 
   return {
     getSnapshot: () => state,
+    getLatestReply(
+      rows: readonly (TimedId & Pick<LocalPost, "rootId" | "userId">)[],
+      userId: string,
+      verified: (id: string) => boolean,
+      covered?: (id: string) => boolean,
+    ) {
+      if (!posted.size) return;
+      let latest: (typeof rows)[number] | undefined;
+      let order = 0;
+      for (const row of rows) {
+        const arrival = posted.get(row.id);
+        if (
+          !arrival ||
+          row.rootId !== threadRoot ||
+          row.userId === userId ||
+          !verified(row.id) ||
+          !readable(row.id, row) ||
+          covered?.(row.id)
+        )
+          continue;
+        if (
+          !latest ||
+          row.createAt > latest.createAt ||
+          (row.createAt === latest.createAt && arrival > order)
+        ) {
+          latest = row;
+          order = arrival;
+        }
+      }
+      return latest;
+    },
+    retireCovered(covered: (id: string) => boolean) {
+      const priorSize = posted.size;
+      for (const id of posted.keys()) if (covered(id)) posted.delete(id);
+      if (posted.size !== priorSize)
+        for (const listener of listeners) listener();
+    },
     positionEntry(post: Pick<LocalPost, "id" | "rootId" | "createAt"> | null) {
       if (entrySettled || (post?.id ?? null) === entry) return;
       const boundary = new Map(state.boundary);
@@ -233,7 +273,14 @@ export function createLiveUnread() {
       const boundary = new Map(
         [...state.boundary].filter(([id, post]) => readable(id, post)),
       );
-      if (boundary.size === state.boundary.size) return;
+      if (threadRoot) {
+        for (const id of posted.keys())
+          if (isPostHidden(unavailable, id, threadRoot)) posted.delete(id);
+      }
+      if (boundary.size === state.boundary.size) {
+        if (threadRoot) for (const listener of listeners) listener();
+        return;
+      }
       publish({
         boundary,
         fresh: new Map([...state.fresh].filter(([id]) => boundary.has(id))),
@@ -261,7 +308,7 @@ export function createLiveUnread() {
           id,
           episodePosts.get(id)?.createAt ?? observed.get(id) ?? knownTail,
         );
-      const wasRemoved = (id: string, { rootId }: PostStamp) =>
+      const wasRemoved = (id: string, { rootId }: Pick<PostStamp, "rootId">) =>
         removed.has(id) || (rootId !== null && removed.has(rootId));
       const created = new Map(
         addresses
@@ -289,6 +336,28 @@ export function createLiveUnread() {
         readable(row.id, row) &&
         (awaitingAddress(row.id) ||
           (!observed.has(row.id) && row.createAt >= knownTail));
+      if (threadRoot) {
+        const priorSize = posted.size;
+        const priorOrder = arrivalOrder;
+        if (removed.has(threadRoot)) posted.clear();
+        else for (const id of removed) posted.delete(id);
+        const reserve = (id: string, rootId: string | null) => {
+          if (
+            rootId === threadRoot &&
+            !posted.has(id) &&
+            !wasRemoved(id, { rootId }) &&
+            !isPostHidden(unavailable, id, rootId)
+          )
+            posted.set(id, ++arrivalOrder);
+        };
+        if (!signed) for (const [id, rootId] of created) reserve(id, rootId);
+        else if (source.kind === "recovered-page" && latest)
+          for (const row of received)
+            if (row.userId !== userId && eligible(row))
+              reserve(row.id, row.rootId);
+        if (posted.size !== priorSize || arrivalOrder !== priorOrder)
+          for (const listener of listeners) listener();
+      }
       const firstAddress = received.findIndex(
         (row) => created.has(row.id) && eligible(row),
       );
@@ -334,6 +403,7 @@ export function createLiveUnread() {
     },
     denyAccess() {
       entry = null;
+      posted.clear();
       addressed.clear();
       episodePosts.clear();
       atEnd = true;

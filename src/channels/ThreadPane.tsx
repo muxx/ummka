@@ -464,10 +464,9 @@ export function ThreadPane(props: Props) {
         commandAction={read.action}
         manual={read.manual}
         lastViewedAt={read.lastViewedAt}
+        readThrough={read.readThrough}
         confirmView={
-          props.reading?.visible &&
-          !read.manual &&
-          read.lastViewedAt !== undefined
+          props.reading?.visible && read.canAutoRead
             ? read.confirmView
             : undefined
         }
@@ -509,6 +508,7 @@ function ThreadContent({
   openingBoundary,
   retryObservation,
   lastViewedAt,
+  readThrough,
   manual,
   onUnavailable,
   inboxWindow,
@@ -525,8 +525,9 @@ function ThreadContent({
   retryObservation?: () => void;
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
+  readThrough?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
-  confirmView?: (signal: AbortSignal) => Promise<void>;
+  confirmView?: ReturnType<typeof useThreadPaneRead>["confirmView"];
   readVisit?: ThreadReadVisit;
   checkView?: (signal: AbortSignal, onRevoked: () => void) => Promise<void>;
   reader: Reader;
@@ -569,7 +570,30 @@ function ThreadContent({
     readVisit?.subscribeAutoReview ?? noSubscription,
     readVisit?.getAutoReview ?? noReview,
   );
-  const mark = useEffectEvent((signal: AbortSignal) => confirmView?.(signal));
+  const arrival = useSyncExternalStore(
+    liveUnread?.subscribe ?? noSubscription,
+    () =>
+      liveUnread?.getLatestReply(
+        state.replies,
+        userId,
+        reader.isReplyVerified,
+        readVisit?.coversReply,
+      ),
+  );
+  const replyToRead =
+    arrival && readThrough !== undefined && arrival.createAt > readThrough
+      ? arrival
+      : undefined;
+  const mark = useEffectEvent(async (signal: AbortSignal) => {
+    const confirmed = await confirmView?.(
+      signal,
+      reader.readReceiptWindow,
+      replyToRead,
+    );
+    if (confirmed && readVisit)
+      liveUnread?.retireCovered(readVisit.coversReply);
+    return confirmed;
+  });
   const [opened, setOpened] = useState<Reader>();
   const missingMembership = manual?.status === "checked" && !manual.mark;
   const observed = review?.mark;
@@ -582,6 +606,7 @@ function ThreadContent({
       : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
   const canMark = Boolean(
     confirmView &&
+      (lastViewedAt !== undefined || replyToRead) &&
       !review &&
       opened === reader &&
       reader.hasReadPage() &&
@@ -590,9 +615,10 @@ function ThreadContent({
       state.root &&
       !state.unavailable &&
       (state.up.status === "ready" || state.up.status === "end") &&
-      (state.down.status === "ready" || state.down.status === "end"),
+      (state.down.status === "end" ||
+        (!replyToRead && state.down.status === "ready")),
   );
-  const [readFailed, setReadFailed] = useState(false);
+  const [failedTarget, setFailedTarget] = useState<string>();
   const [checkingVisit, setCheckingVisit] = useState<ThreadReadVisit>();
   const checking = readVisit !== undefined && checkingVisit === readVisit;
   const checkRequest = useRef<{
@@ -638,52 +664,60 @@ function ThreadContent({
     }
   }
   const retryRead = useRef<(() => void) | null>(null);
-  const marked = useRef(false);
+  const marked = useRef<string>(undefined);
+  const readTarget = replyToRead?.id ?? "entry";
+  const readFailed = canMark && failedTarget === readTarget;
   const finishMark = useEffectEvent(() => {
     if (
       !readVisit?.getAutoReview() &&
       document.activeElement === readAction.current
     )
       focusHeading();
-    setReadFailed(false);
+    setFailedTarget(undefined);
   });
   useEffect(() => {
-    if (!online || !canMark || marked.current) return;
+    if (!online || !canMark || marked.current === readTarget) return;
     const lifetime = new AbortController();
-    let running = false;
+    let attempt: AbortController | undefined;
+    function leave() {
+      attempt?.abort();
+      attempt = undefined;
+    }
     async function read() {
-      if (
-        running ||
-        lifetime.signal.aborted ||
-        marked.current ||
-        document.visibilityState !== "visible" ||
-        !document.hasFocus()
-      )
+      if (document.visibilityState !== "visible" || !document.hasFocus()) {
+        leave();
         return;
-      running = true;
+      }
+      if (attempt || lifetime.signal.aborted || marked.current === readTarget)
+        return;
+      const current = new AbortController();
+      attempt = current;
       try {
-        await mark(lifetime.signal);
-        if (!lifetime.signal.aborted) {
-          marked.current = true;
+        const confirmed = await mark(current.signal);
+        if (confirmed && readVisit?.isCurrent()) {
+          if (!current.signal.aborted) marked.current = readTarget;
           finishMark();
         }
       } catch {
-        if (!lifetime.signal.aborted) setReadFailed(true);
+        if (readVisit?.isCurrent()) setFailedTarget(readTarget);
       } finally {
-        running = false;
+        if (attempt === current) attempt = undefined;
       }
     }
     retryRead.current = read;
     void read();
     window.addEventListener("focus", read);
+    window.addEventListener("blur", leave);
     document.addEventListener("visibilitychange", read);
     return () => {
       lifetime.abort();
+      leave();
       retryRead.current = null;
+      window.removeEventListener("blur", leave);
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", read);
     };
-  }, [online, canMark]);
+  }, [online, canMark, readTarget, readVisit]);
   const [savedRoot, setSavedRoot] = useState<LocalPost | null>(null);
   const [localFailure, setLocalFailure] = useState<ReturnType<
     typeof workspaceFailure
@@ -698,7 +732,7 @@ function ThreadContent({
       onUnavailable?.("failed");
     else onOpened?.();
   });
-  const observeForwardPage = useCallback<ReplyPageObserver>(
+  const observeReplyPage = useCallback<ReplyPageObserver>(
     (before, received, latest) =>
       liveUnread?.record(
         { kind: "signed-page" },
@@ -711,8 +745,8 @@ function ThreadContent({
     [feedRef, liveUnread, userId],
   );
   useLayoutEffect(
-    () => reader.watchForwardPages(observeForwardPage),
-    [reader, observeForwardPage],
+    () => reader.watchReplyPages(observeReplyPage),
+    [reader, observeReplyPage],
   );
   const confirmedRoot = inboxWindow?.confirmedRoot;
   const mayOpen = !waitingForMark && (!inboxWindow || Boolean(confirmedRoot));

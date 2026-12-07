@@ -77,6 +77,14 @@ const blank = (status: Status = "idle"): Page => ({
 
 type Root = NonNullable<Row["post"]>;
 
+function sameRead(a: Read, b: Read) {
+  return (
+    a.lastViewedAt === b.lastViewedAt &&
+    a.unreadReplies === b.unreadReplies &&
+    a.unreadMentions === b.unreadMentions
+  );
+}
+
 function withKnownFileNames(post: Root, prior?: Root | null): Root {
   const files = post.attachments;
   if (
@@ -135,7 +143,9 @@ export function openThreadInbox(
   let closed = false;
   let showing = false;
   let selectedId: string | null = null;
-  let retainedReadId: string | null = null;
+  let retainedRead: { id: string; mark?: Read } | null = null;
+  let previewReads: readonly { id: string; through: number }[] = [];
+  const observedDuringPreview = new Map<string, Read>();
   let previewUnread: ReadonlySet<string> = new Set();
   let counts: Counts = { status: "idle", value: null };
   const pages = { followed: blank(), unread: blank() };
@@ -189,6 +199,7 @@ export function openThreadInbox(
     tab,
     awaitingEarlier: requestedEarlier.has(tab),
     previewUnread,
+    previewReads,
     page:
       tab === "unread" && pages.unread.status === "idle" && noUnreads()
         ? {
@@ -216,7 +227,8 @@ export function openThreadInbox(
     counts = { status, value: null };
     refreshNeeded.clear();
     requestedEarlier.clear();
-    retainedReadId = null;
+    retainedRead = null;
+    observedDuringPreview.clear();
     roots.clear();
     deniedRoots.clear();
     removedRoots.clear();
@@ -663,7 +675,7 @@ export function openThreadInbox(
         if (
           gainedUnread &&
           unread.status === "ready" &&
-          unread.rows?.every((row) => row.id === retainedReadId) &&
+          unread.rows?.every((row) => row.id === retainedRead?.id) &&
           unread.nextBefore === null
         ) {
           pages.unread = { ...unread, status: "idle" };
@@ -764,18 +776,36 @@ export function openThreadInbox(
         return () => {
           const previous = pages[filter].rows ?? [];
           const ids = new Set(previous.map((row) => row.id));
+          for (const { id } of previewReads) {
+            const row = observed.get(id);
+            if (row) observedDuringPreview.set(id, row);
+          }
           const items = [...observed.values()];
-          let rows = before
+          const rows = before
             ? previous.concat(items.filter((row) => !ids.has(row.id)))
             : items;
-          const retained =
-            !before && filter === "unread"
-              ? previous.find((row) => row.id === retainedReadId)
-              : undefined;
-          if (retained) {
-            if (rows.some((row) => row.id === retained.id))
-              retainedReadId = null;
-            else rows = [retained, ...rows];
+          if (!before && filter === "unread" && selectedId) {
+            const id = selectedId;
+            if (rows.some((row) => row.id === id)) retainedRead = null;
+            else if (
+              !deniedRoots.has(id) &&
+              !removedRoots.has(id) &&
+              (retainedRead?.id === id ||
+                previewReads.some((preview) => preview.id === id))
+            ) {
+              const index = previous.findIndex((row) => row.id === id);
+              if (index >= 0) {
+                const selected = previous[index];
+                rows.splice(
+                  index,
+                  0,
+                  retainedRead?.mark
+                    ? { ...selected, ...retainedRead.mark }
+                    : selected,
+                );
+                retainedRead ??= { id };
+              }
+            }
           }
           requestedEarlier.delete(filter);
           cursors[filter] = nextCursors;
@@ -812,13 +842,13 @@ export function openThreadInbox(
     return Promise.all([rows, totals]).then(() => {});
   }
   function clearRetainedRead() {
-    if (!retainedReadId) return;
+    if (!retainedRead) return;
     if (pages.unread.rows)
       pages.unread = {
         ...pages.unread,
-        rows: pages.unread.rows.filter((row) => row.id !== retainedReadId),
+        rows: pages.unread.rows.filter((row) => row.id !== retainedRead?.id),
       };
-    retainedReadId = null;
+    retainedRead = null;
   }
   function afterConfirmation(
     change: (row: Row, filter: ThreadInboxTab) => Row | null,
@@ -838,7 +868,7 @@ export function openThreadInbox(
     publish();
     return showing ? show(tab) : refreshTotals();
   }
-  function confirmRead(mark: Read) {
+  function confirmRead(mark: Read, verifiedThrough?: number) {
     const lastReply = Math.max(
       ...tabs.map(
         (filter) =>
@@ -848,13 +878,31 @@ export function openThreadInbox(
     );
     const fullyRead =
       mark.unreadReplies === 0 && mark.lastViewedAt >= lastReply;
+    const concurrent = observedDuringPreview.get(mark.id);
+    // A remote manual unread can move the mark backwards without a new reply.
+    if (
+      verifiedThrough !== undefined &&
+      concurrent &&
+      !sameRead(concurrent, mark)
+    )
+      return refreshReadState();
     return afterConfirmation((row, filter) => {
       if (row.id !== mark.id) return row;
+      if (
+        verifiedThrough !== undefined &&
+        row.lastReplyAt > verifiedThrough &&
+        (mark.unreadReplies === 0 || row.lastReplyAt > mark.lastViewedAt)
+      ) {
+        if (filter === "unread" && fullyRead && mark.id === selectedId)
+          retainedRead = { id: mark.id, mark };
+        refreshNeeded.add(filter);
+        return row;
+      }
       if (filter === "unread") {
         if (fullyRead) {
           if (mark.id !== selectedId) return null;
-          retainedReadId = mark.id;
-        } else if (retainedReadId === mark.id) retainedReadId = null;
+          retainedRead = { id: mark.id, mark };
+        } else if (retainedRead?.id === mark.id) retainedRead = null;
       }
       return { ...row, ...mark };
     });
@@ -893,6 +941,24 @@ export function openThreadInbox(
     );
   }
   return {
+    previewReadRow(id: string, through: number) {
+      if (closed) return;
+      const preview = { id, through };
+      previewReads = [...previewReads, preview];
+      publish();
+      return () => {
+        if (!previewReads.includes(preview)) return;
+        previewReads = previewReads.filter(
+          (candidate) => candidate !== preview,
+        );
+        if (!previewReads.some((entry) => entry.id === id)) {
+          observedDuringPreview.delete(id);
+          if (retainedRead?.id === id && !retainedRead.mark)
+            clearRetainedRead();
+        }
+        if (!closed) publish();
+      };
+    },
     previewUnreadRow(id: string) {
       if (closed || previewUnread.has(id)) return;
       previewUnread = new Set(previewUnread).add(id);
@@ -1048,7 +1114,7 @@ export function openThreadInbox(
     select(id: string | null) {
       if (closed || id === selectedId) return;
       selectedId = id;
-      const changed = Boolean(retainedReadId);
+      const changed = Boolean(retainedRead);
       clearRetainedRead();
       pruneRoots();
       if (changed) publish();
@@ -1084,11 +1150,7 @@ export function openThreadInbox(
     observeRead(mark: Read) {
       const changed = tabs.some((filter) =>
         pages[filter].rows?.some(
-          (row) =>
-            row.id === mark.id &&
-            (row.lastViewedAt !== mark.lastViewedAt ||
-              row.unreadReplies !== mark.unreadReplies ||
-              row.unreadMentions !== mark.unreadMentions),
+          (row) => row.id === mark.id && !sameRead(row, mark),
         ),
       );
       if (changed) void confirmRead(mark);
@@ -1100,7 +1162,7 @@ export function openThreadInbox(
         void this.confirmUnfollow(id);
     },
     confirmUnfollow(id: string) {
-      if (retainedReadId === id) retainedReadId = null;
+      if (retainedRead?.id === id) retainedRead = null;
       return afterConfirmation((row) => (row.id === id ? null : row));
     },
     confirmFollow() {
@@ -1125,6 +1187,7 @@ export function openThreadInbox(
     close() {
       if (closed) return;
       closed = true;
+      previewReads = [];
       selectedId = null;
       cancelReads();
       reset("idle");

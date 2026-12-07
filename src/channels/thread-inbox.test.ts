@@ -1500,3 +1500,193 @@ test("a local confirmation reissues the remote refresh for an adjacent thread", 
   expect(account.readFollowedThreads).toHaveBeenCalledTimes(3);
   view.close();
 });
+
+test("a pending live row never subtracts a second read from signed team totals", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a, b]));
+  await view.show("followed");
+  const finish = view.previewReadRow(a.id, a.lastReplyAt);
+  const remaining = {
+    ...totals,
+    totalUnreadThreads: 1,
+    totalUnreadMentions: 1,
+  };
+  account.readFollowedThreadTotals.mockResolvedValue(remaining);
+  const delayed = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(delayed.promise);
+  const refresh = view.refreshReadState();
+  try {
+    await vi.waitFor(() =>
+      expect(view.getSnapshot().totals.status).toBe("ready"),
+    );
+    expect(view.getSnapshot().totals.value).toEqual(remaining);
+    expect(view.getSnapshot().previewReads).toEqual([
+      { id: a.id, through: a.lastReplyAt },
+    ]);
+  } finally {
+    delayed.resolve(page([a, b]));
+    await refresh;
+    finish?.();
+  }
+});
+
+test("a live receipt preserves a newer unread row outside the verified window until refresh", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.show("followed");
+  const pending = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(pending.promise);
+  const mark = {
+    id: a.id,
+    lastViewedAt: a.lastReplyAt + 1,
+    unreadMentions: 0,
+    unreadReplies: 0,
+  };
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...totals,
+    totalUnreadThreads: 0,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  });
+  const refresh = view.confirmRead(mark, a.lastReplyAt - 1);
+  try {
+    expect(view.getSnapshot().page.rows?.[0]?.unreadReplies).toBe(
+      a.unreadReplies,
+    );
+  } finally {
+    pending.resolve(page([{ ...a, ...mark }]));
+    await refresh;
+  }
+  expect(view.getSnapshot().page.rows?.[0]).toMatchObject(mark);
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(0);
+});
+
+test.each(["confirmed", "cancelled", "deselected"] as const)(
+  "a selected unread row survives an omitted live preview until %s",
+  async (outcome) => {
+    const { account, view } = setup();
+    account.readFollowedThreads
+      .mockResolvedValueOnce(page([c, a, b]))
+      .mockResolvedValue(page([c, b]));
+    await view.show("unread");
+    view.select(a.id);
+    const finish = view.previewReadRow(a.id, a.lastReplyAt);
+    await view.refreshReadState();
+    expect(view.getSnapshot().page.rows?.map((r) => r.id)).toEqual([
+      c.id,
+      a.id,
+      b.id,
+    ]);
+    if (outcome === "confirmed")
+      await view.confirmRead(
+        {
+          id: a.id,
+          lastViewedAt: a.lastReplyAt + 1,
+          unreadReplies: 0,
+          unreadMentions: 0,
+        },
+        a.lastReplyAt,
+      );
+    if (outcome === "deselected") view.select(b.id);
+    finish?.();
+    expect(view.getSnapshot().page.rows?.map((r) => r.id)).toEqual(
+      outcome === "confirmed" ? [c.id, a.id, b.id] : [c.id, b.id],
+    );
+    view.select(null);
+    expect(view.getSnapshot().page.rows?.map((r) => r.id)).toEqual([
+      c.id,
+      b.id,
+    ]);
+  },
+);
+
+test.each(["followed", "unread"] as const)(
+  "in %s a manual unread from another client survives an earlier live receipt at the same last reply",
+  async (tab) => {
+    const { account, view } = setup();
+    const remote = {
+      ...a,
+      lastViewedAt: 39,
+      unreadReplies: 3,
+      unreadMentions: 1,
+    };
+    const signed = {
+      id: a.id,
+      lastViewedAt: 55,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    };
+    account.readFollowedThreads
+      .mockResolvedValueOnce(page([a]))
+      .mockResolvedValue(page([remote]));
+    await view.show(tab);
+    view.select(a.id);
+    const finish = view.previewReadRow(a.id, a.lastReplyAt);
+    await view.refreshReadState();
+    const pending = deferred<Page>();
+    account.readFollowedThreads.mockReturnValueOnce(pending.promise);
+    const confirmation = view.confirmRead(signed, a.lastReplyAt);
+    finish?.();
+    try {
+      expect(view.getSnapshot().page.rows).toEqual([remote]);
+      view.select(null);
+      expect(view.getSnapshot().page.rows).toEqual([remote]);
+      expect(view.getSnapshot().page.status).toBe("loading");
+    } finally {
+      pending.resolve(page([remote]));
+      await confirmation;
+    }
+    expect(view.getSnapshot().page.rows).toEqual([remote]);
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(3);
+  },
+);
+
+test("a late partial receipt preserves newer signed reply and mention counts", async () => {
+  const { account, view } = setup();
+  const newer = {
+    ...a,
+    lastViewedAt: 51,
+    lastReplyAt: 100,
+    unreadReplies: 2,
+    unreadMentions: 1,
+  };
+  account.readFollowedThreads.mockResolvedValue(page([newer]));
+  await view.show("followed");
+  const pending = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(pending.promise);
+  const refresh = view.confirmRead(
+    { id: a.id, lastViewedAt: 51, unreadReplies: 1, unreadMentions: 0 },
+    50,
+  );
+  try {
+    expect(view.getSnapshot().page.rows?.[0]).toEqual(newer);
+  } finally {
+    pending.resolve(page([newer]));
+    await refresh;
+  }
+});
+
+test("the selected unread row stays read in its slot when verification omits newer activity covered by the receipt", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a, b, c]))
+    .mockResolvedValue(page([a, c]));
+  await view.show("unread");
+  view.select(b.id);
+  const finish = view.previewReadRow(b.id, b.lastReplyAt - 1);
+  const mark = {
+    id: b.id,
+    lastViewedAt: b.lastReplyAt + 1,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  };
+  const verified = view.confirmRead(mark, b.lastReplyAt - 1);
+  finish?.();
+  await verified;
+  expect(view.getSnapshot().page.rows?.map((r) => r.id)).toEqual([
+    a.id,
+    b.id,
+    c.id,
+  ]);
+  expect(view.getSnapshot().page.rows?.[1]).toMatchObject(mark);
+});

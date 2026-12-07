@@ -243,14 +243,15 @@ export function accountFollowedThreads(
     markFollowedThreadRead(
       teamId: string,
       threadId: string,
-      readAt?: number,
+      readAt?: number | (() => number | undefined),
       signal?: AbortSignal,
       onNativeSend?: () => void,
     ) {
       return write(
         threadId,
         async (options) => {
-          const timestamp = readAt === undefined ? Date.now() : readAt;
+          const timestamp =
+            (typeof readAt === "function" ? readAt() : readAt) ?? Date.now();
           if (!isMattermostId(threadId) || !isMattermostTime(timestamp, 1))
             throw new TypeError("Invalid Mattermost thread read target.");
           const response = await api.updateThreadReadForUserRaw(
