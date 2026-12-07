@@ -390,6 +390,7 @@ function mount(
   ];
   const profileRefresh = mockedProfileRefresh(storedProfiles);
   const connection = {
+    canDecodeAttachments: buildPlatform.targetPlatform !== "linux",
     openCardImageView: vi.fn<Connection["openCardImageView"]>(),
     observeChannelEvents: vi
       .fn<Connection["observeChannelEvents"]>()
@@ -14812,13 +14813,22 @@ test.skipIf(buildPlatform.targetPlatform !== "linux")(
 test.skipIf(buildPlatform.targetPlatform !== "linux")(
   "Linux removes a retained file and saves the edit without offering file selection",
   async () => {
-    const retained = ["a".repeat(26)];
+    const retained = ["a".repeat(26), "b".repeat(26)];
+    const files = retained.map((id, i) => ({
+      id,
+      name: i ? "second.zip" : "first.zip",
+      size: 25,
+    }));
     const { openEdit } = readyEditFiles(retained);
     const account = mount(true, true, {
-      contents: { message: root.message, attachments: { fileIds: retained } },
+      contents: {
+        message: root.message,
+        attachments: { fileIds: retained, files },
+      },
       directoryPermissions: [...ownPostRights, "upload_file"],
       fileActions: { openEdit },
     });
+    account.readPostFiles.mockResolvedValue(files);
     account.editOwnPostMessage.mockResolvedValue({
       ...localRoot(),
       kind: "save",
@@ -14835,7 +14845,13 @@ test.skipIf(buildPlatform.targetPlatform !== "linux")(
     if (!field.form) throw Error("Missing message editor");
     const form = within(field.form);
     expect(form.queryByRole("button", { name: "Attach a file" })).toBeNull();
-    fireEvent.click(await form.findByRole("button", { name: /^Remove / }));
+    const first = await form.findByRole("button", { name: "Remove first.zip" });
+    first.focus();
+    fireEvent.click(first);
+    const second = form.getByRole("button", { name: "Remove second.zip" });
+    await waitFor(() => expect(document.activeElement).toBe(second));
+    fireEvent.click(second);
+    await waitFor(() => expect(document.activeElement).toBe(field));
     await waitFor(() =>
       expect(form.queryByRole("button", { name: /^Remove / })).toBeNull(),
     );

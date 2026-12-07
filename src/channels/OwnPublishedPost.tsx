@@ -526,7 +526,7 @@ export function OwnPostInlineEditor({
                             const next =
                               adjacent &&
                               owner?.querySelector<HTMLButtonElement>(
-                                `[data-retained-file="${CSS.escape(adjacent)}"] button`,
+                                `[data-retained-file="${CSS.escape(adjacent)}"] button:enabled:not([aria-disabled="true"])`,
                               );
                             (next || field.current).focus({
                               preventScroll: true,

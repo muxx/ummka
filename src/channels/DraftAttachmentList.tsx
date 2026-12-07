@@ -179,9 +179,11 @@ function AttachmentTile({
   const canOpen =
     pane?.canOpenFile(descriptor) &&
     (!local || !!pane.connection.openDraftPreview);
+  const imagePreview =
+    image && imageAccount && (!pane || pane.connection.canDecodeAttachments);
   const content = (
     <>
-      {imageAccount && image ? (
+      {imagePreview ? (
         <DraftThumbnail account={imageAccount} file={file} />
       ) : (
         <DraftFileIcon name={image ? "image" : "document"} />
@@ -203,7 +205,7 @@ function AttachmentTile({
     <li
       className="draft-attachment"
       data-draft-file={file.id}
-      data-thumbnail={(Boolean(imageAccount) && image) || undefined}
+      data-thumbnail={Boolean(imagePreview) || undefined}
       data-state={active ? "uploading" : failed ? "failed" : "ready"}
     >
       <button
@@ -437,7 +439,7 @@ export function DraftAttachmentList<File extends DraftAttachment>({
                       )
                     : undefined;
                   const button = tile?.querySelector<HTMLButtonElement>(
-                    "button.draft-attachment__name, button.draft-attachment__remove",
+                    'button:enabled:not([aria-disabled="true"])',
                   );
                   (button || input).focus({ preventScroll: true });
                 });

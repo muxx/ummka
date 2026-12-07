@@ -40,6 +40,7 @@ function fixture() {
     readChannelFile: vi.fn<WorkspaceConnection["readChannelFile"]>(),
     readPostFiles: vi.fn<WorkspaceConnection["readPostFiles"]>(),
     observeOriginal: vi.fn<WorkspaceConnection["observeOriginal"]>(),
+    canDecodeAttachments: true,
     openCachedPdf: vi.fn<WorkspaceConnection["openCachedPdf"]>(),
   };
   const open = vi.fn(),

@@ -1551,12 +1551,14 @@ test("opens a native account by installation and user ID", async () => {
   const supportsMediaActions = ["darwin", "android"].includes(
     process.env.TAURI_ENV_PLATFORM ?? "",
   );
+  expect(connection.canDecodeAttachments).toBe(supportsMediaActions);
   expect(Object.keys(connection).sort()).toEqual([
     "acquireOriginal",
     "addOwnPostAcknowledgement",
     "addOwnReaction",
     "applyChannelPostEvents",
     "basePath",
+    "canDecodeAttachments",
     "changeOwnMembership",
     "changeTeamChannelArchive",
     "checkChannelMember",

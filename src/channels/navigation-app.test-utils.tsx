@@ -247,6 +247,7 @@ export function fixture({
     .mockResolvedValue({ ids: new Set([root.id, reply.id]), upperBound: 2 });
   const profileRefresh = mockedProfileRefresh();
   const account = {
+    canDecodeAttachments: true,
     getSavedPostPresentation: savedPosts.getPresentation,
     getSavedPostState: savedPosts.get,
     getSavedPostUpperBound: savedPosts.getUpperBound,
