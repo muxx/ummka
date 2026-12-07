@@ -29,6 +29,7 @@ import {
   type Offer,
   openInstallSettings,
 } from "./client";
+import * as telemetry from "./telemetry";
 
 vi.mock("../build-platform", () => ({
   isAndroid: true,
@@ -545,4 +546,37 @@ test("starting installation in Settings restores the dismissed card through fail
   await act(async () => fail(Error("installation failed")));
   fireEvent.click(await visible.findByRole("button", { name: "Retry" }));
   await waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(2));
+});
+
+test("the app usage setting persists opt-out and manual updates remain available", async () => {
+  const configured = vi
+    .spyOn(telemetry, "statisticsConfigured", "get")
+    .mockReturnValue(true);
+  vi.mocked(checkUpdate).mockResolvedValue(null);
+  try {
+    render(
+      <AppUpdates language="en">
+        <UpdateSettings language="en" />
+      </AppUpdates>,
+    );
+    const box = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "Share app usage analytics",
+    });
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    expect(telemetry.sharesUpdateStatistics()).toBe(false);
+    await waitFor(() => expect(checkUpdate).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    await waitFor(() => expect(checkUpdate).toHaveBeenCalledWith("manual"));
+    cleanup();
+    render(
+      <AppUpdates language="en">
+        <UpdateSettings language="en" />
+      </AppUpdates>,
+    );
+    expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
+  } finally {
+    localStorage.clear();
+    configured.mockRestore();
+  }
 });

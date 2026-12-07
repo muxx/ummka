@@ -192,13 +192,13 @@ export function UpdateSettings({
                   }}
                 />{" "}
                 {ru
-                  ? "Отправлять статистику проверок обновлений"
-                  : "Share update check statistics"}
+                  ? "Отправлять аналитику использования приложения"
+                  : "Share app usage analytics"}
               </label>
               <p>
                 {ru
-                  ? "PostHog получает случайный ID установки, версию Ummka, платформу и способ проверки."
-                  : "PostHog receives a random installation ID, the Ummka version, platform, and whether the check was manual or automatic."}
+                  ? "Статистика по версиям приложения и операционным системам. Данные аккаунта и переписка не отправляются."
+                  : "Usage statistics by app version and operating system. Account details and conversations are never sent."}
               </p>
               {saveFailed && (
                 <p role="alert">
