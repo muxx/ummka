@@ -1,5 +1,5 @@
-import { isAndroid } from "../../src/build-platform.ts";
 import { invoke } from "@tauri-apps/api/core";
+import { isAndroid } from "../../src/build-platform.ts";
 import type {
   ChannelPostChange,
   PostNotificationMetadata,
@@ -188,6 +188,8 @@ export async function checkWindowEvents(
       return;
     }
     if (notice.kind === "followedThreadsChanged") {
+      if (!isAndroid && applying)
+        throw Error("overlapping account notifications");
       if (notice.change === "following") {
         if (
           !updatedThread ||
