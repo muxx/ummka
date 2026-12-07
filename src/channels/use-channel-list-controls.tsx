@@ -94,9 +94,12 @@ export function useChannelListControls<Row>({
           last.current ??
           cards?.item(cards.length - 1) ??
           heading.current);
-    (target?.querySelector<HTMLElement>("button") ?? target)?.focus({
-      preventScroll: true,
-    });
+    const focusTarget = target?.hasAttribute("data-channel-list-row")
+      ? (target.querySelector<HTMLButtonElement>(
+          'button:enabled:not([aria-disabled="true"])',
+        ) ?? (target.hasAttribute("tabindex") ? target : heading.current))
+      : target;
+    focusTarget?.focus({ preventScroll: true });
   }, [
     first,
     heading,
