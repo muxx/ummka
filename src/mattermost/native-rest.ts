@@ -368,7 +368,7 @@ export type ReadStateCheck = (
   read: (signal: AbortSignal) => Promise<unknown>,
   delivery: AbortSignal,
   onDenied?: (error: ResponseError, active: AbortSignal) => void,
-  completion?: "throughRetries" | "afterChannelWrites",
+  completion?: "throughRetries" | "afterChannelWrites" | "postActivity",
 ) => Promise<void>;
 
 export type AccountSignOut =

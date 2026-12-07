@@ -30,7 +30,16 @@ export function createReadStateChecks(
   report: (error: unknown) => void,
   onTeamDenied?: () => void,
 ): ReadStateCheck {
-  const pending = new Map<string, AbortController>();
+  type Work = {
+    read: Parameters<ReadStateCheck>[1];
+    onDenied: Parameters<ReadStateCheck>[3];
+  };
+  type Pending = {
+    controller: AbortController;
+    afterWrites: boolean;
+    trailing?: Work;
+  };
+  const pending = new Map<string, Pending>();
   const schedule: ReadStateCheck = async (
     key,
     read,
@@ -40,9 +49,19 @@ export function createReadStateChecks(
   ) => {
     owner.throwIfAborted();
     delivery.throwIfAborted();
-    pending.get(key)?.abort();
+    const previous = pending.get(key);
+    if (completion === "postActivity" && previous?.afterWrites) {
+      previous.trailing = { read, onDenied };
+      return;
+    }
+    previous?.controller.abort();
     const attempt = new AbortController();
-    pending.set(key, attempt);
+    const entry: Pending = {
+      controller: attempt,
+      afterWrites:
+        completion === "afterChannelWrites" || completion === "postActivity",
+    };
+    pending.set(key, entry);
     const waitForRetries = completion === "throughRetries";
     const active = AbortSignal.any(
       waitForRetries
@@ -50,7 +69,7 @@ export function createReadStateChecks(
         : [owner, attempt.signal],
     );
     function finish() {
-      if (pending.get(key) === attempt) pending.delete(key);
+      if (pending.get(key) === entry) pending.delete(key);
     }
     async function check(signal: AbortSignal, delay: number) {
       try {
@@ -101,12 +120,20 @@ export function createReadStateChecks(
           if (pause > 0) delay = Math.min(30_000, delay * 2);
           await afterPending(
             async () => {
+              if (entry.trailing) {
+                read = entry.trailing.read;
+                onDenied = entry.trailing.onDenied;
+                entry.trailing = undefined;
+              }
               next = await check(active, delay);
             },
             key.startsWith("channel/")
               ? [key.slice("channel/".length)]
               : undefined,
           );
+          // A post during the request needs a later count. A failed request
+          // already has a retry, including any server-specified delay.
+          if (next === null && entry.trailing) next = 0;
         }
       } catch (error) {
         if (!active.aborted) throw error;
@@ -116,7 +143,7 @@ export function createReadStateChecks(
     }
     // The account owns this addressed check once the socket delivers it.
     // Its write barrier must never hold the receipt for the next notice.
-    if (completion === "afterChannelWrites") {
+    if (entry.afterWrites) {
       void retry(0).catch(report);
       return;
     }

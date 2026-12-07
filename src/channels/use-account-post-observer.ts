@@ -105,7 +105,11 @@ export function useAccountPostObserver(
       | { controller: AbortController; signal: AbortSignal }
       | undefined;
 
-    function readCatalogs(ids: readonly string[] | null, signal: AbortSignal) {
+    function readCatalogs(
+      ids: readonly string[] | null,
+      signal: AbortSignal,
+      completion: NonNullable<Parameters<ReadStateCheck>[4]>,
+    ) {
       const state = readSettings();
       const team = state?.preferredTeam;
       if (!team) return;
@@ -117,13 +121,7 @@ export function useAccountPostObserver(
           signal,
           visits.publishMany,
           (key, read, delivery, denied) =>
-            state.check(
-              key,
-              read,
-              delivery,
-              denied,
-              ids === null ? "throughRetries" : "afterChannelWrites",
-            ),
+            state.check(key, read, delivery, denied, completion),
           (id) => {
             const target = catalog.current;
             return target?.teamId === id ? target.view : undefined;
@@ -144,7 +142,7 @@ export function useAccountPostObserver(
       const run = { controller, signal };
       unfinished = run;
       if (signal.aborted) return;
-      void Promise.resolve(readCatalogs(null, signal))
+      void Promise.resolve(readCatalogs(null, signal, "throughRetries"))
         .catch((error) => {
           if (!signal.aborted) readSettings()?.report(error);
         })
@@ -165,7 +163,9 @@ export function useAccountPostObserver(
 
     function refreshPostChannels(ids: string[]) {
       if (ids.length)
-        void Promise.resolve(readCatalogs(ids, owner.signal)).catch((error) => {
+        void Promise.resolve(
+          readCatalogs(ids, owner.signal, "postActivity"),
+        ).catch((error) => {
           if (!owner.signal.aborted) readSettings()?.report(error);
         });
     }
@@ -239,7 +239,7 @@ export function useAccountPostObserver(
         await reconcileReadScopes(signal, [
           applyWorkspace(notice, delivery),
           ids
-            ? readCatalogs(ids, signal)
+            ? readCatalogs(ids, signal, "afterChannelWrites")
             : reconcileMountedProfiles(current, signal, sessionIssue),
         ]);
         signal.throwIfAborted();

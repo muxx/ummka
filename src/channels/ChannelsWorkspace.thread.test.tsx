@@ -17568,6 +17568,70 @@ test.each([0, 1])(
   },
 );
 
+test("the neighboring channel shows its first unread count while newer post batches are still arriving", async () => {
+  const account = mount(true, true, { accountEvents: true, second: true });
+  await screen.findByText(root.message);
+  const saved: TeamSidebar = await account.readTeamSidebar();
+  const row = saved.data.channels.find((r) => r.id === design);
+  if (!row) throw Error("Missing neighboring channel");
+  const receipt = channelReadReceipt({
+    channel: {
+      ...row,
+      totalMsgCount: 10,
+      totalMsgCountRoot: 10,
+      msgCount: 9,
+      msgCountRoot: 9,
+      lastViewedAt: 50,
+    },
+    memberOrder: "55",
+    totalOrder: "55",
+  });
+  const first = deferred<void>(),
+    trailing = deferred<void>();
+  const signals: AbortSignal[] = [];
+  account.refreshReadSidebars.mockImplementation(
+    async (_team, _ids, delivery, publish, check) => {
+      await check(
+        `channel/${design}`,
+        async (signal) => {
+          signals.push(signal);
+          await (signals.length === 1 ? first : trailing).promise;
+          signal.throwIfAborted();
+          publish([receipt]);
+        },
+        delivery,
+      );
+    },
+  );
+  const post = () =>
+    act(() =>
+      account.deliverAccountNotice({
+        kind: "posts",
+        changes: [{ ...liveRoot, channelId: design }],
+      }),
+    );
+  try {
+    await post();
+    await waitFor(() => expect(signals).toHaveLength(1));
+    for (let i = 0; i < 8; i++) await post();
+    expect(signals[0].aborted).toBe(false);
+    await act(async () => first.resolve());
+    await waitFor(() =>
+      expect(
+        document
+          .querySelector(".sidebar-conversation-row:not([aria-current])")
+          ?.hasAttribute("data-unread"),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(signals).toHaveLength(2));
+  } finally {
+    await act(async () => {
+      first.resolve();
+      trailing.resolve();
+    });
+  }
+});
+
 test("a compact thread covers its channel timeline for live sidebar marks", async () => {
   vi.stubGlobal("innerWidth", 390);
   vi.stubGlobal("innerHeight", 844);
