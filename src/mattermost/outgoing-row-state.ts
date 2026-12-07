@@ -15,7 +15,7 @@ type RowState = (
   | SavedOutcome
   | { kind: "previousLogin"; outcome: SavedOutcome }
   | { kind: "delivered"; postId: string }
-  | { kind: "sending" }
+  | { kind: "sending"; startedAt: number }
 ) & {
   /** Absent actions are hidden. False keeps a network action visible while offline. */
   actions: Readonly<Partial<Record<Action, boolean>>>;
@@ -23,7 +23,7 @@ type RowState = (
 
 export function outgoingRowState(
   post: PendingPost,
-  sending: boolean,
+  startedAt: number | undefined,
   online: boolean,
 ): RowState {
   if (post.confirmedPostId !== null)
@@ -44,7 +44,8 @@ export function outgoingRowState(
       ...outcome,
       actions: { edit: true, sendEdited: online, dismiss: true },
     };
-  if (sending && !outcome.retryRefusal) return { kind: "sending", actions: {} };
+  if (startedAt !== undefined && !outcome.retryRefusal)
+    return { kind: "sending", startedAt, actions: {} };
   return {
     ...outcome,
     actions: {

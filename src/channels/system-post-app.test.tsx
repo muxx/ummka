@@ -2234,7 +2234,7 @@ test("offline startup keeps the outbox read when the selected channel history ar
     });
   Object.assign(account, {
     getOutgoingPostState: (post: PendingPost) =>
-      outgoingRowState(post, false, false),
+      outgoingRowState(post, undefined, false),
   });
   await waitFor(() => expect(account.readPendingPosts).toHaveBeenCalledOnce());
   await act(async () => history.resolve());

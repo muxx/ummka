@@ -2,8 +2,10 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -200,6 +202,46 @@ function ReplyCount({
   );
 }
 
+function SendingClock({
+  startedAt,
+  locale,
+}: {
+  startedAt: number;
+  locale: EntryLanguage;
+}) {
+  const deadline = startedAt + 3_000;
+  const [visible, setVisible] = useState(() => performance.now() >= deadline);
+  useEffect(() => {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
+      setVisible(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setVisible(true), remaining);
+    return () => window.clearTimeout(timer);
+  }, [deadline]);
+  if (!visible) return null;
+  return (
+    <span
+      className="timeline-sending"
+      role="img"
+      aria-label={outgoingCopy[locale].sending}
+    >
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        aria-hidden="true"
+      >
+        <circle cx="8" cy="8" r="6" />
+        <path d="M8 4v4l3 2" />
+      </svg>
+    </span>
+  );
+}
+
 export function TimelinePost({
   post: stored,
   locale,
@@ -275,9 +317,7 @@ export function TimelinePost({
   const profileFocus = useEventProfileFocus(post.id, eventMembers);
   const person = author(post.userId);
   const customStatus = useCustomUserStatus(
-    !system && !continuation && !post.outgoing && !person?.isBot
-      ? person?.profile
-      : undefined,
+    !system && !continuation && !person?.isBot ? person?.profile : undefined,
     locale,
   );
   const workspaceProfiles = useContext(PublishedMentionProfiles);
@@ -332,20 +372,11 @@ export function TimelinePost({
       ? `${titleDate.format(when)}, ${stamp.label}`
       : undefined;
   const sending = post.outgoing?.state.kind === "sending" && (
-    <span className="timeline-sending" role="status">
-      <svg
-        width="12"
-        height="12"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        aria-hidden="true"
-      >
-        <circle cx="8" cy="8" r="6" />
-        <path d="M8 4v4l3 2" />
-      </svg>
-      <span className="inbox-sr">{outgoingCopy[locale].sending}</span>
-    </span>
+    <SendingClock
+      key={post.outgoing.attempt}
+      startedAt={post.outgoing.state.startedAt}
+      locale={locale}
+    />
   );
   const recovery =
     post.outgoing &&
@@ -370,7 +401,7 @@ export function TimelinePost({
       description={stampTitle}
       continuation={continuation}
     >
-      {sending}
+      {!continuation && sending}
     </PostTimestamp>
   );
   const showCount = Boolean(summary && summary.replyCount > 0);
@@ -526,7 +557,10 @@ export function TimelinePost({
       {system && !post.outgoing ? (
         <EventIcon type={post.type} />
       ) : continuation ? (
-        sending || timestamp
+        <>
+          {timestamp}
+          {sending}
+        </>
       ) : (
         <div className="timeline-avatar" aria-hidden="true">
           {avatar}
@@ -534,7 +568,7 @@ export function TimelinePost({
       )}
       <div className="timeline-post-body">
         <header data-custom-status={customStatus ? "" : undefined}>
-          {!system && !continuation && !post.outgoing ? (
+          {!system && !continuation ? (
             <span className="timeline-author-line">{headerIdentity}</span>
           ) : (
             headerIdentity

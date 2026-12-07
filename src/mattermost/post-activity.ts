@@ -11,10 +11,13 @@ function conversationKey({ channelId, rootId }: Conversation) {
 
 /** Requests owned by one open account connection, including while its views are unmounted. */
 export function createPostActivity() {
-  const active = new Map<string, string>();
+  const active = new Map<string, { topic: string; startedAt: number }>();
   let events: EventTarget | undefined = new EventTarget();
 
   return {
+    startedAt(attempt: Attempt) {
+      return active.get(attemptKey(attempt))?.startedAt;
+    },
     isSending(attempt: Attempt) {
       return active.has(attemptKey(attempt));
     },
@@ -29,7 +32,7 @@ export function createPostActivity() {
       const key = attemptKey(post);
       const topic = conversationKey(post);
       if (events) {
-        active.set(key, topic);
+        active.set(key, { topic, startedAt: performance.now() });
         events.dispatchEvent(new Event(topic));
       }
       return () => {
@@ -39,7 +42,7 @@ export function createPostActivity() {
     close() {
       const target = events;
       events = undefined;
-      const topics = new Set(active.values());
+      const topics = new Set(Array.from(active.values(), ({ topic }) => topic));
       active.clear();
       for (const topic of topics) target?.dispatchEvent(new Event(topic));
     },

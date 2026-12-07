@@ -261,7 +261,7 @@ export function accountDelivery(
     getOutgoingPostState(post: PendingPost) {
       return outgoingRowState(
         post,
-        activity.isSending(post),
+        activity.startedAt(post),
         navigator.onLine !== false,
       );
     },

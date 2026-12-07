@@ -3,12 +3,14 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { isAndroid, isMobile } from "../../src/build-platform.ts";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
+import type { TimelineMessage } from "../../src/channels/conversation-rows.ts";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
 import { PublishedReaderWindow } from "../../src/channels/PublishedReaderWindow.tsx";
 import {
   PostActionScope,
   usePostActionScope,
 } from "../../src/channels/post-action-scope.ts";
+import { TimelinePost } from "../../src/channels/TimelinePost.tsx";
 import { setTimelineScrollTop } from "../../src/channels/timeline-viewport.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
 import "../../src/channels/draft.css";
@@ -556,6 +558,60 @@ export async function checkChannelTimeline() {
           throw Error("The grouped channel clock must clear the message body");
       }
     }
+    const sent = grouped[0];
+    const local = {
+      sequence: 1,
+      pendingId: "pending",
+      attempt: 1,
+      channelId: sent.channelId,
+      rootId: null,
+      message: sent.message,
+      createdAt: sent.createAt,
+      confirmedPostId: null,
+      previousLogin: false,
+      files: [],
+      refusal: null,
+    };
+    function authorPosition(post: TimelineMessage) {
+      flushSync(() =>
+        root.render(
+          <div className="channel-timeline">
+            <TimelinePost
+              post={post}
+              author={author}
+              locale="en"
+              time={new Intl.DateTimeFormat("en", { timeStyle: "short" })}
+            />
+          </div>,
+        ),
+      );
+      const name = host.querySelector("header strong");
+      const row = name?.closest("article");
+      if (!name || !row) throw Error("Missing outgoing author");
+      const range = document.createRange();
+      range.selectNodeContents(name);
+      const glyphs = range.getBoundingClientRect();
+      const bounds = row.getBoundingClientRect();
+      return [
+        glyphs.x - bounds.x,
+        glyphs.y - bounds.y,
+        glyphs.width,
+        bounds.height,
+      ];
+    }
+    const waiting = authorPosition({
+      ...sent,
+      id: local.pendingId,
+      outgoing: {
+        ...local,
+        state: { kind: "sending", startedAt: performance.now(), actions: {} },
+      },
+    });
+    const confirmed = authorPosition(sent);
+    if (
+      waiting.some((value, index) => Math.abs(value - confirmed[index]) > 0.01)
+    )
+      throw Error("Confirming an ordinary post shifted the author's name");
   } finally {
     root.unmount();
     fixture.remove();

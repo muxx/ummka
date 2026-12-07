@@ -702,7 +702,7 @@ function offlineWorkspace() {
     getSavedPostPresentation: () => "loading",
     retireDeliveredPosts: vi.fn().mockResolvedValue(0),
     getOutgoingPostState: (post: PendingPost) =>
-      outgoingRowState(post, false, false),
+      outgoingRowState(post, undefined, false),
     readChannelWindow: vi.fn(async ({ channelId: id }) => ({
       posts: [
         {

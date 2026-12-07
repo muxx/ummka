@@ -679,7 +679,7 @@ function mount(
     ),
     retireDeliveredPosts: vi.fn().mockResolvedValue(0),
     getOutgoingPostState: (post: PendingPost) =>
-      outgoingRowState(post, false, true),
+      outgoingRowState(post, undefined, true),
     subscribeToPostActivity: vi.fn(() => () => {}),
   };
   const viewer = options.viewer ?? userId;
