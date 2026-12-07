@@ -18,7 +18,7 @@ impl SelectedDocument {
     /// Receives a temporary document URI directly from the platform picker.
     pub async fn from_picker_uri(uri: String) -> Result<Arc<Self>, DocumentUnavailable> {
         let info = bridge::describe(&uri).await?;
-        if !info.valid() {
+        if !crate::rest::file_upload::file_name(&info.name) {
             return Err(DocumentUnavailable);
         }
         Ok(Arc::new(Self {

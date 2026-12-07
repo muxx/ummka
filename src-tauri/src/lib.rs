@@ -11,7 +11,6 @@ mod check_link_window;
 #[cfg(all(feature = "webview-check", target_os = "macos"))]
 mod check_thread_wheel;
 pub mod credentials;
-#[cfg(any(target_os = "macos", target_os = "android"))]
 pub mod device_document;
 mod external_post_link;
 pub mod history;
