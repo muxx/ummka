@@ -164,14 +164,16 @@ function doubleTildeStrike(
   source: string,
   lexer: Lexer,
   startsNextToken?: (source: string) => boolean,
+  delimiters = source,
 ): Tokens.Del | undefined {
-  const match = headingInlineRules.del.exec(source);
+  const match = headingInlineRules.del.exec(delimiters);
   if (
     !match ||
     (startsNextToken && !startsNextToken(source.slice(match[0].length)))
   )
     return;
-  const [raw, text] = match;
+  const raw = source.slice(0, match[0].length);
+  const text = raw.slice(2, -2);
   return { type: "del", raw, text, tokens: lexer.inlineTokens(text) };
 }
 
@@ -200,6 +202,7 @@ class PostTokenizer extends Tokenizer {
         source,
         this.lexer,
         this.startsChannelMention,
+        maskedSource.slice(-source.length),
       );
       if (adjacentStrike) return adjacentStrike;
       if (

@@ -41,7 +41,7 @@ test.each([false, true])(
       ...reply,
       rootId: inThread ? reply.rootId : null,
       message:
-        "Напишите в ~Release-notes~. Остальное ~unknown, ~release-notes\\-archive, ~~release-notes~~, `~release-notes`, \\~release-notes и [~release-notes](https://example.test/guide). Ещё ~release\\-notes и ~release-notes:сегодня. Также ~~obsolete~~~release-notes.",
+        "Напишите в ~Release-notes~. Остальное ~unknown, ~release-notes\\-archive, ~~release-notes~~, `~release-notes`, \\~release-notes и [~release-notes](https://example.test/guide). Ещё ~release\\-notes и ~release-notes:сегодня. Также ~~obsolete~~~release-notes.\n\n~~Review `a~~~release-notes` before merging~~",
     };
     const open = vi.fn();
     const serverUrl = "https://chat.example.test/workspace";
@@ -93,6 +93,10 @@ test.each([false, true])(
     expect(ui.container.querySelector("code")?.textContent).toBe(
       "~release-notes",
     );
+    expect(
+      ui.getByText("a~~~release-notes", { selector: "code" }).closest("del")
+        ?.textContent,
+    ).toBe("Review a~~~release-notes before merging");
     link.focus();
     await userEvent.keyboard("{Enter}");
     expect(open).toHaveBeenCalledExactlyOnceWith(href, link);
