@@ -170,6 +170,9 @@
   font-size: 0.75rem;
   margin-top: 10px;
 }
+.appearance-fields p[data-saved] {
+  color: var(--accent);
+}
 .appearance-actions {
   display: flex;
   align-items: center;

@@ -32,16 +32,11 @@ afterEach(() => {
 });
 
 function open(language: "en" | "ru") {
-  const close = vi.fn(),
-    applied = vi.fn();
-  render(
-    <AppearanceEditor language={language} close={close} applied={applied} />,
-  );
-  return { close, applied };
+  render(<AppearanceEditor language={language} />);
 }
 
 test("invalid contrast keeps the dialog open and only valid changes update this mode", () => {
-  const { close, applied } = open("en");
+  open("en");
   const selected = screen.getByLabelText<HTMLInputElement>("Selected channel");
   const apply = screen.getByRole("button", { name: "Apply colors" });
   fireEvent.change(selected, {
@@ -51,7 +46,7 @@ test("invalid contrast keeps the dialog open and only valid changes update this 
   expect(screen.getByRole("status").textContent).toBe(
     "The selected channel blends into the navigation. Make the selected channel lighter or darker.",
   );
-  expect(close).not.toHaveBeenCalled();
+
   expect(device.settings.palettes.light).toEqual(auroraColors.light);
   fireEvent.click(screen.getByRole("button", { name: "Dark" }));
   expect(selected.value).toBe(auroraColors.dark.selected);
@@ -60,8 +55,8 @@ test("invalid contrast keeps the dialog open and only valid changes update this 
   });
   fireEvent.click(apply);
   expect(device.settings.palettes.dark.notification).toBe("#eeeecc");
-  expect(applied).toHaveBeenCalledWith("Custom colors applied");
-  expect(close).toHaveBeenCalledOnce();
+  expect(screen.getByRole("status").textContent).toBe("Custom colors applied");
+  expect(screen.getByRole("button", { name: "Apply colors" })).toBe(apply);
 });
 
 test.each([
@@ -122,7 +117,7 @@ test.each([
 ] as const)(
   "explains the rejected %s field %s with %s",
   (language, label, value, message) => {
-    const { close, applied } = open(language);
+    open(language);
     const field = screen.getByLabelText<HTMLInputElement>(label);
     const original = field.value;
     const apply = screen.getByRole("button", {
@@ -133,12 +128,11 @@ test.each([
     expect(screen.getByRole("status").textContent).toBe(message);
     expect(field.value).toBe(value);
     expect(device.settings.palettes.light).toEqual(auroraColors.light);
-    expect(applied).not.toHaveBeenCalled();
-    expect(close).not.toHaveBeenCalled();
+
     fireEvent.change(field, { target: { value: original } });
     expect(screen.getByRole("status").textContent).toBe("");
     fireEvent.click(apply);
-    expect(close).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status").dataset.saved).toBe("true");
   },
 );
 
@@ -163,7 +157,7 @@ test("each failed apply reveals feedback within the form and keeps button focus"
 });
 
 test("an open editor tracks another window and keeps a failed save available for retry", () => {
-  const { close, applied } = open("ru");
+  open("ru");
   const other = startAppearance(window);
   try {
     other.setAppearance("dark");
@@ -189,12 +183,11 @@ test("an open editor tracks another window and keeps a failed save available for
     expect(screen.getByRole("status").textContent).toContain(
       "Не удалось сохранить",
     );
-    expect(close).not.toHaveBeenCalled();
-    expect(applied).not.toHaveBeenCalled();
+
     expect(field.value).toBe("#aaffdd");
     fireEvent.click(apply);
     expect(device.settings.palettes.dark.presence).toBe("#aaffdd");
-    expect(close).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status").dataset.saved).toBe("true");
   } finally {
     other.dispose();
   }

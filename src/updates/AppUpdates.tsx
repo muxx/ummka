@@ -129,7 +129,7 @@ export function UpdateEntry({ ref }: { ref?: Ref<HTMLButtonElement> }) {
   return (
     <button
       type="button"
-      className="entry-secondary"
+      className="form-action"
       ref={ref}
       disabled={update.installing}
       onClick={update.manual}
@@ -168,7 +168,7 @@ export function UpdateSettings({
           {notice?.action && (
             <button
               type="button"
-              className="entry-secondary"
+              className="form-action"
               ref={actionRef}
               aria-disabled={update.refreshing || !notice.run || undefined}
               onClick={() => {

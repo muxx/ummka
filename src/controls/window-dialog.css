@@ -4,6 +4,50 @@
   --window-dialog-safe-bottom: env(safe-area-inset-bottom);
   --window-dialog-safe-left: env(safe-area-inset-left);
 }
+/* Shared actions for settings and profile forms. */
+.window-dialog .form-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 8px 13px;
+  border: 1px solid var(--strong-divider);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 0.83rem;
+  font-weight: 600;
+  line-height: normal;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .window-dialog
+    .form-action:where(:not([data-tone])):hover:not(
+      :disabled,
+      [aria-disabled="true"]
+    ) {
+    background: var(--row-hover);
+  }
+}
+.window-dialog .form-action:is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.window-dialog .form-action[data-tone="danger"] {
+  border-color: transparent;
+  background: var(--danger-fill);
+  color: var(--on-danger);
+}
+.window-dialog .form-action[data-tone="primary"] {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.window-dialog[data-platform] .form-action {
+  min-height: 44px;
+}
 .window-dialog[data-presentation="alert"] {
   box-sizing: border-box;
   width: min(340px, calc(100% - 32px));

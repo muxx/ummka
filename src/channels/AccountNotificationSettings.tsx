@@ -276,7 +276,7 @@ export function AccountNotificationSettings({
               : "Couldn’t load your settings."}{" "}
             <button
               type="button"
-              className="entry-secondary"
+              className="form-action"
               onClick={() => {
                 beforeRetry?.();
                 retry();
@@ -414,7 +414,7 @@ export function AccountNotificationSettings({
                     : `Couldn’t save “${title}”.`}{" "}
                   <button
                     type="button"
-                    className="entry-secondary"
+                    className="form-action"
                     aria-label={ru ? `Повторить: ${title}` : `Retry: ${title}`}
                     disabled={disabled || !available(change.kind)}
                     onClick={() => {

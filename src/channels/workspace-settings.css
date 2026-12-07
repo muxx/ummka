@@ -244,7 +244,7 @@
   padding-top: 8px;
   border-top: 1px solid var(--divider);
 }
-.workspace-settings__panel > .settings-group ~ .settings-group {
+.workspace-settings__panel .settings-group + .settings-group {
   margin-top: 16px;
   padding-top: 8px;
   border-top: 1px solid var(--divider);
@@ -253,16 +253,16 @@
 /* Select rows: label and reason on the left, the field on the right. */
 .workspace-settings__panel .window-select {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(176px, 256px);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: 2px 16px;
+  gap: 6px;
   min-height: 40px;
   padding: 6px 8px;
 }
 .workspace-settings__panel
   .settings-fields[data-page="messages"]
   .window-select {
-  grid-template-columns: minmax(0, 1fr) minmax(176px, 292px);
+  --settings-picker-width: 292px;
 }
 .workspace-settings__panel .window-select__label {
   grid-column: 1;
@@ -271,13 +271,26 @@
   line-height: 1.4;
 }
 .workspace-settings__panel .window-select > .window-select__trigger {
-  grid-column: 2;
-  grid-row: 1;
+  order: 1;
 }
-.workspace-settings__panel
-  .window-select:has(> .window-select__reason)
-  > .window-select__trigger {
-  grid-row: 1 / span 2;
+@container (min-width: 521px) {
+  .workspace-settings__panel .window-select {
+    grid-template-columns: minmax(0, 1fr) minmax(
+        176px,
+        var(--settings-picker-width, 256px)
+      );
+    gap: 2px 16px;
+  }
+  .workspace-settings__panel .window-select > .window-select__trigger {
+    grid-column: 2;
+    grid-row: 1;
+    order: 0;
+  }
+  .workspace-settings__panel
+    .window-select:has(> .window-select__reason)
+    > .window-select__trigger {
+    grid-row: 1 / span 2;
+  }
 }
 .workspace-settings__panel .window-select__trigger[aria-disabled="true"] {
   opacity: 0.6;
@@ -395,34 +408,6 @@
   white-space: nowrap;
 }
 
-/* Standard secondary actions in all settings sections. */
-.workspace-settings__panel .entry-secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 8px 13px;
-  border: 1px solid var(--strong-divider);
-  border-radius: 6px;
-  background: var(--canvas);
-  color: var(--text);
-  font-size: 0.83rem;
-  font-weight: 600;
-  line-height: normal;
-}
-@media (hover: hover) {
-  .workspace-settings__panel
-    .entry-secondary:hover:not(:disabled, [aria-disabled="true"]) {
-    background: var(--row-hover);
-  }
-}
-.workspace-settings__panel
-  .entry-secondary:is(:disabled, [aria-disabled="true"]) {
-  opacity: 0.6;
-  cursor: default;
-}
-
 /* Save state: a quiet line; accent when done, error colour on failure. */
 .settings-notification-feedback {
   flex: none;
@@ -444,9 +429,9 @@
 .settings-notification-feedback [role="alert"] {
   color: var(--error);
 }
-.settings-result .entry-secondary,
-.settings-notification-feedback .entry-secondary,
-.account-notifications > [role="alert"] .entry-secondary {
+.settings-result .form-action,
+.settings-notification-feedback .form-action,
+.account-notifications > [role="alert"] .form-action {
   margin-inline-start: 8px;
 }
 .workspace-settings__panel .settings-result {
@@ -503,32 +488,12 @@
   :is(
     .appearance-modes button,
     .appearance-actions button,
-    .entry-secondary,
+    .form-action,
     .appearance-colors label
   ) {
   min-height: 44px;
 }
 
-/* A narrow section stacks the label above the field. */
-@container (max-width: 520px) {
-  .workspace-settings__panel .window-select {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-  }
-  .workspace-settings__panel
-    .settings-fields[data-page="messages"]
-    .window-select {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .workspace-settings__panel .window-select > .window-select__trigger,
-  .workspace-settings__panel
-    .window-select:has(> .window-select__reason)
-    > .window-select__trigger {
-    grid-column: 1;
-    grid-row: auto;
-    order: 1;
-  }
-}
 @media (max-width: 740px) {
   .workspace-settings__panel {
     padding: 12px 15px 14px;

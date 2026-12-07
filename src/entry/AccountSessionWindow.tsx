@@ -283,7 +283,7 @@ export function AccountSessionWindow({
       <footer className="entry-session-actions">
         <button
           ref={neutral}
-          className="entry-secondary"
+          className="form-action"
           type="button"
           disabled={busy}
           onClick={onDismiss}
@@ -292,9 +292,8 @@ export function AccountSessionWindow({
         </button>
         <button
           ref={primary}
-          className={
-            page === "cleanup" ? "entry-primary" : "account-exit-danger"
-          }
+          className="form-action"
+          data-tone={page === "cleanup" ? "primary" : "danger"}
           type="button"
           aria-disabled={busy}
           onClick={() => void signOut()}

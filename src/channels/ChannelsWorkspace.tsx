@@ -6709,9 +6709,6 @@ export function ChannelsWorkspace({
             language={language}
             close={() => setSettingsOpen(null)}
             opener={settingsButton}
-            applied={(message) =>
-              reportFeedback(message, { check: true, tone: "success" })
-            }
           />
         </Suspense>
       )}

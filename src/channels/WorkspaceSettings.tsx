@@ -102,7 +102,6 @@ export default function WorkspaceSettings({
   opener,
   server,
   close,
-  applied,
   sidebar,
   saveDrafts,
   preferences,
@@ -114,7 +113,6 @@ export default function WorkspaceSettings({
   opener: RefObject<HTMLButtonElement | null>;
   server: ServerPolicy | null;
   close: () => void;
-  applied: (message: string) => void;
   sidebar: SidebarCommandContext | null;
   saveDrafts: SaveUpdateDrafts;
   workspace: TeamWorkspace;
@@ -357,11 +355,7 @@ export default function WorkspaceSettings({
               />
             )}
             {active === "appearance" && (
-              <AppearanceEditor
-                language={language}
-                close={close}
-                applied={applied}
-              />
+              <AppearanceEditor language={language} />
             )}
             {active === "app" && (
               <>
@@ -601,7 +595,7 @@ function PreferenceFeedback({
                 : `Couldn’t confirm “${names[key]}”.`}{" "}
               <button
                 type="button"
-                className="entry-secondary"
+                className="form-action"
                 disabled={!context.online}
                 onClick={() => {
                   beforeRetry();

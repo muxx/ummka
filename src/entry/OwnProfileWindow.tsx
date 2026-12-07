@@ -229,7 +229,7 @@ export function OwnProfileWindow({
         )}
         <button
           type="button"
-          className="entry-secondary own-profile-edit"
+          className="form-action own-profile-edit"
           ref={edit}
           onClick={() => {
             if (viewedEditor.current) retry();

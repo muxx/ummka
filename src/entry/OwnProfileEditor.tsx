@@ -481,11 +481,13 @@ export function OwnProfileEditor({
               </p>
             )}
             <div className="own-profile-actions">
-              <button type="button" onClick={dismiss}>
+              <button className="form-action" type="button" onClick={dismiss}>
                 {copy.cancel}
               </button>
               <button
                 type="submit"
+                className="form-action"
+                data-tone="primary"
                 ref={saveButton}
                 aria-disabled={disabled || undefined}
               >
@@ -535,12 +537,17 @@ function DiscardProfileChanges({
         keep();
       }}
       cancel={
-        <button type="button" ref={safe} onClick={keep}>
+        <button className="form-action" type="button" ref={safe} onClick={keep}>
           {copy.keep}
         </button>
       }
       action={
-        <button type="button" className="danger-action" onClick={discard}>
+        <button
+          type="button"
+          className="form-action"
+          data-tone="danger"
+          onClick={discard}
+        >
           {copy.drop}
         </button>
       }
