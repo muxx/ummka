@@ -1003,6 +1003,27 @@ export async function checkDesktopBack(port: string, server: string) {
       name: "Message #Town Square…",
     }),
   );
+  await fixtureStep("desktop-find-in-channel", async () => {
+    const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
+    try {
+      channel.focus();
+      const response = await control.fetchApi(
+        `${control.basePath}/api/v4/system/ping?step=desktop-find`,
+      );
+      if (response.status !== 204) throw Error("Desktop Find input failed");
+      const form = within(await ui.findByRole("dialog"));
+      const query = form.getByRole<HTMLInputElement>("combobox");
+      if (document.activeElement !== query || query.value !== "in:town-square ")
+        throw Error("Desktop Find must focus the Town Square query");
+      fireEvent.click(form.getByRole("button", { name: "Close search" }));
+      await waitFor(() => {
+        if (document.activeElement !== channel)
+          throw Error("Closing Find must restore the channel editor");
+      });
+    } finally {
+      await control.close();
+    }
+  });
   await fixtureStep("channel-file-picker", () =>
     checkChannelFilePicker(channel, server, port),
   );

@@ -18482,6 +18482,53 @@ test.skipIf(!usesMacOSOverlay)(
   },
 );
 
+test("the desktop Find shortcut focuses the scoped query and preserves its draft", async () => {
+  const account = mount(true);
+  const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  const shortcut = {
+    code: "KeyF",
+    key: "а",
+    metaKey: usesMacOSOverlay,
+    ctrlKey: !usesMacOSOverlay,
+  };
+  composer.focus();
+  for (const modifiers of [
+    { altKey: true },
+    { metaKey: true, ctrlKey: true },
+    { metaKey: !usesMacOSOverlay, ctrlKey: usesMacOSOverlay },
+    { isComposing: true },
+  ]) {
+    expect(fireEvent.keyDown(composer, { ...shortcut, ...modifiers })).toBe(
+      true,
+    );
+  }
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(fireEvent.keyDown(composer, shortcut)).toBe(!buildPlatform.isDesktop);
+  if (!buildPlatform.isDesktop) {
+    expect(screen.queryByRole("dialog")).toBeNull();
+    return;
+  }
+  const field = await screen.findByRole<HTMLInputElement>("combobox", {
+    name: "Search messages",
+  });
+  expect(field.value).toBe("in:General ");
+  fireEvent.change(field, { target: { value: "in:General shipped" } });
+  const submit = within(screen.getByRole("dialog")).getByRole("button", {
+    name: "Search",
+  });
+  submit.focus();
+  fireEvent.keyDown(submit, { ...shortcut, repeat: true });
+  expect(document.activeElement).toBe(submit);
+  fireEvent.keyDown(submit, shortcut);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("in:General shipped");
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(document.activeElement).toBe(composer);
+  expect(account.readPostSearchPage).not.toHaveBeenCalled();
+});
+
 test("the conversation shortcut leaves Quick Switch in control", async () => {
   mount(true, true);
   fireEvent.click(
@@ -18540,6 +18587,10 @@ test.each([
     fireEvent.change(keyboard, { target: { value: "on:2024-02-2" } });
     await screen.findByRole("listbox");
     fireEvent.keyDown(keyboard, shortcut);
+    expect(document.activeElement).toBe(keyboard);
+    expect(keyboard.value).toBe("on:2024-02-2");
+    fireEvent.keyDown(keyboard, { key: "Escape" });
+    fireEvent.keyDown(keyboard, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(composer);
     expect(composer.value).toBe("local message draft");

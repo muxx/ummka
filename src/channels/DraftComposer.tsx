@@ -846,11 +846,6 @@ function DraftField({
           cancel={sending.back}
         />
       )}
-      {sending.runningCommand && (
-        <p className="draft-announcement" role="status">
-          {copy.runningCommand}
-        </p>
-      )}
       {pasteError && (
         <p role="alert" className="draft-submit-error">
           {pasteError}
@@ -1160,6 +1155,9 @@ function DraftField({
         sendAsText={(revision) => submit(undefined, revision)}
         resolve={sending.resolveAttempt}
       />
+      <span className="draft-announcement" role="status">
+        {sending.runningCommand && copy.runningCommand}
+      </span>
       <span className="draft-announcement" role="status">
         {announcement}
       </span>

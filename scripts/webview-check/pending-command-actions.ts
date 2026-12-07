@@ -104,6 +104,12 @@ export async function checkThreadNoticeGutter(
       if (Math.abs(center(pane, ".thread-feed") - besideComposer) > 1)
         throw Error("private response changed avatar columns at the live edge");
     });
+    // A private response can arrive while the command still owns the draft.
+    // The following scenario types into the editor as soon as this one finishes.
+    await waitFor(() => {
+      if (field.disabled || field.readOnly || field.value !== "")
+        throw Error("The thread command has not released its editor");
+    });
   } finally {
     frame.style.removeProperty("max-height");
   }

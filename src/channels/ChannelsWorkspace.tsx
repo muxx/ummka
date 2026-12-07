@@ -17,7 +17,12 @@ import {
 } from "react";
 import type { ResponseError } from "../../vendor/mattermost/index.js";
 import { AppearanceMark } from "../appearance/AppearanceMark.tsx";
-import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import {
+  isAndroid,
+  isDesktop,
+  isMobile,
+  usesMacOSOverlay,
+} from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { AccountSessionWindow } from "../entry/AccountSessionWindow.tsx";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -4203,7 +4208,7 @@ export function ChannelsWorkspace({
       event.isComposing ||
       event.keyCode === 229 ||
       event.altKey ||
-      !event.shiftKey ||
+      (!event.shiftKey && !isDesktop) ||
       event.ctrlKey === event.metaKey ||
       !(usesMacOSOverlay ? event.metaKey : event.ctrlKey) ||
       event.code !== "KeyF"
@@ -4213,10 +4218,6 @@ export function ChannelsWorkspace({
       return;
     event.preventDefault();
     if (event.repeat) return;
-    if (search.dialog) {
-      search.closeDialog();
-      return;
-    }
     search.openInConversation(
       searchableRoom,
       document.activeElement instanceof HTMLElement
