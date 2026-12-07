@@ -18538,6 +18538,11 @@ test("every native Check for Updates opens Application even after switching sett
   await waitFor(() => expect(menu.mock.calls.length).toBeGreaterThan(0));
   const open = menu.mock.calls.at(-1)?.[1];
   if (!open) throw Error("Missing native menu");
+  const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: /Message #General/,
+  });
+  fireEvent.change(composer, { target: { value: "Keep this draft" } });
+  composer.focus();
   await act(async () => open());
   const dialog = within(await screen.findByRole("dialog"));
   await dialog.findByRole("heading", { name: "Version and updates" });
@@ -18554,6 +18559,9 @@ test("every native Check for Updates opens Application even after switching sett
   await act(async () => open());
   await dialog.findByRole("heading", { name: "Version and updates" });
   expect(check).toHaveBeenCalledTimes(checked + 1);
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(composer);
+  expect(composer.value).toBe("Keep this draft");
 });
 test("the full-screen drawer covers update actions and a running install locks the drawer", async () => {
   const support = vi

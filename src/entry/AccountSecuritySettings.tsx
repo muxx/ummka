@@ -13,6 +13,7 @@ import "./account-security.css";
 type Read = {
   connection: unknown;
   attempt: number;
+  failed?: boolean;
   value: OwnAccountSecurity | null;
 };
 type Copy = (typeof accountSecurityCopy)[EntryLanguage];
@@ -33,6 +34,7 @@ export function AccountSecuritySettings({
   workspace,
   language,
   beforeRetry,
+  confirmed,
   openInBrowser,
 }: {
   workspace: Pick<
@@ -41,6 +43,7 @@ export function AccountSecuritySettings({
   >;
   language: EntryLanguage;
   beforeRetry?: () => void;
+  confirmed?: WeakMap<object, OwnAccountSecurity>;
   openInBrowser?: (url: string) => void;
 }) {
   const { connection, online, serverUrl, sessionIssue } = workspace;
@@ -50,7 +53,7 @@ export function AccountSecuritySettings({
   const [read, setRead] = useState<Read>();
   // Details belong to one signed connection. Another login reads its own.
   const current = read?.connection === connection ? read : undefined;
-  const value = current?.value ?? null;
+  const value = current ? current.value : confirmed?.get(connection);
   const settled = current?.attempt === attempt;
   useEffect(() => {
     if (!online || settled) return;
@@ -58,26 +61,54 @@ export function AccountSecuritySettings({
     const { signal } = controller;
     connection.readOwnAccountSecurity(signal).then(
       (next) => {
-        if (!signal.aborted) setRead({ connection, attempt, value: next });
+        if (!signal.aborted) {
+          confirmed?.set(connection, next);
+          setRead({ connection, attempt, value: next });
+        }
       },
       (cause: unknown) => {
         if (signal.aborted) return;
         const issue = workspaceFailure(cause, "network");
+        const denied =
+          issue === "session" ||
+          issue === "unauthorized" ||
+          issue === "forbidden";
+        if (denied) confirmed?.delete(connection);
+        setRead((known) => ({
+          connection,
+          attempt,
+          failed: true,
+          value: denied
+            ? null
+            : known?.connection === connection
+              ? known.value
+              : (confirmed?.get(connection) ?? null),
+        }));
         if (issue === "session" || issue === "unauthorized")
           sessionIssue(issue);
-        // Keep details from an earlier read of this login.
-        else
-          setRead((known) => ({
-            connection,
-            attempt,
-            value: known?.connection === connection ? known.value : null,
-          }));
       },
     );
     return () => controller.abort();
-  }, [connection, online, settled, attempt, sessionIssue]);
+  }, [connection, confirmed, online, settled, attempt, sessionIssue]);
 
   const host = serverUrl.slice(serverUrl.indexOf("://") + 3);
+  const readError = (
+    <PanelState
+      variant="error"
+      role="alert"
+      message={text.failed}
+      action={
+        <PanelRetry
+          onClick={() => {
+            beforeRetry?.();
+            setAttempt((next) => next + 1);
+          }}
+        >
+          {text.retry}
+        </PanelRetry>
+      }
+    />
+  );
   if (!value) {
     if (!online)
       return (
@@ -87,29 +118,14 @@ export function AccountSecuritySettings({
       return (
         <PanelState variant="pending" role="status" message={text.loading} />
       );
-    return (
-      <PanelState
-        variant="error"
-        role="alert"
-        message={text.failed}
-        action={
-          <PanelRetry
-            onClick={() => {
-              beforeRetry?.();
-              setAttempt((next) => next + 1);
-            }}
-          >
-            {text.retry}
-          </PanelRetry>
-        }
-      />
-    );
+    return readError;
   }
   const root = `${serverUrl}/`;
   const actions = openInBrowser !== undefined;
   const groups = securityGroups(value, text, language, root);
   return (
     <div className="account-security">
+      {online && current?.failed && settled && readError}
       {!online && (
         <p className="account-security__offline" role="status">
           {text.offlineActions}

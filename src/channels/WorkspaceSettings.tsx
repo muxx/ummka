@@ -19,13 +19,17 @@ import { AccountSecuritySettings } from "../entry/AccountSecuritySettings";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow";
 import type { EntryLanguage } from "../entry/language";
 import { openExternalPostLink } from "../mattermost/external-post-link";
+import type { OwnAccountSecurity } from "../mattermost/own-account-security";
 import { conversationLimits } from "../mattermost/sidebar-display-settings";
 import type {
   ServerPolicy,
   WorkspacePreferences,
 } from "../mattermost/workspace-preferences";
 import { type SaveUpdateDrafts, UpdateSettings } from "../updates/AppUpdates";
-import { AccountNotificationSettings } from "./AccountNotificationSettings";
+import {
+  AccountNotificationSettings,
+  type NotificationValues,
+} from "./AccountNotificationSettings";
 import {
   AccountPreferenceSettings,
   accountPreferenceNames,
@@ -115,6 +119,10 @@ export default function WorkspaceSettings({
   preferences: WorkspacePreferences | null;
 }) {
   const compact = compactWindow || prefersActionSheet(compactWindow);
+  const [confirmed] = useState(() => ({
+    notifications: new WeakMap<object, NotificationValues>(),
+    security: new WeakMap<object, OwnAccountSecurity>(),
+  }));
   const [failures, setFailures] = useState<PreferenceFailure[]>([]);
   function failed(key: string, title: string) {
     const expires = Date.now() + workspaceFeedbackDuration;
@@ -310,6 +318,7 @@ export default function WorkspaceSettings({
             {!compact && <h3>{text[active]}</h3>}
             {active === "notifications" && (
               <AccountNotificationSettings
+                confirmed={confirmed.notifications}
                 beforeRetry={focusSection}
                 delivery={server?.notificationDelivery}
                 collapsedThreads={preferences?.collapsedThreads === true}
@@ -336,6 +345,7 @@ export default function WorkspaceSettings({
             )}
             {active === "security" && (
               <SecurityPage
+                confirmed={confirmed.security}
                 beforeRetry={focusSection}
                 workspace={workspace}
                 language={language}
@@ -473,12 +483,14 @@ function DeviceTextSettings({ language }: { language: EntryLanguage }) {
 }
 
 function SecurityPage({
+  confirmed,
   beforeRetry,
   workspace,
   language,
 }: {
   workspace: TeamWorkspace;
   language: EntryLanguage;
+  confirmed: WeakMap<object, OwnAccountSecurity>;
   beforeRetry: () => void;
 }) {
   const [error, setError] = useState(false);
@@ -489,6 +501,7 @@ function SecurityPage({
   return (
     <>
       <AccountSecuritySettings
+        confirmed={confirmed}
         beforeRetry={beforeRetry}
         workspace={workspace}
         language={language}

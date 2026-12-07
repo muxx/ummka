@@ -560,12 +560,21 @@ export function ChannelsWorkspace({
     initial: "home" | "app";
     returnFocus: HTMLElement | null;
   } | null>(null);
-  const openUpdateSettings = useCallback(() => {
+  const openSettingsFromFocus = useCallback((initial: "home" | "app") => {
+    const focused = document.activeElement;
     setSettingsOpen((current) => ({
-      initial: "app",
-      returnFocus: current?.returnFocus ?? null,
+      initial,
+      returnFocus: current
+        ? current.returnFocus
+        : focused instanceof HTMLElement
+          ? focused
+          : null,
     }));
   }, []);
+  const openUpdateSettings = useCallback(
+    () => openSettingsFromFocus("app"),
+    [openSettingsFromFocus],
+  );
   const settingsLabel = language === "ru" ? "Настройки" : "Settings";
   const {
     notice: feedback,
@@ -4172,7 +4181,7 @@ export function ChannelsWorkspace({
       !event.defaultPrevented &&
       !event.repeat &&
       !event.isComposing &&
-      event.code === "Comma" &&
+      event.key === "," &&
       !event.altKey &&
       !event.shiftKey &&
       (usesMacOSOverlay
@@ -4181,13 +4190,7 @@ export function ChannelsWorkspace({
       !document.querySelector("dialog[open]")
     ) {
       event.preventDefault();
-      setSettingsOpen({
-        initial: "home",
-        returnFocus:
-          document.activeElement instanceof HTMLElement
-            ? document.activeElement
-            : null,
-      });
+      openSettingsFromFocus("home");
       return;
     }
     if (

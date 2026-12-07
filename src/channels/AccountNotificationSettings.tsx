@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import type { EntryLanguage } from "../entry/language";
-import { directoryProblem } from "../mattermost/account-directory-error";
 import type { ServerPolicy } from "../mattermost/workspace-preferences";
 import type { WorkspaceConnection } from "./use-workspace-read";
+import { workspaceFailure } from "./workspace-data";
 
-type Values = Awaited<
+export type NotificationValues = Awaited<
   ReturnType<WorkspaceConnection["readOwnNotificationSettings"]>
 >;
 export function AccountNotificationSettings({
   connection,
+  confirmed,
   delivery,
   collapsedThreads,
   online,
@@ -17,6 +18,7 @@ export function AccountNotificationSettings({
   sessionIssue,
 }: {
   connection: Pick<WorkspaceConnection, "readOwnNotificationSettings">;
+  confirmed?: WeakMap<object, NotificationValues>;
   delivery?: ServerPolicy["notificationDelivery"];
   collapsedThreads: boolean;
   online: boolean;
@@ -25,9 +27,14 @@ export function AccountNotificationSettings({
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const ru = language === "ru";
-  const [values, setValues] = useState<Values>(),
+  const [read, setRead] = useState<{
+      connection: object;
+      values?: NotificationValues;
+    }>(),
     [failed, fail] = useState(false),
     [attempt, retry] = useState(0);
+  const values =
+    read?.connection === connection ? read.values : confirmed?.get(connection);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry explicitly requests a fresh server read.
   useEffect(() => {
     if (!online) return;
@@ -38,10 +45,21 @@ export function AccountNotificationSettings({
         const value = await connection.readOwnNotificationSettings(
           controller.signal,
         );
-        if (!controller.signal.aborted) setValues(value);
+        if (!controller.signal.aborted) {
+          confirmed?.set(connection, value);
+          setRead({ connection, values: value });
+        }
       } catch (error) {
         if (controller.signal.aborted) return;
-        const issue = directoryProblem(error);
+        const issue = workspaceFailure(error, "network");
+        if (
+          issue === "session" ||
+          issue === "unauthorized" ||
+          issue === "forbidden"
+        ) {
+          confirmed?.delete(connection);
+          setRead({ connection });
+        }
         if (issue === "unauthorized" || issue === "session")
           sessionIssue(issue);
         else fail(true);
@@ -49,7 +67,7 @@ export function AccountNotificationSettings({
     }
     void read();
     return () => controller.abort();
-  }, [connection, online, attempt, sessionIssue]);
+  }, [connection, confirmed, online, attempt, sessionIssue]);
   const names: Record<string, string> = ru
     ? {
         all: "Все сообщения",
@@ -65,7 +83,11 @@ export function AccountNotificationSettings({
         true: "On",
         false: "Off",
       };
-  const groups: [string, [keyof Values, string][], ("push" | "email")?][] = [
+  const groups: [
+    string,
+    [keyof NotificationValues, string][],
+    ("push" | "email")?,
+  ][] = [
     [
       ru ? "Компьютер" : "Desktop",
       [

@@ -4890,6 +4890,65 @@ test.each(["refusal", "readback", "queued read"] as const)(
     expect(previews.hasAttribute("aria-disabled")).toBe(false);
   },
 );
+test.each(["Notifications", "Sign-in and security"] as const)(
+  "returning to %s keeps signed details during verification and clears them after denial",
+  async (name) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = publishedConversation("Account settings");
+    const notifications = vi.fn().mockResolvedValue({
+      desktop: "mention",
+      mentionKeys: "confirmed-keyword",
+    });
+    const security = vi
+      .fn()
+      .mockResolvedValue({ signIn: "email", accessTokens: true });
+    Object.assign(account, {
+      readOwnNotificationSettings: notifications,
+      readOwnAccountSecurity: security,
+    });
+    await openSyntheticDesign();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    const details =
+      name === "Notifications" ? "confirmed-keyword" : "Personal access tokens";
+    function select(name: string) {
+      const row =
+        dialog.queryByRole("tab", { name }) ??
+        dialog.queryByRole("button", { name });
+      if (!row) throw Error("Missing settings section " + name);
+      fireEvent.click(row);
+    }
+    select(name);
+    await dialog.findByText(details);
+    const back = () => {
+      const button = dialog.queryByRole("button", { name: "Back" });
+      if (button) fireEvent.click(button);
+    };
+    back();
+    select("Display");
+    let deny!: (error: Error) => void;
+    const read = name === "Notifications" ? notifications : security;
+    read.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          deny = reject;
+        }),
+    );
+    back();
+    select(name);
+    expect(dialog.getByText(details)).toBeTruthy();
+    await waitFor(() => expect(deny).toBeTypeOf("function"));
+    await act(async () =>
+      deny(new ResponseError(new Response(null, { status: 403 }))),
+    );
+    expect(dialog.queryByText(details)).toBeNull();
+    expect(dialog.getByRole("button", { name: "Retry" })).toBeTruthy();
+  },
+);
 test("the Settings shortcut returns focus to the composer and keeps the draft", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
@@ -4907,8 +4966,15 @@ test("the Settings shortcut returns focus to the composer and keeps the draft", 
   fireEvent.change(editor, { target: { value: "Continue editing" } });
   act(() => editor.focus());
   fireEvent.keyDown(editor, {
-    key: ",",
+    key: "ö",
     code: "Comma",
+    ctrlKey: !usesMacOSOverlay,
+    metaKey: usesMacOSOverlay,
+  });
+  expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+  fireEvent.keyDown(editor, {
+    key: ",",
+    code: "KeyM",
     ctrlKey: !usesMacOSOverlay,
     metaKey: usesMacOSOverlay,
   });
