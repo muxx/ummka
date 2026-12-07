@@ -2064,7 +2064,7 @@ function catchUpHistory(length: number) {
   native.readChannelWindow.mockImplementation(async (query) => {
     if (query.kind === "unread") return window(0, 1);
     if (query.kind === "latest")
-      return saved === length
+      return saved === length || query.includeHistorical
         ? window(Math.max(0, saved - query.limit), saved - 1)
         : null;
     if (query.kind === "aroundFirst") {
@@ -2233,10 +2233,10 @@ test("jumps to the newest saved row offline without claiming the server end", as
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
-test("a separate recent SQLite block is reachable by the saved jump alone", async () => {
+test("the saved jump can reach a newer historical SQLite block while offline without a recent block", async () => {
   const native = account();
   const previous = page(root, old);
-  const latest = end(newer);
+  const latest = page(newer);
   const combined = {
     ...latest,
     posts: [newer, root, old],
@@ -2244,12 +2244,14 @@ test("a separate recent SQLite block is reachable by the saved jump alone", asyn
   };
   const readVisit = visitedWindows(combined, { unread: previous, latest });
   native.readChannelWindow.mockImplementation(async (query) => {
+    if (query.kind === "latest" && !query.includeHistorical) return null;
     if (
       query.kind === "around" &&
       !query.visitedPosts &&
       query.postId === root.id
     )
       return { ...previous, posts: [root] };
+    if (query.kind === "around" && query.visitedPosts) return combined;
     return readVisit(query);
   });
   const channel = open(native, {
@@ -2266,6 +2268,44 @@ test("a separate recent SQLite block is reachable by the saved jump alone", asyn
   });
   expect(channel.result.current.page).toEqual(combined);
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+
+test("cancelling a latest jump applies a committed edit without landing at the end", async () => {
+  const native = account();
+  const original = page(root, old);
+  let visible = original;
+  const latestRead = deferred<void>();
+  const releaseLatest = deferred<void>();
+  native.readChannelWindow.mockImplementation(async ({ kind }) => {
+    if (kind === "latest") {
+      latestRead.resolve();
+      await releaseLatest.promise;
+      return end(newer);
+    }
+    return visible;
+  });
+  const channel = open(native, { visit: { userId: "me", lastViewedAt: 50 } });
+  await waitFor(() => expect(channel.result.current.status).toBe("ready"));
+  channel.result.current.viewport.current = viewport([root.id]);
+  const edited = { ...root, message: "Edited during the jump", updateAt: 101 };
+  native.refreshChannelHistory.mockImplementationOnce(
+    async ({ kind }, signal) => {
+      expect(kind).toBe("latest");
+      visible = { ...original, posts: [edited, old] };
+      native.notify(channelId, signal, [{ ...edited, kind: "save" }]);
+      return { kind: "applied" };
+    },
+  );
+  const request = new AbortController();
+  const jump = channel.result.current.loadLatest(request.signal);
+  await latestRead.promise;
+  request.abort();
+  await act(async () => {
+    releaseLatest.resolve();
+    expect(await jump).toBeNull();
+  });
+  await waitFor(() => expect(channel.result.current.page).toEqual(visible));
+  expect(channel.result.current.latest).toBe(false);
 });
 
 test.each(["arrives", "cancelled", "refused"] as const)(

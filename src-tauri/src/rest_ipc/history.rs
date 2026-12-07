@@ -31,6 +31,8 @@ pub(crate) enum ChannelWindowQuery {
         channel_id: String,
         collapsed_threads: bool,
         limit: u16,
+        #[serde(default)]
+        include_historical: bool,
     },
     Around {
         #[serde(default)]
@@ -66,8 +68,13 @@ impl ChannelWindowQuery {
                 channel_id,
                 collapsed_threads,
                 limit,
+                include_historical,
             } if u32::from(limit) <= MAX_POSTS => {
-                history.read_latest_window(&channel_id, collapsed_threads, limit)
+                if include_historical {
+                    history.read_latest_saved_window(&channel_id, collapsed_threads, limit)
+                } else {
+                    history.read_latest_window(&channel_id, collapsed_threads, limit)
+                }
             }
             Self::Around {
                 visited_posts,
@@ -734,6 +741,7 @@ mod tests {
                 channel_id: "c".repeat(26),
                 collapsed_threads: false,
                 limit: 1,
+                include_historical: false,
             };
             let read = session.read_channel_window(&sessions, query);
             tokio::pin!(read);

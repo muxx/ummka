@@ -17,7 +17,6 @@ import {
 import {
   readCommittedTimeline,
   readRevisitedTimeline,
-  readSavedTimelineEnd,
 } from "./timeline-reprojection.ts";
 import {
   isTimelineAtEnd,
@@ -281,7 +280,7 @@ export function createTimelineReader(
     savedEndCheck = operation;
     async function check(postId: string) {
       try {
-        const [near, recent] = await Promise.all([
+        const [near, saved] = await Promise.all([
           account.readChannelWindow({
             ...scope,
             kind: "around",
@@ -289,12 +288,17 @@ export function createTimelineReader(
             newer: 1,
             older: 0,
           }),
-          account.readChannelWindow({ ...scope, kind: "latest", limit: 1 }),
+          account.readChannelWindow({
+            ...scope,
+            kind: "latest",
+            limit: 1,
+            includeHistorical: true,
+          }),
         ]);
         if (operation.signal.aborted) return;
         const savedNewerEdge =
           !!near && near.posts.length > 1 && near.posts.at(-1)?.id === postId;
-        const other = recent?.posts[0]?.id;
+        const other = saved?.posts[0]?.id;
         const savedNewer =
           savedNewerEdge ||
           Boolean(
@@ -1117,19 +1121,21 @@ export function createTimelineReader(
               unavailable,
               confirmedCutoff,
             );
-          if (
-            source &&
-            (pending?.controller.signal === source ||
-              (prefetch?.controller.signal === source &&
-                !posts?.some((post) =>
-                  state.page?.posts.some(
-                    (visible) =>
-                      visible.id === post.id ||
-                      (post.kind === "remove" && visible.rootId === post.id),
-                  ),
-                )))
-          )
-            return;
+          if (source) {
+            const ownRead = pending?.controller.signal === source;
+            if (ownRead && pending?.request !== "latest") return;
+            if (
+              (ownRead || prefetch?.controller.signal === source) &&
+              !posts?.some((post) =>
+                state.page?.posts.some(
+                  (row) =>
+                    row.id === post.id ||
+                    (post.kind === "remove" && row.rootId === post.id),
+                ),
+              )
+            )
+              return;
+          }
           if (reaction) {
             applyReactions(reaction);
             return;
@@ -1310,17 +1316,14 @@ export function createTimelineReader(
               time: result.firstInaccessiblePostTime,
             });
         }
-        const page = verifyOnline
-          ? (
-              await readCommittedTimeline(
-                account,
-                scope,
-                "latest",
-                signal,
-                previous,
-              )
-            ).page
-          : await readSavedTimelineEnd(account, scope, previous, signal);
+        const { page } = await readCommittedTimeline(
+          account,
+          scope,
+          "latest",
+          signal,
+          previous,
+          verifyOnline ? undefined : true,
+        );
         signal.throwIfAborted();
         if (!page?.posts.length || (verifyOnline && page.newer.kind !== "end"))
           return null;

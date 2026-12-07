@@ -6,7 +6,7 @@ use crate::history::{
     AccountHistory, ChannelHistoryPage, HistoryDatabase, HistoryError, PageWrite, PostChange,
     StoredPost, WindowEdge, WindowSlice, WindowSource,
     schema::MIGRATIONS,
-    windows::read::{FIRST_UNREAD, LATEST, NEWER, OLDER},
+    windows::read::{FIRST_UNREAD, LATEST, NEWER, OLDER, SAVED_TAIL_ID},
 };
 use rusqlite::params;
 use std::path::Path;
@@ -471,6 +471,18 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
                 && !steps.contains("SCAN p "),
             "{steps}"
         );
+        let mut plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {SAVED_TAIL_ID}"))?;
+        let steps = plan
+            .query_map(params![CHANNEL, false], |r| r.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(
+            steps.contains("history_window_by_channel")
+                && steps.contains("history_window_order")
+                && !steps.contains("SCAN item")
+                && !steps.contains("SCAN p "),
+            "{steps}"
+        );
         Ok(())
     })?;
     let slice = v3
@@ -478,6 +490,30 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
         .unwrap();
     assert_eq!(slice.posts.len(), 61);
     assert_eq!(slice.posts[30].create_at, 2048);
+    Ok(())
+}
+
+#[test]
+fn saved_tail_selects_the_latest_visible_historical_block_by_committed_order()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let mut view = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+    let mut older = page(focus(B), &[(B, 100), (C, 90)]);
+    let mut newer = page(focus(A), &[(A, 100)]);
+    older.next_post_id = Some(D.into());
+    newer.next_post_id = Some(E.into());
+    apply(&mut view, &older)?;
+    apply(&mut view, &newer)?;
+    assert!(view.read_latest_window(CHANNEL, false, 8)?.is_none());
+    assert!(view.read_latest_saved_window(CHANNEL, true, 8)?.is_none());
+
+    let saved = view.read_latest_saved_window(CHANNEL, false, 8)?.unwrap();
+    let newest = view
+        .read_window_around_first(CHANNEL, false, &[A.into(), B.into()], true, 0, 0)?
+        .unwrap();
+    assert_eq!(saved.posts.first().unwrap().id, newest.posts[0].id);
+    assert_eq!(saved.newer, newest.newer);
+    assert!(matches!(saved.newer, WindowEdge::More(_)));
     Ok(())
 }
 
