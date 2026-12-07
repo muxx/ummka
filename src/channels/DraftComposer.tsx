@@ -720,12 +720,14 @@ function DraftField({
       field.focus({ preventScroll: true });
       field.setSelectionRange(field.value.length, field.value.length);
       const prefix = field.value ? "\n\n" : "";
-      if (document.execCommand("insertText", false, prefix + quote))
+      if (document.execCommand("insertText", false, prefix + quote)) {
+        field.scrollTop = field.scrollHeight;
         setAnnouncement(
           language === "ru"
             ? "Цитата добавлена в черновик."
             : "Quote added to draft.",
         );
+      }
     },
     [editor, fieldRef, language, closePreview],
   );
