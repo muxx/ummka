@@ -558,7 +558,17 @@ test.each(["search", "channel"])(
     expect(
       within(first).queryByRole("button", { name: "Previous file" }),
     ).toBeNull();
-    fireEvent.click(within(first).getByRole("button", { name: "Next file" }));
+    const nextButton = within(first).getByRole("button", { name: "Next file" });
+    expect(nextButton.getAttribute("aria-keyshortcuts")).toBe("ArrowRight");
+    expect(fireEvent.keyDown(first, { key: "ArrowLeft" })).toBe(true);
+    expect(fireEvent.keyDown(first, { key: "ArrowRight", altKey: true })).toBe(
+      true,
+    );
+    if (source === "channel") {
+      expect(fireEvent.keyDown(nextButton, { key: "ArrowRight" })).toBe(false);
+    } else {
+      fireEvent.click(nextButton);
+    }
     await waitFor(() =>
       expect(account.readChannelFile).toHaveBeenCalledWith(
         design,
@@ -573,9 +583,28 @@ test.each(["search", "channel"])(
     expect(
       within(next).queryByRole("button", { name: "Next file" }),
     ).toBeNull();
-    fireEvent.click(
-      within(next).getByRole("button", { name: "Previous file" }),
-    );
+    const pages = within(next).getByRole("document");
+    // jsdom has no layout. Model a zoomed PDF wider than its viewport.
+    Object.defineProperty(pages, "scrollWidth", {
+      configurable: true,
+      value: 900,
+    });
+    Object.defineProperty(pages, "clientWidth", {
+      configurable: true,
+      value: 400,
+    });
+    pages.style.overflowX = "auto";
+    expect(fireEvent.keyDown(pages, { key: "ArrowLeft" })).toBe(true);
+    expect(fireEvent.keyDown(next, { key: "ArrowRight" })).toBe(true);
+    expect(screen.getByRole("dialog")).toBe(next);
+    if (source === "search") {
+      Object.defineProperty(pages, "scrollWidth", { value: 400 });
+      expect(fireEvent.keyDown(pages, { key: "ArrowLeft" })).toBe(false);
+    } else {
+      fireEvent.click(
+        within(next).getByRole("button", { name: "Previous file" }),
+      );
+    }
     const previous = await screen.findByRole("dialog", { name: "notes.md" });
     const opener = screen.getByRole("button", { name: filename, hidden: true });
     const reveal = vi.fn();

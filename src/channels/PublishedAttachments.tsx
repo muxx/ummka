@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   createContext,
+  type KeyboardEvent,
   type ReactNode,
   useCallback,
   useContext,
@@ -400,6 +401,43 @@ function FileImage({
       )}
     </span>
   );
+}
+
+function handlePreviewArrow(event: KeyboardEvent<HTMLDialogElement>) {
+  const { key, target, currentTarget: dialog } = event;
+  if (
+    (key !== "ArrowLeft" && key !== "ArrowRight") ||
+    event.defaultPrevented ||
+    event.nativeEvent.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    !(target instanceof Element) ||
+    target.closest("dialog") !== dialog ||
+    target.closest("input, textarea, select, [role=slider]") ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  )
+    return;
+  const step = dialog.querySelector<HTMLButtonElement>(
+    `button[aria-keyshortcuts="${key}"]`,
+  );
+  if (!step) return;
+  // A focused document keeps native panning when its content is wider than its viewport.
+  for (
+    let node: Element | null = target;
+    node && node !== dialog;
+    node = node.parentElement
+  ) {
+    if (
+      node.scrollWidth > node.clientWidth &&
+      ["auto", "scroll"].includes(getComputedStyle(node).overflowX)
+    )
+      return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  step.click();
 }
 
 export function AttachmentPreview({
@@ -879,6 +917,7 @@ export function AttachmentPreview({
       }
       aria-labelledby={heading}
       data-file-preview-row={selection.row}
+      onKeyDown={handlePreviewArrow}
       onCancel={(e) => {
         e.preventDefault();
         window.close(selection.row);
@@ -1374,6 +1413,9 @@ export function ChannelFilePreview({
           className="media-action"
           type="button"
           aria-label={label}
+          aria-keyshortcuts={
+            direction === "previous" ? "ArrowLeft" : "ArrowRight"
+          }
           data-tooltip={label}
           onClick={() => {
             const button = document.getElementById(list.id + neighbor.id);
