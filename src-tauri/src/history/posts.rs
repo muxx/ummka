@@ -1079,13 +1079,17 @@ impl AccountHistory {
         }
         self.read(|tx| {
             if let Some(name) = source_team {
-                let Some(team) = super::departure::joined_permalink_team(tx, member_channel, name)? else {
+                let Some(team) = super::departure::joined_permalink_team(tx, member_channel, name)?
+                else {
                     return Ok(None);
                 };
-                if tx.prepare_cached(
-                    "SELECT 1 FROM permalink_team_departure WHERE team_id=?1 AND observation >=
-                     coalesce((SELECT confirmed_at FROM history_body_access WHERE post_id=?2),0)"
-                )?.exists(params![team,id])? {
+                if tx
+                    .prepare_cached(
+                        "SELECT 1 FROM permalink_team_departure WHERE team_id=?1 AND observation >=
+                     coalesce((SELECT confirmed_at FROM history_body_access WHERE post_id=?2),0)",
+                    )?
+                    .exists(params![team, id])?
+                {
                     return Ok(None);
                 }
             }
