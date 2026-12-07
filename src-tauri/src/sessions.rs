@@ -97,6 +97,7 @@ impl SessionToken {
 }
 
 pub(crate) struct AccountSession {
+    pub(crate) profile_writes: Arc<tokio::sync::Mutex<()>>,
     representation_transfers: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     account: Account,
     token: RwLock<Option<SessionToken>>,
@@ -199,6 +200,7 @@ impl AccountSession {
     fn new(account: Account, token: SessionToken) -> Arc<Self> {
         Arc::new(Self {
             account,
+            profile_writes: Default::default(),
             representation_transfers: Mutex::default(),
             token: RwLock::new(Some(token)),
             end: CancellationToken::new(),

@@ -7,6 +7,7 @@ import http2 from "node:http2";
 import https from "node:https";
 import type { Server, Socket } from "node:net";
 import { join } from "node:path";
+import { accountNotificationFixture } from "./account-notifications.ts";
 import { authPrefix, checkAuthVisits, handleAuth } from "./authentication.ts";
 import { eventFixture } from "./channel-events.ts";
 import { draftFileUploadFixture } from "./draft-file-upload.ts";
@@ -173,6 +174,7 @@ export async function startFixture(
   let otherRequests = 0;
   const checkpoints: number[][] = [];
   const ok = (response: http.ServerResponse) => response.end("OK");
+  const accountNotification = accountNotificationFixture();
   const mobilePolicy = mobileFilePolicyFixture();
   const eventStream = eventFixture();
   const fileTransfers = fileTransferFixture();
@@ -187,6 +189,7 @@ export async function startFixture(
     if (draftUploads.handle(request, response)) return;
     if (fileTransfers.handle(request, response)) return;
     if (originals.handle(request, response)) return;
+    if (accountNotification(request, response)) return;
     if (mobilePolicy.handle(request, response)) return;
     const control = path?.match(
       /^\/auth-check\/([a-z-]+)\/(received|release)$/,

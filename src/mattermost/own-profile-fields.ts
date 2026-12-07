@@ -12,7 +12,9 @@ const writable = {
   lastName: true,
   nickname: true,
   position: true,
-} satisfies Record<keyof PatchUserRequest, true>;
+} satisfies Partial<Record<keyof PatchUserRequest, true>>;
+
+export type OwnProfilePatch = Pick<PatchUserRequest, keyof typeof writable>;
 
 export function observedOwnProfileFields(user: User) {
   const text = (value: unknown) => (typeof value === "string" ? value : null);
@@ -27,7 +29,7 @@ export function observedOwnProfileFields(user: User) {
 export async function patchOwnProfileFields(
   config: Configuration,
   userId: string,
-  changes: PatchUserRequest,
+  changes: OwnProfilePatch,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
@@ -38,14 +40,14 @@ export async function patchOwnProfileFields(
     Array.isArray(changes)
   )
     throw TypeError("Invalid Mattermost own profile update.");
-  const patch: PatchUserRequest = {};
+  const patch: OwnProfilePatch = {};
   for (const [key, value] of Object.entries(changes)) {
     if (!Object.hasOwn(writable, key))
       throw TypeError("Invalid Mattermost own profile field.");
     if (value === undefined) continue;
     if (typeof value !== "string")
       throw TypeError("Invalid Mattermost own profile value.");
-    patch[key as keyof PatchUserRequest] = value;
+    patch[key as keyof OwnProfilePatch] = value;
   }
   if (Object.keys(patch).length === 0)
     throw TypeError("Empty Mattermost own profile update.");

@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   ChannelsApi,
   Configuration,
+  PreferencesApi,
   ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
@@ -155,3 +156,132 @@ test.each(["abort", "close"])(
     );
   },
 );
+
+test("uses the signed write response without fetching a later profile", async () => {
+  const ipc = vi.mocked(invoke);
+  ipc.mockResolvedValueOnce(31);
+  const account = await openAccountRestConnection(
+    "https://first.example.test/site",
+    userId,
+  );
+  const read = vi.spyOn(UsersApi.prototype, "getUser");
+  ipc.mockResolvedValueOnce({
+    desktop_sound: "false",
+    desktop_notification_sound: "Upstairs",
+    "plugin.fixture": "unrelated",
+  });
+  await expect(
+    account.updateOwnNotification({ kind: "sound", value: "Off" }),
+  ).resolves.toEqual({
+    desktopSound: "false",
+    desktopNotificationSound: "Upstairs",
+  });
+  expect(ipc).toHaveBeenLastCalledWith("update_own_notification", {
+    rid: 31,
+    change: { kind: "sound", value: "Off" },
+  });
+  expect(read).not.toHaveBeenCalled();
+  await account.close();
+});
+
+test("a caller can cancel before dispatch; a queued choice reports its actual native outcome", async () => {
+  const ipc = vi.mocked(invoke);
+  ipc.mockResolvedValueOnce(81).mockResolvedValueOnce(82);
+  const first = await openAccountRestConnection(
+    "https://first.example.test/site",
+    userId,
+  );
+  const second = await openAccountRestConnection(
+    "https://first.example.test/site",
+    userId,
+  );
+  const cancelled = AbortSignal.abort(new Error("not selected"));
+  await expect(
+    second.updateOwnNotification({ kind: "sound", value: "Off" }, cancelled),
+  ).rejects.toBe(cancelled.reason);
+  expect(ipc).toHaveBeenCalledTimes(2);
+  let release!: () => void;
+  const lock = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  ipc
+    .mockImplementationOnce(async () => {
+      await lock;
+      return { desktop: "mention" };
+    })
+    .mockImplementationOnce(async () => {
+      await lock;
+      return { desktop: "none" };
+    });
+  const head = first.updateOwnNotification({
+    kind: "desktop",
+    value: "mention",
+  });
+  const controller = new AbortController();
+  const queued = second.updateOwnNotification(
+    { kind: "desktop", value: "none" },
+    controller.signal,
+  );
+  controller.abort(new Error("panel closed"));
+  release();
+  await expect(head).resolves.toEqual({ desktop: "mention" });
+  await expect(queued).resolves.toEqual({ desktop: "none" });
+  await Promise.all([first.close(), second.close()]);
+});
+
+test.each([
+  { email_interval_stored: { interval: "0", cause: { status: 403 } } },
+  { email_interval_unconfirmed: { attempted: "0", cause: { status: 503 } } },
+])(
+  "reconciles an incomplete delivery change from the two server records",
+  async (partial) => {
+    const ipc = vi.mocked(invoke);
+    ipc.mockResolvedValueOnce(31);
+    const account = await openAccountRestConnection(
+      "https://first.example.test/site",
+      userId,
+    );
+    ipc.mockRejectedValueOnce(partial);
+    await expect(account.updateOwnEmailInterval("0")).rejects.toEqual(partial);
+    vi.spyOn(PreferencesApi.prototype, "getPreferences").mockResolvedValue([
+      { userId, category: "notifications", name: "email_interval", value: "0" },
+    ]);
+    vi.spyOn(UsersApi.prototype, "getUser").mockResolvedValue({
+      id: userId,
+      notifyProps: { email: "true" },
+    });
+    await expect(account.readOwnEmailInterval()).resolves.toBe("0");
+    await expect(account.readOwnNotificationSettings()).resolves.toEqual({
+      email: "true",
+    });
+    ipc.mockResolvedValueOnce({ email: "false" });
+    await expect(account.updateOwnEmailInterval("0")).resolves.toEqual({
+      email: "false",
+    });
+    await account.close();
+  },
+);
+
+test("an ambiguous profile PUT preserves its cause and can be reconciled with a profile read", async () => {
+  const ipc = vi.mocked(invoke);
+  ipc.mockResolvedValueOnce(31);
+  const account = await openAccountRestConnection(
+    "https://first.example.test/site",
+    userId,
+  );
+  const error = {
+    profile_write_unconfirmed: { cause: "invalid_notification_response" },
+  };
+  ipc.mockRejectedValueOnce(error);
+  await expect(
+    account.updateOwnNotification({ kind: "channel", value: true }),
+  ).rejects.toEqual(error);
+  vi.spyOn(UsersApi.prototype, "getUser").mockResolvedValue({
+    id: userId,
+    notifyProps: { channel: "true" },
+  });
+  await expect(account.readOwnNotificationSettings()).resolves.toEqual({
+    channel: "true",
+  });
+  await account.close();
+});

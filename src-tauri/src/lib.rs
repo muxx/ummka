@@ -121,6 +121,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             external_post_link::open_external_post_link,
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,
+            rest_ipc::update_own_notification,
             rest_ipc::open_rest_connection,
             #[cfg(any(target_os = "macos", target_os = "android"))]
             rest_ipc::media_save::open_draft_preview,

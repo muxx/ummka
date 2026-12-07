@@ -1,4 +1,3 @@
-import type { PatchUserRequest } from "../../vendor/mattermost/index.js";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type {
   CustomUserStatus,
@@ -6,6 +5,7 @@ import type {
   StatusPerson,
 } from "./custom-user-status.ts";
 import { isMattermostTime } from "./model-fields.ts";
+import type { OwnProfilePatch } from "./own-profile-fields.ts";
 
 const accounts = new WeakMap<
   AbortSignal,
@@ -29,10 +29,10 @@ export function accountProfilesFor(lifetime: AbortSignal) {
 
 type OwnProfileEdit = {
   updateAt?: number;
-  values: Record<keyof PatchUserRequest, string | null>;
+  values: Record<keyof OwnProfilePatch, string | null>;
 };
 type OwnProfileEdits = Map<
-  keyof PatchUserRequest,
+  keyof OwnProfilePatch,
   { value: string; updateAt: number; order: number }
 >;
 
@@ -417,7 +417,7 @@ export function createWarmAuthorProfiles() {
       return;
     // A receipt confirms the edited fields, leaving pending visibility checks live.
     const newEdits: OwnProfileEdits = new Map();
-    for (const field of Object.keys(values) as (keyof PatchUserRequest)[]) {
+    for (const field of Object.keys(values) as (keyof OwnProfilePatch)[]) {
       const value = values[field];
       if (value !== null) newEdits.set(field, { value, updateAt, order });
     }
@@ -855,7 +855,7 @@ export function createWarmAuthorProfiles() {
         },
         laterEditValues(id: string) {
           const entry = rows.get(id);
-          const values: PatchUserRequest = {};
+          const values: OwnProfilePatch = {};
           if (entry?.profile) {
             for (const [field, edit] of entry.ownEdits ?? []) {
               if (edit.order > readOrder) values[field] = edit.value;

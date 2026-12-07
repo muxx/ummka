@@ -6,10 +6,10 @@ import {
   CommandsApi,
   Configuration,
   FilesApi,
-  type PatchUserRequest,
   type Post,
   PostsApi,
   ResponseError,
+  UserNotifyPropsFromJSON,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isAndroid, targetPlatform } from "../build-platform.ts";
@@ -125,7 +125,11 @@ import {
 } from "./channel-member-directory.ts";
 import { createChannelMembershipChanges } from "./channel-membership-changes.ts";
 import {
+  type EmailInterval,
+  type OwnNotificationChange,
+  ownNotificationFields,
   readChannelNotifications,
+  readOwnEmailInterval,
   readOwnNotificationSettings,
   updateChannelNotifications,
 } from "./channel-notifications.ts";
@@ -246,7 +250,10 @@ import {
   type OwnProfilePolicy,
   prepareOwnProfileEditability,
 } from "./own-profile-editability.ts";
-import { patchOwnProfileFields } from "./own-profile-fields.ts";
+import {
+  type OwnProfilePatch,
+  patchOwnProfileFields,
+} from "./own-profile-fields.ts";
 import { createPostActivity } from "./post-activity.ts";
 import { readPostFiles } from "./post-attachments.ts";
 import { accountCollectionActions } from "./post-collection-actions.ts";
@@ -449,6 +456,36 @@ export async function openAccountRestConnection(
     workspacePreferenceListeners.clear();
     draftListeners.clear();
     originals.close();
+  }
+  // A dispatched account preference is a committed user action, even if its panel closes.
+  // A confirmed profile is the response to this request. A prior unconfirmed
+  // full-map write may still commit later on the server, including for this login.
+  async function updateOwnNotification(
+    change:
+      | OwnNotificationChange
+      | { kind: "emailInterval"; value: EmailInterval },
+    signal?: AbortSignal,
+  ) {
+    if (retired) throw retired;
+    signal?.throwIfAborted();
+    try {
+      const fields = await invoke<Record<string, string>>(
+        "update_own_notification",
+        { rid, change },
+      );
+      return ownNotificationFields(UserNotifyPropsFromJSON(fields));
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error &&
+        "status" in error &&
+        typeof error.status === "number" &&
+        error.status >= 400 &&
+        error.status <= 599
+      )
+        throw new ResponseError(new Response(null, { status: error.status }));
+      throw error;
+    }
   }
   async function readWhileOpen<T>(
     read: () => Promise<T>,
@@ -2538,6 +2575,16 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    updateOwnNotification,
+    readOwnEmailInterval(signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => readOwnEmailInterval(config, userId, active),
+        signal,
+      );
+    },
+    updateOwnEmailInterval(value: EmailInterval, signal?: AbortSignal) {
+      return updateOwnNotification({ kind: "emailInterval", value }, signal);
+    },
     readChannelNotifications(channelId: string, signal?: AbortSignal) {
       return readWhileOpen(
         () => readChannelNotifications(config, userId, channelId, signal),
@@ -2804,7 +2851,7 @@ export async function openAccountRestConnection(
     readPostDestination(postId: string, signal?: AbortSignal) {
       return readWhileOpen(() => readPostDestination(posts, postId, signal));
     },
-    patchOwnProfileFields(changes: PatchUserRequest, signal?: AbortSignal) {
+    patchOwnProfileFields(changes: OwnProfilePatch, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) => patchOwnProfileFields(config, userId, changes, active),
         signal,

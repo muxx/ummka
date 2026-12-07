@@ -6,6 +6,38 @@ import {
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isMattermostId } from "./model-fields.ts";
+import { readOwnPreferences } from "./navigation-data.ts";
+
+export type OwnNotificationChange =
+  | { kind: "desktop" | "push"; value: "all" | "mention" | "none" }
+  | { kind: "desktopThreads" | "pushThreads" | "channel"; value: boolean }
+  | {
+      kind: "sound";
+      value:
+        | "Off"
+        | "Bing"
+        | "Crackle"
+        | "Down"
+        | "Hello"
+        | "Ripple"
+        | "Upstairs";
+    };
+
+export type EmailInterval = "0" | "30" | "900" | "3600";
+
+export async function readOwnEmailInterval(
+  config: Configuration,
+  userId: string,
+  signal?: AbortSignal,
+) {
+  const rows = await readOwnPreferences(config, userId, { signal });
+  return (
+    rows.find(
+      (row) =>
+        row.category === "notifications" && row.name === "email_interval",
+    )?.value ?? null
+  );
+}
 
 const accountFields = [
   "desktop",
@@ -42,7 +74,11 @@ export async function readOwnNotificationSettings(
   signal?.throwIfAborted();
   if (user.id !== userId || !user.notifyProps)
     throw TypeError("Invalid signed notification settings.");
-  return selectedFields(user.notifyProps, [
+  return ownNotificationFields(user.notifyProps);
+}
+
+export function ownNotificationFields(props: UserNotifyProps) {
+  return selectedFields(props, [
     ...accountFields,
     "email",
     "firstName",

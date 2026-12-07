@@ -2662,6 +2662,8 @@ const {
   PostListWithSearchMatchesToJSON,
   RoleFromJSON,
   RoleToJSON,
+  PatchUserRequestToJSON,
+  PatchUserRequestFromJSON,
   PostListFromJSON,
   GetGroupsAssociatedToChannelsByTeam200ResponseFromJSON,
   GetGroupsAssociatedToChannelsByTeam200ResponseToJSON,
@@ -4102,7 +4104,7 @@ test("role codecs retain the active and deleted timestamps omitted by both upstr
   }
 });
 
-test("own profile patch is self-scoped, preserves four explicit strings and documents conflict", () => {
+test("own profile patch is self-scoped, preserves profile strings and the complete notification map", () => {
   const path = "/api/v4/users/{user_id}/patch";
   const schema = ["requestBody", "content", "application/json", "schema"];
   const response = ["content", "application/json", "schema", "$ref"];
@@ -4117,10 +4119,22 @@ test("own profile patch is self-scoped, preserves four explicit strings and docu
   }
   const op = at(contract, ["paths", path, "put"]);
   const properties = ["first_name", "last_name", "nickname", "position"];
+  assert.deepEqual(at(op, [...schema, "properties"]), {
+    ...Object.fromEntries(
+      properties.map((field) => [field, { type: "string" }]),
+    ),
+    notify_props: { type: "object", additionalProperties: { type: "string" } },
+  });
+  const notifyProps = {
+    desktop_threads: "all",
+    "plugin.fixture": "unchanged 😀",
+  };
+  const wire = { notify_props: notifyProps };
   assert.deepEqual(
-    at(op, [...schema, "properties"]),
-    Object.fromEntries(properties.map((field) => [field, { type: "string" }])),
+    JSON.parse(JSON.stringify(PatchUserRequestToJSON({ notifyProps }))),
+    wire,
   );
+  assert.deepEqual(PatchUserRequestFromJSON(wire).notifyProps, notifyProps);
   assert.equal(at(op, [...schema, "minProperties"]), 1);
   assert.equal(at(op, [...schema, "additionalProperties"]), false);
   assert.equal(at(op, ["requestBody", "required"]), true);

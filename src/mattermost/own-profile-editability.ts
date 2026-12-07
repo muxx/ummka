@@ -1,16 +1,15 @@
-import {
-  type Configuration,
-  type PatchUserRequest,
-  UsersApi,
-} from "../../vendor/mattermost/index.js";
+import { type Configuration, UsersApi } from "../../vendor/mattermost/index.js";
 import {
   type ChannelPermission,
   loadSystemPermission,
 } from "./channel-permissions.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
-import { observedOwnProfileFields } from "./own-profile-fields.ts";
+import {
+  type OwnProfilePatch,
+  observedOwnProfileFields,
+} from "./own-profile-fields.ts";
 
-type Field = keyof PatchUserRequest;
+type Field = keyof OwnProfilePatch;
 type Decision =
   | "editable"
   | "provider"
