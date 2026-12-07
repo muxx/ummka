@@ -1675,12 +1675,21 @@ test("Linux refreshes the signed post before reopening a rejoined team's documen
     await expect(
       account.readMessageDocument?.(postId, sibling, false, signal),
     ).resolves.toBe("# Cached");
-    const operationsFor = (command: string) =>
+    const callsFor = (command: string) =>
       ipc.mock.calls
         .filter(([name]) => name === command)
-        .map(([, args]) => args.operation);
-    expect(operationsFor("read_message_document")).toEqual([7, 8, 8, 9]);
-    expect(operationsFor("close_message_media")).toEqual([7, 8, 9]);
+        .map(([, args]) => args);
+    expect(callsFor("read_message_document")).toMatchObject([
+      { operation: 7 },
+      { operation: 8 },
+      { operation: 8 },
+      { operation: 9 },
+    ]);
+    expect(callsFor("close_message_media")).toEqual([
+      { rid: 9, operation: 7 },
+      { rid: 9, operation: 8 },
+      { rid: 9, operation: 9 },
+    ]);
     expect(get).toHaveBeenCalledTimes(2);
     expect(details).toHaveBeenCalledOnce();
   } finally {
