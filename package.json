@@ -11,6 +11,7 @@
   "packageManager": "npm@11.20.0",
   "knip": {
     "entry": [
+      "scripts/check-linux-entry-form.js",
       "scripts/webview-check/check.ts",
       "scripts/webview-check/reaction-surface-fixture.tsx",
       "scripts/contract/compatibility/*.ts"
