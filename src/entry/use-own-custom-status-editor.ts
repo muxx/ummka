@@ -116,6 +116,8 @@ export function useOwnCustomStatusEditor(
       signal.aborted ||
       working.current ||
       !online ||
+      (!verify &&
+        workspace.policy.server.value?.customUserStatusesEnabled !== true) ||
       current === undefined
     )
       return;
@@ -225,7 +227,7 @@ export function useOwnCustomStatusEditor(
     recent,
     recentFailed,
     issue:
-      workspace.policy.server.value?.customUserStatusesEnabled === false
+      workspace.policy.server.value?.customUserStatusesEnabled !== true
         ? ("disabled" as const)
         : issue,
     busy,

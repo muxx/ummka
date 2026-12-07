@@ -957,3 +957,62 @@ test("a confirmed disable hides the custom status actions in the account menu an
     screen.queryByRole("button", { name: "Set a custom status" }),
   ).toBeNull();
 });
+
+test("an open status editor keeps its draft and blocks writes after a signed config omits the capability", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+  f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+  f.connection.writeOwnCustomStatus = vi.fn();
+  click("Account");
+  click("Set a custom status");
+  await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+  fireEvent.change(textBox("Status"), { target: { value: "Draft" } });
+  f.show({
+    policy: { ...f.workspace.policy, server: { status: "ready", value: null } },
+  });
+  expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+  expect(textBox("Status").value).toBe("Draft");
+  const form = button("Save").closest("form");
+  if (!form) throw Error("Status form is missing.");
+  fireEvent.submit(form);
+  expect(f.connection.writeOwnCustomStatus).not.toHaveBeenCalled();
+  f.show({});
+  expect((button("Save") as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("a kept status expiry switches the draft to end of day at the exact second", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-08T10:20:00Z"));
+    const f = fixture({ customStatuses: true });
+    const expiresAt = Date.now() + 6000;
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+      duration: "one_hour",
+      status: { emoji: "eyes", text: "Focus", expiresAt },
+    });
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    f.connection.writeOwnCustomStatus = vi.fn();
+    click("Account");
+    click("Set a custom status");
+    await act(async () => {});
+    fireEvent.change(textBox("Status"), { target: { value: "Edited" } });
+    expect(
+      screen.getByRole("button", { name: /Clear after.*Keep current expiry/ }),
+    ).toBeTruthy();
+    act(() => vi.advanceTimersByTime(6000));
+    expect(screen.getByText(/Your status expired/)).toBeTruthy();
+    expect(
+      screen.queryByRole("button", {
+        name: /Clear after.*Keep current expiry/,
+      }),
+    ).toBeNull();
+    click("Save");
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Edited", duration: "today" }),
+    );
+    await act(async () => {});
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});

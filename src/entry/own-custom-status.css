@@ -15,8 +15,8 @@
   border-radius: 6px;
   overflow: hidden;
 }
-.own-status-input:has(input:focus-visible) {
-  outline: 2px solid var(--focus);
+:root[data-keyboard-navigation] .own-status-input:focus-within {
+  outline: 2px solid var(--keyboard-focus);
   outline-offset: -1px;
 }
 .own-status-input > button {

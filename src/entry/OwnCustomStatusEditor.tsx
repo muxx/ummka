@@ -78,13 +78,19 @@ export function OwnCustomStatusEditor({
   const model = useOwnCustomStatusEditor(workspace, completed, (issue) =>
     announce(c.errors[issue]),
   );
-  const now = useMinuteClock();
   const observed = model.current === undefined ? cached : model.current?.status;
+  const [edits, setEdits] = useState<Draft>();
+  const deadlines = [edits?.keptUntil, observed?.expiresAt].filter(
+    (at): at is number => typeof at === "number" && at > Date.now(),
+  );
+  const now = useMinuteClock(
+    true,
+    deadlines.length ? Math.min(...deadlines) : null,
+  );
   const original =
     observed && (observed.expiresAt === null || observed.expiresAt > now)
       ? observed
       : undefined;
-  const [edits, setEdits] = useState<Draft>();
   const values: Draft = edits ?? {
     emoji: observed?.emoji ?? "",
     text: observed?.text ?? "",
