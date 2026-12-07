@@ -19280,11 +19280,13 @@ test("Reply from a message menu quotes the whole post into the editor that owns 
     })) as HTMLTextAreaElement;
     fireEvent.change(channel, { target: { value: "draft" } });
     channel.setSelectionRange(1, 1);
+    Object.defineProperty(channel, "scrollHeight", { value: 640 });
     const row = document.querySelector(
       '.channels-conversation [data-post-id="' + root.id + '"]',
     );
     expect.assert(row);
     await choose(row, "Reply in thread");
+    expect(channel.scrollTop).toBe(640);
     expect(document.activeElement).toBe(channel);
     expect(channel.selectionStart).toBe(5);
     expect(command).toHaveBeenLastCalledWith(
