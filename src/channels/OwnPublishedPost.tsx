@@ -696,6 +696,7 @@ function RetainedFile({
       <button
         type="button"
         className="draft-attachment__name"
+        disabled={!pane?.canOpenFile(file ?? { id })}
         dir="auto"
         onClick={(e) => pane?.open(row, id, e.currentTarget)}
       >

@@ -40,6 +40,7 @@ import {
   attachmentCopy,
   attachmentName,
   attachmentSize,
+  canOpenAttachment,
   cardFiles,
   hasDetails,
   hasFilePreview,
@@ -152,6 +153,13 @@ export function useAttachmentWindow(
       previous: view?.previous,
       removeRow,
       finishStep,
+      canOpenFile(file: PublishedFile) {
+        return canOpenAttachment(
+          file,
+          !!connection.readMessageDocument,
+          !!connection.saveMessageFile,
+        );
+      },
       stepTo(from: Selection, button: HTMLButtonElement, fileId: string) {
         setView((current) =>
           current &&

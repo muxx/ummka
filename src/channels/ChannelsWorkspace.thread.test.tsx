@@ -12124,6 +12124,7 @@ function readyEditFiles(retainedFileIds: string[] = []) {
   } as const;
   const openEdit = vi.fn<DraftFileOwner["openEdit"]>(async () => {
     let attached = false;
+    let retained = [...retainedFileIds];
     return {
       choose: async () => {
         attached = true;
@@ -12131,12 +12132,13 @@ function readyEditFiles(retainedFileIds: string[] = []) {
       },
       read: async () => ({
         files: attached ? [file] : [],
-        retainedFileIds,
+        retainedFileIds: retained,
         channelDenial: null,
       }),
       startUpload: async () => file,
-      remove: async () => {
-        attached = false;
+      remove: async (id) => {
+        if (id === file.id) attached = false;
+        retained = retained.filter((old) => old !== id);
       },
       confirmUploadPolicy: async () => true,
       close,
@@ -12156,6 +12158,7 @@ test.each(["retained", "added"] as const)(
       directoryPermissions: [...ownPostRights, "upload_file"],
       fileActions: { openEdit },
     });
+    Object.assign(account.accountConnection, { saveMessageFile: vi.fn() });
     const pending =
       deferred<Awaited<ReturnType<Connection["readPostFiles"]>>>();
     account.readPostFiles.mockReturnValue(pending.promise);
@@ -14768,40 +14771,86 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
 });
 
 test.skipIf(buildPlatform.targetPlatform !== "linux")(
-  "Linux reads working drafts without offering the system file picker",
+  "Linux opens a recovered reply from Drafts and sends its stored revision without file selection",
+  async () => {
+    const choose = vi.fn<DraftFileOwner["choose"]>();
+    const { account, replyDraft } = mountVersionedReplyDraft(undefined, {
+      choose,
+    });
+    account.submitDraft.mockResolvedValue({
+      kind: "sending",
+      draft: { message: "", revision: "sent", clearedBySubmission: true },
+      completion: Promise.resolve({ kind: "confirmed" }),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Local reply draft/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Continue from this device" }),
+    );
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    await waitFor(() => expect(field.value).toBe(replyDraft.message));
+    const thread = screen.getByRole("complementary", { name: "Thread" });
+    fireEvent.click(
+      within(thread).getByRole("button", { name: "Send message" }),
+    );
+    await waitFor(() =>
+      expect(account.submitDraft).toHaveBeenCalledExactlyOnceWith({
+        channelId: general,
+        rootId: root.id,
+        revision: "r1",
+      }),
+    );
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(choose).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(buildPlatform.targetPlatform !== "linux")(
+  "Linux removes a retained file and saves the edit without offering file selection",
   async () => {
     const retained = ["a".repeat(26)];
     const { openEdit } = readyEditFiles(retained);
-    const readWorkingDrafts = vi
-      .fn<DraftFileOwner["readWorkingDrafts"]>()
-      .mockResolvedValue({
-        kind: "list",
-        server: { kind: "available" },
-        drafts: [],
-      });
-    mount(true, true, {
-      workingDrafts: {
-        readWorkingDrafts,
-        readWorkingDraft: vi.fn(),
-        adoptWorkingServerDraft: vi.fn(),
-      },
+    const account = mount(true, true, {
       contents: { message: root.message, attachments: { fileIds: retained } },
       directoryPermissions: [...ownPostRights, "upload_file"],
       fileActions: { openEdit },
     });
-    await waitFor(() => expect(readWorkingDrafts).toHaveBeenCalled());
+    account.editOwnPostMessage.mockResolvedValue({
+      ...localRoot(),
+      kind: "save",
+      message: root.message,
+      editAt: 300,
+      updateAt: 300,
+    });
+    await screen.findByRole("textbox", { name: "Message #General…" });
     expect(screen.queryByRole("button", { name: "Attach a file" })).toBeNull();
     await invokeOwnAction(root.message, "Edit");
     const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Edit message",
     });
     if (!field.form) throw Error("Missing message editor");
+    const form = within(field.form);
+    expect(form.queryByRole("button", { name: "Attach a file" })).toBeNull();
+    fireEvent.click(await form.findByRole("button", { name: /^Remove / }));
     await waitFor(() =>
-      expect(field.form?.querySelector(".draft-attachment__name")).toBeTruthy(),
+      expect(form.queryByRole("button", { name: /^Remove / })).toBeNull(),
     );
-    expect(
-      within(field.form).queryByRole("button", { name: "Attach a file" }),
-    ).toBeNull();
+    expect(openEdit).toHaveBeenCalledExactlyOnceWith(
+      { channelId: general, postId: root.id },
+      retained,
+    );
+    fireEvent.click(form.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(account.editOwnPostMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: root.id }),
+        { message: root.message, fileIds: [] },
+        expect.any(AbortSignal),
+      ),
+    );
   },
 );
 
@@ -14881,9 +14930,12 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
-function mountVersionedReplyDraft(eventSlot?: {
-  current: OpenEventTarget | null;
-}) {
+function mountVersionedReplyDraft(
+  eventSlot?: {
+    current: OpenEventTarget | null;
+  },
+  fileActions?: { choose: DraftFileOwner["choose"] },
+) {
   const replyDraft = {
     channelId: general,
     rootId: root.id,
@@ -14933,6 +14985,7 @@ function mountVersionedReplyDraft(eventSlot?: {
   const adopt = vi.fn<DraftFileOwner["adoptWorkingServerDraft"]>();
   const account = mount(true, true, {
     eventSlot,
+    fileActions,
     workingDrafts: {
       readWorkingDrafts: async () => ({
         kind: "list",

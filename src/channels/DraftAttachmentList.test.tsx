@@ -195,6 +195,7 @@ test("removing the pending draft preview returns Back to the composer", async ()
   const sibling = { ...file, id: "d".repeat(26), name: "sibling.md" };
   const connection = {
     readPostFiles: vi.fn(),
+    readMessageDocument: vi.fn(),
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     readChannelFile: vi.fn().mockImplementation(() => new Promise(() => {})),
@@ -305,6 +306,31 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   );
   view.unmount();
 });
+
+test.each(["notes.md", "archive.zip"])(
+  "a recovered %s stays removable when its host has no reader or export command",
+  (name) => {
+    const file = { id: "f".repeat(26), name, size: 25 };
+    const connection = {
+      readPostFiles: vi.fn(),
+      openCachedPdf: vi.fn(),
+      observeOriginal: vi.fn(),
+      readChannelFile: vi.fn(),
+    };
+    const view = render(
+      <DraftPreviewFixture connection={connection} file={file} />,
+    );
+    const scope = within(view.container);
+    const tile = scope.getByRole<HTMLButtonElement>("button", { name });
+    expect(tile.disabled).toBe(true);
+    fireEvent.click(tile);
+    expect(connection.readChannelFile).not.toHaveBeenCalled();
+    expect(
+      scope.getByRole<HTMLButtonElement>("button", { name: "Remove " + name })
+        .disabled,
+    ).toBe(false);
+  },
+);
 
 test("a restored draft resolves the signed type of an extensionless document", async () => {
   const file = { id: "f".repeat(26), name: "runbook", size: 25 };

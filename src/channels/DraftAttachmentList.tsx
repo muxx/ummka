@@ -168,11 +168,17 @@ function AttachmentTile({
         label.uploading +
         " · 100 %"
       : undefined;
-  const image = isPicture({
+  const descriptor = {
     id: file.id,
     name,
     mimeType: selected?.document.mimeType ?? undefined,
-  });
+  };
+  const image = isPicture(descriptor);
+  const pane = useContext(AttachmentWindow);
+  const local = selected?.workspace !== undefined && upload?.kind !== "ready";
+  const canOpen =
+    pane?.canOpenFile(descriptor) &&
+    (!local || !!pane.connection.openDraftPreview);
   const content = (
     <>
       {imageAccount && image ? (
@@ -202,6 +208,7 @@ function AttachmentTile({
     >
       <button
         className="draft-attachment__name"
+        disabled={!canOpen}
         type="button"
         aria-describedby={description ? status : undefined}
         onClick={(event) => open(event.currentTarget)}

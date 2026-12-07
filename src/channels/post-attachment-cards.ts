@@ -109,8 +109,25 @@ export function textFormat(file: PublishedFile) {
   if (file.mimeType === "text/csv") return "csv";
 }
 
-export function hasFilePreview(file: PublishedFile) {
-  return isPicture(file) || isReadablePdf(file) || Boolean(textFormat(file));
+export function hasFilePreview(file: PublishedFile, canReadText = true) {
+  return (
+    isPicture(file) ||
+    isReadablePdf(file) ||
+    (canReadText && Boolean(textFormat(file)))
+  );
+}
+
+export function canOpenAttachment(
+  file: PublishedFile,
+  canReadText: boolean,
+  canSave: boolean,
+) {
+  // A descriptor without a type can still resolve to a picture or PDF.
+  return (
+    canSave ||
+    hasFilePreview(file, canReadText) ||
+    (!file.mimeType && !fileExtension(file))
+  );
 }
 
 export function attachmentName(
