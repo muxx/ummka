@@ -8,7 +8,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { usesMacOSOverlay } from "../build-platform.ts";
+import {
+  hasPrimaryShortcutModifier,
+  usesCommandKey,
+} from "../build-platform.ts";
 import { useModalDialog, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
@@ -565,8 +568,7 @@ export function useWorkspaceQuickSwitch(
         event.keyCode === 229 ||
         event.altKey ||
         event.shiftKey ||
-        event.ctrlKey === event.metaKey ||
-        !(usesMacOSOverlay ? event.metaKey : event.ctrlKey) ||
+        !hasPrimaryShortcutModifier(event) ||
         event.code !== "KeyK"
       )
         return;
@@ -592,13 +594,13 @@ export function useWorkspaceQuickSwitch(
         type="button"
         aria-haspopup="dialog"
         aria-label={text.open}
-        aria-keyshortcuts={usesMacOSOverlay ? "Meta+K" : "Control+K"}
+        aria-keyshortcuts={usesCommandKey ? "Meta+K" : "Control+K"}
         className="workspace-quick-trigger"
         onClick={(event) => show(event.currentTarget)}
       >
         <SwitchIcon kind="search" />
         {text.open}
-        <kbd>{usesMacOSOverlay ? "⌘K" : "Ctrl+K"}</kbd>
+        <kbd>{usesCommandKey ? "⌘K" : "Ctrl+K"}</kbd>
       </button>
     ),
     dialog: open && (
