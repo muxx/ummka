@@ -82,12 +82,13 @@ export function compactPostText(
           break;
         case "linkLabel": {
           const start = length;
-          link = node;
+          const outerLink = link;
+          link ??= node;
           readInlines(node.children, styles);
           // A whitespace-only label leaves a separator without a focusable link.
           if (length === start && pendingSpace?.link === node)
             pendingSpace.link = undefined;
-          link = undefined;
+          link = outerLink;
           break;
         }
         default:
