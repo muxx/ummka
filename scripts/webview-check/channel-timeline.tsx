@@ -61,11 +61,13 @@ export async function checkChannelTimeline() {
       multipleDays = false,
       pageable = false,
       initialUnreadId,
+      loadLatest,
     }: {
       historical?: boolean;
       multipleDays?: boolean;
       pageable?: boolean;
       initialUnreadId?: string;
+      loadLatest?: (signal: AbortSignal) => Promise<string | null>;
     } = {},
   ) {
     const posts: LocalChannelWindow["posts"] = [];
@@ -94,6 +96,7 @@ export async function checkChannelTimeline() {
           timeZone="UTC"
           offline={false}
           author={author}
+          onLoadLatest={loadLatest}
           onReadEdge={
             pageable ? (side, id) => edgeReads.push(side + "/" + id) : undefined
           }
@@ -197,6 +200,45 @@ export async function checkChannelTimeline() {
     }
     if (edgeReads.join(",") !== "older/1,newer/40")
       throw Error("Unexpected channel scroll reads: " + edgeReads.join(","));
+    let finishLatest: ((id: string) => void) | undefined;
+    let latestRequests = 0;
+    const loadLatest = () => {
+      latestRequests++;
+      return new Promise<string>((resolve) => {
+        finishLatest = resolve;
+      });
+    };
+    const jump = () =>
+      host.querySelector<HTMLButtonElement>(".timeline-unread-jump");
+    draw("jump-end", 40, 25, { historical: true, loadLatest });
+    const button = jump();
+    if (
+      !button ||
+      button.hidden ||
+      button.getAttribute("aria-label") !== "Jump to latest message" ||
+      button.dataset.tooltip !== "Jump to latest message"
+    )
+      throw Error("A historical window must offer a jump to the end");
+    const touch = matchMedia("(max-width: 740px), (pointer: coarse)").matches;
+    if (button.getBoundingClientRect().height < (touch ? 44 : 34))
+      throw Error("The channel jump target is too small");
+    button.focus({ preventScroll: true });
+    flushSync(() => button.click());
+    button.click();
+    if (button.getAttribute("aria-busy") !== "true" || latestRequests !== 1)
+      throw Error("An in-flight channel jump must keep one focused action");
+    draw("jump-end", 45, 25, { loadLatest });
+    finishLatest?.("45");
+    const arrived = performance.now() + 2000;
+    while (
+      bottomGap() > 2 ||
+      document.activeElement?.getAttribute("data-post-id") !== "45" ||
+      !jump()?.hidden
+    ) {
+      if (performance.now() > arrived)
+        throw Error("The channel jump did not reveal and focus the latest row");
+      await new Promise((resolve) => setTimeout(resolve, 16));
+    }
     const checkShort = () => {
       const gap = pane.getBoundingClientRect().bottom - row(20).bottom;
       if (Math.abs(gap - 2) > 1)

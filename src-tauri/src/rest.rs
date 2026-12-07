@@ -14,6 +14,7 @@ use serde::Deserialize;
 use std::sync::{Arc, LazyLock};
 use tokio_util::sync::CancellationToken;
 
+pub(crate) mod account_notifications;
 pub mod file_transfer;
 pub mod file_upload;
 pub mod original_cache;
@@ -22,6 +23,8 @@ pub(crate) mod viewer_file;
 // A direct post can carry up to 800,000 serialized property runes and an image
 // metadata map with the original URLs as keys. Keep the complete read bounded.
 const MAX_POST_BYTES: usize = 8 * 1024 * 1024;
+
+const PROFILE_WRITE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -431,10 +434,19 @@ impl RestConnection {
             ErrorBodyPolicy,
         ) -> T,
     ) -> Result<T, TransportError> {
-        let policy = self.check_request(&request)?;
+        let operation = self.checked_operation(&request)?;
+        let policy = operation.error_body;
         let Some(account) = &self.account else {
             return Ok(receive(self.http.send(request).await?, None, policy));
         };
+        if matches!(operation.body, Some(BodyKind::OwnProfilePatch)) {
+            let response = self.send_own_profile_patch(account, request).await?;
+            return account
+                .dispatch(
+                    |token| async move { Ok(receive(response, Some((account, &token)), policy)) },
+                )
+                .await;
+        }
         account
             .dispatch(|token| async move {
                 token.authorize(&mut request);
@@ -447,10 +459,48 @@ impl RestConnection {
             .await
     }
 
+    async fn send_own_profile_patch(
+        &self,
+        account: &Arc<AccountSession>,
+        mut request: Request,
+    ) -> Result<Response, TransportError> {
+        let session_end = account.lifetime();
+        let guard = tokio::select! {
+            biased;
+            _ = self.owner.cancelled() => return Err(TransportError::SessionUnavailable),
+            _ = session_end.cancelled() => return Err(TransportError::SessionUnavailable),
+            guard = account.profile_writes.clone().lock_owned() => guard,
+        };
+        // Once issued, this PUT can commit even if the editor closes. Keep the queue
+        // owned by the native request until the server responds or its deadline expires.
+        let http = self.http.clone();
+        let account = account.clone();
+        tokio::spawn(async move {
+            let _guard = guard;
+            account
+                .dispatch(|token| async move {
+                    token.authorize(&mut request);
+                    tokio::time::timeout(PROFILE_WRITE_DEADLINE, http.send(request))
+                        .await
+                        .map_err(|_| TransportError::Network)?
+                })
+                .await
+        })
+        .await
+        .map_err(|_| TransportError::OperationInterrupted)?
+    }
+
     pub(crate) fn check_request(
         &self,
         request: &Request,
     ) -> Result<ErrorBodyPolicy, TransportError> {
+        Ok(self.checked_operation(request)?.error_body)
+    }
+
+    fn checked_operation(
+        &self,
+        request: &Request,
+    ) -> Result<&'static Operation<'static>, TransportError> {
         let url = request.url();
         if url.scheme() != self.base.scheme()
             || url.host() != self.base.host()
@@ -483,7 +533,7 @@ impl RestConnection {
         {
             return Err(TransportError::OperationDenied);
         }
-        Ok(operation.error_body)
+        Ok(operation)
     }
 }
 

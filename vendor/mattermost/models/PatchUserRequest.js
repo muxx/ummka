@@ -13,6 +13,7 @@ export function PatchUserRequestFromJSONTyped(json, ignoreDiscriminator) {
         'lastName': json['last_name'] == null ? undefined : json['last_name'],
         'nickname': json['nickname'] == null ? undefined : json['nickname'],
         'position': json['position'] == null ? undefined : json['position'],
+        'notifyProps': json['notify_props'] == null ? undefined : json['notify_props'],
     };
 }
 export function PatchUserRequestToJSON(json) {
@@ -27,5 +28,6 @@ export function PatchUserRequestToJSONTyped(value, ignoreDiscriminator = false) 
         'last_name': value['lastName'],
         'nickname': value['nickname'],
         'position': value['position'],
+        'notify_props': value['notifyProps'],
     };
 }

@@ -1018,7 +1018,7 @@ await checkUserTimezone(
     return post.id;
   },
 );
-await checkUserNotifications(base, readerToken);
+await checkUserNotifications(base, readerToken, token);
 await checkChannelNotifications(memberApi, channelId);
 const ownMembership = { channelId: joinable.id, userId: reader.id };
 const beforeJoin = await memberApi.getChannelMembersForUser({

@@ -2,12 +2,18 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isAndroid } from "../build-platform";
 
+import { captureUpdateCheck, type UpdateCheckMode } from "./telemetry";
+
 export type Offer = {
   version: string;
   downloaded: boolean;
   readOnlyVolume?: boolean;
 };
-export async function checkUpdate(): Promise<Offer | null> {
+export async function checkUpdate(
+  mode: UpdateCheckMode,
+): Promise<Offer | null> {
+  // Statistics must never delay the updater, including when storage is unavailable.
+  void captureUpdateCheck(mode).catch(() => {});
   if (!isAndroid) return invoke("check_app_update");
   const result = await invoke<Offer | Record<string, never>>(
     "plugin:app-updates|check",

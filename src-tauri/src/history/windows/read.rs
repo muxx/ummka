@@ -9,6 +9,15 @@ pub(in crate::history) const NEWER: &str = "SELECT m.post_id FROM history_window
 pub(in crate::history) const RECENT_ID: &str =
     "SELECT id FROM history_window WHERE channel_id=?1 AND collapsed=?2 AND recent=1";
 
+pub(in crate::history) const SAVED_TAIL_ID: &str = "SELECT w.id
+    FROM history_window w INDEXED BY history_window_by_channel
+    CROSS JOIN history_window_post m ON m.collapsed=w.collapsed AND m.post_id=(
+        SELECT item.post_id FROM history_window_post item
+        CROSS JOIN history_visible_post p ON p.id=item.post_id
+        WHERE item.window_id=w.id ORDER BY item.created DESC,item.tie DESC LIMIT 1)
+    WHERE w.channel_id=?1 AND w.collapsed=?2
+    ORDER BY m.created DESC,m.tie DESC,m.post_id DESC LIMIT 1";
+
 pub(in crate::history) const AMONG: &str = "SELECT m.post_id,m.window_id,m.created,m.tie
     FROM json_each(?1) c
     CROSS JOIN history_window_post m ON m.post_id=c.value AND m.collapsed=?2
@@ -167,12 +176,31 @@ impl AccountHistory {
         collapsed: bool,
         limit: u16,
     ) -> Result<Option<WindowSlice>, HistoryError> {
+        self.read_window_tail(channel, collapsed, limit, RECENT_ID)
+    }
+
+    pub fn read_latest_saved_window(
+        &mut self,
+        channel: &str,
+        collapsed: bool,
+        limit: u16,
+    ) -> Result<Option<WindowSlice>, HistoryError> {
+        self.read_window_tail(channel, collapsed, limit, SAVED_TAIL_ID)
+    }
+
+    fn read_window_tail(
+        &mut self,
+        channel: &str,
+        collapsed: bool,
+        limit: u16,
+        find_window: &str,
+    ) -> Result<Option<WindowSlice>, HistoryError> {
         if !is_mattermost_id(channel) || limit == 0 {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| {
             let window: Option<i64> = tx
-                .prepare_cached(RECENT_ID)?
+                .prepare_cached(find_window)?
                 .query_row(params![channel, collapsed], |r| r.get(0))
                 .optional()?;
             let Some(window) = window else {

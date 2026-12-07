@@ -603,5 +603,20 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
     }
 }
 
+#[tauri::command]
+pub(crate) async fn update_own_notification<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    change: crate::rest::account_notifications::NotificationChange,
+) -> Result<
+    std::collections::BTreeMap<String, String>,
+    crate::rest::account_notifications::NotificationError,
+> {
+    use crate::rest::account_notifications::NotificationError;
+    let owner = session(&webview, rid)
+        .map_err(|_| NotificationError::Transport(TransportError::SessionUnavailable))?;
+    owner.http.update_own_notification(change).await
+}
+
 #[cfg(all(test, desktop))]
 mod tests;

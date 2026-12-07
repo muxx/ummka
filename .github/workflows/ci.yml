@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  POSTHOG_PROJECT_TOKEN: ${{ github.ref_type == 'tag' && vars.POSTHOG_PROJECT_TOKEN || '' }}
+
 jobs:
   javascript:
     concurrency:

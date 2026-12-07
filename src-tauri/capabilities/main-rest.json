@@ -6,6 +6,7 @@
     "main"
   ],
   "permissions": [
+    "allow-update-own-notification",
     "allow-open-rest-connection",
     "allow-open-draft-preview",
     "allow-prepare-message-media",

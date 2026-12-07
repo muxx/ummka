@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { waitFor, within } from "@testing-library/dom";
 import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
+import appConfig from "../../src-tauri/tauri.conf.json" with { type: "json" };
 import { fixtureStep } from "./fixture-step.ts";
 
 import type { FullscreenPointer } from "./macos-fullscreen.ts";
@@ -97,7 +98,12 @@ export async function checkFullscreenChrome(
     await pointer("fullscreen-pointer-start");
     claimed = true;
     search.focus({ preventScroll: true });
-    let revision = await visual("windowed");
+    // AppKit constrains the ordinary startup frame to the display's work area.
+    const initialWidth = Math.min(
+      appConfig.app.windows[0].width,
+      screen.availWidth,
+    );
+    let revision = await visual("windowed", initialWidth);
     for (const theme of ["light", "dark"] as const) {
       applyPalette(html, theme, resolvePalette(theme));
       const expectedWidth = theme === "dark" ? compactWidth : undefined;

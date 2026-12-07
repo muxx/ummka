@@ -34,6 +34,7 @@ import {
   historyPageFailure,
   observeWorkspaceRead,
   readTimelineEdge,
+  type StartedHistoryRead,
   type WorkspaceRead,
   workspaceFailure,
 } from "./workspace-data.ts";
@@ -109,6 +110,11 @@ export type TimelineAccount = Pick<
 
 export type TimelineDirection = "older" | "newer";
 type Edge = { direction: TimelineDirection; postId: string };
+type Prefetch = {
+  controller: AbortController;
+  after?: StartedHistoryRead & { postId: string };
+  shared?: boolean;
+};
 type EdgeRead = { postId: string } & (
   | { status: "loading" }
   | { status: "error"; reason: HistoryPageFailure }
@@ -133,6 +139,8 @@ type Snapshot = {
   firstInaccessiblePostTime: number;
   latest: boolean;
   canRetry: boolean;
+  savedNewer?: boolean;
+  savedNewerEdge?: boolean;
 };
 
 function empty(status: Status, latest = false, canRetry = true): Snapshot {
@@ -166,6 +174,9 @@ export function createTimelineReader(
   visit?: ChannelVisitBoundary,
 ) {
   const boundary = !request ? visit : undefined;
+  const prefetchOnVisit = Boolean(
+    boundary || request?.kind === "restore" || request?.kind === "return",
+  );
   let target = request?.kind === "focus" ? request : undefined;
   let prepared = target?.prepared;
   let restored = request?.kind === "restore" ? request.position : undefined;
@@ -221,9 +232,17 @@ export function createTimelineReader(
   }
   const listeners = new Set<() => void>();
   let online: boolean | undefined;
+  let visible = false;
+  let prefetchFailed = false;
+  let prefetchedEnd = false;
+  let prefetch: Prefetch | undefined;
   let pending:
-    | { controller: AbortController; request: "channel" | "unread" | Edge }
+    | {
+        controller: AbortController;
+        request: "channel" | "unread" | "latest" | Edge;
+      }
     | undefined;
+  let savedEndCheck: AbortController | undefined;
   let checkingSavedCounts: AbortController | undefined;
   let paged = false;
   let pane: HTMLElement | null = null;
@@ -242,6 +261,192 @@ export function createTimelineReader(
   let projection: AbortController | undefined;
   let changed = false;
   let retryChange = false;
+
+  function checkSavedEnd() {
+    savedEndCheck?.abort();
+    const post = state.page?.posts[0];
+    if (
+      !post ||
+      !visible ||
+      online !== false ||
+      !channelId ||
+      collapsedThreads === null ||
+      state.page?.newer.kind === "end" ||
+      !state.canRetry
+    )
+      return;
+    const scope = { channelId, collapsedThreads };
+    const operation = new AbortController();
+    savedEndCheck = operation;
+    async function check(postId: string) {
+      try {
+        const [near, saved] = await Promise.all([
+          account.readChannelWindow({
+            ...scope,
+            kind: "around",
+            postId,
+            newer: 1,
+            older: 0,
+          }),
+          account.readChannelWindow({
+            ...scope,
+            kind: "latest",
+            limit: 1,
+            includeHistorical: true,
+          }),
+        ]);
+        if (operation.signal.aborted) return;
+        const savedNewerEdge =
+          !!near && near.posts.length > 1 && near.posts.at(-1)?.id === postId;
+        const other = saved?.posts[0]?.id;
+        const savedNewer =
+          savedNewerEdge ||
+          Boolean(
+            other &&
+              other !== postId &&
+              (
+                await account.readChannelWindow({
+                  ...scope,
+                  kind: "aroundFirst",
+                  candidates: [postId, other],
+                  newestFirst: true,
+                  newer: 0,
+                  older: 0,
+                })
+              )?.posts[0]?.id === other,
+          );
+        if (
+          !operation.signal.aborted &&
+          (savedNewer !== Boolean(state.savedNewer) ||
+            savedNewerEdge !== Boolean(state.savedNewerEdge))
+        )
+          publish({ ...state, savedNewer, savedNewerEdge });
+      } catch {
+        // The current page remains usable if probing its saved edge fails.
+      } finally {
+        if (savedEndCheck === operation) savedEndCheck = undefined;
+      }
+    }
+    void check(post.id);
+  }
+
+  function interruptPrefetch(postId?: string) {
+    if (!prefetch || prefetch.controller.signal.aborted) return;
+    if (prefetch.after && prefetch.after.postId === postId) {
+      prefetch.shared = true;
+      return prefetch.after;
+    }
+    prefetch.controller.abort();
+  }
+
+  function withholdPrefetchedHistory(
+    status: "inaccessible" | "forbidden" | "session" | "unauthorized",
+    cutoff?: number,
+  ) {
+    changed = false;
+    projection?.abort();
+    checkingSavedCounts?.abort();
+    pending?.controller.abort();
+    pending = undefined;
+    clearPage(status, cutoff);
+  }
+
+  function startPrefetch() {
+    const anchor = state.page?.posts[0]?.id;
+    if (
+      !prefetchOnVisit ||
+      !visible ||
+      !online ||
+      !anchor ||
+      !channelId ||
+      collapsedThreads === null ||
+      pending ||
+      checkingSavedCounts ||
+      prefetch ||
+      prefetchFailed ||
+      prefetchedEnd ||
+      needsProof ||
+      !state.canRetry ||
+      state.status !== "ready" ||
+      state.page?.newer.kind !== "more"
+    )
+      return;
+    const scope = { channelId, collapsedThreads };
+    const operation: Prefetch = {
+      controller: new AbortController(),
+    };
+    prefetch = operation;
+    const { signal } = operation.controller;
+    // Walk the same confirmed neighbors as foreground paging, with one
+    // bounded SQLite read at a time and without publishing a reading window.
+    async function fill(first: string) {
+      let postId = first;
+      let requested = false;
+      try {
+        while (!signal.aborted && !pending && visible) {
+          const page = await account.readChannelWindow({
+            ...scope,
+            kind: "around",
+            postId,
+            newer: channelPageSize,
+            older: 0,
+          });
+          if (signal.aborted || pending || !visible) return;
+          if (!page || page.posts.at(-1)?.id !== postId) {
+            prefetchFailed = true;
+            return;
+          }
+          if (page.newer.kind === "end") {
+            prefetchedEnd = true;
+            return;
+          }
+          const newest = page.posts[0].id;
+          if (newest !== postId) {
+            postId = newest;
+            requested = false;
+            continue;
+          }
+          if (page.newer.kind !== "more" || requested) {
+            prefetchFailed = true;
+            return;
+          }
+          requested = true;
+          const confirmedCounts = new Set<string>();
+          const result = account.refreshChannelHistory(
+            { ...scope, kind: "after", postId, perPage: channelPageSize },
+            signal,
+            (id) => confirmedCounts.add(id),
+          );
+          operation.after = { postId, result, confirmedCounts };
+          const confirmation = await result;
+          operation.after = undefined;
+          if (signal.aborted) return;
+          if (confirmation.kind === "inaccessible") {
+            withholdPrefetchedHistory(
+              "inaccessible",
+              confirmation.firstInaccessiblePostTime,
+            );
+            return;
+          }
+          if (operation.shared) return;
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        prefetchFailed = true;
+        const failure = workspaceFailure(error, "network");
+        if (
+          failure === "forbidden" ||
+          failure === "session" ||
+          failure === "unauthorized"
+        )
+          withholdPrefetchedHistory(failure);
+      } finally {
+        prefetch = undefined;
+        startPrefetch();
+      }
+    }
+    void fill(anchor);
+  }
 
   function position(
     visible: HTMLElement,
@@ -488,8 +693,15 @@ export function createTimelineReader(
           delete edges[key];
       } else if (!next.page?.gapsBefore?.includes(key)) delete edges[key];
     }
-    state = { ...next, edges };
+    const pageChanged = next.page !== state.page;
+    state = {
+      ...next,
+      edges,
+      savedNewer: !pageChanged && next.savedNewer,
+      savedNewerEdge: !pageChanged && next.savedNewerEdge,
+    };
     for (const listener of listeners) listener();
+    if (pageChanged) checkSavedEnd();
   }
 
   function applyReactions(reaction: ReactionPublication) {
@@ -550,6 +762,7 @@ export function createTimelineReader(
     return state.page?.gapsBefore?.includes(postId) ? postId : direction;
   }
   function failEdge(edge: Edge, reason: HistoryPageFailure) {
+    if (edge.direction === "newer") prefetchFailed = true;
     publish({
       ...state,
       edges: {
@@ -567,6 +780,10 @@ export function createTimelineReader(
       online === undefined
     )
       return;
+    const resumesPrefetch = edge?.direction === "newer" && prefetchFailed;
+    const after = interruptPrefetch(
+      edge?.direction === "newer" ? state.page?.posts[0]?.id : undefined,
+    );
     checkingSavedCounts?.abort();
     pending?.controller.abort();
     retryChange = false;
@@ -634,9 +851,11 @@ export function createTimelineReader(
           signal,
           revisit,
           before?.anchors.filter((row) => row.published).map((row) => row.id),
+          after,
         );
         if (signal.aborted) return;
         if (result.status === "ready") {
+          if (resumesPrefetch) prefetchFailed = false;
           if (reprojectVisiblePage()) return;
           const edges = { ...state.edges };
           delete edges[edgeKey(edge)];
@@ -873,6 +1092,7 @@ export function createTimelineReader(
         pending = undefined;
       }
       if (changed) void readChanges();
+      startPrefetch();
     }
   }
 
@@ -901,7 +1121,21 @@ export function createTimelineReader(
               unavailable,
               confirmedCutoff,
             );
-          if (source && pending?.controller.signal === source) return;
+          if (source) {
+            const ownRead = pending?.controller.signal === source;
+            if (ownRead && pending?.request !== "latest") return;
+            if (
+              (ownRead || prefetch?.controller.signal === source) &&
+              !posts?.some((post) =>
+                state.page?.posts.some(
+                  (row) =>
+                    row.id === post.id ||
+                    (post.kind === "remove" && row.rootId === post.id),
+                ),
+              )
+            )
+              return;
+          }
           if (reaction) {
             applyReactions(reaction);
             return;
@@ -937,11 +1171,29 @@ export function createTimelineReader(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    setVisible(next: boolean) {
+      if (visible === next) return;
+      visible = next;
+      checkSavedEnd();
+      if (next) startPrefetch();
+      // The foreground edge owns a shared page even when the thread covers it.
+      else if (!prefetch?.shared) interruptPrefetch();
+    },
     setOnline(next: boolean) {
       const first = online === undefined;
       if (online === next) return;
       online = next;
-      if (!next) checkingSavedCounts?.abort();
+      if (!next) {
+        checkingSavedCounts?.abort();
+        interruptPrefetch();
+      } else prefetchFailed = false;
+      checkSavedEnd();
+      if (pending?.request === "latest") {
+        if (!next) pending.controller.abort();
+        if (state.page)
+          publish({ ...state, status: next ? "ready" : "offline" });
+        return;
+      }
       const activeEdge = pending?.request;
       if (typeof activeEdge === "object") {
         if (!next) {
@@ -962,6 +1214,7 @@ export function createTimelineReader(
         state.status === "offline"
       ) {
         publish({ ...state, status: "ready" });
+        startPrefetch();
         return;
       }
       if (
@@ -977,9 +1230,12 @@ export function createTimelineReader(
           (!target && !paged && state.status === "ready"))
       )
         publish({ ...state, status: "offline" });
+      else if (next) startPrefetch();
     },
     stop() {
       online = undefined;
+      interruptPrefetch();
+      savedEndCheck?.abort();
       changed = false;
       resize?.disconnect();
       resize = undefined;
@@ -989,6 +1245,8 @@ export function createTimelineReader(
       pending = undefined;
     },
     denyAccess() {
+      interruptPrefetch();
+      savedEndCheck?.abort();
       changed = false;
       retryChange = false;
       projection?.abort();
@@ -1013,6 +1271,97 @@ export function createTimelineReader(
       publish(empty("loading", true));
       return read();
     },
+    async loadLatest(request: AbortSignal): Promise<string | null> {
+      const previous = state.page;
+      if (
+        !previous ||
+        !state.canRetry ||
+        !channelId ||
+        collapsedThreads === null ||
+        online === undefined ||
+        request.aborted ||
+        pending?.request === "latest"
+      )
+        return null;
+      const verifyOnline = online;
+      interruptPrefetch();
+      checkingSavedCounts?.abort();
+      pending?.controller.abort();
+      projection?.abort();
+      const operation = new AbortController();
+      const cancel = () => {
+        operation.abort();
+        if (pending?.controller === operation) pending = undefined;
+      };
+      request.addEventListener("abort", cancel, { once: true });
+      pending = { controller: operation, request: "latest" };
+      const { signal } = operation;
+      const scope = { channelId, collapsedThreads };
+      if (Object.keys(state.edges).length || state.status === "refreshing")
+        publish({ ...state, edges: {}, status: online ? "ready" : "offline" });
+      try {
+        if (verifyOnline && !prefetchedEnd) {
+          const result = await account.refreshChannelHistory(
+            { ...scope, kind: "latest", perPage: channelPageSize },
+            signal,
+          );
+          signal.throwIfAborted();
+          if (result.kind === "inaccessible") {
+            clearPage("inaccessible", result.firstInaccessiblePostTime);
+            return null;
+          }
+          if (result.kind === "applied" && result.firstInaccessiblePostTime)
+            restrictHistory({
+              kind: "cutoff",
+              time: result.firstInaccessiblePostTime,
+            });
+        }
+        const { page } = await readCommittedTimeline(
+          account,
+          scope,
+          "latest",
+          signal,
+          previous,
+          verifyOnline ? undefined : true,
+        );
+        signal.throwIfAborted();
+        if (!page?.posts.length || (verifyOnline && page.newer.kind !== "end"))
+          return null;
+        // The route may still have a Back destination. Release only this
+        // reader's focused window so late refreshes cannot land on it again.
+        target = undefined;
+        restored = undefined;
+        returnPlace = undefined;
+        paged = true;
+        prefetchedEnd ||= verifyOnline;
+        publish({
+          ...state,
+          status: online ? "ready" : "offline",
+          page,
+          focus: null,
+          latest: page.newer.kind === "end",
+          notice: null,
+          firstInaccessiblePostTime: page.firstInaccessiblePostTime,
+        });
+        return state.page?.posts[0]?.id ?? null;
+      } catch (error) {
+        if (!signal.aborted) {
+          const failure = workspaceFailure(error, "network");
+          if (
+            failure === "forbidden" ||
+            failure === "session" ||
+            failure === "unauthorized"
+          )
+            clearPage(failure);
+        }
+        return null;
+      } finally {
+        request.removeEventListener("abort", cancel);
+        if (pending?.controller === operation) pending = undefined;
+        if (changed) void readChanges();
+        startPrefetch();
+      }
+    },
     async loadUnread(candidates: readonly string[]) {
       if (
         !channelId ||
@@ -1022,6 +1371,7 @@ export function createTimelineReader(
         !candidates.length
       )
         return false;
+      interruptPrefetch();
       checkingSavedCounts?.abort();
       const operation = new AbortController();
       const interrupted = pending?.request;
@@ -1070,6 +1420,7 @@ export function createTimelineReader(
       } finally {
         if (pending?.controller === operation) pending = undefined;
         if (changed) void readChanges();
+        startPrefetch();
       }
     },
     async loadEdge(direction: TimelineDirection, postId: string) {

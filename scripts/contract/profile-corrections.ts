@@ -116,6 +116,9 @@ export function correctDmCapability(
 
 const ownProfileFields = ["first_name", "last_name", "nickname", "position"];
 
+// User.Patch replaces the complete string map, including plugin-defined keys.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/user.go#L650-L652
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/user.go#L725-L727
 // Both pinned handlers return HTTP 409 for attributes managed by a login provider.
 // v12 also returns 409 for fields locked by policy.
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/user.go#L1328-L1405
@@ -140,6 +143,9 @@ export function correctOwnProfilePatch(
     !isDeepStrictEqual(source, other) ||
     Object.hasOwn(responses, "409") ||
     schema.type !== "object" ||
+    !isDeepStrictEqual(fields.notify_props, {
+      $ref: "#/components/schemas/UserNotifyProps",
+    }) ||
     !ownProfileFields.every(
       (name) => object(fields[name], name).type === "string",
     ) ||
@@ -161,9 +167,15 @@ export function correctOwnProfilePatch(
             ...schema,
             minProperties: 1,
             additionalProperties: false,
-            properties: Object.fromEntries(
-              ownProfileFields.map((name) => [name, fields[name]]),
-            ),
+            properties: {
+              ...Object.fromEntries(
+                ownProfileFields.map((name) => [name, fields[name]]),
+              ),
+              notify_props: {
+                type: "object",
+                additionalProperties: { type: "string" },
+              },
+            },
           },
         },
       },
