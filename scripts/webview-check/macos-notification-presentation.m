@@ -25,8 +25,33 @@ static void check_unentitled_route(void *context, bool allowed) {
     *(bool *)context = true;
 }
 
+extern NSString *ummka_install_notification_sound(NSURL *, NSURL *, NSError **);
+
+static void check_sound_library(void) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *root = [files.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    assert([files createDirectoryAtURL:root withIntermediateDirectories:NO attributes:nil error:NULL]);
+    NSURL *source = [root URLByAppendingPathComponent:@"crackle.caf"];
+    NSURL *library = [root URLByAppendingPathComponent:@"Library"];
+    NSError *error = nil;
+    assert(ummka_install_notification_sound(source, library, &error) == nil && error);
+    NSData *sample = [@"fixture" dataUsingEncoding:NSUTF8StringEncoding];
+    assert([sample writeToURL:source atomically:YES]);
+    NSString *name = ummka_install_notification_sound(source, library, NULL);
+    assert([name isEqualToString:@"muxx.ummka.crackle.caf"]);
+    NSURL *installed = [[library URLByAppendingPathComponent:@"Sounds"] URLByAppendingPathComponent:name];
+    assert([[NSData dataWithContentsOfURL:installed] isEqualToData:sample]);
+    assert([ummka_install_notification_sound(source, library, NULL) isEqualToString:name]);
+    NSData *update = [@"replacement" dataUsingEncoding:NSUTF8StringEncoding];
+    assert([update writeToURL:source atomically:YES]);
+    assert([ummka_install_notification_sound(source, library, NULL) isEqualToString:name]);
+    assert([[NSData dataWithContentsOfURL:installed] isEqualToData:update]);
+    assert([files removeItemAtURL:root error:NULL]);
+}
+
 int main(void) {
     @autoreleasepool {
+        check_sound_library();
         bool completed = false;
         ummka_can_play_notification_audio(&completed, check_unentitled_route);
         assert(completed);

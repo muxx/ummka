@@ -101,6 +101,20 @@ void ummka_authorize_notifications(void *context, Reply reply) {
         }];
 }
 
+// Notification Center resolves a custom sound by its flat name in Library/Sounds.
+NSString *ummka_install_notification_sound(NSURL *source, NSURL *library, NSError **error) {
+    if (!source || !library) return nil;
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *sounds = [library URLByAppendingPathComponent:@"Sounds" isDirectory:YES];
+    NSString *name = [@"muxx.ummka." stringByAppendingString:source.lastPathComponent];
+    NSURL *destination = [sounds URLByAppendingPathComponent:name];
+    if ([files contentsEqualAtPath:source.path andPath:destination.path]) return name;
+    NSData *data = [NSData dataWithContentsOfURL:source options:0 error:error];
+    if (!data || ![files createDirectoryAtURL:sounds withIntermediateDirectories:YES attributes:nil error:error] ||
+        ![data writeToURL:destination options:NSDataWritingAtomic error:error]) return nil;
+    return name;
+}
+
 void ummka_post_notification(const char *json, void *context, Reply reply) {
     NSDictionary *data = [NSJSONSerialization JSONObjectWithData:[@(json) dataUsingEncoding:NSUTF8StringEncoding]
                                                           options:0 error:NULL];
@@ -111,7 +125,14 @@ void ummka_post_notification(const char *json, void *context, Reply reply) {
     content.userInfo = @{@"server":data[@"server"], @"user":data[@"user"], @"href":data[@"href"],
                          @"channel":data[@"channel"], @"post":data[@"post"], @"root":data[@"root"] ?: @"", @"at":data[@"at"], @"readThreshold":data[@"readThreshold"], @"team":data[@"team"]};
     NSString *sound = data[@"sound"];
-    if (sound.length) content.sound = [UNNotificationSound soundNamed:[sound stringByAppendingPathExtension:@"caf"]];
+    if (sound.length) {
+        NSURL *source = [NSBundle.mainBundle URLForResource:sound withExtension:@"caf"];
+        NSURL *library = [NSFileManager.defaultManager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
+        NSError *error = nil;
+        NSString *name = ummka_install_notification_sound(source, library, &error);
+        if (name) content.sound = [UNNotificationSound soundNamed:name];
+        else NSLog(@"Could not install notification sound %@ (%@)", sound, error.localizedDescription);
+    }
     UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:data[@"id"] content:content trigger:nil];
     [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:request
         withCompletionHandler:^(NSError *error) {reply(context, !error);}];
