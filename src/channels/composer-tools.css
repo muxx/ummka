@@ -17,6 +17,7 @@
 }
 .composer-format-row button,
 .composer-format-row a,
+.composer-help-placeholder,
 .composer-tool-buttons > button {
   display: inline-flex;
   align-items: center;

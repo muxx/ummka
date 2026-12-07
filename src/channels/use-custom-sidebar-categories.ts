@@ -190,9 +190,13 @@ export function useCustomSidebarCategories({
     };
   }, [owner]);
 
-  function notify(message: string, shown: boolean) {
+  function notify(
+    message: string,
+    shown: boolean,
+    tone: "error" | "success" = "error",
+  ) {
     if (!owner.controller || owner.controller.signal.aborted) return;
-    reportFeedback(message, { announcementOnly: !shown });
+    reportFeedback(message, { announcementOnly: !shown, tone });
     repaint();
   }
 
@@ -211,12 +215,17 @@ export function useCustomSidebarCategories({
     message: string,
     focus?: string,
     moved?: readonly string[],
+    complete = true,
   ) {
     const open = owner.editor;
     if (moved?.length && operation.form.kind === "create")
       operation.form.moved(moved);
     if (open?.form === operation.form) finish(open, focus);
-    notify(message, open?.form !== operation.form);
+    notify(
+      message,
+      open?.form !== operation.form,
+      complete ? "success" : "error",
+    );
   }
 
   function settle(operation: Operation, saved: TeamSidebar) {
@@ -245,6 +254,7 @@ export function useCustomSidebarCategories({
         t.created(name) + (left.length ? t.left(left) : ""),
         receipt.id,
         receipt.channelIds,
+        left.length === 0,
       );
       return true;
     }
@@ -272,7 +282,7 @@ export function useCustomSidebarCategories({
           ? { form, phase: "found", found: found.id, note }
           : { form, phase: "edit", note },
       );
-    } else notify(note, true);
+    } else notify(note, true, found ? "success" : "error");
     return true;
   }
 
@@ -484,6 +494,7 @@ export function useCustomSidebarCategories({
             ? t.movePlacementChanged
             : t.notMoved,
       true,
+      complete ? "success" : "error",
     );
   }
 

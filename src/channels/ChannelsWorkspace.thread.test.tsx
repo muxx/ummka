@@ -3153,7 +3153,15 @@ test("the workspace offers an explicit return after the last visible message is 
   pane.scrollTop = 100;
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
   row.getBoundingClientRect = () => new DOMRect(0, -8, 100, 36);
-  expect(screen.getByText("Opening draft…")).toBeTruthy();
+  expect(screen.getByText("Opening draft…").className).toBe(
+    "draft-announcement",
+  );
+  expect(
+    document.querySelector(".draft-opening[inert] .draft-box"),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("textbox", { name: "Message #General…" }),
+  ).toBeNull();
   releaseDraft();
   const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #General…",
@@ -5433,6 +5441,80 @@ test.runIf(isAndroid)(
     await act(async () => allow(true));
     expect(write).not.toHaveBeenCalled();
     expect(screen.queryByText("Message link copied.")).toBeNull();
+  },
+);
+
+test.skipIf(isAndroid)(
+  "outgoing and published clipboard actions share one workspace notice",
+  async () => {
+    const write = fixtureClipboard();
+    mount(true, true, { pending: pendingCopyPost });
+    fireEvent.click(await screen.findByRole("button", { name: "Copy text" }));
+    await screen.findByText("Text copied.");
+    const open = await rowActions(root.message);
+    fireEvent.click(open);
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Copy link" }),
+    );
+    await screen.findByText("Message link copied.");
+    expect(
+      document.querySelectorAll('.workspace-feedback[data-shown="true"]'),
+    ).toHaveLength(1);
+    write.mockRejectedValueOnce(new Error("clipboard"));
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    await screen.findByText("Couldn’t copy the text.");
+    fireEvent.click(open);
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Copy link" }),
+    );
+    const success = await screen.findByText("Message link copied.");
+    expect(success.closest(".workspace-announcement")).toBeTruthy();
+    expect(
+      screen
+        .getByText("Couldn’t copy the text.")
+        .closest('.workspace-feedback[data-shown="true"]'),
+    ).toBeTruthy();
+  },
+);
+
+test.skipIf(isAndroid).each(["save", "copy"] as const)(
+  "a %s error stays visible when the other action succeeds",
+  async (failed) => {
+    const clipboard = fixtureClipboard();
+    const account = mount(true, true, { pending: pendingCopyPost });
+    const copy = async () =>
+      fireEvent.click(await screen.findByRole("button", { name: "Copy text" }));
+    const save = async () => {
+      fireEvent.click(await rowActions(root.message));
+      fireEvent.click(
+        (await savingMenu()).getByRole("button", { name: "Save" }),
+      );
+    };
+    const refusal =
+      failed === "save"
+        ? "Couldn’t save the message. The server refused the request."
+        : "Couldn’t copy the text.";
+    if (failed === "save") {
+      account.writeSavedPost.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      await save();
+    } else {
+      clipboard.mockRejectedValueOnce(new Error("clipboard"));
+      await copy();
+    }
+    const error = await screen.findByText(refusal);
+    if (failed === "save") await copy();
+    else await save();
+    const success = await screen.findByText(
+      failed === "save"
+        ? "Text copied."
+        : "Saved. Only you can see your saved messages.",
+    );
+    expect(success.closest(".workspace-announcement")).toBeTruthy();
+    expect(
+      error.closest('.workspace-feedback[data-shown="true"]'),
+    ).toBeTruthy();
   },
 );
 
@@ -16613,6 +16695,10 @@ test("marking a reply in its mounted thread waits for its own receipt and preser
       expect.any(Function),
     ),
   );
+  expect(pane.getByText("Marking the thread unread…").className).toBe(
+    "post-action-announcement",
+  );
+  expect(thread.querySelector(".thread-view-status")).toBeNull();
   expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
   expect(account.recordChannelUnread).not.toHaveBeenCalled();
   fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
@@ -17377,6 +17463,52 @@ test.each([true, false])(
   },
 );
 
+test("a direct conversation stays open while a followed reply updates the Threads navigation", async () => {
+  const eventSlot: { current: OpenEventTarget | null } = { current: null };
+  const account = mount(true, true, { direct: "D", eventSlot });
+  const counts = {
+    total: 2,
+    totalUnreadThreads: 0,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  };
+  account.readFollowedThreadTotals.mockResolvedValue(counts);
+  const channel = await screen.findByText(root.message);
+  const nav = await screen.findByRole("button", { name: "Threads" });
+  expect(nav.querySelector(".workspace-unread")).toBeNull();
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...counts,
+    totalUnreadThreads: 1,
+  });
+  async function updated() {
+    const owner = eventSlot.current;
+    if (!owner) throw Error("Missing mounted conversation");
+    await act(async () =>
+      owner.apply(
+        { kind: "followedThreadsChanged", change: "updated" },
+        owner.signal,
+      ),
+    );
+  }
+  await updated();
+  expect(nav.querySelector(".workspace-unread")).toBeTruthy();
+  await updated();
+  expect(nav.getAttribute("aria-label")).toMatch(/: 1$/);
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...counts,
+    totalUnreadThreads: 1,
+    totalUnreadMentions: 2,
+  });
+  await updated();
+  expect(nav.querySelector(".workspace-count")?.textContent).toBe("2");
+  account.readFollowedThreadTotals.mockResolvedValue(counts);
+  await updated();
+  expect(nav.getAttribute("aria-label")).toBe("Threads");
+  expect(channel.isConnected).toBe(true);
+  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});
+
 test.each(["thread", "teamThreads"] as const)(
   "a remote %s read updates a shared DM in another team and preserves an open draft",
   async (scope) => {
@@ -17494,6 +17626,58 @@ test("personal channel events refresh the signed sidebar even while only the Thr
   );
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
+
+test.each(["finish", "unmount"] as const)(
+  "a held Threads refresh releases the DM and coalesces later notices until %s",
+  async (end) => {
+    const account = mount(true, true, { direct: "D", accountEvents: true });
+    await screen.findByText(root.message);
+    await screen.findByRole("button", {
+      name: /^Threads, unread discussions: 1/,
+    });
+    const held =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadTotals"]>>>();
+    const totals = {
+      total: 2,
+      totalUnreadThreads: 0,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    };
+    account.readFollowedThreadTotals
+      .mockClear()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue(totals);
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const activity = {
+      kind: "followedThreadsChanged",
+      change: "updated",
+    } as const;
+    const acknowledged = vi.fn();
+    try {
+      await act(async () => {
+        void account.deliverAccountNotice(activity).then(acknowledged);
+      });
+      await waitFor(() => expect(acknowledged).toHaveBeenCalledOnce());
+      await act(() =>
+        account.deliverAccountNotice({ kind: "posts", changes: [liveRoot] }),
+      );
+      expect(account.refreshChannelHistory).toHaveBeenCalled();
+      await act(() => account.deliverAccountNotice(activity));
+      await act(() => account.deliverAccountNotice(activity));
+      expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(1);
+      if (end === "unmount") {
+        const signal = account.readFollowedThreadTotals.mock.calls[0][1];
+        account.unmount();
+        expect(signal?.aborted).toBe(true);
+      }
+    } finally {
+      await act(async () => held.resolve(totals));
+    }
+    expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(
+      end === "finish" ? 2 : 1,
+    );
+  },
+);
 
 test.each(["thread notice", "reconnect"])(
   "retiring a %s releases the mounted Threads inbox",

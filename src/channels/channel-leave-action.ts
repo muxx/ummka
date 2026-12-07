@@ -90,7 +90,10 @@ export function channelLeaveAction(
         )
           return false;
         return observed === "member"
-          ? () => report(sidebarCategoryCopy[language].membershipActive)
+          ? () =>
+              report(sidebarCategoryCopy[language].membershipActive, {
+                tone: "error",
+              })
           : true;
       }
       try {

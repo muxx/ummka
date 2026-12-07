@@ -854,7 +854,6 @@ function ThreadContent({
   let statusText: string | undefined = readFailed
     ? threadInboxCopy[locale].readError
     : undefined;
-  if (manual?.status === "writing") statusText = text.personalWriting;
   if (manual?.status === "offline") statusText = text.personalOffline;
   if (manual?.status === "refused") statusText = text.personalRefused;
   if (needsCheck) {
@@ -1197,9 +1196,13 @@ function ThreadContent({
         {!deletedRoot && (
           <LiveUnreadStatus language={locale} count={live.count} thread />
         )}
-        {!deletedRoot && manual?.status === "confirmed" && manual.postId && (
+        {!deletedRoot && (
           <span className="post-action-announcement" role="status">
-            {text.personalConfirmed}
+            {manual?.status === "writing"
+              ? text.personalWriting
+              : manual?.status === "confirmed" && manual.postId
+                ? text.personalConfirmed
+                : ""}
           </span>
         )}
         {!deletedRoot && statusText && (

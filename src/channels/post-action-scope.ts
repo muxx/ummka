@@ -173,12 +173,14 @@ export function usePostActionScope(
   }, []);
   async function changeSaved(postId: string, desired: boolean) {
     if (!online) {
-      reportFeedback(text.saveFailed(desired, "offline"));
+      reportFeedback(text.saveFailed(desired, "offline"), { tone: "error" });
       return;
     }
     let message: string;
+    let tone: "success" | "error";
     try {
       await account.setPostSaved(postId, desired);
+      tone = "success";
       message = desired ? text.savedConfirmed : text.unsavedConfirmed;
     } catch (error) {
       if (savingOwner.current !== account) return;
@@ -187,6 +189,7 @@ export function usePostActionScope(
         sessionIssue(failure);
         return;
       }
+      tone = "error";
       message =
         account.getSavedPostPresentation(postId) === "unconfirmed"
           ? text.savedUnconfirmed
@@ -195,7 +198,7 @@ export function usePostActionScope(
               isSavedPostWriteRefused(error) ? "refused" : "network",
             );
     }
-    if (savingOwner.current === account) reportFeedback(message);
+    if (savingOwner.current === account) reportFeedback(message, { tone });
   }
   return {
     allowed,
@@ -215,8 +218,8 @@ export function usePostActionScope(
       return () =>
         grant !== null && clipboardGrant.current === grant && isCurrent(origin);
     },
-    notify(origin: HTMLElement, message: string) {
-      if (isCurrent(origin)) reportFeedback(message, { route });
+    notify(origin: HTMLElement, message: string, tone: "success" | "error") {
+      if (isCurrent(origin)) reportFeedback(message, { route, tone });
     },
     save(
       postId: string,
