@@ -30,6 +30,11 @@
     "Segoe UI",
     sans-serif;
 }
+.app-update-card[data-foreground-overlay] {
+  z-index: 33; /* Above the full-screen search drawer. */
+  position: fixed;
+  width: min(250px, calc(100% - 18px));
+}
 .update-card-body {
   --update-glyph-column: 18px;
   --update-column-gap: 4px;

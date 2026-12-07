@@ -1,7 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import {
+  PromptDialog,
+  useDialogViewport,
+  useModalDialog,
+  WindowDialog,
+} from "../controls/WindowDialog.tsx";
 import type { OwnProfileEditReceipt } from "../mattermost/account-profile-observations.ts";
 import { mutationFailure } from "../mattermost/mutation-error.ts";
 import type { EntryLanguage } from "./language.ts";
@@ -78,7 +83,7 @@ export function OwnProfileEditor({
     | null
   >(null);
   const saveButton = useRef<HTMLButtonElement>(null);
-  const keep = useRef<HTMLButtonElement>(null);
+  useDialogViewport(dialog);
   const writing = useRef(false);
   const attempt = useRef<Attempt | null>(null);
   const [draft, setDraft] = useState<ProfilePatch>({});
@@ -134,10 +139,7 @@ export function OwnProfileEditor({
     };
   }, []);
   useLayoutEffect(() => {
-    if (confirm) {
-      keep.current?.focus({ preventScroll: true });
-      return;
-    }
+    if (confirm) return;
     const previous = selection.current;
     if (!previous) return;
     selection.current = null;
@@ -153,6 +155,7 @@ export function OwnProfileEditor({
         previous[1],
         previous[2] ?? undefined,
       );
+    input.scrollIntoView({ block: "nearest" });
   }, [confirm]);
   useLayoutEffect(() => {
     if (!focusField) return;
@@ -412,100 +415,143 @@ export function OwnProfileEditor({
             ? copy.loading
             : status;
   return (
-    <WindowDialog
-      presentation="screen"
-      ref={dialog}
-      className="directory-join-dialog own-profile-dialog modal-layout"
-      aria-labelledby={id}
-      onCancel={(event) => {
-        event.preventDefault();
-        // The profile card can remain open behind this dialog in a separate portal.
-        event.stopPropagation();
-        dismiss();
-      }}
-    >
-      <OwnProfileHeading
-        id={id}
-        title={confirm ? copy.discard : copy.edit}
-        detail={
-          !confirm && username ? (
-            <small dir="ltr">@{username}</small>
-          ) : undefined
-        }
-        back={dismiss}
-        dismiss={dismiss}
-        backLabel={copy.back}
-        closeLabel={copy.close}
-      />
-      <form
-        hidden={confirm}
-        noValidate
-        className="modal-form"
-        aria-busy={busy || undefined}
-        onSubmit={(event) => {
+    <>
+      <WindowDialog
+        aria-hidden={confirm || undefined}
+        inert={confirm || undefined}
+        presentation="screen"
+        ref={dialog}
+        className="directory-join-dialog own-profile-dialog modal-layout"
+        aria-labelledby={id}
+        onCancel={(event) => {
           event.preventDefault();
-          void submit();
+          // The profile card can remain open behind this dialog in a separate portal.
+          event.stopPropagation();
+          dismiss();
         }}
       >
-        <div className="modal-scroll create-channel-fields own-profile-fields">
-          <fieldset className="own-profile-names">
-            <legend>{copy.names}</legend>
-            <div className="own-profile-names-grid">
-              {fieldContent("firstName")}
-              {fieldContent("lastName")}
-              {groupNote && (
-                <p className="create-channel-hint" id={`${id}-names-note`}>
-                  {groupNote}
-                </p>
-              )}
-            </div>
-          </fieldset>
-          {fieldContent("nickname")}
-          {fieldContent("position")}
-        </div>
-        <footer className="own-profile-footer">
-          <p className="create-channel-status" role="status">
-            {notice}
-          </p>
-          {error && (
-            <p className="create-channel-error" role="alert">
-              {error}
-            </p>
-          )}
-          {online && readStatus === "failed" && phase === "edit" && (
-            <p className="create-channel-error" role="status">
-              {copy.failedLoad}{" "}
-              <button type="button" onClick={retry}>
-                {copy.retry}
-              </button>
-            </p>
-          )}
-          <div className="own-profile-actions">
-            <button type="button" onClick={dismiss}>
-              {copy.cancel}
-            </button>
-            <button
-              type="submit"
-              ref={saveButton}
-              aria-disabled={disabled || undefined}
-            >
-              {phase === "unknown" || phase === "checking"
-                ? copy.check
-                : copy.save}
-            </button>
+        <OwnProfileHeading
+          id={id}
+          title={copy.edit}
+          detail={username ? <small dir="ltr">@{username}</small> : undefined}
+          back={dismiss}
+          dismiss={dismiss}
+          backLabel={copy.back}
+          closeLabel={copy.close}
+        />
+        <form
+          noValidate
+          className="modal-form"
+          aria-busy={busy || undefined}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          <div className="modal-scroll create-channel-fields own-profile-fields">
+            <fieldset className="own-profile-names">
+              <legend>{copy.names}</legend>
+              <div className="own-profile-names-grid">
+                {fieldContent("firstName")}
+                {fieldContent("lastName")}
+                {groupNote && (
+                  <p className="create-channel-hint" id={`${id}-names-note`}>
+                    {groupNote}
+                  </p>
+                )}
+              </div>
+            </fieldset>
+            {fieldContent("nickname")}
+            {fieldContent("position")}
           </div>
-        </footer>
-      </form>
+          <footer className="own-profile-footer">
+            <p className="create-channel-status" role="status">
+              {notice}
+            </p>
+            {error && (
+              <p className="create-channel-error" role="alert">
+                {error}
+              </p>
+            )}
+            {online && readStatus === "failed" && phase === "edit" && (
+              <p className="create-channel-error" role="status">
+                {copy.failedLoad}{" "}
+                <button type="button" onClick={retry}>
+                  {copy.retry}
+                </button>
+              </p>
+            )}
+            <div className="own-profile-actions">
+              <button className="form-action" type="button" onClick={dismiss}>
+                {copy.cancel}
+              </button>
+              <button
+                type="submit"
+                className="form-action"
+                data-tone="primary"
+                ref={saveButton}
+                aria-disabled={disabled || undefined}
+              >
+                {phase === "unknown" || phase === "checking"
+                  ? copy.check
+                  : copy.save}
+              </button>
+            </div>
+          </footer>
+        </form>
+      </WindowDialog>
       {confirm && (
-        <footer className="own-profile-actions own-profile-discard">
-          <button type="button" ref={keep} onClick={() => setConfirm(false)}>
-            {copy.keep}
-          </button>
-          <button type="button" onClick={exit}>
-            {copy.drop}
-          </button>
-        </footer>
+        <DiscardProfileChanges
+          language={language}
+          keep={() => setConfirm(false)}
+          discard={exit}
+        />
       )}
-    </WindowDialog>
+    </>
+  );
+}
+
+function DiscardProfileChanges({
+  language,
+  keep,
+  discard,
+}: {
+  language: EntryLanguage;
+  keep: () => void;
+  discard: () => void;
+}) {
+  const title = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const safe = useRef<HTMLButtonElement>(null);
+  useModalDialog(dialog, safe, { preventScroll: true });
+  const copy = ownProfileCopy[language];
+  return (
+    <PromptDialog
+      ref={dialog}
+      presentation="alert"
+      className="directory-join-dialog own-profile-discard"
+      aria-labelledby={title}
+      heading={<h2 id={title}>{copy.discard}</h2>}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        keep();
+      }}
+      cancel={
+        <button className="form-action" type="button" ref={safe} onClick={keep}>
+          {copy.keep}
+        </button>
+      }
+      action={
+        <button
+          type="button"
+          className="form-action"
+          data-tone="danger"
+          onClick={discard}
+        >
+          {copy.drop}
+        </button>
+      }
+    />
   );
 }

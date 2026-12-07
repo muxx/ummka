@@ -124,7 +124,7 @@ export function CloseConversationPrompt({
           >
             {text.cancel}
           </button>
-          <button className="archive-action" type="submit">
+          <button className="form-action" data-tone="danger" type="submit">
             {text.confirm}
           </button>
         </footer>

@@ -1,5 +1,15 @@
-.directory-join-dialog.reaction-profile-dialog {
+.directory-join-dialog.profile-card-dialog {
+  --profile-control-size: 32px;
   overflow: clip;
+}
+.profile-card-dialog[data-presentation="task"] {
+  --profile-control-size: 44px;
+}
+.profile-card-dialog--with-back {
+  --profile-extra-control: calc(
+    var(--profile-control-size) +
+    var(--profile-controls-gap, 0px)
+  );
 }
 .reaction-profile-dialog[data-profile-anchor] {
   position: fixed;
@@ -23,13 +33,14 @@
 .profile-card-details {
   display: contents;
 }
-.reaction-profile-dialog .profile-card-body {
+.profile-card-dialog .profile-card-body {
   grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
   padding: 0;
   overflow: clip;
 }
-.reaction-profile-dialog .profile-card-details {
+.profile-card-dialog .profile-card-details {
   display: grid;
   gap: 14px;
   padding: 14px var(--profile-inset) var(--profile-inset);
@@ -110,9 +121,7 @@
   overflow: hidden;
   white-space: nowrap;
 }
-.reaction-profile-dialog[data-presentation="task"]
-  .profile-card-details
-  > button {
+.profile-card-dialog[data-presentation="task"] .profile-card-details > button {
   min-block-size: 44px;
 }
 @media (max-width: 740px) {
@@ -164,36 +173,43 @@
   inset-block-start: 4px;
   align-self: flex-end;
   margin-inline-end: 4px;
+  gap: var(--profile-controls-gap, 0px);
   display: flex;
   z-index: 1;
 }
-.reaction-profile-dialog[data-presentation="task"]
+.profile-card-dialog[data-presentation="task"] .profile-card-controls > button {
+  position: relative;
+  min-width: var(--profile-control-size);
+  min-height: var(--profile-control-size);
+}
+.profile-card-dialog[data-presentation="task"]
   .profile-card-controls
-  > button {
-  min-width: 44px;
-  min-height: 44px;
+  > button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
-.reaction-profile-dialog .profile-card-identity {
+.profile-card-dialog .profile-card-identity {
   margin: var(--profile-inset) var(--profile-inset) 0;
-  padding-inline-end: 36px;
+  padding-inline-end: calc(
+    4px +
+    var(--profile-control-size) +
+    var(--profile-extra-control, 0px)
+  );
 }
-.reaction-profile-dialog .profile-card-identity h3 {
+.profile-card-dialog .profile-card-identity h3 {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
-.reaction-profile-dialog .profile-card-username {
+.profile-card-dialog .profile-card-username {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 @media (max-height: 320px) {
-  .reaction-profile-dialog .profile-card-identity h3 {
+  .profile-card-dialog .profile-card-identity h3 {
     -webkit-line-clamp: 1;
   }
-}
-.reaction-profile-dialog:has(.profile-card-controls button + button)
-  .profile-card-identity {
-  padding-inline-end: 80px;
 }

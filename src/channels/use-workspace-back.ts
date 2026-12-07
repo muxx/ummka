@@ -1,19 +1,8 @@
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { useEffect, useEffectEvent } from "react";
-
 import { isAndroid } from "../build-platform.ts";
+import { openDialog } from "../controls/open-dialog.ts";
 import { useInstallingUpdate } from "../updates/AppUpdates.tsx";
-
-// An open workspace modal owns Back even when its focused submit button was removed.
-function openDialog() {
-  const dialogs = Array.from(
-    document.querySelectorAll<HTMLDialogElement>("dialog[open]"),
-  );
-  return (
-    dialogs.find((dialog) => dialog.contains(document.activeElement)) ??
-    dialogs.at(-1)
-  );
-}
 
 export function useWorkspaceBack(
   modal: boolean | { opener: HTMLElement; close: () => void },

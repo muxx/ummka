@@ -48,6 +48,8 @@ Align action groups at the start and place targets next to each other without ga
 
 [Interactive examples](https://github.com/muxx/ummka-docs/blob/main/prototypes/screens.md#workspace-panel-styles)
 
+Settings sections share the same single-value picker, checkbox rows and secondary action buttons. Keep their labels, focus, disabled states and touch targets consistent. Use a distinct control when its purpose changes, such as a color well, a theme mode selector or an action that discards edits.
+
 ### Presenting actions on phones
 
 Choose the surface by the task and the platform. On a phone, use the action menu for a list of commands on a message, thread, person or sidebar row. Keep these menus in the phone’s bottom sheet when it rotates to landscape. Open profile details in the existing profile sheet. A command that needs a scope explanation opens a task sheet with a title, a description, Cancel and one primary action. Show one surface at a time and preserve the return path. Use a short alert with the safe choice first to confirm deleting, leaving or sending after a warning. Give search, people pickers, multi-field forms and document readers a full screen.

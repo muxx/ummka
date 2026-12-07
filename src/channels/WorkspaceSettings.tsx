@@ -25,7 +25,11 @@ import type {
   ServerPolicy,
   WorkspacePreferences,
 } from "../mattermost/workspace-preferences";
-import { type SaveUpdateDrafts, UpdateSettings } from "../updates/AppUpdates";
+import {
+  type SaveUpdateDrafts,
+  UpdateSettings,
+  useInstallingUpdate,
+} from "../updates/AppUpdates";
 import { AccountNotificationSettings } from "./AccountNotificationSettings";
 import {
   AccountPreferenceSettings,
@@ -49,12 +53,12 @@ type PreferenceResult = {
 const sectionIcons = {
   notifications: "bell",
   appearance: "palette",
-  display: "screen",
+  display: "eye",
   sidebar: "sidebar",
-  messages: "chat",
+  messages: "send",
   security: "lock",
   shortcuts: "keyboard",
-  app: "app",
+  app: "desktop",
 } as const;
 const sections = (
   Object.keys(sectionIcons) as (keyof typeof sectionIcons)[]
@@ -98,11 +102,10 @@ const labels = {
 export default function WorkspaceSettings({
   language,
   compact: compactWindow,
-  request,
+  returnFocus,
   opener,
   server,
   close,
-  applied,
   sidebar,
   saveDrafts,
   preferences,
@@ -110,11 +113,10 @@ export default function WorkspaceSettings({
 }: {
   language: EntryLanguage;
   compact: boolean;
-  request: { initial: "home" | "app"; returnFocus: HTMLElement | null };
+  returnFocus: HTMLElement | null;
   opener: RefObject<HTMLButtonElement | null>;
   server: ServerPolicy | null;
   close: () => void;
-  applied: (message: string) => void;
   sidebar: SidebarCommandContext | null;
   saveDrafts: SaveUpdateDrafts;
   workspace: TeamWorkspace;
@@ -149,13 +151,7 @@ export default function WorkspaceSettings({
   const dialog = useRef<HTMLDialogElement>(null);
   const panel = useRef<HTMLElement>(null);
   const focusSection = () => panel.current?.focus({ preventScroll: true });
-  const [selected, select] = useState<Section | null>(
-    request.initial === "app" ? "app" : null,
-  );
-  useLayoutEffect(() => {
-    if (request.initial === "app") select("app");
-  }, [request]);
-  const returnFocus = request.returnFocus;
+  const [selected, select] = useState<Section | null>(null);
   const active = selected ?? (compact ? null : "notifications");
   const appearance = useSyncExternalStore(
     windowAppearance.subscribe,
@@ -185,10 +181,12 @@ export default function WorkspaceSettings({
     security: new URL(workspace.serverUrl).host,
     app: `Ummka ${version}`,
   };
+  const installing = useInstallingUpdate();
   const returning = useRef<Section | null>(null);
   const nav = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   function back() {
+    if (installing) return;
     if (compact && active) {
       returning.current = active;
       select(null);
@@ -231,15 +229,21 @@ export default function WorkspaceSettings({
         {compact && active && (
           <button
             type="button"
+            disabled={installing}
             ref={backButton}
             aria-label={text.back}
             onClick={back}
           >
-            ←
+            <SidebarActionIcon name="back" />
           </button>
         )}
         <h2 id={id}>{compact && active ? text[active] : text.title}</h2>
-        <button type="button" aria-label={text.close} onClick={close}>
+        <button
+          type="button"
+          disabled={installing}
+          aria-label={text.close}
+          onClick={close}
+        >
           <AppearanceMark name="close" />
         </button>
       </header>
@@ -259,6 +263,7 @@ export default function WorkspaceSettings({
               <button
                 key={key}
                 type="button"
+                disabled={installing}
                 className="settings-tab"
                 data-section={key}
                 aria-label={text[key]}
@@ -296,11 +301,6 @@ export default function WorkspaceSettings({
                     <small id={`${id}-${key}-summary`}>{summaries[key]}</small>
                   )}
                 </span>
-                {compact && (
-                  <span className="settings-chevron" aria-hidden="true">
-                    ›
-                  </span>
-                )}
               </button>
             ))}
           </nav>
@@ -318,6 +318,13 @@ export default function WorkspaceSettings({
             data-appearance-editor={active === "appearance" || undefined}
           >
             {!compact && <h3>{text[active]}</h3>}
+            {(active === "appearance" || active === "app") && (
+              <p className="settings-note">
+                {language === "ru"
+                  ? "Только на этом устройстве."
+                  : "On this device only."}
+              </p>
+            )}
             {active === "notifications" && (
               <AccountNotificationSettings
                 beforeRetry={focusSection}
@@ -355,11 +362,7 @@ export default function WorkspaceSettings({
               />
             )}
             {active === "appearance" && (
-              <AppearanceEditor
-                language={language}
-                close={close}
-                applied={applied}
-              />
+              <AppearanceEditor language={language} />
             )}
             {active === "app" && (
               <>
@@ -371,6 +374,11 @@ export default function WorkspaceSettings({
               (sidebar ? (
                 <WindowSelect
                   label={text.limit}
+                  hint={
+                    language === "ru"
+                      ? "Непрочитанные и открытая беседа видны всегда. То же — «Показывать» в меню «Личных сообщений»."
+                      : "Unread conversations and the open conversation always stay visible. You can also change this under Show in the Direct Messages menu."
+                  }
                   value={String(sidebar.limit)}
                   options={[
                     ...new Set<number>([...conversationLimits, sidebar.limit]),
@@ -399,7 +407,7 @@ export default function WorkspaceSettings({
                   }}
                 />
               ) : (
-                <p>{text.unavailable}</p>
+                <p className="settings-note">{text.unavailable}</p>
               ))}
             {sidebar &&
               (active === "messages" ||
@@ -475,9 +483,12 @@ function DeviceTextSettings({ language }: { language: EntryLanguage }) {
     [error, failed] = useState(false),
     ru = language === "ru";
   return (
-    <section className="settings-fields">
+    <section className="settings-group">
       <h4>{ru ? "Текст и файлы" : "Text and files"}</h4>
-      <label className="settings-check">
+      <label
+        className="settings-check"
+        data-disabled={enabled === null || undefined}
+      >
         <input
           type="checkbox"
           checked={enabled === true}
@@ -594,6 +605,7 @@ function PreferenceFeedback({
                 : `Couldn’t confirm “${names[key]}”.`}{" "}
               <button
                 type="button"
+                className="form-action"
                 disabled={!context.online}
                 onClick={() => {
                   beforeRetry();

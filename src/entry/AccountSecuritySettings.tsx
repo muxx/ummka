@@ -153,28 +153,26 @@ export function AccountSecuritySettings({
     <div className="account-security">
       {online && current?.failed && settled && readError}
       {!online && (
-        <p className="account-security__offline" role="status">
+        <p className="settings-offline" role="status">
           {text.offlineActions}
         </p>
       )}
       {groups.map(({ key, title, rows }, index) => (
         <section
           key={key}
-          className="account-security__group"
+          className="settings-group"
           aria-labelledby={`${noteId}-${key}`}
         >
-          <h4 className="account-security__title" id={`${noteId}-${key}`}>
-            {title}
-          </h4>
+          <h4 id={`${noteId}-${key}`}>{title}</h4>
           {index === 0 && (
-            <p className="account-security__note" id={noteId}>
+            <p className="settings-note" id={noteId}>
               {text.changeOn(host)}
               {actions && (
                 <>
                   {" "}
                   <button
                     type="button"
-                    className="account-security__action"
+                    className="form-action"
                     ref={browserButton}
                     aria-label={text.openWeb}
                     aria-description={text.inBrowser}
@@ -203,7 +201,7 @@ export function AccountSecuritySettings({
               {actions && row.action && (
                 <button
                   type="button"
-                  className="account-security__action"
+                  className="form-action"
                   ref={actionRef}
                   aria-label={`${row.action.label}: ${row.label}`}
                   aria-description={text.inBrowser}

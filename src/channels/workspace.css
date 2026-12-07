@@ -174,7 +174,8 @@
   }
 }
 
-.workspace-presence-menu {
+.workspace-presence-menu,
+.window-dialog.workspace-presence-menu[data-presentation="alert"] {
   box-sizing: border-box;
   width: min(560px, calc(100% - 24px));
   max-width: none;
@@ -283,12 +284,6 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.workspace-presence-menu[data-platform]
-  .context-panel-header--dialog
-  :is(.context-panel-header__back, .context-panel-header__close) {
-  min-width: 44px;
-  min-height: 44px;
-}
 @media (max-width: 740px) {
   .workspace-presence-menu {
     max-height: 89dvh;
@@ -298,18 +293,6 @@
   }
   .workspace-presence-menu :is(.workspace-presence-fields, footer) {
     padding-inline: 15px;
-  }
-  .workspace-presence-menu:not([data-platform])
-    .context-panel-header--dialog
-    :is(.context-panel-header__back, .context-panel-header__close) {
-    position: relative;
-  }
-  .workspace-presence-menu:not([data-platform])
-    .context-panel-header--dialog
-    :is(.context-panel-header__back, .context-panel-header__close)::before {
-    content: "";
-    position: absolute;
-    inset: -6px;
   }
   .workspace-presence-menu select {
     font-size: 1rem;
@@ -325,11 +308,12 @@
 .account-menu-avatar {
   display: grid;
   place-items: center;
-  inline-size: 30px;
-  block-size: 30px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--canvas);
+  inline-size: 26px;
+  block-size: 26px;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--accent-tint);
+  color: var(--accent);
   font-weight: 600;
   font-size: 0.8rem;
 }
@@ -393,17 +377,24 @@
   margin-top: 2px;
   font-size: 0.72rem;
 }
-#workspace-presence-options .sidebar-action-menu__detail {
+:is(#workspace-presence-options, #workspace-account-menu)
+  .sidebar-action-menu__detail {
   margin-top: 2px;
   font-size: 0.76rem;
 }
-#workspace-presence-options[data-platform][data-presentation="actions"]:not(
+:is(
+    #workspace-presence-options,
+    #workspace-account-menu
+  )[data-platform][data-presentation="actions"]:not(
     [data-anchored-menu-positioned]
   )
   > header {
   padding: 15px 18px 10px;
 }
-#workspace-presence-options[data-platform][data-presentation="actions"]:not(
+:is(
+    #workspace-presence-options,
+    #workspace-account-menu
+  )[data-platform][data-presentation="actions"]:not(
     [data-anchored-menu-positioned]
   )
   h2 {

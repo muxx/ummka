@@ -170,20 +170,14 @@
   font-size: 0.75rem;
   margin-top: 10px;
 }
+.appearance-fields p[data-saved] {
+  color: var(--accent);
+}
 .appearance-actions {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 12px 18px 18px;
-}
-.appearance-actions button:first-child {
-  --focus-offset: 2px;
-  font-size: 0.81rem;
-  font-weight: 650;
-  border-radius: 7px;
-  padding: 7px 11px;
-  background: var(--accent);
-  color: var(--canvas);
 }
 .appearance-actions button:last-child {
   font-size: 0.77rem;

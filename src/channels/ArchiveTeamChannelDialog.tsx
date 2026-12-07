@@ -200,7 +200,8 @@ export function ArchiveTeamChannelDialog({
           </button>
           <button
             ref={submit}
-            className={action === "archive" ? "archive-action" : undefined}
+            className={action === "archive" ? "form-action" : undefined}
+            data-tone={action === "archive" ? "danger" : undefined}
             type="submit"
             aria-disabled={busy || !online || !allowed}
             aria-busy={busy || undefined}

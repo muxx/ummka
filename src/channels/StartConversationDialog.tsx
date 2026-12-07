@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { useDialogViewport, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   type ChannelProfile,
@@ -169,30 +169,14 @@ export function StartConversationDialog({
     return () => controller.abort();
   }, [readRoster, originId, online, rosterAttempt, rosterReady, rosterDenied]);
 
+  useDialogViewport(dialog);
   useLayoutEffect(() => {
     const modal = dialog.current;
-    const viewport = window.visualViewport;
-    function measure() {
-      if (!viewport || !modal) return;
-      modal.style.setProperty(
-        "--window-dialog-viewport-height",
-        `${viewport.height}px`,
-      );
-      modal.style.setProperty(
-        "--window-dialog-viewport-top",
-        `${viewport.offsetTop}px`,
-      );
-    }
     closed.current = false;
-    measure();
-    viewport?.addEventListener("resize", measure);
-    viewport?.addEventListener("scroll", measure);
     modal?.showModal();
     focusSearch();
     return () => {
       closed.current = true;
-      viewport?.removeEventListener("resize", measure);
-      viewport?.removeEventListener("scroll", measure);
       modal?.close();
     };
   }, []);

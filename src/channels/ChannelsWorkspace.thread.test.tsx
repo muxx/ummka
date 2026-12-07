@@ -19406,7 +19406,7 @@ test.each(["channel", "thread"])(
   },
 );
 
-test("every native Check for Updates opens Application even after switching settings tabs", async () => {
+test("native Check for Updates shows the workspace card and preserves the focused draft", async () => {
   vi.stubGlobal("innerWidth", 1280);
   vi.stubGlobal("innerHeight", 800);
   vi.stubGlobal("matchMedia", () =>
@@ -19439,25 +19439,119 @@ test("every native Check for Updates opens Application even after switching sett
   fireEvent.change(composer, { target: { value: "Keep this draft" } });
   composer.focus();
   await act(async () => open());
-  const dialog = within(await screen.findByRole("dialog"));
-  await dialog.findByRole("heading", { name: "Version and updates" });
-  const back = dialog.queryByRole("button", { name: "Back" });
-  if (back) fireEvent.click(back);
-  fireEvent.click(
-    dialog.queryByRole("tab", { name: "Display" }) ??
-      dialog.getByRole("button", { name: "Display" }),
+  const card = within(
+    await screen.findByRole("region", { name: "Ummka updates" }),
   );
-  expect(
-    dialog.queryByRole("heading", { name: "Version and updates" }),
-  ).toBeNull();
+  await card.findByText(/up to date/);
+  expect(screen.queryByRole("dialog")).toBeNull();
   const checked = check.mock.calls.length;
   await act(async () => open());
-  await dialog.findByRole("heading", { name: "Version and updates" });
   expect(check).toHaveBeenCalledTimes(checked + 1);
-  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  fireEvent.click(
+    card.getByRole("button", { name: "Hide until the next check" }),
+  );
   expect(document.activeElement).toBe(composer);
   expect(composer.value).toBe("Keep this draft");
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const settings = await screen.findByRole("dialog");
+  const closeSettings = within(settings).getByRole("button", { name: "Close" });
+  closeSettings.focus();
+  closeSettings.blur();
+  expect(document.activeElement).toBe(document.body);
+  await act(async () => open());
+  const nested = await within(settings).findByRole("region", {
+    name: "Ummka updates",
+  });
+  expect(
+    within(settings).queryByRole("heading", { name: "Version and updates" }),
+  ).toBeNull();
+  const form = within(settings);
+  fireEvent.click(
+    form.queryByRole("tab", { name: "Sidebar" }) ??
+      form.getByRole("button", { name: "Sidebar" }),
+  );
+  const trigger = form.getByRole("button", { name: /Direct messages to show/ });
+  const incoming = deferred<updateClient.Offer>();
+  check.mockReturnValueOnce(incoming.promise);
+  await act(async () => {
+    void open();
+  });
+  fireEvent.click(trigger);
+  const list = await screen.findByRole("listbox", {
+    name: "Direct messages to show",
+  });
+  await act(async () =>
+    incoming.resolve({ version: "0.1.8", downloaded: false }),
+  );
+  const picker = list.closest("dialog");
+  if (!picker) throw Error("Missing picker dialog");
+  await within(picker).findByRole("button", { name: "Download" });
+  fireEvent.keyDown(list, { key: "Tab" });
+  const download = await form.findByRole("button", { name: "Download" });
+  expect(document.activeElement).toBe(trigger);
+  download.focus();
+  expect(document.activeElement).toBe(download);
+  fireEvent.click(within(settings).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(nested.isConnected).toBe(false));
+  expect(
+    await screen.findByRole("region", { name: "Ummka updates" }),
+  ).toBeTruthy();
 });
+test("Settings keeps inline install progress reachable until the native installer settles", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const support = vi
+    .spyOn(buildPlatform, "updatesFromGitHub", "get")
+    .mockReturnValue(true);
+  const mac = vi
+    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+    .mockReturnValue(!isAndroid);
+  const menu = vi
+    .spyOn(updateClient, "nativeUpdateMenu")
+    .mockReturnValue(() => {});
+  const check = vi
+    .spyOn(updateClient, "checkUpdate")
+    .mockResolvedValue({ version: "0.1.6", downloaded: true });
+  const handoff = deferred<"installer">();
+  const install = vi
+    .spyOn(updateClient, "installUpdate")
+    .mockReturnValue(handoff.promise);
+  onTestFinished(() => {
+    support.mockRestore();
+    mac.mockRestore();
+    menu.mockRestore();
+    check.mockRestore();
+    install.mockRestore();
+  });
+  mount(true, true, { updateReady: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const form = await screen.findByRole("dialog");
+  const dialog = within(form);
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Application" }) ??
+      dialog.getByRole("button", { name: "Application" }),
+  );
+  fireEvent.click(
+    await dialog.findByRole("button", {
+      name: isAndroid ? "Install" : "Restart",
+    }),
+  );
+  await dialog.findByText("Installing update…");
+  const close = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Close",
+  });
+  expect(close.disabled).toBe(true);
+  fireEvent.click(close);
+  fireEvent(form, new Event("cancel", { cancelable: true }));
+  expect(form.isConnected).toBe(true);
+  expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
+  await act(async () => handoff.resolve("installer"));
+  expect(close.disabled).toBe(false);
+  fireEvent.click(close);
+  expect(form.isConnected).toBe(false);
+});
+
 test("the full-screen drawer covers update actions and a running install locks the drawer", async () => {
   const support = vi
     .spyOn(buildPlatform, "updatesFromGitHub", "get")
@@ -19498,6 +19592,18 @@ test("the full-screen drawer covers update actions and a running install locks t
   expect(
     screen.queryByRole("button", { name: isAndroid ? "Install" : "Restart" }),
   ).toBeNull();
+  if (!isAndroid) {
+    const native = menu.mock.calls.at(-1)?.[1];
+    if (!native) throw Error("Missing native menu");
+    row.focus();
+    await act(async () => native());
+    const restart = screen.getByRole("button", { name: "Restart" });
+    expect(notice?.hasAttribute("inert")).toBe(false);
+    expect(notice?.hasAttribute("data-foreground-overlay")).toBe(true);
+    restart.focus();
+    expect(document.activeElement).toBe(restart);
+    expect(row.isConnected).toBe(true);
+  }
   vi.stubGlobal("innerWidth", 1300);
   vi.stubGlobal("innerHeight", 900);
   fireEvent.resize(window);

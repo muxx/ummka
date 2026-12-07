@@ -90,12 +90,8 @@ function contrastProblem({ roles: [foreground, background] }: PaletteError) {
 
 export default function AppearanceEditor({
   language,
-  close,
-  applied,
 }: {
   language: EntryLanguage;
-  close: () => void;
-  applied: (message: string) => void;
 }) {
   const text = copy[language];
   const fields = useRef<HTMLDivElement>(null);
@@ -109,6 +105,10 @@ export default function AppearanceEditor({
   const paletteKey = [mode, ...editableRoles.map((role) => saved[role])].join(
     "|",
   );
+  const [applied, setApplied] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
   const [editingKey, setEditingKey] = useState(paletteKey);
   if (paletteKey !== editingKey) {
     setEditingKey(paletteKey);
@@ -117,9 +117,11 @@ export default function AppearanceEditor({
   }
   useLayoutEffect(() => {
     const scroll = fields.current;
-    if (error && scroll) scroll.scrollTop = scroll.scrollHeight;
-  }, [error]);
+    if (scroll && (error || applied?.key === paletteKey))
+      scroll.scrollTop = scroll.scrollHeight;
+  }, [error, applied, paletteKey]);
   function edit(action: () => void) {
+    setApplied(null);
     try {
       action();
       setError(null);
@@ -179,15 +181,23 @@ export default function AppearanceEditor({
                 onChange={(event) => {
                   setColors({ ...colors, [role]: event.currentTarget.value });
                   setError(null);
+                  setApplied(null);
                 }}
               />
             </label>
           ))}
         </div>
-        <p role="status">{error?.message}</p>
+        <p
+          role="status"
+          data-saved={(!error && applied?.key === paletteKey) || undefined}
+        >
+          {error?.message ??
+            (applied?.key === paletteKey ? applied.message : "")}
+        </p>
       </div>
       <footer className="appearance-actions">
         <button
+          className="form-action"
           type="button"
           onClick={() =>
             edit(() => {
@@ -196,8 +206,12 @@ export default function AppearanceEditor({
                 (role) =>
                   colors[role].toLowerCase() !== auroraColors[mode][role],
               );
-              applied(isCustom ? text.doneCustom : text.doneDefault);
-              close();
+              setApplied({
+                key: [mode, ...editableRoles.map((role) => colors[role])].join(
+                  "|",
+                ),
+                message: isCustom ? text.doneCustom : text.doneDefault,
+              });
             })
           }
         >

@@ -58,7 +58,6 @@ type FrameLabels = {
 type FrameProps = {
   compact?: boolean;
   saveDrafts?: SaveUpdateDrafts;
-  openUpdateSettings?: () => void;
   labels: FrameLabels;
   teamName: string;
   teamIcon?: TeamIconSource;
@@ -187,7 +186,6 @@ function ChannelListIcon() {
 export function ChannelsFrame({
   compact = false,
   saveDrafts,
-  openUpdateSettings,
   labels,
   teamName,
   teamIcon,
@@ -724,7 +722,6 @@ export function ChannelsFrame({
             : undefined
         }
         saveDrafts={saveDrafts}
-        openSettings={openUpdateSettings}
         anchor={
           compact || isAndroid
             ? {

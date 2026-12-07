@@ -279,7 +279,7 @@
 .directory-join-close:hover {
   background: var(--canvas);
 }
-.directory-join-dialog footer button {
+.directory-join-dialog footer button:not(.form-action) {
   border: 1px solid var(--strong-divider);
   padding: 8px 13px;
   border-radius: 6px;
@@ -288,10 +288,10 @@
   font-weight: 600;
   font-size: 0.83rem;
 }
-.directory-join-dialog footer button:hover {
+.directory-join-dialog footer button:not(.form-action):hover {
   background: var(--row-hover);
 }
-.directory-join-dialog footer button:last-child:not(:only-child) {
+.directory-join-dialog footer * + button:not(.form-action):last-child {
   background: var(--accent);
   color: var(--on-accent);
   border: 0;
@@ -309,7 +309,7 @@
     --dialog-inset: 15px;
     max-height: 89dvh;
   }
-  .directory-join-dialog footer button {
+  .directory-join-dialog footer button:not(.form-action) {
     min-height: 44px;
   }
 }

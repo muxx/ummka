@@ -48,7 +48,8 @@ export function LeaveChannelPrompt({
       action={
         <button
           type="button"
-          className={pending ? undefined : "archive-action"}
+          className={pending ? undefined : "form-action"}
+          data-tone={pending ? undefined : "danger"}
           disabled={offline || Boolean(pending && pending.phase !== "retry")}
           onClick={confirm}
         >
