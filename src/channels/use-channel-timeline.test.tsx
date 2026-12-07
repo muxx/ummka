@@ -74,6 +74,7 @@ type Props = {
   teamId?: string;
   channelId?: string;
   account?: TimelineAccount;
+  visible?: boolean;
 };
 function open(native: TimelineAccount, props: Props = {}) {
   const ended = vi.fn();
@@ -89,6 +90,7 @@ function open(native: TimelineAccount, props: Props = {}) {
         p.request,
         p.access,
         p.visit,
+        p.visible,
       ),
     { initialProps: props },
   );
@@ -2036,3 +2038,142 @@ test("an unavailable row moves the visit gap to the next visible row in its bloc
   );
   expect(view.result.current.page?.gapsBefore).toEqual([]);
 });
+
+function catchUpHistory(length: number) {
+  const native = account();
+  const posts = Array.from({ length }, (_, index) => ({
+    ...root,
+    id: index.toString(36).padStart(26, "0"),
+    message: `Post ${index}`,
+  }));
+  let saved = 2;
+  const window = (first: number, last: number): LocalChannelWindow => ({
+    ...page(...posts.slice(first, last + 1).reverse()),
+    older:
+      first === 0
+        ? { kind: "end" }
+        : { kind: "more", postId: posts[first - 1].id },
+    newer:
+      last + 1 === length
+        ? { kind: "end" }
+        : { kind: "more", postId: posts[last + 1].id },
+  });
+  const held = deferred<void>();
+  let hold = false;
+  let refuses = false;
+  native.readChannelWindow.mockImplementation(async (query) => {
+    if (query.kind === "unread") return window(0, 1);
+    if (query.kind !== "around") return null;
+    const index = posts.findIndex(({ id }) => id === query.postId);
+    if (index >= saved || index < 0) return null;
+    return window(
+      Math.max(0, index - query.older),
+      Math.min(saved - 1, index + query.newer),
+    );
+  });
+  native.refreshChannelHistory.mockImplementation(async (query, signal) => {
+    if (query.kind === "after") {
+      if (hold) await held.promise;
+      signal?.throwIfAborted();
+      if (!refuses) saved = Math.min(saved + 60, length);
+      native.notify(channelId, signal);
+    }
+    return { kind: "applied" };
+  });
+  return {
+    native,
+    posts,
+    held,
+    hold: () => {
+      hold = true;
+    },
+    refuse: (value: boolean) => {
+      refuses = value;
+    },
+    visit: { userId: "me", lastViewedAt: 50 },
+    requests: () =>
+      native.refreshChannelHistory.mock.calls
+        .map(([query]) => query)
+        .flatMap((query) => (query.kind === "after" ? [query.postId] : [])),
+  };
+}
+
+test("prefetches consecutive bounded pages, including equal timestamps, without growing the reading window", async () => {
+  const fixture = catchUpHistory(127);
+  const { native, posts, visit, requests } = fixture;
+  const view = open(native, { visit, visible: true });
+  await waitFor(() =>
+    expect(requests()).toEqual([posts[1].id, posts[61].id, posts[121].id]),
+  );
+  expect(view.result.current.page?.posts).toEqual(posts.slice(0, 2).reverse());
+  expect(view.result.current.initialUnreadId).toBe(posts[0].id);
+
+  for (const index of [2, 62, 122])
+    await act(async () =>
+      view.result.current.loadEdge("newer", posts[index].id),
+    );
+  // Each page remains part of the continuous reading visit when it is revealed.
+  expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+  expect(requests()).toEqual([posts[1].id, posts[61].id, posts[121].id]);
+});
+
+test("joins an in-flight prefetch when scrolling reaches the same edge", async () => {
+  const fixture = catchUpHistory(5);
+  fixture.hold();
+  const { native, posts, visit, requests, held } = fixture;
+  const view = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  const signal = native.refreshChannelHistory.mock.calls.at(-1)?.[1];
+  let paging: Promise<void> | undefined;
+  act(() => {
+    paging = view.result.current.loadEdge("newer", posts[2].id);
+  });
+  expect(view.result.current.edges.newer?.status).toBe("loading");
+  expect(signal?.aborted).toBe(false);
+  await act(async () => {
+    held.resolve();
+    await paging;
+  });
+  expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+  expect(requests()).toEqual([posts[1].id]);
+});
+
+test("stops a background cursor that made no progress until foreground paging requests it", async () => {
+  const fixture = catchUpHistory(5);
+  fixture.refuse(true);
+  const { native, posts, visit, requests } = fixture;
+  const view = open(native, { visit, visible: true });
+  await waitFor(() =>
+    expect(
+      native.readChannelWindow.mock.calls.some(
+        ([query]) => query.kind === "around" && query.postId === posts[1].id,
+      ),
+    ).toBe(true),
+  );
+  await act(async () => {});
+  expect(requests()).toEqual([posts[1].id]);
+  expect(view.result.current.edges.newer).toBeUndefined();
+  fixture.refuse(false);
+  await act(async () => view.result.current.loadEdge("newer", posts[2].id));
+  expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+  expect(requests()).toEqual([posts[1].id, posts[1].id]);
+});
+
+test.each(["hide", "leave"] as const)(
+  "cancels the visible channel's prefetch on %s",
+  async (exit) => {
+    const fixture = catchUpHistory(70);
+    fixture.hold();
+    const { native, posts, visit, requests, held } = fixture;
+    const view = open(native, { visit, visible: true });
+    await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+    const signal = native.refreshChannelHistory.mock.calls.at(-1)?.[1];
+    if (exit === "hide") view.rerender({ visit, visible: false });
+    else view.unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      held.resolve();
+    });
+    expect(requests()).toEqual([posts[1].id]);
+  },
+);

@@ -331,6 +331,7 @@ export async function readTimelineEdge(
   signal: AbortSignal,
   observer?: RevisitedWindowObserver,
   visible: readonly string[] = [],
+  requested?: ReturnType<TimelineConnection["refreshChannelHistory"]>,
 ): Promise<EdgeResult> {
   signal.throwIfAborted();
   const gapIndex =
@@ -421,15 +422,17 @@ export async function readTimelineEdge(
     postId: boundary.id,
     perPage: channelPageSize,
   };
-  const write = saved
-    ? await refreshRevisitedHistory(
-        connection,
-        request,
-        events,
-        signal,
-        observer?.restrict,
-      )
-    : await connection.refreshChannelHistory(request, signal);
+  const write = requested
+    ? await requested
+    : saved
+      ? await refreshRevisitedHistory(
+          connection,
+          request,
+          events,
+          signal,
+          observer?.restrict,
+        )
+      : await connection.refreshChannelHistory(request, signal);
   signal.throwIfAborted();
   if (!saved && write?.kind === "superseded") return { status: "superseded" };
   if (write?.kind === "inaccessible")

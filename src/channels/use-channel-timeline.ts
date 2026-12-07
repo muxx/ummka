@@ -23,6 +23,7 @@ export function useChannelTimeline(
   request?: TimelineRequest,
   rememberedAccess?: ChannelHistoryAccess,
   visit?: ChannelVisitBoundary,
+  visible = false,
 ) {
   const focus = request?.kind === "focus" ? request : undefined;
   const key = JSON.stringify([
@@ -57,6 +58,7 @@ export function useChannelTimeline(
   const state = useSyncExternalStore(reader.subscribe, reader.getSnapshot);
   useLayoutEffect(() => () => reader.stop(), [reader]);
   useLayoutEffect(() => reader.watchChanges(), [reader]);
+  useLayoutEffect(() => reader.setVisible(visible), [visible, reader]);
   useLayoutEffect(() => reader.setOnline(online), [online, reader]);
   const report = useEffectEvent(sessionIssue);
   useEffect(() => {

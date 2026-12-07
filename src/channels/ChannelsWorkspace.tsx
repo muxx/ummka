@@ -1380,6 +1380,13 @@ export function ChannelsWorkspace({
     channel,
     settings?.collapsedThreads ?? null,
   );
+  const channelVisible =
+    !switchingChannel &&
+    !directoryOpen &&
+    !inbox.visible &&
+    !draftVisible &&
+    !collections.view &&
+    (!compact || page === "conversation");
   const timeline = useChannelTimeline(
     connection,
     team.id,
@@ -1390,6 +1397,7 @@ export function ChannelsWorkspace({
     (!readingInbox ? position?.request : undefined) ?? restoration?.request,
     chosen ? channelHistoryAccess.get(chosen) : undefined,
     previousVisit == null ? undefined : { userId, lastViewedAt: previousVisit },
+    channelVisible && !directoryDenied,
   );
   useLayoutEffect(() => {
     // The reader has taken this snapshot. Keep the route and coordinates,
@@ -1401,13 +1409,6 @@ export function ChannelsWorkspace({
       current === restoration ? { ...current, request } : current,
     );
   }, [restoration]);
-  const channelVisible =
-    !switchingChannel &&
-    !directoryOpen &&
-    !inbox.visible &&
-    !draftVisible &&
-    !collections.view &&
-    (!compact || page === "conversation");
   const channelVisit = useChannelVisit(
     connection,
     team.id,
