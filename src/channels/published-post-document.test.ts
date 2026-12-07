@@ -293,7 +293,7 @@ test("lexes once per projection and skips parsing outgoing text without a mentio
   lex.mockClear();
   const post = { message };
   const display = publishedPostDocument(post);
-  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "channels");
+  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "channels", false);
   lex.mockClear();
   publishedPostDocument(post, "notification");
   expect(lex).toHaveBeenCalledExactlyOnceWith(message, "notification");

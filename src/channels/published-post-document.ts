@@ -384,7 +384,7 @@ export function publishedPostDocument(
   if (cached?.message === message && cached.channelMentions === channelMentions)
     return cached.document;
   const document = blocks(
-    lexPostMarkdown(message, projection),
+    lexPostMarkdown(message, projection, channelMentions !== undefined),
     channelMentions,
   );
   documents.set(post, { message, channelMentions, document });

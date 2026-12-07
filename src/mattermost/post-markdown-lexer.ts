@@ -163,10 +163,15 @@ function containsPublishedBoundary(
 class PostTokenizer extends Tokenizer {
   private inList = false;
   private readonly projection: PostMarkdownProjection;
+  private readonly channelMentionSyntax: boolean;
 
-  constructor(projection: PostMarkdownProjection) {
+  constructor(
+    projection: PostMarkdownProjection,
+    channelMentionSyntax = false,
+  ) {
     super();
     this.projection = projection;
+    this.channelMentionSyntax = channelMentionSyntax;
   }
 
   override del(
@@ -174,8 +179,8 @@ class PostTokenizer extends Tokenizer {
     maskedSource: string,
     previousCharacter?: string,
   ): Tokens.Del | undefined {
-    // Mattermost reserves double tildes for strike and a single tilde for channel mentions.
-    if (this.projection === "channels" && !source.startsWith("~~")) return;
+    // In a post with channel mention metadata, a single tilde can start a channel name.
+    if (this.channelMentionSyntax && !source.startsWith("~~")) return;
     return super.del(source, maskedSource, previousCharacter);
   }
 
@@ -812,6 +817,7 @@ class MentionPostTokenizer extends PostTokenizer {
 export function lexPostMarkdown(
   message: string,
   projection: PostMarkdownProjection | "mention" = "channels",
+  channelMentionSyntax = false,
 ) {
   if (projection === "mention") {
     const tokenizer = new MentionPostTokenizer("channels");
@@ -825,7 +831,7 @@ export function lexPostMarkdown(
       },
     });
   }
-  const tokenizer = new PostTokenizer(projection);
+  const tokenizer = new PostTokenizer(projection, channelMentionSyntax);
   const lexer = new Lexer({
     gfm: true,
     tokenizer,

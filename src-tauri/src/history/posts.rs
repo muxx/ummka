@@ -420,7 +420,7 @@ pub enum PageWrite {
         reactions: Vec<Option<ReactionSnapshot>>,
         acknowledgements: Vec<Option<PostAcknowledgements>>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        channel_mentions: Option<Vec<Option<ChannelMentions>>>,
+        channel_mentions: Option<Box<[Option<ChannelMentions>]>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         reminders: Option<Vec<Option<StoredPostReminder>>>,
     },
@@ -1649,7 +1649,7 @@ fn write_page(
                 channel_mentions: channel_mentions
                     .iter()
                     .any(Option::is_some)
-                    .then_some(channel_mentions),
+                    .then(|| channel_mentions.into_boxed_slice()),
                 reminders,
             });
         }
