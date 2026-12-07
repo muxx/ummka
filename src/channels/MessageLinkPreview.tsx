@@ -340,21 +340,23 @@ export function MessageLinkPreview({
           {card.text && <p>{card.text}</p>}
         </>
       )}
-      {graphic &&
-      (embed.kind === "image" ||
-        (card.image?.metadata &&
-          card.image.metadata.width >= 150 &&
-          card.image.metadata.width / card.image.metadata.height >= 4 / 3)) ? (
+      {graphic && (
         <PostImageDisclosure
           language={language}
           postId={post.id}
           place="embed"
           label={label}
+          eligible={
+            embed.kind === "image" ||
+            Boolean(
+              card.image?.metadata &&
+                card.image.metadata.width >= 150 &&
+                card.image.metadata.width / card.image.metadata.height >= 4 / 3,
+            )
+          }
         >
           {graphic}
         </PostImageDisclosure>
-      ) : (
-        graphic
       )}
     </div>
   );

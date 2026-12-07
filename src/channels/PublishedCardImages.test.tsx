@@ -9,10 +9,14 @@ import {
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { CardImageTemporarilyUnavailable } from "../mattermost/card-image-frame.ts";
+import {
+  CardImagePostUnavailable,
+  CardImageTemporarilyUnavailable,
+} from "../mattermost/card-image-frame.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
+import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedPostCards } from "./PublishedPostBody.tsx";
 import * as scrollRange from "./timeline-scroll-range.ts";
@@ -514,6 +518,81 @@ test("a reply keeps the root image and its grant until the link changes", async 
   expect(readImage.mock.calls[1][0].updateAt).toBe(403);
   expect(page.container.querySelector("img")?.src).toBe(sample(2).url);
   page.unmount();
+});
+
+test("Open Graph size hints can enable disclosure without replacing the decoded image", async () => {
+  const readImage = vi.fn().mockResolvedValue(sample(1));
+  const openCardImageView = vi.fn().mockResolvedValue({ readImage });
+  const account = { openCardImageView };
+  const scene = (
+    updateAt: number,
+    metadata?: { width: number; height: number },
+  ) => (
+    <MediaPreferences
+      value={{ scope: "account", collapsed: false, linkPreviews: true }}
+    >
+      {view(
+        account,
+        [
+          {
+            ...picture("Site"),
+            image: { url: "https://site.test/logo", metadata },
+            linkPreview: { kind: "opengraph", href: "https://site.test/" },
+          },
+        ],
+        updateAt,
+      )}
+    </MediaPreferences>
+  );
+  const page = render(scene(400));
+  show(true);
+  const image = await screen.findByRole("img", { name: "Site" });
+  for (const [updateAt, width] of [
+    [401, 600],
+    [402, 100],
+  ]) {
+    page.rerender(scene(updateAt, { width, height: 300 }));
+    expect(
+      screen.queryByRole("button", { name: "Collapse Site" }) !== null,
+    ).toBe(width >= 150);
+    expect(screen.getByRole("img", { name: "Site" })).toBe(image);
+    expect(openCardImageView.mock.calls[0][1].aborted).toBe(false);
+  }
+  expect(readImage).toHaveBeenCalledTimes(1);
+});
+
+test("signed post denial revokes every painted image in both mounted copies of the post", async () => {
+  const readImage = vi
+    .fn()
+    .mockResolvedValue({ ...sample(1), saveOriginal: vi.fn() });
+  const openCardImageView = vi.fn().mockResolvedValue({ readImage });
+  const account = { openCardImageView };
+  const cards = [picture("First"), picture("Second")];
+  const timeline = render(view(account, cards));
+  const thread = render(view(account, cards));
+  show(true);
+  await within(thread.container).findByRole("button", {
+    name: "Open image: Second",
+  });
+  fireEvent.click(
+    await within(timeline.container).findByRole("button", {
+      name: "Open image: First",
+    }),
+  );
+  const originalViews = openCardImageView.mock.calls.map(
+    ([, signal]) => signal,
+  );
+  readImage.mockRejectedValueOnce(new CardImagePostUnavailable());
+  timeline.rerender(view(account, cards, 401));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(timeline.container.querySelector("img")).toBeNull();
+  expect(thread.container.querySelector("img")).toBeNull();
+  expect(originalViews.every((signal) => signal.aborted)).toBe(true);
+  timeline.rerender(view(account, cards, 402));
+  await within(timeline.container).findByRole("button", {
+    name: "Open image: First",
+  });
+  expect(thread.container.querySelector("img")).toBeNull();
 });
 
 test("opening a retained image keeps it visible while confirming the current download", async () => {

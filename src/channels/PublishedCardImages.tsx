@@ -14,7 +14,10 @@ import {
 import { createPortal } from "react-dom";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import { CardImageTemporarilyUnavailable } from "../mattermost/card-image-frame.ts";
+import {
+  CardImagePostUnavailable,
+  CardImageTemporarilyUnavailable,
+} from "../mattermost/card-image-frame.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
@@ -56,6 +59,17 @@ function orderedImagePlaces(cards: readonly IntegrationCard[]) {
   );
 }
 
+// A post can be visible in the timeline and the thread pane at the same time.
+const postAccessEvents = new WeakMap<Connection, EventTarget>();
+function accessEvents(connection: Connection) {
+  let events = postAccessEvents.get(connection);
+  if (!events) {
+    events = new EventTarget();
+    postAccessEvents.set(connection, events);
+  }
+  return events;
+}
+
 function openObservation(
   connection: Connection,
   { channelId, id: postId, updateAt }: Target,
@@ -76,6 +90,7 @@ function openObservation(
   ) => {
     const active = AbortSignal.any([owner, signal]);
     active.throwIfAborted();
+    let view: NativeView;
     if (!retry) {
       if (!shared) {
         const lifetime = new AbortController();
@@ -97,12 +112,18 @@ function openObservation(
         },
         { once: true },
       );
-      return (await current.view).readImage({ ...place, updateAt }, active);
+      view = await current.view;
+    } else {
+      // A deliberate retry can confirm the post again without interrupting other roles.
+      view = await connection.openCardImageView(target, active);
     }
-    // A deliberate retry can confirm the post again without interrupting other roles.
-    const attempt = await connection.openCardImageView(target, active);
-    // The attempt owns the image address for as long as this place remains visible.
-    return attempt.readImage({ ...place, updateAt }, active);
+    try {
+      return await view.readImage({ ...place, updateAt }, active);
+    } catch (error) {
+      if (!active.aborted && error instanceof CardImagePostUnavailable)
+        accessEvents(connection).dispatchEvent(new Event(postId));
+      throw error;
+    }
   };
 }
 
@@ -126,6 +147,14 @@ export function useVisibleCardImages(
   const { channelId, id, updateAt } = target ?? {};
   const postKey = JSON.stringify([channelId, id]);
   const connection = account?.connection;
+  const [denied, setDenied] = useState<{
+    connection: Connection;
+    postKey: string;
+    updateAt?: number;
+  }>();
+  const onDenied = useEffectEvent(() => {
+    if (connection) setDenied({ connection, postKey, updateAt });
+  });
   const [visible, setVisible] = useState<{
     near: boolean;
     postKey: string;
@@ -134,7 +163,7 @@ export function useVisibleCardImages(
   }>();
   useLayoutEffect(() => {
     const element = root.current;
-    if (!element || !enabled || !connection) return;
+    if (!element || !enabled || !connection || !id) return;
     const owner = new AbortController();
     const observer = new IntersectionObserver(
       (entries) => {
@@ -149,12 +178,15 @@ export function useVisibleCardImages(
       },
       { root: element.closest(".timeline-scroll"), rootMargin: "240px 0px" },
     );
+    accessEvents(connection).addEventListener(id, onDenied, {
+      signal: owner.signal,
+    });
     observer.observe(element);
     return () => {
       observer.disconnect();
       owner.abort();
     };
-  }, [enabled, root, connection, postKey]);
+  }, [enabled, root, connection, postKey, id]);
   const scope =
     visible?.postKey === postKey &&
     visible.connection === connection &&
@@ -170,7 +202,12 @@ export function useVisibleCardImages(
         : undefined,
     [scope, connection, channelId, id, updateAt, order],
   );
-  return enabled
+  const hidden =
+    denied &&
+    denied.connection === connection &&
+    denied.postKey === postKey &&
+    denied.updateAt === updateAt;
+  return enabled && !hidden
     ? { postKey, scope, read, near: visible?.near === true }
     : null;
 }

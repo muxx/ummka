@@ -11,6 +11,7 @@ import {
 import { isMattermostId } from "./model-fields.ts";
 
 export class CardImageTemporarilyUnavailable extends Error {}
+export class CardImagePostUnavailable extends Error {}
 
 export interface CardImageTarget {
   channelId: string;
@@ -136,6 +137,8 @@ export async function openCardImageView(
         const result = await waitForImageRead(address.result(active), active);
         active.throwIfAborted();
         if (result?.status === 204) return null;
+        if (result?.status === 403)
+          throw new CardImagePostUnavailable("Post unavailable");
         if (
           result?.status === 409 ||
           result?.status === 503 ||

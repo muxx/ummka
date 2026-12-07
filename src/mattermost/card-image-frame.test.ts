@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, test, vi } from "vitest";
-import { CardImageTemporarilyUnavailable } from "./card-image-frame.ts";
+import {
+  CardImagePostUnavailable,
+  CardImageTemporarilyUnavailable,
+} from "./card-image-frame.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -237,7 +240,7 @@ test("failed and empty card reads release their grant while the view stays open"
           CardImageTemporarilyUnavailable,
         );
       } else if (outcome === "denied") {
-        await expect(read).rejects.toThrow("Card image unavailable");
+        await expect(read).rejects.toBeInstanceOf(CardImagePostUnavailable);
       } else await expect(read).rejects.toThrow();
       expect(ipc).toHaveBeenCalledWith("revoke_image_source", {
         path: outcome,

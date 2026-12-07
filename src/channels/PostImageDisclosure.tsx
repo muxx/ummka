@@ -23,6 +23,7 @@ export function PostImageDisclosure({
   label,
   language,
   addressed,
+  eligible = true,
   children,
 }: {
   postId: string;
@@ -30,6 +31,7 @@ export function PostImageDisclosure({
   label: string;
   language: EntryLanguage;
   addressed?: boolean;
+  eligible?: boolean;
   children: ReactNode;
 }) {
   const { scope, collapsed } = useContext(MediaPreferences);
@@ -52,30 +54,35 @@ export function PostImageDisclosure({
         ? "Collapse"
         : "Expand";
   return (
-    <div className="post-image-disclosure">
-      <button
-        type="button"
-        className="post-image-toggle"
-        aria-label={action + " " + label}
-        title={action + " " + label}
-        data-navigation-file={(!expanded && addressed) || undefined}
-        aria-expanded={expanded}
-        onClick={() => preference.toggle(!expanded)}
-      >
-        <svg
-          aria-hidden="true"
-          width="16"
-          height="16"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
+    <div
+      className={eligible ? "post-image-disclosure" : undefined}
+      style={eligible ? undefined : { display: "contents" }}
+    >
+      {eligible && (
+        <button
+          type="button"
+          className="post-image-toggle"
+          aria-label={action + " " + label}
+          title={action + " " + label}
+          data-navigation-file={(!expanded && addressed) || undefined}
+          aria-expanded={expanded}
+          onClick={() => preference.toggle(!expanded)}
         >
-          <path d={expanded ? "m4 6 4 4 4-4" : "m6 4 4 4-4 4"} />
-        </svg>
-        {!expanded && label}
-      </button>
-      {expanded && children}
+          <svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          >
+            <path d={expanded ? "m4 6 4 4 4-4" : "m6 4 4 4-4 4"} />
+          </svg>
+          {!expanded && label}
+        </button>
+      )}
+      {(!eligible || expanded) && children}
     </div>
   );
 }
