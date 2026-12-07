@@ -108,13 +108,7 @@
   background: #06183966;
 }
 .own-profile-dialog {
-  --profile-controls-width: 80px;
-}
-.own-profile-dialog[data-presentation="task"] {
-  --profile-controls-width: 104px;
-}
-.own-profile-dialog .profile-card-controls {
-  gap: 12px;
+  --profile-controls-gap: 12px;
 }
 .own-profile-card-body .own-profile-saved:empty {
   display: none;

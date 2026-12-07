@@ -196,7 +196,7 @@ export function OwnProfileWindow({
     <WindowDialog
       presentation="task"
       ref={dialog}
-      className="directory-join-dialog own-profile-dialog profile-card-dialog modal-layout"
+      className="directory-join-dialog own-profile-dialog profile-card-dialog profile-card-dialog--with-back modal-layout"
       aria-labelledby={title}
       onBackdropDismiss={close}
       onCancel={(event) => {
