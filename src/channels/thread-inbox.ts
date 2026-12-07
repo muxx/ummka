@@ -77,6 +77,14 @@ const blank = (status: Status = "idle"): Page => ({
 
 type Root = NonNullable<Row["post"]>;
 
+function sameRead(a: Read, b: Read) {
+  return (
+    a.lastViewedAt === b.lastViewedAt &&
+    a.unreadReplies === b.unreadReplies &&
+    a.unreadMentions === b.unreadMentions
+  );
+}
+
 function withKnownFileNames(post: Root, prior?: Root | null): Root {
   const files = post.attachments;
   if (
@@ -137,6 +145,7 @@ export function openThreadInbox(
   let selectedId: string | null = null;
   let retainedRead: { id: string; mark?: Read } | null = null;
   let previewReads: readonly { id: string; through: number }[] = [];
+  const observedDuringPreview = new Map<string, Read>();
   let previewUnread: ReadonlySet<string> = new Set();
   let counts: Counts = { status: "idle", value: null };
   const pages = { followed: blank(), unread: blank() };
@@ -219,6 +228,7 @@ export function openThreadInbox(
     refreshNeeded.clear();
     requestedEarlier.clear();
     retainedRead = null;
+    observedDuringPreview.clear();
     roots.clear();
     deniedRoots.clear();
     removedRoots.clear();
@@ -766,6 +776,10 @@ export function openThreadInbox(
         return () => {
           const previous = pages[filter].rows ?? [];
           const ids = new Set(previous.map((row) => row.id));
+          for (const { id } of previewReads) {
+            const row = observed.get(id);
+            if (row) observedDuringPreview.set(id, row);
+          }
           const items = [...observed.values()];
           const rows = before
             ? previous.concat(items.filter((row) => !ids.has(row.id)))
@@ -864,6 +878,14 @@ export function openThreadInbox(
     );
     const fullyRead =
       mark.unreadReplies === 0 && mark.lastViewedAt >= lastReply;
+    const concurrent = observedDuringPreview.get(mark.id);
+    // A remote manual unread can move the mark backwards without a new reply.
+    if (
+      verifiedThrough !== undefined &&
+      concurrent &&
+      !sameRead(concurrent, mark)
+    )
+      return refreshReadState();
     return afterConfirmation((row, filter) => {
       if (row.id !== mark.id) return row;
       if (
@@ -929,12 +951,11 @@ export function openThreadInbox(
         previewReads = previewReads.filter(
           (candidate) => candidate !== preview,
         );
-        if (
-          retainedRead?.id === id &&
-          !retainedRead.mark &&
-          !previewReads.some((entry) => entry.id === id)
-        )
-          clearRetainedRead();
+        if (!previewReads.some((entry) => entry.id === id)) {
+          observedDuringPreview.delete(id);
+          if (retainedRead?.id === id && !retainedRead.mark)
+            clearRetainedRead();
+        }
         if (!closed) publish();
       };
     },
@@ -1129,11 +1150,7 @@ export function openThreadInbox(
     observeRead(mark: Read) {
       const changed = tabs.some((filter) =>
         pages[filter].rows?.some(
-          (row) =>
-            row.id === mark.id &&
-            (row.lastViewedAt !== mark.lastViewedAt ||
-              row.unreadReplies !== mark.unreadReplies ||
-              row.unreadMentions !== mark.unreadMentions),
+          (row) => row.id === mark.id && !sameRead(row, mark),
         ),
       );
       if (changed) void confirmRead(mark);

@@ -6204,12 +6204,6 @@ test("shows the cold root and returns to retained replies while the inbox revali
     })),
     nextBefore: null,
   });
-  account.markFollowedThreadRead.mockResolvedValue({
-    id: first.id,
-    lastViewedAt: Date.now(),
-    unreadReplies: 0,
-    unreadMentions: 0,
-  });
   const access = deferred<void>();
   const warm = deferred<void>();
   const revoked = deferred<void>();
@@ -6399,9 +6393,8 @@ test("shows the cold root and returns to retained replies while the inbox revali
     rootId: first.id,
     postId: freshA.id,
   });
-  await waitFor(() =>
-    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
-  );
+  expect(viewport.querySelector('[data-thread-edge="down"]')).toBeTruthy();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   const divider = pane.getByRole("separator", { name: "Unread replies" });
   expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(newer);
   expect(viewport.scrollTop).toBe(42);
@@ -6436,7 +6429,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
       ([query]) => query.rootId === first.id,
     ),
   ).toHaveLength(2);
-  expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
 
 test("a replacement RID opens cold and discards the old window's late reply", async () => {

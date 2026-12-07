@@ -1600,6 +1600,47 @@ test.each(["confirmed", "cancelled", "deselected"] as const)(
   },
 );
 
+test.each(["followed", "unread"] as const)(
+  "in %s a manual unread from another client survives an earlier live receipt at the same last reply",
+  async (tab) => {
+    const { account, view } = setup();
+    const remote = {
+      ...a,
+      lastViewedAt: 39,
+      unreadReplies: 3,
+      unreadMentions: 1,
+    };
+    const signed = {
+      id: a.id,
+      lastViewedAt: 55,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    };
+    account.readFollowedThreads
+      .mockResolvedValueOnce(page([a]))
+      .mockResolvedValue(page([remote]));
+    await view.show(tab);
+    view.select(a.id);
+    const finish = view.previewReadRow(a.id, a.lastReplyAt);
+    await view.refreshReadState();
+    const pending = deferred<Page>();
+    account.readFollowedThreads.mockReturnValueOnce(pending.promise);
+    const confirmation = view.confirmRead(signed, a.lastReplyAt);
+    finish?.();
+    try {
+      expect(view.getSnapshot().page.rows).toEqual([remote]);
+      view.select(null);
+      expect(view.getSnapshot().page.rows).toEqual([remote]);
+      expect(view.getSnapshot().page.status).toBe("loading");
+    } finally {
+      pending.resolve(page([remote]));
+      await confirmation;
+    }
+    expect(view.getSnapshot().page.rows).toEqual([remote]);
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(3);
+  },
+);
+
 test("a late partial receipt preserves newer signed reply and mention counts", async () => {
   const { account, view } = setup();
   const newer = {
