@@ -155,6 +155,7 @@ export function OwnProfileEditor({
         previous[1],
         previous[2] ?? undefined,
       );
+    input.scrollIntoView({ block: "nearest" });
   }, [confirm]);
   useLayoutEffect(() => {
     if (!focusField) return;

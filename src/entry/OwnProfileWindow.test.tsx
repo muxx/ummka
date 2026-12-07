@@ -382,8 +382,11 @@ test("keeps input offline and restores the selection after cancelling discard", 
     expect(document.activeElement).toBe(button("Keep editing"));
     expect(last.closest("dialog")?.open).toBe(true);
     expect(last.closest("form")?.hidden).toBe(false);
+    vi.mocked(last.scrollIntoView).mockClear();
     back();
     expect(document.activeElement).toBe(last);
+    expect(vi.mocked(last.scrollIntoView).mock.contexts).toEqual([last]);
+    expect(last.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
     expect([
       last.selectionStart,
       last.selectionEnd,
