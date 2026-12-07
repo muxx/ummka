@@ -12,14 +12,10 @@ fn open_and_cancel_local_documents() {
         let file = folder.path().join("notes.txt");
         std::fs::write(&file, b"selected file").unwrap();
         let cancel = CancellationToken::new();
-        let (files, ()) = tokio::join!(
-            pick(&window, SelectionMode::One, &cancel),
-            on_chooser(&window, move |dialog| choose_documents(
-                dialog,
-                file.parent().unwrap().to_owned(),
-                Some(file)
-            ))
-        );
+        let (files, ()) = tokio::join!(pick(&window, SelectionMode::One, &cancel), async {
+            select_documents(&window, folder.path().to_owned(), Some(file)).await;
+            on_chooser(&window, |dialog| click(&dialog, gtk::ResponseType::Accept)).await;
+        });
         let mut files = files.unwrap();
         assert_eq!(files.len(), 1);
         let source = files.pop().unwrap().into_source().await.unwrap();
@@ -36,12 +32,10 @@ fn open_and_cancel_local_documents() {
 
         let directory = folder.path().to_owned();
         std::fs::write(directory.join("photo.png"), b"second").unwrap();
-        let (files, ()) = tokio::join!(
-            pick(&window, SelectionMode::Multiple, &cancel),
-            on_chooser(&window, move |dialog| choose_documents(
-                dialog, directory, None
-            ))
-        );
+        let (files, ()) = tokio::join!(pick(&window, SelectionMode::Multiple, &cancel), async {
+            select_documents(&window, directory.clone(), None).await;
+            on_chooser(&window, |dialog| click(&dialog, gtk::ResponseType::Accept)).await;
+        });
         let files = files.unwrap();
         let mut names = Vec::new();
         for file in files {
@@ -50,6 +44,7 @@ fn open_and_cancel_local_documents() {
         assert_eq!(names, ["notes.txt", "photo.png"]);
 
         let dismiss = async {
+            select_documents(&window, directory, None).await;
             if std::env::var("GDK_BACKEND").as_deref() == Ok("x11") {
                 let owner = window.clone();
                 tokio::task::spawn_blocking(move || {
@@ -60,15 +55,7 @@ fn open_and_cancel_local_documents() {
                 .await
                 .unwrap();
             } else {
-                on_chooser(&window, |dialog| {
-                    dialog
-                        .widget_for_response(gtk::ResponseType::Cancel)
-                        .unwrap()
-                        .downcast::<gtk::Button>()
-                        .unwrap()
-                        .emit_clicked();
-                })
-                .await;
+                on_chooser(&window, |dialog| click(&dialog, gtk::ResponseType::Cancel)).await;
             }
         };
         let (result, ()) = tokio::join!(pick(&window, SelectionMode::Multiple, &cancel), dismiss);
@@ -92,31 +79,42 @@ fn open_and_cancel_local_documents() {
     });
 }
 
-fn choose_documents(dialog: gtk::FileChooserDialog, directory: PathBuf, one: Option<PathBuf>) {
-    let count = if one.is_some() { 1 } else { 2 };
-    assert_eq!(dialog.selects_multiple(), one.is_none());
-    assert!(dialog.set_current_folder(&directory));
-    gtk::glib::timeout_add_local(Duration::from_millis(25), move || {
-        if let Some(file) = &one {
-            dialog.select_filename(file);
-        } else {
-            dialog.select_all();
-        }
-        let files = dialog.filenames();
-        if files.len() == count
-            && files
-                .iter()
-                .all(|p| p.parent() == Some(directory.as_path()))
-        {
-            let open = dialog
-                .widget_for_response(gtk::ResponseType::Accept)
-                .unwrap()
-                .downcast::<gtk::Button>()
-                .unwrap();
-            open.emit_clicked();
-            gtk::glib::ControlFlow::Break
-        } else {
-            gtk::glib::ControlFlow::Continue
-        }
-    });
+fn click(dialog: &gtk::FileChooserDialog, response: gtk::ResponseType) {
+    dialog
+        .widget_for_response(response)
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap()
+        .emit_clicked();
+}
+
+async fn select_documents(window: &tauri::WebviewWindow, directory: PathBuf, one: Option<PathBuf>) {
+    let (send, selected) = tokio::sync::oneshot::channel();
+    on_chooser(window, move |dialog| {
+        assert_eq!(dialog.selects_multiple(), one.is_none());
+        assert!(dialog.set_current_folder(&directory));
+        let expected = match &one {
+            Some(file) => vec![file.clone()],
+            None => vec![directory.join("notes.txt"), directory.join("photo.png")],
+        };
+        let mut send = Some(send);
+        gtk::glib::timeout_add_local(Duration::from_millis(25), move || {
+            if let Some(file) = &one {
+                dialog.select_filename(file);
+            } else {
+                dialog.select_all();
+            }
+            if dialog.filenames() == expected {
+                let _ = send.take().unwrap().send(());
+                gtk::glib::ControlFlow::Break
+            } else {
+                gtk::glib::ControlFlow::Continue
+            }
+        });
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(8), selected)
+        .await
+        .expect("GTK reported the selected fixture paths")
+        .unwrap();
 }
