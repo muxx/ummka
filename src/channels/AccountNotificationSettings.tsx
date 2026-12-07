@@ -1,0 +1,156 @@
+import { useEffect, useState } from "react";
+import type { EntryLanguage } from "../entry/language";
+import { directoryProblem } from "../mattermost/account-directory-error";
+import type { WorkspaceConnection } from "./use-workspace-read";
+
+type Values = Awaited<
+  ReturnType<WorkspaceConnection["readOwnNotificationSettings"]>
+>;
+export function AccountNotificationSettings({
+  connection,
+  online,
+  language,
+  sessionIssue,
+}: {
+  connection: WorkspaceConnection;
+  online: boolean;
+  language: EntryLanguage;
+  sessionIssue: (issue: "session" | "unauthorized") => void;
+}) {
+  const ru = language === "ru";
+  const [values, setValues] = useState<Values>(),
+    [failed, fail] = useState(false),
+    [attempt, retry] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Retry explicitly requests a fresh server read.
+  useEffect(() => {
+    if (!online) return;
+    const controller = new AbortController();
+    async function read() {
+      fail(false);
+      try {
+        const value = await connection.readOwnNotificationSettings(
+          controller.signal,
+        );
+        if (!controller.signal.aborted) setValues(value);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const issue = directoryProblem(error);
+        if (issue === "unauthorized" || issue === "session")
+          sessionIssue(issue);
+        else fail(true);
+      }
+    }
+    void read();
+    return () => controller.abort();
+  }, [connection, online, attempt, sessionIssue]);
+  const names: Record<string, string> = ru
+    ? {
+        all: "Все сообщения",
+        mention: "Упоминания",
+        none: "Не присылать",
+        true: "Включено",
+        false: "Выключено",
+      }
+    : {
+        all: "All messages",
+        mention: "Mentions",
+        none: "None",
+        true: "On",
+        false: "Off",
+      };
+  const groups: [string, [keyof Values, string][]][] = [
+    [
+      ru ? "Компьютер" : "Desktop",
+      [
+        ["desktop", ru ? "Уведомлять о" : "Notify me about"],
+        ["desktopSound", ru ? "Звук" : "Sound"],
+        ["desktopNotificationSound", ru ? "Мелодия" : "Notification sound"],
+        [
+          "desktopThreads",
+          ru ? "Ответы в отслеживаемых тредах" : "Followed thread replies",
+        ],
+      ],
+    ],
+    [
+      ru ? "Телефон" : "Mobile",
+      [
+        ["push", ru ? "Уведомлять о" : "Notify me about"],
+        [
+          "pushThreads",
+          ru ? "Ответы в отслеживаемых тредах" : "Followed thread replies",
+        ],
+      ],
+    ],
+    [
+      ru ? "Упоминания" : "Mentions",
+      [
+        ["firstName", ru ? "По имени" : "First name"],
+        ["channel", "@channel, @here, @all"],
+        ["mentionKeys", ru ? "Ключевые слова" : "Keywords"],
+      ],
+    ],
+    [
+      ru ? "Почта" : "Email",
+      [["email", ru ? "Письма об активности" : "Email notifications"]],
+    ],
+  ];
+  return (
+    <div className="settings-fields">
+      {!online && (
+        <p role="status">
+          {ru ? "Нет подключения к серверу." : "You’re offline."}
+        </p>
+      )}
+      {online && failed && (
+        <div role="alert">
+          {ru
+            ? "Не удалось загрузить настройки."
+            : "Couldn’t load your settings."}{" "}
+          <button
+            type="button"
+            className="entry-secondary"
+            onClick={() => retry((i) => i + 1)}
+          >
+            {ru ? "Повторить" : "Retry"}
+          </button>
+        </div>
+      )}
+      {online && !failed && !values && (
+        <p role="status">{ru ? "Загружаем настройки…" : "Loading settings…"}</p>
+      )}
+      {values && (
+        <>
+          <p className="settings-note">
+            {ru
+              ? "Текущие настройки аккаунта на сервере."
+              : "Current settings for your server account."}
+          </p>
+          {groups.map(([title, rows]) => {
+            const known = rows.filter(([key]) => values[key] !== undefined);
+            return (
+              known.length > 0 && (
+                <section key={title}>
+                  <h4>{title}</h4>
+                  <dl className="settings-values">
+                    {known.map(([key, label]) => (
+                      <div key={key}>
+                        <dt>{label}</dt>
+                        <dd>
+                          {(key !== "mentionKeys" &&
+                          key !== "desktopNotificationSound" &&
+                          Object.hasOwn(names, values[key] ?? "")
+                            ? names[values[key] ?? ""]
+                            : values[key]) || "—"}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              )
+            );
+          })}
+        </>
+      )}
+    </div>
+  );
+}

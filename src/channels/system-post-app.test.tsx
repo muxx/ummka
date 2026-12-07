@@ -2980,8 +2980,8 @@ test("a modal intercepting the initial post focus leaves the link dismissible af
   });
   act(() => enqueue("first", href(root.id)));
   await waitFor(() => expect(held).toBe(true));
-  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
-  const appearance = await screen.findByRole("dialog", { name: "Appearance" });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const appearance = await screen.findByRole("dialog", { name: "Settings" });
   await act(async () => ready.resolve());
   await waitFor(() => expect(blockedFocus).toHaveBeenCalled());
   expect(acks).toEqual([]);
@@ -4740,11 +4740,62 @@ test.each(["published", "system"] as const)(
   },
 );
 
+test.skipIf(isMobile)(
+  "the Settings spelling preference reaches the live composer and survives reopening the window",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = publishedConversation("Spelling settings");
+    Object.assign(account, {
+      readOwnNotificationSettings: vi
+        .fn()
+        .mockResolvedValue({ desktop: "mention" }),
+    });
+    await openSyntheticDesign();
+    const opener = screen.getByRole("button", { name: "Settings" });
+    async function spelling() {
+      fireEvent.click(opener);
+      const dialog = within(
+        await screen.findByRole("dialog", { name: "Settings" }),
+      );
+      fireEvent.click(
+        dialog.queryByRole("tab", { name: "Application" }) ??
+          dialog.getByRole("button", { name: "Application" }),
+      );
+      return dialog.getByRole<HTMLInputElement>("checkbox", {
+        name: "Check spelling",
+      });
+    }
+    const initial = await spelling();
+    const previous = initial.checked;
+    try {
+      fireEvent.click(initial);
+      const frame = document.querySelector(".channels-frame");
+      expect(frame?.getAttribute("spellcheck")).toBe(String(!previous));
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Close",
+        }),
+      );
+      expect(document.activeElement).toBe(opener);
+      expect((await spelling()).checked).toBe(!previous);
+    } finally {
+      localStorage.removeItem("ummka.spellcheck");
+    }
+  },
+);
+
 test("the reading action restores the reply and exact duplicate link, with both drafts", async () => {
   const destination = href(reply.id);
   const { account } = publishedConversation(
     `[First copy](${destination}) [Second copy](${destination})`,
   );
+  Object.assign(account, {
+    readOwnProfileEditability: vi
+      .fn()
+      .mockRejectedValue(new Error("Profile unavailable")),
+  });
   await openSyntheticDesign();
   expect(screen.queryByRole("button", { name: /^Back to link/ })).toBeNull();
   fireEvent.click(await screen.findByRole("link", { name: "Second copy" }));
@@ -4757,7 +4808,7 @@ test("the reading action restores the reply and exact duplicate link, with both 
   const accountOpener = screen.getByRole("button", { name: "Account" });
   fireEvent.click(accountOpener);
   const overlay = within(screen.getByRole("dialog"));
-  fireEvent.click(overlay.getByRole("button", { name: "Teams and servers" }));
+  fireEvent.click(overlay.getByRole("button", { name: "My profile" }));
   const reads = account.readPostAnchor.mock.calls.length;
   if (isMobile) {
     pressBack();
@@ -4772,10 +4823,8 @@ test("the reading action restores the reply and exact duplicate link, with both 
     pressBack();
   }
   await waitFor(() => {
-    expect(
-      screen.queryByRole("dialog", { name: "Teams and servers" }),
-    ).toBeNull();
-    expect(document.activeElement?.textContent).toMatch(/Teams and servers/);
+    expect(screen.queryByRole("dialog", { name: "My profile" })).toBeNull();
+    expect(document.activeElement?.textContent).toMatch(/My profile/);
   });
   pressBack();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -5900,12 +5949,12 @@ test("confirming a normal channel requires its own visible history pane", async 
   await wake();
   expect(acks).toEqual([]);
   feed.dataset.channelId = design;
-  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   // The dialog loads on demand. Keep its import outside the DOM query deadline.
   await act(async () => {
-    await import("../appearance/AppearanceDialog.tsx");
+    await import("./WorkspaceSettings.tsx");
   });
-  const appearance = await screen.findByRole("dialog", { name: "Appearance" });
+  const appearance = await screen.findByRole("dialog", { name: "Settings" });
   await wake();
   expect(acks).toEqual([]);
   fireEvent(appearance, new Event("cancel", { cancelable: true }));

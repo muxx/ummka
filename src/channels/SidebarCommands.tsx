@@ -56,6 +56,29 @@ export type SidebarCommandContext = {
   sessionIssue: (issue: "unauthorized") => void;
 };
 
+export function changeConversationLimit(
+  context: SidebarCommandContext,
+  value: (typeof conversationLimits)[number],
+) {
+  const { connection, actions, online } = context;
+  return (
+    online &&
+    actions.run({
+      target: "preferences",
+      keys: ["limit"],
+      limit: value,
+      write: (signal) =>
+        connection.updateSidebarDisplaySetting(
+          { kind: "conversationLimit", value },
+          signal,
+        ),
+      verify: async (signal, runtime) =>
+        (await connection.refreshJoinedTeams(signal)) &&
+        runtime.reloadPreferences(),
+    })
+  );
+}
+
 type Category = TeamSidebar["data"]["categories"][number];
 type Channel = TeamSidebar["data"]["channels"][number];
 type Change = Parameters<WorkspaceConnection["updateSidebarCategory"]>[2];
@@ -401,21 +424,9 @@ export function SidebarCommands({
         label={String(value)}
         current={limit === value}
         disabled={blocked || !!context.actions.blocked(["limit"])}
-        onClick={() =>
-          save({
-            target: "preferences",
-            keys: ["limit"],
-            limit: value,
-            write: (signal) =>
-              connection.updateSidebarDisplaySetting(
-                { kind: "conversationLimit", value },
-                signal,
-              ),
-            verify: async (signal, runtime) =>
-              (await connection.refreshJoinedTeams(signal)) &&
-              runtime.reloadPreferences(),
-          })
-        }
+        onClick={() => {
+          if (changeConversationLimit(context, value)) close();
+        }}
       />
     ));
   } else if (page === "rename" && category) {

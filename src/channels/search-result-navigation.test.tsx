@@ -2047,21 +2047,8 @@ test.each([root, reply])(
           replyToWrite = resolve;
         }),
     );
-    if (target === root) {
-      fireEvent.click(
-        screen.getByRole("button", { name: "Team menu, Winter" }),
-      );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Teams and servers" }),
-      );
-    } else {
-      fireEvent.click(screen.getByRole("button", { name: "Account" }));
-      fireEvent.click(
-        within(screen.getByRole("dialog")).getByRole("button", {
-          name: "Teams and servers",
-        }),
-      );
-    }
+    fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
     const picker = within(
       screen.getByRole("dialog", { name: "Teams and servers" }),
     );

@@ -379,7 +379,6 @@ export function webviewServers(
     "category-menu",
     "team-choice-direct",
     "team-menu",
-    "team-choice-nested",
     "team-choice-account",
     "attachment-search",
     "directory-dialog",
@@ -3888,7 +3887,7 @@ export function webviewServers(
       visits.push(step);
     } else if (step === "presence-back") {
       assert(pressWorkspaceBack);
-      assert.equal(name, ["options", "warning", "form"][presenceBack.length]);
+      assert.equal(name, ["warning", "form"][presenceBack.length]);
       if (!(await press(pressWorkspaceBack))) return;
       presenceBack.push(name);
     } else if (step === "own-profile-start" || step === "own-profile-finish") {
@@ -4415,7 +4414,7 @@ export function webviewServers(
         liveVisibility.checkedOwnPresence,
         "Missing signed owner-only presence readback",
       );
-      assert.deepEqual(presenceBack, ["options", "warning", "form"]);
+      assert.deepEqual(presenceBack, ["warning", "form"]);
       assert.deepEqual(liveVisibility.ownProfile, {
         reads: 5,
         writes: 3,

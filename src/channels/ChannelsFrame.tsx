@@ -15,6 +15,7 @@ import {
   visibleAndroidPane,
 } from "../appearance/android-screen-motion.ts";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { useDeviceSpelling } from "../device/spelling";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { SaveUpdateDrafts } from "../updates/AppUpdates";
@@ -57,6 +58,7 @@ type FrameLabels = {
 type FrameProps = {
   compact?: boolean;
   saveDrafts?: SaveUpdateDrafts;
+  openUpdateSettings?: () => void;
   labels: FrameLabels;
   teamName: string;
   teamIcon?: TeamIconSource;
@@ -185,6 +187,7 @@ function ChannelListIcon() {
 export function ChannelsFrame({
   compact = false,
   saveDrafts,
+  openUpdateSettings,
   labels,
   teamName,
   teamIcon,
@@ -609,10 +612,12 @@ export function ChannelsFrame({
     inboxSingle,
   ]);
 
+  const spelling = useDeviceSpelling();
   return (
     <div
       ref={root}
       className="channels-frame"
+      spellCheck={isMobile ? undefined : (spelling ?? undefined)}
       data-android={isAndroid || undefined}
       data-mobile={isMobile || undefined}
       style={widthStyles || undefined}
@@ -719,6 +724,7 @@ export function ChannelsFrame({
             : undefined
         }
         saveDrafts={saveDrafts}
+        openSettings={openUpdateSettings}
         anchor={
           compact || isAndroid
             ? {

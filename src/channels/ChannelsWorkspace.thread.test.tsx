@@ -13606,7 +13606,7 @@ async function openPresence(label: string) {
   });
   fireEvent.click(owner);
   const menu = within(await screen.findByRole("dialog"));
-  fireEvent.click(menu.getByRole("button", { name: label }));
+  fireEvent.click(menu.getByRole("button", { name: "Status " + label }));
   return {
     owner,
     choices: within(await screen.findByRole("dialog", { name: "Presence" })),
@@ -13645,7 +13645,7 @@ test("choosing own presence with the keyboard keeps the channel draft and return
   );
   expect(draft.value).toBe("Draft before menu");
 });
-test.each([30, 60, 240, 0])(
+test.each([30, 60, 120, -1, 0])(
   "DND duration %i is sent in Unix seconds only after explicit application",
   async (minutes) => {
     const { writes } = presenceFixture("away");
@@ -13654,32 +13654,29 @@ test.each([30, 60, 240, 0])(
     const form = within(
       await screen.findByRole("dialog", { name: "Do not disturb" }),
     );
-    const selector = form.getByRole("button", { name: "Duration 1 hour" });
-    expect(document.activeElement).toBe(selector);
-    fireEvent.click(selector);
-    const options = within(screen.getByRole("listbox", { name: "Duration" }));
-    const labels = ["30 minutes", "1 hour", "4 hours", "Until I turn it off"];
-    expect(
-      options.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(labels);
-    expect(options.getByRole("option", { selected: true }).textContent).toBe(
+    expect(document.activeElement).toBe(
+      form.getByRole("button", { name: "1 hour" }),
+    );
+    const label = [
+      "30 minutes",
       "1 hour",
-    );
-    const label = labels[[30, 60, 240, 0].indexOf(minutes)];
-    fireEvent.click(options.getByRole("option", { name: label }));
-    expect(screen.queryByRole("listbox", { name: "Duration" })).toBeNull();
-    expect(form.getByRole("button", { name: `Duration ${label}` })).toBe(
-      selector,
-    );
-    expect(document.activeElement).toBe(selector);
+      "2 hours",
+      "Until tomorrow",
+      "Until I turn it off",
+    ][[30, 60, 120, -1, 0].indexOf(minutes)];
     expect(writes).toHaveLength(0);
     const earliest = Math.floor(Date.now() / 1000);
-    fireEvent.click(form.getByRole("button", { name: "Turn on" }));
+    fireEvent.click(form.getByRole("button", { name: label }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body.status).toBe("dnd");
     const seconds = writes[0].body.dnd_end_time;
     if (minutes === 0) expect(seconds).toBe(0);
-    else {
+    else if (minutes === -1) {
+      const morning = new Date(earliest * 1000);
+      morning.setDate(morning.getDate() + 1);
+      morning.setHours(9, 0, 0, 0);
+      expect(seconds).toBe(morning.getTime() / 1000);
+    } else {
       expect(seconds).toBeGreaterThanOrEqual(earliest + minutes * 60);
       expect(seconds).toBeLessThanOrEqual(
         Math.floor(Date.now() / 1000) + minutes * 60,
@@ -13702,17 +13699,12 @@ test("cancelling the duration and status dialogs restores each invoking control"
   );
   fireEvent.click(choices.getByRole("button", { name: "Do not disturb" }));
   const form = await screen.findByRole("dialog", { name: "Do not disturb" });
-  const duration = within(form).getByRole("button", {
-    name: "Duration 1 hour",
-  });
-  fireEvent.keyDown(duration, { key: "ArrowDown" });
-  const list = screen.getByRole("listbox", { name: "Duration" });
-  fireEvent.keyDown(list, { key: "End" });
+  const duration = within(form).getByRole("button", { name: "1 hour" });
+  fireEvent.keyDown(duration, { key: "End" });
+  expect(document.activeElement).toBe(
+    within(form).getByRole("button", { name: "Until I turn it off" }),
+  );
   const cancel = () => new Event("cancel", { cancelable: true });
-  fireEvent(screen.getByRole("dialog", { name: "Duration" }), cancel());
-  expect(screen.queryByRole("listbox", { name: "Duration" })).toBeNull();
-  expect(duration.textContent).toBe("1 hour");
-  expect(document.activeElement).toBe(duration);
   fireEvent(form, cancel());
   expect(document.activeElement).toBe(
     choices.getByRole("button", { name: "Do not disturb" }),
@@ -13720,40 +13712,27 @@ test("cancelling the duration and status dialogs restores each invoking control"
   fireEvent(await screen.findByRole("dialog", { name: "Presence" }), cancel());
   const account = within(await screen.findByRole("dialog"));
   expect(document.activeElement).toBe(
-    account.getByRole("button", { name: "Away" }),
+    account.getByRole("button", { name: "Status Away" }),
   );
   expect(writes).toHaveLength(0);
 });
 
-test("losing the connection closes the duration list, keeps the chosen time and requires explicit saving", async () => {
+test("reconnecting in the duration menu requires explicitly choosing a duration", async () => {
   const { writes, workspace } = presenceFixture("away");
   const { choices } = await openPresence("Away");
   fireEvent.click(choices.getByRole("button", { name: "Do not disturb" }));
   const form = within(
     await screen.findByRole("dialog", { name: "Do not disturb" }),
   );
-  const duration = form.getByRole("button", { name: "Duration 1 hour" });
-  fireEvent.click(duration);
-  fireEvent.click(screen.getByRole("option", { name: "4 hours" }));
-  fireEvent.click(duration);
-  expect(screen.getByRole("listbox", { name: "Duration" })).toBeTruthy();
-
+  const apply = form.getByRole("button", { name: "2 hours" });
+  apply.focus();
   workspace.setOnline(false);
-  expect(screen.queryByRole("listbox", { name: "Duration" })).toBeNull();
-  expect(duration.getAttribute("aria-disabled")).toBe("true");
-  expect(document.activeElement).toBe(duration);
-  expect(duration.textContent).toBe("4 hours");
-  expect(form.getByRole("status").textContent).toMatch(/You’re offline/u);
-  const apply = form.getByRole("button", { name: "Turn on" });
   expect(apply.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.keyDown(duration, { key: "ArrowDown" });
+  expect(form.getByRole("status").textContent).toMatch(/You’re offline/u);
   fireEvent.click(apply);
-  expect(screen.queryByRole("listbox", { name: "Duration" })).toBeNull();
   expect(writes).toHaveLength(0);
-
   workspace.setOnline(true);
   await waitFor(() => expect(apply.hasAttribute("aria-disabled")).toBe(false));
-  expect(duration.textContent).toBe("4 hours");
   expect(writes).toHaveLength(0);
   fireEvent.click(apply);
   await waitFor(() => expect(writes).toHaveLength(1));
@@ -13851,9 +13830,12 @@ test("an offline user and an unavailable status keep their distinct account acti
   const account = await screen.findByRole("button", { name: "Account" });
   fireEvent.click(account);
   const menu = within(await screen.findByRole("dialog"));
+  fireEvent.click(menu.getByRole("button", { name: /^Status/ }));
   expect(
-    menu.getByRole<HTMLButtonElement>("button", { name: "Presence" }).disabled,
-  ).toBe(true);
+    screen
+      .getByRole("button", { name: "Online" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
   expect(unknown.writes).toHaveLength(0);
 });
 
@@ -13889,11 +13871,9 @@ test("the open presence menu disables selection on a missing row and returns foc
   fireEvent.click(away);
   fireEvent.click(choices.getByRole("button", { name: "Back" }));
   const account = within(await screen.findByRole("dialog"));
-  expect(document.activeElement).toBe(account.getByRole("heading"));
-  expect(
-    account.getByRole<HTMLButtonElement>("button", { name: "Presence" })
-      .disabled,
-  ).toBe(true);
+  expect(document.activeElement).toBe(
+    account.getByRole("button", { name: /^Status/ }),
+  );
   expect(document.activeElement).not.toBe(owner);
   expect(fixture.writes).toHaveLength(0);
 });
@@ -13930,12 +13910,9 @@ test("going back keeps the chosen duration, and keeping Out of Office closes the
   const { choices, owner } = await openPresence("Out of office");
   const dnd = choices.getByRole("button", { name: "Do not disturb" });
   fireEvent.click(dnd);
-  fireEvent.click(screen.getByRole("button", { name: "Duration 1 hour" }));
-  fireEvent.click(screen.getByRole("option", { name: "4 hours" }));
-  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  fireEvent.click(screen.getByRole("button", { name: "2 hours" }));
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByRole("button", { name: "Duration 4 hours" })).toBeTruthy();
-  const apply = screen.getByRole("button", { name: "Turn on" });
+  const apply = screen.getByRole("button", { name: "2 hours" });
   expect(document.activeElement).toBe(apply);
   fireEvent.click(apply);
   fireEvent.click(screen.getByRole("button", { name: "Keep Out of Office" }));
@@ -14032,7 +14009,7 @@ test.each([true, false])(
     const fixture = presenceFixture("ooo");
     const { choices } = await openPresence("Out of office");
     fireEvent.click(choices.getByRole("button", { name: "Do not disturb" }));
-    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    fireEvent.click(screen.getByRole("button", { name: "1 hour" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Turn on “Do not disturb”" }),
     );
@@ -14080,7 +14057,7 @@ test("closing a pending DND returns to the account button while a refusal permit
   const form = within(
     await screen.findByRole("dialog", { name: "Do not disturb" }),
   );
-  const enable = form.getByRole("button", { name: "Turn on" });
+  const enable = form.getByRole("button", { name: "1 hour" });
   fireEvent.click(enable);
   await waitFor(() => expect(fixture.writes).toHaveLength(1));
   expect(enable.getAttribute("aria-disabled")).toBe("true");

@@ -186,6 +186,15 @@
   color: var(--text);
   box-shadow: 0 12px 40px #08152c33;
 }
+.workspace-presence-menu:not([data-step="confirm"]):not(
+  [data-presentation="actions"]
+) {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(292px, var(--anchored-menu-max-width, 95vw));
+  max-height: var(--anchored-menu-max-height, 85dvh);
+}
 .workspace-presence-menu::backdrop {
   background: #06183966;
 }
@@ -358,4 +367,15 @@
   .presence-confirm-actions .entry-primary {
     order: -1;
   }
+}
+.account-menu-avatar {
+  display: grid;
+  place-items: center;
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--canvas);
+  font-weight: 600;
+  font-size: 0.8rem;
 }

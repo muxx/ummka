@@ -287,13 +287,10 @@ import {
 } from "./workspace-data.ts";
 import "./workspace.css";
 
-const AppearanceDialog = lazy(
-  () => import("../appearance/AppearanceDialog.tsx"),
-);
+const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
 
 type AccountOverlay =
-  | { kind: "account"; focusTeamChoice?: boolean }
-  | { kind: "team-from-account" }
+  | { kind: "account" }
   | { kind: "menu"; opener: HTMLButtonElement; focusTeamChoice?: boolean }
   | { kind: "team" | "team-from-menu" | "create"; opener: HTMLButtonElement };
 
@@ -557,10 +554,11 @@ export function ChannelsWorkspace({
     },
   );
   const [conversationFocus, focusConversation] = useState(0);
-  const appearanceButton = useRef<HTMLButtonElement>(null);
+  const settingsButton = useRef<HTMLButtonElement>(null);
   const savedButton = useRef<HTMLButtonElement>(null);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const appearanceLabel = language === "ru" ? "Оформление" : "Appearance";
+  const [settingsOpen, setSettingsOpen] = useState<"home" | "app" | null>(null);
+  const openUpdateSettings = useCallback(() => setSettingsOpen("app"), []);
+  const settingsLabel = language === "ru" ? "Настройки" : "Settings";
   const {
     notice: feedback,
     announcement: feedbackAnnouncement,
@@ -4040,7 +4038,7 @@ export function ChannelsWorkspace({
       setEditUnavailable(null);
   }, [editUnavailable, chosen, directoryOpen, inbox.visible]);
   function workspaceBack() {
-    if (appearanceOpen) return () => setAppearanceOpen(false);
+    if (settingsOpen) return () => setSettingsOpen(null);
     if (channelMenuOpen)
       return () => {
         setChannelMenuOpen(null);
@@ -4165,6 +4163,22 @@ export function ChannelsWorkspace({
       ? channel
       : null;
   const searchShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      !event.defaultPrevented &&
+      !event.repeat &&
+      !event.isComposing &&
+      event.code === "Comma" &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (usesMacOSOverlay
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey) &&
+      !document.querySelector("dialog[open]")
+    ) {
+      event.preventDefault();
+      setSettingsOpen("home");
+      return;
+    }
     if (
       event.defaultPrevented ||
       event.isComposing ||
@@ -4564,7 +4578,7 @@ export function ChannelsWorkspace({
       mobilePage.choice.requestId !== workspace.messages.requestId) ||
       overlayOpen ||
       search.dialog ||
-      appearanceOpen ||
+      settingsOpen ||
       channelMenuOpen ||
       (ownPublished.form?.kind === "edit" &&
         ownPublished.form.key !== mobilePage.choice?.editKey))
@@ -4589,7 +4603,7 @@ export function ChannelsWorkspace({
     readingBackVisible &&
       !drawerOpener &&
       !ownPublished.form &&
-      !appearanceOpen &&
+      !settingsOpen &&
       !channelMenuOpen &&
       !search.dialog &&
       !infoOpen &&
@@ -4676,7 +4690,7 @@ export function ChannelsWorkspace({
           (!compact || panes.dataset.page === "conversation") &&
           !overlayOpen &&
           !search.dialog &&
-          !appearanceOpen &&
+          !settingsOpen &&
           channelPositionVisible(scene, channelRequest.channelId)
           ? "visible"
           : "absent";
@@ -4790,7 +4804,7 @@ export function ChannelsWorkspace({
     policyIssue,
     overlayOpen,
     search.dialog,
-    appearanceOpen,
+    settingsOpen,
   ]);
   const threadRootId = panePost?.rootId ?? panePost?.id ?? null;
   const threadRoom = snapshot?.data.channels.find(
@@ -5207,6 +5221,11 @@ export function ChannelsWorkspace({
         {savedLinkButton}
       </CollectionReturnBar>
     ) : null;
+  async function saveUpdateDrafts(): Promise<"editing" | "files" | "ready"> {
+    if (ownPublished.form?.kind === "edit") return "editing";
+    await flushVisibleDrafts(connection);
+    return composerFiles?.hasUnsentAttachments() ? "files" : "ready";
+  }
   const content = (
     <div
       ref={host}
@@ -5215,11 +5234,8 @@ export function ChannelsWorkspace({
     >
       <ChannelsFrame
         compact={compact}
-        saveDrafts={async () => {
-          if (ownPublished.form?.kind === "edit") return "editing";
-          await flushVisibleDrafts(connection);
-          return composerFiles?.hasUnsentAttachments() ? "files" : "ready";
-        }}
+        saveDrafts={saveUpdateDrafts}
+        openUpdateSettings={openUpdateSettings}
         language={language}
         standalonePanel={
           collections.view?.kind === "mentions" &&
@@ -5277,15 +5293,15 @@ export function ChannelsWorkspace({
               )}
             </button>
             <button
-              ref={appearanceButton}
+              ref={settingsButton}
               type="button"
-              className="channels-icon-action appearance-trigger"
-              data-tooltip={appearanceLabel}
-              aria-label={appearanceLabel}
+              className="channels-icon-action settings-trigger"
+              data-tooltip={settingsLabel}
+              aria-label={settingsLabel}
               aria-haspopup="dialog"
-              onClick={() => setAppearanceOpen(true)}
+              onClick={() => setSettingsOpen("home")}
             >
-              <AppearanceMark name="palette" />
+              <AppearanceMark name="settings" />
             </button>
           </>
         }
@@ -5982,10 +5998,8 @@ export function ChannelsWorkspace({
                   accountName={accountName}
                   ownProfile={own}
                   address={serverAddress}
-                  focusTeamChoice={accountOverlay.focusTeamChoice}
-                  onTeamChoice={() =>
-                    setAccountOverlay({ kind: "team-from-account" })
-                  }
+                  anchor={() => accountButton.current}
+                  compact={compact}
                   onDismiss={closed}
                   currentPresence={currentPresence}
                   onPresenceAnnouncement={(value) =>
@@ -6243,7 +6257,7 @@ export function ChannelsWorkspace({
                       visible:
                         (!selection || Boolean(selection.confirmedRoot)) &&
                         !overlayOpen &&
-                        !appearanceOpen &&
+                        !settingsOpen &&
                         !channelMenuOpen &&
                         !search.dialog &&
                         !visibleSearchPanel &&
@@ -6627,12 +6641,21 @@ export function ChannelsWorkspace({
           dismiss={() => closeNotification(false)}
         />
       )}
-      {appearanceOpen && (
+      {settingsOpen && (
         <Suspense fallback={null}>
-          <AppearanceDialog
+          <WorkspaceSettings
+            key={connection.rid + settingsOpen}
+            compact={compact}
+            initial={settingsOpen}
+            saveDrafts={saveUpdateDrafts}
+            sidebar={sidebarContext}
+            workspace={workspace}
+            feedback={feedback}
+            preferences={settings}
+            lockNames={policy.server.value?.lockNameFormat ?? true}
             language={language}
-            close={() => setAppearanceOpen(false)}
-            opener={appearanceButton}
+            close={() => setSettingsOpen(null)}
+            opener={settingsButton}
             applied={(message) => reportFeedback(message, { check: true })}
           />
         </Suspense>
@@ -6717,25 +6740,21 @@ export function ChannelsWorkspace({
         />
       )}
       {(accountOverlay?.kind === "team" ||
-        accountOverlay?.kind === "team-from-menu" ||
-        accountOverlay?.kind === "team-from-account") && (
+        accountOverlay?.kind === "team-from-menu") && (
         <TeamSwitchDialog
           workspace={workspace}
           language={language}
           address={serverAddress}
           accountName={accountName}
           onBack={
-            accountOverlay.kind === "team-from-account"
+            accountOverlay.kind === "team-from-menu"
               ? () =>
-                  setAccountOverlay({ kind: "account", focusTeamChoice: true })
-              : accountOverlay.kind === "team-from-menu"
-                ? () =>
-                    setAccountOverlay({
-                      kind: "menu",
-                      opener: accountOverlay.opener,
-                      focusTeamChoice: true,
-                    })
-                : undefined
+                  setAccountOverlay({
+                    kind: "menu",
+                    opener: accountOverlay.opener,
+                    focusTeamChoice: true,
+                  })
+              : undefined
           }
           onClose={closeTeamChoice}
         />

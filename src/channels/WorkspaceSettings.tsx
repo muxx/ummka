@@ -1,0 +1,495 @@
+import {
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { version } from "../../package.json";
+import AppearanceEditor from "../appearance/AppearanceEditor";
+import { AppearanceMark } from "../appearance/AppearanceMark";
+import { windowAppearance } from "../appearance/window";
+import { isMobile, usesMacOSOverlay } from "../build-platform";
+import { WindowDialog } from "../controls/WindowDialog";
+import { WindowSelect } from "../controls/WindowSelect";
+import { saveDeviceSpelling, useDeviceSpelling } from "../device/spelling";
+import { AccountSecuritySettings } from "../entry/AccountSecuritySettings";
+import type { TeamWorkspace } from "../entry/AccountTeamWindow";
+import type { EntryLanguage } from "../entry/language";
+import { openExternalPostLink } from "../mattermost/external-post-link";
+import { conversationLimits } from "../mattermost/sidebar-display-settings";
+import type { WorkspacePreferences } from "../mattermost/workspace-preferences";
+import { type SaveUpdateDrafts, UpdateSettings } from "../updates/AppUpdates";
+import { AccountNotificationSettings } from "./AccountNotificationSettings";
+import { AccountPreferenceSettings } from "./AccountPreferenceSettings";
+import { SidebarActionIcon } from "./SidebarActionMenu";
+import {
+  changeConversationLimit,
+  type SidebarCommandContext,
+} from "./SidebarCommands";
+import "./workspace-settings.css";
+
+const sectionIcons = {
+  notifications: "bell",
+  appearance: "palette",
+  display: "screen",
+  sidebar: "sidebar",
+  messages: "chat",
+  security: "lock",
+  shortcuts: "keyboard",
+  app: "app",
+} as const;
+const sections = (
+  Object.keys(sectionIcons) as (keyof typeof sectionIcons)[]
+).filter((section) => !isMobile || section !== "shortcuts");
+type Section = (typeof sections)[number];
+const labels = {
+  ru: {
+    title: "Настройки",
+    notifications: "Уведомления",
+    appearance: "Оформление",
+    display: "Отображение",
+    messages: "Сообщения",
+    security: "Вход и безопасность",
+    shortcuts: "Сочетания клавиш",
+    sidebar: "Боковая панель",
+    app: "Приложение",
+    close: "Закрыть",
+    back: "Назад",
+    limit: "Личных бесед в списке",
+    unavailable: "Для изменения настройки требуется подключение к серверу.",
+  },
+  en: {
+    title: "Settings",
+    notifications: "Notifications",
+    appearance: "Appearance",
+    display: "Display",
+    messages: "Messages",
+    security: "Sign-in and security",
+    shortcuts: "Keyboard shortcuts",
+    sidebar: "Sidebar",
+    app: "Application",
+    close: "Close",
+    back: "Back",
+    limit: "Direct messages to show",
+    unavailable: "Connect to the server to change this setting.",
+  },
+};
+
+export default function WorkspaceSettings({
+  language,
+  compact,
+  initial,
+  opener,
+  close,
+  applied,
+  sidebar,
+  saveDrafts,
+  preferences,
+  workspace,
+  feedback,
+  lockNames,
+}: {
+  language: EntryLanguage;
+  compact: boolean;
+  initial: "home" | "app";
+  opener: RefObject<HTMLButtonElement | null>;
+  close: () => void;
+  applied: (message: string) => void;
+  sidebar: SidebarCommandContext | null;
+  saveDrafts: SaveUpdateDrafts;
+  workspace: TeamWorkspace;
+  feedback: { sequence: number; message: string; shown: boolean } | null;
+  preferences: WorkspacePreferences | null;
+  lockNames: boolean;
+}) {
+  const text = labels[language],
+    id = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [selected, select] = useState<Section | null>(
+    initial === "app" ? "app" : null,
+  );
+  const active = selected ?? (compact ? null : "notifications");
+  const appearance = useSyncExternalStore(
+    windowAppearance.subscribe,
+    windowAppearance.getSnapshot,
+  ).settings.appearance;
+  const ru = language === "ru";
+  const summaries: Partial<Record<Section, string>> = {
+    appearance: ru
+      ? { system: "Как в системе", dark: "Тёмная", light: "Светлая" }[
+          appearance
+        ]
+      : { system: "System", dark: "Dark", light: "Light" }[appearance],
+    display: preferences?.display
+      ? preferences.display.useMilitaryTime
+        ? ru
+          ? "Время · 24 часа"
+          : "24-hour time"
+        : ru
+          ? "Время · 12 часов"
+          : "12-hour time"
+      : undefined,
+    sidebar: sidebar
+      ? ru
+        ? `Личных бесед: ${sidebar.limit}`
+        : `Direct messages: ${sidebar.limit}`
+      : undefined,
+    security: new URL(workspace.serverUrl).host,
+    app: `Ummka ${version}`,
+  };
+  const returning = useRef<Section | null>(null);
+  const nav = useRef<HTMLElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  function back() {
+    if (compact && active) {
+      returning.current = active;
+      select(null);
+    } else close();
+  }
+  useLayoutEffect(() => {
+    const node = dialog.current,
+      button = opener.current;
+    node?.showModal();
+    return () => {
+      node?.close();
+      button?.focus({ preventScroll: true });
+    };
+  }, [opener]);
+  useLayoutEffect(() => {
+    if (compact && active) backButton.current?.focus();
+    else
+      nav.current
+        ?.querySelector<HTMLButtonElement>(
+          `[data-section="${active ?? returning.current ?? "notifications"}"]`,
+        )
+        ?.focus();
+  }, [compact, active]);
+  return (
+    <WindowDialog
+      presentation="screen"
+      className="appearance-dialog workspace-settings modal-layout"
+      ref={dialog}
+      aria-labelledby={id}
+      onCancel={(e) => {
+        e.preventDefault();
+        back();
+      }}
+    >
+      <header>
+        {compact && active && (
+          <button
+            type="button"
+            ref={backButton}
+            aria-label={text.back}
+            onClick={back}
+          >
+            ←
+          </button>
+        )}
+        <h2 id={id}>{compact && active ? text[active] : text.title}</h2>
+        <button type="button" aria-label={text.close} onClick={close}>
+          <AppearanceMark name="close" />
+        </button>
+      </header>
+      <div
+        className="workspace-settings__body"
+        data-compact={compact || undefined}
+      >
+        {(!compact || !active) && (
+          <nav
+            ref={nav}
+            aria-label={text.title}
+            {...(compact
+              ? {}
+              : { role: "tablist", "aria-orientation": "vertical" as const })}
+          >
+            {sections.map((key, i) => (
+              <button
+                key={key}
+                type="button"
+                className="settings-tab"
+                data-section={key}
+                aria-label={text[key]}
+                aria-describedby={
+                  compact && summaries[key] ? `${id}-${key}-summary` : undefined
+                }
+                id={id + key}
+                {...(compact
+                  ? {}
+                  : {
+                      role: "tab",
+                      "aria-selected": active === key,
+                      "aria-controls": id + "-panel",
+                    })}
+                tabIndex={compact || active === key ? 0 : -1}
+                onClick={() => select(key)}
+                onKeyDown={(e) => {
+                  if (compact) return;
+                  const next = {
+                    ArrowDown: (i + 1) % sections.length,
+                    ArrowUp: (i + sections.length - 1) % sections.length,
+                    Home: 0,
+                    End: sections.length - 1,
+                  }[e.key];
+                  if (next !== undefined) {
+                    e.preventDefault();
+                    select(sections[next]);
+                  }
+                }}
+              >
+                <SidebarActionIcon name={sectionIcons[key]} />
+                <span>
+                  {text[key]}
+                  {compact && summaries[key] && (
+                    <small id={`${id}-${key}-summary`}>{summaries[key]}</small>
+                  )}
+                </span>
+                {compact && (
+                  <span className="settings-chevron" aria-hidden="true">
+                    ›
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+        )}
+        {active && (
+          <section
+            id={id + "-panel"}
+            role={compact ? undefined : "tabpanel"}
+            aria-labelledby={compact ? id : id + active}
+            className="workspace-settings__panel"
+          >
+            {!compact && <h3>{text[active]}</h3>}
+            {active === "notifications" && (
+              <AccountNotificationSettings
+                language={language}
+                connection={workspace.connection}
+                online={workspace.online}
+                sessionIssue={workspace.sessionIssue}
+              />
+            )}
+            {(active === "display" || active === "messages") && (
+              <AccountPreferenceSettings
+                page={active}
+                context={sidebar}
+                preferences={preferences}
+                language={language}
+                lockNames={lockNames}
+                desktop={!isMobile}
+              />
+            )}
+            {active === "shortcuts" && (
+              <KeyboardShortcuts language={language} />
+            )}
+            {active === "security" && (
+              <SecurityPage workspace={workspace} language={language} />
+            )}
+            {active === "appearance" && (
+              <AppearanceEditor
+                language={language}
+                close={close}
+                applied={applied}
+              />
+            )}
+            {active === "app" && (
+              <>
+                {!isMobile && <DeviceTextSettings language={language} />}
+                <UpdateSettings language={language} saveDrafts={saveDrafts} />
+              </>
+            )}
+            {active === "sidebar" &&
+              (sidebar ? (
+                <WindowSelect
+                  label={text.limit}
+                  value={String(sidebar.limit)}
+                  options={conversationLimits.map((n) => ({
+                    label: String(n),
+                    value: String(n),
+                  }))}
+                  disabled={
+                    !sidebar.online || !!sidebar.actions.blocked(["limit"])
+                  }
+                  disabledReason={
+                    !sidebar.online ? text.unavailable : undefined
+                  }
+                  onChange={(value) => {
+                    const limit = conversationLimits.find(
+                      (n) => String(n) === value,
+                    );
+                    if (limit) changeConversationLimit(sidebar, limit);
+                  }}
+                />
+              ) : (
+                <p>{text.unavailable}</p>
+              ))}
+            {sidebar &&
+              (active === "messages" ||
+                active === "display" ||
+                active === "sidebar") && (
+                <PreferenceFeedback
+                  key={active}
+                  context={sidebar}
+                  section={active}
+                  language={language}
+                  feedback={feedback}
+                />
+              )}
+          </section>
+        )}
+      </div>
+    </WindowDialog>
+  );
+}
+
+function KeyboardShortcuts({ language }: { language: EntryLanguage }) {
+  const ru = language === "ru",
+    mod = usesMacOSOverlay ? "⌘" : "Ctrl";
+  const items = [
+    [ru ? "Открыть настройки" : "Open settings", mod + " ,"],
+    [
+      ru ? "Искать в текущем канале" : "Search this channel",
+      "Shift " + mod + " F",
+    ],
+    [ru ? "Следующий результат поиска" : "Next search result", mod + " G"],
+    [
+      ru ? "Предыдущий результат поиска" : "Previous search result",
+      "Shift " + mod + " G",
+    ],
+    [ru ? "Полужирный" : "Bold", mod + " B"],
+    [ru ? "Курсив" : "Italic", mod + " I"],
+    [ru ? "Новая строка" : "New line", "Shift Enter"],
+  ];
+  return (
+    <dl className="settings-shortcuts">
+      {items.map(([action, key]) => (
+        <div key={action}>
+          <dt>{action}</dt>
+          <dd>
+            <kbd>{key}</kbd>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function DeviceTextSettings({ language }: { language: EntryLanguage }) {
+  const enabled = useDeviceSpelling(),
+    [error, failed] = useState(false),
+    ru = language === "ru";
+  return (
+    <section className="settings-fields">
+      <h4>{ru ? "Текст и файлы" : "Text and files"}</h4>
+      <label className="settings-check">
+        <input
+          type="checkbox"
+          checked={enabled === true}
+          disabled={enabled === null}
+          onChange={(event) => {
+            try {
+              saveDeviceSpelling(event.target.checked);
+              failed(false);
+            } catch {
+              failed(true);
+            }
+          }}
+        />
+        {ru ? "Проверять орфографию" : "Check spelling"}
+      </label>
+      {(error || enabled === null) && (
+        <p role="alert">
+          {ru
+            ? "Не удалось сохранить настройку на устройстве."
+            : "Device settings storage is unavailable."}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function SecurityPage({
+  workspace,
+  language,
+}: {
+  workspace: TeamWorkspace;
+  language: EntryLanguage;
+}) {
+  const [error, setError] = useState(false);
+  const open = (url: string) => {
+    setError(false);
+    void openExternalPostLink(url).catch(() => setError(true));
+  };
+  return (
+    <>
+      <AccountSecuritySettings
+        workspace={workspace}
+        language={language}
+        openInBrowser={open}
+      />
+      {error && (
+        <p role="alert">
+          {language === "ru"
+            ? "Не удалось открыть браузер. Попробуйте ещё раз."
+            : "Couldn’t open the browser. Try again."}
+        </p>
+      )}
+    </>
+  );
+}
+
+function PreferenceFeedback({
+  context,
+  section,
+  language,
+  feedback,
+}: {
+  context: SidebarCommandContext;
+  section: "messages" | "display" | "sidebar";
+  language: EntryLanguage;
+  feedback: { sequence: number; message: string; shown: boolean } | null;
+}) {
+  const previous = useRef(feedback?.sequence);
+  const keys =
+    section === "display"
+      ? [
+          "clock",
+          "nameFormat",
+          "quickReactions",
+          "linkPreviews",
+          "collapsePreviews",
+        ]
+      : section === "sidebar"
+        ? ["limit"]
+        : ["send"];
+  const operation = context.actions.blocked(keys),
+    ru = language === "ru";
+  if (operation?.phase === "retry")
+    return (
+      <div className="settings-result" role="status">
+        {ru
+          ? "Не удалось подтвердить изменение."
+          : "Couldn’t confirm the change."}{" "}
+        <button
+          type="button"
+          disabled={!context.online}
+          onClick={() => context.actions.retry(operation)}
+        >
+          {ru ? "Проверить" : "Check"}
+        </button>
+      </div>
+    );
+  if (operation)
+    return (
+      <p className="settings-result" role="status">
+        {ru ? "Сохраняем…" : "Saving…"}
+      </p>
+    );
+  return feedback?.shown && feedback.sequence !== previous.current ? (
+    <p className="settings-result" role="status">
+      {feedback.message}
+    </p>
+  ) : null;
+}

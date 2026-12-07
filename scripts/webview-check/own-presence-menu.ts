@@ -22,22 +22,16 @@ export async function checkOwnPresenceMenu(
   async function openPresence(status: string) {
     click(avatar);
     const account = within(await ui.findByRole("dialog"));
-    click(account.getByRole("button", { name: status }));
+    click(account.getByRole("button", { name: "Status " + status }));
     return within(await ui.findByRole("dialog", { name: "Presence" }));
   }
   async function openDuration(choices: ReturnType<typeof within>) {
     click(choices.getByRole("button", { name: "Do not disturb" }));
     return within(await ui.findByRole("dialog", { name: "Do not disturb" }));
   }
-  async function durationOptions(trigger: HTMLElement) {
-    click(trigger);
-    return within(
-      await within(document.body).findByRole("listbox", { name: "Duration" }),
-    );
-  }
   const selections = await openPresence("Out of office");
   const duration = await openDuration(selections);
-  const trigger = duration.getByRole("button", { name: "Duration 1 hour" });
+  const trigger = duration.getByRole("button", { name: "1 hour" });
   const android = navigator.userAgent.includes("Android");
   if (
     document.activeElement !== trigger ||
@@ -48,7 +42,7 @@ export async function checkOwnPresenceMenu(
   const control = await openNativeRestConnection(
     `https://127.0.0.1:${controlPort}`,
   );
-  const applyDuration = () => duration.getByRole("button", { name: "Turn on" });
+
   async function pressBack(step: string) {
     const result = await control.fetchApi(
       `${control.basePath}/api/v4/system/ping?step=presence-back&case=${step}`,
@@ -57,31 +51,13 @@ export async function checkOwnPresenceMenu(
       throw Error(`Native presence Back was not delivered in ${step}`);
   }
   try {
-    const options = await durationOptions(trigger);
+    fireEvent.keyDown(trigger, { key: "End" });
     if (
-      options.getByRole("option", { selected: true }).textContent !== "1 hour"
+      document.activeElement !==
+      duration.getByRole("button", { name: "Until I turn it off" })
     )
-      throw Error("The initial duration was not marked selected");
-    fireEvent.keyDown(
-      within(document.body).getByRole("listbox", { name: "Duration" }),
-      {
-        key: "End",
-      },
-    );
-    await pressBack("options");
-    await waitFor(() => {
-      if (
-        within(document.body).queryByRole("listbox", { name: "Duration" }) ||
-        document.activeElement !== trigger ||
-        trigger.textContent !== "1 hour"
-      )
-        throw Error("Native Back changed the time or left the duration form");
-    });
-
-    click(
-      (await durationOptions(trigger)).getByRole("option", { name: "4 hours" }),
-    );
-    click(applyDuration());
+      throw Error("End did not reach the final duration");
+    click(duration.getByRole("button", { name: "2 hours" }));
     const warning = within(
       await ui.findByRole("dialog", { name: "Turn off automatic replies?" }),
     );
@@ -94,8 +70,10 @@ export async function checkOwnPresenceMenu(
       );
     await pressBack("warning");
     await waitFor(() => {
-      duration.getByRole("button", { name: "Duration 4 hours" });
-      if (document.activeElement !== applyDuration())
+      if (
+        document.activeElement !==
+        duration.getByRole("button", { name: "2 hours" })
+      )
         throw Error(
           "Native Back did not return from the warning to the chosen duration",
         );
@@ -152,14 +130,7 @@ export async function checkOwnPresenceMenu(
   );
 
   const dnd = await openDuration(await openPresence("Away"));
-  const defaultDuration = dnd.getByRole("button", { name: "Duration 1 hour" });
-  click(
-    (await durationOptions(defaultDuration)).getByRole("option", {
-      name: "Until I turn it off",
-    }),
-  );
-  dnd.getByRole("button", { name: "Duration Until I turn it off" });
-  click(dnd.getByRole("button", { name: "Turn on" }));
+  click(dnd.getByRole("button", { name: "Until I turn it off" }));
   await waitFor(
     () => {
       if (

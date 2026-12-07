@@ -14,8 +14,9 @@ import {
   type OwnPresenceSource,
 } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy.ts";
+import { observeAnchoredMenu } from "../controls/anchored-menu";
+import { prefersActionSheet } from "../controls/WindowDialog";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
-import { WindowSelect } from "../controls/WindowSelect.tsx";
 import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import type { OwnPresenceChoice } from "../mattermost/account-presence.ts";
 import type { EntryLanguage } from "./language.ts";
@@ -28,30 +29,36 @@ import {
 export const presenceMenuCopy = {
   en: {
     title: "Presence",
-    duration: "Duration",
-    times: ["30 minutes", "1 hour", "4 hours", "Until I turn it off"],
-    enable: "Turn on",
+    times: [
+      "30 minutes",
+      "1 hour",
+      "2 hours",
+      "Until tomorrow",
+      "Until I turn it off",
+    ],
     back: "Back",
     close: "Close",
-    cancelDuration: "Cancel",
     pending: "Updating status…",
     failed: "Couldn’t change your status. Try again.",
     unavailable: "Presence is unavailable.",
   },
   ru: {
     title: "Статус присутствия",
-    duration: "Длительность",
-    times: ["30 минут", "1 час", "4 часа", "До отключения"],
-    enable: "Включить",
+    times: ["30 минут", "1 час", "2 часа", "До завтра", "До отключения"],
     back: "Назад",
     close: "Закрыть",
-    cancelDuration: "Отмена",
     pending: "Меняем статус…",
     failed: "Не удалось изменить статус. Попробуйте ещё раз.",
     unavailable: "Статус присутствия недоступен.",
   },
 } as const;
-const durations = [30, 60, 240, 0] as const;
+const durations = [30, 60, 120, -1, 0] as const;
+function tomorrowAtNine() {
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  date.setHours(9, 0, 0, 0);
+  return Math.floor(date.getTime() / 1000);
+}
 const choices = ["online", "away", "dnd", "invisible"] as const;
 type Confirmation = {
   choice: OwnPresenceChoice;
@@ -59,6 +66,8 @@ type Confirmation = {
 };
 
 export function OwnPresenceMenu({
+  anchor,
+  compact,
   current,
   ownerId,
   connected,
@@ -68,6 +77,8 @@ export function OwnPresenceMenu({
   back,
   close,
 }: {
+  anchor: () => HTMLButtonElement | null;
+  compact: boolean;
   current: OwnPresence | undefined;
   ownerId: string;
   connected: boolean;
@@ -88,11 +99,10 @@ export function OwnPresenceMenu({
   const pending = useRef<AbortController>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const durationField = useRef<HTMLDivElement>(null);
-  const durationApply = useRef<HTMLButtonElement>(null);
+
   const safe = useRef<HTMLButtonElement>(null);
   const apply = useRef<HTMLButtonElement>(null);
-  const returnToDuration = useRef(false);
+
   const options = useRef<HTMLUListElement>(null);
   const lastChoice = useRef<(typeof choices)[number]>(null);
   const automaticFocus = useRef<HTMLButtonElement>(null);
@@ -121,17 +131,29 @@ export function OwnPresenceMenu({
     };
   }, []);
   useLayoutEffect(() => {
-    if (step !== "duration") return;
-    automaticFocus.current = null;
-    movedFocus.current = false;
-    const target = returnToDuration.current
-      ? durationApply.current
-      : durationField.current?.querySelector<HTMLButtonElement>(
-          'button[aria-haspopup="listbox"]',
-        );
-    returnToDuration.current = false;
-    (target ?? heading.current)?.focus({ preventScroll: true });
-  }, [step]);
+    const node = dialog.current;
+    if (!node || step === "confirm") return;
+    const stop = observeAnchoredMenu(
+      node,
+      () => {
+        const element = anchor();
+        return element ? { element, align: "right" } : undefined;
+      },
+      { actionSheet: () => prefersActionSheet(compact) },
+    );
+    return () => {
+      stop();
+      // Confirmation uses the centered alert layout on the same dialog.
+      node.style.removeProperty("left");
+      node.style.removeProperty("top");
+    };
+  }, [anchor, compact, step]);
+  useLayoutEffect(() => {
+    if (step === "duration")
+      dialog.current
+        ?.querySelector<HTMLButtonElement>(`[data-minutes="${minutes}"]`)
+        ?.focus();
+  }, [step, minutes]);
   useLayoutEffect(() => {
     if (step !== "list" || movedFocus.current) return;
     const status = lastChoice.current ?? currentChoice ?? "online";
@@ -178,10 +200,13 @@ export function OwnPresenceMenu({
     abortPending();
     setFailed(false);
     if (plan) {
-      returnToDuration.current = page === "duration";
       setPlan(undefined);
     } else if (page === "list") back();
-    else setPage("list");
+    else {
+      automaticFocus.current = null;
+      movedFocus.current = false;
+      setPage("list");
+    }
   }
   function closeMenu() {
     if (plan && pending.current) return;
@@ -196,7 +221,7 @@ export function OwnPresenceMenu({
       document.visibilityState === "visible"
     );
   }
-  function choose(status: OwnPresenceChoice["status"]) {
+  function choose(status: OwnPresenceChoice["status"], duration = minutes) {
     if (!available || !canConnect()) return;
     setFailed(false);
     const choice: OwnPresenceChoice =
@@ -204,7 +229,11 @@ export function OwnPresenceMenu({
         ? {
             status,
             dndEndTime:
-              minutes === 0 ? 0 : Math.floor(Date.now() / 1000) + minutes * 60,
+              duration === 0
+                ? 0
+                : duration === -1
+                  ? tomorrowAtNine()
+                  : Math.floor(Date.now() / 1000) + duration * 60,
           }
         : { status };
     if (current === "ooo") setPlan({ choice, state: "confirm" });
@@ -345,7 +374,7 @@ export function OwnPresenceMenu({
                 type="button"
                 data-status={status}
                 aria-current={current === status ? "true" : undefined}
-                aria-disabled={!available || busy || undefined}
+                aria-disabled={!available || !live || busy || undefined}
                 onClick={() => {
                   if (!available || !canConnect()) return;
                   lastChoice.current = status;
@@ -380,43 +409,27 @@ export function OwnPresenceMenu({
           ))}
         </ul>
       ) : step === "duration" ? (
-        <form
-          className="modal-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            choose("dnd");
-          }}
-        >
-          <div
-            className="modal-scroll workspace-presence-fields"
-            ref={durationField}
-          >
-            <WindowSelect
-              label={text.duration}
-              value={String(minutes)}
-              options={durations.map((value, index) => ({
-                value: String(value),
-                label: text.times[index],
-              }))}
-              onChange={(value) => setMinutes(Number(value))}
-              disabled={durationDisabled}
-            />
-            {feedback}
-          </div>
-          <footer>
-            <button type="button" className="entry-secondary" onClick={goBack}>
-              {text.cancelDuration}
-            </button>
-            <button
-              className="entry-primary"
-              ref={durationApply}
-              type="submit"
-              aria-disabled={durationDisabled || undefined}
-            >
-              {text.enable}
-            </button>
-          </footer>
-        </form>
+        <>
+          <ul className="modal-scroll" onKeyDown={navigateOptions}>
+            {durations.map((duration, index) => (
+              <li key={duration}>
+                <button
+                  type="button"
+                  data-minutes={duration}
+                  aria-disabled={durationDisabled || undefined}
+                  onClick={() => {
+                    if (durationDisabled) return;
+                    setMinutes(duration);
+                    choose("dnd", duration);
+                  }}
+                >
+                  {text.times[index]}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {feedback}
+        </>
       ) : (
         plan && renderConfirmation(plan)
       )}
