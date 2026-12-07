@@ -169,6 +169,16 @@ class PostTokenizer extends Tokenizer {
     this.projection = projection;
   }
 
+  override del(
+    source: string,
+    maskedSource: string,
+    previousCharacter?: string,
+  ): Tokens.Del | undefined {
+    // Mattermost reserves double tildes for strike and a single tilde for channel mentions.
+    if (this.projection === "channels" && !source.startsWith("~~")) return;
+    return super.del(source, maskedSource, previousCharacter);
+  }
+
   override blockquote(
     source: string,
     belongsToList = this.inList,

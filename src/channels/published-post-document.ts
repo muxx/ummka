@@ -132,6 +132,7 @@ function appendAuthoredText(
         channelMentions &&
         !insideLink &&
         !/[A-Za-z0-9_]$/u.test(prefix) &&
+        !continues(start) &&
         !inQuotedEmail(index)
           ? channelMentionLink(channel, channelMentions)
           : undefined;
