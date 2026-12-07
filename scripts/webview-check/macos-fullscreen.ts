@@ -37,6 +37,25 @@ export function fullscreenReceipt(output: string) {
     .includes("UMMKA_WEBVIEW_CHECK fullscreen-chrome");
 }
 
+export async function waitForCompactFrame(
+  read: () => Promise<string | undefined>,
+  signal: AbortSignal,
+  timeout = 5000,
+) {
+  const deadline = Date.now() + timeout;
+  let frame: string | undefined;
+  do {
+    signal.throwIfAborted();
+    frame = (await read())?.trim();
+    if (frame && Number(frame.split(/\s+/u)[2]) === 680) return;
+    if (Date.now() >= deadline) break;
+    await delay(100, undefined, { signal });
+  } while (Date.now() < deadline);
+  throw Error(
+    `Expected a saved 680 px frame, last preference: ${frame ?? "missing"}`,
+  );
+}
+
 async function prepareFullscreenPointer(directory: string) {
   const tool = join(directory, "fullscreen-pointer");
   await exec("xcrun", [
@@ -214,16 +233,20 @@ export async function checkMacFullscreen(
       if (fullscreenReceipt(output)) {
         assert(driver, "No native fullscreen input was delivered");
         driver.verify();
-        const saved = await exec("/usr/bin/defaults", [
-          "read",
-          domain,
-          "NSWindow Frame MainWindow",
-        ]);
-        assert.equal(
-          Number(saved.stdout.trim().split(/\s+/u)[2]),
-          680,
-          "The fullscreen fixture must persist the restored compact frame",
-        );
+        await waitForCompactFrame(async () => {
+          try {
+            const saved = await exec(
+              "/usr/bin/defaults",
+              ["read", domain, "NSWindow Frame MainWindow"],
+              { timeout: 1000, signal: interrupted.signal },
+            );
+            return saved.stdout;
+          } catch (error) {
+            // defaults exits with 1 while the key is absent from the domain.
+            if ((error as { code?: number }).code === 1) return undefined;
+            throw error;
+          }
+        }, interrupted.signal);
         console.log(
           "Signed WKWebView retained Search focus and reading position through both AppKit fullscreen control cycles.",
         );
