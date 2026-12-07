@@ -98,7 +98,7 @@ impl Fixture {
             .unwrap()
             .with_history(&self.window.state::<AccountSessions>(), move |history| {
                 let load = history.begin_channel_load(CHANNEL)?;
-                history.apply_channel_page(load, &[post])?;
+                history.apply_channel_events(load, vec![post], vec![], &[])?;
                 Ok(())
             })
             .await
@@ -429,4 +429,47 @@ async fn uncached_reply_honors_its_deleted_root_during_metadata_lookup_and_on_re
     .await
     .unwrap();
     assert!(matches!(read, Err(Error::Unavailable)));
+}
+
+#[tokio::test]
+async fn signed_text_read_observes_a_new_body_denial_and_a_later_confirmed_post() {
+    use crate::rest_ipc::history::{begin_channel_history_load, store_channel_history_changes};
+    let (f, server) = network_fixture().await;
+    let operation = f.operation();
+    let serve = async {
+        server.describe(POST).await;
+        server.confirm_reply().await;
+        let mut original = server.original_request().await;
+        let load = begin_channel_history_load(f.view(), f.rid, CHANNEL.into())
+            .await
+            .unwrap();
+        store_channel_history_changes(
+            f.view(),
+            f.rid,
+            load,
+            json!([]),
+            Some(vec![POST.into()]),
+            None,
+        )
+        .await
+        .unwrap();
+        respond(&mut original, "a,b").await;
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(f.read(true, operation), serve)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(result, Err(Error::Unavailable)));
+    assert!(matches!(
+        f.read(false, operation).await,
+        Err(Error::Unavailable)
+    ));
+    f.store_post(
+        2,
+        Some(ROOT),
+        json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"table.csv"}]}),
+    )
+    .await;
+    assert_eq!(f.read(false, operation).await.unwrap(), "a,b");
 }

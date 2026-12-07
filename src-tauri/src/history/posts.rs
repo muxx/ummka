@@ -1094,7 +1094,9 @@ impl AccountHistory {
         signed_root: Option<&str>,
     ) -> Result<Option<DocumentAccessRevision>, HistoryError> {
         self.read(|tx| {
-            if channel_post_revoked(tx, channel, post, signed_root)? {
+            if channel_post_revoked(tx, channel, post, signed_root)?
+                || (!post.is_empty() && super::read_access::known_hidden(tx, post)?)
+            {
                 return Ok(None);
             }
             Ok(Some(DocumentAccessRevision {
