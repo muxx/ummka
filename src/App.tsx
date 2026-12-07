@@ -10,8 +10,12 @@ import type { SignedInPresentation } from "./entry/SignInMethods";
 import { sessionText } from "./entry/session-text";
 import { useSystemPermalink } from "./entry/use-system-permalink";
 import { accountEventConnections } from "./mattermost/account-event-connections";
+import {
+  desktopNotifications,
+  type RegisterNotificationReading,
+} from "./mattermost/desktop-notifications.ts";
 import { getDeviceLaunchContext } from "./mattermost/device-launch";
-import { macNotifications } from "./mattermost/mac-notifications.ts";
+import { macNotificationCenter } from "./mattermost/mac-notifications.ts";
 import { openAccountRestConnection } from "./mattermost/native-rest";
 import {
   createThreadReadCoordination,
@@ -27,7 +31,6 @@ type Launch =
     });
 
 type AccountConnections = ReturnType<typeof accountEventConnections>;
-type RegisterReading = ReturnType<typeof macNotifications>["registerReading"];
 
 function prepareAccountConnection(
   serverUrl: string,
@@ -57,7 +60,9 @@ function prepareAccountConnection(
 
 export function App({ language }: { language: EntryLanguage }) {
   const [notifications] = useState(() =>
-    targetPlatform === "darwin" ? macNotifications(language) : null,
+    targetPlatform === "darwin"
+      ? desktopNotifications(language, macNotificationCenter)
+      : null,
   );
   const [accounts] = useState(
     () => notifications && accountEventConnections(notifications.listener),
@@ -69,7 +74,7 @@ export function App({ language }: { language: EntryLanguage }) {
     void notifications.reconcileRecipients(owner.signal).catch(() => {
       if (!owner.signal.aborted)
         console.warn(
-          "Could not verify the owners of delivered Mac notifications",
+          "Could not verify the owners of delivered desktop notifications",
         );
     });
     window.addEventListener("focus", notifications.windowFocused);
@@ -121,7 +126,7 @@ function EntryRoute({
   threadReads,
 }: {
   accounts: AccountConnections | null;
-  registerReading?: RegisterReading;
+  registerReading?: RegisterNotificationReading;
   language: EntryLanguage;
   reopen: (signedIn?: SignedInPresentation) => void;
   recheckPrepared: () => void;

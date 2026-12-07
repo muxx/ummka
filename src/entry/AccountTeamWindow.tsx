@@ -44,12 +44,12 @@ import {
   directoryProblem,
 } from "../mattermost/account-directory-error";
 import type { KnownChannelName } from "../mattermost/conversation-link-identifier.ts";
+import type { RegisterNotificationReading } from "../mattermost/desktop-notifications.ts";
 import {
   type JoinedTeam,
   type JoinedTeams,
   orderJoinedTeams,
 } from "../mattermost/joined-teams";
-import type { macNotifications } from "../mattermost/mac-notifications.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest";
 import type {
   AccountThreadReads,
@@ -108,7 +108,7 @@ type Props = {
   serverUrl: string;
   userId: string;
   openConnection?: typeof openAccountRestConnection;
-  registerReading?: ReturnType<typeof macNotifications>["registerReading"];
+  registerReading?: RegisterNotificationReading;
   claimPreparedConnection?: () => Promise<Connection>;
   threadReads: ThreadReadCoordination;
   siteName?: string;

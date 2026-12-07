@@ -4,7 +4,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { AccountEventSource } from "./account-event-connections.ts";
-import { macNotifications } from "./mac-notifications.ts";
+import { desktopNotifications } from "./desktop-notifications.ts";
+import { macNotificationCenter } from "./mac-notifications.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
@@ -24,7 +25,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     if (name === "post_mac_notification") await show(args);
     return true as never;
   });
-  const a = macNotifications("ru");
+  const a = desktopNotifications("ru", macNotificationCenter);
   function account(server: string, rid: number, siteName: string) {
     const state = { collapsed: true, mentions: 0, unread: false };
     const owner = new AbortController();
@@ -300,7 +301,7 @@ test.each(["thread", "team", "root deletion", "archive"] as const)(
       userId: "u",
       connection,
     } as unknown as AccountEventSource;
-    const notifications = macNotifications("en");
+    const notifications = desktopNotifications("en", macNotificationCenter);
     notifications.listener.opened(login);
     await vi.waitFor(() =>
       expect(clear).toHaveBeenCalledWith({
@@ -430,7 +431,7 @@ test("a failed startup snapshot retries without another post and remote bulk rea
       userId: "u",
       connection,
     } as unknown as AccountEventSource;
-    const a = macNotifications("en");
+    const a = desktopNotifications("en", macNotificationCenter);
     a.listener.opened(login);
     await vi.advanceTimersByTimeAsync(1000);
     expect(badge).toHaveBeenLastCalledWith("1");
@@ -574,7 +575,7 @@ test("a server policy change refreshes the Dock and the delivery context before 
     userId: "u",
     connection,
   } as unknown as AccountEventSource;
-  const a = macNotifications("en");
+  const a = desktopNotifications("en", macNotificationCenter);
   a.listener.opened(login);
   await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith("1"));
   serverCollapsed = false;
@@ -655,7 +656,7 @@ test.each([true, false])(
         }),
       },
     } as unknown as AccountEventSource;
-    const app = macNotifications("en");
+    const app = desktopNotifications("en", macNotificationCenter);
     app.listener.opened(login);
     const reading = vi.fn(() => true);
     app.registerReading(login.serverUrl, login.userId, reading);
@@ -771,7 +772,7 @@ test("a read during native submission clears the old card, then a confirmed visi
       }),
     },
   } as unknown as AccountEventSource;
-  const { listener } = macNotifications("en");
+  const { listener } = desktopNotifications("en", macNotificationCenter);
   listener.opened(login);
   listener.notice(login, { kind: "posts", changes: [post] }, lifetime);
   await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce());
@@ -883,7 +884,7 @@ test.each(["submission", "second Focus check"])(
       userId: "u",
       connection,
     } as unknown as AccountEventSource;
-    const { listener } = macNotifications("en");
+    const { listener } = desktopNotifications("en", macNotificationCenter);
     listener.opened(login);
     try {
       listener.notice(login, { kind: "posts", changes: [post] }, lifetime);
@@ -953,7 +954,7 @@ test.each(["rejected", "accepted", "second channel opened"])(
       audience: { mentioned: true, following: false },
       notification: {},
     } as const;
-    const app = macNotifications("en");
+    const app = desktopNotifications("en", macNotificationCenter);
     function account(rid: number, sound: string) {
       const connection = {
         rid,
@@ -1057,7 +1058,7 @@ test("live posts are checked once even while the Dock snapshot is unavailable", 
       userId: "u",
       connection,
     } as unknown as AccountEventSource;
-    const app = macNotifications("en");
+    const app = desktopNotifications("en", macNotificationCenter);
     const receive = (postId: string) =>
       app.listener.notice(
         login,
@@ -1157,7 +1158,7 @@ test("reopening removes deleted cards and preserves unread replies without a thr
       );
     }),
   };
-  const app = macNotifications("en");
+  const app = desktopNotifications("en", macNotificationCenter);
   const login = {
     serverUrl: "https://winter.test",
     userId: "u",
@@ -1216,7 +1217,7 @@ test.each([false, true])(
       }
       return true as never;
     });
-    const a = macNotifications("en");
+    const a = desktopNotifications("en", macNotificationCenter);
     const session = (rid: number) => {
       const connection = {
         rid,
@@ -1337,7 +1338,7 @@ test("cold startup removes cards only for a confirmed missing or replaced recipi
       cleared.push((args as { filter: unknown }).filter);
     return true as never;
   });
-  const a = macNotifications("en");
+  const a = desktopNotifications("en", macNotificationCenter);
   vi.useFakeTimers();
   try {
     const sweep = a.reconcileRecipients(new AbortController().signal);
@@ -1383,7 +1384,7 @@ test("the sixth post in a burst skips individual notification even if the first 
           : "not_mentioned",
       ),
     };
-    const observer = macNotifications("en");
+    const observer = desktopNotifications("en", macNotificationCenter);
     const account = {
       serverUrl: "https://burst.test",
       userId: "u",
@@ -1503,7 +1504,7 @@ test("flat history clears previously threaded replies through the channel read t
     userId: user,
     connection,
   } as unknown as AccountEventSource;
-  const { listener } = macNotifications("en");
+  const { listener } = desktopNotifications("en", macNotificationCenter);
   listener.opened(login);
   await vi.waitFor(() =>
     expect(connection.readFollowedThreadState).toHaveBeenCalledOnce(),
