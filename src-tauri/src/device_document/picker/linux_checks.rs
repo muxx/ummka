@@ -44,7 +44,11 @@ fn open_and_cancel_local_documents() {
         let (files, gtk_paths) =
             tokio::join!(pick(&window, SelectionMode::Multiple, &cancel), async {
                 let paths = select_documents(&window, directory.clone(), None).await;
-                on_chooser(&window, |dialog| click(&dialog, gtk::ResponseType::Accept)).await;
+                if x11() {
+                    xdotool(&["key", "Return"]);
+                } else {
+                    on_chooser(&window, |dialog| click(&dialog, gtk::ResponseType::Accept)).await;
+                }
                 paths
             });
         let files = files.unwrap();
@@ -61,15 +65,8 @@ fn open_and_cancel_local_documents() {
 
         let dismiss = async {
             select_documents(&window, directory, None).await;
-            if std::env::var("GDK_BACKEND").as_deref() == Ok("x11") {
-                let owner = window.clone();
-                tokio::task::spawn_blocking(move || {
-                    let xid = modal_child(&owner, gtk::FileChooserDialog::static_type());
-                    xdotool(&["windowfocus", "--sync", &xid]);
-                    xdotool(&["key", "Escape"]);
-                })
-                .await
-                .unwrap();
+            if x11() {
+                xdotool(&["key", "Escape"]);
             } else {
                 on_chooser(&window, |dialog| click(&dialog, gtk::ResponseType::Cancel)).await;
             }
@@ -95,6 +92,10 @@ fn open_and_cancel_local_documents() {
     });
 }
 
+fn x11() -> bool {
+    std::env::var("GDK_BACKEND").as_deref() == Ok("x11")
+}
+
 fn click(dialog: &gtk::FileChooserDialog, response: gtk::ResponseType) {
     dialog
         .widget_for_response(response)
@@ -109,6 +110,16 @@ async fn select_documents(
     directory: PathBuf,
     one: Option<PathBuf>,
 ) -> Vec<PathBuf> {
+    let keyboard = one.is_none() && x11();
+    if keyboard {
+        let owner = window.clone();
+        tokio::task::spawn_blocking(move || {
+            let xid = modal_child(&owner, gtk::FileChooserDialog::static_type());
+            xdotool(&["windowfocus", "--sync", &xid]);
+        })
+        .await
+        .unwrap();
+    }
     let (send, selected) = tokio::sync::oneshot::channel();
     on_chooser(window, move |dialog| {
         assert_eq!(dialog.selects_multiple(), one.is_none());
@@ -121,6 +132,14 @@ async fn select_documents(
         gtk::glib::timeout_add_local(Duration::from_millis(25), move || {
             if let Some(file) = &one {
                 dialog.select_filename(file);
+            } else if keyboard {
+                if !dialog
+                    .focused_widget()
+                    .is_some_and(|widget| widget.is::<gtk::TreeView>())
+                {
+                    return gtk::glib::ControlFlow::Continue;
+                }
+                xdotool(&["key", "ctrl+a"]);
             } else {
                 dialog.select_all();
             }
