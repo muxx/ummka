@@ -1,8 +1,0 @@
-{
-  "identifier": "macos-file-export",
-  "description": "Save a signed attachment through a user-chosen macOS file panel in the local main WebView.",
-  "platforms": ["macOS"],
-  "local": true,
-  "webviews": ["main"],
-  "permissions": ["allow-prepare-file-export", "allow-save-attachment", "allow-cancel-file-export"]
-}

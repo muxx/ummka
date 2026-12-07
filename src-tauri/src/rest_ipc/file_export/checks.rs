@@ -7,13 +7,23 @@ use crate::{
     },
     sessions::fixture::{TestVault, using},
 };
-use objc2_foundation::NSURL;
 use reqwest::{Method, Request};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, sync::Arc};
 use tokio_util::sync::CancellationToken;
-fn destination(path: &Path) -> std::io::Result<Destination> {
-    Destination::open(PickedFile::selected(NSURL::from_file_path(path).unwrap())?)
+async fn download(
+    signed: &RestConnection,
+    id: &str,
+    path: &Path,
+    cancel: &CancellationToken,
+) -> Result<u64, FileTransferError> {
+    let pick = PickedFile::for_test(path).map_err(FileTransferError::Destination)?;
+    let mut output = Destination::open(pick).map_err(FileTransferError::Destination)?;
+    let (_, size) = signed
+        .write_attachment(id, Original, output.staging_stream(), cancel)
+        .await?;
+    output.publish().map_err(FileTransferError::Destination)?;
+    Ok(size)
 }
 type Check = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
@@ -30,9 +40,7 @@ pub(in crate::rest_ipc) async fn wire(client: &NativeHttp, base: &str) -> Check 
     let signed = RestConnection::with_client(&address, || Ok(client.clone()))?
         .for_account(&accounts, USER)
         .await?;
-    let (_, size) = signed
-        .write_attachment(&"a".repeat(26), Original, destination(&target)?, &cancel)
-        .await?;
+    let size = download(&signed, &"a".repeat(26), &target, &cancel).await?;
     assert_eq!(size, 2_097_169);
     assert_eq!(
         Sha256::digest(fs::read(&target)?).as_slice(),
@@ -40,9 +48,7 @@ pub(in crate::rest_ipc) async fn wire(client: &NativeHttp, base: &str) -> Check 
     );
     for key in ["g", "e"] {
         let before = fs::read(&target)?;
-        let result = signed
-            .write_attachment(&key.repeat(26), Original, destination(&target)?, &cancel)
-            .await;
+        let result = download(&signed, &key.repeat(26), &target, &cancel).await;
         if key == "g" {
             assert!(matches!(
                 result,
@@ -59,15 +65,13 @@ pub(in crate::rest_ipc) async fn wire(client: &NativeHttp, base: &str) -> Check 
         }
         assert_eq!(fs::read(&target)?, before);
     }
-    signed
-        .write_attachment(&"b".repeat(26), Original, destination(&target)?, &cancel)
-        .await?;
+    download(&signed, &"b".repeat(26), &target, &cancel).await?;
     assert!(fs::read(&target)?.is_empty());
     for key in ["i", "j"] {
         fs::write(&target, b"existing file")?;
         let id = key.repeat(26);
         let token = CancellationToken::new();
-        let operation = signed.write_attachment(&id, Original, destination(&target)?, &token);
+        let operation = download(&signed, &id, &target, &token);
         let (result, control) = tokio::join!(operation, async {
             let path = format!("{base}/file-export-check/{key}").parse()?;
             assert!(
@@ -99,21 +103,18 @@ pub(in crate::rest_ipc) async fn wire(client: &NativeHttp, base: &str) -> Check 
         .for_account(&accounts, USER)
         .await?;
     let id = "k".repeat(26);
-    let (result, ended) = tokio::join!(
-        other.write_attachment(&id, Original, destination(&target)?, &cancel),
-        async {
-            let path = format!("{base}/file-export-check/k").parse()?;
-            assert!(
-                client
-                    .send(Request::new(Method::GET, path))
-                    .await?
-                    .status()
-                    .is_success()
-            );
-            accounts.forget(&address, USER).await?;
-            Check::Ok(())
-        }
-    );
+    let (result, ended) = tokio::join!(download(&other, &id, &target, &cancel), async {
+        let path = format!("{base}/file-export-check/k").parse()?;
+        assert!(
+            client
+                .send(Request::new(Method::GET, path))
+                .await?
+                .status()
+                .is_success()
+        );
+        accounts.forget(&address, USER).await?;
+        Check::Ok(())
+    });
     ended?;
     assert!(matches!(
         result,

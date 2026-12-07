@@ -1581,6 +1581,7 @@ test("opens and reads a native draft document and releases both handles", async 
 });
 
 test("Linux refreshes the signed post before reopening a rejoined team's document offline", async () => {
+  vi.stubEnv("UMMKA_PLATFORM", "linux");
   const postId = "p".repeat(26);
   const channelId = "c".repeat(26);
   const fileId = "f".repeat(26);
@@ -1622,11 +1623,15 @@ test("Linux refreshes the signed post before reopening a rejoined team's documen
   let nextOperation = 7;
   ipc.mockImplementation(async (command, args) => {
     switch (command) {
+      case "prepare_file_export":
       case "prepare_message_media":
         return nextOperation++;
       case "read_message_document":
         if (!current) throw { refreshPost: channelId };
         return "# Cached";
+      case "save_attachment":
+        if (!current) throw { kind: "refresh_post", channel: channelId };
+        return "saved";
       case "begin_channel_history_load":
         return 12;
       case "store_channel_history_changes":
@@ -1657,6 +1662,7 @@ test("Linux refreshes the signed post before reopening a rejoined team's documen
         });
         current = true;
         return { kind: "applied", confirmed: [postId], changes: [] };
+      case "cancel_file_export":
       case "close_message_media":
       case "close_rest_connection":
         return;
@@ -1692,7 +1698,19 @@ test("Linux refreshes the signed post before reopening a rejoined team's documen
     ]);
     expect(get).toHaveBeenCalledTimes(2);
     expect(details).toHaveBeenCalledOnce();
+    current = false;
+    await expect(
+      account.saveCachedAttachment?.(postId, fileId, "file.md", signal, true),
+    ).resolves.toBe("saved");
+    expect(callsFor("prepare_file_export")).toEqual([
+      { rid: 9, postId, fileId },
+    ]);
+    expect(callsFor("save_attachment")).toMatchObject([
+      { source: "cache", operation: 10, online: true },
+      { source: "cache", operation: 10, online: true },
+    ]);
   } finally {
+    vi.unstubAllEnvs();
     get.mockRestore();
     details.mockRestore();
     await account.close();
@@ -2005,11 +2023,13 @@ test("opens a native account by installation and user ID", async () => {
     "retireDeliveredPosts",
     "retryPendingPost",
     "rid",
-    ...(process.env.TAURI_ENV_PLATFORM === "darwin"
+    ...(["darwin", "linux"].includes(process.env.TAURI_ENV_PLATFORM ?? "")
       ? ["saveAttachment", "saveCachedAttachment"]
       : []),
     "saveDraft",
-    ...(supportsMediaActions ? ["saveMessageFile"] : []),
+    ...(supportsMediaActions || process.env.TAURI_ENV_PLATFORM === "linux"
+      ? ["saveMessageFile"]
+      : []),
     "searchChannelDirectory",
     "searchCustomEmoji",
     "searchMentionGroups",

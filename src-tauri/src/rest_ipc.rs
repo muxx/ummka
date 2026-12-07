@@ -12,7 +12,7 @@ mod draft_image;
 pub(crate) mod drafts;
 pub(crate) mod events;
 mod exchange;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod file_export;
 pub(crate) mod history;
 #[cfg(all(
@@ -457,6 +457,7 @@ pub(crate) fn seed_check_sessions(
             .await?;
         #[cfg(target_os = "macos")]
         if std::env::var_os("UMMKA_CHECK_CACHE_EXPORT_PORT").is_some() {
+            file_export::panel_check::seed_post(sessions, &export).await?;
             file_export::panel_check::seed(sessions).await?;
         }
         history_check::seed(sessions, &root).await?;

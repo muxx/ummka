@@ -106,6 +106,93 @@ pub(crate) enum DocumentAccess {
     },
 }
 
+#[derive(Clone)]
+pub(crate) struct AttachmentRequest {
+    pub(crate) post: Option<String>,
+    pub(crate) file: String,
+    pub(crate) descriptor_channel: Option<String>,
+    pub(crate) opened: i64,
+    pub(crate) format: super::AttachmentFormat,
+}
+
+impl AttachmentRequest {
+    /// Evaluate the message, its file and all revocations in the same history snapshot.
+    pub(super) fn access(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+    ) -> rusqlite::Result<DocumentAccess> {
+        let post = self.post.as_deref();
+        let file = &self.file;
+        let descriptor_channel = self.descriptor_channel.as_deref();
+        let opened = self.opened;
+        if post.is_some_and(|id| !is_mattermost_id(id)) || !is_mattermost_id(file) {
+            return Ok(DocumentAccess::Denied);
+        }
+        let id = post.unwrap_or_default();
+        let local = tx
+            .prepare_cached(READ)?
+            .query_row([id], StoredPost::from_row)
+            .optional()?;
+        let (body_channel, denied, confirmed) = tx.prepare_cached(
+            "SELECT channel_id,denied_at,confirmed_at FROM history_body_access WHERE post_id=?1",
+        )?.query_row([id], |r| Ok((
+            r.get::<_, Option<String>>(0)?,
+            r.get::<_, Option<i64>>(1)?,
+            r.get::<_, Option<i64>>(2)?,
+        ))).optional()?.unwrap_or_default();
+        let channel = local
+            .as_ref()
+            .map(|p| p.channel_id.as_str())
+            .or(body_channel.as_deref())
+            .or(descriptor_channel);
+        let Some(channel) = channel else {
+            return Ok(DocumentAccess::NeedsDescriptor);
+        };
+        let root = local.as_ref().and_then(|p| p.root_id.as_deref());
+        if descriptor_channel.is_some_and(|c| c != channel)
+            || denied.is_some_and(|order| order > opened)
+            || last_channel_invalidation(tx, channel)?.is_some_and(|order| order > opened)
+            || channel_post_revoked(tx, channel, id, root)?
+        {
+            return Ok(DocumentAccess::Denied);
+        }
+        use super::directory::DocumentTeamAccess;
+        match super::directory::document_team_access(tx, channel)? {
+            DocumentTeamAccess::Departed => return Ok(DocumentAccess::Denied),
+            DocumentTeamAccess::ConfirmAfter(order) if order > opened => {
+                return Ok(DocumentAccess::Denied);
+            }
+            DocumentTeamAccess::ConfirmAfter(order)
+                if post.is_some() && confirmed.is_none_or(|stamp| stamp <= order) =>
+            {
+                return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
+            }
+            _ => {}
+        }
+        if post.is_some() {
+            let Some(row) = local.as_ref() else {
+                return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
+            };
+            if super::read_access::document_cutoff(tx, channel, id, root, row.create_at, opened)? {
+                return Ok(DocumentAccess::Denied);
+            }
+            if super::read_access::known_hidden(tx, id)? {
+                return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
+            }
+            match row.permits_attachment(file, self.format) {
+                Some(false) => return Ok(DocumentAccess::Denied),
+                None => return Ok(DocumentAccess::RefreshPost(channel.to_owned())),
+                Some(true) => {}
+            }
+        }
+        Ok(DocumentAccess::Granted {
+            channel: channel.to_owned(),
+            membership: membership_revision(tx, channel)?,
+            deletion: deletion_revision(tx, channel)?,
+        })
+    }
+}
+
 /// Only invalidation markers are read by the native card source selector.
 pub(crate) struct CardImageVisibility {
     pub(crate) membership_revision: Option<i64>,
@@ -1115,76 +1202,11 @@ impl AccountHistory {
         self.read(|tx| Ok(reactions::projection(tx).optional()?.unwrap_or_default()))
     }
 
-    /// Check the published attachment and any denials since this viewer opened in one snapshot.
-    pub(crate) fn document_access(
+    pub(crate) fn attachment_access(
         &mut self,
-        post: Option<&str>,
-        file: &str,
-        descriptor_channel: Option<&str>,
-        opened: i64,
+        request: &AttachmentRequest,
     ) -> Result<DocumentAccess, HistoryError> {
-        if post.is_some_and(|id| !is_mattermost_id(id)) {
-            return Err(HistoryError::InvalidPost);
-        }
-        self.read(|tx| {
-            let id = post.unwrap_or_default();
-            let local = tx.prepare_cached(READ)?
-                .query_row([id], StoredPost::from_row).optional()?;
-            let (body_channel, denied, confirmed) = tx.prepare_cached(
-                "SELECT channel_id,denied_at,confirmed_at FROM history_body_access WHERE post_id=?1",
-            )?.query_row([id], |r| Ok((
-                r.get::<_, Option<String>>(0)?,
-                r.get::<_, Option<i64>>(1)?,
-                r.get::<_, Option<i64>>(2)?,
-            ))).optional()?.unwrap_or_default();
-            let channel = local.as_ref().map(|p| p.channel_id.as_str())
-                .or(body_channel.as_deref())
-                .or(descriptor_channel);
-            let Some(channel) = channel else {
-                return Ok(DocumentAccess::NeedsDescriptor);
-            };
-            let root = local.as_ref().and_then(|p| p.root_id.as_deref());
-            if descriptor_channel.is_some_and(|c| c != channel)
-                || denied.is_some_and(|order| order > opened)
-                || last_channel_invalidation(tx, channel)?.is_some_and(|order| order > opened)
-                || channel_post_revoked(tx, channel, id, root)?
-            {
-                return Ok(DocumentAccess::Denied);
-            }
-            use super::directory::DocumentTeamAccess;
-            match super::directory::document_team_access(tx, channel)? {
-                DocumentTeamAccess::Departed => return Ok(DocumentAccess::Denied),
-                DocumentTeamAccess::ConfirmAfter(order) if order > opened => {
-                    return Ok(DocumentAccess::Denied);
-                }
-                DocumentTeamAccess::ConfirmAfter(order)
-                    if post.is_some() && confirmed.is_none_or(|stamp| stamp <= order) => {
-                    return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
-                }
-                _ => {}
-            }
-            if post.is_some() {
-                let Some(row) = local.as_ref() else {
-                    return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
-                };
-                if super::read_access::document_cutoff(tx, channel, id, root, row.create_at, opened)? {
-                    return Ok(DocumentAccess::Denied);
-                }
-                if super::read_access::known_hidden(tx, id)? {
-                    return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
-                }
-                match row.text_attachment(file) {
-                    Some(false) => return Ok(DocumentAccess::Denied),
-                    None => return Ok(DocumentAccess::RefreshPost(channel.to_owned())),
-                    Some(true) => {}
-                }
-            }
-            Ok(DocumentAccess::Granted {
-                channel: channel.to_owned(),
-                membership: membership_revision(tx, channel)?,
-                deletion: deletion_revision(tx, channel)?,
-            })
-        })
+        self.read(|tx| request.access(tx))
     }
 
     pub(crate) fn card_image_visibility(

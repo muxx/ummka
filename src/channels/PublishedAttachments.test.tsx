@@ -423,9 +423,11 @@ test("a cold offline cached PDF opens from its actual timeline card, offers a lo
   fireEvent.click(screen.getByRole("button", { name: "Save file…" }));
   await waitFor(() =>
     expect(r.connection.saveCachedAttachment).toHaveBeenCalledWith(
+      pdf().id,
       a,
       "Roadmap.pdf",
       expect.any(AbortSignal),
+      false,
     ),
   );
   fireEvent.keyDown(documentPane, { key: "Escape" });

@@ -126,7 +126,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::media::open_draft_preview,
             rest_ipc::media::prepare_message_media,
             rest_ipc::media::close_message_media,
-            #[cfg(any(target_os = "macos", target_os = "android"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
             rest_ipc::media::save::save_message_media,
             rest_ipc::media::read_message_document,
             rest_ipc::image_resource::grant_image_source,
@@ -138,11 +138,11 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::original_viewer::show_original_viewer,
             #[cfg(target_os = "android")]
             rest_ipc::original_viewer::cancel_original_viewer,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             rest_ipc::file_export::prepare_file_export,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             rest_ipc::file_export::save_attachment,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             rest_ipc::file_export::cancel_file_export,
             rest_ipc::get_current_account_id,
             rest_ipc::list_account_ids,

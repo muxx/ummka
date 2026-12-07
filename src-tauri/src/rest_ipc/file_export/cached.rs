@@ -1,77 +1,9 @@
-use super::{Export, ExportError, SaveResult, destination::Destination};
-use crate::{
-    history::{AccountHistory, HistoryError},
-    rest::original_cache::OriginalError,
-    rest_ipc::exchange::{ExchangeError, Session},
-    sessions::AccountSessions,
-};
-use std::{fs::File, sync::Arc};
-use tauri::ResourceId;
+use super::ExportError;
+use crate::{history::HistoryError, rest_ipc::exchange::ExchangeError};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
-pub(super) struct Original {
-    history: AccountHistory,
-    file: File,
-}
-
-impl Original {
-    pub(super) async fn open(
-        account: &Session,
-        sessions: &AccountSessions,
-        file_id: &str,
-    ) -> Result<Option<Self>, ExportError> {
-        let mut history = account.http.open_history(sessions).await?;
-        let id = file_id.to_owned();
-        tokio::task::spawn_blocking(move || {
-            let file = history.open_original(&id).map_err(|error| match error {
-                OriginalError::History(cause) => cause,
-                _ => HistoryError::Storage,
-            })?;
-            Ok(file.map(|file| Self { history, file }))
-        })
-        .await
-        .map_err(|_| ExchangeError::from(HistoryError::Storage))?
-        .map_err(|cause: HistoryError| ExchangeError::from(cause).into())
-    }
-
-    pub(super) async fn save(
-        self,
-        mut output: Destination,
-        account: Arc<Session>,
-        request: Arc<Export>,
-        operation: ResourceId,
-    ) -> Result<SaveResult, ExportError> {
-        let Self { mut history, file } = self;
-        let mut input = tokio::fs::File::from_std(file);
-        // The staging stream never publishes on flush. Cancellation drops the private partial.
-        if !stage(&mut input, output.staging_stream(), &request.cancel).await? {
-            return Ok(SaveResult::Cancelled);
-        }
-        let held = input.into_std().await;
-        tokio::task::spawn_blocking(move || {
-            let result = history
-                .if_current_original(&request.file, &held, || {
-                    let resources = account.open_resources()?;
-                    if request.cancel.is_cancelled()
-                        || !resources
-                            .get::<Export>(operation)
-                            .is_ok_and(|registered| Arc::ptr_eq(&registered, &request))
-                    {
-                        return Ok(SaveResult::Cancelled);
-                    }
-                    output.publish().map_err(|_| ExportError::Destination)?;
-                    Ok(SaveResult::Saved)
-                })
-                .map_err(ExchangeError::from)?;
-            result.unwrap_or(Ok(SaveResult::Missing))
-        })
-        .await
-        .map_err(|_| ExportError::Destination)?
-    }
-}
-
-async fn stage(
+pub(super) async fn stage(
     input: &mut (impl AsyncRead + Unpin),
     output: &mut (impl AsyncWrite + Unpin),
     cancel: &CancellationToken,
@@ -102,8 +34,9 @@ async fn stage(
 
 #[cfg(test)]
 mod tests {
+    use super::super::destination::Destination;
     use super::*;
-    use crate::sessions::Account;
+    use crate::{history::AccountHistory, sessions::Account};
     use tokio::io::duplex;
 
     const PEER_ROOT: &str = "UMMKA_TEST_EXPORT_PEER_ROOT";
@@ -144,7 +77,6 @@ mod tests {
     #[tokio::test]
     async fn a_second_owner_retires_history_during_copy_without_publishing_the_partial() {
         use super::super::destination::PickedFile;
-        use objc2_foundation::NSURL;
         use std::{fs, io::Write, process::Command, time::Duration};
 
         let folder = tempfile::tempdir().unwrap();
@@ -164,7 +96,7 @@ mod tests {
         let selected = tempfile::tempdir().unwrap();
         let target = selected.path().join("keep.pdf");
         fs::write(&target, b"previous destination").unwrap();
-        let pick = PickedFile::selected(NSURL::from_file_path(&target).unwrap()).unwrap();
+        let pick = PickedFile::for_test(&target).unwrap();
         let mut output = Destination::open(pick).unwrap();
 
         // A short pipe stalls the ordinary copy until the peer retires the account.
@@ -212,7 +144,6 @@ mod tests {
             first.if_current_original(&file_id, &held, || output.publish()),
             Err(HistoryError::StaleOwner)
         ));
-        drop(output);
         assert_eq!(fs::read(&target).unwrap(), b"previous destination");
         assert_eq!(fs::read_dir(selected.path()).unwrap().count(), 1);
     }

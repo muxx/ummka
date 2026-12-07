@@ -8,6 +8,15 @@ npm ci
 
 Run `make check-js` for Biome, Knip, and the platform-independent UI and REST tests. GitHub Actions runs this target on Ubuntu in parallel with the native jobs.
 
+**Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
+
+```sh
+sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston x11-utils xdotool dbus-x11
+make check-linux
+```
+
+Saving a file uses a GTK dialog on Linux, including on KDE. CI exercises the dialog on isolated X11 and Wayland displays. Signed account tests use a fixture while Linux credential storage is in development.
+
 **macOS on Apple Silicon.** Install Xcode with the macOS SDK. CI uses Xcode 26.6. Run the checks and open the release bundle.
 
 ```sh

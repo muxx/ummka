@@ -5132,6 +5132,7 @@ dependencies = [
  "dirs",
  "dispatch2",
  "futures-util",
+ "gtk",
  "http-cache-semantics",
  "httpdate",
  "jni 0.22.4",

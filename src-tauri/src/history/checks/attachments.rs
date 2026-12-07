@@ -61,7 +61,10 @@ fn legacy_text_attachment_requires_its_own_signed_descriptor() {
         let PostChange::Save(row) = &page.changes[0] else {
             unreachable!()
         };
-        assert_eq!(row.text_attachment(FILE), expected);
+        assert_eq!(
+            row.permits_attachment(FILE, crate::history::AttachmentFormat::TextDocument),
+            expected
+        );
     }
 }
 
@@ -104,6 +107,10 @@ fn migration(root: &Path) -> Result<(), HistoryError> {
     let post = upgraded.read_post(ROOT)?.unwrap();
     assert_eq!(post.message, "old");
     assert_eq!(post.attachments, None);
+    assert_eq!(
+        post.permits_attachment(FILE, crate::history::AttachmentFormat::Original),
+        None
+    );
     assert_eq!(
         old.read(&owner, |_| Ok(())),
         Err(HistoryError::UnsupportedSchema)

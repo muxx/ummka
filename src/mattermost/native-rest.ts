@@ -1301,11 +1301,55 @@ export async function openAccountRestConnection(
     return retry;
   }
 
+  const desktopExport = ["darwin", "linux"].includes(
+    import.meta.env.UMMKA_PLATFORM,
+  );
+
+  async function refreshAttachment(
+    channel: unknown,
+    postId: string | null,
+    fileId: string,
+    active: AbortSignal,
+  ) {
+    active.throwIfAborted();
+    if (
+      !postId ||
+      !isMattermostId(channel) ||
+      !(await refreshStoredPost(channel, postId, active, fileId).catch(
+        rethrowWithoutBody,
+      ))
+    )
+      throw "unavailable";
+  }
+
+  function exportFile(
+    source: "server" | "cache",
+    postId: string | null,
+    fileId: string,
+    online: boolean,
+    suggestedName?: string,
+    signal?: AbortSignal,
+  ) {
+    const active = signal
+      ? AbortSignal.any([signal, accountLifetime.signal])
+      : accountLifetime.signal;
+    return saveDesktopAttachment({
+      source,
+      rid,
+      postId,
+      fileId,
+      online,
+      suggestedName,
+      signal: active,
+      refresh: (channel) => refreshAttachment(channel, postId, fileId, active),
+    });
+  }
+
   async function refreshStoredPost(
     channelId: string,
     postId: string,
     active: AbortSignal,
-    documentFile?: string,
+    requestedFile?: string,
   ) {
     const load = await historyWriter.begin(channelId);
     const changes: ReturnType<typeof channelPostChange>[] = [];
@@ -1336,7 +1380,7 @@ export async function openAccountRestConnection(
       change?.kind === "save" ? change.attachments : undefined;
     const ids = attachments?.fileIds ?? [];
     if (
-      documentFile &&
+      requestedFile &&
       attachments &&
       ids.some(
         (id) =>
@@ -1376,8 +1420,8 @@ export async function openAccountRestConnection(
       }
       return (
         !denied &&
-        (!documentFile ||
-          (ids.includes(documentFile) &&
+        (!requestedFile ||
+          (ids.includes(requestedFile) &&
             committed.kind === "applied" &&
             committed.confirmed.includes(postId)))
       );
@@ -2031,23 +2075,19 @@ export async function openAccountRestConnection(
                 !isMattermostId(error.refreshPost)
               )
                 throw error;
-              active.throwIfAborted();
-              if (
-                !(await refreshStoredPost(
-                  error.refreshPost,
-                  postId,
-                  active,
-                  fileId,
-                ).catch(rethrowWithoutBody))
-              )
-                throw "unavailable";
+              await refreshAttachment(
+                error.refreshPost,
+                postId,
+                fileId,
+                active,
+              );
               return read();
             }
           }),
         signal,
       );
     },
-    ...((isAndroid || targetPlatform === "darwin") && {
+    ...((isAndroid || desktopExport) && {
       saveMessageFile(
         postId: string | null,
         fileId: string,
@@ -2072,43 +2112,47 @@ export async function openAccountRestConnection(
               },
               active,
             );
-          return online
-            ? saveDesktopAttachment("server", rid, fileId, name, active)
-            : saveDesktopAttachment("cache", rid, fileId, name, active);
+          return exportFile(
+            online ? "server" : "cache",
+            postId,
+            fileId,
+            online,
+            name,
+            active,
+          );
         });
       },
     }),
-    ...(import.meta.env.UMMKA_PLATFORM === "darwin" && {
+    ...(desktopExport && {
       saveAttachment(
+        postId: string | null,
         fileId: string,
         suggestedName?: string,
         signal?: AbortSignal,
       ) {
-        const active = signal
-          ? AbortSignal.any([signal, accountLifetime.signal])
-          : accountLifetime.signal;
-        return saveDesktopAttachment(
+        return exportFile(
           "server",
-          rid,
+          postId,
           fileId,
+          true,
           suggestedName,
-          active,
+          signal,
         );
       },
       saveCachedAttachment(
+        postId: string | null,
         fileId: string,
         suggestedName?: string,
         signal?: AbortSignal,
+        online = false,
       ) {
-        const active = signal
-          ? AbortSignal.any([signal, accountLifetime.signal])
-          : accountLifetime.signal;
-        return saveDesktopAttachment(
+        return exportFile(
           "cache",
-          rid,
+          postId,
           fileId,
+          online,
           suggestedName,
-          active,
+          signal,
         );
       },
     }),

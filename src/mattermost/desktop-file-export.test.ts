@@ -8,14 +8,15 @@ import {
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
 const user = "u".repeat(26),
+  post = "p".repeat(26),
   file = "f".repeat(26),
   host = "https://files.example.test";
 afterEach(() => {
   vi.unstubAllEnvs();
   ipc.mockReset();
 });
-async function signed() {
-  vi.stubEnv("UMMKA_PLATFORM", "darwin");
+async function signed(platform = "darwin") {
+  vi.stubEnv("UMMKA_PLATFORM", platform);
   ipc.mockResolvedValueOnce(8);
   const session = await openAccountRestConnection(host, user);
   const save = session.saveAttachment;
@@ -34,12 +35,18 @@ test("only a signed desktop connection offers the system dialog", async () => {
   );
   const { save } = await signed();
   ipc.mockResolvedValueOnce(11).mockResolvedValueOnce("saved");
-  expect(await save(file, "Report.pdf")).toBe("saved");
+  expect(await save(post, file, "Report.pdf")).toBe("saved");
   expect(ipc.mock.calls.slice(-2)).toEqual([
-    ["prepare_file_export", { rid: 8, fileId: file }],
+    ["prepare_file_export", { rid: 8, postId: post, fileId: file }],
     [
       "save_attachment",
-      { source: "server", rid: 8, operation: 11, suggestedName: "Report.pdf" },
+      {
+        source: "server",
+        online: true,
+        rid: 8,
+        operation: 11,
+        suggestedName: "Report.pdf",
+      },
     ],
   ]);
 });
@@ -53,7 +60,7 @@ test("an abort while preparing releases just that request before any panel", asy
         resolve = done;
       }),
   );
-  const result = save(file, undefined, controller.signal);
+  const result = save(post, file, undefined, controller.signal);
   controller.abort();
   resolve(13);
   expect(await result).toBe("cancelled");
@@ -78,7 +85,7 @@ test("a committed file remains saved when an abort races publication; the listen
         }),
     )
     .mockResolvedValueOnce(undefined);
-  const result = save(file, "Zero.txt", controller.signal);
+  const result = save(post, file, "Zero.txt", controller.signal);
   await vi.waitFor(() =>
     expect(ipc.mock.lastCall?.[0]).toBe("save_attachment"),
   );
@@ -89,7 +96,7 @@ test("a committed file remains saved when an abort races publication; the listen
     "cancel_file_export",
     { rid: 8, operation: 22 },
   ]);
-  const already = await save(file, "Again.txt", controller.signal);
+  const already = await save(post, file, "Again.txt", controller.signal);
   expect(already).toBe("cancelled");
   expect(
     ipc.mock.calls.filter(([cmd]) => cmd === "prepare_file_export"),
@@ -105,7 +112,7 @@ test("closing the account before preparation completes cancels this export", asy
         fail = reject;
       }),
   );
-  const result = save(file, "Document.txt");
+  const result = save(post, file, "Document.txt");
   await session.close();
   fail({ kind: "connection", cause: "unknown_connection" });
   expect(await result).toBe("cancelled");
@@ -118,7 +125,9 @@ test("completion detaches the abort signal before a later user action", async ()
   const { save } = await signed();
   const controller = new AbortController();
   ipc.mockResolvedValueOnce(15).mockResolvedValueOnce("saved");
-  expect(await save(file, "Document.txt", controller.signal)).toBe("saved");
+  expect(await save(post, file, "Document.txt", controller.signal)).toBe(
+    "saved",
+  );
   controller.abort();
   expect(ipc.mock.calls.some(([name]) => name === "cancel_file_export")).toBe(
     false,
@@ -128,18 +137,18 @@ test("completion detaches the abort signal before a later user action", async ()
 test("a retired export owner skips its panel and unrelated errors stay visible", async () => {
   const { session, save } = await signed();
   ipc.mockResolvedValueOnce(null);
-  expect(await save(file)).toBe("cancelled");
+  expect(await save(post, file)).toBe("cancelled");
   expect(ipc.mock.lastCall?.[0]).toBe("prepare_file_export");
   for (const failure of [
     { kind: "connection", cause: "unknown_connection" },
     { kind: "transport", cause: "session_unavailable" },
   ]) {
     ipc.mockRejectedValueOnce(failure);
-    await expect(save(file)).rejects.toEqual(failure);
+    await expect(save(post, file)).rejects.toEqual(failure);
   }
   await session.close();
   ipc.mockClear();
-  expect(await save(file)).toBe("cancelled");
+  expect(await save(post, file)).toBe("cancelled");
   expect(ipc).not.toHaveBeenCalled();
 });
 
@@ -147,20 +156,26 @@ test("an offline Save As reads only the selected signed cache and reports a miss
   const { session } = await signed();
   for (const result of ["missing", "saved"] as const) {
     ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(result);
-    expect(await session.saveCachedAttachment?.(file, "Local.pdf")).toBe(
+    expect(await session.saveCachedAttachment?.(post, file, "Local.pdf")).toBe(
       result,
     );
     expect(ipc.mock.calls.slice(-2)).toEqual([
-      ["prepare_file_export", { rid: 8, fileId: file }],
+      ["prepare_file_export", { rid: 8, postId: post, fileId: file }],
       [
         "save_attachment",
-        { source: "cache", rid: 8, operation: 27, suggestedName: "Local.pdf" },
+        {
+          source: "cache",
+          online: false,
+          rid: 8,
+          operation: 27,
+          suggestedName: "Local.pdf",
+        },
       ],
     ]);
   }
   await session.close();
   ipc.mockClear();
-  expect(await session.saveCachedAttachment?.(file)).toBe("cancelled");
+  expect(await session.saveCachedAttachment?.(post, file)).toBe("cancelled");
   expect(ipc).not.toHaveBeenCalled();
   vi.stubEnv("UMMKA_PLATFORM", "android");
   ipc.mockResolvedValue(4);
@@ -171,4 +186,19 @@ test("an offline Save As reads only the selected signed cache and reports a miss
   expect(await openNativeRestConnection(host)).not.toHaveProperty(
     "saveCachedAttachment",
   );
+});
+
+test("Linux releases the prepared export when its history refresh cannot proceed", async () => {
+  const { session, save } = await signed("linux");
+  const invalid = { kind: "refresh_post", channel: "invalid" };
+  ipc
+    .mockResolvedValueOnce(14)
+    .mockRejectedValueOnce(invalid)
+    .mockResolvedValueOnce(undefined);
+  await expect(save(post, file)).rejects.toBe("unavailable");
+  expect(ipc.mock.lastCall).toEqual([
+    "cancel_file_export",
+    { rid: 8, operation: 14 },
+  ]);
+  await session.close();
 });
