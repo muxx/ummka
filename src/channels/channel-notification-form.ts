@@ -2,6 +2,7 @@ import type {
   ChannelNotifyProps,
   UserNotifyProps,
 } from "../../vendor/mattermost/index.js";
+import { accountThreadLevel } from "../mattermost/channel-notifications.ts";
 import { desktopNotificationSound } from "../mattermost/desktop-notification-sound.ts";
 
 type Device = "desktop" | "push";
@@ -83,7 +84,7 @@ export class ChannelNotificationForm {
       ),
       threads: choice(
         this.read(threadField[device]),
-        this.account[threadField[device]] ?? "all",
+        accountThreadLevel(this.account[threadField[device]]),
       ),
     };
   }

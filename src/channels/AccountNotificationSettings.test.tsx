@@ -734,6 +734,14 @@ test.each(["desktopThreads", "pushThreads"] as const)(
       })
     ).closest("section");
     if (!section) throw Error("Missing device section");
+    const device = kind === "desktopThreads" ? "desktop" : "push";
+    const channel = new ChannelNotificationForm("O", {
+      account: profile,
+      channel: {},
+    });
+    expect(channel.section(device).threads.value).toBe("mention");
+    channel.setThreads(device, "all");
+    expect(channel.changes[kind]).toBe("all");
     const check = within(section).getByRole<HTMLInputElement>("checkbox", {
       name: "Followed thread replies",
       description: /Not set/,
@@ -745,6 +753,13 @@ test.each(["desktopThreads", "pushThreads"] as const)(
       kind,
       value: true,
     });
+    const stored = await connection.updateOwnNotification.mock.results[0].value;
+    expect(
+      new ChannelNotificationForm("O", {
+        account: stored,
+        channel: {},
+      }).section(device).threads.value,
+    ).toBe("all");
     expect(check.checked).toBe(true);
     expect(within(section).queryByText(/Not set/)).toBeNull();
   },
@@ -797,4 +812,83 @@ test("an unverified parent level blocks a queued thread edit until a fresh profi
       name: /Retry: Desktop · Followed/,
     }).disabled,
   ).toBe(true);
+});
+
+test("selecting a pending suggested level twice cannot replay it after readback", async () => {
+  let lose!: () => void;
+  const connection = {
+    readOwnNotificationSettings: vi
+      .fn()
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ desktop: "none" }),
+    updateOwnNotification: vi.fn().mockImplementationOnce(
+      () =>
+        new Promise((_res, rej) => {
+          lose = () => rej(Error("lost"));
+        }),
+    ),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  const level = await screen.findByRole("button", {
+    name: "Notify me about Mentions and keywords",
+  });
+  for (let i = 0; i < 2; i++) {
+    fireEvent.click(level);
+    fireEvent.click(
+      screen.getByRole("option", { name: "Mentions and keywords" }),
+    );
+  }
+  await act(async () => lose());
+  await screen.findByRole("button", { name: "Notify me about Nothing" });
+  expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
+});
+test("a reconnect invalidates eligibility for a thread change queued before disconnect", async () => {
+  let refuse!: () => void;
+  const connection = {
+    readOwnNotificationSettings: vi
+      .fn()
+      .mockResolvedValueOnce({ desktop: "mention", desktopThreads: "all" })
+      .mockResolvedValueOnce({ desktop: "all" }),
+    updateOwnNotification: vi.fn().mockImplementationOnce(
+      () =>
+        new Promise((_res, rej) => {
+          refuse = () =>
+            rej(new ResponseError(new Response(null, { status: 403 })));
+        }),
+    ),
+  };
+  const sessionIssue = vi.fn();
+  const panel = (online: boolean) => (
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online={online}
+      sessionIssue={sessionIssue}
+    />
+  );
+  const view = render(panel(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Followed thread replies" }),
+  );
+  view.rerender(panel(false));
+  view.rerender(panel(true));
+  await act(async () => refuse());
+  await screen.findByRole("button", {
+    name: "Notify me about All new messages",
+  });
+  expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
+  expect(
+    screen.queryByRole("checkbox", { name: "Followed thread replies" }),
+  ).toBeNull();
 });

@@ -67,6 +67,11 @@ export function AccountNotificationSettings({
   function level(kind: "desktop" | "push", title: string) {
     const value = values?.[kind];
     if (!value) return null;
+    const suggested =
+      !profile?.[kind] &&
+      !changes.some(
+        (item) => item.change.kind === kind && item.status === "pending",
+      );
     const options: { value: string; label: string; disabledReason?: string }[] =
       Object.entries(labels.levels).map(([value, label]) => ({
         value,
@@ -86,17 +91,15 @@ export function AccountNotificationSettings({
           label={title}
           value={value}
           options={options}
-          commitUnchanged={!profile?.[kind]}
-          describedBy={
-            !profile?.[kind] ? `notification-default-${kind}` : undefined
-          }
+          commitUnchanged={suggested}
+          describedBy={suggested ? `notification-default-${kind}` : undefined}
           disabled={disabled}
           onChange={(value) => {
             if (value === "all" || value === "mention" || value === "none")
               void save({ kind, value }, deviceTitle(kind, title));
           }}
         />
-        {!profile?.[kind] && (
+        {suggested && (
           <small id={`notification-default-${kind}`}>
             {ru
               ? "Уровень ещё не сохранён. Выберите значение, чтобы применить его."

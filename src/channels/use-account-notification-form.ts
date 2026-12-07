@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import type { OwnNotificationChange } from "../mattermost/channel-notifications";
+import {
+  accountThreadLevel,
+  type OwnNotificationChange,
+} from "../mattermost/channel-notifications";
 import type { WorkspaceConnection } from "./use-workspace-read";
 import { workspaceFailure } from "./workspace-data";
 
@@ -25,8 +28,8 @@ function displayValues(profile: NotificationValues, changes: Change[]) {
     ...profile,
     desktop: profile.desktop || "mention",
     push: profile.push || "mention",
-    desktopThreads: profile.desktopThreads || "all",
-    pushThreads: profile.pushThreads || "all",
+    desktopThreads: accountThreadLevel(profile.desktopThreads),
+    pushThreads: accountThreadLevel(profile.pushThreads),
     channel: profile.channel || "false",
   };
   for (const { change, status } of changes) {
@@ -89,6 +92,11 @@ export function useAccountNotificationForm(
   const [changes, setChanges] = useState<Change[]>([]);
   const [attempt, setAttempt] = useState(0);
   const [ready, setReady] = useState(false);
+  const readerReady = useRef(false);
+  function markReady(value: boolean) {
+    readerReady.current = value;
+    setReady(value);
+  }
   const [failed, setFailed] = useState(false);
   function accept(profile: NotificationValues) {
     latestProfile.current = profile;
@@ -106,7 +114,7 @@ export function useAccountNotificationForm(
       confirmed?.delete(connection);
       setSnapshot({ connection });
     }
-    setReady(false);
+    markReady(false);
     if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
     else setFailed(true);
   }
@@ -120,7 +128,7 @@ export function useAccountNotificationForm(
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each retry opens a new reader. The write observer lives until the panel changes account.
   useEffect(() => {
     const controller = new AbortController();
-    setReady(false);
+    markReady(false);
     setFailed(false);
     if (online)
       void (async () => {
@@ -132,7 +140,7 @@ export function useAccountNotificationForm(
           );
           if (!controller.signal.aborted) {
             accept(profile);
-            setReady(true);
+            markReady(true);
           }
         } catch (error) {
           if (!controller.signal.aborted) readFailed(error);
@@ -177,6 +185,7 @@ export function useAccountNotificationForm(
       const current = policy.current;
       if (
         !current.online ||
+        !readerReady.current ||
         !latestProfile.current ||
         !canChange(
           change.kind,

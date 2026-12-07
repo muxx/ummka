@@ -12,7 +12,7 @@ test("group mentions expand only when inherited, each device keeps its source", 
   const form = new ChannelNotificationForm("G", source);
   expect(form.section("desktop")).toEqual({
     level: { value: "all", account: "all", inherited: true },
-    threads: { value: "all", account: "all", inherited: true },
+    threads: { value: "mention", account: "mention", inherited: true },
   });
   expect(form.section("push")).toEqual({
     level: { value: "mention", account: "all", inherited: false },
