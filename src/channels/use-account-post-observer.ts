@@ -46,7 +46,7 @@ type WorkspaceNotice =
   | ChannelReactionNotice
   | Extract<
       ChannelEventNotice,
-      { kind: "ownReadChange" | "followedThreadsChanged" }
+      { kind: "ownReadChange" | "followedThreadsChanged" | "postActivity" }
     >;
 
 function changedChannels(notice: WorkspaceNotice) {
@@ -164,6 +164,16 @@ export function useAccountPostObserver(
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
+      if (notice.kind === "postActivity") {
+        if (notice.channelIds.length)
+          void Promise.resolve(
+            readCatalogs(notice.channelIds, owner.signal),
+          ).catch((error) => {
+            if (!owner.signal.aborted) readSettings()?.report(error);
+          });
+        if (notice.deletedReply) await applyWorkspace(notice, delivery);
+        return;
+      }
       if (notice.kind === "profileStatus") {
         authorsFor(current).observeStatus(
           notice.userId,

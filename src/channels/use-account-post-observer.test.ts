@@ -176,7 +176,12 @@ test("delivery waits for the first real write and the next batch starts only aft
 });
 test.each([
   { kind: "followedThreadsChanged", change: "updated" },
-  { kind: "followedThreadsChanged", change: "following" },
+  {
+    kind: "followedThreadsChanged",
+    change: "following",
+    threadId: "root",
+    following: false,
+  },
   {
     kind: "ownReadChange",
     scope: "channelViews",

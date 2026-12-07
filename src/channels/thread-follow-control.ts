@@ -158,7 +158,27 @@ export function openThreadFollowControl(
     }
   }
 
+  function refresh() {
+    if (signal.aborted) return;
+    if (running) readAfter = true;
+    else void execute();
+  }
+
   return {
+    reconcile() {
+      // Until an explicit confirmation, history reconciliation supplies the subscription.
+      if (!observingPage) refresh();
+    },
+    remoteChange(id: string, value: boolean) {
+      if (id !== rootId || signal.aborted) return;
+      if (running) {
+        readAfter = true;
+        return;
+      }
+      observingPage = false;
+      reader.rememberFollowing(value);
+      publish({ value, phase: "ready" });
+    },
     getSnapshot: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -176,13 +196,7 @@ export function openThreadFollowControl(
       return execute(!state.value);
     },
     check: () => (state.phase === "pending" ? Promise.resolve() : execute()),
-    acceptedReply() {
-      if (running) {
-        readAfter = true;
-        return;
-      }
-      void execute();
-    },
+    acceptedReply: refresh,
     close() {
       lifetime.abort();
       unsubscribe();

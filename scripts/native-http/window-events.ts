@@ -69,7 +69,7 @@ export function windowEventsFixture() {
       const expected = [
         "?connection_id=&sequence_number=0",
         `?connection_id=${queue}&sequence_number=1`,
-        `?connection_id=${queue}&sequence_number=43`,
+        `?connection_id=${queue}&sequence_number=44`,
         `?connection_id=${replacement}&sequence_number=1`,
       ];
       assert.equal(url.search, expected[visits - 1]);
@@ -194,6 +194,17 @@ export function windowEventsFixture() {
                     unread_replies: 1,
                   }),
                 },
+                broadcast: {
+                  team_id: "g".repeat(26),
+                  user_id: "Abc01234567890123456789012",
+                },
+              }),
+            ),
+            eventTextFrame(
+              JSON.stringify({
+                event: "thread_follow_changed",
+                seq: 43,
+                data: { thread_id: "t".repeat(26), state: false },
                 broadcast: {
                   team_id: "g".repeat(26),
                   user_id: "Abc01234567890123456789012",

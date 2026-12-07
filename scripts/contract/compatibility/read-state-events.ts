@@ -267,7 +267,11 @@ export async function checkReadStateEvents(
       threads.getUserThreads({ userId: "me", teamId, totalsOnly: true });
     const before = (await totals()).totalUnreadThreads;
     assert.ok(typeof before === "number");
-    await send(channelId, "A new reply in the followed thread", root);
+    const newReply = await send(
+      channelId,
+      "A new reply in the followed thread",
+      root,
+    );
     const updated = await sockets[1].until(
       (frame) =>
         frame.event === "thread_updated" &&
@@ -278,6 +282,28 @@ export async function checkReadStateEvents(
     assert.equal(updated.broadcast?.team_id, teamId);
     assert.equal((await threads.getUserThread(thread)).unreadReplies, 1);
     assert.equal((await totals()).totalUnreadThreads, before + 1);
+    await peerPosts.deletePost({ postId: newReply });
+    const deleted = await sockets[1].until(
+      (frame) =>
+        frame.event === "post_deleted" &&
+        typeof frame.data?.post === "string" &&
+        JSON.parse(frame.data.post).id === newReply,
+    );
+    assert.ok(deleted.data?.post);
+    assert.equal(JSON.parse(deleted.data.post).root_id, root);
+    assert.equal((await threads.getUserThread(thread)).unreadReplies, 0);
+    assert.equal((await totals()).totalUnreadThreads, before);
+    for (const following of [false, true]) {
+      if (following) await threads.startFollowingThread(thread);
+      else await threads.stopFollowingThread(thread);
+      const change = await sockets[1].until(
+        (frame) =>
+          frame.event === "thread_follow_changed" &&
+          frame.data?.thread_id === root,
+      );
+      assert.equal(change.broadcast?.user_id, owner.id);
+      assert.equal(change.data?.state, following);
+    }
   } finally {
     try {
       await Promise.all(sockets.map((socket) => socket.close()));

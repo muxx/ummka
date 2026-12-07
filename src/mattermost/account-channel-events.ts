@@ -74,7 +74,14 @@ export type ChannelEventNotice =
       rootId: string | null;
       ageMs: number;
     }
-  | { kind: "followedThreadsChanged"; change: "following" | "updated" }
+  | { kind: "followedThreadsChanged"; change: "updated" }
+  | {
+      kind: "followedThreadsChanged";
+      change: "following";
+      threadId: string;
+      following: boolean;
+    }
+  | { kind: "postActivity"; channelIds: string[]; deletedReply: boolean }
   | { kind: "channelStateChanged"; channelId: string; archived: boolean }
   | { kind: "threadModeChanged" }
   | { kind: "collapsePreference"; collapsed: boolean }
@@ -122,7 +129,7 @@ type Packet =
       receipt: string;
       generation: number;
       notice:
-        | Exclude<ChannelEventNotice, { kind: "typing" }>
+        | Exclude<ChannelEventNotice, { kind: "typing" | "postActivity" }>
         | (Extract<ChannelEventNotice, { kind: "typing" }> & {
             decodedOffsetMs: number;
           });

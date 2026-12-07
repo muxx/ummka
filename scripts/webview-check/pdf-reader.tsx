@@ -7,7 +7,10 @@ import {
   AttachmentWindow,
   useAttachmentWindow,
 } from "../../src/channels/PublishedAttachments.tsx";
-import { ThreadPane } from "../../src/channels/ThreadPane.tsx";
+import {
+  type OpenThreadSession,
+  ThreadPane,
+} from "../../src/channels/ThreadPane.tsx";
 import { openThreadReplyWindow } from "../../src/channels/thread-reply-window.ts";
 import { useWorkspaceBack } from "../../src/channels/use-workspace-back.ts";
 import type { LocalPost } from "../../src/mattermost/local-history.ts";
@@ -56,7 +59,7 @@ function OfflineTimeline({
   connection: Connection;
   thread: Reader;
 }) {
-  const eventReader = useRef<Reader | null>(null);
+  const eventReader = useRef<OpenThreadSession | null>(null);
   const attachments = useAttachmentWindow(
     {
       connection,

@@ -90,6 +90,8 @@ function channelViewDelivery(
 ) {
   const backlog: Notice[] = [];
   const recoveryLimit = 128;
+  const activityChannels = new Set<string>();
+  let deletedReply = false;
   let recoverUnreadChannel: string | undefined;
   type Post = Extract<Notice, { kind: "posts" }>["changes"][number];
   const posted = new Map<string, Extract<Post, { kind: "created" }>>();
@@ -167,6 +169,14 @@ function channelViewDelivery(
             ? { kind: "reconcile", recoverUnreadChannel }
             : { kind: "reconcile" };
           snapshot = false;
+        } else if (activityChannels.size || deletedReply) {
+          notice = {
+            kind: "postActivity",
+            channelIds: [...activityChannels],
+            deletedReply,
+          };
+          activityChannels.clear();
+          deletedReply = false;
         } else if (posted.size) {
           notice = takeBatch(posted);
         } else notice = backlog.shift();
@@ -204,10 +214,18 @@ function channelViewDelivery(
       if (stop.aborted) return;
       if (notice.kind === "posts" && viewChannel) {
         const channel = viewChannel();
+        for (const change of notice.changes) {
+          if (change.kind === "created" && change.channelId !== channel)
+            activityChannels.add(change.channelId);
+          if (change.kind === "deleted" && change.rootId) deletedReply = true;
+        }
         const changes = notice.changes.filter(
           (change) => change.channelId === channel,
         );
-        if (!changes.length) return;
+        if (!changes.length) {
+          void drain();
+          return;
+        }
         notice = { kind: "posts", changes };
       }
       if (backlog.length >= 64) compact();

@@ -797,3 +797,75 @@ test("background route retries release per-attempt listeners on the older WebVie
     vi.useRealTimers();
   }
 });
+
+test("post batches refresh offscreen marks without delivering offscreen history", async () => {
+  let receive!: Parameters<Account["observeChannelEvents"]>[0];
+  const owner = new AbortController();
+  vi.mocked(openAccountRestConnection).mockResolvedValue({
+    lifetime: owner.signal,
+    close: async () => {},
+    observeChannelEvents: (apply: typeof receive) => {
+      receive = apply;
+      return new Promise<void>(() => {});
+    },
+  } as unknown as Account);
+  const pool = accountEventConnections({
+    opened: vi.fn(),
+    closed: vi.fn(),
+    notice: vi.fn(),
+  });
+  const lease = await pool.acquire("north", "u");
+  const apply = vi.fn<typeof receive>().mockResolvedValue();
+  const watching = lease.observeChannelEvents(
+    apply,
+    owner.signal,
+    undefined,
+    undefined,
+    undefined,
+    () => "open",
+  );
+  const other = {
+    kind: "created" as const,
+    channelId: "other",
+    postId: "p",
+    rootId: null,
+    audience: { mentioned: true, following: false },
+    notification: {},
+  };
+  const shown = { ...other, channelId: "open", postId: "shown" };
+  try {
+    await receive(
+      {
+        kind: "posts",
+        changes: [
+          other,
+          { ...other, postId: "p2" },
+          shown,
+          {
+            kind: "deleted",
+            channelId: "other",
+            rootId: "root",
+            postId: "gone",
+          },
+        ],
+      },
+      owner.signal,
+    );
+    await vi.waitFor(() =>
+      expect(apply).toHaveBeenCalledWith(
+        { kind: "posts", changes: [shown] },
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(apply.mock.calls.map(([n]) => n)).toEqual([
+      { kind: "reconcile" },
+      { kind: "postActivity", channelIds: ["other"], deletedReply: true },
+      { kind: "posts", changes: [shown] },
+    ]);
+  } finally {
+    owner.abort();
+    await watching;
+    await lease.close();
+    pool.close();
+  }
+});

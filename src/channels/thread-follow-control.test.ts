@@ -429,3 +429,26 @@ test("late signed replies from the closed thread cannot settle the new thread", 
   expect(first.readThreadPage).toHaveBeenCalledTimes(2);
   expect(first.confirmed).not.toHaveBeenCalled();
 });
+
+test("remote follow changes during a local write settle on one signed read", async () => {
+  const { reader, control, readThreadPage, setThreadFollowing } = setup();
+  await reader.open();
+  let finish!: () => void;
+  setThreadFollowing.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const writing = control.toggle();
+  control.remoteChange(rootId, true);
+  control.remoteChange(rootId, false);
+  readThreadPage.mockResolvedValueOnce(page(false));
+  finish();
+  await writing;
+  expect(readThreadPage).toHaveBeenCalledTimes(2);
+  expect(control.getSnapshot()).toEqual({ value: false, phase: "ready" });
+  expect(reader.retain()?.isFollowing).toBe(false);
+  control.close();
+  reader.close();
+});
