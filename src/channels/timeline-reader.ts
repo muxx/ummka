@@ -1,4 +1,3 @@
-import type { ChannelRefreshResult } from "../mattermost/channel-history-refresh.ts";
 import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
 import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type {
@@ -36,6 +35,7 @@ import {
   historyPageFailure,
   observeWorkspaceRead,
   readTimelineEdge,
+  type StartedHistoryRead,
   type WorkspaceRead,
   workspaceFailure,
 } from "./workspace-data.ts";
@@ -113,7 +113,7 @@ export type TimelineDirection = "older" | "newer";
 type Edge = { direction: TimelineDirection; postId: string };
 type Prefetch = {
   controller: AbortController;
-  after?: { postId: string; result: Promise<ChannelRefreshResult> };
+  after?: StartedHistoryRead & { postId: string };
 };
 type EdgeRead = { postId: string } & (
   | { status: "loading" }
@@ -324,7 +324,7 @@ export function createTimelineReader(
   function interruptPrefetch(postId?: string) {
     if (!prefetch) return;
     if (prefetch.after && prefetch.after.postId === postId)
-      return prefetch.after.result;
+      return prefetch.after;
     prefetch.controller.abort();
   }
 
@@ -388,11 +388,13 @@ export function createTimelineReader(
             return;
           }
           requested = true;
+          const confirmedCounts = new Set<string>();
           const result = account.refreshChannelHistory(
             { ...scope, kind: "after", postId, perPage: channelPageSize },
             signal,
+            (id) => confirmedCounts.add(id),
           );
-          operation.after = { postId, result };
+          operation.after = { postId, result, confirmedCounts };
           const confirmation = await result;
           operation.after = undefined;
           if (signal.aborted) return;
@@ -1190,6 +1192,7 @@ export function createTimelineReader(
           (!target && !paged && state.status === "ready"))
       )
         publish({ ...state, status: "offline" });
+      else if (next) startPrefetch();
     },
     stop() {
       online = undefined;

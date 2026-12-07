@@ -2268,3 +2268,62 @@ test.each(["arrives", "cancelled", "refused"] as const)(
     );
   },
 );
+
+test("restarts prefetch on reconnect after paging when the aborted request has already settled", async () => {
+  const { native, posts, visit, requests, held, hold, save } =
+    catchUpHistory(127);
+  save(62);
+  hold();
+  const view = open(native, { visit, visible: false });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  await act(async () => view.result.current.loadEdge("newer", posts[2].id));
+  const reading = view.result.current.page;
+  view.rerender({ visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[61].id]));
+  const signal = native.refreshChannelHistory.mock.lastCall?.[1];
+  view.rerender({ visit, visible: true, online: false });
+  expect(signal?.aborted).toBe(true);
+  await act(async () => held.resolve());
+  expect(view.result.current.status).toBe("ready");
+  expect(view.result.current.page).toBe(reading);
+  view.rerender({ visit, visible: true, online: true });
+  await waitFor(() =>
+    expect(requests()).toEqual([posts[61].id, posts[61].id, posts[121].id]),
+  );
+  expect(view.result.current.page).toBe(reading);
+});
+
+test.each([false, true])(
+  "paging verifies an entered event only when its shared request omits the count (%s)",
+  async (confirmed) => {
+    const { native, posts, visit, requests, held, hold, save } =
+      catchUpHistory(5);
+    hold();
+    const event = posts[2];
+    event.type = "system_add_to_channel";
+    native.readPostAnchor.mockResolvedValue({
+      post: event,
+      postId: event.id,
+      channelId,
+      rootId: null,
+    });
+    const view = open(native, { visit, visible: true });
+    await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+    const signedCount = native.refreshChannelHistory.mock.lastCall?.[2];
+    save(3);
+    let edge: Promise<void> | undefined;
+    act(() => {
+      edge = view.result.current.loadEdge("newer", event.id);
+    });
+    await waitFor(() =>
+      expect(view.result.current.page?.posts[0]?.id).toBe(event.id),
+    );
+    await act(async () => {
+      if (confirmed) signedCount?.(event.id);
+      held.resolve();
+      await edge;
+    });
+    expect(native.readPostAnchor).toHaveBeenCalledTimes(confirmed ? 0 : 1);
+    expect(requests()).toEqual([posts[1].id]);
+  },
+);
