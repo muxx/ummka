@@ -98,7 +98,12 @@ export async function checkFullscreenChrome(
     await pointer("fullscreen-pointer-start");
     claimed = true;
     search.focus({ preventScroll: true });
-    let revision = await visual("windowed", appConfig.app.windows[0].width);
+    // AppKit constrains the ordinary startup frame to the display's work area.
+    const initialWidth = Math.min(
+      appConfig.app.windows[0].width,
+      screen.availWidth,
+    );
+    let revision = await visual("windowed", initialWidth);
     for (const theme of ["light", "dark"] as const) {
       applyPalette(html, theme, resolvePalette(theme));
       const expectedWidth = theme === "dark" ? compactWidth : undefined;
