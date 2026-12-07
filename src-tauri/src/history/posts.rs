@@ -101,7 +101,7 @@ pub(crate) enum DocumentAccess {
     RefreshPost(String),
     Granted {
         channel: String,
-        membership: Option<String>,
+        membership: Option<i64>,
         deletion: i64,
     },
 }
