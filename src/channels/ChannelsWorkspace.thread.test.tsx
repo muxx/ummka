@@ -19583,6 +19583,18 @@ test("the full-screen drawer covers update actions and a running install locks t
   expect(
     screen.queryByRole("button", { name: isAndroid ? "Install" : "Restart" }),
   ).toBeNull();
+  if (!isAndroid) {
+    const native = menu.mock.calls.at(-1)?.[1];
+    if (!native) throw Error("Missing native menu");
+    row.focus();
+    await act(async () => native());
+    const restart = screen.getByRole("button", { name: "Restart" });
+    expect(notice?.hasAttribute("inert")).toBe(false);
+    expect(notice?.hasAttribute("data-foreground-overlay")).toBe(true);
+    restart.focus();
+    expect(document.activeElement).toBe(restart);
+    expect(row.isConnected).toBe(true);
+  }
   vi.stubGlobal("innerWidth", 1300);
   vi.stubGlobal("innerHeight", 900);
   fireEvent.resize(window);

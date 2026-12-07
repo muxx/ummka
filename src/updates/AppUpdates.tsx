@@ -125,6 +125,7 @@ const Updates = createContext<{
   settingsNotice: Notice | null;
   refreshing: boolean;
   installing: boolean;
+  foreground: boolean;
   offeredVersion?: string;
   language: EntryLanguage;
 } | null>(null);
@@ -300,14 +301,17 @@ export function UpdateNotice({
     return () => dialogs.disconnect();
   }, [menuDialog, showing]);
   const [overlapsDrawer, setOverlapsDrawer] = useState(false);
+  const foregroundOverlay = Boolean(
+    menuDialog || (update?.foreground && searchLayout),
+  );
   const covered =
-    !menuDialog &&
+    !foregroundOverlay &&
     (searchLayout === "screen" ||
       (searchLayout === "anchored" && Boolean(anchor) && overlapsDrawer));
   useLayoutEffect(() => {
     const card = surface.current;
     const frame = card?.closest<HTMLElement>(".channels-frame");
-    if (!card || !frame || !showing || menuDialog) return;
+    if (!card || !frame || !showing || foregroundOverlay) return;
     const panes = frame.querySelector<HTMLElement>(".channels-panes");
     if (!panes) return;
     const drawer =
@@ -400,7 +404,7 @@ export function UpdateNotice({
       card.style.removeProperty("--update-anchor");
       card.removeAttribute("data-positioned");
     };
-  }, [showing, anchor, searchLayout, menuDialog]);
+  }, [showing, anchor, searchLayout, foregroundOverlay]);
   const previousFocus = useRef<HTMLElement | null>(null);
   const controlsRef = useCallback((controls: HTMLSpanElement | null) => {
     const strip = controls?.closest("section");
@@ -438,8 +442,10 @@ export function UpdateNotice({
         }
       }}
       className={notice ? "app-update-card" : "app-update-idle"}
-      data-menu-dialog={menuDialog ? true : undefined}
-      data-reading-overlay={(!menuDialog && Boolean(anchor)) || undefined}
+      data-foreground-overlay={foregroundOverlay || undefined}
+      data-reading-overlay={
+        (!foregroundOverlay && Boolean(anchor)) || undefined
+      }
       data-action-below={
         Boolean(anchor && notice?.action && !update.offeredVersion) || undefined
       }
@@ -528,7 +534,9 @@ function UpdateProvider({
   }
   const [versionOffered, setVersionOffered] = useState("");
   const [phase, setPhase] = useState<Phase | null>("checking");
-  const [visible, setVisible] = useState(false);
+  const [cardSource, setCardSource] = useState<"card" | "automatic" | null>(
+    null,
+  );
   const [refreshing, setRefreshing] = useState(false);
   const busy = useRef(false);
   const downloaded = useRef(false);
@@ -550,19 +558,22 @@ function UpdateProvider({
   }, [installing]);
   const check = useCallback(async (source: CheckSource) => {
     const manual = source !== "automatic";
+    function showResult(origin: CheckSource | null) {
+      setCardSource(dismissed.current || origin === "settings" ? null : origin);
+    }
     if (manual) {
       if (pendingCheck.current) {
         pendingCheck.current = source;
         setPhase("checking");
       }
       dismissed.current = source === "settings";
-      setVisible(!dismissed.current);
+      showResult(source);
     }
     if (busy.current) return;
     if (!manual) dismissed.current = false;
     last.current = Date.now();
     if (downloaded.current) {
-      setVisible(!dismissed.current);
+      showResult(source);
       return;
     }
     busy.current = true;
@@ -576,14 +587,15 @@ function UpdateProvider({
       if (result?.readOnlyVolume) setPhase("moveApp");
       else
         setPhase(result ? (result.downloaded ? "ready" : "offer") : "current");
-      setVisible(
-        !dismissed.current &&
-          (result !== null || pendingCheck.current !== "automatic"),
+      showResult(
+        result || pendingCheck.current !== "automatic"
+          ? pendingCheck.current
+          : null,
       );
     } catch {
       if (pendingCheck.current !== "automatic") {
         setPhase("failedCheck");
-        setVisible(!dismissed.current);
+        showResult(pendingCheck.current);
       } else {
         setPhase((previous) =>
           previous === "current" || previous === "checking" ? null : previous,
@@ -611,7 +623,7 @@ function UpdateProvider({
   const dismiss = () => {
     if (phase === "applying") return;
     dismissed.current = true;
-    setVisible(false);
+    setCardSource(null);
   };
   const download = async () => {
     if (!versionOffered || busy.current) return;
@@ -702,7 +714,7 @@ function UpdateProvider({
     }
   }
   const settingsNotice = notice("settings");
-  const currentNotice = visible ? notice("card") : null;
+  const currentNotice = cardSource ? notice("card") : null;
   if (currentNotice && refreshing) currentNotice.run = undefined;
   return (
     <Updates.Provider
@@ -712,7 +724,7 @@ function UpdateProvider({
         check,
         runInSettings(action, saveDrafts) {
           dismissed.current = true;
-          setVisible(false);
+          setCardSource(null);
           action(saveDrafts);
         },
         dismiss,
@@ -720,6 +732,7 @@ function UpdateProvider({
         notice: currentNotice,
         settingsNotice,
         refreshing,
+        foreground: cardSource === "card",
         offeredVersion:
           currentNotice && phase === "offer" ? versionOffered : undefined,
         language,
