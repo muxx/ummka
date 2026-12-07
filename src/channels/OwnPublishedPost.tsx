@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { isMobile } from "../build-platform.ts";
+import { hasDocumentPicker, isMobile } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
@@ -575,6 +575,7 @@ export function OwnPostInlineEditor({
               tools={tools}
               disabled={locking}
               attachment={
+                hasDocumentPicker &&
                 files &&
                 upload.kind === "allowed" &&
                 !fileView?.denied && (

@@ -11,7 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
-import { isAndroid, isMobile } from "../build-platform.ts";
+import { hasDocumentPicker, isAndroid, isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
@@ -1079,6 +1079,7 @@ function DraftField({
                 : undefined
             }
             attachment={
+              hasDocumentPicker &&
               attachments &&
               upload?.kind === "allowed" &&
               !files?.denied && (

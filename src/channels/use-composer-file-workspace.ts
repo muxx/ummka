@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
+import { targetPlatform } from "../build-platform.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import {
   type ComposerFiles,
@@ -20,7 +20,7 @@ export function useComposerFileWorkspace(
   } | null>(null);
   const failed = useEffectEvent(onFailure);
   useEffect(() => {
-    if (!isAndroid && !usesMacOSOverlay) return;
+    if (!targetPlatform) return;
     const files = createComposerFileWorkspace(
       () => connection.openDraftFileWorkspace(),
       (place, name, failedFiles) => failed(place, name, failedFiles),

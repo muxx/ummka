@@ -3,6 +3,7 @@ export const targetPlatform: string = import.meta.env.UMMKA_PLATFORM;
 
 export const isAndroid = targetPlatform === "android";
 export const isMobile = isAndroid || targetPlatform === "ios";
+export const hasDocumentPicker = isAndroid || targetPlatform === "darwin";
 export const usesMacOSOverlay = targetPlatform === "darwin";
 
 export const updatesFromGitHub = import.meta.env.UMMKA_RELEASE_UPDATES === "1";

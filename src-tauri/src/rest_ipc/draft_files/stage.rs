@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tauri::{Manager, ResourceId, Runtime, Webview};
 use uuid::Uuid;
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, desktop))]
 mod tests;
 
 /// Queue the draft with the exact ordered set of ready files seen by the editor.

@@ -846,8 +846,9 @@ async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_ret
             .unwrap()
     };
     assert_eq!(available_slots().await, 0);
+    #[cfg(any(target_os = "macos", target_os = "android"))]
     for kind in ["gallery", "camera"] {
-        let selection = crate::rest_ipc::draft_files::bridge::choose_draft_files(
+        let selection = crate::rest_ipc::draft_files::bridge::selection::choose_draft_files(
             fixture.window.clone(),
             fixture.rid,
             fixture.workspace,

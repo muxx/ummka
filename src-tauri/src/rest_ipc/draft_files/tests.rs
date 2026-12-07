@@ -7,8 +7,7 @@ use crate::{
         fixture::{TestVault, using},
     },
 };
-use objc2_foundation::NSURL;
-use std::{fs, future::ready, path::Path, time::Duration};
+use std::{future::ready, time::Duration};
 use tauri::{App, Manager, WebviewWindow, WebviewWindowBuilder, test::MockRuntime};
 use tokio::{io::AsyncReadExt, sync::oneshot};
 
@@ -46,9 +45,13 @@ fn address(root: Option<&str>) -> DraftAddress {
     DraftAddress::new("c".repeat(26), root.map(|letter| letter.repeat(26))).unwrap()
 }
 
-async fn document(path: &Path, bytes: &[u8]) -> Arc<SelectedDocument> {
-    fs::write(path, bytes).unwrap();
-    SelectedDocument::from_panel_url(NSURL::from_file_path(path).unwrap())
+async fn document(name: &str, bytes: &[u8]) -> Arc<SelectedDocument> {
+    let info = DocumentInfo {
+        name: name.into(),
+        size: Some(bytes.len() as u64),
+        mime_type: None,
+    };
+    SelectedDocument::from_pasted_image(info, bytes.to_vec())
         .await
         .unwrap()
 }
@@ -127,13 +130,12 @@ async fn edit_close_drops_only_its_own_source_and_rejects_pending_metadata() {
         Err(DraftFilesError::InvalidDraft)
     ));
 
-    let temporary = tempfile::tempdir().unwrap();
-    let source = document(&temporary.path().join("chosen.txt"), b"first").await;
+    let source = document("chosen.txt", b"first").await;
     let weak = Arc::downgrade(&source);
     add_to_workspace(&session, workspace, &first, SIZE, [ready(Ok(source))])
         .await
         .unwrap();
-    let neighbor = document(&temporary.path().join("neighbor.txt"), b"other").await;
+    let neighbor = document("neighbor.txt", b"other").await;
     let other = Arc::downgrade(&neighbor);
     add_to_workspace(&session, workspace, &second, SIZE, [ready(Ok(neighbor))])
         .await
@@ -167,7 +169,7 @@ async fn edit_close_drops_only_its_own_source_and_rejects_pending_metadata() {
     };
     let (result, complete) = tokio::join!(pending, prove_close);
     assert_eq!(result, Err(DraftFilesError::Cancelled));
-    let late = document(&temporary.path().join("late.txt"), b"third").await;
+    let late = document("late.txt", b"third").await;
     assert!(complete.send(Ok(late)).is_err());
     assert_eq!(
         list_workspace(&session, workspace, &first),
@@ -210,9 +212,6 @@ async fn identical_metadata_keeps_chooser_order_and_each_address_owns_its_source
     let channel = address(None);
     let thread_one = address(Some("t"));
     let thread_two = address(Some("s"));
-    let dir = tempfile::tempdir().unwrap();
-    let child = dir.path().join("child");
-    fs::create_dir(&child).unwrap();
     let results = add(
         view,
         rid,
@@ -220,8 +219,8 @@ async fn identical_metadata_keeps_chooser_order_and_each_address_owns_its_source
         &channel,
         SIZE,
         [
-            document(&dir.path().join("план.txt"), b"first").await,
-            document(&child.join("план.txt"), b"other").await,
+            document("план.txt", b"first").await,
+            document("план.txt", b"other").await,
         ]
         .into_iter()
         .map(|source| ready(Ok(source))),
@@ -306,11 +305,8 @@ async fn snapshot_records_only_accepted_changes_and_keeps_duplicate_names_in_ord
     let rid = signed(view, &accounts, SERVER, &user).await;
     let ws = open(view, rid).unwrap();
     let draft = address(Some("t"));
-    let root = tempfile::tempdir().unwrap();
-    let child = root.path().join("second");
-    fs::create_dir(&child).unwrap();
-    let first = document(&root.path().join("plan.txt"), b"12345").await;
-    let second = document(&child.join("plan.txt"), b"123").await;
+    let first = document("plan.txt", b"12345").await;
+    let second = document("plan.txt", b"123").await;
     let lower = edit_time();
     let result = add(
         view,
@@ -409,10 +405,9 @@ async fn rejects_bad_metadata_without_consuming_slots_and_serializes_concurrent_
     let rid = signed(view, &accounts, SERVER, &user).await;
     let ws = open(view, rid).unwrap();
     let draft = address(None);
-    let dir = tempfile::tempdir().unwrap();
-    let exact = document(&dir.path().join("exact"), b"12345").await;
-    let large = document(&dir.path().join("large"), b"123456").await;
-    let empty = document(&dir.path().join("empty"), b"").await;
+    let exact = document("exact", b"12345").await;
+    let large = document("large", b"123456").await;
+    let empty = document("empty", b"").await;
     let ready_exact = || ready(Ok(exact.clone()));
     let outcome = add(
         view,
@@ -500,8 +495,12 @@ async fn rejects_bad_metadata_without_consuming_slots_and_serializes_concurrent_
     assert_eq!(list(view, rid, ws, &draft).unwrap().len(), 10);
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn preparation_releases_the_eleventh_valid_source_before_waiting_for_the_next() {
+    use objc2_foundation::NSURL;
+    use std::fs;
+
     let (_app, window, accounts) = fixture();
     let view = window.as_ref();
     let user = "a".repeat(26);
@@ -574,17 +573,16 @@ async fn closing_the_workspace_window_or_login_prevents_late_additions() {
     let user = "a".repeat(26);
     accounts.activate(SERVER, &user, "current").await.unwrap();
     let draft = address(None);
-    let dir = tempfile::tempdir().unwrap();
 
     for retirement in ["workspace", "window", "connection", "login"] {
         let rid = signed(view, &accounts, SERVER, &user).await;
         let ws = open(view, rid).unwrap();
-        let retained = document(&dir.path().join("retained"), b"hello").await;
+        let retained = document("retained", b"hello").await;
         let weak = Arc::downgrade(&retained);
         add(view, rid, ws, &draft, SIZE, [ready(Ok(retained))])
             .await
             .unwrap();
-        let staged = document(&dir.path().join("late"), b"hello").await;
+        let staged = document("late", b"hello").await;
         let weak_staged = Arc::downgrade(&staged);
         let (start, started) = oneshot::channel();
         let (finish, finishing) = oneshot::channel();
@@ -641,9 +639,8 @@ async fn closing_the_workspace_window_or_login_prevents_late_additions() {
 
 #[tokio::test]
 async fn denial_while_preparing_the_last_image_prevents_publication() {
-    let dir = tempfile::tempdir().unwrap();
-    let first = document(&dir.path().join("first.png"), b"a").await;
-    let last = document(&dir.path().join("last.png"), b"b").await;
+    let first = document("first.png", b"a").await;
+    let last = document("last.png", b"b").await;
     let weak = Arc::downgrade(&last);
     let mut state = WorkspaceState::default();
     let draft = address(None);

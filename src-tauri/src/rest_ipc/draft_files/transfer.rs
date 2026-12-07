@@ -223,7 +223,10 @@ pub async fn start_upload<R: Runtime>(
     .await
 }
 
-#[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
+#[cfg(all(
+    feature = "native-http-check",
+    any(all(test, target_os = "macos"), target_os = "android")
+))]
 pub(super) fn start_workspace_upload(
     account: &Session,
     workspace: ResourceId,

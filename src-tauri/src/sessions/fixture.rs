@@ -17,7 +17,7 @@ pub(crate) struct TestVault {
 
 impl TestVault {
     #[cfg(any(
-        all(test, target_os = "macos"),
+        all(test, desktop),
         all(feature = "native-http-check", target_os = "android")
     ))]
     pub(crate) fn with_history(root: PathBuf) -> Self {
