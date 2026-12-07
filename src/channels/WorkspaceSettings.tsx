@@ -45,7 +45,9 @@ const sectionIcons = {
 } as const;
 const sections = (
   Object.keys(sectionIcons) as (keyof typeof sectionIcons)[]
-).filter((section) => !isMobile || section !== "shortcuts");
+).filter(
+  (section) => !isMobile || (section !== "shortcuts" && section !== "messages"),
+);
 type Section = (typeof sections)[number];
 const labels = {
   ru: {
@@ -86,7 +88,7 @@ export default function WorkspaceSettings({
   initial,
   opener,
   returnFocus,
-  delivery,
+  server,
   close,
   applied,
   sidebar,
@@ -94,14 +96,13 @@ export default function WorkspaceSettings({
   preferences,
   workspace,
   feedback,
-  lockNames,
 }: {
   language: EntryLanguage;
   compact: boolean;
   initial: "home" | "app";
   opener: RefObject<HTMLButtonElement | null>;
   returnFocus: HTMLElement | null;
-  delivery?: ServerPolicy["notificationDelivery"];
+  server: ServerPolicy | null;
   close: () => void;
   applied: (message: string) => void;
   sidebar: SidebarCommandContext | null;
@@ -109,7 +110,6 @@ export default function WorkspaceSettings({
   workspace: TeamWorkspace;
   feedback: { sequence: number; message: string; shown: boolean } | null;
   preferences: WorkspacePreferences | null;
-  lockNames: boolean;
 }) {
   const text = labels[language],
     id = useId();
@@ -276,7 +276,8 @@ export default function WorkspaceSettings({
             {!compact && <h3>{text[active]}</h3>}
             {active === "notifications" && (
               <AccountNotificationSettings
-                delivery={delivery}
+                delivery={server?.notificationDelivery}
+                collapsedThreads={preferences?.collapsedThreads === true}
                 language={language}
                 connection={workspace.connection}
                 online={workspace.online}
@@ -289,7 +290,8 @@ export default function WorkspaceSettings({
                 context={sidebar}
                 preferences={preferences}
                 language={language}
-                lockNames={lockNames}
+                lockNames={server?.lockNameFormat ?? true}
+                linkPreviewsEnabled={server?.linkPreviewsEnabled === true}
                 desktop={!isMobile}
               />
             )}

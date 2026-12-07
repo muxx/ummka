@@ -14,6 +14,7 @@ test("push and email distinguish a retained preference from server delivery", as
   const sessionIssue = vi.fn();
   const panel = (push?: string, email?: string) => (
     <AccountNotificationSettings
+      collapsedThreads
       connection={connection}
       delivery={
         workspaceServerPolicy(
@@ -50,3 +51,38 @@ test("push and email distinguish a retained preference from server delivery", as
   ).toBeTruthy();
   expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  [true, "mention", "all", ["Desktop"]],
+  [true, "none", "mention", ["Mobile"]],
+  [true, "mention", "mention", ["Desktop", "Mobile"]],
+  [false, "mention", "mention", []],
+  [true, "none", "none", []],
+] as const)(
+  "followed-thread rows for CRT=%s, desktop=%s, push=%s",
+  async (collapsedThreads, desktop, push, expected) => {
+    render(
+      <AccountNotificationSettings
+        connection={{
+          readOwnNotificationSettings: async () => ({
+            desktop,
+            push,
+            desktopThreads: "all",
+            pushThreads: "all",
+          }),
+        }}
+        delivery={{ push: true, email: false }}
+        collapsedThreads={collapsedThreads}
+        language="en"
+        online
+        sessionIssue={vi.fn()}
+      />,
+    );
+    await screen.findByRole("heading", { name: "Desktop" });
+    expect(
+      screen
+        .queryAllByText("Followed thread replies")
+        .map((row) => row.closest("section")?.querySelector("h4")?.textContent),
+    ).toEqual(expected);
+  },
+);

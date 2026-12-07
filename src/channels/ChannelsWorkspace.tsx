@@ -6664,13 +6664,12 @@ export function ChannelsWorkspace({
             compact={compact}
             initial={settingsOpen.initial}
             returnFocus={settingsOpen.returnFocus}
-            delivery={policy.server.value?.notificationDelivery}
+            server={policy.server.value}
             saveDrafts={saveUpdateDrafts}
             sidebar={sidebarContext}
             workspace={workspace}
             feedback={feedback}
             preferences={settings}
-            lockNames={policy.server.value?.lockNameFormat ?? true}
             language={language}
             close={() => setSettingsOpen(null)}
             opener={settingsButton}

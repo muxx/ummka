@@ -12,6 +12,7 @@ export function AccountPreferenceSettings({
   language,
   lockNames,
   desktop,
+  linkPreviewsEnabled,
 }: {
   page: "display" | "messages";
   preferences: WorkspacePreferences | null;
@@ -19,6 +20,7 @@ export function AccountPreferenceSettings({
   language: EntryLanguage;
   lockNames: boolean;
   desktop: boolean;
+  linkPreviewsEnabled: boolean;
 }) {
   const ru = language === "ru";
   const label = (r: string, e: string) => (ru ? r : e);
@@ -146,11 +148,12 @@ export function AccountPreferenceSettings({
           label("Недавние реакции при наведении", "Recent reactions on hover"),
           display.oneClickReactionsEnabled,
         )}
-      {toggle(
-        "linkPreviews",
-        label("Предпросмотр ссылок", "Link previews"),
-        display.linkPreviews !== false,
-      )}
+      {linkPreviewsEnabled &&
+        toggle(
+          "linkPreviews",
+          label("Предпросмотр ссылок", "Link previews"),
+          display.linkPreviews !== false,
+        )}
       {select(
         "collapsePreviews",
         label("Изображения", "Images"),

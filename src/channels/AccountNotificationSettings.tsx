@@ -10,12 +10,14 @@ type Values = Awaited<
 export function AccountNotificationSettings({
   connection,
   delivery,
+  collapsedThreads,
   online,
   language,
   sessionIssue,
 }: {
   connection: Pick<WorkspaceConnection, "readOwnNotificationSettings">;
   delivery?: ServerPolicy["notificationDelivery"];
+  collapsedThreads: boolean;
   online: boolean;
   language: EntryLanguage;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -148,7 +150,14 @@ export function AccountNotificationSettings({
                 </section>
               );
             }
-            const known = rows.filter(([key]) => values[key] !== undefined);
+            const known = rows.filter(([key]) => {
+              if (values[key] === undefined) return false;
+              if (key === "desktopThreads")
+                return collapsedThreads && values.desktop === "mention";
+              if (key === "pushThreads")
+                return collapsedThreads && values.push === "mention";
+              return true;
+            });
             return (
               known.length > 0 && (
                 <section key={title}>

@@ -15,6 +15,7 @@ type LicenseSettings = {
 };
 
 type Settings = {
+  EnableLinkPreviews?: string;
   SendPushNotifications?: string;
   SendEmailNotifications?: string;
   EnableUserStatuses?: string;
@@ -286,6 +287,7 @@ function fileUploadSettings(
 }
 
 export type ServerPolicy = {
+  linkPreviewsEnabled?: boolean;
   notificationDelivery?: { push?: boolean; email?: boolean };
   scheduledPostsEnabled?: boolean;
   recurringScheduledPostsEnabled?: boolean;
@@ -322,6 +324,10 @@ export function workspaceServerPolicy(
       : value === "always_on" || value === "default_on"
         ? value
         : "default_off";
+  const linkPreviewsEnabled = configFlag(
+    config.EnableLinkPreviews,
+    "EnableLinkPreviews",
+  );
   const push = configFlag(
     config.SendPushNotifications,
     "SendPushNotifications",
@@ -345,6 +351,7 @@ export function workspaceServerPolicy(
         ? editLimit
         : undefined;
   return {
+    ...(linkPreviewsEnabled !== undefined && { linkPreviewsEnabled }),
     ...((push !== undefined || email !== undefined) && {
       notificationDelivery: { push, email },
     }),

@@ -4740,6 +4740,42 @@ test.each(["published", "system"] as const)(
   },
 );
 
+test.each([false, true])(
+  "settings follow platform composer behavior and server link previews %s",
+  async (linkPreviewsEnabled) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = publishedConversation("Settings availability");
+    Object.assign(account, {
+      readOwnNotificationSettings: vi
+        .fn()
+        .mockResolvedValue({ desktop: "mention" }),
+    });
+    const settings = await account.readWorkspaceSettings();
+    account.readWorkspaceSettings.mockResolvedValue({
+      ...settings,
+      server: { ...settings.server, linkPreviewsEnabled },
+    });
+    await openSyntheticDesign();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    const findSection = (name: string) =>
+      dialog.queryByRole("tab", { name }) ??
+      dialog.queryByRole("button", { name });
+    expect(Boolean(findSection("Messages"))).toBe(!isMobile);
+    const display = findSection("Display");
+    if (!display) throw Error("Missing Display");
+    fireEvent.click(display);
+    await dialog.findByText("People and time");
+    expect(
+      Boolean(dialog.queryByRole("checkbox", { name: "Link previews" })),
+    ).toBe(linkPreviewsEnabled);
+  },
+);
+
 test("the Settings shortcut returns focus to the composer and keeps the draft", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),

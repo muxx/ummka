@@ -1186,6 +1186,7 @@ export async function openAccountRestConnection(
     | "fileUpload"
     | "mobileFileDownload"
     | "lastActiveTimeEnabled"
+    | "linkPreviewsEnabled"
     | "notificationDelivery"
     | "customUserStatusesEnabled"
   > = {};
@@ -3137,6 +3138,7 @@ export async function openAccountRestConnection(
                   lastActiveTimeEnabled,
                   customUserStatusesEnabled,
                   notificationDelivery,
+                  linkPreviewsEnabled,
                   ...server
                 },
                 syncedDraftsAllowed,
@@ -3166,6 +3168,9 @@ export async function openAccountRestConnection(
                     ...(fileUpload && { fileUpload }),
                     ...(mobileFileDownload && { mobileFileDownload }),
                     ...(lastActiveTimeEnabled && { lastActiveTimeEnabled }),
+                    ...(linkPreviewsEnabled !== undefined && {
+                      linkPreviewsEnabled,
+                    }),
                     ...(notificationDelivery && { notificationDelivery }),
                     ...(customUserStatusesEnabled && {
                       customUserStatusesEnabled,
