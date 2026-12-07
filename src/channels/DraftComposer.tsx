@@ -117,19 +117,32 @@ type DeletedFieldProps = Pick<FieldProps, "language" | "sessionIssue"> & {
 type Props = DraftOwner & (FieldProps | DeletedFieldProps);
 
 export function DraftComposer(props: Props) {
+  const [opening, setOpening] = useState(false);
   return (
-    <DraftPlace
-      key={JSON.stringify([
-        props.connection.rid,
-        props.channelId,
-        props.rootId,
-      ])}
-      {...props}
-    />
+    <>
+      <span className="draft-announcement" role="status">
+        {opening && draftCopy[props.language].loading}
+      </span>
+      <DraftPlace
+        key={JSON.stringify([
+          props.connection.rid,
+          props.channelId,
+          props.rootId,
+        ])}
+        {...props}
+        onOpening={setOpening}
+      />
+    </>
   );
 }
 
-function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
+function DraftPlace({
+  connection,
+  channelId,
+  rootId,
+  onOpening,
+  ...field
+}: Props & { onOpening: (loading: boolean) => void }) {
   const [attempt, setAttempt] = useState(0);
   const [switchedAt] = useState(() =>
     rootId === undefined ? performance.now() : undefined,
@@ -139,6 +152,8 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
     value: VisibleDraft | "failed";
   } | null>(null);
   const result = loaded?.attempt === attempt ? loaded.value : null;
+  const opening = result === null && !("deletedRoot" in field);
+  useEffect(() => onOpening(opening), [opening, onOpening]);
   const retryButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (
@@ -231,56 +246,51 @@ function OpeningDraft({
     />
   );
   return (
-    <>
-      <div
-        className="draft-wrap draft-opening"
-        data-thread-attachments={attachments && rootId ? "" : undefined}
-        aria-busy="true"
-        aria-hidden="true"
-        inert
-      >
-        {isMobile && typingLine}
-        <div className="draft-box">
-          <ComposerFormatRow
+    <div
+      className="draft-wrap draft-opening"
+      data-thread-attachments={attachments && rootId ? "" : undefined}
+      aria-busy="true"
+      aria-hidden="true"
+      inert
+    >
+      {isMobile && typingLine}
+      <div className="draft-box">
+        <ComposerFormatRow
+          language={language}
+          visible={formatting.hidden === false}
+          disabled
+        />
+        <textarea rows={1} disabled tabIndex={-1} aria-label={label} />
+        <div className="draft-send-row">
+          <ComposerToolButtons
             language={language}
-            visible={formatting.hidden === false}
             disabled
+            quick={
+              isAndroid
+                ? {
+                    hasText: false,
+                    mediaEnabled: false,
+                    showMedia: showFiles,
+                  }
+                : undefined
+            }
+            attachment={
+              hasDocumentPicker &&
+              showFiles && (
+                <button className="draft-attach" type="button" disabled>
+                  <DraftFileIcon name="attachment" />
+                </button>
+              )
+            }
           />
-          <textarea rows={1} disabled tabIndex={-1} aria-label={label} />
-          <div className="draft-send-row">
-            <ComposerToolButtons
-              language={language}
-              disabled
-              quick={
-                isAndroid
-                  ? {
-                      hasText: false,
-                      mediaEnabled: false,
-                      showMedia: showFiles,
-                    }
-                  : undefined
-              }
-              attachment={
-                hasDocumentPicker &&
-                showFiles && (
-                  <button className="draft-attach" type="button" disabled>
-                    <DraftFileIcon name="attachment" />
-                  </button>
-                )
-              }
-            />
-            {!online && <small>{draftCopy[language].offline}</small>}
-            <button type="button" className="draft-send" disabled>
-              <SendIcon />
-            </button>
-          </div>
+          {!online && <small>{draftCopy[language].offline}</small>}
+          <button type="button" className="draft-send" disabled>
+            <SendIcon />
+          </button>
         </div>
-        {!isMobile && typingLine}
       </div>
-      <span className="draft-announcement" role="status">
-        {draftCopy[language].loading}
-      </span>
-    </>
+      {!isMobile && typingLine}
+    </div>
   );
 }
 

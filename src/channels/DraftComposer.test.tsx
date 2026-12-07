@@ -584,6 +584,8 @@ test("switching again while storage opens keeps the new location in control", as
   const props = inputs(connection);
   const view = render(<DraftComposer {...props} />);
   await field();
+  const live = view.container.querySelector(".draft-announcement[role=status]");
+  expect(live?.textContent).toBe("");
   let resolve!: (draft: ComposerDraft) => void;
   connection.readDraft.mockImplementationOnce(
     () =>
@@ -593,12 +595,20 @@ test("switching again while storage opens keeps the new location in control", as
   );
   view.rerender(<DraftComposer {...props} channelId="B" />);
   expect(view.container.querySelector(".draft-opening[inert]")).toBeTruthy();
+  expect(screen.getByText("Открываем черновик…")).toBe(live);
+  expect(
+    view.container
+      .querySelector(".composer-preview-toggle")
+      ?.getAttribute("aria-pressed"),
+  ).toBe("false");
   expect(screen.queryByRole("textbox")).toBeNull();
   view.rerender(<DraftComposer {...props} channelId="C" />);
   const current = await field();
   await act(async () =>
     resolve({ message: "Late draft from B", revision: "2" }),
   );
+  expect(live?.isConnected).toBe(true);
+  expect(live?.textContent).toBe("");
   expect(current.value).toBe("Current destination");
   expect(current.isConnected).toBe(true);
   expect(connection.saveDraft).not.toHaveBeenCalled();

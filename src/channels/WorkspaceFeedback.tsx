@@ -12,14 +12,14 @@ export const workspaceFeedbackDuration = 2600;
 
 type FeedbackOptions = {
   check?: boolean;
-  tone?: "error" | "success";
+  tone: "error" | "success" | "info";
   announcementOnly?: boolean;
   route?: string;
 };
 
 export type ReportWorkspaceFeedback = (
   message: string,
-  options?: FeedbackOptions,
+  options: FeedbackOptions,
 ) => void;
 
 type FeedbackOwner = { account: { lifetime?: AbortSignal }; teamId: string };
@@ -84,7 +84,7 @@ export function useWorkspaceFeedback(
   }, [owner]);
 
   const report = useCallback<ReportWorkspaceFeedback>(
-    (message, options = {}) => {
+    (message, options) => {
       if (
         active.current !== owner ||
         owner.account.lifetime?.aborted ||
@@ -97,7 +97,7 @@ export function useWorkspaceFeedback(
           current.notice?.owner === owner &&
           current.notice.shown &&
           current.notice.options.tone === "error" &&
-          (options.tone === "success" || options.check);
+          options.tone !== "error";
         const slot =
           options.announcementOnly || keepError ? "announcement" : "notice";
         return {

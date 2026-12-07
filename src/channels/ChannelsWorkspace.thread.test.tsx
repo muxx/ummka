@@ -5477,6 +5477,47 @@ test.skipIf(isAndroid)(
   },
 );
 
+test.skipIf(isAndroid).each(["save", "copy"] as const)(
+  "a %s error stays visible when the other action succeeds",
+  async (failed) => {
+    const clipboard = fixtureClipboard();
+    const account = mount(true, true, { pending: pendingCopyPost });
+    const copy = async () =>
+      fireEvent.click(await screen.findByRole("button", { name: "Copy text" }));
+    const save = async () => {
+      fireEvent.click(await rowActions(root.message));
+      fireEvent.click(
+        (await savingMenu()).getByRole("button", { name: "Save" }),
+      );
+    };
+    const refusal =
+      failed === "save"
+        ? "Couldn’t save the message. The server refused the request."
+        : "Couldn’t copy the text.";
+    if (failed === "save") {
+      account.writeSavedPost.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      await save();
+    } else {
+      clipboard.mockRejectedValueOnce(new Error("clipboard"));
+      await copy();
+    }
+    const error = await screen.findByText(refusal);
+    if (failed === "save") await copy();
+    else await save();
+    const success = await screen.findByText(
+      failed === "save"
+        ? "Text copied."
+        : "Saved. Only you can see your saved messages.",
+    );
+    expect(success.closest(".workspace-announcement")).toBeTruthy();
+    expect(
+      error.closest('.workspace-feedback[data-shown="true"]'),
+    ).toBeTruthy();
+  },
+);
+
 test.runIf(isAndroid).each([
   [
     "Copy link",

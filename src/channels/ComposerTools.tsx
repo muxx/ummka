@@ -365,7 +365,7 @@ export function ComposerToolButtons({
         className="composer-preview-toggle"
         aria-label={tools?.preview ? text.edit : text.preview}
         data-tooltip={tools?.preview ? text.edit : text.preview}
-        aria-pressed={tools?.preview}
+        aria-pressed={tools?.preview ?? false}
         disabled={!tools?.preview && (disabled || !tools?.canPreview)}
         onClick={tools?.togglePreview}
       >

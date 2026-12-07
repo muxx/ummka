@@ -100,7 +100,10 @@ export function useChannelFavorites({
   });
   const notify = useCallback(
     (message: string, success = false) =>
-      reportFeedback(message, { check: success }),
+      reportFeedback(message, {
+        check: success,
+        tone: success ? "success" : "error",
+      }),
     [reportFeedback],
   );
 
