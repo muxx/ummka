@@ -111,6 +111,12 @@ export function AccountNotificationSettings({
     title: string,
   ) {
     if (values?.[kind] === undefined) return null;
+    const suggested =
+      kind !== "channel" &&
+      !profile?.[kind] &&
+      !changes.some(
+        (item) => item.change.kind === kind && item.status === "pending",
+      );
     return (
       <label className="settings-check">
         <input
@@ -118,7 +124,12 @@ export function AccountNotificationSettings({
           type="checkbox"
           aria-label={title}
           disabled={disabled}
-          checked={values[kind] === (kind === "channel" ? "true" : "all")}
+          checked={
+            !suggested && values[kind] === (kind === "channel" ? "true" : "all")
+          }
+          aria-describedby={
+            kind !== "channel" ? `notification-help-${kind}` : undefined
+          }
           onChange={(event) =>
             void save(
               { kind, value: event.target.checked },
@@ -129,8 +140,14 @@ export function AccountNotificationSettings({
         <span>
           <span>{title}</span>
           {kind !== "channel" && (
-            <small>
-              {ru ? "Даже без упоминания" : "Even without a mention"}
+            <small id={`notification-help-${kind}`}>
+              {suggested
+                ? ru
+                  ? "Не задано. Включите, чтобы получать ответы даже без упоминания."
+                  : "Not set. Select to receive replies even without a mention."
+                : ru
+                  ? "Даже без упоминания"
+                  : "Even without a mention"}
             </small>
           )}
         </span>

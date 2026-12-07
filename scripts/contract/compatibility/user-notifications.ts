@@ -48,6 +48,20 @@ export async function checkUserNotifications(
   assert.equal(fresh?.desktopNotificationSound, undefined);
 
   try {
+    const sparse: Record<string, string> = {
+      ...original,
+      desktop: "mention",
+      push: "mention",
+    };
+    delete sparse.desktop_threads;
+    delete sparse.push_threads;
+    await setFixture(sparse);
+    assert.deepEqual(await rawSettings(), sparse);
+    for (const field of ["desktop_threads", "push_threads"]) {
+      const current = await rawSettings();
+      await setFixture({ ...current, [field]: "all" });
+      assert.deepEqual(await rawSettings(), { ...current, [field]: "all" });
+    }
     for (const [desktop, push] of [
       ["mention", "all"],
       ["all", "mention"],

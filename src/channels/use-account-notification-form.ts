@@ -96,6 +96,7 @@ export function useAccountNotificationForm(
     setSnapshot({ connection, profile });
   }
   function readFailed(error: unknown) {
+    latestProfile.current = undefined;
     const issue = workspaceFailure(error, "network");
     if (
       issue === "session" ||
@@ -176,6 +177,7 @@ export function useAccountNotificationForm(
       const current = policy.current;
       if (
         !current.online ||
+        !latestProfile.current ||
         !canChange(
           change.kind,
           latestProfile.current,

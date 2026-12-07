@@ -228,7 +228,7 @@ test("missing notification fields have the official defaults and remain editable
         name: "Followed thread replies",
       })
       .map((input) => input.checked),
-  ).toEqual([true, true]);
+  ).toEqual([false, false]);
   expect(
     screen.getByRole<HTMLInputElement>("checkbox", {
       name: "@channel, @here, @all",
@@ -708,4 +708,93 @@ test("confirming a level restores focus from its disappearing thread control to 
     screen.queryByRole("checkbox", { name: "Followed thread replies" }),
   ).toBeNull();
   expect(document.activeElement).toBe(level);
+});
+
+test.each(["desktopThreads", "pushThreads"] as const)(
+  "a missing %s preference can be enabled directly",
+  async (kind) => {
+    const profile = { desktop: "mention", push: "mention" };
+    const connection = {
+      readOwnNotificationSettings: async () => profile,
+      updateOwnNotification: vi.fn(async () => ({ ...profile, [kind]: "all" })),
+    };
+    render(
+      <AccountNotificationSettings
+        connection={connection}
+        collapsedThreads
+        delivery={{ push: true, email: false }}
+        language="en"
+        online
+        sessionIssue={vi.fn()}
+      />,
+    );
+    const section = (
+      await screen.findByRole("heading", {
+        name: kind === "desktopThreads" ? "Desktop" : "Mobile",
+      })
+    ).closest("section");
+    if (!section) throw Error("Missing device section");
+    const check = within(section).getByRole<HTMLInputElement>("checkbox", {
+      name: "Followed thread replies",
+      description: /Not set/,
+    });
+    expect(check.checked).toBe(false);
+    fireEvent.click(check);
+    await screen.findByText(/Saved .*Followed thread replies/);
+    expect(connection.updateOwnNotification).toHaveBeenCalledWith({
+      kind,
+      value: true,
+    });
+    expect(check.checked).toBe(true);
+    expect(within(section).queryByText(/Not set/)).toBeNull();
+  },
+);
+test("an unverified parent level blocks a queued thread edit until a fresh profile is available", async () => {
+  let lose!: () => void;
+  const connection = {
+    readOwnNotificationSettings: vi
+      .fn()
+      .mockResolvedValueOnce({ desktop: "mention", desktopThreads: "all" })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValueOnce({ desktop: "all", desktopThreads: "all" }),
+    updateOwnNotification: vi.fn().mockImplementationOnce(
+      () =>
+        new Promise((_res, reject) => {
+          lose = () => reject(Error("lost"));
+        }),
+    ),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Notify me about Mentions and keywords",
+    }),
+  );
+  fireEvent.click(screen.getByRole("option", { name: "All new messages" }));
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Followed thread replies" }),
+  );
+  await act(async () => lose());
+  const loadError = await screen.findByText("Couldn’t load your settings.");
+  expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(loadError).getByRole("button", { name: "Retry" }));
+  await screen.findByRole("button", {
+    name: "Notify me about All new messages",
+  });
+  expect(
+    screen.queryByRole("checkbox", { name: "Followed thread replies" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: /Retry: Desktop · Followed/,
+    }).disabled,
+  ).toBe(true);
 });
