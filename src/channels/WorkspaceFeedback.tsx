@@ -36,8 +36,13 @@ type FeedbackMessage = {
 type FeedbackState = {
   notice: FeedbackMessage | null;
   announcement: FeedbackMessage | null;
+  pendingNotice: FeedbackMessage | null;
 };
-const emptyFeedback: FeedbackState = { notice: null, announcement: null };
+const emptyFeedback: FeedbackState = {
+  notice: null,
+  announcement: null,
+  pendingNotice: null,
+};
 
 function watchDialogs(update: () => void) {
   const observer = new MutationObserver(update);
@@ -72,6 +77,7 @@ export function useWorkspaceFeedback(
 ) {
   const owner = useMemo(() => ({ account, teamId }), [account, teamId]);
   const active = useRef<typeof owner | null>(null);
+  const sequence = useRef(0);
   const activeRoutes = useRef<readonly string[]>([]);
   const [state, setState] = useState(emptyFeedback);
   const notice = state.notice?.owner === owner ? state.notice : null;
@@ -80,7 +86,11 @@ export function useWorkspaceFeedback(
   const expire = useCallback((message: FeedbackMessage) => {
     setState((current) =>
       current.notice === message
-        ? { ...current, notice: { ...message, shown: false } }
+        ? {
+            ...current,
+            notice: current.pendingNotice ?? { ...message, shown: false },
+            pendingNotice: null,
+          }
         : current.announcement === message
           ? { ...current, announcement: null }
           : current,
@@ -121,23 +131,41 @@ export function useWorkspaceFeedback(
           !activeRoutes.current.includes(options.route))
       )
         return;
+      const next = {
+        owner,
+        message,
+        sequence: ++sequence.current,
+        options,
+        shown: true,
+      };
       setState((current) => {
-        const keepError =
-          current.notice?.owner === owner &&
-          current.notice.shown &&
-          current.notice.options.tone === "error" &&
-          options.tone !== "error";
-        const slot =
-          options.announcementOnly || keepError ? "announcement" : "notice";
+        if (options.announcementOnly) return { ...current, announcement: next };
+        const showing =
+          current.notice?.owner === owner && current.notice.shown
+            ? current.notice
+            : null;
+        if (showing?.options.tone === "error" && options.tone !== "error")
+          return options.waitForDialogClose
+            ? { ...current, pendingNotice: next }
+            : { ...current, announcement: next };
+        if (
+          showing?.options.waitForDialogClose &&
+          options.tone !== "error" &&
+          !options.waitForDialogClose
+        )
+          return { ...current, announcement: next };
+        const interrupted =
+          showing?.options.waitForDialogClose &&
+          options.tone === "error" &&
+          !options.waitForDialogClose;
         return {
           ...current,
-          [slot]: {
-            owner,
-            message,
-            sequence: (current[slot]?.sequence ?? 0) + 1,
-            options,
-            shown: true,
-          },
+          notice: next,
+          pendingNotice: interrupted
+            ? showing
+            : current.pendingNotice?.owner === owner
+              ? current.pendingNotice
+              : null,
         };
       });
     },
@@ -152,10 +180,17 @@ export function useWorkspaceFeedback(
         : current;
     setState((current) => {
       const notice = keepActive(current.notice),
-        announcement = keepActive(current.announcement);
-      return notice === current.notice && announcement === current.announcement
+        announcement = keepActive(current.announcement),
+        pendingNotice = keepActive(current.pendingNotice);
+      return notice === current.notice &&
+        announcement === current.announcement &&
+        pendingNotice === current.pendingNotice
         ? current
-        : { notice, announcement };
+        : {
+            notice: notice ?? pendingNotice,
+            announcement,
+            pendingNotice: notice ? pendingNotice : null,
+          };
     });
   }, []);
 

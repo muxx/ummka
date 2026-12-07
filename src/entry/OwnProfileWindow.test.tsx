@@ -1172,3 +1172,146 @@ test("the avatar menu names an emoji-only custom status", () => {
     }),
   ).toBeTruthy();
 });
+
+test("a reopened status editor waits for the previous write before reading and editing", async () => {
+  const f = fixture({ customStatuses: true });
+  let release!: () => void;
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  let stored: Awaited<ReturnType<Connection["readOwnCustomStatus"]>> = null;
+  let writes = 0;
+  f.connection.readOwnCustomStatus = vi.fn(async () => stored);
+  f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+  f.connection.writeOwnCustomStatus = vi.fn(async (value) => {
+    if (++writes === 1) await gate;
+    stored = value
+      ? {
+          duration: value.duration ?? "",
+          status: {
+            emoji: value.emoji,
+            text: value.text,
+            expiresAt: value.expiresAt ? Date.parse(value.expiresAt) : null,
+          },
+        }
+      : null;
+  });
+  const open = () => {
+    click("Account");
+    click("Set a custom status");
+  };
+  open();
+  await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+  fireEvent.change(textBox("Status"), { target: { value: "First" } });
+  click("Save");
+  click("Close");
+  open();
+  expect(textBox("Status").readOnly).toBe(true);
+  expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(1);
+  await act(async () => release());
+  await waitFor(() => expect(textBox("Status").value).toBe("First"));
+  fireEvent.change(textBox("Status"), { target: { value: "Second" } });
+  click("Save");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await f.connection.readOwnCustomStatus()).toMatchObject({
+    status: { text: "Second" },
+  });
+  expect(writes).toBe(2);
+});
+
+test("rechecks a detached write when a reconnect occurred during its interrupted read", async () => {
+  const f = fixture({ customStatuses: true });
+  let interrupt!: (reason: Error) => void;
+  f.connection.readOwnCustomStatus = vi
+    .fn<Connection["readOwnCustomStatus"]>()
+    .mockResolvedValueOnce(null)
+    .mockImplementationOnce(
+      () =>
+        new Promise((_done, reject) => {
+          interrupt = reject;
+        }),
+    )
+    .mockResolvedValueOnce(null);
+  f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+  f.connection.writeOwnCustomStatus = vi
+    .fn()
+    .mockRejectedValue(new TypeError("disconnected"));
+  click("Account");
+  click("Set a custom status");
+  await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+  fireEvent.change(textBox("Status"), { target: { value: "First" } });
+  click("Save");
+  await screen.findByRole("button", { name: "Check" });
+  click("Close");
+  fireEvent(window, new Event("online"));
+  await act(async () => interrupt(new TypeError("interrupted read")));
+  expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(3);
+  expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledOnce();
+});
+
+test("shows deferred status feedback after an earlier error for a full visible interval", async () => {
+  vi.useFakeTimers();
+  const account = { lifetime: new AbortController().signal };
+  const dialog = document.createElement("dialog");
+  document.body.append(dialog);
+  const { result } = renderHook(() => useWorkspaceFeedback(account, "team"));
+  try {
+    act(() => result.current.report("Earlier error", { tone: "error" }));
+    dialog.showModal();
+    act(() =>
+      result.current.report("Status saved", {
+        tone: "success",
+        waitForDialogClose: true,
+      }),
+    );
+    expect(result.current.notice?.message).toBe("Earlier error");
+    act(() => vi.advanceTimersByTime(workspaceFeedbackDuration));
+    expect(result.current.notice).toBeNull();
+    await act(async () => dialog.close());
+    expect(result.current.notice?.message).toBe("Status saved");
+    expect(result.current.notice?.shown).toBe(true);
+    act(() => vi.advanceTimersByTime(workspaceFeedbackDuration));
+    expect(result.current.notice?.shown).toBe(false);
+  } finally {
+    dialog.remove();
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("selecting a custom expiry seeds a future time when the previous half-hour has passed", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-08T12:28:00Z"));
+    const f = fixture({
+      customStatuses: true,
+      cached: { ...identity, timeZone: "UTC" },
+    });
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    click("Account");
+    click("Set a custom status");
+    await act(async () => {});
+    fireEvent.change(textBox("Status"), { target: { value: "Focus" } });
+    function select(name: string) {
+      fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
+      fireEvent.click(screen.getByRole("option", { name }));
+    }
+    select("1 hour");
+    act(() => vi.advanceTimersByTime(180000));
+    select("Choose date and time");
+    const date = () => screen.getByLabelText<HTMLInputElement>("Date and time");
+    expect(date().value).toBe("2026-12-08T13:00");
+    fireEvent.change(date(), { target: { value: "2026-12-08T14:37" } });
+    select("4 hours");
+    select("Choose date and time");
+    expect(date().value).toBe("2026-12-08T14:37");
+    select("4 hours");
+    vi.setSystemTime(new Date("2026-12-08T15:10:00Z"));
+    select("Choose date and time");
+    expect(date().value).toBe("2026-12-08T15:30");
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});

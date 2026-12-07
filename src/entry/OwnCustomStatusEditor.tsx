@@ -261,6 +261,22 @@ export function OwnCustomStatusEditor({
       }),
     });
   }
+  function futureExact(previous: string) {
+    const at = Date.now();
+    const previousEnd = customStatusExpiry(
+      "date_and_time",
+      at,
+      timeZone,
+      language,
+      previous,
+    );
+    return previousEnd !== undefined && previousEnd > at
+      ? previous
+      : customStatusDateInput(
+          Math.ceil((at + 1) / 1800000) * 1800000,
+          timeZone,
+        );
+  }
   const choose = (row: StatusSuggestion, keyboard: boolean) => {
     suggestionFocus.current = isMobile && !keyboard ? "save" : "text";
     set({
@@ -268,13 +284,7 @@ export function OwnCustomStatusEditor({
       text: row.text,
       when: row.duration,
       keptUntil: undefined,
-      exact:
-        row.duration === "date_and_time"
-          ? customStatusDateInput(
-              Math.ceil((Date.now() + 1) / 1800000) * 1800000,
-              timeZone,
-            )
-          : "",
+      exact: row.duration === "date_and_time" ? futureExact("") : "",
     });
   };
   function group(title: string, rows: StatusSuggestion[]) {
@@ -434,11 +444,9 @@ export function OwnCustomStatusEditor({
                         ? (original?.expiresAt ?? undefined)
                         : undefined,
                     exact:
-                      draft.exact ||
-                      customStatusDateInput(
-                        Math.ceil((Date.now() + 1) / 1800000) * 1800000,
-                        timeZone,
-                      ),
+                      when === "date_and_time"
+                        ? futureExact(draft.exact)
+                        : draft.exact,
                   })
                 }
               />
