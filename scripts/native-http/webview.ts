@@ -4532,7 +4532,7 @@ export function webviewServers(
           systemPostReads.has(read),
           "Missing native system-link request " + read,
         );
-      windowEvents.verify();
+      windowEvents.verify(platform);
       postAcknowledgements.verify();
       storedAcknowledgements.verify();
       storedReminders.verify();

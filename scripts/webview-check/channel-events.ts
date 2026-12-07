@@ -235,6 +235,7 @@ export async function checkWindowEvents(
       }
       if (notice.kind === "reconcile") {
         if (
+          !appliedRead ||
           !changedFollowing ||
           replayedCount !== expectedReplay.length ||
           reconciled

@@ -12,6 +12,7 @@ export function windowEventsFixture() {
   const imageFile = "f".repeat(26);
   let visits = 0;
   let firstSocket: Duplex | undefined;
+  let releasedWhileHeld = false;
   const hello = (connection_id: string) =>
     eventTextFrame(
       JSON.stringify({
@@ -78,6 +79,7 @@ export function windowEventsFixture() {
         "Expected the first connected window with its edit pending",
       );
       firstSocket.write(secondPost);
+      releasedWhileHeld = true;
       firstSocket = undefined;
       return true;
     },
@@ -235,7 +237,8 @@ export function windowEventsFixture() {
         socket.write(post(1, "post_deleted"));
       }
     },
-    verify() {
+    verify(platform: "macos" | "android") {
+      assert.equal(releasedWhileHeld, platform === "android");
       assert.equal(visits, 6);
     },
   };
