@@ -131,6 +131,18 @@
 .channel-notifications-dialog .notify-replies {
   margin-inline-start: 27px;
 }
+/* The saved reply flag differs from delivery: text color, no extra surface. */
+.channel-notifications-dialog .notify-check.attention small {
+  color: var(--text);
+}
+.channel-notifications-dialog .notify-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .channel-notifications-dialog .notify-option span {
   flex: 1;
 }

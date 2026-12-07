@@ -93,13 +93,8 @@ function summary(
 ) {
   const t = labels[language];
   if (p.markUnread === "mention") return group ? t.mutedGroup : t.muted;
-  const fields = [
-    "desktop",
-    "push",
-    "desktopThreads",
-    "pushThreads",
-    "ignoreChannelMentions",
-  ] as const;
+  // Reply flags apply only with an own level, which already counts as custom.
+  const fields = ["desktop", "push", "ignoreChannelMentions"] as const;
   const custom =
     p.channelAutoFollowThreads === "on" ||
     !desktopNotificationSound(account, p).inherited ||

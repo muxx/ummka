@@ -199,6 +199,95 @@ test("account-wide suppression stays accessible; muted settings can be edited ah
   await act(async () => {});
   expect(write.mock.calls[0][1]).toEqual({ push: "none" });
 });
+test("reply checkboxes show delivery, explain ignored flags and pin the level on mobile", async () => {
+  const read = vi
+    .fn<Props["account"]["readChannelNotifications"]>()
+    .mockResolvedValue({
+      account: {
+        desktop: "mention",
+        push: "mention",
+        desktopThreads: "mention",
+        pushThreads: "mention",
+      },
+      channel: { desktopThreads: "all", pushThreads: "all" },
+    });
+  const write = vi
+    .fn<Props["account"]["updateChannelNotifications"]>()
+    .mockResolvedValue(undefined);
+  const { props } = setup({
+    account: {
+      readChannelNotifications: read,
+      updateChannelNotifications: write,
+    },
+  });
+  const replies = (device: string) =>
+    group(device).getByRole<HTMLInputElement>("checkbox", {
+      name: /^Replies in threads I follow/u,
+    });
+  await screen.findByRole("checkbox", { name: /Mute channel/u });
+  const desktop = replies("On desktop");
+  expect(desktop.checked).toBe(false);
+  expect(desktop.getAttribute("aria-disabled")).toBe("true");
+  expect(desktop.closest(".notify-check")?.className).toContain("attention");
+  const lockedNote = /^This channel saved “notify”, but on desktop/u;
+  expect(group("On desktop").getByText(lockedNote)).toBeTruthy();
+  fireEvent.click(desktop);
+  expect(replies("On desktop").checked).toBe(false);
+  const mobile = replies("On mobile");
+  expect(mobile.checked).toBe(false);
+  expect(
+    group("On mobile").getByText(
+      "This channel saved “notify”, but while the level is default, your account setting applies: only when mentioned.",
+    ),
+  ).toBeTruthy();
+  const follows = "Follows your account settings.";
+  expect(group("On mobile").getByText(follows)).toBeTruthy();
+  expect(button("Reset · On mobile")).toBeTruthy();
+  fireEvent.click(mobile);
+  expect(replies("On mobile").checked).toBe(true);
+  expect(
+    group("On mobile").getByText(
+      "Custom channel setting: level and thread replies no longer follow your account.",
+    ),
+  ).toBeTruthy();
+  expect(
+    group("On mobile").getByText(
+      "On mobile: Mentions and keywords is now a custom channel setting. Save to apply.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(button("Reset · On desktop"));
+  expect(
+    group("On desktop").getByText(
+      "On desktop, your account only allows replies that mention you. This channel can’t change that.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(button("Save"));
+  await act(async () => {});
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    props.channelId,
+    { push: "mention", desktopThreads: "default" },
+    expect.any(AbortSignal),
+  );
+});
+test("group conversations hide reply flags that the server ignores", async () => {
+  const read = vi
+    .fn<Props["account"]["readChannelNotifications"]>()
+    .mockResolvedValue({
+      account: { desktop: "all", push: "all", pushThreads: "all" },
+      channel: { push: "mention" },
+    });
+  setup({
+    kind: "G",
+    account: {
+      readChannelNotifications: read,
+      updateChannelNotifications: vi.fn(),
+    },
+  });
+  await screen.findByRole("checkbox", { name: /Mute conversation/u });
+  expect(
+    screen.queryByRole("checkbox", { name: /^Replies in threads I follow/u }),
+  ).toBeNull();
+});
 function previewAudio() {
   const play = vi.fn().mockResolvedValue(undefined),
     pause = vi.fn(),

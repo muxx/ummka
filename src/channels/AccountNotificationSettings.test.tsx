@@ -892,3 +892,68 @@ test("a reconnect invalidates eligibility for a thread change queued before disc
     screen.queryByRole("checkbox", { name: "Followed thread replies" }),
   ).toBeNull();
 });
+
+test("an issued change updates the offline cache even after its panel closes", async () => {
+  const values = { desktopNotificationSound: "Bing" };
+  let saved!: () => void;
+  const connection = {
+    readOwnNotificationSettings: vi.fn(async () => values),
+    updateOwnNotification: vi.fn(
+      () =>
+        new Promise<typeof values>((resolve) => {
+          saved = () => resolve({ desktopNotificationSound: "Ripple" });
+        }),
+    ),
+  };
+  const sessionIssue = vi.fn();
+  const cache = new WeakMap<object, typeof values>();
+  const panel = (online: boolean) => (
+    <AccountNotificationSettings
+      connection={connection}
+      confirmed={cache}
+      collapsedThreads
+      language="en"
+      online={online}
+      sessionIssue={sessionIssue}
+    />
+  );
+  const view = render(panel(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  view.unmount();
+  await act(async () => saved());
+  render(panel(false));
+  expect(screen.getByRole("button", { name: "Sound Ripple" })).toBeTruthy();
+  expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(1);
+});
+test("a mounted polite status region announces a choice from dispatch to confirmation", async () => {
+  let saved!: () => void;
+  const values = { desktopNotificationSound: "Bing" };
+  const connection = {
+    readOwnNotificationSettings: async () => values,
+    updateOwnNotification: vi.fn(
+      () =>
+        new Promise<typeof values>((resolve) => {
+          saved = () => resolve({ desktopNotificationSound: "Ripple" });
+        }),
+    ),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  const sound = await screen.findByRole("button", { name: "Sound Bing" });
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("");
+  fireEvent.click(sound);
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  expect(status.textContent).toContain("Saving “Sound”");
+  await act(async () => saved());
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toContain("Saved “Sound”");
+});

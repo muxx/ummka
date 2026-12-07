@@ -38,6 +38,11 @@ const fieldDefault = {
 } as const;
 type Field = keyof typeof fieldDefault;
 
+// A stored reply flag other than "all" or "mention" never enables replies.
+function savedThreads(value: string) {
+  return value === "all" || value === "mention" ? value : "default";
+}
+
 function choice(stored: string, account: string) {
   const inherited = stored === "default";
   return { value: inherited ? account : stored, account, inherited };
@@ -89,18 +94,67 @@ export class ChannelNotificationForm {
     };
   }
 
+  /**
+   * Followed-thread replies without a mention, as Mattermost 10.10.1 and
+   * 12.1.0 decide them with collapsed threads (`shouldUserNotifyCRT`,
+   * `shouldChannelMemberNotifyCRT`): an inherited level ignores the channel
+   * flag, an own level ignores the account flag, and on desktop an account
+   * set to "mention" also blocks the channel's own "all".
+   */
+  replies(device: Device) {
+    const field = threadField[device];
+    const saved = savedThreads(this.read(field));
+    const raw = this.account[field];
+    const account = raw === "all";
+    const locked = device === "desktop" && raw === "mention";
+    const inherited = this.section(device).level.inherited;
+    const checked = inherited ? account : saved === "all" && !locked;
+    const state = locked
+      ? saved === "all"
+        ? "lockedSaved"
+        : "locked"
+      : inherited
+        ? saved !== "default" && (saved === "all") !== account
+          ? "ignored"
+          : "default"
+        : saved === "default"
+          ? account
+            ? "unsetOwn"
+            : "default"
+          : "own";
+    return {
+      checked,
+      account,
+      saved,
+      locked,
+      state,
+      mismatch:
+        state === "ignored" || state === "unsetOwn" || state === "lockedSaved",
+    } as const;
+  }
+
   setLevel(device: Device, level: Level) {
-    this.set(
-      device,
-      level === this.section(device).level.account ? "default" : level,
-    );
+    const value =
+      level === this.section(device).level.account ? "default" : level;
+    this.set(device, value);
+    // Group conversations mention every member, so reply flags have no effect.
+    if (this.kind === "G") return;
+    const field = threadField[device];
+    if (value === "default") this.set(field, "default");
+    else if (value === "mention" && this.replies(device).saved === "default") {
+      // An own level reads "default" replies as off: keep them explicit.
+      const stored = savedThreads(this.stored[field] ?? "default");
+      const account = this.replies(device).account ? "all" : "mention";
+      this.set(field, stored !== "default" ? stored : account);
+    }
   }
 
   setThreads(device: Device, level: Threads) {
-    this.set(
-      threadField[device],
-      level === this.section(device).threads.account ? "default" : level,
-    );
+    if (this.replies(device).locked) return;
+    const { level: current } = this.section(device);
+    // The server reads a channel reply flag only with an own level.
+    if (current.inherited) this.set(device, current.value);
+    this.set(threadField[device], level);
   }
 
   resetSection(device: Device) {

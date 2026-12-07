@@ -199,7 +199,10 @@ export function useAccountNotificationForm(
       }
       try {
         const profile = await connection.updateOwnNotification(change);
-        if (signal.aborted) return;
+        if (signal.aborted) {
+          confirmed?.set(connection, profile);
+          return;
+        }
         accept(profile);
         finish("saved");
       } catch (error) {

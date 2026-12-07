@@ -282,47 +282,54 @@ export function AccountNotificationSettings({
               ? "Действуют во всех каналах с уведомлениями «по умолчанию». Свои настройки канала — в его меню."
               : "Applies to channels using the account defaults. Change a channel’s notifications in its menu."}
           </p>
-          {changes.map(({ change, title, status }) => {
-            if (status === "pending")
+          <div role="status" aria-live="polite" aria-atomic="true">
+            {changes.map(({ change, title, status }) => {
+              if (status === "pending")
+                return (
+                  <p key={change.kind}>
+                    {ru ? `Сохраняем «${title}»…` : `Saving “${title}”…`}
+                  </p>
+                );
+              if (status === "saved")
+                return (
+                  <p key={change.kind}>
+                    {ru ? `Сохранено: ${title}.` : `Saved “${title}”.`}
+                  </p>
+                );
+              if (status === "verified")
+                return (
+                  <p key={change.kind}>
+                    {ru
+                      ? `Проверили «${title}». Показано значение с сервера.`
+                      : `Checked “${title}”. Showing the server’s current setting.`}
+                  </p>
+                );
+              return null;
+            })}
+          </div>
+          {changes
+            .filter((item) => item.status === "refused")
+            .map(({ change, title }) => {
               return (
-                <p key={change.kind} role="status">
-                  {ru ? `Сохраняем «${title}»…` : `Saving “${title}”…`}
-                </p>
-              );
-            if (status === "saved")
-              return (
-                <p key={change.kind} role="status">
-                  {ru ? `Сохранено: ${title}.` : `Saved “${title}”.`}
-                </p>
-              );
-            if (status === "verified")
-              return (
-                <p key={change.kind} role="status">
+                <div key={change.kind} role="alert">
                   {ru
-                    ? `Проверили «${title}». Показано значение с сервера.`
-                    : `Checked “${title}”. Showing the server’s current setting.`}
-                </p>
+                    ? `Не удалось сохранить «${title}».`
+                    : `Couldn’t save “${title}”.`}{" "}
+                  <button
+                    type="button"
+                    className="entry-secondary"
+                    aria-label={ru ? `Повторить: ${title}` : `Retry: ${title}`}
+                    disabled={disabled || !available(change.kind)}
+                    onClick={() => {
+                      beforeRetry?.();
+                      save(change, title);
+                    }}
+                  >
+                    {ru ? "Повторить" : "Retry"}
+                  </button>
+                </div>
               );
-            return (
-              <div key={change.kind} role="alert">
-                {ru
-                  ? `Не удалось сохранить «${title}».`
-                  : `Couldn’t save “${title}”.`}{" "}
-                <button
-                  type="button"
-                  className="entry-secondary"
-                  aria-label={ru ? `Повторить: ${title}` : `Retry: ${title}`}
-                  disabled={disabled || !available(change.kind)}
-                  onClick={() => {
-                    beforeRetry?.();
-                    save(change, title);
-                  }}
-                >
-                  {ru ? "Повторить" : "Retry"}
-                </button>
-              </div>
-            );
-          })}
+            })}
           {groups.map(([title, rows, route]) => {
             if (route && delivery?.[route] !== true) {
               const disabled = delivery?.[route] === false;
