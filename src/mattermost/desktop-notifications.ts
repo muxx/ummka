@@ -19,7 +19,6 @@ import { desktopNotificationAudio } from "./desktop-notification-audio.ts";
 import type { DesktopDeliveryReason } from "./desktop-post.ts";
 import { type DesktopUnread, dockLabel } from "./desktop-unread.ts";
 
-import { getCurrentAccountId } from "./native-rest.ts";
 import { missingThreadMembership } from "./thread-read-coordination.ts";
 
 type Created = Extract<ChannelPostChange, { kind: "created" }>;
@@ -62,6 +61,7 @@ export type DesktopNotificationPlatform = {
   badgesEnabled(): Promise<boolean>;
   setBadgeLabel(label: string | undefined): Promise<void>;
   hasOtherLogin(rid: number): Promise<boolean>;
+  currentAccountId(server: string): Promise<string | null>;
   canPlayAudio(): Promise<boolean>;
   post(rid: number, notice: Card): Promise<boolean>;
   clear(server: string, user: string, filter?: ClearFilter): Promise<void>;
@@ -781,7 +781,7 @@ export function desktopNotifications(
           retry(() =>
             writeCenter(server, user, async () => {
               signal.throwIfAborted();
-              const current = await getCurrentAccountId(server);
+              const current = await platform.currentAccountId(server);
               signal.throwIfAborted();
               if (current !== user) await platform.clear(server, user);
             }),

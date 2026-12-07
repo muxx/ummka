@@ -6,6 +6,19 @@ import {
   desktopNotifications,
 } from "./desktop-notifications.ts";
 
+const platform: DesktopNotificationPlatform = {
+  authorize: async () => true,
+  badgesEnabled: async () => false,
+  setBadgeLabel: async () => {},
+  hasOtherLogin: async () => true,
+  canPlayAudio: async () => false,
+  deliveredPosts: async () => [],
+  currentAccountId: async () => null,
+  deliveredRecipients: async () => [],
+  post: async () => true,
+  clear: async () => {},
+};
+
 test("switching readers and signing out only affects that recipient's notifications", async () => {
   const post = vi
     .fn<DesktopNotificationPlatform["post"]>()
@@ -14,13 +27,7 @@ test("switching readers and signing out only affects that recipient's notificati
     .fn<DesktopNotificationPlatform["clear"]>()
     .mockResolvedValue();
   const notifications = desktopNotifications("en", {
-    authorize: async () => true,
-    badgesEnabled: async () => false,
-    setBadgeLabel: async () => {},
-    hasOtherLogin: async () => true,
-    canPlayAudio: async () => false,
-    deliveredPosts: async () => [],
-    deliveredRecipients: async () => [],
+    ...platform,
     post,
     clear,
   });
@@ -93,4 +100,29 @@ test("switching readers and signing out only affects that recipient's notificati
   await vi.waitFor(() =>
     expect(clear.mock.calls).toEqual([[south.serverUrl, south.userId]]),
   );
+});
+
+test("startup clears cards of missing and replaced logins but keeps the active recipient", async () => {
+  const clear = vi
+    .fn<DesktopNotificationPlatform["clear"]>()
+    .mockResolvedValue();
+  const active = "https://active.test",
+    replaced = "https://replaced.test",
+    missing = "https://missing.test";
+  const notifications = desktopNotifications("en", {
+    ...platform,
+    clear,
+    deliveredRecipients: async () =>
+      [active, replaced, missing].map((server) => ({
+        server,
+        user: "old-user",
+      })),
+    currentAccountId: async (server) =>
+      server === active ? "old-user" : server === replaced ? "new-user" : null,
+  });
+  await notifications.reconcileRecipients(new AbortController().signal);
+  expect(clear.mock.calls.sort()).toEqual([
+    [missing, "old-user"],
+    [replaced, "old-user"],
+  ]);
 });
