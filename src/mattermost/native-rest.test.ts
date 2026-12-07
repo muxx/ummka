@@ -1537,6 +1537,84 @@ test("rejects an invalid address before invoking Tauri", async () => {
   expect(ipc).not.toHaveBeenCalled();
 });
 
+test("opens and reads a native draft document and releases both handles", async () => {
+  ipc.mockResolvedValue(undefined).mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "a".repeat(26),
+  );
+  const view = new AbortController();
+  const file = "local-id";
+  ipc.mockClear();
+  ipc.mockResolvedValueOnce({ id: file, workspace: 42 });
+  const preview = await account.openDraftPreview?.(3, file, view.signal);
+  expect(preview).toEqual({ id: file, workspace: 42 });
+  ipc.mockResolvedValueOnce(7).mockResolvedValueOnce("# Draft");
+  await expect(
+    account.readMessageDocument?.(
+      null,
+      file,
+      false,
+      view.signal,
+      preview?.workspace,
+    ),
+  ).resolves.toBe("# Draft");
+  view.abort();
+  expect(ipc.mock.calls).toEqual([
+    ["open_draft_preview", { rid: 9, workspace: 3, file }],
+    ["prepare_message_media", { rid: 9 }],
+    [
+      "read_message_document",
+      {
+        rid: 9,
+        operation: 7,
+        workspace: 42,
+        online: false,
+        fileId: file,
+        postId: null,
+      },
+    ],
+    ["close_message_media", { rid: 9, operation: 7 }],
+    ["close_message_media", { rid: 9, operation: 42 }],
+  ]);
+  await account.close();
+});
+
+test("discarding a native document read ignores a reply that already left the host", async () => {
+  ipc.mockResolvedValue(undefined).mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "a".repeat(26),
+  );
+  let finish!: (value: string) => void;
+  let notify!: () => void;
+  const started = new Promise<void>((resolve) => {
+    notify = resolve;
+  });
+  ipc.mockResolvedValueOnce(7).mockImplementationOnce(() => {
+    notify();
+    return new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+  });
+  const view = new AbortController();
+  const read = account.readMessageDocument?.(
+    null,
+    "f".repeat(26),
+    true,
+    view.signal,
+  );
+  await started;
+  view.abort();
+  finish("# Late document");
+  await expect(read).rejects.toMatchObject({ name: "AbortError" });
+  expect(ipc).toHaveBeenCalledWith("close_message_media", {
+    rid: 9,
+    operation: 7,
+  });
+  await account.close();
+});
+
 test("opens a native account by installation and user ID", async () => {
   const userId = "Abc01234567890123456789012";
   ipc.mockResolvedValueOnce(9);
@@ -1606,7 +1684,7 @@ test("opens a native account by installation and user ID", async () => {
     "openCachedPdf",
     "openCardImageView",
     "openDraftFileWorkspace",
-    ...(supportsMediaActions ? ["openDraftPreview"] : []),
+    "openDraftPreview",
     ...(process.env.TAURI_ENV_PLATFORM === "android"
       ? ["openOriginalInViewer"]
       : []),
@@ -1654,7 +1732,7 @@ test("opens a native account by installation and user ID", async () => {
     "readManagedChannelCategories",
     "readMentionGroupCounts",
     "readMentionPeople",
-    ...(supportsMediaActions ? ["readMessageDocument"] : []),
+    "readMessageDocument",
     "readNamedChannelDestination",
     "readOwnChannelJoinRequest",
     "readOwnChannelMembership",

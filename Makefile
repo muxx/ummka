@@ -8,7 +8,7 @@ check-js:
 	npm run unused
 	node --test scripts/release-app-links.test.ts
 	npm test
-	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts -t "Linux |opens a native account by installation"
+	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts src/channels/DraftAttachmentList.test.tsx src/channels/PublishedAttachments.test.tsx -t "Linux |opens a native account by installation|opens and reads a native draft document|a draft Markdown attachment|a bare file ID resolved to Markdown"
 
 check-mattermost: check-mattermost-10.10.1 check-mattermost-12.1.0
 

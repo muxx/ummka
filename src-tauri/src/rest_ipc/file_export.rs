@@ -228,8 +228,8 @@ pub(super) async fn save_media<R: Runtime>(
     name: String,
     cancel: &CancellationToken,
     account: &crate::rest::RestConnection,
-) -> Result<(), super::media_save::Error> {
-    use super::media_save::Error;
+) -> Result<(), super::media::Error> {
+    use super::media::Error;
     use tokio::io::AsyncWriteExt;
     let Some(choice) = panel::choose(window, name_for_panel(Some(name)), cancel)
         .await

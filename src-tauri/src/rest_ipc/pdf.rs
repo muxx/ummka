@@ -128,8 +128,8 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
     };
     #[cfg(any(target_os = "macos", target_os = "android"))]
     let (file, lifetime) = if let Some((workspace, id)) = selected {
-        let (doc, grant) = super::media_save::selected_source(&owner, workspace, id)
-            .map_err(|_| PdfError::Missing)?;
+        let (doc, grant) =
+            super::media::selected_source(&owner, workspace, id).map_err(|_| PdfError::Missing)?;
         let dir = webview
             .path()
             .app_cache_dir()

@@ -120,16 +120,12 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,
             rest_ipc::open_rest_connection,
+            rest_ipc::media::open_draft_preview,
+            rest_ipc::media::prepare_message_media,
+            rest_ipc::media::close_message_media,
             #[cfg(any(target_os = "macos", target_os = "android"))]
-            rest_ipc::media_save::open_draft_preview,
-            #[cfg(any(target_os = "macos", target_os = "android"))]
-            rest_ipc::media_save::prepare_message_media,
-            #[cfg(any(target_os = "macos", target_os = "android"))]
-            rest_ipc::media_save::close_message_media,
-            #[cfg(any(target_os = "macos", target_os = "android"))]
-            rest_ipc::media_save::save_message_media,
-            #[cfg(any(target_os = "macos", target_os = "android"))]
-            rest_ipc::media_save::read_message_document,
+            rest_ipc::media::save::save_message_media,
+            rest_ipc::media::read_message_document,
             rest_ipc::image_resource::grant_image_source,
             rest_ipc::image_resource::image_source_result,
             rest_ipc::image_resource::revoke_image_source,
