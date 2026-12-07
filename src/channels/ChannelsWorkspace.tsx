@@ -3555,7 +3555,7 @@ export function ChannelsWorkspace({
     async (
       notice: Exclude<
         Parameters<OpenEventTarget["apply"]>[0],
-        { kind: "ownReadChange" }
+        { kind: "ownReadChange" | "followedThreadsChanged" }
       >,
       signal: AbortSignal,
     ) => {
@@ -3722,6 +3722,10 @@ export function ChannelsWorkspace({
   );
   const receive = useEffectEvent<OpenEventTarget["apply"]>(
     async (notice, signal) => {
+      if (notice.kind === "followedThreadsChanged") {
+        inbox.refreshAfterActivity();
+        return;
+      }
       if (notice.kind === "ownReadChange") {
         if (
           notice.scope !== "channelViews" &&

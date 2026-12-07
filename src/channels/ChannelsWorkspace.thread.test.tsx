@@ -17377,6 +17377,52 @@ test.each([true, false])(
   },
 );
 
+test("a direct conversation stays open while a followed reply updates the Threads navigation", async () => {
+  const eventSlot: { current: OpenEventTarget | null } = { current: null };
+  const account = mount(true, true, { direct: "D", eventSlot });
+  const counts = {
+    total: 2,
+    totalUnreadThreads: 0,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  };
+  account.readFollowedThreadTotals.mockResolvedValue(counts);
+  const channel = await screen.findByText(root.message);
+  const nav = await screen.findByRole("button", { name: "Threads" });
+  expect(nav.querySelector(".workspace-unread")).toBeNull();
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...counts,
+    totalUnreadThreads: 1,
+  });
+  async function updated() {
+    const owner = eventSlot.current;
+    if (!owner) throw Error("Missing mounted conversation");
+    await act(async () =>
+      owner.apply(
+        { kind: "followedThreadsChanged", change: "updated" },
+        owner.signal,
+      ),
+    );
+  }
+  await updated();
+  expect(nav.querySelector(".workspace-unread")).toBeTruthy();
+  await updated();
+  expect(nav.getAttribute("aria-label")).toMatch(/: 1$/);
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...counts,
+    totalUnreadThreads: 1,
+    totalUnreadMentions: 2,
+  });
+  await updated();
+  expect(nav.querySelector(".workspace-count")?.textContent).toBe("2");
+  account.readFollowedThreadTotals.mockResolvedValue(counts);
+  await updated();
+  expect(nav.getAttribute("aria-label")).toBe("Threads");
+  expect(channel.isConnected).toBe(true);
+  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});
+
 test.each(["thread", "teamThreads"] as const)(
   "a remote %s read updates a shared DM in another team and preserves an open draft",
   async (scope) => {
@@ -17494,6 +17540,58 @@ test("personal channel events refresh the signed sidebar even while only the Thr
   );
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
+
+test.each(["finish", "unmount"] as const)(
+  "a held Threads refresh releases the DM and coalesces later notices until %s",
+  async (end) => {
+    const account = mount(true, true, { direct: "D", accountEvents: true });
+    await screen.findByText(root.message);
+    await screen.findByRole("button", {
+      name: /^Threads, unread discussions: 1/,
+    });
+    const held =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadTotals"]>>>();
+    const totals = {
+      total: 2,
+      totalUnreadThreads: 0,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    };
+    account.readFollowedThreadTotals
+      .mockClear()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue(totals);
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const activity = {
+      kind: "followedThreadsChanged",
+      change: "updated",
+    } as const;
+    const acknowledged = vi.fn();
+    try {
+      await act(async () => {
+        void account.deliverAccountNotice(activity).then(acknowledged);
+      });
+      await waitFor(() => expect(acknowledged).toHaveBeenCalledOnce());
+      await act(() =>
+        account.deliverAccountNotice({ kind: "posts", changes: [liveRoot] }),
+      );
+      expect(account.refreshChannelHistory).toHaveBeenCalled();
+      await act(() => account.deliverAccountNotice(activity));
+      await act(() => account.deliverAccountNotice(activity));
+      expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(1);
+      if (end === "unmount") {
+        const signal = account.readFollowedThreadTotals.mock.calls[0][1];
+        account.unmount();
+        expect(signal?.aborted).toBe(true);
+      }
+    } finally {
+      await act(async () => held.resolve(totals));
+    }
+    expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(
+      end === "finish" ? 2 : 1,
+    );
+  },
+);
 
 test.each(["thread notice", "reconnect"])(
   "retiring a %s releases the mounted Threads inbox",

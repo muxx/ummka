@@ -74,7 +74,7 @@ export type ChannelEventNotice =
       rootId: string | null;
       ageMs: number;
     }
-  | { kind: "followedThreadsChanged" }
+  | { kind: "followedThreadsChanged"; change: "following" | "updated" }
   | { kind: "channelStateChanged"; channelId: string; archived: boolean }
   | { kind: "threadModeChanged" }
   | { kind: "collapsePreference"; collapsed: boolean }
