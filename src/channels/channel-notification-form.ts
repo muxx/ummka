@@ -133,12 +133,12 @@ export class ChannelNotificationForm {
     } as const;
   }
 
-  setLevel(device: Device, level: Level) {
+  setLevel(device: Device, level: Level, collapsed: boolean) {
     const value =
       level === this.section(device).level.account ? "default" : level;
     this.set(device, value);
     // Group conversations mention every member, so reply flags have no effect.
-    if (this.kind === "G") return;
+    if (!collapsed || this.kind === "G") return;
     const field = threadField[device];
     if (value === "default") this.set(field, "default");
     else if (value === "mention" && this.replies(device).saved === "default") {
@@ -157,9 +157,10 @@ export class ChannelNotificationForm {
     this.set(threadField[device], level);
   }
 
-  resetSection(device: Device) {
+  resetSection(device: Device, collapsed: boolean) {
     this.set(device, "default");
-    this.set(threadField[device], "default");
+    if (collapsed && this.kind !== "G")
+      this.set(threadField[device], "default");
     if (device === "desktop") {
       this.set("desktopSound", "default");
       this.set("desktopNotificationSound", "default");

@@ -199,6 +199,36 @@ test("account-wide suppression stays accessible; muted settings can be edited ah
   await act(async () => {});
   expect(write.mock.calls[0][1]).toEqual({ push: "none" });
 });
+test("a level change or reset keeps hidden channel reply preferences when collapsed threads are off", async () => {
+  const account = {
+    readChannelNotifications: vi.fn().mockResolvedValue({
+      account: { push: "all" },
+      channel: { push: "mention", pushThreads: "mention" },
+    }),
+    updateChannelNotifications: vi.fn().mockResolvedValue(undefined),
+  };
+  for (const reset of [false, true]) {
+    const { props } = setup({ collapsed: false, account });
+    await screen.findByRole("group", { name: "On mobile" });
+    const mobile = group("On mobile");
+    expect(
+      mobile.queryByRole("checkbox", { name: /^Replies in threads I follow/u }),
+    ).toBeNull();
+    fireEvent.click(
+      reset
+        ? mobile.getByRole("button", { name: /reset/iu })
+        : mobile.getByRole("radio", { name: /All new messages/u }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(account.updateChannelNotifications).toHaveBeenLastCalledWith(
+      props.channelId,
+      { push: "default" },
+      expect.any(AbortSignal),
+    );
+    cleanup();
+  }
+});
+
 test("reply checkboxes show delivery, explain ignored flags and pin the level on mobile", async () => {
   const read = vi
     .fn<Props["account"]["readChannelNotifications"]>()

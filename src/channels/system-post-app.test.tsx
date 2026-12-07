@@ -4996,6 +4996,53 @@ test.each([25, 40])(
     expect(write).toHaveBeenCalledOnce();
   },
 );
+test("the Settings gear reopens a confirmed notification choice while offline", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const { account } = publishedConversation("Account notification cache");
+  const read = vi.fn().mockResolvedValue({ desktopNotificationSound: "Bing" });
+  let finish!: () => void;
+  const write = vi.fn(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ desktopNotificationSound: "Ripple" });
+      }),
+  );
+  Object.assign(account, {
+    readOwnNotificationSettings: read,
+    updateOwnNotification: write,
+  });
+  await openSyntheticDesign();
+  async function open() {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    const notifications =
+      dialog.queryByRole("tab", { name: "Notifications" }) ??
+      dialog.getByRole("button", { name: "Notifications" });
+    fireEvent.click(notifications);
+    return dialog;
+  }
+  const first = await open();
+  fireEvent.click(await first.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  expect(write).toHaveBeenCalledOnce();
+  fireEvent.click(first.getByRole("button", { name: "Close" }));
+  await act(async () => finish());
+  online.mockReturnValue(false);
+  act(() => window.dispatchEvent(new Event("offline")));
+  const reopened = await open();
+  expect(
+    (
+      await reopened.findByRole("button", { name: "Sound Ripple" })
+    ).getAttribute("aria-disabled"),
+  ).toBe("true");
+  expect(read).toHaveBeenCalledOnce();
+});
+
 test.each(["Notifications", "Sign-in and security"] as const)(
   "returning to %s keeps signed details during verification and clears them after denial",
   async (name) => {

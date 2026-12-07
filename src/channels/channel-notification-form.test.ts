@@ -21,9 +21,9 @@ test("group mentions expand only when inherited, each device keeps its source", 
   expect(
     new ChannelNotificationForm("P", source).section("desktop").level.value,
   ).toBe("mention");
-  form.setLevel("push", "all");
+  form.setLevel("push", "all", true);
   expect(form.changes).toEqual({ push: "default" });
-  form.setLevel("push", "mention");
+  form.setLevel("push", "mention", true);
   expect(form.changes).toEqual({});
 });
 
@@ -45,7 +45,7 @@ test("a matching override survives edits to another field until explicitly reset
   form.setFollowThreads(true);
   expect(form.followThreads).toBe(true);
   expect(form.changes).toEqual({ channelAutoFollowThreads: "on" });
-  form.resetSection("desktop");
+  form.resetSection("desktop", true);
   expect(form.changes).toEqual({
     desktop: "default",
     desktopThreads: "default",
@@ -104,9 +104,9 @@ test("desktop sound keeps the stored melody when silenced, reset leaves phone al
   form.setSound("off");
   expect(form.changes).toEqual({ desktopSound: "off" });
   expect(form.sound.value).toBe("off");
-  form.resetSection("push");
+  form.resetSection("push", true);
   expect(form.sound.value).toBe("off");
-  form.resetSection("desktop");
+  form.resetSection("desktop", true);
   expect(form.sound).toEqual({
     value: "Hello",
     account: "Hello",
@@ -133,7 +133,7 @@ test("a silent account, missing settings and reopening honor each source", () =>
   expect(form.sound.value).toBe("Down");
   form.setSound("off");
   expect(form.changes).toEqual({});
-  form.setLevel("desktop", "all");
+  form.setLevel("desktop", "all", true);
   source.account.desktop = "mention";
   expect(form.section("desktop").level.account).toBe("none");
   const reopened = new ChannelNotificationForm("P", source);
@@ -168,7 +168,7 @@ test("enabled mode and melody inherit independently", () => {
     account: "off",
     inherited: false,
   });
-  form.resetSection("desktop");
+  form.resetSection("desktop", true);
   expect(form.sound).toEqual({ value: "off", account: "off", inherited: true });
   expect(form.changes).toEqual({ desktopSound: "default" });
 });
@@ -220,7 +220,7 @@ test("an inherited level ignores the saved reply flag in both polarities", () =>
     state: "ignored",
     mismatch: true,
   });
-  form.resetSection("desktop");
+  form.resetSection("desktop", true);
   expect(form.replies("desktop")).toMatchObject({
     checked: true,
     state: "default",
@@ -238,7 +238,7 @@ test("toggling replies under an inherited level pins the level explicitly", () =
   expect(form.changes).toEqual({ push: "mention" });
   expect(form.section("push").level.inherited).toBe(false);
   expect(form.replies("push")).toMatchObject({ checked: true, state: "own" });
-  form.setLevel("push", "mention");
+  form.setLevel("push", "mention", true);
   expect(form.changes).toEqual({ pushThreads: "default" });
 });
 
@@ -258,10 +258,10 @@ test("an own level reads default replies as off and stores them explicitly", () 
     account: { push: "all", pushThreads: "all" },
     channel: {},
   });
-  fresh.setLevel("push", "mention");
+  fresh.setLevel("push", "mention", true);
   expect(fresh.changes).toEqual({ push: "mention", pushThreads: "all" });
   expect(fresh.replies("push")).toMatchObject({ checked: true, state: "own" });
-  fresh.setLevel("push", "all");
+  fresh.setLevel("push", "all", true);
   expect(fresh.changes).toEqual({});
 });
 
@@ -283,7 +283,7 @@ test("a desktop account without replies blocks the channel; mobile does not", ()
   });
   form.setThreads("desktop", "all");
   expect(form.changes).toEqual({});
-  form.resetSection("desktop");
+  form.resetSection("desktop", true);
   expect(form.replies("desktop")).toMatchObject({
     locked: true,
     state: "locked",
@@ -317,8 +317,8 @@ test("group conversations keep stored reply flags when the level changes", () =>
     account: { push: "all", pushThreads: "all" },
     channel: { push: "none", pushThreads: "mention" },
   });
-  form.setLevel("push", "mention");
+  form.setLevel("push", "mention", true);
   expect(form.changes).toEqual({ push: "mention" });
-  form.setLevel("push", "all");
+  form.setLevel("push", "all", true);
   expect(form.changes).toEqual({ push: "default" });
 });

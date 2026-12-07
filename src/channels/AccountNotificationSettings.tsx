@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { isMobile } from "../build-platform";
 import { WindowSelect } from "../controls/WindowSelect";
 import type { EntryLanguage } from "../entry/language";
@@ -11,8 +12,6 @@ import {
 } from "./use-account-notification-form";
 import type { WorkspaceConnection } from "./use-workspace-read";
 
-export type { NotificationValues } from "./use-account-notification-form";
-
 function returnFocusToLevel(input: HTMLInputElement | null) {
   if (!input) return;
   return () => {
@@ -24,20 +23,8 @@ function returnFocusToLevel(input: HTMLInputElement | null) {
   };
 }
 
-function returnFocusToGroup(row: HTMLDivElement | null) {
-  if (!row) return;
-  return () => {
-    if (row.contains(row.ownerDocument.activeElement))
-      row
-        .closest("section")
-        ?.querySelector("h4")
-        ?.focus({ preventScroll: true });
-  };
-}
-
 export function AccountNotificationSettings({
   connection,
-  confirmed,
   delivery,
   collapsedThreads,
   online,
@@ -49,7 +36,6 @@ export function AccountNotificationSettings({
     WorkspaceConnection,
     "readOwnNotificationSettings" | "updateOwnNotification"
   >;
-  confirmed?: WeakMap<object, NotificationValues>;
   delivery?: ServerPolicy["notificationDelivery"];
   collapsedThreads: boolean;
   online: boolean;
@@ -61,12 +47,28 @@ export function AccountNotificationSettings({
   const { values, profile, available, failed, disabled, retry, save, changes } =
     useAccountNotificationForm(
       connection,
-      confirmed,
       online,
       delivery?.push === true,
       collapsedThreads,
       sessionIssue,
     );
+  const mobileHeading = useRef<HTMLHeadingElement>(null);
+  const mobileControl = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (delivery?.push === true) return;
+    const previous = mobileControl.current;
+    const heading = mobileHeading.current;
+    const active = heading?.ownerDocument.activeElement;
+    if (
+      previous &&
+      !previous.isConnected &&
+      heading &&
+      (active === heading.ownerDocument.body ||
+        active === heading.closest("dialog"))
+    )
+      heading.focus({ preventScroll: true });
+    mobileControl.current = null;
+  }, [delivery?.push]);
   const labels = notificationCopy[language];
   function deviceTitle(kind: string, title: string) {
     if (kind === "desktop" || kind === "desktopThreads")
@@ -260,39 +262,123 @@ export function AccountNotificationSettings({
   if (isMobile)
     groups.sort((a, b) => Number(b[2] === "push") - Number(a[2] === "push"));
   return (
-    <div className="settings-fields account-notifications">
-      {!online && (
-        <p role="status">
-          {ru ? "Нет подключения к серверу." : "You’re offline."}
-        </p>
-      )}
-      {online && failed && (
-        <div role="alert">
-          {ru
-            ? "Не удалось загрузить настройки."
-            : "Couldn’t load your settings."}{" "}
-          <button
-            type="button"
-            className="entry-secondary"
-            onClick={() => {
-              beforeRetry?.();
-              retry();
-            }}
-          >
-            {ru ? "Повторить" : "Retry"}
-          </button>
-        </div>
-      )}
-      {online && !failed && !values && (
-        <p role="status">{ru ? "Загружаем настройки…" : "Loading settings…"}</p>
-      )}
-      {values && (
-        <>
-          <p className="settings-note">
-            {ru
-              ? "Действуют во всех каналах с уведомлениями «по умолчанию». Свои настройки канала — в его меню."
-              : "Applies to channels using the account defaults. Change a channel’s notifications in its menu."}
+    <>
+      <div className="settings-fields account-notifications">
+        {!online && (
+          <p role="status">
+            {ru ? "Нет подключения к серверу." : "You’re offline."}
           </p>
+        )}
+        {online && failed && (
+          <div role="alert">
+            {ru
+              ? "Не удалось загрузить настройки."
+              : "Couldn’t load your settings."}{" "}
+            <button
+              type="button"
+              className="entry-secondary"
+              onClick={() => {
+                beforeRetry?.();
+                retry();
+              }}
+            >
+              {ru ? "Повторить" : "Retry"}
+            </button>
+          </div>
+        )}
+        {online && !failed && !values && (
+          <p role="status">
+            {ru ? "Загружаем настройки…" : "Loading settings…"}
+          </p>
+        )}
+        {values && (
+          <>
+            <p className="settings-note">
+              {ru
+                ? "Действуют во всех каналах с уведомлениями «по умолчанию». Свои настройки канала — в его меню."
+                : "Applies to channels using the account defaults. Change a channel’s notifications in its menu."}
+            </p>
+            {groups.map(([title, rows, route]) => {
+              if (route && delivery?.[route] !== true) {
+                const disabled = delivery?.[route] === false;
+                return (
+                  <section key={title}>
+                    <h4
+                      ref={route === "push" ? mobileHeading : undefined}
+                      tabIndex={route === "push" ? -1 : undefined}
+                    >
+                      {title}
+                    </h4>
+                    <p>
+                      {disabled
+                        ? ru
+                          ? "Доставка отключена администратором."
+                          : "Delivery is disabled by your administrator."
+                        : ru
+                          ? "Нет данных о доступности доставки на сервере."
+                          : "Server delivery status is unavailable."}
+                    </p>
+                  </section>
+                );
+              }
+              const known = rows.filter(([key]) => {
+                if (key !== "desktopSound" && values[key] === undefined)
+                  return false;
+                return available(key);
+              });
+              return (
+                known.length > 0 && (
+                  <section
+                    key={title}
+                    onFocusCapture={
+                      route === "push"
+                        ? (event) => {
+                            if (event.target instanceof HTMLElement)
+                              mobileControl.current = event.target;
+                          }
+                        : undefined
+                    }
+                  >
+                    <h4
+                      ref={route === "push" ? mobileHeading : undefined}
+                      tabIndex={route === "push" ? -1 : undefined}
+                    >
+                      {title}
+                    </h4>
+                    {known.map(([key, label]) => {
+                      if (key === "desktop" || key === "push")
+                        return <div key={key}>{level(key, label)}</div>;
+                      if (key === "desktopSound")
+                        return <div key={key}>{sound(label)}</div>;
+                      if (
+                        key === "desktopThreads" ||
+                        key === "pushThreads" ||
+                        key === "channel"
+                      )
+                        return <div key={key}>{toggle(key, label)}</div>;
+                      return (
+                        <dl key={key} className="settings-values">
+                          <div>
+                            <dt>{label}</dt>
+                            <dd>
+                              {(key !== "mentionKeys" &&
+                              Object.hasOwn(names, values[key] ?? "")
+                                ? names[values[key] ?? ""]
+                                : values[key]) || "—"}
+                            </dd>
+                          </div>
+                        </dl>
+                      );
+                    })}
+                  </section>
+                )
+              );
+            })}
+          </>
+        )}
+      </div>
+      {values && (
+        <div className="settings-notification-feedback">
           <div role="status" aria-live="polite" aria-atomic="true">
             {changes.map(({ change, title, status }) => {
               if (status === "pending")
@@ -341,71 +427,8 @@ export function AccountNotificationSettings({
                 </div>
               );
             })}
-          {groups.map(([title, rows, route]) => {
-            if (route && delivery?.[route] !== true) {
-              const disabled = delivery?.[route] === false;
-              return (
-                <section key={title}>
-                  <h4 tabIndex={route === "push" ? -1 : undefined}>{title}</h4>
-                  <p>
-                    {disabled
-                      ? ru
-                        ? "Доставка отключена администратором."
-                        : "Delivery is disabled by your administrator."
-                      : ru
-                        ? "Нет данных о доступности доставки на сервере."
-                        : "Server delivery status is unavailable."}
-                  </p>
-                </section>
-              );
-            }
-            const known = rows.filter(([key]) => {
-              if (key !== "desktopSound" && values[key] === undefined)
-                return false;
-              return available(key);
-            });
-            return (
-              known.length > 0 && (
-                <section key={title}>
-                  <h4 tabIndex={route === "push" ? -1 : undefined}>{title}</h4>
-                  {known.map(([key, label]) => {
-                    if (key === "desktop" || key === "push")
-                      return (
-                        <div
-                          key={key}
-                          ref={key === "push" ? returnFocusToGroup : undefined}
-                        >
-                          {level(key, label)}
-                        </div>
-                      );
-                    if (key === "desktopSound")
-                      return <div key={key}>{sound(label)}</div>;
-                    if (
-                      key === "desktopThreads" ||
-                      key === "pushThreads" ||
-                      key === "channel"
-                    )
-                      return <div key={key}>{toggle(key, label)}</div>;
-                    return (
-                      <dl key={key} className="settings-values">
-                        <div>
-                          <dt>{label}</dt>
-                          <dd>
-                            {(key !== "mentionKeys" &&
-                            Object.hasOwn(names, values[key] ?? "")
-                              ? names[values[key] ?? ""]
-                              : values[key]) || "—"}
-                          </dd>
-                        </div>
-                      </dl>
-                    );
-                  })}
-                </section>
-              )
-            );
-          })}
-        </>
+        </div>
       )}
-    </div>
+    </>
   );
 }

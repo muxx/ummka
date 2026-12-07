@@ -26,10 +26,7 @@ import type {
   WorkspacePreferences,
 } from "../mattermost/workspace-preferences";
 import { type SaveUpdateDrafts, UpdateSettings } from "../updates/AppUpdates";
-import {
-  AccountNotificationSettings,
-  type NotificationValues,
-} from "./AccountNotificationSettings";
+import { AccountNotificationSettings } from "./AccountNotificationSettings";
 import {
   AccountPreferenceSettings,
   accountPreferenceNames,
@@ -124,10 +121,9 @@ export default function WorkspaceSettings({
   preferences: WorkspacePreferences | null;
 }) {
   const compact = compactWindow || prefersActionSheet(compactWindow);
-  const [confirmed] = useState(() => ({
-    notifications: new WeakMap<object, NotificationValues>(),
-    security: new WeakMap<object, OwnAccountSecurity>(),
-  }));
+  const [confirmedSecurity] = useState(
+    () => new WeakMap<object, OwnAccountSecurity>(),
+  );
   const [results, setResults] = useState<PreferenceResult[]>([]);
   function feedback(key: string, title: string, saved: boolean) {
     const expires = Date.now() + workspaceFeedbackDuration;
@@ -318,12 +314,12 @@ export default function WorkspaceSettings({
             role={compact ? undefined : "tabpanel"}
             aria-labelledby={compact ? id : id + active}
             className="workspace-settings__panel"
+            data-notification-editor={active === "notifications" || undefined}
             data-appearance-editor={active === "appearance" || undefined}
           >
             {!compact && <h3>{text[active]}</h3>}
             {active === "notifications" && (
               <AccountNotificationSettings
-                confirmed={confirmed.notifications}
                 beforeRetry={focusSection}
                 delivery={server?.notificationDelivery}
                 collapsedThreads={preferences?.collapsedThreads === true}
@@ -352,7 +348,7 @@ export default function WorkspaceSettings({
             )}
             {active === "security" && (
               <SecurityPage
-                confirmed={confirmed.security}
+                confirmed={confirmedSecurity}
                 beforeRetry={focusSection}
                 workspace={workspace}
                 language={language}

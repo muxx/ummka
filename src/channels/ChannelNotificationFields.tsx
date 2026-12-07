@@ -144,7 +144,7 @@ function DeviceSection({
             className="notify-reset"
             aria-label={`${t.reset} · ${t[device]}`}
             onClick={() => {
-              form.resetSection(device);
+              form.resetSection(device, collapsed);
               setNotice("");
               changed();
               requestAnimationFrame(() =>
@@ -177,7 +177,7 @@ function DeviceSection({
             aria-describedby={title}
             checked={level.value === value}
             onChange={() => {
-              form.setLevel(device, value);
+              form.setLevel(device, value, collapsed);
               setNotice("");
               changed();
             }}

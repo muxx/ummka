@@ -21,6 +21,7 @@ type Change = {
 };
 
 // Reopening a window waits for all the selections already committed by this account.
+const confirmed = new WeakMap<Connection, NotificationValues>();
 const writes = new WeakMap<Connection, Promise<void>>();
 
 function displayValues(profile: NotificationValues, changes: Change[]) {
@@ -70,7 +71,6 @@ function canChange(
 
 export function useAccountNotificationForm(
   connection: Connection,
-  confirmed: WeakMap<object, NotificationValues> | undefined,
   online: boolean,
   pushEnabled: boolean,
   collapsedThreads: boolean,
@@ -100,7 +100,7 @@ export function useAccountNotificationForm(
   const [failed, setFailed] = useState(false);
   function accept(profile: NotificationValues) {
     latestProfile.current = profile;
-    confirmed?.set(connection, profile);
+    confirmed.set(connection, profile);
     setSnapshot({ connection, profile });
   }
   function readFailed(error: unknown) {
@@ -111,7 +111,7 @@ export function useAccountNotificationForm(
       issue === "unauthorized" ||
       issue === "forbidden"
     ) {
-      confirmed?.delete(connection);
+      confirmed.delete(connection);
       setSnapshot({ connection });
     }
     markReady(false);
@@ -134,11 +134,9 @@ export function useAccountNotificationForm(
       try {
         await writes.get(connection);
         if (controller.signal.aborted) return;
-        if (!online) {
-          const profile = confirmed?.get(connection);
-          if (profile) setSnapshot({ connection, profile });
-          return;
-        }
+        const cached = confirmed.get(connection);
+        if (cached) setSnapshot({ connection, profile: cached });
+        if (!online) return;
         const profile = await connection.readOwnNotificationSettings(
           controller.signal,
         );
@@ -153,11 +151,11 @@ export function useAccountNotificationForm(
     return () => {
       controller.abort();
     };
-  }, [connection, confirmed, online, attempt, sessionIssue]);
+  }, [connection, online, attempt, sessionIssue]);
   const profile =
     snapshot?.connection === connection
       ? snapshot.profile
-      : confirmed?.get(connection);
+      : confirmed.get(connection);
   const disabled = !online || !ready || !profile;
   function save(change: OwnNotificationChange, title: string) {
     const active = observer.current;
@@ -204,7 +202,7 @@ export function useAccountNotificationForm(
       try {
         const profile = await connection.updateOwnNotification(change);
         if (signal.aborted) {
-          confirmed?.set(connection, profile);
+          confirmed.set(connection, profile);
           return;
         }
         accept(profile);

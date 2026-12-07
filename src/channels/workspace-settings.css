@@ -58,11 +58,42 @@
   margin-bottom: 16px;
   font-size: 1.04rem;
 }
-.workspace-settings__panel[data-appearance-editor] {
+.workspace-settings__panel:is(
+  [data-appearance-editor],
+  [data-notification-editor]
+) {
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+}
+.workspace-settings__panel[data-notification-editor] .account-notifications {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+  overscroll-behavior: contain;
+}
+.settings-notification-feedback {
+  flex: none;
+  max-height: 35%;
+  overflow-y: auto;
+}
+.settings-notification-feedback:has(p, [role="alert"]) {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+  font-size: 0.875rem;
+}
+.settings-notification-feedback [role="alert"] {
+  color: var(--error);
+}
+.settings-notification-feedback .entry-secondary {
+  margin-inline-start: 8px;
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  padding: 4px 10px;
+  color: var(--accent);
 }
 .workspace-settings__panel .appearance-fields {
   flex: 1 1 auto;
@@ -228,7 +259,10 @@
   overflow: hidden;
 }
 .workspace-settings__body[data-compact]
-  .workspace-settings__panel[data-appearance-editor] {
+  .workspace-settings__panel:is(
+    [data-appearance-editor],
+    [data-notification-editor]
+  ) {
   flex: 1;
 }
 .workspace-settings__body[data-compact] nav {

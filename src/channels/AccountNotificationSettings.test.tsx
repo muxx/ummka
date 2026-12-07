@@ -144,7 +144,9 @@ test("retries the same selection and shows the confirmed melody on return", asyn
   const view = render(panel);
   fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
-  await screen.findByRole("alert");
+  const alert = await screen.findByRole("alert");
+  expect(alert.closest(".settings-notification-feedback")).toBeTruthy();
+  expect(alert.closest(".account-notifications")).toBeNull();
   expect(screen.getByRole("button", { name: "Sound Bing" })).toBeTruthy();
   screen.getByRole("button", { name: /^Retry/ }).focus();
   await userEvent.keyboard("{Enter}");
@@ -906,11 +908,9 @@ test("an issued change updates the offline cache even after its panel closes", a
     ),
   };
   const sessionIssue = vi.fn();
-  const cache = new WeakMap<object, typeof values>();
   const panel = (online: boolean) => (
     <AccountNotificationSettings
       connection={connection}
-      confirmed={cache}
       collapsedThreads
       language="en"
       online={online}
@@ -959,33 +959,44 @@ test("a mounted polite status region announces a choice from dispatch to confirm
   expect(status.textContent).toContain("Saved “Sound”");
 });
 
-test("revoking mobile delivery returns focus to its settings heading", async () => {
-  const connection = {
-    readOwnNotificationSettings: vi.fn(async () => ({ push: "mention" })),
-    updateOwnNotification: vi.fn(),
-  };
-  const issue = vi.fn();
-  const panel = (push: boolean) => (
-    <AccountNotificationSettings
-      connection={connection}
-      online
-      collapsedThreads
-      language="en"
-      sessionIssue={issue}
-      delivery={{ email: true, push }}
-    />
-  );
-  const view = render(panel(true));
-  const heading = await screen.findByRole("heading", { name: "Mobile" });
-  const section = heading.closest("section");
-  if (!section) throw new Error("Missing Mobile settings section");
-  const button = within(section).getByRole("button", {
-    name: /Notify me about/u,
-  });
-  button.focus();
-  view.rerender(panel(false));
-  expect(document.activeElement).toBe(heading);
-  expect(
-    within(section).getByText("Delivery is disabled by your administrator."),
-  ).toBeTruthy();
-});
+test.each(["trigger", "picker", "checkbox"])(
+  "revoking mobile delivery returns focus from the %s to its settings heading",
+  async (control) => {
+    const connection = {
+      readOwnNotificationSettings: vi.fn(async () => ({ push: "mention" })),
+      updateOwnNotification: vi.fn(),
+    };
+    const issue = vi.fn();
+    const panel = (push: boolean) => (
+      <AccountNotificationSettings
+        connection={connection}
+        online
+        collapsedThreads
+        language="en"
+        sessionIssue={issue}
+        delivery={{ email: true, push }}
+      />
+    );
+    const view = render(panel(true));
+    const heading = await screen.findByRole("heading", { name: "Mobile" });
+    const section = heading.closest("section");
+    if (!section) throw new Error("Missing Mobile settings section");
+    const button = within(section).getByRole("button", {
+      name: /Notify me about/u,
+    });
+    button.focus();
+    if (control === "picker") {
+      await userEvent.setup().keyboard("{Enter}");
+      expect(document.activeElement).toBe(screen.getByRole("listbox"));
+    } else if (control === "checkbox") {
+      within(section)
+        .getByRole("checkbox", { name: "Followed thread replies" })
+        .focus();
+    }
+    view.rerender(panel(false));
+    expect(document.activeElement).toBe(heading);
+    expect(
+      within(section).getByText("Delivery is disabled by your administrator."),
+    ).toBeTruthy();
+  },
+);

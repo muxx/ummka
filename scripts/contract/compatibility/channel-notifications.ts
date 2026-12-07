@@ -74,7 +74,7 @@ export async function checkPersonalNotificationUpdate(
     assert.equal(form.section("desktop").threads.inherited, true);
     assert.equal(form.section("desktop").threads.account, "all");
     assert.deepEqual(form.changes, {});
-    form.setLevel("desktop", "mention");
+    form.setLevel("desktop", "mention", true);
     form.setThreads("desktop", "mention");
     assert.deepEqual(form.changes, {
       desktop: "mention",
