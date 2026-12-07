@@ -187,10 +187,13 @@ export function UpdateSettings({
                 <input
                   type="checkbox"
                   checked={update.statistics.enabled}
-                  disabled={update.statistics.status === "saving"}
-                  onChange={(event) =>
-                    void update.saveStatistics(event.currentTarget.checked)
+                  aria-disabled={
+                    update.statistics.status === "saving" || undefined
                   }
+                  onChange={(event) => {
+                    if (update.statistics.status !== "saving")
+                      void update.saveStatistics(event.currentTarget.checked);
+                  }}
                 />{" "}
                 {ru
                   ? "Отправлять аналитику использования приложения"

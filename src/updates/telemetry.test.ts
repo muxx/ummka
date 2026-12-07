@@ -125,3 +125,29 @@ test("opt-out waits for a pending native write and removes the UUID before compl
   expect(sharesUpdateStatistics()).toBe(false);
   expect(post).not.toHaveBeenCalled();
 });
+
+test("a failed preference write keeps the installation identity for subsequent checks", async () => {
+  vi.stubEnv("UMMKA_POSTHOG_PROJECT_TOKEN", "test-token");
+  const post = vi.fn<typeof fetch>().mockResolvedValue(new Response());
+  vi.stubGlobal("fetch", post);
+  await captureUpdateCheck("automatic");
+  const write = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+  try {
+    await expect(setUpdateStatistics(false)).rejects.toMatchObject({
+      name: "QuotaExceededError",
+    });
+    expect(sharesUpdateStatistics()).toBe(true);
+    await captureUpdateCheck("manual");
+    const ids = post.mock.calls.map(
+      ([, options]) => JSON.parse(String(options?.body)).distinct_id,
+    );
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+  } finally {
+    write.mockRestore();
+  }
+});

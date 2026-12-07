@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChannelsFrame } from "../channels/ChannelsFrame";
@@ -575,10 +576,10 @@ test("reopening App settings during opt-out shows the pending save and its resul
     view.rerender(app(false));
     view.rerender(app(true));
     const box = screen.getByRole<HTMLInputElement>("checkbox");
-    expect(box.disabled).toBe(true);
+    expect(box.getAttribute("aria-disabled")).toBe("true");
     expect(box.checked).toBe(true);
     await act(async () => finish());
-    expect(box.disabled).toBe(false);
+    expect(box.hasAttribute("aria-disabled")).toBe(false);
     expect(box.checked).toBe(false);
     expect(telemetry.sharesUpdateStatistics()).toBe(false);
   } finally {
@@ -588,8 +589,14 @@ test("reopening App settings during opt-out shows the pending save and its resul
 });
 
 test("the app usage setting persists opt-out and manual updates remain available", async () => {
+  const user = userEvent.setup();
+  let rejectSave!: (error: Error) => void;
   vi.mocked(core.invoke)
-    .mockRejectedValueOnce(Error("Cannot remove identity"))
+    .mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        rejectSave = reject;
+      }),
+    )
     .mockResolvedValue(null);
   const configured = vi
     .spyOn(telemetry, "statisticsConfigured", "get")
@@ -605,13 +612,20 @@ test("the app usage setting persists opt-out and manual updates remain available
       name: "Share app usage analytics",
     });
     expect(box.checked).toBe(true);
-    fireEvent.click(box);
+    box.focus();
+    await user.keyboard(" ");
+    expect(box.disabled).toBe(false);
+    expect(box.getAttribute("aria-disabled")).toBe("true");
+    await user.keyboard(" ");
+    expect(core.invoke).toHaveBeenCalledTimes(1);
+    await act(async () => rejectSave(Error("Cannot remove identity")));
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Could not save this setting.",
     );
     expect(box.checked).toBe(true);
-    expect(box.disabled).toBe(false);
-    fireEvent.click(box);
+    expect(box.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(box);
+    await user.keyboard(" ");
     await waitFor(() => expect(box.checked).toBe(false));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(telemetry.sharesUpdateStatistics()).toBe(false);

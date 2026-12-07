@@ -33,11 +33,19 @@ function withIdentity<T>(operation: () => Promise<T>) {
 export function setUpdateStatistics(enabled: boolean) {
   preferenceRevision++;
   return withIdentity(async () => {
+    if ((localStorage.getItem(storageKey) !== "off") === enabled) return;
     if (enabled) {
-      localStorage.removeItem(storageKey);
-    } else {
+      // Finish any deletion interrupted by closing the app during opt-out.
       await invoke("update_statistics_identity", { action: "forget" });
-      localStorage.setItem(storageKey, "off");
+      localStorage.removeItem(storageKey);
+      return;
+    }
+    localStorage.setItem(storageKey, "off");
+    try {
+      await invoke("update_statistics_identity", { action: "forget" });
+    } catch (error) {
+      localStorage.removeItem(storageKey);
+      throw error;
     }
   });
 }

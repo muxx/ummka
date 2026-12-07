@@ -214,9 +214,11 @@
   min-width: 44px;
   min-height: 44px;
 }
+.workspace-settings[data-presentation="screen"] .settings-check {
+  min-height: 44px;
+}
 .workspace-settings[data-presentation="screen"]
   :is(
-    .settings-check,
     .appearance-modes button,
     .appearance-actions button,
     .settings-updates button,
