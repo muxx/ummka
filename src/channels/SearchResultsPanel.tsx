@@ -39,6 +39,15 @@ function placeSelector(id: string) {
   return id.endsWith(":name") ? "[data-search-place]" : "[data-search-result]";
 }
 
+function focusableResult(button: HTMLButtonElement | null | undefined) {
+  if (!button?.disabled) return button;
+  return button
+    .closest(".search-result-row")
+    ?.querySelector<HTMLButtonElement>(
+      'button:enabled:not([aria-disabled="true"])',
+    );
+}
+
 const subscribeNothing = () => () => {};
 const noResults = () => null;
 
@@ -236,11 +245,12 @@ export function SearchResultsPanel({
           (row.dataset.searchPlace ?? row.dataset.searchResult) ===
           destination.id,
       );
-    const row =
+    const row = focusableResult(
       exact ??
-      (destination &&
-        destination.index >= 0 &&
-        options?.item(Math.min(destination.index, options.length - 1)));
+        (destination && destination.index >= 0
+          ? options?.item(Math.min(destination.index, options.length - 1))
+          : null),
+    );
     if (pane && destination) pane.scrollTop = destination.scroll;
     if (pane && destination && row) {
       row.focus({ preventScroll: true });
@@ -293,7 +303,11 @@ export function SearchResultsPanel({
     );
     const result =
       matches?.item(waiting.rowCount) ?? matches?.item(matches.length - 1);
-    (tabAction.current ?? result ?? editButton.current)?.focus();
+    (
+      tabAction.current ??
+      focusableResult(result) ??
+      editButton.current
+    )?.focus();
   }, [loading, selected, editButton]);
   function requestTab(action: "more" | "retry") {
     if (!session || loading) return;

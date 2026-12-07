@@ -41,14 +41,14 @@ import {
   attachmentCopy,
   attachmentName,
   attachmentSize,
+  canOpenAttachment,
   cardFiles,
+  filePreview,
   hasDetails,
-  hasFilePreview,
   hiddenFiles,
   isPicture,
   isReadablePdf,
   type PublishedFile,
-  textFormat,
 } from "./post-attachment-cards.ts";
 import { ResultIcon } from "./ResultIcon.tsx";
 import { useImageAddress } from "./use-image-address.ts";
@@ -57,7 +57,10 @@ import "./published-attachments.css";
 import "./pdf-reader.css";
 
 type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
-  connection: Pick<TeamWorkspace["connection"], "readPostFiles"> &
+  connection: Pick<
+    TeamWorkspace["connection"],
+    "readPostFiles" | "canDecodeAttachments"
+  > &
     ReaderConnection &
     Partial<
       Pick<
@@ -153,6 +156,9 @@ export function useAttachmentWindow(
       previous: view?.previous,
       removeRow,
       finishStep,
+      canOpenFile(file: PublishedFile) {
+        return canOpenAttachment(file, connection);
+      },
       stepTo(from: Selection, button: HTMLButtonElement, fileId: string) {
         setView((current) =>
           current &&
@@ -310,7 +316,9 @@ function FileImage({
     [request, retry, workspace, file.id],
   );
   const { target, address, unavailable } = useImageAddress(
-    window?.connection.imageSources,
+    window?.connection.canDecodeAttachments
+      ? window.connection.imageSources
+      : undefined,
     source,
     window?.connection.lifetime,
     Boolean(onPresent),
@@ -509,7 +517,7 @@ export function AttachmentPreview({
     !online &&
     !known &&
     state.kind === "ready" &&
-    hasFilePreview(state.file)
+    filePreview(state.file, window.connection)
   ) {
     setCachedDescriptor(state);
     setState({ kind: "loading" });
@@ -569,9 +577,10 @@ export function AttachmentPreview({
         ? "idle"
         : "ready"
       : state.kind;
-  const pdf = displayed && isReadablePdf(displayed);
-  const picture = displayed && isPicture(displayed);
-  const format = displayed && textFormat(displayed);
+  const kind = displayed && filePreview(displayed, window.connection);
+  const pdf = kind === "pdf";
+  const picture = kind === "picture";
+  const format = kind === "md" || kind === "csv" ? kind : undefined;
   const readDocument = window.connection.readMessageDocument;
   const [raw, setRaw] = useState(false);
   const saveFile = window.connection.saveMessageFile;
@@ -584,7 +593,7 @@ export function AttachmentPreview({
   const context =
     previewContext ??
     (inThread ? `${text.inThread} ${window.roomTitle}` : window.roomTitle);
-  const preview = Boolean(pdf || picture || (format && readDocument));
+  const preview = !!kind;
   const [opening, setOpening] = useState<"pending" | "ready" | "failed">(
     "pending",
   );
@@ -1068,7 +1077,9 @@ export function PublishedAttachments({
       </p>
     );
   if (!files.length || !window) return null;
-  const pictures = files.filter(isPicture);
+  const pictures = window.connection.canDecodeAttachments
+    ? files.filter(isPicture)
+    : [];
   const onlyPictures = pictures.length === files.length;
   const gallery = onlyPictures && files.length > 1;
   const visible = gallery ? files.slice(0, 4) : files;
@@ -1117,7 +1128,8 @@ export function PublishedAttachments({
                 width: Math.min(width, (320 * width) / height),
                 "--photo-height": (100 * height) / width + "%",
               } as CSSProperties);
-          const downloadOnly = canDownload && save && !hasFilePreview(item);
+          const downloadOnly =
+            canDownload && save && !filePreview(item, window.connection);
           const tile = (activate?: () => void, disabled = false) => (
             <AttachmentButton
               compact
@@ -1232,7 +1244,8 @@ function AttachmentButton({
   const text = attachmentCopy[language];
   const name = attachmentName(item, index + 1, language);
   const [missing, setMissing] = useState<ReaderConnection>();
-  const pdf = isReadablePdf(item);
+  const pane = useContext(AttachmentWindow);
+  const pdf = pane?.connection.canDecodeAttachments && isReadablePdf(item);
   useEffect(() => {
     if (!offlineOwner || !pdf) return;
     try {
@@ -1251,7 +1264,7 @@ function AttachmentButton({
     <button
       type="button"
       id={buttonId}
-      disabled={disabled}
+      disabled={disabled || (pane != null && !pane.canOpenFile(item))}
       className="post-file"
       data-tooltip={compact ? name : undefined}
       data-tooltip-overflow={compact ? ".post-file-name" : undefined}
@@ -1398,7 +1411,7 @@ export function ChannelFilePreview({
     index >= 0 &&
     (["previous", "next"] as const).map((direction) => {
       const neighbor = list.files[index + (direction === "previous" ? -1 : 1)];
-      if (!neighbor || !hasFilePreview(neighbor)) return null;
+      if (!neighbor || !filePreview(neighbor, window.connection)) return null;
       const label =
         direction === "previous"
           ? language === "ru"

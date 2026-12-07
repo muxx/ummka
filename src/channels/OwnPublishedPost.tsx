@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { isMobile } from "../build-platform.ts";
+import { hasDocumentPicker, isMobile } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
@@ -526,7 +526,7 @@ export function OwnPostInlineEditor({
                             const next =
                               adjacent &&
                               owner?.querySelector<HTMLButtonElement>(
-                                `[data-retained-file="${CSS.escape(adjacent)}"] button`,
+                                `[data-retained-file="${CSS.escape(adjacent)}"] button:enabled:not([aria-disabled="true"])`,
                               );
                             (next || field.current).focus({
                               preventScroll: true,
@@ -575,6 +575,7 @@ export function OwnPostInlineEditor({
               tools={tools}
               disabled={locking}
               attachment={
+                hasDocumentPicker &&
                 files &&
                 upload.kind === "allowed" &&
                 !fileView?.denied && (
@@ -695,6 +696,7 @@ function RetainedFile({
       <button
         type="button"
         className="draft-attachment__name"
+        disabled={!pane?.canOpenFile(file ?? { id })}
         dir="auto"
         onClick={(e) => pane?.open(row, id, e.currentTarget)}
       >

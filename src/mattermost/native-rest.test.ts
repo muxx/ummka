@@ -1548,12 +1548,17 @@ test("opens a native account by installation and user ID", async () => {
     basePath: "https://chat.example.test/Team",
     userId,
   });
+  const supportsMediaActions = ["darwin", "android"].includes(
+    process.env.TAURI_ENV_PLATFORM ?? "",
+  );
+  expect(connection.canDecodeAttachments).toBe(supportsMediaActions);
   expect(Object.keys(connection).sort()).toEqual([
     "acquireOriginal",
     "addOwnPostAcknowledgement",
     "addOwnReaction",
     "applyChannelPostEvents",
     "basePath",
+    "canDecodeAttachments",
     "changeOwnMembership",
     "changeTeamChannelArchive",
     "checkChannelMember",
@@ -1601,7 +1606,7 @@ test("opens a native account by installation and user ID", async () => {
     "openCachedPdf",
     "openCardImageView",
     "openDraftFileWorkspace",
-    "openDraftPreview",
+    ...(supportsMediaActions ? ["openDraftPreview"] : []),
     ...(process.env.TAURI_ENV_PLATFORM === "android"
       ? ["openOriginalInViewer"]
       : []),
@@ -1649,7 +1654,7 @@ test("opens a native account by installation and user ID", async () => {
     "readManagedChannelCategories",
     "readMentionGroupCounts",
     "readMentionPeople",
-    "readMessageDocument",
+    ...(supportsMediaActions ? ["readMessageDocument"] : []),
     "readNamedChannelDestination",
     "readOwnChannelJoinRequest",
     "readOwnChannelMembership",
@@ -1729,7 +1734,7 @@ test("opens a native account by installation and user ID", async () => {
       ? ["saveAttachment", "saveCachedAttachment"]
       : []),
     "saveDraft",
-    "saveMessageFile",
+    ...(supportsMediaActions ? ["saveMessageFile"] : []),
     "searchChannelDirectory",
     "searchCustomEmoji",
     "searchMentionGroups",

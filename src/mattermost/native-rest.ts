@@ -12,7 +12,7 @@ import {
   ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
-import { isAndroid } from "../build-platform.ts";
+import { isAndroid, targetPlatform } from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import { accountBookmarkChanges } from "./account-bookmark-changes.ts";
 import {
@@ -1841,76 +1841,79 @@ export async function openAccountRestConnection(
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
-    async openDraftPreview(
-      workspace: number,
-      file: string,
-      signal: AbortSignal,
-    ) {
-      signal.throwIfAborted();
-      accountLifetime.signal.throwIfAborted();
-      const target = await invoke<{ id: string; workspace?: number }>(
-        "open_draft_preview",
-        { rid, workspace, file },
-      );
-      const operation = target.workspace;
-      if (operation !== undefined) {
-        const close = () => {
-          void invoke("close_message_media", { rid, operation }).catch(
-            () => {},
-          );
-        };
-        if (signal.aborted) close();
-        else signal.addEventListener("abort", close, { once: true });
-      }
-      signal.throwIfAborted();
-      return target;
-    },
-    readMessageDocument(
-      postId: string | null,
-      fileId: string,
-      online: boolean,
-      signal: AbortSignal,
-      workspace?: number,
-    ) {
-      accountLifetime.signal.throwIfAborted();
-      return withAbortSignals([signal, accountLifetime.signal], (active) =>
-        messageMediaOperation<string>(
-          rid,
-          "read_message_document",
-          { postId, fileId, online, workspace },
-          active,
-        ),
-      );
-    },
-    saveMessageFile(
-      postId: string | null,
-      fileId: string,
-      name: string,
-      online: boolean,
-      signal?: AbortSignal,
-      workspace?: number,
-    ) {
-      const owners = signal
-        ? [signal, accountLifetime.signal]
-        : [accountLifetime.signal];
-      return withAbortSignals(owners, async (active) => {
-        if (isAndroid || workspace !== undefined)
-          return messageMediaOperation<void>(
+    canDecodeAttachments: isAndroid || targetPlatform === "darwin",
+    ...((isAndroid || targetPlatform === "darwin") && {
+      async openDraftPreview(
+        workspace: number,
+        file: string,
+        signal: AbortSignal,
+      ) {
+        signal.throwIfAborted();
+        accountLifetime.signal.throwIfAborted();
+        const target = await invoke<{ id: string; workspace?: number }>(
+          "open_draft_preview",
+          { rid, workspace, file },
+        );
+        const operation = target.workspace;
+        if (operation !== undefined) {
+          const close = () => {
+            void invoke("close_message_media", { rid, operation }).catch(
+              () => {},
+            );
+          };
+          if (signal.aborted) close();
+          else signal.addEventListener("abort", close, { once: true });
+        }
+        signal.throwIfAborted();
+        return target;
+      },
+      readMessageDocument(
+        postId: string | null,
+        fileId: string,
+        online: boolean,
+        signal: AbortSignal,
+        workspace?: number,
+      ) {
+        accountLifetime.signal.throwIfAborted();
+        return withAbortSignals([signal, accountLifetime.signal], (active) =>
+          messageMediaOperation<string>(
             rid,
-            "save_message_media",
-            {
-              source:
-                workspace === undefined
-                  ? { kind: "attachment", postId, fileId }
-                  : { kind: "selected", workspace, file: fileId },
-            },
+            "read_message_document",
+            { postId, fileId, online, workspace },
             active,
-          );
-        return online
-          ? saveDesktopAttachment("server", rid, fileId, name, active)
-          : saveDesktopAttachment("cache", rid, fileId, name, active);
-      });
-    },
+          ),
+        );
+      },
+      saveMessageFile(
+        postId: string | null,
+        fileId: string,
+        name: string,
+        online: boolean,
+        signal?: AbortSignal,
+        workspace?: number,
+      ) {
+        const owners = signal
+          ? [signal, accountLifetime.signal]
+          : [accountLifetime.signal];
+        return withAbortSignals(owners, async (active) => {
+          if (isAndroid || workspace !== undefined)
+            return messageMediaOperation<void>(
+              rid,
+              "save_message_media",
+              {
+                source:
+                  workspace === undefined
+                    ? { kind: "attachment", postId, fileId }
+                    : { kind: "selected", workspace, file: fileId },
+              },
+              active,
+            );
+          return online
+            ? saveDesktopAttachment("server", rid, fileId, name, active)
+            : saveDesktopAttachment("cache", rid, fileId, name, active);
+        });
+      },
+    }),
     ...(import.meta.env.UMMKA_PLATFORM === "darwin" && {
       saveAttachment(
         fileId: string,

@@ -823,6 +823,61 @@ test("restores the second file for one post and keeps bookmarks without a post a
   expect(account.rememberTeamSearch).toHaveBeenCalledTimes(1);
 });
 
+test("file search keeps Show message when its host cannot open the result", async () => {
+  const { account } = fixture();
+  account.canDecodeAttachments = false;
+  account.readFileSearchPage
+    .mockResolvedValueOnce({
+      items: [
+        {
+          id: firstFile,
+          channelId: design,
+          postId: root.id,
+          name: "first.pdf",
+        },
+      ],
+      isEnd: false,
+      firstInaccessibleFileTime: 0,
+    })
+    .mockResolvedValueOnce({
+      items: [
+        {
+          id: secondFile,
+          channelId: design,
+          postId: root.id,
+          name: "second.pdf",
+        },
+      ],
+      isEnd: true,
+      firstInaccessibleFileTime: 0,
+    });
+  const results = await search();
+  fireEvent.click(await results.findByRole("button", { name: "Files" }));
+  const preview = await results.findByRole<HTMLButtonElement>("button", {
+    name: "first.pdf",
+  });
+  expect(preview.disabled).toBe(true);
+  fireEvent.click(preview);
+  expect(account.readChannelFile).not.toHaveBeenCalled();
+  const more = results.getByRole("button", { name: "Load more" });
+  more.focus();
+  fireEvent.click(more);
+  const nextJump = await results.findByRole("button", {
+    name: "Show message with file second.pdf",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(nextJump));
+
+  fireEvent.click(
+    results.getByRole("button", { name: "Show message with file first.pdf" }),
+  );
+  await waitFor(() =>
+    expect(account.readFileAnchor).toHaveBeenCalledWith(
+      firstFile,
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
 test.each(["pdf", "png"])(
   "previews a found %s through the authorized file without jumping to its message",
   async (ext) => {
@@ -4746,6 +4801,48 @@ test("opens scoped files from channel info and returns from the message to the s
   fireEvent.keyDown(window, { key: "Escape" });
   expect(document.activeElement).toBe(info);
 });
+
+test.each([true, false])(
+  "channel file pagination restores focus when PDF preview is unavailable (linked %s)",
+  async (linked) => {
+    const { account } = fixture();
+    account.canDecodeAttachments = false;
+    fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+    await screen.findByRole("heading", { level: 1, name: "Design" });
+    fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Channel files" }),
+    );
+    const panel = within(
+      await screen.findByRole("complementary", { name: "Channel files" }),
+    );
+    const more = await panel.findByRole("button", { name: "Show more files" });
+    account.readFileSearchPage.mockResolvedValueOnce({
+      items: [
+        {
+          id: secondFile,
+          channelId: design,
+          postId: linked ? root.id : null,
+          name: "second.pdf",
+        },
+      ],
+      isEnd: true,
+      firstInaccessibleFileTime: 0,
+    });
+    more.focus();
+    fireEvent.click(more);
+    const preview = await panel.findByRole<HTMLButtonElement>("button", {
+      name: "Open attachment second.pdf",
+    });
+    expect(preview.disabled).toBe(true);
+    const row = preview.closest("li");
+    if (!row) throw Error("Missing file row");
+    const expected = linked
+      ? within(row).getByRole("button", { name: "Go to message" })
+      : panel.getByRole("heading", { name: "Channel files" });
+    await waitFor(() => expect(document.activeElement).toBe(expected));
+  },
+);
 
 test("channel files discard loaded rows after removal and retry the same page on a connection error", async () => {
   const { account } = fixture();

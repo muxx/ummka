@@ -248,6 +248,18 @@ function BookmarkRow({
     row = useId();
   const t = bookmarkCopy[language],
     d = item.destination;
+  const file =
+    d.kind === "file" && d.fileName !== null
+      ? {
+          id: d.fileId,
+          name: d.fileName,
+          mimeType: d.fileMimeType ?? undefined,
+        }
+      : undefined;
+  const canOpen =
+    d.kind === "file"
+      ? file && attachments?.canOpenFile(file)
+      : navigation?.openBookmark;
   const detail =
     d.kind === "file"
       ? d.fileName === null
@@ -266,13 +278,11 @@ function BookmarkRow({
     </>
   );
   function open() {
-    if (!opener) return;
+    if (!opener || !canOpen) return;
     if (d.kind === "file") {
-      if (d.fileName === null || !attachments) return;
-      attachments.open(row, d.fileId, opener);
+      attachments?.open(row, d.fileId, opener);
     } else {
-      if (!navigation?.openBookmark) return;
-      navigation.openBookmark(
+      navigation?.openBookmark?.(
         d.kind === "board"
           ? { kind: "board", href: serverUrl.replace(/\/$/u, "") + d.path }
           : d,
@@ -281,16 +291,12 @@ function BookmarkRow({
     }
     setOpener(null);
   }
-  const unavailable =
-    d.kind === "file"
-      ? d.fileName === null || !attachments
-      : !navigation?.openBookmark;
   const actions: {
     icon: "open" | "file" | "edit" | "delete";
     label: string;
     run: () => void;
   }[] = [];
-  if (!unavailable)
+  if (canOpen)
     actions.push({
       icon: d.kind === "file" ? "file" : "open",
       label:
@@ -356,12 +362,12 @@ function BookmarkRow({
           actions={actions}
         />
       )}
-      {d.kind === "file" && d.fileName !== null && (
+      {file && (
         <ChannelFilePreview
           row={row}
-          file={{ id: d.fileId, name: d.fileName }}
+          file={file}
           language={language}
-          read={(s) => account.readChannelFile(channelId, d.fileId, s)}
+          read={(s) => account.readChannelFile(channelId, file.id, s)}
         />
       )}
     </li>

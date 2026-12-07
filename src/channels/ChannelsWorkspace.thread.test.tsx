@@ -390,6 +390,7 @@ function mount(
   ];
   const profileRefresh = mockedProfileRefresh(storedProfiles);
   const connection = {
+    canDecodeAttachments: buildPlatform.targetPlatform !== "linux",
     openCardImageView: vi.fn<Connection["openCardImageView"]>(),
     observeChannelEvents: vi
       .fn<Connection["observeChannelEvents"]>()
@@ -12098,6 +12099,19 @@ async function invokeOwnAction(
   return opener;
 }
 
+function mockNativeFilePicker() {
+  const platform = vi
+    .spyOn(buildPlatform, "targetPlatform", "get")
+    .mockReturnValue(isAndroid ? "android" : "darwin");
+  const picker = vi
+    .spyOn(buildPlatform, "hasDocumentPicker", "get")
+    .mockReturnValue(true);
+  onTestFinished(() => {
+    platform.mockRestore();
+    picker.mockRestore();
+  });
+}
+
 function readyEditFiles(retainedFileIds: string[] = []) {
   const close = vi.fn(async () => {});
   const file = {
@@ -12112,6 +12126,7 @@ function readyEditFiles(retainedFileIds: string[] = []) {
   } as const;
   const openEdit = vi.fn<DraftFileOwner["openEdit"]>(async () => {
     let attached = false;
+    let retained = [...retainedFileIds];
     return {
       choose: async () => {
         attached = true;
@@ -12119,12 +12134,13 @@ function readyEditFiles(retainedFileIds: string[] = []) {
       },
       read: async () => ({
         files: attached ? [file] : [],
-        retainedFileIds,
+        retainedFileIds: retained,
         channelDenial: null,
       }),
       startUpload: async () => file,
-      remove: async () => {
-        attached = false;
+      remove: async (id) => {
+        if (id === file.id) attached = false;
+        retained = retained.filter((old) => old !== id);
       },
       confirmUploadPolicy: async () => true,
       close,
@@ -12136,10 +12152,7 @@ function readyEditFiles(retainedFileIds: string[] = []) {
 test.each(["retained", "added"] as const)(
   "Escape from a %s attachment returns to the unsaved message edit",
   async (kind) => {
-    const overlay = vi
-      .spyOn(buildPlatform, "usesMacOSOverlay", "get")
-      .mockReturnValue(!isAndroid);
-    onTestFinished(() => overlay.mockRestore());
+    mockNativeFilePicker();
     const retained = kind === "retained" ? ["a".repeat(26)] : [];
     const { openEdit } = readyEditFiles(retained);
     const account = mount(true, true, {
@@ -12147,6 +12160,7 @@ test.each(["retained", "added"] as const)(
       directoryPermissions: [...ownPostRights, "upload_file"],
       fileActions: { openEdit },
     });
+    Object.assign(account.accountConnection, { saveMessageFile: vi.fn() });
     const pending =
       deferred<Awaited<ReturnType<Connection["readPostFiles"]>>>();
     account.readPostFiles.mockReturnValue(pending.promise);
@@ -12186,10 +12200,7 @@ test.each(["retained", "added"] as const)(
 );
 
 test("an unsaved post edit keeps its attached file while channel pages replace its row", async () => {
-  const overlay = vi
-    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
-    .mockReturnValue(!isAndroid);
-  onTestFinished(() => overlay.mockRestore());
+  mockNativeFilePicker();
   const { openEdit, close } = readyEditFiles();
   const account = mount(true, true, {
     directoryPermissions: [...ownPostRights, "upload_file"],
@@ -12529,6 +12540,7 @@ test.skipIf(!isAndroid).each(["channel", "thread"])(
 );
 
 test("the update waits for an inline ArrowUp edit and protects both composers throughout installation", async () => {
+  mockNativeFilePicker();
   const tearDown = [
     vi.spyOn(buildPlatform, "updatesFromGitHub", "get").mockReturnValue(true),
     vi
@@ -14760,7 +14772,106 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
 });
 
-test.skipIf(!isAndroid && !usesMacOSOverlay).each([true, false])(
+test.skipIf(buildPlatform.targetPlatform !== "linux")(
+  "Linux opens a recovered reply from Drafts and sends its stored revision without file selection",
+  async () => {
+    const choose = vi.fn<DraftFileOwner["choose"]>();
+    const { account, replyDraft } = mountVersionedReplyDraft(undefined, {
+      choose,
+    });
+    account.submitDraft.mockResolvedValue({
+      kind: "sending",
+      draft: { message: "", revision: "sent", clearedBySubmission: true },
+      completion: Promise.resolve({ kind: "confirmed" }),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Local reply draft/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Continue from this device" }),
+    );
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    await waitFor(() => expect(field.value).toBe(replyDraft.message));
+    const thread = screen.getByRole("complementary", { name: "Thread" });
+    fireEvent.click(
+      within(thread).getByRole("button", { name: "Send message" }),
+    );
+    await waitFor(() =>
+      expect(account.submitDraft).toHaveBeenCalledExactlyOnceWith({
+        channelId: general,
+        rootId: root.id,
+        revision: "r1",
+      }),
+    );
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(choose).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(buildPlatform.targetPlatform !== "linux")(
+  "Linux removes a retained file and saves the edit without offering file selection",
+  async () => {
+    const retained = ["a".repeat(26), "b".repeat(26)];
+    const files = retained.map((id, i) => ({
+      id,
+      name: i ? "second.zip" : "first.zip",
+      size: 25,
+    }));
+    const { openEdit } = readyEditFiles(retained);
+    const account = mount(true, true, {
+      contents: {
+        message: root.message,
+        attachments: { fileIds: retained, files },
+      },
+      directoryPermissions: [...ownPostRights, "upload_file"],
+      fileActions: { openEdit },
+    });
+    account.readPostFiles.mockResolvedValue(files);
+    account.editOwnPostMessage.mockResolvedValue({
+      ...localRoot(),
+      kind: "save",
+      message: root.message,
+      editAt: 300,
+      updateAt: 300,
+    });
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    expect(screen.queryByRole("button", { name: "Attach a file" })).toBeNull();
+    await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    if (!field.form) throw Error("Missing message editor");
+    const form = within(field.form);
+    expect(form.queryByRole("button", { name: "Attach a file" })).toBeNull();
+    const first = await form.findByRole("button", { name: "Remove first.zip" });
+    first.focus();
+    fireEvent.click(first);
+    const second = form.getByRole("button", { name: "Remove second.zip" });
+    await waitFor(() => expect(document.activeElement).toBe(second));
+    fireEvent.click(second);
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    await waitFor(() =>
+      expect(form.queryByRole("button", { name: /^Remove / })).toBeNull(),
+    );
+    expect(openEdit).toHaveBeenCalledExactlyOnceWith(
+      { channelId: general, postId: root.id },
+      retained,
+    );
+    fireEvent.click(form.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(account.editOwnPostMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: root.id }),
+        { message: root.message, fileIds: [] },
+        expect.any(AbortSignal),
+      ),
+    );
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
   "retry a failed initial draft read from the sidebar (online: %s)",
   async (online) => {
     const readWorkingDrafts = vi
@@ -14793,7 +14904,7 @@ test.skipIf(!isAndroid && !usesMacOSOverlay).each([true, false])(
   },
 );
 
-test.skipIf(!isAndroid && !usesMacOSOverlay)(
+test.skipIf(!buildPlatform.targetPlatform)(
   "the first working draft shows the sidebar entry and removing the last hides it",
   async () => {
     const draft = {
@@ -14836,9 +14947,12 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
   },
 );
 
-function mountVersionedReplyDraft(eventSlot?: {
-  current: OpenEventTarget | null;
-}) {
+function mountVersionedReplyDraft(
+  eventSlot?: {
+    current: OpenEventTarget | null;
+  },
+  fileActions?: { choose: DraftFileOwner["choose"] },
+) {
   const replyDraft = {
     channelId: general,
     rootId: root.id,
@@ -14888,6 +15002,7 @@ function mountVersionedReplyDraft(eventSlot?: {
   const adopt = vi.fn<DraftFileOwner["adoptWorkingServerDraft"]>();
   const account = mount(true, true, {
     eventSlot,
+    fileActions,
     workingDrafts: {
       readWorkingDrafts: async () => ({
         kind: "list",
@@ -14905,7 +15020,7 @@ function mountVersionedReplyDraft(eventSlot?: {
   return { account, replyDraft, adopt };
 }
 
-test.skipIf(!isAndroid && !usesMacOSOverlay)(
+test.skipIf(!buildPlatform.targetPlatform)(
   "a reply draft hides its point-read root while the initial thread page is pending",
   async () => {
     const { account } = mountVersionedReplyDraft();
@@ -14955,7 +15070,7 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
   },
 );
 
-test.skipIf(!isAndroid && !usesMacOSOverlay)(
+test.skipIf(!buildPlatform.targetPlatform)(
   "the sidebar Drafts entry opens an exact reply, then restores its source row and the badge",
   async () => {
     if (!isAndroid)
@@ -15118,7 +15233,7 @@ test.skipIf(!isAndroid).each(["row", "version", "channel"] as const)(
   },
 );
 
-test.skipIf(!isAndroid && !usesMacOSOverlay)(
+test.skipIf(!buildPlatform.targetPlatform)(
   "draft navigation does not open a hidden direct conversation in the sidebar",
   async () => {
     const direct = {
@@ -15217,7 +15332,7 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
   },
 );
 
-test.skipIf(!isAndroid && !usesMacOSOverlay)(
+test.skipIf(!buildPlatform.targetPlatform)(
   "a late draft thread lookup cannot replace a manually opened channel",
   async () => {
     const message = "Stay with the old draft";
@@ -19134,7 +19249,7 @@ test("a reconnect during sidebar preparation does not dispatch /leave in a direc
     "/leave",
   );
 });
-test.skipIf(!isAndroid && !usesMacOSOverlay).each([
+test.skipIf(!buildPlatform.targetPlatform).each([
   { kind: "D", selected: true },
   { kind: "G", selected: true },
   { kind: "D", selected: false },

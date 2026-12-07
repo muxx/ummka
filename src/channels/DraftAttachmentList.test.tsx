@@ -5,6 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useRef, useState } from "react";
 import { expect, test, vi } from "vitest";
 import type {
   ImageAddress,
@@ -147,6 +148,7 @@ test("a draft photo keeps its selected-file image grant when connectivity change
     lifetime: new AbortController().signal,
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
+    canDecodeAttachments: true,
     openCachedPdf: vi.fn(),
     openDraftPreview: vi.fn().mockResolvedValue({ id: file.id, workspace: 99 }),
     imageSources: { peek: () => address, acquire },
@@ -195,6 +197,8 @@ test("removing the pending draft preview returns Back to the composer", async ()
   const sibling = { ...file, id: "d".repeat(26), name: "sibling.md" };
   const connection = {
     readPostFiles: vi.fn(),
+    readMessageDocument: vi.fn(),
+    canDecodeAttachments: true,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     readChannelFile: vi.fn().mockImplementation(() => new Promise(() => {})),
@@ -219,6 +223,7 @@ test("a missing selected PDF asks for a new selection without fetching a server 
   };
   const connection = {
     readPostFiles: vi.fn(),
+    canDecodeAttachments: true,
     openCachedPdf: vi.fn().mockRejectedValue(new CachedPdfError("missing")),
     observeOriginal: vi.fn(),
     openDraftPreview: vi.fn().mockResolvedValue({ id: file.id, workspace: 99 }),
@@ -250,6 +255,7 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   const readMessageDocument = vi.fn().mockResolvedValue("# Draft contents");
   const connection = {
     readPostFiles: vi.fn(),
+    canDecodeAttachments: true,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     readMessageDocument,
@@ -306,10 +312,119 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   view.unmount();
 });
 
+test.each(["notes.md", "archive.zip", "manual.pdf", "photo.png"])(
+  "a recovered %s stays removable when its host has no reader or export command",
+  (name) => {
+    const file = { id: "f".repeat(26), name, size: 25 };
+    const connection = {
+      readPostFiles: vi.fn(),
+      canDecodeAttachments: false,
+      openCachedPdf: vi.fn(),
+      observeOriginal: vi.fn(),
+      readChannelFile: vi.fn(),
+    };
+    const view = render(
+      <DraftPreviewFixture connection={connection} file={file} />,
+    );
+    const scope = within(view.container);
+    const tile = scope.getByRole<HTMLButtonElement>("button", { name });
+    expect(tile.disabled).toBe(true);
+    fireEvent.click(tile);
+    expect(connection.readChannelFile).not.toHaveBeenCalled();
+    expect(
+      scope.getByRole<HTMLButtonElement>("button", { name: "Remove " + name })
+        .disabled,
+    ).toBe(false);
+  },
+);
+
+test("resolving an untyped draft as a PDF does not open a missing decoder", async () => {
+  const file = { id: "f".repeat(26), name: "manual", size: 25 };
+  const connection = {
+    canDecodeAttachments: false,
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    readMessageDocument: vi.fn(),
+    readChannelFile: vi.fn().mockResolvedValue({
+      postId: null,
+      file: { ...file, mimeType: "application/pdf" },
+    }),
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={file} />,
+  );
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: "manual" }),
+  );
+  await within(view.container).findByText("Couldn’t load the preview.");
+  expect(connection.readChannelFile).toHaveBeenCalledOnce();
+  expect(connection.openCachedPdf).not.toHaveBeenCalled();
+  expect(connection.readMessageDocument).not.toHaveBeenCalled();
+  expect(within(document.body).queryByRole("dialog")).toBeNull();
+});
+
+function DraftRemovalFixture() {
+  const first = { id: "a".repeat(26), name: "first.zip", size: 25 };
+  const next = { id: "b".repeat(26), name: "second.zip", size: 25 };
+  const [files, setFiles] = useState([first, next]);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const pane = useAttachmentWindow(
+    {
+      connection: {
+        canDecodeAttachments: false,
+        readPostFiles: vi.fn(),
+        openCachedPdf: vi.fn(),
+        observeOriginal: vi.fn(),
+      },
+      online: true,
+      sessionIssue: vi.fn(),
+    },
+    "c".repeat(26),
+    "General",
+  );
+  return (
+    <AttachmentWindow value={pane}>
+      <textarea aria-label="Draft" ref={field} />
+      <DraftAttachmentList
+        field={field}
+        channelId={"c".repeat(26)}
+        online
+        language="en"
+        thread={false}
+        files={files}
+        notice={null}
+        disabled={false}
+        remove={async (file) => {
+          setFiles((current) => current.filter((item) => item.id !== file.id));
+          return true;
+        }}
+        retry={async () => false}
+      />
+    </AttachmentWindow>
+  );
+}
+
+test("removing a recovered file focuses the next enabled action and then the draft field", async () => {
+  const view = within(render(<DraftRemovalFixture />).container);
+  const remove = view.getByRole("button", { name: "Remove first.zip" });
+  remove.focus();
+  fireEvent.click(remove);
+  const second = view.getByRole("button", { name: "Remove second.zip" });
+  await waitFor(() => expect(document.activeElement).toBe(second));
+  fireEvent.click(second);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      view.getByRole("textbox", { name: "Draft" }),
+    ),
+  );
+});
+
 test("a restored draft resolves the signed type of an extensionless document", async () => {
   const file = { id: "f".repeat(26), name: "runbook", size: 25 };
   const connection = {
     readPostFiles: vi.fn(),
+    canDecodeAttachments: true,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     readChannelFile: vi.fn().mockResolvedValue({
@@ -342,6 +457,7 @@ test("an open restored draft keeps its confirmed document offline and withdraws 
     .mockResolvedValue("# Private instructions");
   const connection = {
     readPostFiles: vi.fn(),
+    canDecodeAttachments: true,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     readChannelFile: vi

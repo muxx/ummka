@@ -136,6 +136,7 @@ pub(crate) fn grant_image_source<R: Runtime>(
     Ok(format!("{rid}/{grant}/{nonce}"))
 }
 
+#[cfg(any(target_os = "macos", target_os = "android"))]
 pub(super) async fn original_for_save<R: Runtime>(
     view: &Webview<R>,
     owner: &Arc<Session>,

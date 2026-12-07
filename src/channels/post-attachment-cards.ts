@@ -101,7 +101,7 @@ export function isPicture(file: PublishedFile) {
   );
 }
 
-export function textFormat(file: PublishedFile) {
+function textFormat(file: PublishedFile) {
   if (file.archived) return;
   const ext = fileExtension(file);
   if (ext === "md" || ext === "csv") return ext;
@@ -109,8 +109,27 @@ export function textFormat(file: PublishedFile) {
   if (file.mimeType === "text/csv") return "csv";
 }
 
-export function hasFilePreview(file: PublishedFile) {
-  return isPicture(file) || isReadablePdf(file) || Boolean(textFormat(file));
+type PreviewHost = {
+  canDecodeAttachments: boolean;
+  readMessageDocument?: unknown;
+  saveMessageFile?: unknown;
+};
+
+export function filePreview(file: PublishedFile, host: PreviewHost) {
+  if (host.canDecodeAttachments && isPicture(file)) return "picture";
+  if (host.canDecodeAttachments && isReadablePdf(file)) return "pdf";
+  return host.readMessageDocument ? textFormat(file) : undefined;
+}
+
+export function canOpenAttachment(file: PublishedFile, host: PreviewHost) {
+  // Resolve an untyped descriptor only if the host can act on its result.
+  return Boolean(
+    host.saveMessageFile ||
+      filePreview(file, host) ||
+      (!file.mimeType &&
+        !fileExtension(file) &&
+        (host.canDecodeAttachments || host.readMessageDocument)),
+  );
 }
 
 export function attachmentName(

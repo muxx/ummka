@@ -224,6 +224,7 @@ export function SearchFileResult({
     >
       <button
         type="button"
+        disabled={!viewer?.canOpenFile(row)}
         className="search-result-card search-file-open"
         id={previewRow}
         data-search-place={row.id + ":name"}
@@ -290,7 +291,7 @@ export function SearchFileResult({
           previewContext={where}
           row={previewRow}
           list={list}
-          file={{ id: row.id, name, hasPreviewImage: row.hasPreviewImage }}
+          file={row}
           language={language}
           read={(signal) => readFile(row.channelId ?? null, row.id, signal)}
         />

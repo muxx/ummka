@@ -764,10 +764,13 @@ fn remove_from_workspace(
     Ok(())
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, desktop))]
 mod tests;
 
-#[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
+#[cfg(all(
+    feature = "native-http-check",
+    any(all(test, target_os = "macos"), target_os = "android")
+))]
 pub(crate) mod checks;
 
 #[cfg(feature = "webview-check")]

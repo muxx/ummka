@@ -168,14 +168,22 @@ function AttachmentTile({
         label.uploading +
         " · 100 %"
       : undefined;
-  const image = isPicture({
+  const descriptor = {
     id: file.id,
     name,
     mimeType: selected?.document.mimeType ?? undefined,
-  });
+  };
+  const image = isPicture(descriptor);
+  const pane = useContext(AttachmentWindow);
+  const local = selected?.workspace !== undefined && upload?.kind !== "ready";
+  const canOpen =
+    pane?.canOpenFile(descriptor) &&
+    (!local || !!pane.connection.openDraftPreview);
+  const imagePreview =
+    image && imageAccount && (!pane || pane.connection.canDecodeAttachments);
   const content = (
     <>
-      {imageAccount && image ? (
+      {imagePreview ? (
         <DraftThumbnail account={imageAccount} file={file} />
       ) : (
         <DraftFileIcon name={image ? "image" : "document"} />
@@ -197,11 +205,12 @@ function AttachmentTile({
     <li
       className="draft-attachment"
       data-draft-file={file.id}
-      data-thumbnail={(Boolean(imageAccount) && image) || undefined}
+      data-thumbnail={Boolean(imagePreview) || undefined}
       data-state={active ? "uploading" : failed ? "failed" : "ready"}
     >
       <button
         className="draft-attachment__name"
+        disabled={!canOpen}
         type="button"
         aria-describedby={description ? status : undefined}
         onClick={(event) => open(event.currentTarget)}
@@ -430,7 +439,7 @@ export function DraftAttachmentList<File extends DraftAttachment>({
                       )
                     : undefined;
                   const button = tile?.querySelector<HTMLButtonElement>(
-                    "button.draft-attachment__name, button.draft-attachment__remove",
+                    'button:enabled:not([aria-disabled="true"])',
                   );
                   (button || input).focus({ preventScroll: true });
                 });

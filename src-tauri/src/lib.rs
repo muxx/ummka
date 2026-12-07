@@ -28,7 +28,6 @@ pub mod rest;
 mod rest_ipc;
 pub mod sessions;
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
 pub use rest_ipc::draft_files;
 mod system_presentation;
 #[cfg(any(feature = "webview-check", test))]
@@ -125,8 +124,11 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::media_save::open_draft_preview,
             #[cfg(any(target_os = "macos", target_os = "android"))]
             rest_ipc::media_save::prepare_message_media,
+            #[cfg(any(target_os = "macos", target_os = "android"))]
             rest_ipc::media_save::close_message_media,
+            #[cfg(any(target_os = "macos", target_os = "android"))]
             rest_ipc::media_save::save_message_media,
+            #[cfg(any(target_os = "macos", target_os = "android"))]
             rest_ipc::media_save::read_message_document,
             rest_ipc::image_resource::grant_image_source,
             rest_ipc::image_resource::image_source_result,
@@ -189,27 +191,18 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::draft_files::working::read_working_drafts,
             rest_ipc::draft_files::working::clear_working_server_draft,
             rest_ipc::draft_files::working::change_working_draft,
-            #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::open_draft_file_workspace,
-            #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::open_post_edit_files,
-            #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::close_post_edit_files,
             #[cfg(any(target_os = "android", target_os = "macos"))]
-            rest_ipc::draft_files::bridge::choose_draft_files,
+            rest_ipc::draft_files::bridge::selection::choose_draft_files,
             #[cfg(target_os="macos")]
-            rest_ipc::draft_files::bridge::paste_draft_image,
-            #[cfg(any(target_os = "android", target_os = "macos"))]
+            rest_ipc::draft_files::bridge::selection::paste_draft_image,
             rest_ipc::draft_files::bridge::read_draft_files,
-            #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::start_draft_file_upload,
-            #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::remove_draft_file,
-            #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::confirm_draft_file_upload_policy,
-            #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::stage_draft_post_with_files,
-            #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::close_draft_file_workspace,
             rest_ipc::image_pixels::prepare_attachment_image,
             rest_ipc::image_pixels::read_attachment_image,
