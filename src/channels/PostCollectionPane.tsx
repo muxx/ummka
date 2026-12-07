@@ -440,11 +440,10 @@ export function PostCollectionPane({
           heading={heading}
           load={() => void model.loadNewer()}
         />
-        {state.removing.length > 0 && (
-          <p className="collection-announcement" role="status">
-            {kind === "all" ? text.removing : text.unpinning}
-          </p>
-        )}
+        <span className="collection-announcement" role="status">
+          {state.removing.length > 0 &&
+            (kind === "all" ? text.removing : text.unpinning)}
+        </span>
         {restore?.index !== undefined && (
           <p
             className="collection-return-status"
@@ -685,7 +684,7 @@ export function PostCollectionPane({
             {nextFailed && canRead && !busy && (
               <button
                 type="button"
-                className="page-edge__action"
+                className="page-edge__action text-action"
                 ref={retry}
                 aria-label={text.retryEarlier}
                 onClick={() => {

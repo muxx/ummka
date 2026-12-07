@@ -33,6 +33,7 @@ import {
   usePrivateMessages,
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import * as fileDrop from "./use-composer-file-drop.ts";
 import type { ComposerCommandSource } from "./use-composer-suggestions.tsx";
@@ -527,6 +528,54 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   expect(next.searchCustomEmoji).not.toHaveBeenCalled();
   expect(connection.rememberRecentEmoji).toHaveBeenCalledOnce();
   expect(next.rememberRecentEmoji).not.toHaveBeenCalled();
+});
+
+test("the opening toolbar has no focusable help link before the draft is ready", async () => {
+  const { connection } = storage();
+  let resolve!: (value: ComposerDraft) => void;
+  connection.readDraft.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  connection.readSavedComposerPreferences.mockResolvedValue({
+    formattingBarHidden: { post: false, comment: null, edit: null },
+  });
+  const preferences = observeComposerFormatting({
+    ...connection,
+    subscribeToWorkspacePreferences: () => () => {},
+    updateFormattingBarPreference: vi.fn(),
+  });
+  try {
+    const view = render(
+      <ComposerFormattingPreferences value={preferences}>
+        <PublishedLinkNavigation
+          value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+        >
+          <DraftComposer {...inputs(connection)} />
+        </PublishedLinkNavigation>
+      </ComposerFormattingPreferences>,
+    );
+    await waitFor(() =>
+      expect(
+        view.container.querySelector(
+          ".draft-opening .composer-help-placeholder",
+        ),
+      ).toBeTruthy(),
+    );
+    expect(
+      view.container.querySelector(
+        ".draft-opening a, .draft-opening textarea:not(:disabled), .draft-opening button:not(:disabled)",
+      ),
+    ).toBeNull();
+    await act(async () => resolve({ message: "", revision: null }));
+    expect(
+      view.container.querySelector(".composer-markdown-help a"),
+    ).toBeTruthy();
+  } finally {
+    preferences.close();
+  }
 });
 
 test("switching again while storage opens keeps the new location in control", async () => {

@@ -446,7 +446,11 @@ function ActionDialog({
     }
     if (dismissed.current || !isCurrent()) return;
     dismiss();
-    scope.notify(anchor, message);
+    scope.notify(
+      anchor,
+      message,
+      message === text.copied ? "success" : "error",
+    );
   }
   const timestamp = postTime && (
     <PostTimestamp

@@ -235,6 +235,7 @@ function OpeningDraft({
       <div
         className="draft-wrap draft-opening"
         data-thread-attachments={attachments && rootId ? "" : undefined}
+        aria-busy="true"
         aria-hidden="true"
         inert
       >
@@ -245,13 +246,7 @@ function OpeningDraft({
             visible={formatting.hidden === false}
             disabled
           />
-          <textarea
-            rows={1}
-            readOnly
-            tabIndex={-1}
-            aria-label={label}
-            placeholder={label}
-          />
+          <textarea rows={1} disabled tabIndex={-1} aria-label={label} />
           <div className="draft-send-row">
             <ComposerToolButtons
               language={language}

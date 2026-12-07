@@ -1190,7 +1190,6 @@ function ThreadContent({
               <p className="timeline-empty">{text.empty}</p>
             )}
         </ThreadFeed>
-        {outgoing.feedback}
         {!inaccessible && !deletedRoot && (
           <HistoricalPrivateMessage notices={personal.nearby} locale={locale} />
         )}

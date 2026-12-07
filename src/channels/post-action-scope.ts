@@ -215,8 +215,8 @@ export function usePostActionScope(
       return () =>
         grant !== null && clipboardGrant.current === grant && isCurrent(origin);
     },
-    notify(origin: HTMLElement, message: string) {
-      if (isCurrent(origin)) reportFeedback(message, { route });
+    notify(origin: HTMLElement, message: string, tone?: "success" | "error") {
+      if (isCurrent(origin)) reportFeedback(message, { route, tone });
     },
     save(
       postId: string,

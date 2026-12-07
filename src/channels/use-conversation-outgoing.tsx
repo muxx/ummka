@@ -11,16 +11,11 @@ import { OutgoingRowActions } from "./OutgoingRowActions.tsx";
 import { outgoingCopy, outgoingDescription } from "./outgoing-copy.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import {
-  useWorkspaceFeedback,
-  WorkspaceFeedback,
-} from "./WorkspaceFeedback.tsx";
 import { channelPageSize, workspaceFailure } from "./workspace-data.ts";
 
 export type OutgoingAccount = Pick<
   WorkspaceConnection,
   | "rid"
-  | "lifetime"
   | "subscribeToPostActivity"
   | "readPendingPosts"
   | "retireDeliveredPosts"
@@ -95,7 +90,6 @@ export function useConversationOutgoing({
   sessionIssue,
 }: Props) {
   const [pages, setPages] = useState(1);
-  const feedback = useWorkspaceFeedback(connection, channelId);
   const retry = useRef<(() => void) | null>(null);
   const [slice, setSlice] = useState(emptySlice);
   const copy = outgoingCopy[locale];
@@ -236,7 +230,10 @@ export function useConversationOutgoing({
       return (
         <>
           {description && (
-            <small className="timeline-delivery">{description}</small>
+            <p className="timeline-delivery">
+              <strong>{description.title}</strong>
+              {description.detail && <> {description.detail}</>}
+            </p>
           )}
           <OutgoingRowActions
             key={JSON.stringify([
@@ -249,20 +246,12 @@ export function useConversationOutgoing({
             dismiss={connection.dismissPendingPost}
             resend={connection.resendPost}
             refresh={() => retry.current?.()}
-            notify={feedback.report}
             accepted={accepted}
             sessionIssue={sessionIssue}
           />
         </>
       );
     },
-    feedback: enabled && (
-      <WorkspaceFeedback
-        hidden={false}
-        notice={feedback.notice}
-        announcement={feedback.announcement}
-      />
-    ),
     localNotice: enabled && (
       <>
         {slice.failed && (

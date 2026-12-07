@@ -185,10 +185,16 @@ export function ComposerFormatRow({
         </button>
       ))}
       <span className="composer-markdown-help" data-tooltip={text.help}>
-        <PublishedPostLink target={markdownHelp} label={text.help}>
-          <Icon name="help" />
-          <span className="draft-announcement">{text.help}</span>
-        </PublishedPostLink>
+        {tools ? (
+          <PublishedPostLink target={markdownHelp} label={text.help}>
+            <Icon name="help" />
+            <span className="draft-announcement">{text.help}</span>
+          </PublishedPostLink>
+        ) : (
+          <span className="composer-help-placeholder">
+            <Icon name="help" />
+          </span>
+        )}
       </span>
     </fieldset>
   );

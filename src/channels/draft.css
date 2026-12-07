@@ -343,3 +343,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Match the ready toolbar without exposing actions during a draft read. */
+.draft-opening
+  .composer-tool-buttons
+  > button:disabled:not(.composer-preview-toggle),
+.draft-opening .composer-format-row button:disabled {
+  opacity: 1;
+}

@@ -5444,6 +5444,39 @@ test.runIf(isAndroid)(
   },
 );
 
+test.skipIf(isAndroid)(
+  "outgoing and published clipboard actions share one workspace notice",
+  async () => {
+    const write = fixtureClipboard();
+    mount(true, true, { pending: pendingCopyPost });
+    fireEvent.click(await screen.findByRole("button", { name: "Copy text" }));
+    await screen.findByText("Text copied.");
+    const open = await rowActions(root.message);
+    fireEvent.click(open);
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Copy link" }),
+    );
+    await screen.findByText("Message link copied.");
+    expect(
+      document.querySelectorAll('.workspace-feedback[data-shown="true"]'),
+    ).toHaveLength(1);
+    write.mockRejectedValueOnce(new Error("clipboard"));
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    await screen.findByText("Couldn’t copy the text.");
+    fireEvent.click(open);
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Copy link" }),
+    );
+    const success = await screen.findByText("Message link copied.");
+    expect(success.closest(".workspace-announcement")).toBeTruthy();
+    expect(
+      screen
+        .getByText("Couldn’t copy the text.")
+        .closest('.workspace-feedback[data-shown="true"]'),
+    ).toBeTruthy();
+  },
+);
+
 test.runIf(isAndroid).each([
   [
     "Copy link",

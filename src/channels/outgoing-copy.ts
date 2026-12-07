@@ -6,12 +6,14 @@ type State = ReturnType<
 const text = {
   en: {
     sending: "Sending…",
-    unknown: "Delivery unconfirmed. The message may have arrived.",
-    refused: "Not sent",
+    unknown: "Delivery unconfirmed.",
+    possiblyDelivered: "The message may have arrived.",
+    previousUnknown:
+      "It may have arrived before you signed in again. You can no longer retry it.",
+    refused: "Not sent.",
     retryRefused:
       "The server declined the retry. The first message may have arrived.",
-    previous:
-      "Your sign-in changed. This message belongs to your earlier session.",
+    previous: "You can no longer retry this message after signing in again.",
     offline: "You can check delivery when you’re back online.",
     readFailed: "Couldn’t update outgoing messages on this device.",
     retry: "Try again",
@@ -35,10 +37,13 @@ const text = {
   },
   ru: {
     sending: "Отправляется…",
-    unknown: "Доставка не подтверждена. Сообщение могло дойти.",
-    refused: "Не отправлено",
+    unknown: "Доставка не подтверждена.",
+    possiblyDelivered: "Сообщение могло дойти.",
+    previousUnknown:
+      "Сообщение могло дойти до повторного входа. Сейчас повторить отправку нельзя.",
+    refused: "Не отправлено.",
     retryRefused: "Сервер отклонил повтор. Первая отправка могла дойти.",
-    previous: "Вход в аккаунт сменился. Сообщение относится к прежнему входу.",
+    previous: "После повторного входа отправить это сообщение заново нельзя.",
     offline: "Проверить доставку можно, когда будет связь.",
     readFailed: "Не удалось обновить исходящие на устройстве.",
     retry: "Повторить",
@@ -66,8 +71,7 @@ export const outgoingCopy = text;
 
 export function outgoingDescription(state: State, locale: keyof typeof text) {
   const copy = text[locale];
-  if (state.kind === "delivered") return "";
-  if (state.kind === "sending") return copy.sending;
+  if (state.kind === "delivered" || state.kind === "sending") return null;
   const outcome = state.kind === "previousLogin" ? state.outcome : state;
   const refusal =
     outcome.kind === "refused" ? outcome.refusal : outcome.retryRefusal;
@@ -75,20 +79,24 @@ export function outgoingDescription(state: State, locale: keyof typeof text) {
     refusal?.code === "api.context.permissions.app_error"
       ? copy.noAccess
       : refusal?.message?.trim();
-  const label =
-    outcome.kind === "refused"
-      ? copy.refused
+  const previous = state.kind === "previousLogin";
+  const refused = outcome.kind === "refused";
+  const details = [
+    refused
+      ? undefined
       : refusal
         ? copy.retryRefused
-        : copy.unknown;
-  return [
-    label,
+        : previous
+          ? copy.previousUnknown
+          : copy.possiblyDelivered,
     issue,
-    state.kind === "previousLogin" ? copy.previous : null,
+    previous && (refused || refusal) ? copy.previous : undefined,
     state.kind === "unconfirmed" && state.actions.checkDelivery === false
       ? copy.offline
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" ");
+      : undefined,
+  ].filter(Boolean);
+  return {
+    title: refused ? copy.refused : copy.unknown,
+    detail: details.join(" "),
+  };
 }
