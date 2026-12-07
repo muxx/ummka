@@ -94,9 +94,8 @@
   }
 }
 .inbox-entry {
-  /* Keep the button itself in the tap target while WebKit skips offscreen contents. */
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto 66px;
+  -webkit-user-select: none;
+  user-select: none;
   position: relative;
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr);

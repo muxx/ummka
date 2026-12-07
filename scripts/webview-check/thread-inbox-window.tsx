@@ -365,6 +365,13 @@ export async function checkThreadInboxWindow(url: string) {
         getComputedStyle(preview).fontSize
     )
       throw Error("The thread preview should show a bold heading at body size");
+    const rowStyle = getComputedStyle(opener);
+    if (rowStyle.contentVisibility === "auto")
+      throw Error(
+        "A reordered thread row must paint without waiting for visibility tracking",
+      );
+    if (rowStyle.userSelect !== "none" && rowStyle.webkitUserSelect !== "none")
+      throw Error("Dragging across thread navigation must not select its text");
     await checkEnlargedMentionCount(opener);
     if (present) {
       await present.show();
