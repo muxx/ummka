@@ -271,6 +271,7 @@ import { readPostEditHistory } from "./post-edit-history.ts";
 import { readPrivateConversationRoster } from "./private-conversation-roster.ts";
 import { publishedCustomEmojiIds } from "./published-custom-emoji.ts";
 import { reconcileReadScopes } from "./read-reconciliation.ts";
+import { recentCustomStatuses } from "./recent-custom-statuses.ts";
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
 import {
@@ -3017,6 +3018,14 @@ export async function openAccountRestConnection(
     },
     readPostDestination(postId: string, signal?: AbortSignal) {
       return readWhileOpen(() => readPostDestination(posts, postId, signal));
+    },
+    readRecentCustomStatuses(signal?: AbortSignal) {
+      return withAccountLifetime(async (active) => {
+        const preferences = await readOwnPreferences(config, userId, {
+          signal: active,
+        });
+        return recentCustomStatuses(preferences);
+      }, signal);
     },
     readOwnCustomStatus(signal?: AbortSignal) {
       return withAccountLifetime(async (active) => {

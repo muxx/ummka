@@ -20,6 +20,7 @@ import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
 import {
   checkAccountNotifications,
+  checkCustomStatusEditor,
   checkOwnProfileEditor,
 } from "./own-profile-editor.ts";
 import { checkDesktopEditPaste } from "./own-published-post.ts";
@@ -1049,6 +1050,9 @@ export async function checkDesktopBack(port: string, server: string) {
   );
   await fixtureStep("browser-own-profile-editor", () =>
     checkOwnProfileEditor(host, channel, port),
+  );
+  await fixtureStep("browser-custom-status-editor", () =>
+    checkCustomStatusEditor(host, port),
   );
   await fixtureStep("browser-account-notifications", () =>
     checkAccountNotifications(host, channel, port),

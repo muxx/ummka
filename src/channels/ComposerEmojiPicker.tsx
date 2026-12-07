@@ -205,6 +205,7 @@ export function ComposerEmojiPicker({
   online,
   close,
   reaction,
+  title,
 }: {
   account: ComposerEmojiAccount;
   anchor: HTMLButtonElement;
@@ -212,6 +213,7 @@ export function ComposerEmojiPicker({
   language: EntryLanguage;
   online: boolean;
   close: (choice?: EmojiInsertion) => boolean;
+  title?: string;
   reaction?: {
     title: string;
     searchable: readonly Extract<EmojiGridEntry, { kind: "custom" }>[];
@@ -859,7 +861,7 @@ export function ComposerEmojiPicker({
     <EmojiPaletteDialog
       anchor={anchor}
       keyboard={keyboard}
-      title={reaction?.title ?? text.title}
+      title={reaction?.title ?? title ?? text.title}
       search={search}
       composing={composing}
       close={close}
@@ -997,7 +999,9 @@ export function ComposerEmojiPicker({
           ref={grid}
           role="grid"
           tabIndex={layout.rowCount ? 0 : -1}
-          aria-label={term ? text.results : (reaction?.title ?? text.title)}
+          aria-label={
+            term ? text.results : (reaction?.title ?? title ?? text.title)
+          }
           aria-rowcount={layout.rowCount}
           aria-colcount={columns}
           aria-activedescendant={selected && optionId(selected)}

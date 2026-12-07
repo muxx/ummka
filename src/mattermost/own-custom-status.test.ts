@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
 import {
   readOwnCustomStatus,
+  StatusEmojiNotFound,
   writeOwnCustomStatus,
 } from "./own-custom-status.ts";
 
@@ -112,4 +113,21 @@ test("accepts a text-only status with the canonical zero time and rejects an emp
     writeOwnCustomStatus(config, { ...status, duration: "one_hour" }),
   ).rejects.toThrow();
   expect(fetchApi).toHaveBeenCalledOnce();
+});
+
+test("identifies a removed custom emoji from Mattermost's refusal", async () => {
+  const config = new Configuration({
+    basePath,
+    fetchApi: async () =>
+      Response.json(
+        {
+          id: "api.custom_status.set_custom_statuses.emoji_not_found",
+          status_code: 400,
+        },
+        { status: 400 },
+      ),
+  });
+  await expect(
+    writeOwnCustomStatus(config, { emoji: "removed", text: "Focus" }),
+  ).rejects.toBeInstanceOf(StatusEmojiNotFound);
 });

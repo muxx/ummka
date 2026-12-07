@@ -3772,6 +3772,8 @@ export function webviewServers(
           "presence-back",
           "account-notifications-start",
           "account-notifications-finish",
+          "custom-status-start",
+          "custom-status-finish",
           "own-profile-start",
           "own-profile-finish",
           "own-profile-ime",
@@ -3914,6 +3916,17 @@ export function webviewServers(
         );
         delete liveVisibility.accountNotifications;
       }
+      visits.push(step);
+    } else if (
+      step === "custom-status-start" ||
+      step === "custom-status-finish"
+    ) {
+      assert(!visits.includes(step));
+      assert.equal(
+        Boolean(liveVisibility.customStatusActive),
+        step === "custom-status-finish",
+      );
+      liveVisibility.customStatusActive = step === "custom-status-start";
       visits.push(step);
     } else if (step === "own-profile-start" || step === "own-profile-finish") {
       assert(!visits.includes(step));
@@ -4968,6 +4981,12 @@ export function webviewServers(
         "ping-body",
       ];
       expected.push(
+        "custom-status-start",
+        "custom-status-finish",
+        "live-own-status-put",
+        "live-own-status-clear",
+        ...Array.from({ length: 4 }, () => "live-own-status-read"),
+        ...Array.from({ length: 2 }, () => "live-own-status-recent"),
         "account-notifications-start",
         "account-notifications-finish",
         "live-notification-write",

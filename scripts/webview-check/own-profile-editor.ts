@@ -8,6 +8,8 @@ async function nativeInput(
   step:
     | "account-notifications-start"
     | "account-notifications-finish"
+    | "custom-status-start"
+    | "custom-status-finish"
     | "own-profile-start"
     | "own-profile-finish"
     | "own-profile-ime"
@@ -227,6 +229,51 @@ export async function checkOwnProfileEditor(
       "Closing the profile changed the current channel draft or avatar focus",
     );
   await nativeInput(controlPort, "own-profile-finish");
+}
+
+export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
+  const ui = within(host);
+  const avatar = await ui.findByRole("button", { name: "Account" });
+  const click = (target: HTMLElement) =>
+    flushSync(() => fireEvent.click(target));
+  await nativeInput(port, "custom-status-start");
+  click(avatar);
+  click(await ui.findByRole("button", { name: "Set a custom status" }));
+  const form = within(await ui.findByRole("dialog", { name: "Custom status" }));
+  const preset = await form.findByRole("button", { name: /In a meeting/u });
+  await waitFor(() => {
+    if (preset.hasAttribute("disabled")) throw Error("Loading status");
+  });
+  click(preset);
+  const field = form.getByRole("textbox", { name: "Status" });
+  flushSync(() => fireEvent.change(field, { target: { value: "On duty" } }));
+  click(form.getByRole("button", { name: "Save" }));
+  await waitFor(() => {
+    if (ui.queryByRole("dialog", { name: "Custom status" }))
+      throw Error("Saving status");
+  });
+  click(avatar);
+  click(await ui.findByRole("button", { name: /On duty/u }));
+  const again = within(
+    await ui.findByRole("dialog", { name: "Custom status" }),
+  );
+  const clear = await again.findByRole("button", { name: "Clear status" });
+  await waitFor(() => {
+    if (clear.hasAttribute("disabled")) throw Error("Reading status");
+  });
+  click(clear);
+  await waitFor(() => {
+    if (ui.queryByRole("dialog", { name: "Custom status" }))
+      throw Error("Clearing status");
+  });
+  click(avatar);
+  await ui.findByRole("button", { name: "Set a custom status" });
+  click(
+    within(await ui.findByRole("dialog")).getByRole("button", {
+      name: "Close account menu",
+    }),
+  );
+  await nativeInput(port, "custom-status-finish");
 }
 
 export async function checkAccountNotifications(

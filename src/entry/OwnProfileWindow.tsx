@@ -1,4 +1,6 @@
+import "../controls/text-action.css";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCustomUserStatus } from "../channels/CustomUserStatus.tsx";
 import { ProfileCard } from "../channels/ProfileCard.tsx";
 import type { OwnPresence } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy.ts";
@@ -11,10 +13,12 @@ import {
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
 import type { EntryLanguage } from "./language.ts";
+import { OwnCustomStatusEditor } from "./OwnCustomStatusEditor.tsx";
 import { OwnProfileEditor } from "./OwnProfileEditor.tsx";
 import { OwnProfileHeading } from "./OwnProfileHeading.tsx";
 import { ownProfileCopy } from "./own-profile-copy.ts";
 import { type OwnProfile, profileFields } from "./own-profile-edit.ts";
+import { ownStatusCopy } from "./own-status-copy.ts";
 import "./own-profile.css";
 
 type Known = Pick<OwnProfile, "username" | "values">;
@@ -55,6 +59,7 @@ export function OwnProfileWindow({
   back,
   close,
   editorOnly = false,
+  announce,
 }: {
   workspace: TeamWorkspace;
   cached?: ChannelProfile;
@@ -63,6 +68,7 @@ export function OwnProfileWindow({
   back: () => void;
   close: () => void;
   editorOnly?: boolean;
+  announce?: (message: string) => void;
 }) {
   const { connection, online, userId, sessionIssue, policy } = workspace;
   const { server } = policy;
@@ -72,6 +78,12 @@ export function OwnProfileWindow({
   const edit = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   const viewedEditor = useRef(false);
+  const [customEditor, setCustomEditor] = useState(false);
+  const statusReturn = useRef(false);
+  const statusButton = useRef<HTMLButtonElement>(null);
+  const visibleStatus = useCustomUserStatus(cached, language);
+  const statusCopy = ownStatusCopy[language];
+  const customAllowed = server.value?.customUserStatusesEnabled === true;
   const [editor, setEditor] = useState(editorOnly);
   const [attempt, setAttempt] = useState(0);
   const [observation, setObservation] = useState<Observation>();
@@ -120,16 +132,19 @@ export function OwnProfileWindow({
   }, [connection, online, policyReady, loaded, attempt, server, sessionIssue]);
 
   useLayoutEffect(() => {
-    if (editor) return;
+    if (editor || (customEditor && customAllowed)) return;
     const node = dialog.current;
     node?.showModal();
-    const target = returning.current
-      ? edit.current
-      : node?.querySelector<HTMLHeadingElement>("h2");
+    const target = statusReturn.current
+      ? statusButton.current
+      : returning.current
+        ? edit.current
+        : node?.querySelector<HTMLHeadingElement>("h2");
+    statusReturn.current = false;
     returning.current = false;
     target?.focus({ preventScroll: true });
     return () => node?.close();
-  }, [editor]);
+  }, [editor, customEditor, customAllowed]);
 
   function returnToProfile() {
     if (editorOnly) {
@@ -138,6 +153,29 @@ export function OwnProfileWindow({
     }
     returning.current = true;
     setEditor(false);
+  }
+  if (customEditor && customAllowed) {
+    const returnToCard = () => {
+      statusReturn.current = true;
+      setCustomEditor(false);
+    };
+    return (
+      <OwnCustomStatusEditor
+        cached={visibleStatus}
+        workspace={workspace}
+        language={language}
+        timeZone={
+          cached?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+        }
+        back={returnToCard}
+        close={close}
+        announce={(message) => announce?.(message)}
+        completed={(cleared, detached) => {
+          announce?.(cleared ? statusCopy.cleared : statusCopy.saved);
+          if (!detached) returnToCard();
+        }}
+      />
+    );
   }
   if (editor) {
     return (
@@ -219,6 +257,18 @@ export function OwnProfileWindow({
         profile={cached?.id === userId ? cached : undefined}
         title={name ?? copy.mine}
         username={known.username ?? undefined}
+        statusAction={
+          customAllowed && (
+            <button
+              className="text-action"
+              ref={statusButton}
+              type="button"
+              onClick={() => setCustomEditor(true)}
+            >
+              {visibleStatus ? statusCopy.edit : statusCopy.set}
+            </button>
+          )
+        }
         note={note}
         language={language}
       >

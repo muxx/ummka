@@ -37,6 +37,7 @@ import { checkModalScroll } from "./modal-scroll.ts";
 import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
 import {
   checkAccountNotifications,
+  checkCustomStatusEditor,
   checkOwnProfileEditor,
 } from "./own-profile-editor.ts";
 import { checkOwnPublishedReply } from "./own-published-post.ts";
@@ -402,6 +403,9 @@ async function checkBrowserWorkspace(
   );
   await fixtureStep("browser-own-profile-editor", () =>
     checkOwnProfileEditor(host, townDraft, controlPort),
+  );
+  await fixtureStep("browser-custom-status-editor", () =>
+    checkCustomStatusEditor(host, controlPort),
   );
   await fixtureStep("browser-account-notifications", () =>
     checkAccountNotifications(host, townDraft, controlPort),
