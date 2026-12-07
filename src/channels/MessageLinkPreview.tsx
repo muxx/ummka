@@ -312,7 +312,7 @@ export function MessageLinkPreview({
   const label = card.title ?? (language === "ru" ? "Изображение" : "Image");
   const graphic = card.image && images && (
     <PublishedCardImage
-      key={images.revision}
+      key={JSON.stringify([images.postKey, card.image.url])}
       images={images}
       card={0}
       role="image"
@@ -340,21 +340,25 @@ export function MessageLinkPreview({
           {card.text && <p>{card.text}</p>}
         </>
       )}
-      {graphic &&
-      (embed.kind === "image" ||
-        (card.image?.metadata &&
-          card.image.metadata.width >= 150 &&
-          card.image.metadata.width / card.image.metadata.height >= 4 / 3)) ? (
+      {graphic && (
         <PostImageDisclosure
+          key={graphic.key}
+          retain={embed.kind === "opengraph"}
           language={language}
           postId={post.id}
           place="embed"
           label={label}
+          eligible={
+            embed.kind === "image" ||
+            Boolean(
+              card.image?.metadata &&
+                card.image.metadata.width >= 150 &&
+                card.image.metadata.width / card.image.metadata.height >= 4 / 3,
+            )
+          }
         >
           {graphic}
         </PostImageDisclosure>
-      ) : (
-        graphic
       )}
     </div>
   );

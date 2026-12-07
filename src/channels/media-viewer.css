@@ -81,6 +81,11 @@
   color: inherit;
   cursor: pointer;
 }
+.media-action--text {
+  width: auto;
+  padding-inline: 8px;
+  font: inherit;
+}
 .media-action:where(:not(:disabled, [aria-disabled="true"])):hover {
   background: color-mix(in srgb, currentColor 10%, transparent);
 }

@@ -10,6 +10,9 @@ import {
 } from "./image-frame.ts";
 import { isMattermostId } from "./model-fields.ts";
 
+export class CardImageTemporarilyUnavailable extends Error {}
+export class CardImagePostUnavailable extends Error {}
+
 export interface CardImageTarget {
   channelId: string;
   postId: string;
@@ -134,6 +137,16 @@ export async function openCardImageView(
         const result = await waitForImageRead(address.result(active), active);
         active.throwIfAborted();
         if (result?.status === 204) return null;
+        if (result?.status === 403)
+          throw new CardImagePostUnavailable("Post unavailable");
+        if (
+          result?.status === 409 ||
+          result?.status === 503 ||
+          result?.status === 504
+        )
+          throw new CardImageTemporarilyUnavailable(
+            "Card image temporarily unavailable",
+          );
         const meta = result?.picture;
         const format = meta && cardFormats[meta.format - 1];
         if (!decoded || result?.status !== 200 || !meta || !format)
@@ -141,6 +154,8 @@ export async function openCardImageView(
         retained = true;
         return {
           url: address.url,
+          image,
+          originalDigest: meta.originalDigest.join(","),
           ...(address.saveOriginal && { saveOriginal: address.saveOriginal }),
           format,
           sourceWidth: meta.sourceWidth,

@@ -57,9 +57,10 @@ function useMediaAction(identity?: string) {
 }
 
 type MediaSaveProps = {
-  save: (signal: AbortSignal) => Promise<unknown>;
+  save?: (signal: AbortSignal) => Promise<unknown>;
   language: EntryLanguage;
   name: string;
+  confirmation?: { label: string; retry?: () => void };
   tile?: (activate: () => void, disabled: boolean) => ReactNode;
 };
 
@@ -69,14 +70,27 @@ export function MediaSave(props: MediaSaveProps) {
   ) : null;
 }
 
-function MediaSaveButton({ save, language, name, tile }: MediaSaveProps) {
+function MediaSaveButton({
+  save,
+  language,
+  name,
+  tile,
+  confirmation,
+}: MediaSaveProps) {
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState("");
   const start = useMediaAction(name);
-  const label = (language === "ru" ? "Скачать " : "Download ") + name;
+  const label =
+    confirmation?.label ??
+    (language === "ru" ? "Скачать " : "Download ") + name;
   async function activate() {
     if (pending.current) return;
+    if (confirmation) {
+      confirmation.retry?.();
+      return;
+    }
+    if (!save) return;
     pending.current = true;
     const signal = start();
     setBusy(true);
@@ -103,14 +117,19 @@ function MediaSaveButton({ save, language, name, tile }: MediaSaveProps) {
     <>
       {tile?.(activate, busy)}
       <button
-        className="media-action"
+        className={
+          confirmation?.retry
+            ? "media-action media-action--text"
+            : "media-action"
+        }
         type="button"
         aria-label={label}
         title={label}
         disabled={busy}
+        aria-disabled={confirmation && !confirmation.retry ? true : undefined}
         onClick={activate}
       >
-        <MediaMark icon="download" />
+        {confirmation?.retry ? label : <MediaMark icon="download" />}
       </button>
       {error && (
         <small className="media-save-error" role="alert">

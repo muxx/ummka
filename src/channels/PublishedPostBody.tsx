@@ -538,7 +538,7 @@ function PublishedIntegrationCard({
       images &&
       resource && (
         <PublishedCardImage
-          key={images.revision}
+          key={JSON.stringify([images.postKey, resource.url])}
           images={images}
           card={index}
           role={role}
