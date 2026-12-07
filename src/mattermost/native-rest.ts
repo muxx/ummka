@@ -40,6 +40,10 @@ import {
   releaseErrorBody,
 } from "./account-directory-error.ts";
 import {
+  type AccountDisplaySetting,
+  writeAccountDisplaySetting,
+} from "./account-display-setting.ts";
+import {
   clearWorkingServerDraft,
   openDraftFileWorkspace,
   readDraftCollection,
@@ -122,6 +126,7 @@ import {
 import { createChannelMembershipChanges } from "./channel-membership-changes.ts";
 import {
   readChannelNotifications,
+  readOwnNotificationSettings,
   updateChannelNotifications,
 } from "./channel-notifications.ts";
 import {
@@ -223,6 +228,7 @@ import {
   acquireAccountOriginal,
   type OriginalAcquisitionOptions,
 } from "./original-acquisition.ts";
+import { readOwnAccountSecurity } from "./own-account-security.ts";
 import {
   type ExpectedChannelMembership,
   readOwnChannelMembership,
@@ -2520,6 +2526,12 @@ export async function openAccountRestConnection(
       });
     },
     ...accountChannelJoinRequests(config, userId, readWhileOpen),
+    readOwnNotificationSettings(signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => readOwnNotificationSettings(config, userId, active),
+        signal,
+      );
+    },
     readChannelNotifications(channelId: string, signal?: AbortSignal) {
       return readWhileOpen(
         () => readChannelNotifications(config, userId, channelId, signal),
@@ -2808,6 +2820,13 @@ export async function openAccountRestConnection(
       // The policy may change while the completed read is being delivered.
       return project(liveOwnProfilePolicy);
     },
+    readOwnAccountSecurity(signal?: AbortSignal) {
+      const active = accountSignal(signal);
+      return readWhileOpen(
+        () => readOwnAccountSecurity(config, userId, active),
+        active,
+      );
+    },
     async readAccountDirectory(signal?: AbortSignal) {
       signal?.throwIfAborted();
       const ticket = savedPosts.beginRead();
@@ -3030,6 +3049,15 @@ export async function openAccountRestConnection(
       if (!isRecentSchedulePreference(choice))
         throw new TypeError("Invalid Mattermost recent schedule preference.");
       return synchronizeRecentSchedule(choice, signal);
+    },
+    updateAccountDisplaySetting(
+      setting: AccountDisplaySetting,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) => writeAccountDisplaySetting(config, userId, setting, active),
+        signal,
+      );
     },
     updateSidebarDisplaySetting(
       setting: SidebarDisplaySetting,
