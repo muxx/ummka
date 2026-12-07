@@ -44,6 +44,11 @@ const HAS_TEAM: &str = "SELECT EXISTS(SELECT 1 FROM joined_team WHERE team_id = 
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 fn record_team_departure(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Result<()> {
+    // A sidebar started before departure must not publish after the account rejoins.
+    tx.execute(
+        "UPDATE sidebar_team SET pending=NULL WHERE team_id=?1",
+        [team],
+    )?;
     let order = super::posts::reserve_observation(tx)?;
     tx.execute(
         "INSERT INTO permalink_team_departure(team_id,observation) VALUES(?1,?2)

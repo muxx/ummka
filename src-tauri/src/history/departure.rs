@@ -12,8 +12,9 @@ pub struct ChannelMembershipUpdate {
 
 const BEGIN: &str = "INSERT INTO channel_membership_change(channel_id,team_id,pending)
     SELECT ?2,?1,randomblob(16) WHERE
-        EXISTS(SELECT 1 FROM sidebar_channel WHERE team_id=?1 AND channel_id=?2 AND kind IN ('O','P'))
-        OR EXISTS(SELECT 1 FROM channel_membership_change WHERE team_id=?1 AND channel_id=?2)
+        NOT EXISTS(SELECT 1 FROM channel_team_observation WHERE channel_id=?2 AND team_id IS NOT ?1)
+        AND (EXISTS(SELECT 1 FROM sidebar_channel WHERE team_id=?1 AND channel_id=?2 AND kind IN ('O','P'))
+        OR EXISTS(SELECT 1 FROM channel_membership_change WHERE team_id=?1 AND channel_id=?2))
     ON CONFLICT(channel_id) DO UPDATE SET pending=excluded.pending, observed_member=NULL
     WHERE team_id=excluded.team_id RETURNING pending";
 
@@ -45,8 +46,9 @@ impl AccountHistory {
     ) -> Result<Option<ChannelMembershipUpdate>, HistoryError> {
         let team = self.write(|tx| {
             let team: Option<String> = tx.query_row(
-                "SELECT team_id FROM joined_team WHERE name=?1 AND (
-                 EXISTS(SELECT 1 FROM channel_membership_change WHERE channel_id=?2 AND departed=1)
+                "SELECT team_id FROM joined_team t WHERE name=?1
+                 AND NOT EXISTS(SELECT 1 FROM channel_team_observation WHERE channel_id=?2 AND team_id IS NOT t.team_id)
+                 AND (EXISTS(SELECT 1 FROM channel_membership_change WHERE channel_id=?2 AND departed=1)
                  OR EXISTS(SELECT 1 FROM permalink_restriction WHERE channel_id=?2 AND post_id=''))",
                 params![team_name,channel], |row| row.get(0),
             ).optional()?;
