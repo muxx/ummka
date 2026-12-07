@@ -169,6 +169,7 @@ export function useThreadPaneRead(
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
         await inbox.confirmRead(outcome.mark, reply?.createAt);
+        return outcome.mark;
       }
       if (outcome.kind === "unknown") {
         if (!signal.aborted) handleError(outcome.error, visit);

@@ -186,29 +186,6 @@ export function openThreadInbox(
   >();
   const listeners = new Set<() => void>();
   const noUnreads = () => counts.value?.totalUnreadThreads === 0;
-  function displayedTotals(): Counts {
-    if (!previewRead || !counts.value) return counts;
-    const { id, through } = previewRead;
-    const row = pages[tab].rows?.find((row) => row.id === id);
-    if (!row?.unreadReplies || row.lastReplyAt > through) return counts;
-    return {
-      ...counts,
-      value: {
-        ...counts.value,
-        totalUnreadThreads: Math.max(0, counts.value.totalUnreadThreads - 1),
-        totalUnreadMentions: Math.max(
-          0,
-          counts.value.totalUnreadMentions - row.unreadMentions,
-        ),
-        totalUnreadUrgentMentions: row.isUrgent
-          ? Math.max(
-              0,
-              counts.value.totalUnreadUrgentMentions - row.unreadMentions,
-            )
-          : counts.value.totalUnreadUrgentMentions,
-      },
-    };
-  }
   const snapshot = () => ({
     tab,
     awaitingEarlier: requestedEarlier.has(tab),
@@ -222,7 +199,7 @@ export function openThreadInbox(
             status: "ready" as const,
           }
         : pages[tab],
-    totals: displayedTotals(),
+    totals: counts,
     closed,
   });
   let current = snapshot();

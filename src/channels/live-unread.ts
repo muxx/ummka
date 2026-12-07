@@ -70,10 +70,15 @@ export function adoptPostOrder<T extends { createAt: number }>(
   for (const [id, post] of ordered) posts.set(id, post);
 }
 
-export function createLiveUnread() {
+export function createLiveUnread(threadRoot?: string | null) {
   let state = empty;
-  let latestReply: TimedId | undefined;
-  const repliesAtLatestTime = new Set<string>();
+  // Only a posted address paired with a verified row can advance a live receipt.
+  const posted = new Set<string>();
+  type Arrival = TimedId & { order: number };
+  const arrivals = new Map<string, Arrival>();
+  let arrivalOrder = 0;
+  let confirmedAt = -1;
+  const confirmedTies = new Set<string>();
   let atEnd = true;
   let entry: string | null = null;
   let entrySettled = false;
@@ -170,7 +175,37 @@ export function createLiveUnread() {
 
   return {
     getSnapshot: () => state,
-    getLatestReply: () => latestReply,
+    getLatestReply(rows: readonly TimedId[]) {
+      let latest: Arrival | undefined;
+      for (const { id } of rows) {
+        const candidate = arrivals.get(id);
+        if (
+          candidate &&
+          (!latest ||
+            candidate.createAt > latest.createAt ||
+            (candidate.createAt === latest.createAt &&
+              candidate.order > latest.order))
+        )
+          latest = candidate;
+      }
+      return latest;
+    },
+    confirmReply(reply: TimedId) {
+      const confirmed = arrivals.get(reply.id);
+      if (!confirmed || confirmed.createAt < confirmedAt) return;
+      if (confirmed.createAt > confirmedAt) confirmedTies.clear();
+      confirmedAt = confirmed.createAt;
+      for (const [id, arrival] of arrivals) {
+        if (
+          arrival.createAt > confirmedAt ||
+          (arrival.createAt === confirmedAt && arrival.order > confirmed.order)
+        )
+          continue;
+        if (arrival.createAt === confirmedAt) confirmedTies.add(id);
+        arrivals.delete(id);
+      }
+      for (const listener of listeners) listener();
+    },
     positionEntry(post: Pick<LocalPost, "id" | "rootId" | "createAt"> | null) {
       if (entrySettled || (post?.id ?? null) === entry) return;
       const boundary = new Map(state.boundary);
@@ -236,7 +271,19 @@ export function createLiveUnread() {
       const boundary = new Map(
         [...state.boundary].filter(([id, post]) => readable(id, post)),
       );
-      if (boundary.size === state.boundary.size) return;
+      const priorArrivals = arrivals.size;
+      if (threadRoot) {
+        for (const id of posted)
+          if (isPostHidden(unavailable, id, threadRoot)) posted.delete(id);
+        for (const [id, arrival] of arrivals)
+          if (!readable(id, { rootId: threadRoot, createAt: arrival.createAt }))
+            arrivals.delete(id);
+      }
+      if (boundary.size === state.boundary.size) {
+        if (priorArrivals !== arrivals.size)
+          for (const listener of listeners) listener();
+        return;
+      }
       publish({
         boundary,
         fresh: new Map([...state.fresh].filter(([id]) => boundary.has(id))),
@@ -264,7 +311,7 @@ export function createLiveUnread() {
           id,
           episodePosts.get(id)?.createAt ?? observed.get(id) ?? knownTail,
         );
-      const wasRemoved = (id: string, { rootId }: PostStamp) =>
+      const wasRemoved = (id: string, { rootId }: Pick<PostStamp, "rootId">) =>
         removed.has(id) || (rootId !== null && removed.has(rootId));
       const created = new Map(
         addresses
@@ -292,25 +339,55 @@ export function createLiveUnread() {
         readable(row.id, row) &&
         (awaitingAddress(row.id) ||
           (!observed.has(row.id) && row.createAt >= knownTail));
-      const previousReply = latestReply;
-      for (const row of received) {
-        if (
-          !row.rootId ||
-          row.userId === userId ||
-          !readable(row.id, row) ||
-          wasRemoved(row.id, row) ||
-          created.get(row.id) !== row.rootId ||
-          (signed && (!latest || !eligible(row))) ||
-          (latestReply && row.createAt < latestReply.createAt)
-        )
-          continue;
-        if (row.createAt !== latestReply?.createAt) repliesAtLatestTime.clear();
-        if (repliesAtLatestTime.has(row.id)) continue;
-        repliesAtLatestTime.add(row.id);
-        latestReply = { id: row.id, createAt: row.createAt };
+      if (threadRoot) {
+        const priorSize = arrivals.size;
+        const priorOrder = arrivalOrder;
+        for (const id of removed) {
+          if (id === threadRoot) {
+            posted.clear();
+            arrivals.clear();
+          } else {
+            posted.delete(id);
+            arrivals.delete(id);
+          }
+        }
+        for (const [id, rootId] of created)
+          if (
+            !signed &&
+            rootId === threadRoot &&
+            !wasRemoved(id, { rootId }) &&
+            !isPostHidden(unavailable, id, rootId) &&
+            !arrivals.has(id) &&
+            !confirmedTies.has(id)
+          )
+            posted.add(id);
+        for (const row of received) {
+          const addressed = posted.delete(row.id);
+          const recovered =
+            signed &&
+            source.kind === "recovered-page" &&
+            latest &&
+            eligible(row);
+          if (
+            (!addressed && !recovered) ||
+            row.rootId !== threadRoot ||
+            row.userId === userId ||
+            !readable(row.id, row) ||
+            wasRemoved(row.id, row) ||
+            arrivals.has(row.id) ||
+            row.createAt < confirmedAt ||
+            confirmedTies.has(row.id)
+          )
+            continue;
+          arrivals.set(row.id, {
+            id: row.id,
+            createAt: row.createAt,
+            order: ++arrivalOrder,
+          });
+        }
+        if (arrivals.size !== priorSize || arrivalOrder !== priorOrder)
+          for (const listener of listeners) listener();
       }
-      if (latestReply !== previousReply)
-        for (const listener of listeners) listener();
       const firstAddress = received.findIndex(
         (row) => created.has(row.id) && eligible(row),
       );
@@ -356,8 +433,8 @@ export function createLiveUnread() {
     },
     denyAccess() {
       entry = null;
-      latestReply = undefined;
-      repliesAtLatestTime.clear();
+      posted.clear();
+      arrivals.clear();
       addressed.clear();
       episodePosts.clear();
       atEnd = true;

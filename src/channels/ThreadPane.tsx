@@ -569,17 +569,16 @@ function ThreadContent({
   );
   const arrival = useSyncExternalStore(
     liveUnread?.subscribe ?? noSubscription,
-    liveUnread?.getLatestReply ?? noReview,
+    () => liveUnread?.getLatestReply(state.replies),
   );
   const replyToRead =
-    arrival &&
-    (!manual?.mark || arrival.createAt > manual.mark.lastViewedAt) &&
-    state.replies.some((row) => row.id === arrival.id)
+    arrival && (!manual?.mark || arrival.createAt > manual.mark.lastViewedAt)
       ? arrival
       : undefined;
-  const mark = useEffectEvent((signal: AbortSignal) =>
-    confirmView?.(signal, replyToRead),
-  );
+  const mark = useEffectEvent(async (signal: AbortSignal) => {
+    const confirmed = await confirmView?.(signal, replyToRead);
+    if (confirmed && replyToRead) liveUnread?.confirmReply(replyToRead);
+  });
   const [opened, setOpened] = useState<Reader>();
   const missingMembership = manual?.status === "checked" && !manual.mark;
   const observed = review?.mark;

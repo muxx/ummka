@@ -3333,14 +3333,10 @@ export function ChannelsWorkspace({
     inbox.visible,
   ]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Unread replies belong to this open thread visit.
-  const threadUnread = useMemo(createLiveUnread, [
-    connection,
-    team.id,
-    paneId,
-    eventRoot,
-    currentMode,
-    inbox.visible,
-  ]);
+  const threadUnread = useMemo(
+    () => createLiveUnread(eventRoot),
+    [connection, team.id, paneId, eventRoot, currentMode, inbox.visible],
+  );
   const reserveSignedChannelPage = useEffectEvent(
     (rows: readonly ChannelPostChange[], order?: readonly string[]) => {
       const before = timeline.getSnapshot().page;

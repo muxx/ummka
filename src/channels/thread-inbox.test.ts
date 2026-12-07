@@ -1500,3 +1500,30 @@ test("a local confirmation reissues the remote refresh for an adjacent thread", 
   expect(account.readFollowedThreads).toHaveBeenCalledTimes(3);
   view.close();
 });
+
+test("a pending live row never subtracts a second read from signed team totals", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a, b]));
+  await view.show("followed");
+  const finish = view.previewReadRow(a.id, a.lastReplyAt);
+  const remaining = {
+    ...totals,
+    totalUnreadThreads: 1,
+    totalUnreadMentions: 1,
+  };
+  account.readFollowedThreadTotals.mockResolvedValue(remaining);
+  const delayed = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(delayed.promise);
+  const refresh = view.refreshReadState();
+  try {
+    await vi.waitFor(() =>
+      expect(view.getSnapshot().totals.status).toBe("ready"),
+    );
+    expect(view.getSnapshot().totals.value).toEqual(remaining);
+    expect(view.getSnapshot().previewRead?.id).toBe(a.id);
+  } finally {
+    delayed.resolve(page([a, b]));
+    await refresh;
+    finish?.();
+  }
+});
