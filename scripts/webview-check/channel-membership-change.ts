@@ -44,14 +44,14 @@ export async function checkMembershipChanges(
     invoke<boolean>("apply_channel_membership_change", { rid, receipt });
   const release = (rid: number, receipt: number) =>
     invoke<void>("release_channel_membership_change", { rid, receipt });
-  async function expectUnknown(result: Promise<unknown>) {
+  async function expectFailure(result: Promise<unknown>, reason: string) {
     try {
       await result;
     } catch (cause) {
-      if (cause === "unknown_membership_change") return;
+      if (cause === reason) return;
       throw cause;
     }
-    throw Error("An unrelated or released receipt was accepted");
+    throw Error(`Expected ${reason} from membership change`);
   }
   try {
     await publish({
@@ -62,10 +62,11 @@ export async function checkMembershipChanges(
         { ...template, id: direct, kind: "D" },
       ],
     });
-    if (
-      (await begin(account, "leave", direct)) !== null ||
-      (await begin(account, "leave", channelId, "x".repeat(26))) !== null
-    )
+    await expectFailure(
+      begin(account, "leave", channelId, "x".repeat(26)),
+      "invalid_directory",
+    );
+    if ((await begin(account, "leave", direct)) !== null)
       throw Error("An unrelated channel obtained a membership receipt");
     const location = { channelId };
     const text = "draft in the departing fixture channel";
@@ -78,7 +79,10 @@ export async function checkMembershipChanges(
 
     const released = await known(account, "leave");
     await release(account.rid, released);
-    await expectUnknown(apply(account.rid, released));
+    await expectFailure(
+      apply(account.rid, released),
+      "unknown_membership_change",
+    );
     const earlier = await known(account, "leave");
     const latest = await known(peer, "join");
     if (!(await apply(peer.rid, latest)) || (await apply(account.rid, earlier)))
@@ -91,8 +95,11 @@ export async function checkMembershipChanges(
     await release(account.rid, earlier);
 
     const leaving = await known(account, "leave");
-    await expectUnknown(apply(peer.rid, leaving));
-    await expectUnknown(release(peer.rid, leaving));
+    await expectFailure(apply(peer.rid, leaving), "unknown_membership_change");
+    await expectFailure(
+      release(peer.rid, leaving),
+      "unknown_membership_change",
+    );
     if (
       !(await apply(account.rid, leaving)) ||
       (await apply(account.rid, leaving))
@@ -128,16 +135,14 @@ export async function checkMembershipChanges(
     )
       throw Error("A fresh editor could not save after rejoining");
     const target = { kind: "channel", id: channelId, teamId } as const;
-    const wrong = await account.changeOwnMembership(
-      { ...target, teamId: "x".repeat(26) },
-      "leave",
+    await expectFailure(
+      account.changeOwnMembership(
+        { ...target, teamId: "x".repeat(26) },
+        "leave",
+      ),
+      "invalid_directory",
     );
-    if (
-      wrong.kind !== "applied" ||
-      !("local" in wrong) ||
-      wrong.local !== "notTracked" ||
-      (await peer.readDraft(location)).message !== "after rejoin"
-    )
+    if ((await peer.readDraft(location)).message !== "after rejoin")
       throw Error("A membership write for another team affected local history");
 
     const firstJoin = await account.changeOwnMembership(

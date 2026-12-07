@@ -1348,3 +1348,297 @@ fn signed_channel_events_refresh_one_joined_catalog_for_each_known_channel() {
     })
     .unwrap();
 }
+
+#[test]
+fn moved_channel_keeps_its_new_team_across_crossed_reads_and_roster_cleanup() {
+    for departed in [TEAM, OTHER] {
+        let root = tempdir().unwrap();
+        let mut db = open(root.path());
+        teams(&mut db, &[TEAM, OTHER]);
+        let mut data = sidebar(2);
+        data.channels[1].kind = "P".into();
+        let channel = &data.channels[1].id;
+        save(&mut db, TEAM, &data);
+        let pending = db
+            .begin_channel_membership_update(TEAM, channel)
+            .unwrap()
+            .unwrap();
+        let earlier = db.begin_sidebar_load(TEAM).unwrap().unwrap();
+        let moved = db.begin_sidebar_load(OTHER).unwrap().unwrap();
+        let moved_order = moved.observation;
+        assert!(db.store_sidebar(moved, &data).unwrap());
+        assert!(db.store_sidebar(earlier, &data).unwrap());
+        assert!(
+            !db.finish_channel_membership_update(&pending, false)
+                .unwrap()
+        );
+        assert!(matches!(
+            db.begin_channel_membership_update(TEAM, channel),
+            Err(HistoryError::InvalidDirectory)
+        ));
+        assert!(
+            db.begin_channel_membership_update(OTHER, channel)
+                .unwrap()
+                .is_some()
+        );
+
+        let stale = db.begin_sidebar_load(departed).unwrap().unwrap();
+        db.remove_departed_team(departed).unwrap();
+        let remaining = if departed == TEAM { OTHER } else { TEAM };
+        teams(&mut db, &[remaining]);
+        teams(&mut db, &[TEAM, OTHER]);
+        assert!(!db.store_sidebar(stale, &data).unwrap());
+        drop(db);
+        let mut reopened = open(root.path());
+        let scope = |db: &mut AccountHistory, id: &str| {
+            db.read(|tx| {
+                tx.query_row(
+                    "SELECT team_id, observation FROM channel_team_observation WHERE channel_id=?1",
+                    [id],
+                    |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)),
+                )
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            scope(&mut reopened, channel),
+            (Some(OTHER.to_owned()), moved_order)
+        );
+        assert_eq!(
+            scope(&mut reopened, &data.channels[0].id),
+            (None, moved_order)
+        );
+    }
+}
+
+#[test]
+fn v80_sidebars_migrate_only_unambiguous_channel_scopes() {
+    let root = tempdir().unwrap();
+    let mut old = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..80]).unwrap();
+    let owner = old.restore(&account()).unwrap();
+    old.write(&owner, |tx| {
+        for team in [TEAM, OTHER] {
+            tx.execute("INSERT INTO sidebar_team(team_id,published,selection_version) VALUES (?1,1,lower(hex(randomblob(16))))", [team])?;
+            let mut add = tx.prepare("INSERT INTO sidebar_channel(team_id,position,channel_id,kind,name,display_name,header,purpose,delete_at,muted)
+               VALUES (?1,?2,?3,?4,'room','Room','','',0,0)")?;
+            add.execute(params![team,0,"direct","D"])?;
+            add.execute(params![team,1,"conflict","P"])?;
+            if team == TEAM {
+                add.execute(params![team,2,"room","O"])?;
+                add.execute(params![team,3,"old-membership","P"])?;
+            }
+        }
+        tx.execute("UPDATE sidebar_channel SET delete_at=100 WHERE team_id=?1 AND channel_id IN ('conflict','room')",[TEAM])?;
+        tx.execute("INSERT INTO history_channel_deletion(channel_id,revision,observation) VALUES('old-membership',1,34)", [])?;
+        tx.execute("INSERT INTO channel_membership_change(channel_id,team_id,departed,empty_revision) VALUES('old-membership',?1,1,lower(hex(randomblob(16))))", [OTHER])?;
+        Ok(())
+    }).unwrap();
+    drop(old);
+    let mut migrations: Vec<_> = MIGRATIONS[..81]
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect();
+    migrations.push(Migration {
+        statements: &[
+            include_str!("../migrations/0082_observe_saved_channel_teams.sql"),
+            "SELECT * FROM missing_table",
+        ],
+        objects: MIGRATIONS[81].objects,
+    });
+    assert!(HistoryDatabase::open_with(root.path(), URL, &migrations).is_err());
+    let mut db = open(root.path());
+    db.read(|tx| {
+        let mut q = tx.prepare("SELECT channel_id, team_id, observation FROM channel_team_observation ORDER BY channel_id")?;
+        let rows = q.query_map([], |r| Ok((r.get::<_,String>(0)?, r.get::<_,Option<String>>(1)?,r.get::<_,i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(rows, vec![("direct".into(),None,0),("room".into(),Some(TEAM.into()),0)]);
+        let departure: (String, i64) = tx.query_row("SELECT departed_team,departed_order FROM channel_membership_change WHERE channel_id='old-membership'", [], |row| Ok((row.get(0)?,row.get(1)?)))?;
+        assert_eq!(departure, (OTHER.into(),34));
+        Ok(())
+    }).unwrap();
+    drop(db);
+    assert!(matches!(
+        HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..80]),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    assert!(open(root.path()).read_sidebar(TEAM).unwrap().is_some());
+}
+
+#[test]
+fn destination_membership_after_a_completed_leave_restores_the_moved_channel() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    teams(&mut db, &[TEAM, OTHER]);
+    let data = sidebar(2);
+    let channel = &data.channels[1].id;
+    save(&mut db, TEAM, &data);
+    let stale = db.begin_sidebar_load(OTHER).unwrap().unwrap();
+    let leave = db
+        .begin_channel_membership_update(TEAM, channel)
+        .unwrap()
+        .unwrap();
+    assert!(db.finish_channel_membership_update(&leave, false).unwrap());
+    save(&mut db, TEAM, &data);
+    assert_eq!(
+        db.read_sidebar(TEAM).unwrap().unwrap().data.channels.len(),
+        1
+    );
+    assert!(db.store_sidebar(stale, &data).unwrap());
+    assert_eq!(
+        db.read_sidebar(OTHER).unwrap().unwrap().data.channels.len(),
+        1
+    );
+    save(&mut db, OTHER, &data);
+    assert_eq!(
+        db.read_sidebar(OTHER).unwrap().unwrap().data.channels,
+        data.channels
+    );
+    let leave = db
+        .begin_channel_membership_update(OTHER, channel)
+        .unwrap()
+        .unwrap();
+    assert!(db.finish_channel_membership_update(&leave, false).unwrap());
+    save(&mut db, OTHER, &data);
+    assert_eq!(
+        db.read_sidebar(OTHER).unwrap().unwrap().data.channels.len(),
+        1
+    );
+}
+
+#[test]
+fn crossed_move_separates_new_team_receipts_from_the_confirmed_departure() {
+    for explicit_join in [true, false] {
+        let root = tempdir().unwrap();
+        let mut db = open(root.path());
+        teams(&mut db, &[TEAM, OTHER]);
+        let rows = sidebar(2);
+        let channel = &rows.channels[1].id;
+        save(&mut db, TEAM, &rows);
+        let crossed = db.begin_sidebar_load(OTHER).unwrap().unwrap();
+        let leave = db
+            .begin_channel_membership_update(TEAM, channel)
+            .unwrap()
+            .unwrap();
+        assert!(db.finish_channel_membership_update(&leave, false).unwrap());
+        let stale_join = db
+            .begin_channel_membership_update(TEAM, channel)
+            .unwrap()
+            .unwrap();
+        assert!(db.store_sidebar(crossed, &rows).unwrap());
+        drop(db);
+        let mut db = open(root.path());
+        assert!(
+            !db.finish_channel_membership_update(&stale_join, true)
+                .unwrap()
+        );
+        assert_eq!(
+            db.read_sidebar(OTHER).unwrap().unwrap().data.channels.len(),
+            1
+        );
+        let fresh = db.begin_sidebar_load(OTHER).unwrap().unwrap();
+        let pending = db
+            .begin_channel_membership_update(OTHER, channel)
+            .unwrap()
+            .unwrap();
+        if explicit_join {
+            assert!(db.finish_channel_membership_update(&pending, true).unwrap());
+            assert!(!db.store_sidebar(fresh, &rows).unwrap());
+            save(&mut db, OTHER, &rows);
+        } else {
+            // Evicting posts on an event overflow is independent of membership.
+            db.discard_channel_history(channel).unwrap();
+            assert!(db.store_sidebar(fresh, &rows).unwrap());
+        }
+        assert!(
+            !db.read(|tx| super::super::departure::is_departed(tx, channel))
+                .unwrap()
+        );
+        assert_eq!(
+            db.read_sidebar(OTHER).unwrap().unwrap().data.channels,
+            rows.channels
+        );
+        if !explicit_join {
+            // The refresh reopened B; a later leave reserved in B must still complete.
+            assert!(
+                db.finish_channel_membership_update(&pending, false)
+                    .unwrap()
+            );
+            save(&mut db, OTHER, &rows);
+            assert_eq!(
+                db.read_sidebar(OTHER).unwrap().unwrap().data.channels.len(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn a_quote_keeps_reading_the_confirmed_channel_after_its_original_team_changes() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    teams(&mut db, &[TEAM, OTHER]);
+    let rows = sidebar(2);
+    let channel = &rows.channels[1].id;
+    let post = "pppppppppppppppppppppppppp";
+    save(&mut db, TEAM, &rows);
+    let load = db.begin_channel_load(channel).unwrap();
+    let change = serde_json::from_value(serde_json::json!({
+        "kind":"save","id":post,"channelId":channel,"userId":USER,
+        "createAt":12,"updateAt":12,"editAt":0,"type":"","message":"quoted body",
+        "hashtags":"","isPinned":false
+    }))
+    .unwrap();
+    db.apply_channel_page(load, &[change]).unwrap();
+    save(&mut db, OTHER, &rows);
+    assert!(db.begin_permalink_rejoin(TEAM, channel).unwrap().is_none());
+    db.remove_departed_team(TEAM).unwrap();
+    assert!(
+        db.read_post_for_team(post, Some(channel), Some(TEAM))
+            .unwrap()
+            .is_some()
+    );
+    db.set_permalink_membership(channel, false).unwrap();
+    assert!(
+        db.read_post_for_team(post, Some(channel), Some(TEAM))
+            .unwrap()
+            .is_none()
+    );
+    let rejoin = db.begin_permalink_rejoin(TEAM, channel).unwrap().unwrap();
+    assert!(db.finish_channel_membership_update(&rejoin, true).unwrap());
+    assert!(
+        db.read_post_for_team(post, Some(channel), Some(TEAM))
+            .unwrap()
+            .is_some()
+    );
+    db.remove_departed_team(OTHER).unwrap();
+    assert!(
+        db.read_post_for_team(post, Some(channel), Some(TEAM))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn archived_channel_retains_its_signed_team_after_cleanup() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    teams(&mut db, &[TEAM, OTHER]);
+    let mut rows = sidebar(2);
+    rows.channels[1].delete_at = 42;
+    save(&mut db, OTHER, &rows);
+    teams(&mut db, &[TEAM]);
+    drop(db);
+    let mut db = open(root.path());
+    let owner: String = db
+        .read(|tx| {
+            tx.query_row(
+                "SELECT team_id FROM channel_team_observation WHERE channel_id=?1",
+                [&rows.channels[1].id],
+                |row| row.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(owner, OTHER);
+}
