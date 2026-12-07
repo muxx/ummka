@@ -8,6 +8,15 @@ use tokio::io::AsyncReadExt;
 #[ignore = "requires an isolated GTK desktop"]
 fn open_and_cancel_local_documents() {
     run_window(|window| async move {
+        assert_eq!(
+            std::env::var("GSETTINGS_BACKEND").as_deref(),
+            Ok("memory"),
+            "use an isolated GTK settings backend for the chooser sort order"
+        );
+        // Exercise the chooser model in a different order than an alphabetical sort.
+        gtk::gio::Settings::new("org.gtk.Settings.FileChooser")
+            .set_string("sort-order", "descending")
+            .unwrap();
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("notes.txt");
         std::fs::write(&file, b"selected file").unwrap();
@@ -32,16 +41,23 @@ fn open_and_cancel_local_documents() {
 
         let directory = folder.path().to_owned();
         std::fs::write(directory.join("photo.png"), b"second").unwrap();
-        let (files, ()) = tokio::join!(pick(&window, SelectionMode::Multiple, &cancel), async {
-            select_documents(&window, directory.clone(), None).await;
-            on_chooser(&window, |dialog| click(&dialog, gtk::ResponseType::Accept)).await;
-        });
+        let (files, gtk_paths) =
+            tokio::join!(pick(&window, SelectionMode::Multiple, &cancel), async {
+                let paths = select_documents(&window, directory.clone(), None).await;
+                on_chooser(&window, |dialog| click(&dialog, gtk::ResponseType::Accept)).await;
+                paths
+            });
         let files = files.unwrap();
-        let mut names = Vec::new();
+        let mut paths = Vec::new();
         for file in files {
-            names.push(file.into_source().await.unwrap().info().name.clone());
+            paths.push(directory.join(&file.into_source().await.unwrap().info().name));
         }
-        assert_eq!(names, ["notes.txt", "photo.png"]);
+        assert_eq!(
+            gtk_paths[0],
+            directory.join("photo.png"),
+            "GTK descending sort"
+        );
+        assert_eq!(paths, gtk_paths, "picker must keep GTK selection order");
 
         let dismiss = async {
             select_documents(&window, directory, None).await;
@@ -88,7 +104,11 @@ fn click(dialog: &gtk::FileChooserDialog, response: gtk::ResponseType) {
         .emit_clicked();
 }
 
-async fn select_documents(window: &tauri::WebviewWindow, directory: PathBuf, one: Option<PathBuf>) {
+async fn select_documents(
+    window: &tauri::WebviewWindow,
+    directory: PathBuf,
+    one: Option<PathBuf>,
+) -> Vec<PathBuf> {
     let (send, selected) = tokio::sync::oneshot::channel();
     on_chooser(window, move |dialog| {
         assert_eq!(dialog.selects_multiple(), one.is_none());
@@ -104,8 +124,9 @@ async fn select_documents(window: &tauri::WebviewWindow, directory: PathBuf, one
             } else {
                 dialog.select_all();
             }
-            if dialog.filenames() == expected {
-                let _ = send.take().unwrap().send(());
+            let paths = dialog.filenames();
+            if paths.len() == expected.len() && expected.iter().all(|file| paths.contains(file)) {
+                let _ = send.take().unwrap().send(paths);
                 gtk::glib::ControlFlow::Break
             } else {
                 gtk::glib::ControlFlow::Continue
@@ -116,5 +137,5 @@ async fn select_documents(window: &tauri::WebviewWindow, directory: PathBuf, one
     tokio::time::timeout(Duration::from_secs(8), selected)
         .await
         .expect("GTK reported the selected fixture paths")
-        .unwrap();
+        .unwrap()
 }
