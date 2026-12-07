@@ -900,7 +900,7 @@ test("applies confirmed clock changes to the same open conversation across langu
   const { rerender } = render(view("ru"));
   const message = screen.getByText("Afternoon").closest("article");
   const clock = message?.querySelector("time");
-  const history = message?.closest(".timeline-scroll");
+  const history = message?.closest(".channel-timeline");
   expect(clock?.textContent).toMatch(/^15:05/u);
   expect(history?.hasAttribute("data-hour12")).toBe(false);
   rerender(view("ru", false));

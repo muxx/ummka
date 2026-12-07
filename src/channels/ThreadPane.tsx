@@ -1041,6 +1041,7 @@ function ThreadContent({
     >
       <div
         className="thread-window"
+        data-hour12={hour12 || undefined}
         ref={contentRef}
         onFocusCapture={
           readingWindow
@@ -1070,7 +1071,6 @@ function ThreadContent({
           messages={messages}
           state={state}
           label={text.replies}
-          hour12={hour12}
         >
           {deletedRoot && (
             <div className="thread-root thread-root-deleted">
@@ -1383,7 +1383,6 @@ type FeedProps = {
   retainedPlace?: ThreadReadingPlace;
   replyCount?: number;
   label: string;
-  hour12: boolean;
   children: ReactNode;
 };
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
@@ -1892,7 +1891,6 @@ class ThreadFeed extends Component<FeedProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can page through this independently scrollable thread.
           tabIndex={0}
           className="timeline-scroll thread-feed"
-          data-hour12={this.props.hour12 || undefined}
           {...this.postTouch}
           aria-label={this.props.label}
         >
