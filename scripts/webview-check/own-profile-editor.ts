@@ -6,6 +6,8 @@ import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 async function nativeInput(
   port: string,
   step:
+    | "account-notifications-start"
+    | "account-notifications-finish"
     | "own-profile-start"
     | "own-profile-finish"
     | "own-profile-ime"
@@ -214,4 +216,34 @@ export async function checkOwnProfileEditor(
       "Closing the profile changed the current channel draft or avatar focus",
     );
   await nativeInput(controlPort, "own-profile-finish");
+}
+
+export async function checkAccountNotifications(
+  host: HTMLElement,
+  draft: HTMLTextAreaElement,
+  port: string,
+) {
+  const ui = within(host);
+  const original = draft.value;
+  const gear = ui.getByRole("button", { name: "Settings" });
+  const click = (node: HTMLElement) => flushSync(() => fireEvent.click(node));
+  const open = async () => {
+    click(gear);
+    const panel = within(await ui.findByRole("dialog", { name: "Settings" }));
+    const section = panel.queryByRole("button", { name: /^Notifications/ });
+    if (section) click(section);
+    return panel;
+  };
+  await nativeInput(port, "account-notifications-start");
+  const panel = await open();
+  click(await panel.findByRole("button", { name: "Sound Bing" }));
+  click(await within(document.body).findByRole("option", { name: "Ripple" }));
+  await panel.findByText("Saved “Sound”.");
+  click(panel.getByRole("button", { name: "Close" }));
+  const reopened = await open();
+  await reopened.findByRole("button", { name: "Sound Ripple" });
+  click(reopened.getByRole("button", { name: "Close" }));
+  if (document.activeElement !== gear || draft.value !== original)
+    throw Error("Notification settings changed the draft or lost gear focus");
+  await nativeInput(port, "account-notifications-finish");
 }

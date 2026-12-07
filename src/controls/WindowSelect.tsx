@@ -65,6 +65,7 @@ export function WindowSelect<Value extends string>({
   value,
   options,
   disabled = false,
+  commitUnchanged = false,
   disabledReason,
   describedBy,
   onChange,
@@ -73,6 +74,7 @@ export function WindowSelect<Value extends string>({
   value: Value;
   options: readonly Option<Value>[];
   disabled?: boolean;
+  commitUnchanged?: boolean;
   disabledReason?: string;
   describedBy?: string;
   onChange: (value: Value) => void;
@@ -155,7 +157,7 @@ export function WindowSelect<Value extends string>({
   function choose(index: number) {
     const option = options[index];
     if (!open || !option || option.disabledReason) return;
-    if (option.value !== value) onChange(option.value);
+    if (option.value !== value || commitUnchanged) onChange(option.value);
     close();
   }
   function move(event: KeyboardEvent<HTMLDivElement>) {

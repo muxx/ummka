@@ -1,4 +1,4 @@
-import { type RefObject, useId, useRef } from "react";
+import { type RefObject, useId, useRef, useState } from "react";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { notificationCopy } from "./channel-notification-copy.ts";
@@ -27,6 +27,7 @@ function Check({
   help,
   value,
   disabled,
+  attention,
   change,
   control,
 }: {
@@ -34,12 +35,13 @@ function Check({
   help: string;
   value: boolean;
   disabled?: boolean;
+  attention?: boolean;
   change: (value: boolean) => void;
   control?: RefObject<HTMLInputElement | null>;
 }) {
   const helpId = useId();
   return (
-    <label className="notify-check">
+    <label className={attention ? "notify-check attention" : "notify-check"}>
       <input
         ref={control}
         type="checkbox"
@@ -68,15 +70,26 @@ function DeviceSection({
 }: FormProps & { device: "desktop" | "push" }) {
   const title = useId(),
     fieldset = useRef<HTMLFieldSetElement>(null);
+  const [notice, setNotice] = useState("");
   const t: Text = notificationCopy[language],
-    { level, threads } = form.section(device),
+    { level } = form.section(device),
+    reply = form.replies(device),
     sound = form.sound;
-  const replies = collapsed && level.value === "mention",
+  // Group conversations mention every member, so the reply flag changes nothing.
+  const replies = collapsed && level.value === "mention" && !group,
     audible = device === "desktop" && level.value !== "none";
-  const inherited =
-    level.inherited &&
-    (!replies || threads.inherited) &&
-    (!audible || sound.inherited);
+  const inherited = level.inherited && (!audible || sound.inherited);
+  // A stored flag the server ignores: the status follows the account, reset clears it.
+  const stale = replies && level.inherited && reply.mismatch;
+  const word = (on: boolean) => (on ? t.threadOn : t.threadOff);
+  const replyHelp = {
+    default: `${t.defaultLabel} — ${word(reply.account)}.`,
+    own: `${t.customThreads}. ${t.defaultLabel} — ${word(reply.account)}.`,
+    ignored: t.repliesIgnored(word(reply.saved === "all"), word(reply.account)),
+    unsetOwn: t.repliesUnsetOwn,
+    locked: t.repliesLocked,
+    lockedSaved: t.repliesLockedSaved,
+  }[reply.state];
   const own = group ? t.ownGroup : t.ownChannel;
   const sounds: { value: string; label: string; disabledReason?: string }[] =
     soundIds.map((value) => ({
@@ -104,14 +117,8 @@ function DeviceSection({
           ? `«${label(t.levels, level.account)}»`
           : label(t.levels, level.account)) +
         ".";
-    else if (replies && threads.value !== threads.account)
-      status =
-        t.customThreads +
-        ". " +
-        t.defaultLabel +
-        " — " +
-        (threads.account === "all" ? t.threadOn : t.threadOff) +
-        ".";
+    else if (replies && !level.inherited && reply.checked !== reply.account)
+      status = `${own}: ${t.pinned}`;
     else if (audible && sound.value !== sound.account)
       status =
         t.customSound +
@@ -131,13 +138,14 @@ function DeviceSection({
         <p id={title} className={inherited ? "" : "own"}>
           {status}
         </p>
-        {!inherited && (
+        {(!inherited || stale) && (
           <button
             type="button"
             className="notify-reset"
             aria-label={`${t.reset} · ${t[device]}`}
             onClick={() => {
-              form.resetSection(device);
+              form.resetSection(device, collapsed);
+              setNotice("");
               changed();
               requestAnimationFrame(() =>
                 fieldset.current
@@ -169,7 +177,8 @@ function DeviceSection({
             aria-describedby={title}
             checked={level.value === value}
             onChange={() => {
-              form.setLevel(device, value);
+              form.setLevel(device, value, collapsed);
+              setNotice("");
               changed();
             }}
           />
@@ -185,20 +194,24 @@ function DeviceSection({
         <div className="notify-replies">
           <Check
             title={t.replies}
-            value={threads.value === "all"}
-            help={
-              (threads.inherited ? t.defaultLabel : t.customThreads) +
-              " — " +
-              (threads.account === "all" ? t.threadOn : t.threadOff) +
-              "."
-            }
+            value={reply.checked}
+            disabled={reply.locked}
+            attention={reply.mismatch}
+            help={replyHelp}
             change={(checked) => {
+              const pinned = level.inherited;
               form.setThreads(device, checked ? "all" : "mention");
+              setNotice(
+                pinned ? t.pinnedNotice(t[device], t.levels.mention) : "",
+              );
               changed();
             }}
           />
         </div>
       )}
+      <p className="notify-live" aria-live="polite">
+        {notice}
+      </p>
       {audible && (
         <div className={sound.inherited ? "notify-sound" : "notify-sound own"}>
           <WindowSelect
@@ -274,7 +287,7 @@ export function ChannelNotificationFields(
           </svg>
           <div>
             <strong>{group ? t.mutedGroup : t.muted}</strong>
-            <p>{t.mutedHelp}</p>
+            {collapsed && <p>{t.mutedHelp}</p>}
           </div>
         </div>
       )}

@@ -13,8 +13,7 @@ export const notificationCopy = {
     muteSection: "Приглушение и упоминания",
     mute: "Приглушить канал",
     muteGroup: "Приглушить беседу",
-    muteHelp:
-      "Без уведомлений на компьютере и телефоне. Упоминания останутся счётчиком.",
+    muteHelp: "Упоминания останутся в счётчике непрочитанного.",
     ignored: "Не считать упоминанием @channel, @here и @all",
     blocked:
       "В настройках аккаунта @channel, @here и @all не считаются упоминанием. Канал этого не изменит.",
@@ -23,7 +22,7 @@ export const notificationCopy = {
     muted: "Канал приглушён",
     mutedGroup: "Беседа приглушена",
     mutedHelp:
-      "Уведомлений нет. Настройки ниже сохранятся и заработают, когда звук включат.",
+      "Уведомления об ответах в отслеживаемых тредах могут приходить и при приглушении.",
     desktop: "На компьютере",
     push: "На телефоне",
     levels: {
@@ -44,6 +43,17 @@ export const notificationCopy = {
     customThreads: "Своя настройка ответов в тредах",
     threadOn: "уведомлять",
     threadOff: "только при упоминании",
+    pinned: "уровень и ответы в тредах больше не следуют за аккаунтом.",
+    pinnedNotice: (device: string, level: string) =>
+      `${device}: «${level}» теперь своя настройка канала. Применится после «Сохранить».`,
+    repliesIgnored: (saved: string, account: string) =>
+      `Для канала сохранено «${saved}», но пока уровень по умолчанию, действует аккаунт: ${account}.`,
+    repliesUnsetOwn:
+      "У канала свой уровень, поэтому настройка ответов из аккаунта здесь не действует. Сейчас — только при упоминании.",
+    repliesLocked:
+      "На компьютере аккаунт пропускает только ответы с упоминанием. Канал этого не изменит.",
+    repliesLockedSaved:
+      "Для канала сохранено «уведомлять», но на компьютере аккаунт пропускает только ответы с упоминанием. Канал этого не изменит. Включите ответы в настройках аккаунта или выберите «Все новые сообщения».",
     replies: "Ответы в тредах, которые я отслеживаю",
     sound: "Звук",
     soundUnavailable: "Мелодия недоступна",
@@ -75,8 +85,7 @@ export const notificationCopy = {
     muteSection: "Mute and mentions",
     mute: "Mute channel",
     muteGroup: "Mute conversation",
-    muteHelp:
-      "Turn off desktop and mobile notifications. Mentions still appear as a badge.",
+    muteHelp: "Mentions still count as unread.",
     ignored: "Ignore mentions for @channel, @here and @all",
     blocked:
       "Your account ignores @channel, @here and @all mentions in every channel.",
@@ -84,8 +93,7 @@ export const notificationCopy = {
     ignoreOff: "Off by default, as in your account settings.",
     muted: "Channel muted",
     mutedGroup: "Conversation muted",
-    mutedHelp:
-      "Notifications are off. Your settings will apply again when you unmute.",
+    mutedHelp: "Replies in followed threads can still notify you while muted.",
     desktop: "On desktop",
     push: "On mobile",
     levels: {
@@ -106,6 +114,17 @@ export const notificationCopy = {
     customThreads: "Custom thread reply setting",
     threadOn: "notify",
     threadOff: "only when mentioned",
+    pinned: "level and thread replies no longer follow your account.",
+    pinnedNotice: (device: string, level: string) =>
+      `${device}: ${level} is now a custom channel setting. Save to apply.`,
+    repliesIgnored: (saved: string, account: string) =>
+      `This channel saved “${saved}”, but while the level is default, your account setting applies: ${account}.`,
+    repliesUnsetOwn:
+      "This channel has its own level, so your account reply setting doesn’t apply here. Currently: only when mentioned.",
+    repliesLocked:
+      "On desktop, your account only allows replies that mention you. This channel can’t change that.",
+    repliesLockedSaved:
+      "This channel saved “notify”, but on desktop your account only allows replies that mention you. This channel can’t change that. Turn on replies in your account settings or choose All new messages.",
     replies: "Replies in threads I follow",
     sound: "Sound",
     soundUnavailable: "This sound is unavailable",

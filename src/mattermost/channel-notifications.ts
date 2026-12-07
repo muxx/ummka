@@ -23,6 +23,11 @@ export type OwnNotificationChange =
         | "Upstairs";
     };
 
+// The server includes unmentioned followed replies only for an explicit "all".
+export function accountThreadLevel(value: string | undefined) {
+  return value === "all" ? "all" : "mention";
+}
+
 export type EmailInterval = "0" | "30" | "900" | "3600";
 
 export async function readOwnEmailInterval(

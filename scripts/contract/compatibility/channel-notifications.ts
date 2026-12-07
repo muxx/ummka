@@ -74,10 +74,18 @@ export async function checkPersonalNotificationUpdate(
     assert.equal(form.section("desktop").threads.inherited, true);
     assert.equal(form.section("desktop").threads.account, "all");
     assert.deepEqual(form.changes, {});
+    form.setLevel("desktop", "mention", true);
     form.setThreads("desktop", "mention");
-    assert.deepEqual(form.changes, { desktopThreads: "mention" });
+    assert.deepEqual(form.changes, {
+      desktop: "mention",
+      desktopThreads: "mention",
+    });
     await updateChannelNotifications(config, channelId, form.changes);
-    assert.deepEqual(await read(), { ...original, desktopThreads: "mention" });
+    assert.deepEqual(await read(), {
+      ...original,
+      desktop: "mention",
+      desktopThreads: "mention",
+    });
     await assert.rejects(
       updateChannelNotifications(config, unjoinedChannelId, {
         desktopThreads: "all",
@@ -87,6 +95,7 @@ export async function checkPersonalNotificationUpdate(
     );
   } finally {
     await updateChannelNotifications(config, channelId, {
+      desktop: original.desktop,
       desktopThreads: original.desktopThreads,
     });
     assert.deepEqual(await read(), original);
