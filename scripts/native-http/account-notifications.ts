@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 export function accountNotificationFixture() {
   const me = "/Notify%20Site/api/v4/users/me";
   const user = "u".repeat(26);
-  const props: Record<string, string> = {
+  let props: Record<string, string> = {
     desktop: "mention",
     email: "true",
     mention_keys: "ops, releases",
@@ -159,7 +159,13 @@ export function accountNotificationFixture() {
         delayNext = false;
         await late;
       }
-      Object.assign(props, patch.notify_props);
+      props = { ...patch.notify_props };
+      if (Object.hasOwn(props, "mention_keys"))
+        props.mention_keys = props.mention_keys
+          .split(",")
+          .map((key) => key.trim().toLowerCase())
+          .filter(Boolean)
+          .join(",");
       if (delayed) committed();
       if (cutNext) {
         cutNext = false;
@@ -171,7 +177,6 @@ export function accountNotificationFixture() {
         markStalled();
         return;
       }
-      props.mention_keys = "ops,releases";
       res.end(JSON.stringify({ id: user, notify_props: props }));
     });
     return true;
