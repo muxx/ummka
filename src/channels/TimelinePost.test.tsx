@@ -41,7 +41,7 @@ test.each([false, true])(
       ...reply,
       rootId: inThread ? reply.rootId : null,
       message:
-        "Напишите в ~Release-notes~. Остальное ~unknown, ~release-notes\\-archive, ~~release-notes~~, `~release-notes`, \\~release-notes и [~release-notes](https://example.test/guide).",
+        "Напишите в ~Release-notes~. Остальное ~unknown, ~release-notes\\-archive, ~~release-notes~~, `~release-notes`, \\~release-notes и [~release-notes](https://example.test/guide). Ещё ~release\\-notes и ~release-notes:сегодня.",
     };
     const open = vi.fn();
     const serverUrl = "https://chat.example.test/workspace";
@@ -68,9 +68,15 @@ test.each([false, true])(
         },
       }),
     );
-    const link = ui.getByRole("link", { name: "~Релизы" });
+    const links = ui.getAllByRole("link", { name: "~Релизы" });
+    const [link] = links;
     const href = `${serverUrl}/other-team/channels/release-notes`;
-    expect(link.getAttribute("href")).toBe(href);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      href,
+      href,
+      href,
+    ]);
+    expect(links[2].nextSibling?.textContent).toBe(":сегодня.");
     expect(link.nextSibling?.textContent).toBe(
       "~. Остальное ~unknown, ~release-notes-archive, ",
     );

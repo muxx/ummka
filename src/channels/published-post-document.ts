@@ -50,8 +50,12 @@ export type PublishedBlock =
 
 // Keep the full 12.1 remote handle until its visible boundary is checked.
 const authoredMention = /@([A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?)/u;
+const channelNameCharacter = "[A-Za-z0-9._-]";
+const channelNameStart = new RegExp(`^${channelNameCharacter}`, "u");
+const channelNameText = new RegExp(`^${channelNameCharacter}+$`, "u");
+const channelMentionTail = new RegExp(`~${channelNameCharacter}*$`, "u");
 const authoredPattern = new RegExp(
-  `${emojiShortcodePattern.source}|${authoredMention.source}|~([A-Za-z0-9._-]+)`,
+  `${emojiShortcodePattern.source}|${authoredMention.source}|~(${channelNameCharacter}+)`,
   "gu",
 );
 
@@ -132,7 +136,6 @@ function appendAuthoredText(
         channelMentions &&
         !insideLink &&
         !/[A-Za-z0-9_]$/u.test(prefix) &&
-        !continues(start) &&
         !inQuotedEmail(index)
           ? channelMentionLink(channel, channelMentions)
           : undefined;
@@ -160,6 +163,46 @@ function appendAuthoredText(
     );
   }
   append(source.slice(start));
+}
+
+// Match the complete visible channel name even when Marked tokenizes its punctuation separately.
+function channelMentionTokens(tokens: Token[]): Token[] {
+  const result: Token[] = [];
+  let openName: Tokens.Text | undefined;
+  for (const token of tokens as MarkedToken[]) {
+    const text =
+      token.type === "text" && !token.escaped
+        ? token
+        : openName && token.type === "escape" && /^[._-]$/u.test(token.text)
+          ? { type: "text" as const, raw: token.text, text: token.text }
+          : undefined;
+    if (text) {
+      const previous = openName;
+      const continued = previous && channelNameStart.test(text.raw);
+      const visible = continued
+        ? {
+            ...previous,
+            raw: previous.raw + text.raw,
+            text: previous.text + text.text,
+          }
+        : text;
+      if (continued) result[result.length - 1] = visible;
+      else result.push(visible);
+      openName =
+        channelMentionTail.test(text.raw) ||
+        (continued && channelNameText.test(text.raw))
+          ? visible
+          : undefined;
+      continue;
+    }
+    openName = undefined;
+    result.push(
+      token.type === "strong" || token.type === "em" || token.type === "del"
+        ? { ...token, tokens: channelMentionTokens(token.tokens) }
+        : token,
+    );
+  }
+  return result;
 }
 
 function channelMentionLink(authored: string, mentions: PostChannelMentions) {
@@ -293,6 +336,11 @@ function blocks(
   tokens: Token[],
   channelMentions?: PostChannelMentions,
 ): PublishedBlock[] {
+  const readInline = (tokens: Token[]) =>
+    inline(
+      channelMentions ? channelMentionTokens(tokens) : tokens,
+      channelMentions,
+    );
   const nodes: PublishedBlock[] = [];
   for (const token of tokens as MarkedToken[]) {
     switch (token.type) {
@@ -300,14 +348,14 @@ function blocks(
       case "text":
         nodes.push({
           kind: "paragraph",
-          children: inline(token.tokens ?? [token], channelMentions),
+          children: readInline(token.tokens ?? [token]),
         });
         break;
       case "heading":
         nodes.push({
           kind: "heading",
           level: token.depth,
-          children: inline(token.tokens, channelMentions),
+          children: readInline(token.tokens),
         });
         break;
       case "blockquote":
@@ -328,7 +376,7 @@ function blocks(
         break;
       case "table": {
         const row = (cells: Tokens.TableCell[]) =>
-          cells.map((cell) => inline(cell.tokens, channelMentions));
+          cells.map((cell) => readInline(cell.tokens));
         nodes.push({
           kind: "table",
           align: token.align,
