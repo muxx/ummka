@@ -54,6 +54,7 @@ const channelNameCharacter = "[A-Za-z0-9._-]";
 const channelNameStart = new RegExp(`^${channelNameCharacter}`, "u");
 const channelNameText = new RegExp(`^${channelNameCharacter}+$`, "u");
 const channelMentionTail = new RegExp(`~${channelNameCharacter}*$`, "u");
+const channelMentionHead = /^~((?:[A-Za-z0-9._-]|\\[._-])+)/u;
 const authoredPattern = new RegExp(
   `${emojiShortcodePattern.source}|${authoredMention.source}|~(${channelNameCharacter}+)`,
   "gu",
@@ -205,24 +206,29 @@ function channelMentionTokens(tokens: Token[]): Token[] {
   return result;
 }
 
-function channelMentionLink(authored: string, mentions: PostChannelMentions) {
+function channelMentionSlug(authored: string, mentions: PostChannelMentions) {
   const name = authored.toLowerCase();
   let shortest = name.length;
   while (shortest > 1 && "._-".includes(name[shortest - 1])) shortest--;
   for (let length = Math.min(name.length, 64); length >= shortest; length--) {
     const slug = name.slice(0, length);
-    if (!Object.hasOwn(mentions, slug)) continue;
-    const { displayName, teamName } = mentions[slug];
-    const node: PublishedInline = {
-      kind: "linkLabel",
-      target: {
-        kind: "installationPath",
-        href: `${encodeURIComponent(teamName)}/channels/${slug}`,
-      },
-      children: [{ kind: "text", text: `~${displayName}` }],
-    };
-    return { node, length };
+    if (Object.hasOwn(mentions, slug)) return slug;
   }
+}
+
+function channelMentionLink(authored: string, mentions: PostChannelMentions) {
+  const slug = channelMentionSlug(authored, mentions);
+  if (!slug) return;
+  const { displayName, teamName } = mentions[slug];
+  const node: PublishedInline = {
+    kind: "linkLabel",
+    target: {
+      kind: "installationPath",
+      href: `${encodeURIComponent(teamName)}/channels/${slug}`,
+    },
+    children: [{ kind: "text", text: `~${displayName}` }],
+  };
+  return { node, length: slug.length };
 }
 
 function quotedEmailAt(inlines: readonly Token[]) {
@@ -431,8 +437,21 @@ export function publishedPostDocument(
   const cached = documents.get(post);
   if (cached?.message === message && cached.channelMentions === channelMentions)
     return cached.document;
+  const startsChannelMention =
+    channelMentions && Object.keys(channelMentions).length
+      ? (source: string) => {
+          const name = channelMentionHead.exec(source)?.[1];
+          return (
+            !!name &&
+            !!channelMentionSlug(
+              name.replace(/\\([._-])/gu, "$1"),
+              channelMentions,
+            )
+          );
+        }
+      : undefined;
   const document = blocks(
-    lexPostMarkdown(message, projection, channelMentions !== undefined),
+    lexPostMarkdown(message, projection, startsChannelMention),
     channelMentions,
   );
   documents.set(post, { message, channelMentions, document });
