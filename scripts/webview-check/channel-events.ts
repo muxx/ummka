@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { isAndroid } from "../../src/build-platform.ts";
 import type {
   ChannelPostChange,
   PostNotificationMetadata,
@@ -152,6 +153,7 @@ export async function checkWindowEvents(
   account: Account,
   other: Account,
   route: (allowed: boolean) => Promise<void>,
+  releaseNextPost: () => Promise<void>,
 ) {
   await prepareDeletion(account);
   const entered = deferred(),
@@ -177,7 +179,44 @@ export async function checkWindowEvents(
     appliedRead = false,
     updatedThread = false,
     changedFollowing = false;
-  const observed = account.observeChannelEvents(async (notice, signal) => {
+  const earlyPost = deferred();
+  const apply: Parameters<Account["observeChannelEvents"]>[0] = async (
+    notice,
+    signal,
+  ) => {
+    if (notice.kind === "postActivity" && isAndroid) {
+      if (notice.channelIds.includes(channelId)) earlyPost.resolve();
+      return;
+    }
+    if (notice.kind === "followedThreadsChanged") {
+      if (!isAndroid && applying)
+        throw Error("overlapping account notifications");
+      if (notice.change === "following") {
+        if (
+          !updatedThread ||
+          changedFollowing ||
+          reconciled ||
+          notice.threadId !== "t".repeat(26) ||
+          notice.following !== false
+        )
+          throw Error(
+            "Unexpected thread subscription before queue replacement",
+          );
+        changedFollowing = true;
+        return;
+      }
+      if (
+        (!isAndroid && !appliedRead) ||
+        updatedThread ||
+        reconciled ||
+        notice.change !== "updated"
+      )
+        throw Error(
+          "Unexpected followed thread update before queue replacement",
+        );
+      updatedThread = true;
+      return;
+    }
     if (applying) throw Error("overlapping account notifications");
     applying = true;
     try {
@@ -194,35 +233,9 @@ export async function checkWindowEvents(
         appliedRead = true;
         return;
       }
-      if (notice.kind === "followedThreadsChanged") {
-        if (notice.change === "following") {
-          if (
-            !updatedThread ||
-            changedFollowing ||
-            reconciled ||
-            notice.threadId !== "t".repeat(26) ||
-            notice.following !== false
-          )
-            throw Error(
-              "Unexpected thread subscription before queue replacement",
-            );
-          changedFollowing = true;
-          return;
-        }
-        if (
-          !appliedRead ||
-          updatedThread ||
-          reconciled ||
-          notice.change !== "updated"
-        )
-          throw Error(
-            "Unexpected followed thread update before queue replacement",
-          );
-        updatedThread = true;
-        return;
-      }
       if (notice.kind === "reconcile") {
         if (
+          !appliedRead ||
           !changedFollowing ||
           replayedCount !== expectedReplay.length ||
           reconciled
@@ -296,7 +309,15 @@ export async function checkWindowEvents(
     } finally {
       applying = false;
     }
-  }, owner.signal);
+  };
+  const observed = account.observeChannelEvents(
+    apply,
+    owner.signal,
+    undefined,
+    undefined,
+    undefined,
+    isAndroid ? () => channelId : undefined,
+  );
   let phase = "receive the first edit";
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -307,6 +328,14 @@ export async function checkWindowEvents(
   });
   try {
     await Promise.race([entered.promise, observed, isolated, timeout]);
+    if (isAndroid) {
+      phase = "project the next post before acknowledging history";
+      await Promise.race([
+        releaseNextPost().then(() => earlyPost.promise),
+        observed,
+        timeout,
+      ]);
+    }
     phase = "cancel the pending edit";
     setOnline(false);
     await Promise.race([cancelled.promise, observed, timeout]);

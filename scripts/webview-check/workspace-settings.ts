@@ -211,15 +211,20 @@ export async function checkWorkspaceSettings(
     );
   const persistedPolicy = stored.server;
   await withVisibleTestWindow(() =>
-    checkWindowEvents(account, other, async (allowed) => {
-      const route = await publish(
-        account.rid,
-        await begin(),
-        persistedPolicy,
-        allowed ? "" : "wss://elsewhere.example.test",
-      );
-      if (route !== (allowed ? "sameInstallation" : "unsupported"))
-        throw Error("event activity did not follow the accepted route");
-    }),
+    checkWindowEvents(
+      account,
+      other,
+      async (allowed) => {
+        const route = await publish(
+          account.rid,
+          await begin(),
+          persistedPolicy,
+          allowed ? "" : "wss://elsewhere.example.test",
+        );
+        if (route !== (allowed ? "sameInstallation" : "unsupported"))
+          throw Error("event activity did not follow the accepted route");
+      },
+      () => observe("window-history-held", ""),
+    ),
   );
 }

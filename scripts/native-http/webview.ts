@@ -3715,6 +3715,7 @@ export function webviewServers(
       return;
     }
     if (
+      windowEvents.control(step) ||
       (await storedAcknowledgements.control(step)) ||
       storedReminders.control(step) ||
       (await openSchedule.control(step, url.searchParams.get("case") ?? "")) ||
@@ -4531,7 +4532,7 @@ export function webviewServers(
           systemPostReads.has(read),
           "Missing native system-link request " + read,
         );
-      windowEvents.verify();
+      windowEvents.verify(platform);
       postAcknowledgements.verify();
       storedAcknowledgements.verify();
       storedReminders.verify();
