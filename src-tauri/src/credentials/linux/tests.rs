@@ -47,7 +47,30 @@ fn saved_session_process() {
             assert!(store.read(&account).unwrap().unwrap().secret() == b"renewed");
         }
         "race-a" | "race-b" => {
-            let id = if phase == "race-a" { USER } else { OTHER };
+            let (id, peer) = if phase == "race-a" {
+                (USER, "race-b")
+            } else {
+                (OTHER, "race-a")
+            };
+            let sync = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
+            {
+                let store = store();
+                let _guard = store.writer().unwrap();
+                let second = std::fs::File::open(store.root.join("session-writes.lock")).unwrap();
+                assert!(matches!(
+                    second.try_lock(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                ));
+            }
+            std::fs::write(sync.join(&phase), []).unwrap();
+            let start = std::time::Instant::now();
+            while !sync.join(peer).exists() {
+                assert!(
+                    start.elapsed() < std::time::Duration::from_secs(15),
+                    "peer writer did not start"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             let result = tauri::async_runtime::block_on(sessions.activate(RACE, id, "race-token"));
             assert!(matches!(
                 result,

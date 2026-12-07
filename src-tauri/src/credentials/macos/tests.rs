@@ -147,7 +147,7 @@ fn check_one_process() {
     };
     match phase.as_str() {
         "cut-first" => {
-            let _guard = store.write_guard().unwrap();
+            let _guard = super::super::desktop_write_guard(&store.writer).unwrap();
             let ids = store.account_ids(BASE).unwrap();
             super::super::allow_account(&first, &ids).unwrap();
             HistoryDatabase::retire_existing(
