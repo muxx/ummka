@@ -1621,6 +1621,57 @@ fn a_quote_keeps_reading_the_confirmed_channel_after_its_original_team_changes()
 }
 
 #[test]
+fn fresh_document_open_uses_restored_membership_and_previous_open_stays_retired() {
+    use crate::history::DocumentAccess;
+    let post = "pppppppppppppppppppppppppp";
+    let file = "ffffffffffffffffffffffffff";
+    for moved in [false, true] {
+        let root = tempdir().unwrap();
+        let mut db = open(root.path());
+        teams(&mut db, &[TEAM, OTHER]);
+        let rows = sidebar(2);
+        let channel = &rows.channels[1].id;
+        save(&mut db, TEAM, &rows);
+        let previous = db.document_observation().unwrap();
+        db.set_permalink_membership(channel, false).unwrap();
+        if moved {
+            let leave = db
+                .begin_channel_membership_update(TEAM, channel)
+                .unwrap()
+                .unwrap();
+            assert!(db.finish_channel_membership_update(&leave, false).unwrap());
+            save(&mut db, OTHER, &rows);
+        } else {
+            db.set_permalink_membership(channel, true).unwrap();
+        }
+        let current = db.document_observation().unwrap();
+        assert!(
+            matches!(db.document_access(Some(post),file,Some(channel),current).unwrap(),
+            DocumentAccess::RefreshPost(id) if id == *channel)
+        );
+        let load = db.begin_channel_load(channel).unwrap();
+        let restored = serde_json::from_value(serde_json::json!({
+            "kind":"save","id":post,"channelId":channel,"userId":USER,
+            "createAt":12,"updateAt":12,"editAt":0,"type":"","message":"Restored",
+            "hashtags":"","isPinned":false,
+            "attachments":{"fileIds":[file],"files":[{"id":file,"name":"notes.md"}]}
+        }))
+        .unwrap();
+        db.apply_channel_page(load, &[restored]).unwrap();
+        assert!(matches!(
+            db.document_access(Some(post), file, Some(channel), previous)
+                .unwrap(),
+            DocumentAccess::Denied
+        ));
+        assert!(matches!(
+            db.document_access(Some(post), file, Some(channel), current)
+                .unwrap(),
+            DocumentAccess::Granted { .. }
+        ));
+    }
+}
+
+#[test]
 fn archived_channel_retains_its_signed_team_after_cleanup() {
     let root = tempdir().unwrap();
     let mut db = open(root.path());
