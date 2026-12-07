@@ -6032,9 +6032,11 @@ export function ChannelsWorkspace({
                     compact={compact}
                     onDismiss={closed}
                     currentPresence={currentPresence}
-                    onPresenceAnnouncement={(value) =>
-                      setPresenceAnnouncement({ rid: connection.rid, value })
-                    }
+                    onAccountAnnouncement={(value, tone) => {
+                      if (tone) reportFeedback(value, { tone });
+                      else
+                        setPresenceAnnouncement({ rid: connection.rid, value });
+                    }}
                   />
                 </DisplayPreferences>
               )

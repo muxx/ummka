@@ -68,7 +68,7 @@ export function OwnProfileWindow({
   back: () => void;
   close: () => void;
   editorOnly?: boolean;
-  announce?: (message: string) => void;
+  announce?: (message: string, tone?: "success" | "error") => void;
 }) {
   const { connection, online, userId, sessionIssue, policy } = workspace;
   const { server } = policy;
@@ -170,9 +170,12 @@ export function OwnProfileWindow({
         }
         back={returnToCard}
         close={close}
-        announce={(message) => announce?.(message)}
+        announce={(message) => announce?.(message, "error")}
         completed={(cleared, detached) => {
-          announce?.(cleared ? statusCopy.cleared : statusCopy.saved);
+          announce?.(
+            cleared ? statusCopy.cleared : statusCopy.saved,
+            "success",
+          );
           if (!detached) returnToCard();
         }}
       />

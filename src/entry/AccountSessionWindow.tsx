@@ -46,7 +46,7 @@ export function AccountSessionWindow({
   compact,
   currentPresence,
   ownProfile,
-  onPresenceAnnouncement,
+  onAccountAnnouncement,
   onDismiss,
 }: {
   workspace: TeamWorkspace;
@@ -57,7 +57,7 @@ export function AccountSessionWindow({
   compact: boolean;
   currentPresence?: OwnPresence;
   ownProfile?: ChannelProfile;
-  onPresenceAnnouncement: (value: string) => void;
+  onAccountAnnouncement: (value: string, tone?: "success" | "error") => void;
   onDismiss: () => void;
 }) {
   const [child, setChild] = useState<"presence" | "profile" | "custom" | null>(
@@ -160,10 +160,11 @@ export function AccountSessionWindow({
         }
         back={backFromChild}
         close={onDismiss}
-        announce={onPresenceAnnouncement}
+        announce={(message) => onAccountAnnouncement(message, "error")}
         completed={(cleared, detached) => {
-          onPresenceAnnouncement(
+          onAccountAnnouncement(
             cleared ? statusText.cleared : statusText.saved,
+            "success",
           );
           if (!detached) onDismiss();
         }}
@@ -180,7 +181,7 @@ export function AccountSessionWindow({
         connected={workspace.online && presenceAllowed}
         observer={workspace.connection.presence}
         language={language}
-        announce={onPresenceAnnouncement}
+        announce={onAccountAnnouncement}
         close={onDismiss}
         back={backFromChild}
       />
@@ -190,7 +191,7 @@ export function AccountSessionWindow({
       <OwnProfileWindow
         workspace={workspace}
         cached={ownProfile}
-        announce={onPresenceAnnouncement}
+        announce={onAccountAnnouncement}
         presence={availablePresence}
         language={language}
         back={backFromChild}

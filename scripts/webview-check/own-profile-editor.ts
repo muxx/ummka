@@ -10,6 +10,7 @@ async function nativeInput(
     | "account-notifications-finish"
     | "custom-status-start"
     | "custom-status-finish"
+    | "custom-status-suggestion"
     | "own-profile-start"
     | "own-profile-finish"
     | "own-profile-ime"
@@ -244,13 +245,22 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
   await waitFor(() => {
     if (preset.hasAttribute("disabled")) throw Error("Loading status");
   });
-  click(preset);
+  if (isAndroid) {
+    await nativeInput(port, "custom-status-suggestion", preset);
+    await waitFor(() => {
+      if (document.activeElement !== form.getByRole("button", { name: "Save" }))
+        throw Error("Tapping a status suggestion should focus Save");
+    });
+  } else click(preset);
   const field = form.getByRole("textbox", { name: "Status" });
   flushSync(() => fireEvent.change(field, { target: { value: "On duty" } }));
   click(form.getByRole("button", { name: "Save" }));
   await waitFor(() => {
     if (ui.queryByRole("dialog", { name: "Custom status" }))
       throw Error("Saving status");
+  });
+  await ui.findByText("Status saved", {
+    selector: '.workspace-feedback[data-shown="true"] span',
   });
   click(avatar);
   click(await ui.findByRole("button", { name: /On duty/u }));

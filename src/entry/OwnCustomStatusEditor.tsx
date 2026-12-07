@@ -137,24 +137,54 @@ export function OwnCustomStatusEditor({
   }, [model.issue]);
   const primary = useRef<HTMLButtonElement>(null);
   const clearAction = useRef<HTMLButtonElement>(null);
-  const submittedFocus = useRef<HTMLButtonElement | null>(null);
-  function rememberAction(button: HTMLButtonElement | null) {
-    submittedFocus.current = document.activeElement === button ? button : null;
+  const submittedFocus = useRef<{
+    button: HTMLButtonElement;
+    clear: boolean;
+  } | null>(null);
+  const suggestionFocus = useRef<"save" | "text" | null>(null);
+  function rememberAction(button: HTMLButtonElement | null, clear: boolean) {
+    submittedFocus.current =
+      button && document.activeElement === button ? { button, clear } : null;
   }
   useLayoutEffect(() => {
     if (model.busy || !model.issue) return;
     const origin = submittedFocus.current;
     submittedFocus.current = null;
-    if (!origin || model.issue !== "uncertain") return;
+    if (
+      !origin ||
+      !["uncertain", "refused", "changed", "unchanged"].includes(model.issue)
+    )
+      return;
     const active = document.activeElement;
     if (
-      !active ||
-      active === origin ||
-      active === document.body ||
-      active === dialog.current
+      active &&
+      active !== origin.button &&
+      active !== document.body &&
+      active !== dialog.current
     )
-      primary.current?.focus({ preventScroll: true });
+      return;
+    const target =
+      model.issue !== "uncertain" && origin.clear && clearAction.current
+        ? clearAction.current
+        : primary.current;
+    if (target && !target.disabled) target.focus({ preventScroll: true });
   }, [model.busy, model.issue]);
+  useLayoutEffect(() => {
+    const target = suggestionFocus.current;
+    suggestionFocus.current = null;
+    if (target === "save") {
+      const button = primary.current;
+      if (button && !button.disabled) button.focus({ preventScroll: true });
+      else
+        dialog.current
+          ?.querySelector<HTMLElement>(".modal-scroll")
+          ?.focus({ preventScroll: true });
+    } else if (target === "text") {
+      const field = input.current;
+      field?.focus({ preventScroll: true });
+      field?.setSelectionRange(field.value.length, field.value.length);
+    }
+  });
   const locked = model.busy || Boolean(model.attempt);
   const editable =
     !locked &&
@@ -200,7 +230,7 @@ export function OwnCustomStatusEditor({
       ? undefined
       : statusExpiryLabel(end, now, language, timeZone, hourCycle);
   function save() {
-    rememberAction(primary.current);
+    rememberAction(primary.current, model.attempt?.value === null);
     if (model.attempt) {
       void model.submit(model.attempt.value, true);
       return;
@@ -228,7 +258,8 @@ export function OwnCustomStatusEditor({
       }),
     });
   }
-  const choose = (row: StatusSuggestion) => {
+  const choose = (row: StatusSuggestion, keyboard: boolean) => {
+    suggestionFocus.current = isMobile && !keyboard ? "save" : "text";
     set({
       emoji: row.emoji,
       text: row.text,
@@ -242,7 +273,6 @@ export function OwnCustomStatusEditor({
             )
           : "",
     });
-    input.current?.focus();
   };
   function group(title: string, rows: StatusSuggestion[]) {
     return (
@@ -255,7 +285,15 @@ export function OwnCustomStatusEditor({
               className="own-status-choice"
               key={row.text + row.emoji}
               disabled={!editable}
-              onClick={() => choose(row)}
+              onClick={(event) =>
+                choose(
+                  row,
+                  event.detail === 0 ||
+                    document.documentElement.hasAttribute(
+                      "data-keyboard-navigation",
+                    ),
+                )
+              }
             >
               <span aria-hidden="true">
                 <StatusEmoji name={row.emoji} />
@@ -292,7 +330,7 @@ export function OwnCustomStatusEditor({
         onFocusCapture={() => {
           if (
             submittedFocus.current &&
-            document.activeElement !== submittedFocus.current
+            document.activeElement !== submittedFocus.current.button
           )
             submittedFocus.current = null;
         }}
@@ -502,7 +540,7 @@ export function OwnCustomStatusEditor({
                   !editable || !workspace.online || model.current === undefined
                 }
                 onClick={() => {
-                  rememberAction(clearAction.current);
+                  rememberAction(clearAction.current, true);
                   setEdits(draft);
                   void model.submit(null);
                 }}

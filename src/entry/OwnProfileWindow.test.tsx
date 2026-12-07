@@ -71,9 +71,11 @@ type Connection = TeamWorkspace["connection"];
 function TestAccount({
   current,
   cached,
+  announce = () => {},
 }: {
   current: TeamWorkspace;
   cached?: ChannelProfile;
+  announce?: (value: string, tone?: "success" | "error") => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -92,7 +94,7 @@ function TestAccount({
           onDismiss={() => setOpen(false)}
           anchor={() => null}
           compact={false}
-          onPresenceAnnouncement={() => {}}
+          onAccountAnnouncement={announce}
         />
       )}
     </>
@@ -132,12 +134,18 @@ function fixture(
     sessionIssue: vi.fn(),
   } as unknown as TeamWorkspace;
 
+  const announce = vi.fn();
   const view = render(
-    <TestAccount current={workspace} cached={options.cached} />,
+    <TestAccount
+      current={workspace}
+      cached={options.cached}
+      announce={announce}
+    />,
   );
   function show(current: Partial<TeamWorkspace>) {
     view.rerender(
       <TestAccount
+        announce={announce}
         current={{ ...workspace, ...current }}
         cached={options.cached}
       />,
@@ -150,6 +158,7 @@ function fixture(
     write,
     view,
     show,
+    announce,
     sessionIssue: workspace.sessionIssue,
   };
 }
@@ -825,6 +834,7 @@ test("a submitted status is verified after dismissal without closing the reopene
   await waitFor(() =>
     expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(2),
   );
+  expect(f.announce).toHaveBeenCalledWith("Status saved", "success");
   expect(button("My profile")).toBeTruthy();
   expect(write).toHaveBeenCalledOnce();
 });
@@ -1063,3 +1073,35 @@ test("announces the default speech balloon after typing with no selected emoji",
   fireEvent.change(textBox("Status"), { target: { value: "Working" } });
   expect(button("Default emoji: speech balloon. Choose another")).toBeTruthy();
 });
+
+test.each(["Save", "Clear status"])(
+  "confirmed refusal returns focus to the available %s action",
+  async (action) => {
+    const f = fixture({ customStatuses: true });
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+      duration: "",
+      status: { emoji: "eyes", text: "On duty", expiresAt: null },
+    });
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    let refuse!: (error: Error) => void;
+    f.connection.writeOwnCustomStatus = vi.fn(
+      () =>
+        new Promise<void>((_done, reject) => {
+          refuse = reject;
+        }),
+    );
+    click("Account");
+    click("Set a custom status");
+    await screen.findByRole("button", { name: "Emoji: eyes. Choose another" });
+    if (action === "Save")
+      fireEvent.change(textBox("Status"), { target: { value: "Edited" } });
+    button(action).focus();
+    click(action);
+    await act(async () =>
+      refuse(
+        new StatusWriteRefusal(new Response(null, { status: 403 }), "refused"),
+      ),
+    );
+    expect(document.activeElement).toBe(button(action));
+  },
+);
