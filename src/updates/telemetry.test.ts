@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { version } from "../../package.json";
+import { checkUpdate } from "./client";
 import {
   captureUpdateCheck,
   setUpdateStatistics,
@@ -18,7 +19,10 @@ beforeEach(() => {
     return id;
   });
 });
-const build = vi.hoisted(() => ({ targetPlatform: "darwin" }));
+const build = vi.hoisted(() => ({
+  targetPlatform: "darwin",
+  isAndroid: false,
+}));
 vi.mock("../build-platform", () => build);
 afterEach(() => {
   build.targetPlatform = "darwin";
@@ -150,4 +154,33 @@ test("a failed preference write keeps the installation identity for subsequent c
   } finally {
     write.mockRestore();
   }
+});
+
+test("the first check after an interrupted opt-out deletes the remaining UUID and still checks for updates", async () => {
+  vi.stubEnv("UMMKA_POSTHOG_PROJECT_TOKEN", "test-token");
+  localStorage.setItem("ummka.update-statistics", "off");
+  let storedId: string | null = crypto.randomUUID();
+  const post = vi.fn();
+  vi.stubGlobal("fetch", post);
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "check_app_update")
+      return { version: "1.2.3", downloaded: false };
+    if (
+      command === "update_statistics_identity" &&
+      args &&
+      "action" in args &&
+      args.action === "forget"
+    ) {
+      storedId = null;
+      return;
+    }
+    throw new Error("Unexpected native command");
+  });
+  await expect(checkUpdate("automatic")).resolves.toEqual({
+    version: "1.2.3",
+    downloaded: false,
+  });
+  await vi.waitFor(() => expect(storedId).toBeNull());
+  expect(sharesUpdateStatistics()).toBe(false);
+  expect(post).not.toHaveBeenCalled();
 });

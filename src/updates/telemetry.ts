@@ -30,19 +30,23 @@ function withIdentity<T>(operation: () => Promise<T>) {
   return result;
 }
 
+function forgetIdentity() {
+  return invoke("update_statistics_identity", { action: "forget" });
+}
+
 export function setUpdateStatistics(enabled: boolean) {
   preferenceRevision++;
   return withIdentity(async () => {
     if ((localStorage.getItem(storageKey) !== "off") === enabled) return;
     if (enabled) {
       // Finish any deletion interrupted by closing the app during opt-out.
-      await invoke("update_statistics_identity", { action: "forget" });
+      await forgetIdentity();
       localStorage.removeItem(storageKey);
       return;
     }
     localStorage.setItem(storageKey, "off");
     try {
-      await invoke("update_statistics_identity", { action: "forget" });
+      await forgetIdentity();
     } catch (error) {
       localStorage.removeItem(storageKey);
       throw error;
@@ -52,10 +56,15 @@ export function setUpdateStatistics(enabled: boolean) {
 
 export async function captureUpdateCheck(mode: UpdateCheckMode) {
   const token = import.meta.env.UMMKA_POSTHOG_PROJECT_TOKEN;
-  if (!token || !sharesUpdateStatistics()) return;
+  if (!token) return;
   const revision = preferenceRevision;
   const distinctId = await withIdentity(async () => {
-    if (revision !== preferenceRevision || !sharesUpdateStatistics()) return;
+    if (revision !== preferenceRevision) return;
+    if (localStorage.getItem(storageKey) === "off") {
+      // The app may have exited after persisting opt-out but before deleting the UUID.
+      await forgetIdentity();
+      return;
+    }
     return invoke<string>("update_statistics_identity", {
       action: "get_or_create",
     });
