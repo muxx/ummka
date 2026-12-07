@@ -1,7 +1,6 @@
 import {
   createContext,
   type ReactNode,
-  type Ref,
   useCallback,
   useContext,
   useEffect,
@@ -9,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { version } from "../../package.json";
 import {
   isAndroid,
@@ -101,6 +101,7 @@ type Phase =
   | "failedInstall"
   | "permission";
 export type SaveUpdateDrafts = () => Promise<"editing" | "files" | "ready">;
+type CheckSource = "card" | "settings" | "automatic";
 type Notice = {
   text: string;
   action?: string;
@@ -113,7 +114,11 @@ type StatisticsSetting = {
 const Updates = createContext<{
   statistics: StatisticsSetting;
   saveStatistics: (enabled: boolean) => Promise<void>;
-  manual: () => void;
+  check: (source: CheckSource) => void;
+  runInSettings: (
+    action: NonNullable<Notice["run"]>,
+    saveDrafts?: SaveUpdateDrafts,
+  ) => void;
   dismiss: () => void;
   notice: Notice | null;
   settingsNotice: Notice | null;
@@ -123,21 +128,6 @@ const Updates = createContext<{
   language: EntryLanguage;
 } | null>(null);
 
-export function UpdateEntry({ ref }: { ref?: Ref<HTMLButtonElement> }) {
-  const update = useContext(Updates);
-  if (!update) return null;
-  return (
-    <button
-      type="button"
-      className="form-action"
-      ref={ref}
-      disabled={update.installing}
-      onClick={update.manual}
-    >
-      {words[update.language].menu}
-    </button>
-  );
-}
 export function UpdateSettings({
   language,
   saveDrafts,
@@ -164,7 +154,15 @@ export function UpdateSettings({
               : "Ummka checks at startup and once a day."}
           </p>
           <p role="status">{notice?.text}</p>
-          <UpdateEntry ref={checkButton} />
+          <button
+            type="button"
+            className="form-action"
+            ref={checkButton}
+            disabled={update.installing}
+            onClick={() => update.check("settings")}
+          >
+            {words[language].menu}
+          </button>
           {notice?.action && (
             <button
               type="button"
@@ -172,7 +170,8 @@ export function UpdateSettings({
               ref={actionRef}
               aria-disabled={update.refreshing || !notice.run || undefined}
               onClick={() => {
-                if (!update.refreshing) notice.run?.(saveDrafts);
+                if (!update.refreshing && notice.run)
+                  update.runInSettings(notice.run, saveDrafts);
               }}
             >
               {notice.action}
@@ -247,23 +246,25 @@ export function UpdateNotice({
   searchLayout,
   saveDrafts,
   anchor,
-  openSettings,
 }: {
   searchLayout?: "screen" | "anchored";
   saveDrafts?: SaveUpdateDrafts;
   anchor?: string;
-  openSettings?: () => void;
 }) {
   const update = useContext(Updates);
-  const manual = update?.manual;
+  const [menuDialog, setMenuDialog] = useState<HTMLDialogElement | null>(null);
+  const check = update?.check;
   const language = update?.language;
   useEffect(() => {
-    if (usesMacOSOverlay && manual)
+    if (usesMacOSOverlay && check)
       return nativeUpdateMenu(language === "ru", () => {
-        openSettings?.();
-        manual();
+        setMenuDialog(
+          document.activeElement?.closest<HTMLDialogElement>("dialog[open]") ??
+            null,
+        );
+        check("card");
       });
-  }, [language, manual, openSettings]);
+  }, [language, check]);
   const surface = useRef<HTMLElement>(null);
   // Expose an empty live region for a paint before publishing a retained offer.
   const [regionReady, setRegionReady] = useState(!update?.notice);
@@ -276,14 +277,32 @@ export function UpdateNotice({
   }, [regionReady]);
   const notice = regionReady ? update?.notice : null;
   const showing = Boolean(notice);
+  useLayoutEffect(() => {
+    if (!menuDialog) return;
+    if (!showing || !menuDialog.open || !menuDialog.isConnected) {
+      setMenuDialog(null);
+      return;
+    }
+    const restore = () => setMenuDialog(null);
+    const removed = new MutationObserver(() => {
+      if (!menuDialog.isConnected) restore();
+    });
+    removed.observe(document.body, { childList: true, subtree: true });
+    menuDialog.addEventListener("close", restore);
+    return () => {
+      removed.disconnect();
+      menuDialog.removeEventListener("close", restore);
+    };
+  }, [menuDialog, showing]);
   const [overlapsDrawer, setOverlapsDrawer] = useState(false);
   const covered =
-    searchLayout === "screen" ||
-    (searchLayout === "anchored" && Boolean(anchor) && overlapsDrawer);
+    !menuDialog &&
+    (searchLayout === "screen" ||
+      (searchLayout === "anchored" && Boolean(anchor) && overlapsDrawer));
   useLayoutEffect(() => {
     const card = surface.current;
     const frame = card?.closest<HTMLElement>(".channels-frame");
-    if (!card || !frame || !showing) return;
+    if (!card || !frame || !showing || menuDialog) return;
     const panes = frame.querySelector<HTMLElement>(".channels-panes");
     if (!panes) return;
     const drawer =
@@ -376,7 +395,7 @@ export function UpdateNotice({
       card.style.removeProperty("--update-anchor");
       card.removeAttribute("data-positioned");
     };
-  }, [showing, anchor, searchLayout]);
+  }, [showing, anchor, searchLayout, menuDialog]);
   const previousFocus = useRef<HTMLElement | null>(null);
   const controlsRef = useCallback((controls: HTMLSpanElement | null) => {
     const strip = controls?.closest("section");
@@ -397,7 +416,7 @@ export function UpdateNotice({
   const actionRef = useFocusOnRemoval(close);
   if (!update) return null;
   const w = words[update.language];
-  return (
+  const card = (
     <section
       ref={surface}
       inert={covered || undefined}
@@ -414,7 +433,8 @@ export function UpdateNotice({
         }
       }}
       className={notice ? "app-update-card" : "app-update-idle"}
-      data-reading-overlay={Boolean(anchor) || undefined}
+      data-menu-dialog={menuDialog ? true : undefined}
+      data-reading-overlay={(!menuDialog && Boolean(anchor)) || undefined}
       data-action-below={
         Boolean(anchor && notice?.action && !update.offeredVersion) || undefined
       }
@@ -468,6 +488,7 @@ export function UpdateNotice({
       </div>
     </section>
   );
+  return menuDialog ? createPortal(card, menuDialog) : card;
 }
 export function AppUpdates({
   language,
@@ -506,7 +527,7 @@ function UpdateProvider({
   const [refreshing, setRefreshing] = useState(false);
   const busy = useRef(false);
   const downloaded = useRef(false);
-  const manualCheck = useRef(false);
+  const pendingCheck = useRef<CheckSource | null>(null);
   const dismissed = useRef(false);
   const last = useRef(0);
   const installing = phase === "applying";
@@ -522,22 +543,25 @@ function UpdateProvider({
     return () =>
       window.removeEventListener("keydown", keepWorkspacePosition, true);
   }, [installing]);
-  const check = useCallback(async (manual: boolean) => {
+  const check = useCallback(async (source: CheckSource) => {
+    const manual = source !== "automatic";
     if (manual) {
-      manualCheck.current = true;
-      dismissed.current = false;
-      setVisible(true);
+      if (pendingCheck.current) {
+        pendingCheck.current = source;
+        setPhase("checking");
+      }
+      dismissed.current = source === "settings";
+      setVisible(!dismissed.current);
     }
     if (busy.current) return;
+    if (!manual) dismissed.current = false;
     last.current = Date.now();
     if (downloaded.current) {
-      dismissed.current = false;
-      setVisible(true);
+      setVisible(!dismissed.current);
       return;
     }
     busy.current = true;
-    manualCheck.current = manual;
-    dismissed.current = false;
+    pendingCheck.current = source;
     if (manual) setPhase("checking");
     setRefreshing(true);
     try {
@@ -548,10 +572,11 @@ function UpdateProvider({
       else
         setPhase(result ? (result.downloaded ? "ready" : "offer") : "current");
       setVisible(
-        !dismissed.current && (result !== null || manualCheck.current),
+        !dismissed.current &&
+          (result !== null || pendingCheck.current !== "automatic"),
       );
     } catch {
-      if (manualCheck.current) {
+      if (pendingCheck.current !== "automatic") {
         setPhase("failedCheck");
         setVisible(!dismissed.current);
       } else {
@@ -560,15 +585,15 @@ function UpdateProvider({
         );
       }
     } finally {
+      pendingCheck.current = null;
       busy.current = false;
       setRefreshing(false);
     }
   }, []);
-  const manual = useCallback(() => void check(true), [check]);
   useEffect(() => {
     const tick = () => {
       if (!document.hidden && Date.now() - last.current >= day)
-        void check(false);
+        void check("automatic");
     };
     tick();
     const timer = window.setInterval(tick, 60000);
@@ -600,8 +625,6 @@ function UpdateProvider({
   const install = async (saveDrafts?: SaveUpdateDrafts) => {
     if (!versionOffered || busy.current) return;
     busy.current = true;
-    dismissed.current = false;
-    setVisible(true);
     setPhase("applying");
     try {
       if (phase === "permission") {
@@ -630,7 +653,7 @@ function UpdateProvider({
     }
   };
   const w = words[language];
-  function notice(): Notice | null {
+  function notice(surface: "card" | "settings"): Notice | null {
     switch (phase) {
       case null:
         return null;
@@ -658,7 +681,11 @@ function UpdateProvider({
       case "permission":
         return { text: w.permission, action: w.settings, run: install };
       case "failedCheck":
-        return { text: w.failedCheck, action: w.retry, run: manual };
+        return {
+          text: w.failedCheck,
+          action: w.retry,
+          run: () => void check(surface),
+        };
       case "failedDownload":
         return { text: w.failedDownload, action: w.retry, run: download };
       case "missingDownload":
@@ -669,15 +696,20 @@ function UpdateProvider({
         return { text: w[phase] };
     }
   }
-  const settingsNotice = notice();
-  const currentNotice = visible ? settingsNotice : null;
+  const settingsNotice = notice("settings");
+  const currentNotice = visible ? notice("card") : null;
   if (currentNotice && refreshing) currentNotice.run = undefined;
   return (
     <Updates.Provider
       value={{
         statistics,
         saveStatistics,
-        manual,
+        check,
+        runInSettings(action, saveDrafts) {
+          dismissed.current = true;
+          setVisible(false);
+          action(saveDrafts);
+        },
         dismiss,
         installing,
         notice: currentNotice,

@@ -20,7 +20,6 @@ import {
 import {
   AppUpdates,
   type SaveUpdateDrafts,
-  UpdateEntry,
   UpdateNotice,
   UpdateSettings,
 } from "./AppUpdates";
@@ -28,6 +27,7 @@ import {
   checkUpdate,
   downloadUpdate,
   installUpdate,
+  nativeUpdateMenu,
   type Offer,
   openInstallSettings,
 } from "./client";
@@ -40,10 +40,11 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
 vi.mock("../build-platform", () => ({
   isAndroid: true,
   isMobile: true,
-  usesMacOSOverlay: false,
+  usesMacOSOverlay: true,
   updatesFromGitHub: true,
 }));
 vi.mock("./client", () => ({
+  nativeUpdateMenu: vi.fn(() => () => {}),
   checkUpdate: vi.fn(),
   downloadUpdate: vi.fn(),
   installUpdate: vi.fn(),
@@ -59,7 +60,12 @@ function mount(saveDrafts?: SaveUpdateDrafts) {
       <button type="button" data-update-focus-target>
         Профиль
       </button>
-      <UpdateEntry />
+      <button
+        type="button"
+        onClick={() => vi.mocked(nativeUpdateMenu).mock.calls.at(-1)?.[1]()}
+      >
+        Проверить сейчас
+      </button>
     </AppUpdates>,
   );
 }
@@ -518,10 +524,47 @@ test("settings keeps a dismissed update available and reports a manual failure a
   );
   await act(async () => complete(null));
   await settings.findByText(/up to date/);
+  expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
   expect(checkUpdate).toHaveBeenCalledTimes(3);
 });
 
-test("starting installation in Settings restores the dismissed card through failure and retry", async () => {
+test("the last manual entry point owns an in-flight automatic check", async () => {
+  let finish!: (offer: Offer) => void;
+  vi.mocked(checkUpdate).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  render(
+    <AppUpdates language="en">
+      <UpdateNotice />
+      <UpdateSettings language="en" />
+    </AppUpdates>,
+  );
+  const panel = screen
+    .getByRole("heading", { name: "Version and updates" })
+    .closest("section");
+  if (!panel) throw Error("Missing update settings panel");
+  const settings = within(panel);
+  const native = vi.mocked(nativeUpdateMenu).mock.calls.at(-1)?.[1];
+  if (!native) throw Error("Missing native menu");
+  act(native);
+  expect(
+    await screen.findByRole("region", { name: "Ummka updates" }),
+  ).toBeTruthy();
+  fireEvent.click(settings.getByRole("button", { name: "Check now" }));
+  expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
+  expect(settings.getByRole("status").textContent).toBe(
+    "Checking for updates…",
+  );
+  await act(async () => finish(available));
+  await settings.findByRole("button", { name: "Download" });
+  expect(checkUpdate).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
+});
+
+test("starting installation in Settings keeps progress, failure and retry inline across reopening", async () => {
   vi.mocked(checkUpdate).mockResolvedValue({ ...available, downloaded: true });
   let fail!: (error: Error) => void;
   vi.mocked(installUpdate)
@@ -544,13 +587,13 @@ test("starting installation in Settings restores the dismissed card through fail
   expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Install" }));
   await waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(1));
+  expect(screen.getByText("Installing update…")).toBeTruthy();
   view.rerender(app(false));
-  const visible = within(
-    await screen.findByRole("region", { name: "Ummka updates" }),
-  );
-  expect(visible.getByText("Installing update…")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
   await act(async () => fail(Error("installation failed")));
-  fireEvent.click(await visible.findByRole("button", { name: "Retry" }));
+  view.rerender(app(true));
+  expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(2));
 });
 

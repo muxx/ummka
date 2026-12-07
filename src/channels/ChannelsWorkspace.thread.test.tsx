@@ -19406,7 +19406,7 @@ test.each(["channel", "thread"])(
   },
 );
 
-test("every native Check for Updates opens Application even after switching settings tabs", async () => {
+test("native Check for Updates shows the workspace card and preserves the focused draft", async () => {
   vi.stubGlobal("innerWidth", 1280);
   vi.stubGlobal("innerHeight", 800);
   vi.stubGlobal("matchMedia", () =>
@@ -19439,24 +19439,34 @@ test("every native Check for Updates opens Application even after switching sett
   fireEvent.change(composer, { target: { value: "Keep this draft" } });
   composer.focus();
   await act(async () => open());
-  const dialog = within(await screen.findByRole("dialog"));
-  await dialog.findByRole("heading", { name: "Version and updates" });
-  const back = dialog.queryByRole("button", { name: "Back" });
-  if (back) fireEvent.click(back);
-  fireEvent.click(
-    dialog.queryByRole("tab", { name: "Display" }) ??
-      dialog.getByRole("button", { name: "Display" }),
+  const card = within(
+    await screen.findByRole("region", { name: "Ummka updates" }),
   );
-  expect(
-    dialog.queryByRole("heading", { name: "Version and updates" }),
-  ).toBeNull();
+  await card.findByText(/up to date/);
+  expect(screen.queryByRole("dialog")).toBeNull();
   const checked = check.mock.calls.length;
   await act(async () => open());
-  await dialog.findByRole("heading", { name: "Version and updates" });
   expect(check).toHaveBeenCalledTimes(checked + 1);
-  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  fireEvent.click(
+    card.getByRole("button", { name: "Hide until the next check" }),
+  );
   expect(document.activeElement).toBe(composer);
   expect(composer.value).toBe("Keep this draft");
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const settings = await screen.findByRole("dialog");
+  within(settings).getByRole("button", { name: "Close" }).focus();
+  await act(async () => open());
+  const nested = await within(settings).findByRole("region", {
+    name: "Ummka updates",
+  });
+  expect(
+    within(settings).queryByRole("heading", { name: "Version and updates" }),
+  ).toBeNull();
+  fireEvent.click(within(settings).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(nested.isConnected).toBe(false));
+  expect(
+    await screen.findByRole("region", { name: "Ummka updates" }),
+  ).toBeTruthy();
 });
 test("the full-screen drawer covers update actions and a running install locks the drawer", async () => {
   const support = vi

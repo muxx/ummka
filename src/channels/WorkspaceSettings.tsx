@@ -98,7 +98,7 @@ const labels = {
 export default function WorkspaceSettings({
   language,
   compact: compactWindow,
-  request,
+  returnFocus,
   opener,
   server,
   close,
@@ -109,7 +109,7 @@ export default function WorkspaceSettings({
 }: {
   language: EntryLanguage;
   compact: boolean;
-  request: { initial: "home" | "app"; returnFocus: HTMLElement | null };
+  returnFocus: HTMLElement | null;
   opener: RefObject<HTMLButtonElement | null>;
   server: ServerPolicy | null;
   close: () => void;
@@ -147,13 +147,7 @@ export default function WorkspaceSettings({
   const dialog = useRef<HTMLDialogElement>(null);
   const panel = useRef<HTMLElement>(null);
   const focusSection = () => panel.current?.focus({ preventScroll: true });
-  const [selected, select] = useState<Section | null>(
-    request.initial === "app" ? "app" : null,
-  );
-  useLayoutEffect(() => {
-    if (request.initial === "app") select("app");
-  }, [request]);
-  const returnFocus = request.returnFocus;
+  const [selected, select] = useState<Section | null>(null);
   const active = selected ?? (compact ? null : "notifications");
   const appearance = useSyncExternalStore(
     windowAppearance.subscribe,

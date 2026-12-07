@@ -560,13 +560,11 @@ export function ChannelsWorkspace({
   const settingsButton = useRef<HTMLButtonElement>(null);
   const savedButton = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState<{
-    initial: "home" | "app";
     returnFocus: HTMLElement | null;
   } | null>(null);
-  const openSettingsFromFocus = useCallback((initial: "home" | "app") => {
+  const openSettingsFromFocus = useCallback(() => {
     const focused = document.activeElement;
     setSettingsOpen((current) => ({
-      initial,
       returnFocus: current
         ? current.returnFocus
         : focused instanceof HTMLElement
@@ -574,10 +572,6 @@ export function ChannelsWorkspace({
           : null,
     }));
   }, []);
-  const openUpdateSettings = useCallback(
-    () => openSettingsFromFocus("app"),
-    [openSettingsFromFocus],
-  );
   const settingsLabel = language === "ru" ? "Настройки" : "Settings";
   const {
     notice: feedback,
@@ -4217,7 +4211,7 @@ export function ChannelsWorkspace({
       !document.querySelector("dialog[open]")
     ) {
       event.preventDefault();
-      openSettingsFromFocus("home");
+      openSettingsFromFocus();
       return;
     }
     if (
@@ -5274,7 +5268,6 @@ export function ChannelsWorkspace({
       <ChannelsFrame
         compact={compact}
         saveDrafts={saveUpdateDrafts}
-        openUpdateSettings={openUpdateSettings}
         language={language}
         standalonePanel={
           collections.view?.kind === "mentions" &&
@@ -5338,9 +5331,7 @@ export function ChannelsWorkspace({
               data-tooltip={settingsLabel}
               aria-label={settingsLabel}
               aria-haspopup="dialog"
-              onClick={() =>
-                setSettingsOpen({ initial: "home", returnFocus: null })
-              }
+              onClick={() => setSettingsOpen({ returnFocus: null })}
             >
               <AppearanceMark name="settings" />
             </button>
@@ -6700,7 +6691,7 @@ export function ChannelsWorkspace({
           <WorkspaceSettings
             key={connection.rid}
             compact={compact}
-            request={settingsOpen}
+            returnFocus={settingsOpen.returnFocus}
             server={policy.server.value}
             saveDrafts={saveUpdateDrafts}
             sidebar={sidebarContext}
