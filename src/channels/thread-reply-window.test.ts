@@ -1226,6 +1226,70 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  "keeps a signed edit while a reply waits for its author (initial link=%s)",
+  async (linked) => {
+    const mentions = { ummka: { displayName: "Ummka", teamName: "workspace" } };
+    const reply = {
+      ...local("a", 100),
+      userId: diskAuthor,
+      message: "Ask in ~ummka.",
+      channelMentions: linked ? mentions : {},
+      channelMentionsObservation: "19",
+    };
+    const edited = {
+      ...reply,
+      kind: "save" as const,
+      channelMentions: linked ? {} : mentions,
+      channelMentionsObservation: "20",
+    };
+    const labels = pendingPage<typeof savedProfiles>();
+    const readThreadPage = vi.fn(async () => page([reply]));
+    const readSavedProfiles = vi.fn(() => labels.promise);
+    const view = openThreadReplyWindow(
+      { readThreadPage, readSavedProfiles },
+      scope,
+    );
+    const opening = view.open();
+    await vi.waitFor(() => expect(readSavedProfiles).toHaveBeenCalledOnce());
+    expect(view.getSnapshot().replies).toHaveLength(0);
+    const applyChannelPostEvents = vi.fn(async () => ({
+      result: { kind: "applied" as const },
+      changes: [edited],
+    }));
+    await applyOpenChannelEvents(
+      {
+        refreshChannelHistory: vi.fn(),
+        readSavedPost: async () => reply,
+        readThreadPage,
+        applyChannelPostEvents,
+      },
+      {
+        channelId,
+        collapsedThreads: true,
+        page: null,
+        visibleIds: [],
+        thread: view,
+        threadOnly: true,
+      },
+      {
+        kind: "posts",
+        changes: [{ kind: "edited", channelId, rootId, postId: reply.id }],
+      },
+      new AbortController().signal,
+    );
+    expect(applyChannelPostEvents).toHaveBeenCalledOnce();
+    labels.resolve(savedProfiles);
+    await opening;
+    const visible = view.getSnapshot().replies[0];
+    expect(visible.message).toBe(reply.message);
+    expect(visible.channelMentions).toEqual(edited.channelMentions);
+    expect(visible.channelMentionsObservation).toBe("20");
+    expect(readThreadPage).toHaveBeenCalledOnce();
+    view.close();
+  },
+);
+
 test("a subscriber can request the next page when the first page finishes", async () => {
   const a = local("a", 130),
     b = local("b", 125);

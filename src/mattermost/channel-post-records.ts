@@ -417,10 +417,20 @@ type ChannelMentionObservation = Partial<StoredChannelMentions> & {
   message?: string;
 };
 
+export function newerStoredChannelMentions(
+  previous: ChannelMentionObservation,
+  received: ChannelMentionObservation,
+) {
+  return received.updateAt !== previous.updateAt
+    ? received.updateAt > previous.updateAt
+    : BigInt(received.channelMentionsObservation ?? 0) >
+        BigInt(previous.channelMentionsObservation ?? 0);
+}
+
 export function mergePostChannelMentions<T extends ChannelMentionObservation>(
   row: T,
-  previous: T,
-  received: T,
+  previous: ChannelMentionObservation,
+  received: ChannelMentionObservation,
   preferEqual: boolean,
 ): T {
   if (received.updateAt < previous.updateAt) return row;
@@ -430,7 +440,7 @@ export function mergePostChannelMentions<T extends ChannelMentionObservation>(
   // SQLite stamps are comparable across signed edits, point reads and thread pages.
   const acceptsEqual =
     receivedOrder !== undefined
-      ? BigInt(receivedOrder) > BigInt(priorOrder ?? 0)
+      ? newerStoredChannelMentions(previous, received)
       : priorOrder === undefined &&
         (preferEqual || previous.channelMentions === undefined);
   const selected =

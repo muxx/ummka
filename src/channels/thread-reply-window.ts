@@ -11,7 +11,9 @@ import {
   mergePostChannelMentions,
   mergePostObservation,
   mergePostReminder,
+  newerStoredChannelMentions,
   newerStoredReminder,
+  type StoredChannelMentions,
   type StoredPostReminder,
 } from "../mattermost/channel-post-records.ts";
 import type {
@@ -258,6 +260,10 @@ export function openThreadReplyWindow(
     string,
     StoredPostReminder & Pick<LocalPost, "createAt" | "updateAt">
   >();
+  const channelMentionEdits = new Map<
+    string,
+    StoredChannelMentions & Pick<LocalPost, "createAt" | "message" | "updateAt">
+  >();
   const storedReactions = new Map<string, bigint>();
   for (const row of [state.root, ...state.replies])
     if (row?.reactionObservation !== undefined)
@@ -365,6 +371,7 @@ export function openThreadReplyWindow(
     reactionsByPost.clear();
     storedReactions.clear();
     reminderEdits.clear();
+    channelMentionEdits.clear();
     cardsByPost.clear();
     deleted.clear();
     publish({
@@ -426,9 +433,14 @@ export function openThreadReplyWindow(
     else stop("deleted");
     return observedUnavailable === "deleted";
   }
-  function withReminderEdit(row: LocalPost) {
+  function withCommittedEdits(row: LocalPost) {
+    const mentions = channelMentionEdits.get(row.id);
+    const current =
+      mentions?.updateAt === row.updateAt
+        ? mergePostChannelMentions(row, row, mentions, false)
+        : row;
     const edit = reminderEdits.get(row.id);
-    return edit ? mergePostReminder(row, row, edit) : row;
+    return edit ? mergePostReminder(current, current, edit) : current;
   }
   function merge(
     prior: LocalPost | null | undefined,
@@ -458,7 +470,7 @@ export function openThreadReplyWindow(
         (row.updateAt === prior.updateAt && allowEqualReactions))
     )
       reactionsByPost.set(row.id, stamp);
-    const merged = withReminderEdit(
+    const merged = withCommittedEdits(
       mergePostObservation<LocalPost>(prior, row, equal, {
         allowEqualPriority,
         allowEqualReactions,
@@ -637,6 +649,7 @@ export function openThreadReplyWindow(
       if (row.kind === "deleted") {
         deleted.add(row.postId);
         reminderEdits.delete(row.postId);
+        channelMentionEdits.delete(row.postId);
         continue;
       }
       const change = changed.get(row.postId);
@@ -644,7 +657,25 @@ export function openThreadReplyWindow(
         change?.kind !== "save" ||
         change.channelId !== channelId ||
         change.rootId !== (change.id === rootId ? null : rootId) ||
-        !canShow(change) ||
+        !canShow(change)
+      )
+        continue;
+      const { channelMentions, channelMentionsObservation } = change;
+      const priorMentions = channelMentionEdits.get(row.postId);
+      if (
+        channelMentions !== undefined &&
+        channelMentionsObservation !== undefined &&
+        (!priorMentions || newerStoredChannelMentions(priorMentions, change))
+      ) {
+        channelMentionEdits.set(row.postId, {
+          createAt: change.createAt,
+          message: change.message,
+          updateAt: change.updateAt,
+          channelMentions,
+          channelMentionsObservation,
+        });
+      }
+      if (
         change.reminderTarget === undefined ||
         change.reminderObservation === undefined
       )
@@ -904,6 +935,8 @@ export function openThreadReplyWindow(
         confirmedBelowCutoff.clear();
         for (const [id, edit] of reminderEdits)
           if (edit.createAt <= cutoff) reminderEdits.delete(id);
+        for (const [id, edit] of channelMentionEdits)
+          if (edit.createAt <= cutoff) channelMentionEdits.delete(id);
         inaccessibleRootAt =
           state.root?.createAt ?? inaccessibleRootAt ?? rootCreatedAt;
         if (
@@ -924,6 +957,7 @@ export function openThreadReplyWindow(
         if (archived.has(access.postId)) archived.set(access.postId, null);
         withheld.add(access.postId);
         reminderEdits.delete(access.postId);
+        channelMentionEdits.delete(access.postId);
       }
       if (lifetime.signal.aborted) return;
       const replies = state.replies.filter(canShow);
@@ -1029,7 +1063,7 @@ export function openThreadReplyWindow(
             reactionObservation: previous?.reactionObservation,
           }
         : root;
-      const projected = withReminderEdit(
+      const projected = withCommittedEdits(
         mergePostObservation(previous, update, "refresh"),
       );
       if (projected.reactionObservation !== undefined)
