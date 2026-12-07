@@ -1531,6 +1531,80 @@ fn old_draft_revisions_survive_the_server_membership_upgrade_and_rollback() {
 }
 
 #[test]
+fn migrated_observer_leave_reopens_only_after_a_new_destination_request() {
+    let root = tempdir().unwrap();
+    let rows = sidebar(2);
+    let channel = &rows.channels[1].id;
+    let other = "uuuuuuuuuuuuuuuuuuuuuuuuuu";
+    let deleted = "pppppppppppppppppppppppppp";
+    let mut database = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..82]).unwrap();
+    let owner = database.restore(&account()).unwrap();
+    let mut old = AccountHistory {
+        database,
+        owner,
+        originals: crate::history::originals::OriginalLocations::new(
+            root.path(),
+            &root.path().join("cache"),
+            &account(),
+        ),
+    };
+    teams(&mut old, &[TEAM, OTHER]);
+    save(&mut old, TEAM, &rows);
+    old.write(|tx| {
+        tx.execute(
+            "INSERT INTO permalink_restriction(channel_id,post_id) VALUES(?1,''),(?1,?2),(?3,'')",
+            params![channel, deleted, other],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let previous = old.begin_sidebar_load(OTHER).unwrap().unwrap();
+    let mut broken = MIGRATIONS[..83]
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    broken.push(Migration {
+        statements: &[
+            include_str!("../migrations/0084_observe_saved_channel_leaves.sql"),
+            "SELECT * FROM missing_table",
+        ],
+        objects: MIGRATIONS[83].objects,
+    });
+    assert!(HistoryDatabase::open_with(root.path(), URL, &broken).is_err());
+    old.read(|tx| {
+        assert_eq!(super::super::schema::version(tx)?, 82);
+        assert!(
+            !tx.prepare("SELECT 1 FROM channel_membership_change WHERE channel_id=?1")?
+                .exists([channel])?
+        );
+        Ok(())
+    })
+    .unwrap();
+    drop(old);
+    let mut db = open(root.path());
+    let restricted = |db: &mut AccountHistory, id: &str, post: &str| {
+        db.read(|tx| {
+            tx.prepare("SELECT 1 FROM permalink_restriction WHERE channel_id=?1 AND post_id=?2")?
+                .exists(params![id, post])
+        })
+        .unwrap()
+    };
+    assert!(db.store_sidebar(previous, &rows).unwrap());
+    assert!(restricted(&mut db, channel, ""));
+    save(&mut db, TEAM, &rows);
+    assert!(restricted(&mut db, channel, ""));
+    save(&mut db, OTHER, &rows);
+    drop(db);
+    let mut db = open(root.path());
+    assert!(!restricted(&mut db, channel, ""));
+    assert!(restricted(&mut db, channel, deleted));
+    assert!(restricted(&mut db, other, ""));
+}
+
+#[test]
 fn destination_membership_after_a_completed_leave_restores_the_moved_channel() {
     let root = tempdir().unwrap();
     let mut db = open(root.path());
