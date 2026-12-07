@@ -184,6 +184,34 @@ test("server ordering, scoped file preview, restricted files and the installatio
     rows[0],
   );
 });
+test("a bookmark without a supported file action keeps Edit and Delete", async () => {
+  const ctx = fixture();
+  ctx.account.canDecodeAttachments = false;
+  ctx.can.mockImplementation(
+    (action) => action === "edit" || action === "delete",
+  );
+  ctx.account.readChannelBookmarks.mockResolvedValue({
+    kind: "available",
+    bookmarks: [
+      {
+        id: "b",
+        name: "Manual",
+        destination: {
+          kind: "file",
+          fileId,
+          fileName: "manual",
+          fileMimeType: "application/pdf",
+        },
+      },
+    ],
+  });
+  render(<Panel ctx={ctx} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Manual" }));
+  expect(await screen.findByRole("button", { name: "Edit" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open file" })).toBeNull();
+  expect(ctx.account.readChannelFile).not.toHaveBeenCalled();
+});
 test("network retry, license refusal, missing permission and session expiry remain distinct", async () => {
   const ctx = fixture(),
     { account, sessionIssue } = ctx;

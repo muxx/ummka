@@ -794,6 +794,61 @@ test("restores the second file for one post and keeps bookmarks without a post a
   expect(account.rememberTeamSearch).toHaveBeenCalledTimes(1);
 });
 
+test("file search keeps Show message when its host cannot open the result", async () => {
+  const { account } = fixture();
+  account.canDecodeAttachments = false;
+  account.readFileSearchPage
+    .mockResolvedValueOnce({
+      items: [
+        {
+          id: firstFile,
+          channelId: design,
+          postId: root.id,
+          name: "first.pdf",
+        },
+      ],
+      isEnd: false,
+      firstInaccessibleFileTime: 0,
+    })
+    .mockResolvedValueOnce({
+      items: [
+        {
+          id: secondFile,
+          channelId: design,
+          postId: root.id,
+          name: "second.pdf",
+        },
+      ],
+      isEnd: true,
+      firstInaccessibleFileTime: 0,
+    });
+  const results = await search();
+  fireEvent.click(await results.findByRole("button", { name: "Files" }));
+  const preview = await results.findByRole<HTMLButtonElement>("button", {
+    name: "first.pdf",
+  });
+  expect(preview.disabled).toBe(true);
+  fireEvent.click(preview);
+  expect(account.readChannelFile).not.toHaveBeenCalled();
+  const more = results.getByRole("button", { name: "Load more" });
+  more.focus();
+  fireEvent.click(more);
+  const nextJump = await results.findByRole("button", {
+    name: "Show message with file second.pdf",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(nextJump));
+
+  fireEvent.click(
+    results.getByRole("button", { name: "Show message with file first.pdf" }),
+  );
+  await waitFor(() =>
+    expect(account.readFileAnchor).toHaveBeenCalledWith(
+      firstFile,
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
 test.each(["pdf", "png"])(
   "previews a found %s through the authorized file without jumping to its message",
   async (ext) => {
