@@ -167,6 +167,29 @@ export async function checkMacFullscreen(
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
   try {
+    // Simulate the placement left by an interrupted signed fixture.
+    const domain = "io.github.muxx.ummka.http-check";
+    await exec("/usr/bin/defaults", [
+      "write",
+      domain,
+      "NSWindow Frame MainWindow",
+      "-string",
+      "100 100 900 600 0 0 1920 1080 ",
+    ]);
+    await exec("/usr/bin/defaults", [
+      "write",
+      domain,
+      "MainWindowZoomed",
+      "-bool",
+      "true",
+    ]);
+    await exec("/usr/bin/defaults", [
+      "write",
+      domain,
+      "MainWindowFullscreen",
+      "-bool",
+      "true",
+    ]);
     await exec("/usr/bin/open", [
       "-n",
       "-a",
@@ -191,6 +214,16 @@ export async function checkMacFullscreen(
       if (fullscreenReceipt(output)) {
         assert(driver, "No native fullscreen input was delivered");
         driver.verify();
+        const saved = await exec("/usr/bin/defaults", [
+          "read",
+          domain,
+          "NSWindow Frame MainWindow",
+        ]);
+        assert.equal(
+          Number(saved.stdout.trim().split(/\s+/u)[2]),
+          680,
+          "The fullscreen fixture must persist the restored compact frame",
+        );
         console.log(
           "Signed WKWebView retained Search focus and reading position through both AppKit fullscreen control cycles.",
         );
