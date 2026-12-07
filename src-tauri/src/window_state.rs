@@ -9,18 +9,38 @@ thread_local! {
 }
 
 fn enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
-    // Fixture processes share a bundle identifier but expect controlled geometry.
     !app.config().plugins.0.contains_key("ummkaFixture")
+        || (cfg!(feature = "webview-check")
+            && std::env::var("UMMKA_CHECK_SCENARIO").as_deref() == Ok("fullscreen-chrome"))
+}
+
+#[cfg(feature = "webview-check")]
+fn reset_fixture_placement(defaults: &NSUserDefaults) {
+    // All signed HTTP fixture launches share a preferences domain. Start this
+    // scenario at the configured window size even after an interrupted run.
+    for key in [
+        ns_string!("NSWindow Frame MainWindow"),
+        ns_string!("MainWindowZoomed"),
+        ns_string!("MainWindowFullscreen"),
+    ] {
+        defaults.removeObjectForKey(key);
+    }
 }
 
 pub(crate) fn restore<R: Runtime>(
     window: &WebviewWindow<R>,
     native: &NSWindow,
 ) -> tauri::Result<()> {
-    if !enabled(window.app_handle()) {
+    let app = window.app_handle();
+    if !enabled(app) {
         return Ok(());
     }
     let defaults = NSUserDefaults::standardUserDefaults();
+    #[cfg(feature = "webview-check")]
+    if app.config().plugins.0.contains_key("ummkaFixture") {
+        assert_eq!(app.config().identifier, "io.github.muxx.ummka.http-check");
+        reset_fixture_placement(&defaults);
+    }
     let fullscreen = defaults.boolForKey(ns_string!("MainWindowFullscreen"));
     restore_windowed(native, &defaults);
     if fullscreen {
