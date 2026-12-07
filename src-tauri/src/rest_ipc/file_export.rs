@@ -2,6 +2,8 @@ mod cached;
 #[cfg(all(test, feature = "native-http-check"))]
 pub(super) mod checks;
 mod destination;
+#[cfg(all(test, target_os = "linux"))]
+mod linux_checks;
 #[cfg(target_os = "macos")]
 mod panel;
 #[cfg(target_os = "linux")]

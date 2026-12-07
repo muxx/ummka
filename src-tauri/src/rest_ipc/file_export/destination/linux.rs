@@ -25,10 +25,6 @@ impl PickedFile {
     }
 
     #[cfg(test)]
-    pub(in crate::rest_ipc::file_export) fn path(&self) -> &std::path::Path {
-        &self.path
-    }
-    #[cfg(test)]
     pub(in crate::rest_ipc::file_export) fn for_test(path: &std::path::Path) -> io::Result<Self> {
         Self::selected(path.to_owned())
     }

@@ -11,11 +11,11 @@ Run `make check-js` for Biome, Knip, and the platform-independent UI and REST te
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 
 ```sh
-sudo apt-get install libwebkit2gtk-4.1-dev libportal-gtk3-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth xdotool xdg-desktop-portal-gtk dbus-x11
+sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston x11-utils xdotool dbus-x11
 make check-linux
 ```
 
-Saving a file uses the desktop's XDG FileChooser portal. CI exercises the GTK backend on an isolated display. Signed account tests use a fixture while Linux credential storage is in development.
+Saving a file uses a GTK dialog on Linux, including on KDE. CI exercises the dialog on isolated X11 and Wayland displays. Signed account tests use a fixture while Linux credential storage is in development.
 
 **macOS on Apple Silicon.** Install Xcode with the macOS SDK. CI uses Xcode 26.6. Run the checks and open the release bundle.
 

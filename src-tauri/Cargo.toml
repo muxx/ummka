@@ -20,10 +20,6 @@ cc = "=1.11.3"
 native-http-check = []
 webview-check = ["dep:dispatch2", "objc2-app-kit/NSEvent", "objc2-app-kit/NSGraphicsContext"]
 
-[target.'cfg(target_os = "linux")'.build-dependencies]
-cc = "=1.11.3"
-pkg-config = "=0.3.34"
-
 [dependencies]
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 httpdate = "=1.0.3"
