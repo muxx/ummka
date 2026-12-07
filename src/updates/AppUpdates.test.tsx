@@ -553,6 +553,40 @@ test("starting installation in Settings restores the dismissed card through fail
   await waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(2));
 });
 
+test("reopening App settings during opt-out shows the pending save and its result", async () => {
+  const configured = vi
+    .spyOn(telemetry, "statisticsConfigured", "get")
+    .mockReturnValue(true);
+  let finish!: () => void;
+  vi.mocked(core.invoke).mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  vi.mocked(checkUpdate).mockResolvedValue(null);
+  const app = (show: boolean) => (
+    <AppUpdates language="en">
+      {show && <UpdateSettings language="en" />}
+    </AppUpdates>
+  );
+  try {
+    const view = render(app(true));
+    fireEvent.click(screen.getByRole("checkbox"));
+    view.rerender(app(false));
+    view.rerender(app(true));
+    const box = screen.getByRole<HTMLInputElement>("checkbox");
+    expect(box.disabled).toBe(true);
+    expect(box.checked).toBe(true);
+    await act(async () => finish());
+    expect(box.disabled).toBe(false);
+    expect(box.checked).toBe(false);
+    expect(telemetry.sharesUpdateStatistics()).toBe(false);
+  } finally {
+    localStorage.clear();
+    configured.mockRestore();
+  }
+});
+
 test("the app usage setting persists opt-out and manual updates remain available", async () => {
   vi.mocked(core.invoke)
     .mockRejectedValueOnce(Error("Cannot remove identity"))

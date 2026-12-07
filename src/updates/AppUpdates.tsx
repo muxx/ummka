@@ -106,7 +106,13 @@ type Notice = {
   action?: string;
   run?: (saveDrafts?: SaveUpdateDrafts) => void;
 };
+type StatisticsSetting = {
+  enabled: boolean;
+  status: "idle" | "saving" | "failed";
+};
 const Updates = createContext<{
+  statistics: StatisticsSetting;
+  saveStatistics: (enabled: boolean) => Promise<void>;
   manual: () => void;
   dismiss: () => void;
   notice: Notice | null;
@@ -140,9 +146,6 @@ export function UpdateSettings({
   saveDrafts?: SaveUpdateDrafts;
 }) {
   const update = useContext(Updates);
-  const [sharing, setSharing] = useState(sharesUpdateStatistics);
-  const [savingStatistics, setSavingStatistics] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
   const ru = language === "ru";
   const notice = update?.settingsNotice;
   const checkButton = useRef<HTMLButtonElement>(null);
@@ -177,24 +180,17 @@ export function UpdateSettings({
           )}
           {statisticsConfigured && (
             <>
-              <label className="settings-check">
+              <label
+                className="settings-check"
+                data-saving={update.statistics.status === "saving" || undefined}
+              >
                 <input
                   type="checkbox"
-                  checked={sharing}
-                  disabled={savingStatistics}
-                  onChange={async (event) => {
-                    const enabled = event.currentTarget.checked;
-                    setSavingStatistics(true);
-                    try {
-                      await setUpdateStatistics(enabled);
-                      setSharing(enabled);
-                      setSaveFailed(false);
-                    } catch {
-                      setSaveFailed(true);
-                    } finally {
-                      setSavingStatistics(false);
-                    }
-                  }}
+                  checked={update.statistics.enabled}
+                  disabled={update.statistics.status === "saving"}
+                  onChange={(event) =>
+                    void update.saveStatistics(event.currentTarget.checked)
+                  }
                 />{" "}
                 {ru
                   ? "Отправлять аналитику использования приложения"
@@ -205,7 +201,7 @@ export function UpdateSettings({
                   ? "Статистика по версиям приложения и операционным системам. Данные аккаунта и переписка не отправляются."
                   : "Usage statistics by app version and operating system. Account details and conversations are never sent."}
               </p>
-              {saveFailed && (
+              {update.statistics.status === "failed" && (
                 <p role="alert">
                   {ru
                     ? "Не удалось сохранить настройку."
@@ -488,6 +484,19 @@ function UpdateProvider({
   language: EntryLanguage;
   children: ReactNode;
 }) {
+  const [statistics, setStatistics] = useState<StatisticsSetting>(() => ({
+    enabled: sharesUpdateStatistics(),
+    status: "idle",
+  }));
+  async function saveStatistics(enabled: boolean) {
+    setStatistics((previous) => ({ ...previous, status: "saving" }));
+    try {
+      await setUpdateStatistics(enabled);
+      setStatistics({ enabled, status: "idle" });
+    } catch {
+      setStatistics((previous) => ({ ...previous, status: "failed" }));
+    }
+  }
   const [versionOffered, setVersionOffered] = useState("");
   const [phase, setPhase] = useState<Phase | null>("checking");
   const [visible, setVisible] = useState(false);
@@ -663,6 +672,8 @@ function UpdateProvider({
   return (
     <Updates.Provider
       value={{
+        statistics,
+        saveStatistics,
         manual,
         dismiss,
         installing,

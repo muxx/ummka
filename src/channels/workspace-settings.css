@@ -90,10 +90,10 @@
   padding: 8px;
   font-size: 0.875rem;
 }
-.settings-updates .settings-check:has(input:enabled) {
+.settings-updates .settings-check {
   cursor: pointer;
 }
-.settings-updates .settings-check:has(input:disabled) {
+.settings-updates .settings-check[data-saving] {
   cursor: default;
 }
 .settings-check input {
