@@ -1260,6 +1260,83 @@ export async function openAccountRestConnection(
     return retry;
   }
 
+  async function refreshStoredPost(
+    channelId: string,
+    postId: string,
+    active: AbortSignal,
+    includeFileDetails = false,
+  ) {
+    const load = await historyWriter.begin(channelId);
+    const changes: ReturnType<typeof channelPostChange>[] = [];
+    let denied = false;
+    try {
+      const post = await posts.getPost({ postId }, { signal: active });
+      changes.push(
+        channelPostChange(channelId, postId, post, {
+          embeds: "complete",
+          acknowledgementCoverage: "complete",
+          reminderCoverage: "complete",
+        }),
+      );
+    } catch (error) {
+      if (
+        error instanceof ResponseError &&
+        [403, 404].includes(error.response.status)
+      ) {
+        denied = true;
+        await error.response.body?.cancel();
+      } else {
+        await historyWriter.cancel(load);
+        throw error;
+      }
+    }
+    const change = changes[0];
+    const attachments =
+      change?.kind === "save" ? change.attachments : undefined;
+    const ids = attachments?.fileIds ?? [];
+    if (
+      includeFileDetails &&
+      attachments &&
+      ids.some(
+        (id) =>
+          !attachments.files?.some(
+            (file) =>
+              file.id === id &&
+              (file.archived || file.name || file.extension || file.mimeType),
+          ),
+      )
+    ) {
+      try {
+        const files = await readPostFiles(posts, channelId, postId, active);
+        attachments.files = files.filter((file) => ids.includes(file.id));
+      } catch (error) {
+        await historyWriter.cancel(load);
+        throw error;
+      }
+    }
+    return historyChanges.publishAfterCommit(async () => {
+      if (active.aborted) {
+        await historyWriter.cancel(load);
+        active.throwIfAborted();
+      }
+      const committed = await invoke<PostEventWrite>(
+        "store_channel_history_changes",
+        { rid, load, changes, archived: denied ? [postId] : [] },
+      );
+      if (committed.kind === "applied") {
+        historyChanges.notify(
+          channelId,
+          active,
+          committed.changes,
+          undefined,
+          undefined,
+          withheldBodies(committed.archived),
+        );
+      }
+      return !denied;
+    });
+  }
+
   async function changeOwnPostHistory(
     target: OwnPostTarget,
     submit: (
@@ -1883,18 +1960,34 @@ export async function openAccountRestConnection(
       signal: AbortSignal,
       workspace?: number,
     ) {
-      return withAbortSignals([signal, accountLifetime.signal], (active) =>
-        readWhileOpen(
-          () =>
-            messageMediaOperation<string>(
-              rid,
-              "read_message_document",
-              { postId, fileId, online, workspace },
-              active,
-            ),
-          active,
-        ),
-      );
+      return withAccountLifetime(async (active) => {
+        const read = () =>
+          messageMediaOperation<string>(
+            rid,
+            "read_message_document",
+            { postId, fileId, online, workspace },
+            active,
+          );
+        try {
+          return await read();
+        } catch (error) {
+          if (
+            !online ||
+            !postId ||
+            !error ||
+            typeof error !== "object" ||
+            !("refreshPost" in error) ||
+            !isMattermostId(error.refreshPost)
+          )
+            throw error;
+          active.throwIfAborted();
+          if (
+            !(await refreshStoredPost(error.refreshPost, postId, active, true))
+          )
+            throw "unavailable";
+          return read();
+        }
+      }, signal);
     },
     ...((isAndroid || targetPlatform === "darwin") && {
       saveMessageFile(
@@ -3492,52 +3585,9 @@ export async function openAccountRestConnection(
         if (sourceTeam && !(await verifySourceChannel(sourceTeam, channelId)))
           return null;
         active.throwIfAborted();
-        const load = await historyWriter.begin(channelId);
-        const changes: ReturnType<typeof channelPostChange>[] = [];
-        let denied = false;
-        try {
-          const post = await posts.getPost({ postId }, { signal: active });
-          changes.push(
-            channelPostChange(channelId, postId, post, {
-              embeds: "complete",
-              acknowledgementCoverage: "complete",
-              reminderCoverage: "complete",
-            }),
-          );
-        } catch (error) {
-          if (
-            error instanceof ResponseError &&
-            [403, 404].includes(error.response.status)
-          ) {
-            denied = true;
-            await error.response.body?.cancel();
-          } else {
-            await historyWriter.cancel(load);
-            throw error;
-          }
-        }
-        return historyChanges.publishAfterCommit(async () => {
-          if (active.aborted) {
-            await historyWriter.cancel(load);
-            active.throwIfAborted();
-          }
-          const committed = await invoke<PostEventWrite>(
-            "store_channel_history_changes",
-            { rid, load, changes, archived: denied ? [postId] : [] },
-          );
-          if (committed.kind === "applied") {
-            historyChanges.notify(
-              channelId,
-              signal,
-              committed.changes,
-              undefined,
-              undefined,
-              withheldBodies(committed.archived),
-            );
-          }
-          if (denied) return null;
-          return cached();
-        });
+        return (await refreshStoredPost(channelId, postId, active))
+          ? cached()
+          : null;
       }, signal);
     },
     readSavedPost(channelId: string, postId: string) {

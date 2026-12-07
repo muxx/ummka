@@ -1580,6 +1580,91 @@ test("opens and reads a native draft document and releases both handles", async 
   await account.close();
 });
 
+test("Linux refreshes the signed post before reopening a rejoined team's document offline", async () => {
+  const postId = "p".repeat(26);
+  const channelId = "c".repeat(26);
+  const fileId = "f".repeat(26);
+  const sibling = "s".repeat(26);
+  const userId = "u".repeat(26);
+  const files = [fileId, sibling].map((id) => ({ id, name: `file-${id}.md` }));
+  const get = vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue({
+    id: postId,
+    channelId,
+    userId,
+    rootId: "",
+    createAt: 1,
+    updateAt: 3,
+    editAt: 3,
+    deleteAt: 0,
+    type: "",
+    message: "Edited after rejoin",
+    hashtags: "",
+    isPinned: false,
+    fileIds: [fileId, sibling],
+  });
+  const details = vi
+    .spyOn(PostsApi.prototype, "getFileInfosForPostRaw")
+    .mockResolvedValue({
+      raw: Response.json([]),
+      value: async () => files,
+    });
+  const signal = new AbortController().signal;
+  ipc.mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  let current = false;
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "prepare_message_media":
+        return 7;
+      case "read_message_document":
+        if (!current) throw { refreshPost: channelId };
+        return "# Cached";
+      case "begin_channel_history_load":
+        return 12;
+      case "store_channel_history_changes":
+        expect(args).toMatchObject({
+          rid: 9,
+          load: 12,
+          archived: [],
+          changes: [
+            {
+              kind: "save",
+              id: postId,
+              channelId,
+              updateAt: 3,
+              message: "Edited after rejoin",
+              attachments: { fileIds: [fileId, sibling], files },
+            },
+          ],
+        });
+        current = true;
+        return { kind: "applied", confirmed: [postId], changes: [] };
+      case "close_message_media":
+      case "close_rest_connection":
+        return;
+      default:
+        throw new Error(command);
+    }
+  });
+  try {
+    await expect(
+      account.readMessageDocument?.(postId, fileId, true, signal),
+    ).resolves.toBe("# Cached");
+    await expect(
+      account.readMessageDocument?.(postId, sibling, false, signal),
+    ).resolves.toBe("# Cached");
+    expect(get).toHaveBeenCalledOnce();
+    expect(details).toHaveBeenCalledOnce();
+  } finally {
+    get.mockRestore();
+    details.mockRestore();
+    await account.close();
+  }
+});
+
 test("discarding a native document read ignores a reply that already left the host", async () => {
   ipc.mockResolvedValue(undefined).mockResolvedValueOnce(9);
   const account = await openAccountRestConnection(

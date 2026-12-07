@@ -13,6 +13,7 @@ const MAX_TEXT: u64 = 512 * 1024;
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Error {
     Unavailable,
+    RefreshPost(String),
     #[cfg(target_os = "android")]
     Disabled,
     Cancelled,
@@ -186,6 +187,7 @@ async fn read_stored_document(
     };
     let (signed, access) = match authorize(None).await.map_err(|_| Error::Unavailable)? {
         access @ DocumentAccess::Granted { .. } => (None, access),
+        DocumentAccess::RefreshPost(channel) if online => return Err(Error::RefreshPost(channel)),
         DocumentAccess::NeedsDescriptor(observation) if online => {
             let info = owner
                 .http

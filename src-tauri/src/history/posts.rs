@@ -111,6 +111,7 @@ pub(crate) struct SignedDocument {
 pub(crate) enum DocumentAccess {
     Denied,
     NeedsDescriptor(i64),
+    RefreshPost(String),
     Granted {
         channel: String,
         membership: Option<String>,
@@ -1131,15 +1132,6 @@ impl AccountHistory {
                 .and_then(|s| s.post.as_ref())
                 .and_then(|p| p.root.as_deref());
             let attachment = local.as_ref().and_then(|row| row.text_attachment(file));
-            if attachment == Some(false)
-                || local.as_ref().is_some_and(|row| {
-                    signed.is_some_and(|s| {
-                        s.channel != row.channel_id || row.root_id.as_deref() != root
-                    })
-                })
-            {
-                return Ok(DocumentAccess::Denied);
-            }
             let channel = local
                 .as_ref()
                 .map(|p| p.channel_id.as_str())
@@ -1152,20 +1144,28 @@ impl AccountHistory {
                 match super::directory::document_team_access(tx, channel)? {
                     DocumentTeamAccess::Departed => return Ok(DocumentAccess::Denied),
                     DocumentTeamAccess::ConfirmAfter(departure) => {
-                        if let Some(proof) = signed {
-                            if proof.observation < departure {
-                                return Ok(DocumentAccess::Denied);
-                            }
-                        } else {
+                        if signed.is_some_and(|proof| proof.observation < departure) {
+                            return Ok(DocumentAccess::Denied);
+                        }
+                        if local.is_some() {
                             let confirmed = tx.prepare_cached(
                                 "SELECT 1 FROM history_body_access WHERE post_id=?1 AND confirmed_at>?2"
                             )?.exists(params![id,departure])?;
                             if !confirmed {
-                                return Ok(DocumentAccess::NeedsDescriptor(reactions::projection(tx)?));
+                                return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
                             }
                         }
                     }
                     DocumentTeamAccess::Current => {}
+                }
+                if attachment == Some(false)
+                    || local.as_ref().is_some_and(|row| {
+                        signed.is_some_and(|s| {
+                            s.channel != row.channel_id || row.root_id.as_deref() != root
+                        })
+                    })
+                {
+                    return Ok(DocumentAccess::Denied);
                 }
                 if let Some(proof) = signed {
                     if last_channel_invalidation(tx, channel)?

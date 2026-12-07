@@ -578,7 +578,12 @@ async fn team_departure_revokes_pending_and_offline_private_channel_documents() 
         .await
         .unwrap();
     assert!(matches!(f.read(false, op).await, Err(Error::Unavailable)));
+    assert!(
+        matches!(f.read(true, op).await, Err(Error::RefreshPost(channel)) if channel == CHANNEL)
+    );
+    // The account client stores the complete signed post with its ordered history load.
     f.observe_post(2, true).await;
+    assert_eq!(f.read(true, op).await.unwrap(), "a,b");
     assert_eq!(f.read(false, op).await.unwrap(), "a,b");
     owner
         .with_history(&accounts, |history| {
