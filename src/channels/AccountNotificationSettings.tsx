@@ -36,7 +36,7 @@ export function AccountNotificationSettings({
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const ru = language === "ru";
-  const { values, failed, disabled, retry, save, changes } =
+  const { values, profile, failed, disabled, retry, save, changes } =
     useAccountNotificationForm(connection, confirmed, online, sessionIssue);
   const labels = notificationCopy[language];
   function level(kind: "desktop" | "push", title: string) {
@@ -49,16 +49,29 @@ export function AccountNotificationSettings({
     if (!options.some((option) => option.value === value))
       options.push({ value, label: value });
     return (
-      <WindowSelect
-        label={title}
-        value={value}
-        options={options}
-        disabled={disabled}
-        onChange={(value) => {
-          if (value === "all" || value === "mention" || value === "none")
-            void save({ kind, value }, title);
-        }}
-      />
+      <>
+        <WindowSelect
+          label={title}
+          value={value}
+          options={options}
+          commitUnchanged={!profile?.[kind]}
+          describedBy={
+            !profile?.[kind] ? `notification-default-${kind}` : undefined
+          }
+          disabled={disabled}
+          onChange={(value) => {
+            if (value === "all" || value === "mention" || value === "none")
+              void save({ kind, value }, title);
+          }}
+        />
+        {!profile?.[kind] && (
+          <small id={`notification-default-${kind}`}>
+            {ru
+              ? "Уровень ещё не сохранён. Выберите значение, чтобы применить его."
+              : "No level is saved. Select a value to apply it."}
+          </small>
+        )}
+      </>
     );
   }
   function toggle(
@@ -238,7 +251,10 @@ export function AccountNotificationSettings({
                   type="button"
                   className="entry-secondary"
                   disabled={disabled}
-                  onClick={() => save(change, title)}
+                  onClick={() => {
+                    beforeRetry?.();
+                    save(change, title);
+                  }}
                 >
                   {ru ? "Повторить" : "Retry"}
                 </button>

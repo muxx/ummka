@@ -57,6 +57,7 @@ export function useAccountNotificationForm(
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
+  const priorConnection = useRef<Connection | null>(null);
   const lifetime = useRef<AbortController | null>(null);
   const [snapshot, setSnapshot] = useState<{
     connection: Connection;
@@ -90,7 +91,11 @@ export function useAccountNotificationForm(
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
-    setChanges([]);
+    const sameAccount = priorConnection.current === connection;
+    priorConnection.current = connection;
+    setChanges((items) =>
+      sameAccount ? items.filter((item) => item.status === "refused") : [],
+    );
     setReady(false);
     setFailed(false);
     if (online)
@@ -179,6 +184,7 @@ export function useAccountNotificationForm(
   }
   return {
     values: profile && displayValues(profile, changes),
+    profile,
     failed,
     disabled,
     retry: () => setAttempt((i) => i + 1),
