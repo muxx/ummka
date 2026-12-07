@@ -594,3 +594,59 @@ async fn team_departure_revokes_pending_and_offline_private_channel_documents() 
         .unwrap();
     assert_eq!(f.read(false, op).await.unwrap(), "a,b");
 }
+
+#[tokio::test]
+async fn moved_private_channel_documents_follow_the_new_team_after_sidebar_cleanup() {
+    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbb";
+    for removed in [A, B] {
+        let (f, server) = network_fixture().await;
+        f.observe_post(1, true).await;
+        let owner = session(&f.view(), f.rid).unwrap();
+        let accounts = f.window.state::<AccountSessions>();
+        owner.with_history(&accounts, |history| {
+            let teams = serde_json::from_value::<Vec<crate::history::DirectoryTeam>>(json!([
+                {"id":A,"name":"source","displayName":"Source"},{"id":B,"name":"destination","displayName":"Destination"}
+            ])).unwrap();
+            let load = history.begin_team_directory_load()?;
+            assert!(history.store_team_directory(load,&teams,None)?);
+            let data = serde_json::from_value(json!({"channels":[{"id":CHANNEL,"kind":"P","name":"private",
+                "displayName":"Private","header":"","purpose":"","deleteAt":0,"muted":false}],"categories":[]})).unwrap();
+            for team in [A,B] {
+                let load = history.begin_sidebar_load(team)?.unwrap();
+                assert!(history.store_sidebar(load,&data)?);
+            }
+            Ok(())
+        }).await.unwrap();
+        let op = f.operation();
+        let transfer = async {
+            let mut original = server.original_request().await;
+            owner
+                .with_history(&accounts, move |history| {
+                    let mut teams = history.read_team_directory()?.unwrap().teams;
+                    teams.retain(|t| t.id != removed);
+                    let load = history.begin_team_directory_load()?;
+                    assert!(history.store_team_directory(load, &teams, None)?);
+                    assert!(history.read_sidebar(removed)?.is_none());
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            respond(&mut original, "a,b").await;
+        };
+        let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(f.read(true, op), transfer)
+        })
+        .await
+        .unwrap();
+        drop(server);
+        let offline = f.read(false, op).await;
+        if removed == A {
+            assert_eq!(read.unwrap(), "a,b");
+            assert_eq!(offline.unwrap(), "a,b");
+        } else {
+            assert!(matches!(read, Err(Error::Unavailable)));
+            assert!(matches!(offline, Err(Error::Unavailable)));
+        }
+    }
+}

@@ -44,13 +44,6 @@ const HAS_TEAM: &str = "SELECT EXISTS(SELECT 1 FROM joined_team WHERE team_id = 
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 fn record_team_departure(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Result<()> {
-    // A roster refresh discards this sidebar. Keep the team of its public and
-    // private channels so a later offline read can still check this departure.
-    tx.execute(
-        "INSERT OR IGNORE INTO channel_membership_change(channel_id, team_id)
-         SELECT channel_id, team_id FROM sidebar_channel WHERE team_id=?1 AND kind IN ('O','P')",
-        [team],
-    )?;
     let order = super::posts::reserve_observation(tx)?;
     tx.execute(
         "INSERT INTO permalink_team_departure(team_id,observation) VALUES(?1,?2)
@@ -70,39 +63,34 @@ pub(super) fn document_team_access(
     tx: &rusqlite::Transaction<'_>,
     channel: &str,
 ) -> rusqlite::Result<DocumentTeamAccess> {
-    let latest = tx.query_row(
-        "SELECT max(observation) FROM permalink_team_departure",
-        [],
-        |row| row.get::<_, Option<i64>>(0),
-    )?;
-    let Some(latest) = latest else {
-        return Ok(DocumentTeamAccess::Current);
-    };
-    // Read retained memberships and sidebars written by older clients.
-    let departure = tx.prepare_cached(
-        "SELECT d.observation, t.team_id IS NOT NULL FROM permalink_team_departure d
-         LEFT JOIN joined_team t USING(team_id)
-         WHERE EXISTS(SELECT 1 FROM channel_membership_change m WHERE m.channel_id=?1 AND m.team_id=d.team_id)
-            OR EXISTS(SELECT 1 FROM sidebar_channel c WHERE c.team_id=d.team_id AND c.channel_id=?1 AND c.kind IN ('O','P'))"
-    )?.query_row([channel], |row| Ok((row.get(0)?,row.get::<_,bool>(1)?))).optional()?;
-    if let Some((observation, member)) = departure {
-        return Ok(if member {
-            DocumentTeamAccess::ConfirmAfter(observation)
-        } else {
-            DocumentTeamAccess::Departed
-        });
+    // The catalog orders observations across teams even when two sidebar
+    // responses arrive out of order or a departed team's sidebar is gone.
+    let scope = tx
+        .prepare_cached(
+            "SELECT d.observation,t.team_id IS NOT NULL FROM channel_team_observation c
+         LEFT JOIN permalink_team_departure d USING(team_id)
+         LEFT JOIN joined_team t USING(team_id) WHERE c.channel_id=?1",
+        )?
+        .query_row([channel], |row| {
+            Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, bool>(1)?))
+        })
+        .optional()?;
+    match scope {
+        Some((Some(order), true)) => Ok(DocumentTeamAccess::ConfirmAfter(order)),
+        Some((Some(_), false)) => Ok(DocumentTeamAccess::Departed),
+        Some((None, _)) => Ok(DocumentTeamAccess::Current),
+        None => {
+            let last: Option<i64> = tx.query_row(
+                "SELECT max(observation) FROM permalink_team_departure",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(last.map_or(
+                DocumentTeamAccess::Current,
+                DocumentTeamAccess::ConfirmAfter,
+            ))
+        }
     }
-    let known_channel = tx.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM channel_membership_change WHERE channel_id=?1)
-             OR EXISTS(SELECT 1 FROM sidebar_channel WHERE channel_id=?1 AND delete_at=0 AND kind IN ('D','G'))
-             OR EXISTS(SELECT 1 FROM joined_team t WHERE EXISTS(SELECT 1 FROM sidebar_channel c
-                       WHERE c.team_id=t.team_id AND c.channel_id=?1 AND c.kind IN ('O','P')))"
-    )?.query_row([channel], |row| row.get::<_,bool>(0))?;
-    Ok(if known_channel {
-        DocumentTeamAccess::Current
-    } else {
-        DocumentTeamAccess::ConfirmAfter(latest)
-    })
 }
 
 impl AccountHistory {
