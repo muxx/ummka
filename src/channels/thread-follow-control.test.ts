@@ -441,8 +441,8 @@ test("remote follow changes during a local write settle on one signed read", asy
       }),
   );
   const writing = control.toggle();
-  control.remoteChange(rootId, true);
-  control.remoteChange(rootId, false);
+  control.confirmMembership(rootId, true);
+  control.confirmMembership(rootId, false);
   readThreadPage.mockResolvedValueOnce(page(false));
   finish();
   await writing;

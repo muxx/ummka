@@ -169,7 +169,7 @@ export function openThreadFollowControl(
       // Until an explicit confirmation, history reconciliation supplies the subscription.
       if (!observingPage) refresh();
     },
-    remoteChange(id: string, value: boolean) {
+    confirmMembership(id: string, value: boolean) {
       if (id !== rootId || signal.aborted) return;
       if (running) {
         readAfter = true;

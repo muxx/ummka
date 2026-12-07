@@ -415,8 +415,8 @@ export function ThreadPane(props: Props) {
   }, [session, historyAccess, post, read.denied]);
   useEffect(() => {
     if (read.manual?.status === "confirmed" && read.manual.postId)
-      eventReader.current?.reader.rememberFollowing(true);
-  }, [eventReader, read.manual]);
+      eventReader.current?.following?.confirmMembership(rootId, true);
+  }, [eventReader, rootId, read.manual]);
   if (!session)
     return <ReadingPaneLoading message={copy[props.locale].loading} />;
   // Recovery creates a new history window even when this visit originally had parked replies.

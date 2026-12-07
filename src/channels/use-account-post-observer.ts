@@ -163,23 +163,35 @@ export function useAccountPostObserver(
         startCatalogs(owner.signal);
     }
 
+    function refreshPostChannels(ids: string[]) {
+      if (ids.length)
+        void Promise.resolve(readCatalogs(ids, owner.signal)).catch((error) => {
+          if (!owner.signal.aborted) readSettings()?.report(error);
+        });
+    }
+
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
       if (notice.kind === "posts" || notice.kind === "postActivity") {
         const activity =
           notice.kind === "posts" ? postActivity(notice.changes) : notice;
-        const ids = activity.channelIds.filter(
-          (id) => id !== active.current?.visibleTimeline,
-        );
-        if (ids.length)
-          void Promise.resolve(readCatalogs(ids, owner.signal)).catch(
-            (error) => {
-              if (!owner.signal.aborted) readSettings()?.report(error);
-            },
-          );
+        const visible =
+          notice.kind === "posts" ? active.current?.visibleTimeline : null;
+        refreshPostChannels(activity.channelIds.filter((id) => id !== visible));
         if (activity.deletedReply) await applyWorkspace(activity, delivery);
-        if (notice.kind === "postActivity") return;
+        if (notice.kind === "posts") {
+          await applyWorkspace(notice, delivery);
+          // Navigation can cancel the visible channel's history read and deliver
+          // this batch to its replacement before the receipt completes.
+          if (
+            visible &&
+            visible !== active.current?.visibleTimeline &&
+            activity.channelIds.includes(visible)
+          )
+            refreshPostChannels([visible]);
+        }
+        return;
       }
       if (notice.kind === "profileStatus") {
         authorsFor(current).observeStatus(
@@ -215,7 +227,6 @@ export function useAccountPostObserver(
       if (
         notice.kind !== "ownReadChange" &&
         notice.kind !== "followedThreadsChanged" &&
-        notice.kind !== "posts" &&
         notice.kind !== "reconcile" &&
         notice.kind !== "reactions"
       )

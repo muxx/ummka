@@ -491,6 +491,7 @@ export function ChannelsWorkspace({
   const eventSlot = events?.active;
   const catalogSlot = events?.catalog;
   const retryEvents = events?.retry;
+  const conversationVisibility = useRef(false);
   const eventThread = useRef<OpenThreadSession | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const linkDestination = useRef<{
@@ -3728,7 +3729,7 @@ export function ChannelsWorkspace({
           notice.kind === "followedThreadsChanged" &&
           notice.change === "following"
         )
-          eventThread.current?.following?.remoteChange(
+          eventThread.current?.following?.confirmMembership(
             notice.threadId,
             notice.following,
           );
@@ -3873,7 +3874,11 @@ export function ChannelsWorkspace({
     const owner = new AbortController();
     const target: OpenEventTarget = {
       channelId: eventChannel,
-      visibleTimeline: channelVisible ? eventChannel : null,
+      get visibleTimeline() {
+        return channelVisible && conversationVisibility.current
+          ? eventChannel
+          : null;
+      },
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),
@@ -5273,6 +5278,7 @@ export function ChannelsWorkspace({
       onFocusCapture={retainResultControl}
     >
       <ChannelsFrame
+        conversationVisibility={conversationVisibility}
         compact={compact}
         saveDrafts={saveUpdateDrafts}
         openUpdateSettings={openUpdateSettings}

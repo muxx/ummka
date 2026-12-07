@@ -237,6 +237,81 @@ test("a navigation cancellation rechecks the new target with a fresh signal with
   expect(current.mock.calls[0][1].aborted).toBe(false);
   expect(observe).toHaveBeenCalledOnce();
 });
+test("leaving a channel during post delivery refreshes its sidebar once history switches targets", async () => {
+  const { account, observe } = observer();
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  Object.assign(account, { refreshReadSidebars: refresh });
+  const state = { preferredTeam: "team", check: vi.fn(), report: vi.fn() };
+  const { result } = renderHook(() =>
+    useAccountPostObserver(account, session, undefined, state),
+  );
+  const [receive, owner] = observe.mock.calls[0];
+  const old = new AbortController();
+  const entered = latch();
+  result.current.active.current = {
+    visibleTimeline: "A",
+    signal: old.signal,
+    suppressDesktopNotification: () => false,
+    apply: async (_, signal) => {
+      entered.end();
+      await new Promise<void>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      );
+    },
+  };
+  const receipt = receive(
+    {
+      kind: "posts",
+      changes: [
+        {
+          kind: "created",
+          channelId: "A",
+          rootId: null,
+          postId: "p",
+          audience: { mentioned: null, following: null },
+          notification: {},
+        },
+      ],
+    },
+    owner,
+  );
+  await entered.wait;
+  expect(refresh).not.toHaveBeenCalled();
+  result.current.active.current = {
+    visibleTimeline: "B",
+    signal: new AbortController().signal,
+    suppressDesktopNotification: () => false,
+    apply: vi.fn().mockResolvedValue(undefined),
+  };
+  old.abort();
+  await receipt;
+  expect(refresh.mock.calls.map((call) => call[1])).toEqual([["A"]]);
+});
+test("offscreen activity still refreshes a channel opened after its raw history was filtered out", async () => {
+  const { account, observe } = observer();
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  Object.assign(account, { refreshReadSidebars: refresh });
+  const state = { preferredTeam: "team", check: vi.fn(), report: vi.fn() };
+  const { result } = renderHook(() =>
+    useAccountPostObserver(account, session, undefined, state),
+  );
+  const [receive, owner] = observe.mock.calls[0];
+  const apply = vi.fn<Listener>().mockResolvedValue();
+  result.current.active.current = {
+    visibleTimeline: "A",
+    signal: owner,
+    suppressDesktopNotification: () => false,
+    apply,
+  };
+  await receive(
+    { kind: "postActivity", channelIds: ["A"], deletedReply: false },
+    owner,
+  );
+  expect(refresh.mock.calls.map((call) => call[1])).toEqual([["A"]]);
+  expect(apply).not.toHaveBeenCalled();
+});
 test("a cancelled attempt rejects instead of acknowledging and account replacement aborts only its own observer", async () => {
   const first = observer(),
     second = observer();

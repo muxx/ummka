@@ -17568,6 +17568,74 @@ test.each([0, 1])(
   },
 );
 
+test("a compact thread covers its channel timeline for live sidebar marks", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("innerHeight", 844);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  compactScreenMotion();
+  const account = mount(true, true, { accountEvents: true });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  await screen.findByRole("complementary", { name: "Thread" });
+  expect(
+    document.querySelector(".channels-panes")?.getAttribute("data-page"),
+  ).toBe("thread");
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  account.refreshReadSidebars.mockClear();
+  await act(() =>
+    account.deliverAccountNotice({
+      kind: "posts",
+      changes: [{ ...liveRoot, channelId: general }],
+    }),
+  );
+  expect(account.refreshReadSidebars.mock.calls.map((args) => args[1])).toEqual(
+    [[general]],
+  );
+});
+
+test("marking a reply unread confirms the open bell before any follow echo", async () => {
+  const { account, openThread, target } = liveWorkspace();
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: { ...root, isFollowing: true },
+  });
+  const panel = await openThread();
+  const pane = within(panel);
+  const bell = await pane.findByRole("button", {
+    name: "Follow thread",
+    pressed: true,
+  });
+  const owner = target();
+  await act(() =>
+    owner.apply(
+      {
+        kind: "followedThreadsChanged",
+        change: "following",
+        threadId: root.id,
+        following: false,
+      },
+      owner.signal,
+    ),
+  );
+  expect(bell.getAttribute("aria-pressed")).toBe("false");
+  account.markThreadUnreadFromPost.mockResolvedValue({
+    id: root.id,
+    lastViewedAt: reply.createAt - 1,
+    unreadReplies: 1,
+    unreadMentions: 0,
+  });
+  fireEvent.click(await rowActions(reply.message, panel));
+  fireEvent.click(
+    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+  );
+  await pane.findByRole("separator", { name: "Unread replies" });
+  expect(bell.getAttribute("aria-pressed")).toBe("true");
+  expect(account.setThreadFollowing).not.toHaveBeenCalled();
+});
+
 test("the sidebar receives root posts in the channel of an open Global Threads discussion", async () => {
   const account = mount(true, true, { accountEvents: true });
   const source = inboxRow(account);

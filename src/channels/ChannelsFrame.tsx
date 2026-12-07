@@ -56,6 +56,7 @@ type FrameLabels = {
 };
 
 type FrameProps = {
+  conversationVisibility?: RefObject<boolean>;
   compact?: boolean;
   saveDrafts?: SaveUpdateDrafts;
   openUpdateSettings?: () => void;
@@ -185,6 +186,7 @@ function ChannelListIcon() {
 }
 
 export function ChannelsFrame({
+  conversationVisibility,
   compact = false,
   saveDrafts,
   openUpdateSettings,
@@ -421,6 +423,13 @@ export function ChannelsFrame({
     (compact
       ? visiblePage === "conversation"
       : !(inboxSingle && visiblePage === "thread"));
+  useLayoutEffect(() => {
+    if (!conversationVisibility) return;
+    conversationVisibility.current = conversationVisible;
+    return () => {
+      conversationVisibility.current = false;
+    };
+  }, [conversationVisibility, conversationVisible]);
   const adjustable =
     split &&
     geometry &&
