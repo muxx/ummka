@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { usesMacOSOverlay } from "../build-platform";
+import { usesCommandKey } from "../build-platform";
 import { WindowSelect } from "../controls/WindowSelect";
 import type { EntryLanguage } from "../entry/language";
 import {
@@ -57,7 +57,7 @@ export function AccountPreferenceSettings({
   const offlineId = useId();
   const label = (r: string, e: string) => (ru ? r : e);
   const names = accountPreferenceNames[language];
-  const mod = usesMacOSOverlay ? "⌘" : "Ctrl";
+  const mod = usesCommandKey ? "⌘" : "Ctrl";
   const display = preferences?.display,
     composer = preferences?.composerKeys;
   if (!context || !preferences || (page === "display" ? !display : !composer))

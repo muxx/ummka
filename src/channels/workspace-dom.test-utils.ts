@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, vi } from "vitest";
-import { usesMacOSOverlay } from "../build-platform.ts";
+import { usesCommandKey } from "../build-platform.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import {
   ForbiddenProfileBatch,
@@ -8,7 +8,7 @@ import {
 } from "../mattermost/visible-profiles.ts";
 
 export function workspaceCommandModifier() {
-  return { metaKey: usesMacOSOverlay, ctrlKey: !usesMacOSOverlay };
+  return { metaKey: usesCommandKey, ctrlKey: !usesCommandKey };
 }
 
 beforeEach(() => {

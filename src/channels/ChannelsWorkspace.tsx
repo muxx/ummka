@@ -18,10 +18,10 @@ import {
 import type { ResponseError } from "../../vendor/mattermost/index.js";
 import { AppearanceMark } from "../appearance/AppearanceMark.tsx";
 import {
+  hasPrimaryShortcutModifier,
   isAndroid,
   isDesktop,
   isMobile,
-  usesMacOSOverlay,
 } from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { AccountSessionWindow } from "../entry/AccountSessionWindow.tsx";
@@ -4205,9 +4205,7 @@ export function ChannelsWorkspace({
       event.key === "," &&
       !event.altKey &&
       !event.shiftKey &&
-      (usesMacOSOverlay
-        ? event.metaKey && !event.ctrlKey
-        : event.ctrlKey && !event.metaKey) &&
+      hasPrimaryShortcutModifier(event) &&
       !document.querySelector("dialog[open]")
     ) {
       event.preventDefault();
@@ -4220,8 +4218,7 @@ export function ChannelsWorkspace({
       event.keyCode === 229 ||
       event.altKey ||
       (!event.shiftKey && !isDesktop) ||
-      event.ctrlKey === event.metaKey ||
-      !(usesMacOSOverlay ? event.metaKey : event.ctrlKey) ||
+      !hasPrimaryShortcutModifier(event) ||
       event.code !== "KeyF"
     )
       return;

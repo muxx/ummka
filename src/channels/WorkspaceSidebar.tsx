@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
+import { isAndroid, usesCommandKey } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { visibleSidebar } from "../mattermost/sidebar-rows.ts";
 import {
@@ -394,7 +394,7 @@ export function WorkspaceSidebar({
   }, [picked, compact, menu, categories.editor, text.selectionCleared]);
 
   function modified(event: MouseEvent | KeyboardEvent, id: string) {
-    const toggle = usesMacOSOverlay ? event.metaKey : event.ctrlKey;
+    const toggle = usesCommandKey ? event.metaKey : event.ctrlKey;
     if (compact || (!toggle && !event.shiftKey)) return false;
     event.preventDefault();
     const initial = picked.length ? picked : current ? [current.id] : [];

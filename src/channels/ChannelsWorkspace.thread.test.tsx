@@ -19125,6 +19125,8 @@ test.skipIf(!usesMacOSOverlay)(
 );
 
 test("the desktop Find shortcut focuses the scoped query and preserves its draft", async () => {
+  const command = buildPlatform.targetPlatform === "darwin";
+  vi.spyOn(buildPlatform, "usesMacOSOverlay", "get").mockReturnValue(!command);
   const account = mount(true);
   const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #General…",
@@ -19132,14 +19134,14 @@ test("the desktop Find shortcut focuses the scoped query and preserves its draft
   const shortcut = {
     code: "KeyF",
     key: "а",
-    metaKey: usesMacOSOverlay,
-    ctrlKey: !usesMacOSOverlay,
+    metaKey: command,
+    ctrlKey: !command,
   };
   composer.focus();
   for (const modifiers of [
     { altKey: true },
     { metaKey: true, ctrlKey: true },
-    { metaKey: !usesMacOSOverlay, ctrlKey: usesMacOSOverlay },
+    { metaKey: !command, ctrlKey: command },
     { isComposing: true },
   ]) {
     expect(fireEvent.keyDown(composer, { ...shortcut, ...modifiers })).toBe(
