@@ -162,15 +162,27 @@ export function useThreadPaneRead(
 
   async function confirmView(
     signal: AbortSignal,
-    window: ThreadReadWindow,
+    readWindow: () => ThreadReadWindow,
     reply?: ThreadReadReply,
   ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
-    const through = reply && Math.max(reply.createAt, window.through);
-    const finishPreview =
-      through !== undefined && inbox.previewReadRow(rootId, through);
+    let through: number | undefined;
+    let finishPreview: (() => void) | undefined;
+    const prepareWindow = () => {
+      const window = readWindow();
+      if (reply) {
+        const next = Math.max(reply.createAt, window.through);
+        if (next !== through) {
+          through = next;
+          const previous = finishPreview;
+          finishPreview = inbox.previewReadRow(rootId, through);
+          previous?.();
+        }
+      }
+      return window;
+    };
     try {
-      const outcome = await visit.auto(signal, reply, window);
+      const outcome = await visit.auto(signal, reply, prepareWindow);
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
         void inbox.confirmRead(outcome.mark, through);

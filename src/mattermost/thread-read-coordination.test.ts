@@ -803,10 +803,10 @@ test("a reply queued behind the opening receipt is skipped only if the opening w
   proof.request.mockReturnValueOnce(response.promise);
   const known = { id: reply, createAt: 200 };
   const later = { id: "x".repeat(26), createAt: 200 };
-  const opening = proof.visit.auto(observer().signal, undefined, {
+  const opening = proof.visit.auto(observer().signal, undefined, () => ({
     rows: [known],
     through: 200,
-  });
+  }));
   await sent(proof, 1);
   const replay = proof.visit.auto(observer().signal, known);
   response.resolve(proof.applyRead(timestamp(proof)));

@@ -587,7 +587,7 @@ function ThreadContent({
   const mark = useEffectEvent(async (signal: AbortSignal) => {
     const confirmed = await confirmView?.(
       signal,
-      reader.readReceiptWindow(),
+      reader.readReceiptWindow,
       replyToRead,
     );
     if (confirmed && readVisit)
@@ -697,7 +697,7 @@ function ThreadContent({
           finishMark();
         }
       } catch {
-        if (!current.signal.aborted) setReadFailed(true);
+        if (readVisit?.isCurrent()) setReadFailed(true);
       } finally {
         if (attempt === current) attempt = undefined;
       }

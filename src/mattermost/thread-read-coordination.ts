@@ -440,10 +440,12 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             async auto(
               observer: AbortSignal,
               reply?: ThreadReadReply,
-              window?: ThreadReadWindow,
+              prepareWindow?: () => ThreadReadWindow,
             ): Promise<Outcome> {
               // A newer reply may arrive while the previous receipt is in flight.
               // Only the still-mounted observer for the latest delivery may continue.
+              if (root.autoWrite && reply && !observer.aborted)
+                prepareWindow?.();
               while (root.autoWrite) {
                 try {
                   await waitForActiveRead(observer, root.autoWrite);
@@ -460,7 +462,10 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 root.active
               )
                 return notSent("busy");
-              const pending = write({ kind: "auto", reply, window }, observer);
+              const pending = write(
+                { kind: "auto", reply, window: prepareWindow?.() },
+                observer,
+              );
               root.autoWrite = pending;
               try {
                 return await pending;

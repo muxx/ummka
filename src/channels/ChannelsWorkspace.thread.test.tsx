@@ -19702,6 +19702,10 @@ test.each([400, 403])(
       return;
     }
     await waitFor(() => expect(row.getAttribute("data-unread")).toBe("true"));
+    expect(
+      await pane.findByText("Couldn’t mark this discussion as read."),
+    ).toBeTruthy();
+    expect(pane.getByRole("button", { name: "Try again" })).toBeTruthy();
     expect(row.textContent).toContain("2 new replies");
     expect(pane.getByText(arrival.message)).toBeTruthy();
   },
@@ -19917,5 +19921,115 @@ test("a confirmed live retry dismisses its error before the inbox totals finish 
         totalUnreadUrgentMentions: 0,
       }),
     );
+  }
+});
+
+test("a queued live write includes later verified replies when the opening write settles", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, deliver, target } = liveWorkspace();
+  const post = inboxRow(account);
+  const start = {
+    ...reply,
+    channelId: design,
+    rootId: post.id,
+    userId: foreign,
+    createAt: 320,
+    message: "First unread answer",
+  };
+  const peer = {
+    ...start,
+    id: liveReply.postId,
+    createAt: Date.now() + 10000,
+    message: "Peer while opening",
+  };
+  const own = {
+    ...start,
+    id: "v".repeat(26),
+    userId,
+    createAt: peer.createAt + 2,
+    message: "Mine before second dispatch",
+  };
+  let rows = [start];
+  account.readFollowedThreads.mockImplementation(async () => ({
+    items: [
+      {
+        ...inboxItem(post),
+        unreadReplies: rows.length,
+        lastViewedAt: 300,
+        lastReplyAt: rows.at(-1)?.createAt ?? 320,
+      },
+    ],
+    nextBefore: null,
+  }));
+  account.readThreadPage.mockImplementation(async () => ({
+    ...page,
+    root: { ...post, rootId: "", messageSource: undefined, isFollowing: true },
+    replies: rows,
+  }));
+  const outcome = (at: number) => ({
+    id: post.id,
+    lastViewedAt: at,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  });
+  const opening = deferred<ReturnType<typeof outcome>>(),
+    live = deferred<ReturnType<typeof outcome>>();
+  account.markFollowedThreadRead
+    .mockImplementationOnce((_team, _root, _at, _signal, sent) => {
+      sent?.();
+      return opening.promise;
+    })
+    .mockImplementationOnce((_team, _root, _at, _signal, sent) => {
+      sent?.();
+      return live.promise;
+    });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  fireEvent.click(row);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(start.message);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  try {
+    rows = [start, peer];
+    await deliver({ ...liveReply, channelId: design, rootId: post.id });
+    await pane.findByText(peer.message);
+    rows = [start, peer, own];
+    await deliver({
+      ...liveReply,
+      channelId: design,
+      rootId: post.id,
+      postId: own.id,
+    });
+    await pane.findByText(own.message);
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    await act(async () => opening.resolve(outcome(321)));
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+    );
+    const current = target();
+    await act(async () =>
+      current.apply(
+        {
+          kind: "ownReadChange",
+          scope: "teamThreads",
+          teamId: team.id,
+          timestamp: 321,
+        },
+        current.signal,
+      ),
+    );
+    expect.soft(row.hasAttribute("data-unread")).toBe(false);
+    expect(account.markFollowedThreadRead.mock.lastCall?.[2]).toBeGreaterThan(
+      own.createAt,
+    );
+  } finally {
+    await act(async () => {
+      opening.resolve(outcome(321));
+      live.resolve(outcome(own.createAt + 1));
+    });
   }
 });
