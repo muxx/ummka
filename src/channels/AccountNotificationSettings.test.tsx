@@ -382,3 +382,75 @@ test("an account profile refresh restores the retry for a different refused fiel
     value: "Ripple",
   });
 });
+
+test("a refusal while offline keeps its retry after the same account reconnects", async () => {
+  let refuse!: () => void;
+  const connection = {
+    readOwnNotificationSettings: vi.fn(async () => ({
+      desktopNotificationSound: "Bing",
+    })),
+    updateOwnNotification: vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            refuse = () =>
+              reject(new ResponseError(new Response(null, { status: 403 })));
+          }),
+      )
+      .mockResolvedValueOnce({ desktopNotificationSound: "Ripple" }),
+  };
+  const sessionIssue = vi.fn();
+  const panel = (online: boolean) => (
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online={online}
+      sessionIssue={sessionIssue}
+    />
+  );
+  const view = render(panel(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  await waitFor(() =>
+    expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1),
+  );
+  view.rerender(panel(false));
+  await act(async () => refuse());
+  view.rerender(panel(true));
+  const retry = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Retry",
+  });
+  await waitFor(() => expect(retry.disabled).toBe(false));
+  fireEvent.click(retry);
+  await screen.findByText("Saved “Sound”.");
+  expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
+  expect(connection.updateOwnNotification).toHaveBeenCalledTimes(2);
+});
+test("a retained unsupported melody cannot enable sound or dismiss the chooser", async () => {
+  const connection = {
+    readOwnNotificationSettings: async () => ({
+      desktopSound: "false",
+      desktopNotificationSound: "Starling",
+    }),
+    updateOwnNotification: vi.fn(),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Sound No sound" }),
+  );
+  const unknown = screen.getByRole("option", { name: /Starling/ });
+  expect(unknown.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(unknown);
+  expect(screen.getByRole("listbox")).toBeTruthy();
+  expect(connection.updateOwnNotification).not.toHaveBeenCalled();
+});

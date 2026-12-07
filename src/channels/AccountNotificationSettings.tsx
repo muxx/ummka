@@ -42,12 +42,19 @@ export function AccountNotificationSettings({
   function level(kind: "desktop" | "push", title: string) {
     const value = values?.[kind];
     if (!value) return null;
-    const options = Object.entries(labels.levels).map(([value, label]) => ({
-      value,
-      label,
-    }));
+    const options: { value: string; label: string; disabledReason?: string }[] =
+      Object.entries(labels.levels).map(([value, label]) => ({
+        value,
+        label,
+      }));
     if (!options.some((option) => option.value === value))
-      options.push({ value, label: value });
+      options.push({
+        value,
+        label: value,
+        disabledReason: ru
+          ? "Этот уровень недоступен"
+          : "This level is unavailable",
+      });
     return (
       <>
         <WindowSelect
@@ -104,15 +111,20 @@ export function AccountNotificationSettings({
   function sound(title: string) {
     if (!values) return null;
     const { enabled, melody } = desktopNotificationSound(values, {});
-    const options = [
-      { value: "Off", label: labels.sounds.off },
-      ...notificationSounds.map((value) => ({
-        value,
-        label: labels.sounds[value],
-      })),
-    ];
+    const options: { value: string; label: string; disabledReason?: string }[] =
+      [
+        { value: "Off", label: labels.sounds.off },
+        ...notificationSounds.map((value) => ({
+          value,
+          label: labels.sounds[value],
+        })),
+      ];
     if (!options.some((option) => option.value === melody))
-      options.push({ value: melody, label: melody });
+      options.push({
+        value: melody,
+        label: melody,
+        disabledReason: labels.soundUnavailable,
+      });
     return (
       <WindowSelect
         label={title}

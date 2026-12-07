@@ -57,8 +57,10 @@ export function useAccountNotificationForm(
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
-  const priorConnection = useRef<Connection | null>(null);
-  const lifetime = useRef<AbortController | null>(null);
+  const observer = useRef<{
+    connection: Connection;
+    controller: AbortController;
+  } | null>(null);
   const [snapshot, setSnapshot] = useState<{
     connection: Connection;
     profile?: NotificationValues;
@@ -87,15 +89,15 @@ export function useAccountNotificationForm(
     if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
     else setFailed(true);
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Each retry opens a new observer of this account.
   useEffect(() => {
     const controller = new AbortController();
-    lifetime.current = controller;
-    const sameAccount = priorConnection.current === connection;
-    priorConnection.current = connection;
-    setChanges((items) =>
-      sameAccount ? items.filter((item) => item.status === "refused") : [],
-    );
+    observer.current = { connection, controller };
+    setChanges([]);
+    return () => controller.abort();
+  }, [connection]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each retry opens a new reader. The write observer lives until the panel changes account.
+  useEffect(() => {
+    const controller = new AbortController();
     setReady(false);
     setFailed(false);
     if (online)
@@ -121,9 +123,15 @@ export function useAccountNotificationForm(
       : confirmed?.get(connection);
   const disabled = !online || !ready || !profile;
   function save(change: OwnNotificationChange, title: string) {
-    const controller = lifetime.current;
-    if (disabled || !controller || controller.signal.aborted) return;
-    const { signal } = controller;
+    const active = observer.current;
+    if (
+      disabled ||
+      !active ||
+      active.connection !== connection ||
+      active.controller.signal.aborted
+    )
+      return;
+    const { signal } = active.controller;
     const entry: Change = { change, title, status: "pending" };
     setChanges((items) => [
       ...items.filter(
