@@ -97,7 +97,7 @@ impl SessionToken {
 }
 
 pub(crate) struct AccountSession {
-    pub(crate) profile_writes: tokio::sync::Mutex<()>,
+    pub(crate) profile_writes: Arc<tokio::sync::Mutex<()>>,
     representation_transfers: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     account: Account,
     token: RwLock<Option<SessionToken>>,

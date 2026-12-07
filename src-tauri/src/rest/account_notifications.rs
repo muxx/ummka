@@ -222,7 +222,7 @@ impl RestConnection {
         mut request: Request,
         token: &SessionToken,
     ) -> Result<T, NotificationError> {
-        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        tokio::time::timeout(super::PROFILE_WRITE_DEADLINE, async {
             token.authorize(&mut request);
             let mut response = self
                 .http
@@ -270,7 +270,11 @@ impl RestConnection {
                 .notify_document(put_json(url("/preferences")?, json!([pref])), token)
                 .await
                 .map_err(|cause| match cause {
-                    NotificationError::Server { status: 400..=499 } => cause,
+                    NotificationError::Server { status: 400..=499 }
+                        if !matches!(cause, NotificationError::Server { status: 408 }) =>
+                    {
+                        cause
+                    }
                     other => unconfirmed(other),
                 })?;
             if status["status"] != "OK" {
@@ -621,6 +625,51 @@ pub(crate) async fn check_wire(
     let fresh: Value = serde_json::from_str(&fourth.send(read_own()).await?.text().await?)?;
     assert_eq!(fresh["nickname"], "Desk");
     assert_eq!(fresh["notify_props"]["desktop_sound"], "false");
+
+    fourth.send(control("interval-408")).await?;
+    let result = fourth
+        .update_own_notification(NotificationChange::EmailInterval(Interval::Never))
+        .await;
+    assert!(
+        matches!(result, Err(NotificationError::EmailIntervalUnconfirmed { attempted: Interval::Never, ref cause }) if matches!(**cause, NotificationError::Server { status: 408 }))
+    );
+
+    let patch = |nickname| {
+        put_json(
+            format!("{site}/api/v4/users/me/patch").parse().unwrap(),
+            json!({"nickname": nickname}),
+        )
+    };
+    {
+        // Drop the caller after the fixture has the PUT. Its task still owns the queue.
+        let edit = fourth.send(patch("Paused"));
+        tokio::pin!(edit);
+        tokio::select! {
+            result = &mut edit => panic!("unexpected early nickname response: {result:?}"),
+            result = fourth.send(control("await-nickname")) => {result?;}
+        }
+    }
+    let next = fourth.update_own_notification(NotificationChange::Push(Level::Mention));
+    tokio::pin!(next);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut next)
+            .await
+            .is_err()
+    );
+    fourth.send(control("release-nickname")).await?;
+    assert_eq!(next.await.unwrap()["push"], "mention");
+    let edit = fourth.send(patch("Stalled"));
+    tokio::pin!(edit);
+    tokio::select! {
+        result = &mut edit => panic!("unexpected early nickname response: {result:?}"),
+        result = fourth.send(control("await-stalled-nickname")) => {result?;}
+    }
+    let (timeout, saved) = tokio::join!(
+        edit,
+        fourth.update_own_notification(NotificationChange::Channel(true))
+    );
+    assert!(matches!(timeout, Err(TransportError::Network)));
+    assert_eq!(saved.unwrap()["channel"], "true");
 
     fourth.send(control("retire-read")).await?;
     let partial =

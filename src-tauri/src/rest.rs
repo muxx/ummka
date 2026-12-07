@@ -20,6 +20,8 @@ pub mod file_upload;
 pub mod original_cache;
 pub(crate) mod viewer_file;
 
+const PROFILE_WRITE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
+
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum BodyKind {
@@ -421,13 +423,16 @@ impl RestConnection {
         let Some(account) = &self.account else {
             return Ok(receive(self.http.send(request).await?, None, policy));
         };
+        if matches!(operation.body, Some(BodyKind::OwnProfilePatch)) {
+            let response = self.send_own_profile_patch(account, request).await?;
+            return account
+                .dispatch(
+                    |token| async move { Ok(receive(response, Some((account, &token)), policy)) },
+                )
+                .await;
+        }
         account
             .dispatch(|token| async move {
-                let _profile_write = if matches!(operation.body, Some(BodyKind::OwnProfilePatch)) {
-                    Some(account.profile_writes.lock().await)
-                } else {
-                    None
-                };
                 token.authorize(&mut request);
                 Ok(receive(
                     self.http.send(request).await?,
@@ -436,6 +441,37 @@ impl RestConnection {
                 ))
             })
             .await
+    }
+
+    async fn send_own_profile_patch(
+        &self,
+        account: &Arc<AccountSession>,
+        mut request: Request,
+    ) -> Result<Response, TransportError> {
+        let session_end = account.lifetime();
+        let guard = tokio::select! {
+            biased;
+            _ = self.owner.cancelled() => return Err(TransportError::SessionUnavailable),
+            _ = session_end.cancelled() => return Err(TransportError::SessionUnavailable),
+            guard = account.profile_writes.clone().lock_owned() => guard,
+        };
+        // Once issued, this PUT can commit even if the editor closes. Keep the queue
+        // owned by the native request until the server responds or its deadline expires.
+        let http = self.http.clone();
+        let account = account.clone();
+        tokio::spawn(async move {
+            let _guard = guard;
+            account
+                .dispatch(|token| async move {
+                    token.authorize(&mut request);
+                    tokio::time::timeout(PROFILE_WRITE_DEADLINE, http.send(request))
+                        .await
+                        .map_err(|_| TransportError::Network)?
+                })
+                .await
+        })
+        .await
+        .map_err(|_| TransportError::OperationInterrupted)?
     }
 
     pub(crate) fn check_request(

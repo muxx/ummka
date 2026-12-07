@@ -13,12 +13,25 @@ export function accountNotificationFixture() {
     "plugin.fixture": "unchanged",
   };
   let nickname = "";
+  let interval408 = false;
+  let nicknameReceived!: () => void;
+  let nicknameStalled!: () => void;
+  let releaseNickname!: () => void;
+  const pausedNickname = new Promise<void>((done) => {
+    nicknameReceived = done;
+  });
+  const stalledNickname = new Promise<void>((done) => {
+    nicknameStalled = done;
+  });
+  const resumeNickname = new Promise<void>((done) => {
+    releaseNickname = done;
+  });
   let retireAt: "read" | "put" | undefined;
   let markRetirement!: () => void;
   let retirement: Promise<void>;
   let refuse = true;
   let interval: unknown;
-  const expectedIntervals = ["0", "0", "0", "900", "0"];
+  const expectedIntervals = ["0", "0", "0", "900", "0", "0"];
   let refuseFirstEmail = true;
   let refuseVerification = true;
   let cutNext = false;
@@ -52,6 +65,25 @@ export function accountNotificationFixture() {
     if (!req.url?.startsWith(me)) return false;
     assert.equal(req.headers.authorization, "Bearer fixture-notifications");
     res.setHeader("Content-Type", "application/json");
+    if (req.url === me + "?gate=interval-408") {
+      interval408 = true;
+      res.end("{}");
+      return true;
+    }
+    if (
+      req.url === me + "?gate=await-nickname" ||
+      req.url === me + "?gate=await-stalled-nickname"
+    ) {
+      void (
+        req.url.endsWith("stalled-nickname") ? stalledNickname : pausedNickname
+      ).then(() => res.end("{}"));
+      return true;
+    }
+    if (req.url === me + "?gate=release-nickname") {
+      releaseNickname();
+      res.end("{}");
+      return true;
+    }
     if (
       req.url === me + "?gate=retire-read" ||
       req.url === me + "?gate=retire-put"
@@ -118,6 +150,11 @@ export function accountNotificationFixture() {
           value: expectedIntervals.shift(),
         });
         interval = pref;
+        if (interval408) {
+          interval408 = false;
+          res.writeHead(408).end("{}");
+          return;
+        }
         res.end(JSON.stringify({ status: "OK" }));
       });
       return true;
@@ -164,7 +201,16 @@ export function accountNotificationFixture() {
     req.on("end", async () => {
       const patch = JSON.parse(body);
       if (Object.hasOwn(patch, "nickname")) {
-        assert.deepEqual(patch, { nickname: "Desk" });
+        assert.deepEqual(Object.keys(patch), ["nickname"]);
+        if (patch.nickname === "Paused") {
+          const snapshot = { ...props };
+          nicknameReceived();
+          await resumeNickname;
+          props = snapshot;
+        } else if (patch.nickname === "Stalled") {
+          nicknameStalled();
+          return;
+        } else assert.equal(patch.nickname, "Desk");
         nickname = patch.nickname;
         res.end(JSON.stringify({ id: user, nickname, notify_props: props }));
         return;
