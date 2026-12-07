@@ -55,6 +55,7 @@ import { EditorTypingLine } from "./EditorTypingLine.tsx";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { openVisibleDraft, type VisibleDraft } from "./open-visible-draft.ts";
 import { PrivateMessages } from "./PrivateSystemMessages.tsx";
+import type { QuoteDraft } from "./post-action-scope.ts";
 import { quietMentionNotice } from "./quiet-mention-notice.ts";
 import { SelectionReply } from "./SelectionReply.tsx";
 import { useComposerFileDrop } from "./use-composer-file-drop.ts";
@@ -73,6 +74,7 @@ import "./draft.css";
 export type DraftSelection = [number, number, "forward" | "backward" | "none"];
 
 type FieldProps = {
+  onQuoteDraft?: (target: QuoteDraft | null) => void;
   maxPostSize?: number;
   formattingKey?: FormattingBarContext;
   attachments?: ComposerDraftFiles;
@@ -703,6 +705,36 @@ function DraftField({
     )
       requestFocus((n) => n + 1);
   }
+  const { closePreview } = tools;
+  const insertQuote = useCallback(
+    (quote: string) => {
+      const field = fieldRef.current;
+      if (
+        !field ||
+        field.readOnly ||
+        field.disabled ||
+        editor.getSnapshot().message !== field.value
+      )
+        return;
+      if (field.hidden) flushSync(closePreview);
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(field.value.length, field.value.length);
+      const prefix = field.value ? "\n\n" : "";
+      if (document.execCommand("insertText", false, prefix + quote))
+        setAnnouncement(
+          language === "ru"
+            ? "Цитата добавлена в черновик."
+            : "Quote added to draft.",
+        );
+    },
+    [editor, fieldRef, language, closePreview],
+  );
+  const { onQuoteDraft } = editing;
+  useLayoutEffect(() => {
+    if (!onQuoteDraft || deletedRoot || toolsDisabled) return;
+    onQuoteDraft({ ...editor.location, insert: insertQuote });
+    return () => onQuoteDraft(null);
+  }, [onQuoteDraft, deletedRoot, toolsDisabled, editor, insertQuote]);
   if (deletedRoot) {
     if (!deletedMessage) return null;
     // Keep the same box and textarea as the writable branch while its controls retire.
@@ -755,26 +787,7 @@ function DraftField({
           language={language}
           channelId={channelId}
           inThread={Boolean(editor.location.rootId)}
-          insert={(quote) => {
-            const field = fieldRef.current;
-            if (
-              !field ||
-              field.readOnly ||
-              field.disabled ||
-              editor.getSnapshot().message !== field.value
-            )
-              return;
-            if (tools.preview) flushSync(() => tools.togglePreview());
-            field.focus({ preventScroll: true });
-            field.setSelectionRange(field.value.length, field.value.length);
-            const prefix = field.value ? "\n\n" : "";
-            if (document.execCommand("insertText", false, prefix + quote))
-              setAnnouncement(
-                language === "ru"
-                  ? "Цитата добавлена в черновик."
-                  : "Quote added to draft.",
-              );
-          }}
+          insert={insertQuote}
         />
       )}
       {state.conflict && (

@@ -2,6 +2,7 @@ import { type RefObject, useEffect, useEffectEvent, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { EntryLanguage } from "../entry/language.ts";
 import { elementAt, quoteSelection } from "./quote-selection.ts";
+import { ReplyIcon } from "./ReplyIcon.tsx";
 import "./selection-reply.css";
 
 type Candidate = {
@@ -392,19 +393,7 @@ export function SelectionReply({
       hidden
       aria-label={label}
     >
-      <svg
-        viewBox="0 0 24 24"
-        width="15"
-        height="15"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="m9 5-6 6 6 6M3 11h10a7 7 0 0 1 7 7v1" />
-      </svg>
+      <ReplyIcon size={15} />
       Reply
     </button>,
     document.body,

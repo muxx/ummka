@@ -240,6 +240,14 @@ export function usePostActionScope(
   };
 }
 
-export const PostActionScope = createContext<ReturnType<
-  typeof usePostActionScope
-> | null>(null);
+export type QuoteDraft = {
+  channelId: string;
+  rootId?: string;
+  insert(quote: string): void;
+};
+export const PostActionScope = createContext<
+  | (ReturnType<typeof usePostActionScope> & {
+      quoteDrafts?: { channel: QuoteDraft | null; thread: QuoteDraft | null };
+    })
+  | null
+>(null);

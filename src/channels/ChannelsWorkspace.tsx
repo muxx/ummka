@@ -169,7 +169,11 @@ import {
   PublishedReadingStatus,
 } from "./PublishedReadingReturn.tsx";
 import { workspaceWidthClass } from "./pane-widths.ts";
-import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
+import {
+  PostActionScope,
+  type QuoteDraft,
+  usePostActionScope,
+} from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { newestCollectionItems } from "./post-collection.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
@@ -497,6 +501,8 @@ export function ChannelsWorkspace({
   const draftField = useRef<HTMLTextAreaElement>(null);
   const createdComposer = useRef<string | null>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
+  const [channelQuote, setChannelQuote] = useState<QuoteDraft | null>(null);
+  const [threadQuote, setThreadQuote] = useState<QuoteDraft | null>(null);
   const workingDraftsView = useWorkingDraftList(connection, team.id);
   const draftsText = workingDraftPaneCopy[language];
   const [draftSection, setDraftSection] = useState<
@@ -5114,6 +5120,7 @@ export function ChannelsWorkspace({
         online={online}
         sessionIssue={sessionIssue}
         fieldRef={rootId ? replyField : draftField}
+        onQuoteDraft={rootId ? setThreadQuote : setChannelQuote}
         focusWhenReady={
           Boolean(rootId) ||
           selected?.id !== target.id ||
@@ -6820,7 +6827,15 @@ export function ChannelsWorkspace({
                               <MediaPreferences value={mediaPreferences}>
                                 <PermalinkAccount value={permalinkAccount}>
                                   <CardImageConnection value={cardImages}>
-                                    <PostActionScope value={actions}>
+                                    <PostActionScope
+                                      value={{
+                                        ...actions,
+                                        quoteDrafts: {
+                                          channel: channelQuote,
+                                          thread: threadQuote,
+                                        },
+                                      }}
+                                    >
                                       <HideGuestTags
                                         value={
                                           policy.server.value?.hideGuestTags ===
