@@ -20,5 +20,5 @@ window=$(timeout 30 xdotool search --sync --onlyvisible --name '^Ummka$' | head 
 test -n "$window"
 pid=$(xdotool getwindowpid "$window")
 test "$(readlink "/proc/$pid/exe")" = /usr/bin/ummka
-timeout 45 gjs scripts/check-linux-entry-form.js
+timeout 45 gjs scripts/check-linux-entry-form.js "$pid"
 kill "$pid"

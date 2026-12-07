@@ -2,26 +2,52 @@
 imports.gi.versions.Atspi = "2.0";
 const { Atspi, GLib } = imports.gi;
 
-function hasContinueButton(node) {
-  if (
-    node.get_role() === Atspi.Role.PUSH_BUTTON &&
-    node.get_name() === "Continue"
-  ) {
-    return true;
-  }
+function find(node, matches) {
+  if (matches(node)) return node;
   for (let index = 0; index < node.get_child_count(); index++) {
     const child = node.get_child_at_index(index);
-    if (child && hasContinueButton(child)) return true;
+    const match = child && find(child, matches);
+    if (match) return match;
   }
-  return false;
+  return null;
+}
+
+function hasServerForm(frame) {
+  return find(
+    frame,
+    (node) =>
+      node.get_role() === Atspi.Role.FORM &&
+      find(
+        node,
+        (input) =>
+          input.get_name() === "Server address" &&
+          input.get_state_set().contains(Atspi.StateType.EDITABLE),
+      ) &&
+      find(
+        node,
+        (button) =>
+          button.get_role() === Atspi.Role.PUSH_BUTTON &&
+          button.get_name() === "Continue",
+      ),
+  );
 }
 
 Atspi.init();
 const desktop = Atspi.get_desktop(0);
+const pid = Number(ARGV[0]);
 const deadline = GLib.get_monotonic_time() + 30_000_000;
-while (!hasContinueButton(desktop)) {
+while (
+  !find(
+    desktop,
+    (frame) =>
+      frame.get_role() === Atspi.Role.FRAME &&
+      frame.get_process_id() === pid &&
+      frame.get_name() === "Ummka" &&
+      hasServerForm(frame),
+  )
+) {
   if (GLib.get_monotonic_time() >= deadline) {
-    throw new Error("Missing Continue button on the server connection form");
+    throw new Error("Missing server connection form in the packaged window");
   }
   GLib.usleep(200_000);
 }
