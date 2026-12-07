@@ -58,6 +58,46 @@ fn record_team_departure(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Re
     Ok(())
 }
 
+pub(super) enum DocumentTeamAccess {
+    Current,
+    Departed,
+    ConfirmAfter(i64),
+}
+
+pub(super) fn document_team_access(
+    tx: &rusqlite::Transaction<'_>,
+    channel: &str,
+) -> rusqlite::Result<DocumentTeamAccess> {
+    // The catalog orders observations across teams even when two sidebar
+    // responses arrive out of order or a departed team's sidebar is gone.
+    let scope = tx
+        .prepare_cached(
+            "SELECT d.observation,t.team_id IS NOT NULL FROM channel_team_observation c
+         LEFT JOIN permalink_team_departure d USING(team_id)
+         LEFT JOIN joined_team t USING(team_id) WHERE c.channel_id=?1",
+        )?
+        .query_row([channel], |row| {
+            Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, bool>(1)?))
+        })
+        .optional()?;
+    match scope {
+        Some((Some(order), true)) => Ok(DocumentTeamAccess::ConfirmAfter(order)),
+        Some((Some(_), false)) => Ok(DocumentTeamAccess::Departed),
+        Some((None, _)) => Ok(DocumentTeamAccess::Current),
+        None => {
+            let last: Option<i64> = tx.query_row(
+                "SELECT max(observation) FROM permalink_team_departure",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(last.map_or(
+                DocumentTeamAccess::Current,
+                DocumentTeamAccess::ConfirmAfter,
+            ))
+        }
+    }
+}
+
 impl AccountHistory {
     pub(crate) fn remove_departed_team(&mut self, team: &str) -> Result<Vec<String>, HistoryError> {
         self.write(|tx| {

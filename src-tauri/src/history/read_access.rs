@@ -173,6 +173,54 @@ enum Observation<'a> {
     Point { id: &'a str, created: i64 },
 }
 
+fn point_scope_time(
+    tx: &Transaction<'_>,
+    channel: &str,
+    thread: &str,
+    post: &str,
+    created: i64,
+) -> rusqlite::Result<Option<i64>> {
+    if thread.is_empty() || thread == post {
+        return Ok(Some(created));
+    }
+    tx.prepare_cached("SELECT create_at FROM history_post WHERE id=?1 AND channel_id=?2")?
+        .query_row(params![thread, channel], |r| r.get::<_, i64>(0))
+        .optional()
+        .map(|root| root.map(|time| time.min(created)))
+}
+
+fn newer_cutoff_covers(
+    tx: &Transaction<'_>,
+    channel: &str,
+    thread: &str,
+    observation: i64,
+    created: i64,
+) -> rusqlite::Result<bool> {
+    tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?1
+        AND thread_id=?2 AND observation>?3 AND cutoff>=?4)",
+    )?
+    .query_row(params![channel, thread, observation, created], |r| r.get(0))
+}
+
+pub(super) fn document_cutoff(
+    tx: &Transaction<'_>,
+    channel: &str,
+    post: &str,
+    root: Option<&str>,
+    created: i64,
+    observation: i64,
+) -> rusqlite::Result<bool> {
+    for thread in ["", post].into_iter().chain(root) {
+        let oldest = point_scope_time(tx, channel, thread, post, created)?;
+        // Without the root timestamp, a newer cutoff on its thread can cover the reply.
+        if newer_cutoff_covers(tx, channel, thread, observation, oldest.unwrap_or(0))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn apply(
     tx: &Transaction<'_>,
     channel: &str,
@@ -211,25 +259,11 @@ fn apply(
             let oldest = match source {
                 Observation::Page => evidence.oldest,
                 Observation::Body { id, created } | Observation::Point { id, created } => {
-                    if thread.is_empty() || thread == id {
-                        Some(created)
-                    } else {
-                        tx.prepare_cached(
-                            "SELECT create_at FROM history_post WHERE id=?1 AND channel_id=?2",
-                        )?
-                        .query_row(params![thread, channel], |r| r.get::<_, i64>(0))
-                        .optional()?
-                        .map(|root| root.min(created))
-                    }
+                    point_scope_time(tx, channel, thread, id, created)?
                 }
             };
             if let Some(created) = oldest {
-                let covered: bool = tx
-                    .prepare_cached(
-                        "SELECT EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?1
-                     AND thread_id=?2 AND observation>?3 AND cutoff>=?4)",
-                    )?
-                    .query_row(params![channel, thread, observation, created], |r| r.get(0))?;
+                let covered = newer_cutoff_covers(tx, channel, thread, observation, created)?;
                 if !covered {
                     continue;
                 }

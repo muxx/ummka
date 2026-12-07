@@ -255,7 +255,7 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   const readMessageDocument = vi.fn().mockResolvedValue("# Draft contents");
   const connection = {
     readPostFiles: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeAttachments: false,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     readMessageDocument,
@@ -276,6 +276,7 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   );
   const dialog = await page.findByRole("dialog", { name: "notes.md" });
   await within(dialog).findByRole("heading", { name: "Draft contents" });
+  expect(within(dialog).queryByRole("button", { name: /Download/ })).toBeNull();
   expect(readMessageDocument).toHaveBeenLastCalledWith(
     null,
     local.id,

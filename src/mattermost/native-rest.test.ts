@@ -1537,6 +1537,278 @@ test("rejects an invalid address before invoking Tauri", async () => {
   expect(ipc).not.toHaveBeenCalled();
 });
 
+test("opens and reads a native draft document and releases both handles", async () => {
+  ipc.mockResolvedValue(undefined).mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "a".repeat(26),
+  );
+  const view = new AbortController();
+  const file = "local-id";
+  ipc.mockClear();
+  ipc.mockResolvedValueOnce({ id: file, workspace: 42 });
+  const preview = await account.openDraftPreview?.(3, file, view.signal);
+  expect(preview).toEqual({ id: file, workspace: 42 });
+  ipc.mockResolvedValueOnce(7).mockResolvedValueOnce("# Draft");
+  await expect(
+    account.readMessageDocument?.(
+      null,
+      file,
+      false,
+      view.signal,
+      preview?.workspace,
+    ),
+  ).resolves.toBe("# Draft");
+  view.abort();
+  expect(ipc.mock.calls).toEqual([
+    ["open_draft_preview", { rid: 9, workspace: 3, file }],
+    ["prepare_message_media", { rid: 9 }],
+    [
+      "read_message_document",
+      {
+        rid: 9,
+        operation: 7,
+        workspace: 42,
+        online: false,
+        fileId: file,
+        postId: null,
+      },
+    ],
+    ["close_message_media", { rid: 9, operation: 7 }],
+    ["close_message_media", { rid: 9, operation: 42 }],
+  ]);
+  await account.close();
+});
+
+test("Linux refreshes the signed post before reopening a rejoined team's document offline", async () => {
+  const postId = "p".repeat(26);
+  const channelId = "c".repeat(26);
+  const fileId = "f".repeat(26);
+  const sibling = "s".repeat(26);
+  const userId = "u".repeat(26);
+  const files = [fileId, sibling].map((id) => ({ id, name: `file-${id}.md` }));
+  const get = vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue({
+    id: postId,
+    channelId,
+    userId,
+    rootId: "",
+    createAt: 1,
+    updateAt: 3,
+    editAt: 3,
+    deleteAt: 0,
+    type: "",
+    message: "Edited after rejoin",
+    hashtags: "",
+    isPinned: false,
+    fileIds: [fileId, sibling],
+  });
+  const details = vi
+    .spyOn(PostsApi.prototype, "getFileInfosForPostRaw")
+    .mockResolvedValue({
+      raw: Response.json([]),
+      value: async () => files,
+    });
+  const signal = new AbortController().signal;
+  ipc.mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  get.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  let current = false;
+  let archived = false;
+  let nextOperation = 7;
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "prepare_message_media":
+        return nextOperation++;
+      case "read_message_document":
+        if (!current) throw { refreshPost: channelId };
+        return "# Cached";
+      case "begin_channel_history_load":
+        return 12;
+      case "store_channel_history_changes":
+        if (!archived) {
+          expect(args).toMatchObject({ changes: [], archived: [postId] });
+          archived = true;
+          return {
+            kind: "applied",
+            confirmed: [],
+            changes: [],
+            archived: [postId],
+          };
+        }
+        expect(args).toMatchObject({
+          rid: 9,
+          load: 12,
+          archived: [],
+          changes: [
+            {
+              kind: "save",
+              id: postId,
+              channelId,
+              updateAt: 3,
+              message: "Edited after rejoin",
+              attachments: { fileIds: [fileId, sibling], files },
+            },
+          ],
+        });
+        current = true;
+        return { kind: "applied", confirmed: [postId], changes: [] };
+      case "close_message_media":
+      case "close_rest_connection":
+        return;
+      default:
+        throw new Error(command);
+    }
+  });
+  try {
+    await expect(
+      account.readMessageDocument?.(postId, fileId, true, signal),
+    ).rejects.toBe("unavailable");
+    expect(archived).toBe(true);
+    await expect(
+      account.readMessageDocument?.(postId, fileId, true, signal),
+    ).resolves.toBe("# Cached");
+    await expect(
+      account.readMessageDocument?.(postId, sibling, false, signal),
+    ).resolves.toBe("# Cached");
+    const callsFor = (command: string) =>
+      ipc.mock.calls
+        .filter(([name]) => name === command)
+        .map(([, args]) => args);
+    expect(callsFor("read_message_document")).toMatchObject([
+      { operation: 7 },
+      { operation: 8 },
+      { operation: 8 },
+      { operation: 9 },
+    ]);
+    expect(callsFor("close_message_media")).toEqual([
+      { rid: 9, operation: 7 },
+      { rid: 9, operation: 8 },
+      { rid: 9, operation: 9 },
+    ]);
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(details).toHaveBeenCalledOnce();
+  } finally {
+    get.mockRestore();
+    details.mockRestore();
+    await account.close();
+  }
+});
+
+test("a metadata refusal releases the signed exchange before the viewer closes", async () => {
+  const postId = "p".repeat(26);
+  const channelId = "c".repeat(26);
+  const fileId = "f".repeat(26);
+  const userId = "u".repeat(26);
+  const get = vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue({
+    id: postId,
+    channelId,
+    userId,
+    rootId: "",
+    createAt: 1,
+    updateAt: 1,
+    editAt: 0,
+    deleteAt: 0,
+    type: "",
+    message: "Published",
+    hashtags: "",
+    isPinned: false,
+    fileIds: [fileId],
+  });
+  const signal = new AbortController().signal;
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 9;
+      case "prepare_message_media":
+        return 7;
+      case "read_message_document":
+        throw { refreshPost: channelId };
+      case "begin_channel_history_load":
+        return 12;
+      case "prepare_rest_request":
+        return 27;
+      case "send_rest_request":
+        expect(args).toMatchObject({
+          method: "GET",
+          url: `https://chat.example.test/api/v4/posts/${postId}/files/info`,
+        });
+        return { status: 403, headers: [], hasBody: true };
+      case "cancel_rest_request":
+      case "cancel_channel_history_load":
+      case "close_message_media":
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error(command);
+    }
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  try {
+    await expect(
+      account.readMessageDocument?.(postId, fileId, true, signal),
+    ).rejects.toMatchObject({ response: { status: 403 } });
+    expect(signal.aborted).toBe(false);
+    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+      connection: 9,
+      exchange: 27,
+    });
+    expect(ipc).toHaveBeenCalledWith("close_message_media", {
+      rid: 9,
+      operation: 7,
+    });
+    expect(ipc).not.toHaveBeenCalledWith(
+      "store_channel_history_changes",
+      expect.anything(),
+    );
+  } finally {
+    get.mockRestore();
+    await account.close();
+  }
+});
+
+test("discarding a native document read ignores a reply that already left the host", async () => {
+  ipc.mockResolvedValue(undefined).mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "a".repeat(26),
+  );
+  let finish!: (value: string) => void;
+  let notify!: () => void;
+  const started = new Promise<void>((resolve) => {
+    notify = resolve;
+  });
+  ipc.mockResolvedValueOnce(7).mockImplementationOnce(() => {
+    notify();
+    return new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+  });
+  const view = new AbortController();
+  const read = account.readMessageDocument?.(
+    null,
+    "f".repeat(26),
+    true,
+    view.signal,
+  );
+  await started;
+  view.abort();
+  finish("# Late document");
+  await expect(read).rejects.toMatchObject({ name: "AbortError" });
+  expect(ipc).toHaveBeenCalledWith("close_message_media", {
+    rid: 9,
+    operation: 7,
+  });
+  await account.close();
+});
+
 test("opens a native account by installation and user ID", async () => {
   const userId = "Abc01234567890123456789012";
   ipc.mockResolvedValueOnce(9);
@@ -1606,7 +1878,7 @@ test("opens a native account by installation and user ID", async () => {
     "openCachedPdf",
     "openCardImageView",
     "openDraftFileWorkspace",
-    ...(supportsMediaActions ? ["openDraftPreview"] : []),
+    "openDraftPreview",
     ...(process.env.TAURI_ENV_PLATFORM === "android"
       ? ["openOriginalInViewer"]
       : []),
@@ -1654,7 +1926,7 @@ test("opens a native account by installation and user ID", async () => {
     "readManagedChannelCategories",
     "readMentionGroupCounts",
     "readMentionPeople",
-    ...(supportsMediaActions ? ["readMessageDocument"] : []),
+    "readMessageDocument",
     "readNamedChannelDestination",
     "readOwnAccountSecurity",
     "readOwnChannelJoinRequest",

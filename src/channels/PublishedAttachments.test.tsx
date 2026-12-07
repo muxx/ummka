@@ -1873,7 +1873,7 @@ test("a bare file ID resolved to Markdown opens the document from its tile", asy
   const fixture = setup([post], "en", true, {
     readMessageDocument,
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeAttachments: false,
     openCachedPdf: vi.fn(),
   });
   fixture.readPostFiles.mockResolvedValue([
@@ -1883,6 +1883,7 @@ test("a bare file ID resolved to Markdown opens the document from its tile", asy
   expect(
     await screen.findByRole("heading", { name: "Resolved document" }),
   ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Download/ })).toBeNull();
   expect(readMessageDocument).toHaveBeenCalledWith(
     post.id,
     a,

@@ -66,8 +66,7 @@ impl RasterSource {
                 preview,
             } => {
                 let (source, lifetime) = if preview {
-                    super::media_save::selected_source(owner, workspace, file)
-                        .map_err(|_| invalid)?
+                    super::media::selected_source(owner, workspace, file).map_err(|_| invalid)?
                 } else {
                     super::draft_files::image_selection(owner, workspace, file)
                         .map_err(|_| invalid)?

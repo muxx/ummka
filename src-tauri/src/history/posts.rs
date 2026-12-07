@@ -94,6 +94,18 @@ pub enum ChannelEventDetails {
     },
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) enum DocumentAccess {
+    Denied,
+    NeedsDescriptor,
+    RefreshPost(String),
+    Granted {
+        channel: String,
+        membership: Option<i64>,
+        deletion: i64,
+    },
+}
+
 /// Only invalidation markers are read by the native card source selector.
 pub(crate) struct CardImageVisibility {
     pub(crate) membership_revision: Option<i64>,
@@ -510,6 +522,22 @@ pub(super) fn advance_deletion_revision(
         params![channel, observation],
     )?;
     Ok(observation)
+}
+
+fn channel_post_revoked(
+    tx: &Transaction<'_>,
+    channel: &str,
+    post: &str,
+    signed_root: Option<&str>,
+) -> rusqlite::Result<bool> {
+    if super::departure::is_departed(tx, channel)? {
+        return Ok(true);
+    }
+    tx.prepare_cached(
+        "SELECT 1 FROM permalink_restriction WHERE channel_id=?1
+         AND post_id IN ('',?2,?3,(SELECT root_id FROM history_post WHERE id=?2))",
+    )?
+    .exists(params![channel, post, signed_root])
 }
 
 fn deletion_revision(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<i64> {
@@ -1050,20 +1078,22 @@ impl AccountHistory {
         }
         self.read(|tx| {
             if let Some(name) = source_team {
-                let Some(team) = super::departure::joined_permalink_team(tx, member_channel, name)? else {
+                let Some(team) = super::departure::joined_permalink_team(tx, member_channel, name)?
+                else {
                     return Ok(None);
                 };
-                if tx.prepare_cached(
-                    "SELECT 1 FROM permalink_team_departure WHERE team_id=?1 AND observation >=
-                     coalesce((SELECT confirmed_at FROM history_body_access WHERE post_id=?2),0)"
-                )?.exists(params![team,id])? {
+                if tx
+                    .prepare_cached(
+                        "SELECT 1 FROM permalink_team_departure WHERE team_id=?1 AND observation >=
+                     coalesce((SELECT confirmed_at FROM history_body_access WHERE post_id=?2),0)",
+                    )?
+                    .exists(params![team, id])?
+                {
                     return Ok(None);
                 }
             }
             if let Some(channel) = member_channel
-                && (super::departure::is_departed(tx, channel)? || tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM permalink_restriction WHERE channel_id=?1 AND post_id IN ('',?2,(SELECT root_id FROM history_post WHERE id=?2)))",
-                    params![channel,id], |row| row.get::<_, bool>(0))?)
+                && channel_post_revoked(tx, channel, id, None)?
             {
                 return Ok(None);
             }
@@ -1078,6 +1108,82 @@ impl AccountHistory {
                         member_channel.is_none_or(|channel| post.channel_id == channel)
                     })
                 })
+        })
+    }
+
+    pub(crate) fn document_observation(&mut self) -> Result<i64, HistoryError> {
+        self.read(|tx| Ok(reactions::projection(tx).optional()?.unwrap_or_default()))
+    }
+
+    /// Check the published attachment and any denials since this viewer opened in one snapshot.
+    pub(crate) fn document_access(
+        &mut self,
+        post: Option<&str>,
+        file: &str,
+        descriptor_channel: Option<&str>,
+        opened: i64,
+    ) -> Result<DocumentAccess, HistoryError> {
+        if post.is_some_and(|id| !is_mattermost_id(id)) {
+            return Err(HistoryError::InvalidPost);
+        }
+        self.read(|tx| {
+            let id = post.unwrap_or_default();
+            let local = tx.prepare_cached(READ)?
+                .query_row([id], StoredPost::from_row).optional()?;
+            let (body_channel, denied, confirmed) = tx.prepare_cached(
+                "SELECT channel_id,denied_at,confirmed_at FROM history_body_access WHERE post_id=?1",
+            )?.query_row([id], |r| Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+            ))).optional()?.unwrap_or_default();
+            let channel = local.as_ref().map(|p| p.channel_id.as_str())
+                .or(body_channel.as_deref())
+                .or(descriptor_channel);
+            let Some(channel) = channel else {
+                return Ok(DocumentAccess::NeedsDescriptor);
+            };
+            let root = local.as_ref().and_then(|p| p.root_id.as_deref());
+            if descriptor_channel.is_some_and(|c| c != channel)
+                || denied.is_some_and(|order| order > opened)
+                || last_channel_invalidation(tx, channel)?.is_some_and(|order| order > opened)
+                || channel_post_revoked(tx, channel, id, root)?
+            {
+                return Ok(DocumentAccess::Denied);
+            }
+            use super::directory::DocumentTeamAccess;
+            match super::directory::document_team_access(tx, channel)? {
+                DocumentTeamAccess::Departed => return Ok(DocumentAccess::Denied),
+                DocumentTeamAccess::ConfirmAfter(order) if order > opened => {
+                    return Ok(DocumentAccess::Denied);
+                }
+                DocumentTeamAccess::ConfirmAfter(order)
+                    if post.is_some() && confirmed.is_none_or(|stamp| stamp <= order) => {
+                    return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
+                }
+                _ => {}
+            }
+            if post.is_some() {
+                let Some(row) = local.as_ref() else {
+                    return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
+                };
+                if super::read_access::document_cutoff(tx, channel, id, root, row.create_at, opened)? {
+                    return Ok(DocumentAccess::Denied);
+                }
+                if super::read_access::known_hidden(tx, id)? {
+                    return Ok(DocumentAccess::RefreshPost(channel.to_owned()));
+                }
+                match row.text_attachment(file) {
+                    Some(false) => return Ok(DocumentAccess::Denied),
+                    None => return Ok(DocumentAccess::RefreshPost(channel.to_owned())),
+                    Some(true) => {}
+                }
+            }
+            Ok(DocumentAccess::Granted {
+                channel: channel.to_owned(),
+                membership: membership_revision(tx, channel)?,
+                deletion: deletion_revision(tx, channel)?,
+            })
         })
     }
 

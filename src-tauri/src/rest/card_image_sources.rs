@@ -7,7 +7,7 @@ use crate::history::{AccountHistory, CardImageVisibility, HistoryError};
 use crate::native_http::{BoundedBodyError, NativeHttp, bounded_body};
 use crate::sessions::AccountSessions;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
-use reqwest::{Method, Request, StatusCode};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -27,9 +27,6 @@ mod tests;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub use raster::{CardImageRaster, CardImageRasterError};
 
-// A direct post can carry up to 800,000 serialized property runes and an image
-// metadata map with the original URLs as keys. Keep the complete read bounded.
-const MAX_POST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -529,13 +526,8 @@ impl RestConnection {
                 TransportError::SessionUnavailable,
             ));
         }
-        let mut url = self.base.clone();
-        url.path_segments_mut()
-            .expect("the selected installation has an origin")
-            .pop_if_empty()
-            .extend(["api", "v4", "posts", post_id]);
         let mut response = self
-            .send(Request::new(Method::GET, url))
+            .signed_post(post_id)
             .await
             .map_err(CardImageError::Transport)?;
         match response.status() {
@@ -550,13 +542,12 @@ impl RestConnection {
             }
             status => return Err(CardImageError::Status(status.as_u16())),
         }
-        let bytes =
-            bounded_body(&mut response, MAX_POST_BYTES)
-                .await
-                .map_err(|error| match error {
-                    BoundedBodyError::TooLarge => CardImageError::UnexpectedPost,
-                    BoundedBodyError::Network => CardImageError::Transport(TransportError::Network),
-                })?;
+        let bytes = bounded_body(&mut response, super::MAX_POST_BYTES)
+            .await
+            .map_err(|error| match error {
+                BoundedBodyError::TooLarge => CardImageError::UnexpectedPost,
+                BoundedBodyError::Network => CardImageError::Transport(TransportError::Network),
+            })?;
         post_images(&bytes, channel_id, post_id, update_at)
     }
 }

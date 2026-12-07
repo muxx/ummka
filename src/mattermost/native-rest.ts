@@ -38,6 +38,7 @@ import {
   atDirectoryStep,
   directoryProblem,
   releaseErrorBody,
+  rethrowWithoutBody,
 } from "./account-directory-error.ts";
 import {
   type AccountDisplaySetting,
@@ -213,7 +214,10 @@ import {
   readPostAnchor,
   retryPostObservation,
 } from "./message-anchors.ts";
-import { messageMediaOperation } from "./message-media-operation.ts";
+import {
+  messageMediaOperation,
+  withMessageMediaOperation,
+} from "./message-media-operation.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import {
   readGroupLinkDestination,
@@ -1297,6 +1301,89 @@ export async function openAccountRestConnection(
     return retry;
   }
 
+  async function refreshStoredPost(
+    channelId: string,
+    postId: string,
+    active: AbortSignal,
+    documentFile?: string,
+  ) {
+    const load = await historyWriter.begin(channelId);
+    const changes: ReturnType<typeof channelPostChange>[] = [];
+    let denied = false;
+    try {
+      const post = await posts.getPost({ postId }, { signal: active });
+      changes.push(
+        channelPostChange(channelId, postId, post, {
+          embeds: "complete",
+          acknowledgementCoverage: "complete",
+          reminderCoverage: "complete",
+        }),
+      );
+    } catch (error) {
+      if (
+        error instanceof ResponseError &&
+        [403, 404].includes(error.response.status)
+      ) {
+        denied = true;
+        await releaseErrorBody(error);
+      } else {
+        await historyWriter.cancel(load);
+        throw error;
+      }
+    }
+    const change = changes[0];
+    const attachments =
+      change?.kind === "save" ? change.attachments : undefined;
+    const ids = attachments?.fileIds ?? [];
+    if (
+      documentFile &&
+      attachments &&
+      ids.some(
+        (id) =>
+          !attachments.files?.some(
+            (file) =>
+              file.id === id &&
+              (file.archived || file.name || file.extension || file.mimeType),
+          ),
+      )
+    ) {
+      try {
+        const files = await readPostFiles(posts, channelId, postId, active);
+        attachments.files = files.filter((file) => ids.includes(file.id));
+      } catch (error) {
+        await historyWriter.cancel(load);
+        throw error;
+      }
+    }
+    return historyChanges.publishAfterCommit(async () => {
+      if (active.aborted) {
+        await historyWriter.cancel(load);
+        active.throwIfAborted();
+      }
+      const committed = await invoke<PostEventWrite>(
+        "store_channel_history_changes",
+        { rid, load, changes, archived: denied ? [postId] : [] },
+      );
+      if (committed.kind === "applied") {
+        historyChanges.notify(
+          channelId,
+          active,
+          committed.changes,
+          undefined,
+          undefined,
+          withheldBodies(committed.archived),
+        );
+      }
+      return (
+        !denied &&
+        (!documentFile ||
+          (ids.includes(documentFile) &&
+            committed.kind === "applied" &&
+            committed.confirmed.includes(postId)))
+      );
+    });
+  }
+
   async function changeOwnPostHistory(
     target: OwnPostTarget,
     submit: (
@@ -1888,48 +1975,78 @@ export async function openAccountRestConnection(
     observeOriginal: originals.observe,
     acquireOriginal,
     canDecodeAttachments: isAndroid || targetPlatform === "darwin",
+    async openDraftPreview(
+      workspace: number,
+      file: string,
+      signal: AbortSignal,
+    ) {
+      signal.throwIfAborted();
+      accountLifetime.signal.throwIfAborted();
+      const target = await invoke<{ id: string; workspace?: number }>(
+        "open_draft_preview",
+        { rid, workspace, file },
+      );
+      const operation = target.workspace;
+      if (operation !== undefined) {
+        const close = () => {
+          void invoke("close_message_media", { rid, operation }).catch(
+            () => {},
+          );
+        };
+        if (signal.aborted || accountLifetime.signal.aborted) close();
+        else signal.addEventListener("abort", close, { once: true });
+      }
+      signal.throwIfAborted();
+      accountLifetime.signal.throwIfAborted();
+      return target;
+    },
+    readMessageDocument(
+      postId: string | null,
+      fileId: string,
+      online: boolean,
+      signal: AbortSignal,
+      workspace?: number,
+    ) {
+      return withAccountLifetime(
+        (active) =>
+          withMessageMediaOperation(rid, active, async (owner) => {
+            const read = () =>
+              invoke<string>("read_message_document", {
+                ...owner,
+                postId,
+                fileId,
+                online,
+                workspace,
+              });
+            try {
+              return await read();
+            } catch (error) {
+              if (
+                !online ||
+                !postId ||
+                !error ||
+                typeof error !== "object" ||
+                !("refreshPost" in error) ||
+                !isMattermostId(error.refreshPost)
+              )
+                throw error;
+              active.throwIfAborted();
+              if (
+                !(await refreshStoredPost(
+                  error.refreshPost,
+                  postId,
+                  active,
+                  fileId,
+                ).catch(rethrowWithoutBody))
+              )
+                throw "unavailable";
+              return read();
+            }
+          }),
+        signal,
+      );
+    },
     ...((isAndroid || targetPlatform === "darwin") && {
-      async openDraftPreview(
-        workspace: number,
-        file: string,
-        signal: AbortSignal,
-      ) {
-        signal.throwIfAborted();
-        accountLifetime.signal.throwIfAborted();
-        const target = await invoke<{ id: string; workspace?: number }>(
-          "open_draft_preview",
-          { rid, workspace, file },
-        );
-        const operation = target.workspace;
-        if (operation !== undefined) {
-          const close = () => {
-            void invoke("close_message_media", { rid, operation }).catch(
-              () => {},
-            );
-          };
-          if (signal.aborted) close();
-          else signal.addEventListener("abort", close, { once: true });
-        }
-        signal.throwIfAborted();
-        return target;
-      },
-      readMessageDocument(
-        postId: string | null,
-        fileId: string,
-        online: boolean,
-        signal: AbortSignal,
-        workspace?: number,
-      ) {
-        accountLifetime.signal.throwIfAborted();
-        return withAbortSignals([signal, accountLifetime.signal], (active) =>
-          messageMediaOperation<string>(
-            rid,
-            "read_message_document",
-            { postId, fileId, online, workspace },
-            active,
-          ),
-        );
-      },
       saveMessageFile(
         postId: string | null,
         fileId: string,
@@ -3535,52 +3652,9 @@ export async function openAccountRestConnection(
         if (sourceTeam && !(await verifySourceChannel(sourceTeam, channelId)))
           return null;
         active.throwIfAborted();
-        const load = await historyWriter.begin(channelId);
-        const changes: ReturnType<typeof channelPostChange>[] = [];
-        let denied = false;
-        try {
-          const post = await posts.getPost({ postId }, { signal: active });
-          changes.push(
-            channelPostChange(channelId, postId, post, {
-              embeds: "complete",
-              acknowledgementCoverage: "complete",
-              reminderCoverage: "complete",
-            }),
-          );
-        } catch (error) {
-          if (
-            error instanceof ResponseError &&
-            [403, 404].includes(error.response.status)
-          ) {
-            denied = true;
-            await error.response.body?.cancel();
-          } else {
-            await historyWriter.cancel(load);
-            throw error;
-          }
-        }
-        return historyChanges.publishAfterCommit(async () => {
-          if (active.aborted) {
-            await historyWriter.cancel(load);
-            active.throwIfAborted();
-          }
-          const committed = await invoke<PostEventWrite>(
-            "store_channel_history_changes",
-            { rid, load, changes, archived: denied ? [postId] : [] },
-          );
-          if (committed.kind === "applied") {
-            historyChanges.notify(
-              channelId,
-              signal,
-              committed.changes,
-              undefined,
-              undefined,
-              withheldBodies(committed.archived),
-            );
-          }
-          if (denied) return null;
-          return cached();
-        });
+        return (await refreshStoredPost(channelId, postId, active))
+          ? cached()
+          : null;
       }, signal);
     },
     readSavedPost(channelId: string, postId: string) {
