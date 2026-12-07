@@ -1,5 +1,6 @@
 export const draftCopy = {
   en: {
+    quoteReply: "Reply",
     runningCommand: "Running command…",
     searchDraftClearFailed: "Search opened. Couldn’t clear the saved draft.",
     answeredDraftReadFailed:
@@ -38,6 +39,7 @@ export const draftCopy = {
     direct: (name: string) => `Message ${name}…`,
   },
   ru: {
+    quoteReply: "Ответить",
     runningCommand: "Команда выполняется…",
     searchDraftClearFailed:
       "Поиск открыт. Не удалось очистить сохранённый черновик.",
