@@ -11,8 +11,8 @@ type Locator = PathBuf;
 
 pub(super) struct SystemLocation {
     locator: Locator,
-    device: u64,
-    inode: u64,
+    // This descriptor keeps the selected inode allocated between independent reads.
+    original: Arc<File>,
 }
 
 #[cfg(target_os = "linux")]
@@ -41,7 +41,7 @@ fn read_file(path: &Path) -> Result<(File, std::fs::Metadata), DocumentUnavailab
 
 pub(super) fn selected(locator: Locator) -> Result<Arc<SelectedDocument>, DocumentUnavailable> {
     let path = path(&locator)?;
-    let (_, meta) = read_file(&path)?;
+    let (original, meta) = read_file(&path)?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -57,8 +57,7 @@ pub(super) fn selected(locator: Locator) -> Result<Arc<SelectedDocument>, Docume
         },
         location: Location::System(SystemLocation {
             locator,
-            device: meta.dev(),
-            inode: meta.ino(),
+            original: Arc::new(original),
         }),
     }))
 }
@@ -79,11 +78,14 @@ impl SystemLocation {
         source: Arc<SelectedDocument>,
     ) -> Result<OpenedDocument, DocumentUnavailable> {
         let path = path(&self.locator)?;
-        let device = self.device;
-        let inode = self.inode;
+        let original = self.original.clone();
         tokio::task::spawn_blocking(move || {
             let (file, meta) = read_file(&path)?;
-            if device != meta.dev() || inode != meta.ino() || source.info.size != Some(meta.len()) {
+            let selected = original.metadata().map_err(|_| DocumentUnavailable)?;
+            if selected.dev() != meta.dev()
+                || selected.ino() != meta.ino()
+                || source.info.size != Some(meta.len())
+            {
                 return Err(DocumentUnavailable);
             }
             Ok(OpenedDocument {
@@ -94,5 +96,37 @@ impl SystemLocation {
         })
         .await
         .map_err(|_| DocumentUnavailable)?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn selection_retains_the_original_file_even_without_a_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("selected.txt");
+        std::fs::write(&path, b"selected").unwrap();
+        #[cfg(target_os = "linux")]
+        let source = SelectedDocument::from_selected_path(path.clone())
+            .await
+            .unwrap();
+        #[cfg(target_os = "macos")]
+        let source = SelectedDocument::from_panel_url(
+            objc2_foundation::NSURL::from_file_path(&path).unwrap(),
+        )
+        .await
+        .unwrap();
+
+        std::fs::remove_file(&path).unwrap();
+        let Location::System(location) = &source.location else {
+            panic!("native selection expected")
+        };
+        // The unlinked original is still held even before the first upload starts.
+        assert_eq!(location.original.metadata().unwrap().nlink(), 0);
+        assert!(source.open().await.is_err());
+        std::fs::write(&path, b"new file").unwrap();
+        assert!(source.open().await.is_err());
     }
 }
