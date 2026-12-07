@@ -19465,6 +19465,26 @@ test("native Check for Updates shows the workspace card and preserves the focuse
   expect(
     within(settings).queryByRole("heading", { name: "Version and updates" }),
   ).toBeNull();
+  const form = within(settings);
+  fireEvent.click(
+    form.queryByRole("tab", { name: "Sidebar" }) ??
+      form.getByRole("button", { name: "Sidebar" }),
+  );
+  const trigger = form.getByRole("button", { name: /Direct messages to show/ });
+  fireEvent.click(trigger);
+  const list = await screen.findByRole("listbox", {
+    name: "Direct messages to show",
+  });
+  check.mockResolvedValue({ version: "0.1.8", downloaded: false });
+  await act(async () => open());
+  const picker = list.closest("dialog");
+  if (!picker) throw Error("Missing picker dialog");
+  await within(picker).findByRole("button", { name: "Download" });
+  fireEvent.keyDown(list, { key: "Tab" });
+  const download = await form.findByRole("button", { name: "Download" });
+  expect(document.activeElement).toBe(trigger);
+  download.focus();
+  expect(document.activeElement).toBe(download);
   fireEvent.click(within(settings).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(nested.isConnected).toBe(false));
   expect(

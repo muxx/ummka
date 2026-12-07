@@ -279,20 +279,25 @@ export function UpdateNotice({
   const showing = Boolean(notice);
   useLayoutEffect(() => {
     if (!menuDialog) return;
-    if (!showing || !menuDialog.open || !menuDialog.isConnected) {
+    if (!showing) {
       setMenuDialog(null);
       return;
     }
-    const restore = () => setMenuDialog(null);
-    const removed = new MutationObserver(() => {
-      if (!menuDialog.isConnected) restore();
+    const restore = () => setMenuDialog(openDialog());
+    if (!menuDialog.open || !menuDialog.isConnected) {
+      restore();
+      return;
+    }
+    const dialogs = new MutationObserver(() => {
+      if (!menuDialog.open || !menuDialog.isConnected) restore();
     });
-    removed.observe(document.body, { childList: true, subtree: true });
-    menuDialog.addEventListener("close", restore);
-    return () => {
-      removed.disconnect();
-      menuDialog.removeEventListener("close", restore);
-    };
+    dialogs.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["open"],
+    });
+    return () => dialogs.disconnect();
   }, [menuDialog, showing]);
   const [overlapsDrawer, setOverlapsDrawer] = useState(false);
   const covered =
