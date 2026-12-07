@@ -142,6 +142,93 @@ fn equal_post_versions_follow_sqlite_request_order_across_connections() -> Resul
 }
 
 #[test]
+fn channel_mentions_backfill_migrated_posts_and_follow_observation_order()
+-> Result<(), HistoryError> {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let identity = account(URL, ALICE);
+    let previous = &MIGRATIONS[..84];
+    let mut old = HistoryDatabase::open_with(root, URL, previous)?;
+    let owner = old.restore(&identity)?;
+    old.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned)
+             VALUES(?1,?2,?3,?4,?4,0,'','Ask in ~ummka','',0)",
+            params![ROOT, CHANNEL, ALICE, VERSION],
+        )?;
+        Ok(())
+    })?;
+    drop(old);
+
+    let mut reader = AccountHistory::open(root, &identity)?;
+    assert_eq!(reader.read_post(ROOT)?.unwrap().message, "Ask in ~ummka");
+    assert!(reader.read_post(ROOT)?.unwrap().channel_mentions.is_none());
+    assert_eq!(
+        HistoryDatabase::open_with(root, URL, previous).err(),
+        Some(HistoryError::UnsupportedSchema)
+    );
+
+    let mentions = json!({"ummka": {"displayName": "Ummka", "teamName": "workspace"}});
+    let point = |mentions| {
+        serde_json::from_value(json!({
+            "channelId": CHANNEL, "createAt": VERSION, "updateAt": VERSION, "channelMentions": mentions,
+        })).unwrap()
+    };
+    let stale = reader.begin_cached_post_observation(ROOT.into())?;
+    let mut writer = AccountHistory::open(root, &identity)?;
+    let page = |version, message, mentions| {
+        let mut row = sample(ROOT, CHANNEL, version, None, None);
+        if let PostChange::Save(post) = &mut row {
+            post.message = message;
+            post.channel_mentions = serde_json::from_value(mentions).unwrap();
+        }
+        row
+    };
+    apply(
+        &mut writer,
+        CHANNEL,
+        page(VERSION, "Ask in ~ummka".into(), mentions.clone()),
+    )?;
+    let current = reader.begin_cached_post_observation(ROOT.into())?;
+    reader.observe_cached_post(current, point(json!({})))?;
+    let CachedPostRead::Cached {
+        channel_mentions,
+        changed,
+        ..
+    } = reader.observe_cached_post(stale, point(mentions.clone()))?
+    else {
+        panic!("expected a cached post");
+    };
+    assert!(!changed);
+    assert_eq!(serde_json::to_value(channel_mentions).unwrap(), json!({}));
+
+    // A partial response with an unchanged body leaves the last observation intact.
+    apply(
+        &mut writer,
+        CHANNEL,
+        page(VERSION + 1, "Ask in ~ummka".into(), mentions.clone()),
+    )?;
+    apply(
+        &mut writer,
+        CHANNEL,
+        page(VERSION + 2, "Ask in ~ummka".into(), json!(null)),
+    )?;
+    drop(writer);
+    let mut reopened = AccountHistory::open(root, &identity)?;
+    assert_eq!(
+        serde_json::to_value(reopened.read_post(ROOT)?.unwrap().channel_mentions).unwrap(),
+        mentions
+    );
+    apply(
+        &mut reopened,
+        CHANNEL,
+        page(VERSION + 3, "Edited".into(), json!(null)),
+    )?;
+    assert!(reader.read_post(ROOT)?.unwrap().channel_mentions.is_none());
+    Ok(())
+}
+
+#[test]
 fn cached_point_observations_share_page_order_and_respect_owner_and_removal()
 -> Result<(), HistoryError> {
     let directory = tempfile::tempdir().unwrap();
@@ -159,6 +246,7 @@ fn cached_point_observations_share_page_order_and_respect_owner_and_removal()
         update_at: VERSION,
         display_priority: Some(priority),
         ai_attribution: Some(AiAttribution::None),
+        channel_mentions: None,
         cards: None,
         acknowledgements: None,
         reminder_target: None,
@@ -179,6 +267,7 @@ fn cached_point_observations_share_page_order_and_respect_owner_and_removal()
             point,
             PostObservation {
                 ai_attribution: Some(source()),
+                channel_mentions: None,
                 ..observation(DisplayPriority::Standard)
             }
         )?,

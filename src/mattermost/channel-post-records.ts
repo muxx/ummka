@@ -27,6 +27,10 @@ type AiAttribution =
 
 type DisplayPriority = "standard" | "important" | "urgent" | "other";
 
+export type PostChannelMentions = Readonly<
+  Record<string, { displayName: string; teamName: string }>
+>;
+
 export type PostAcknowledgements =
   | { kind: "notRequested" }
   | {
@@ -150,6 +154,9 @@ export function channelPostChange(
     ? cardObservation.cards
     : receivedIntegrationCards(post, embeds);
   const channelEvent = channelEventDetails(type, userId, post.props);
+  const channelMentions = message.includes("~")
+    ? readChannelMentions(post.props, priority)
+    : undefined;
   const fromWebhook = webhookOrigin(post.props);
   const displayPriority = readDisplayPriority(
     post.metadata?.priority?.priority,
@@ -174,6 +181,7 @@ export function channelPostChange(
     ...(acknowledgements && { acknowledgements }),
     ...(reminderTarget && { reminderTarget }),
     ...(channelEvent && { channelEvent }),
+    ...(channelMentions && { channelMentions }),
     ...(attachments && { attachments }),
     ...(reactions !== undefined && { reactions }),
     ...(cards !== undefined && { cards }),
@@ -195,6 +203,25 @@ export function channelPostChange(
     hashtags,
     isPinned,
   };
+}
+
+function readChannelMentions(
+  props: Post["props"],
+  coverage: "full" | "partial",
+): PostChannelMentions | undefined {
+  const raw: unknown =
+    props && Object.getOwnPropertyDescriptor(props, "channel_mentions")?.value;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    return coverage === "full" ? {} : undefined;
+  const mentions: [string, { displayName: string; teamName: string }][] = [];
+  for (const [name, value] of Object.entries(raw)) {
+    if (!/^[a-z0-9_-][a-z0-9._-]{0,63}$/u.test(name)) continue;
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const { display_name: displayName, team_name: teamName } = value;
+    if (typeof displayName === "string" && isChannelsTeamName(teamName))
+      mentions.push([name, { displayName, teamName }]);
+  }
+  return Object.fromEntries(mentions);
 }
 
 function hasReminderProps(props: unknown) {
@@ -383,8 +410,10 @@ export function mergePostReminder<T extends ReminderObservation>(
 export function mergePostObservation<
   T extends {
     updateAt: number;
+    message?: string;
     type?: string;
     channelEvent?: ChannelEventDetails;
+    channelMentions?: PostChannelMentions;
     fromWebhook?: boolean;
     displayPriority?: DisplayPriority;
     aiAttribution?: AiAttribution;
@@ -420,6 +449,13 @@ export function mergePostObservation<
       : newer
         ? (received.channelEvent ?? previous.channelEvent)
         : (previous.channelEvent ?? received.channelEvent);
+  const channelMentions =
+    newer || equal === "refresh"
+      ? (received.channelMentions ??
+        (received.message === previous.message
+          ? previous.channelMentions
+          : undefined))
+      : (previous.channelMentions ?? received.channelMentions);
   const fromWebhook = newer
     ? (received.fromWebhook ?? previous.fromWebhook)
     : (previous.fromWebhook ?? received.fromWebhook);
@@ -440,6 +476,7 @@ export function mergePostObservation<
   const acknowledgements =
     received.acknowledgements ?? previous.acknowledgements;
   return row.channelEvent === channelEvent &&
+    row.channelMentions === channelMentions &&
     row.fromWebhook === fromWebhook &&
     row.aiAttribution === aiAttribution &&
     row.displayPriority === displayPriority &&
@@ -450,6 +487,7 @@ export function mergePostObservation<
     : {
         ...row,
         ...(channelEvent && { channelEvent }),
+        ...(channelMentions && { channelMentions }),
         fromWebhook,
         aiAttribution,
         displayPriority,

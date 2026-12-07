@@ -39,6 +39,7 @@ fn save(id: &str, stamp: i64) -> PostChange {
         from_webhook: None,
         display_priority: None,
         ai_attribution: None,
+        channel_mentions: None,
         thread_summary: None,
         attachments: None,
         cards: None,

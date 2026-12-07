@@ -708,21 +708,24 @@ export const PublishedPostBody = memo(function PublishedPostBody({
 }: {
   quoteVersion?: number;
   message: string;
-  source?: { message: string };
+  source?: Parameters<typeof publishedPostDocument>[0];
   mentionProfiles?: MentionProfiles | null;
   highlight?: RegExp | null;
   locale: Locale;
   inlineBlocks?: boolean;
 } & ReaderOrigin) {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: The post is a cache key shared with mention discovery. Syntax depends only on its text.
+  const channelMentions =
+    source?.message === message ? source.channelMentions : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The post is a cache key shared with mention discovery. Syntax depends on the text and channel mentions.
   const document = useMemo(
     () =>
       publishedPostDocument(
-        message.includes("@") && source?.message === message
+        (message.includes("@") || channelMentions) &&
+          source?.message === message
           ? source
           : { message },
       ),
-    [message],
+    [message, channelMentions],
   );
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

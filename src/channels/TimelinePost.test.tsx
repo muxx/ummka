@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
@@ -32,6 +33,58 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+test.each([false, true])(
+  "opens a confirmed channel mention from a post (inThread=%s)",
+  async (inThread) => {
+    const post = {
+      ...reply,
+      rootId: inThread ? reply.rootId : null,
+      message:
+        "Напишите в ~Release-notes. Остальное ~unknown, `~release-notes`, \\~release-notes и [~release-notes](https://example.test/guide).",
+    };
+    const open = vi.fn();
+    const serverUrl = "https://chat.example.test/workspace";
+    const time = new Intl.DateTimeFormat("ru", { timeZone: "UTC" });
+    const view = (row: LocalPost) => (
+      <PublishedLinkNavigation.Provider value={{ serverUrl, open }}>
+        <TimelinePost
+          post={row}
+          author={() => ({ name: "Vera" })}
+          inThread={inThread}
+          locale="ru"
+          time={time}
+          titleDate={time}
+        />
+      </PublishedLinkNavigation.Provider>
+    );
+    const ui = render(view(post));
+    expect(ui.queryByRole("link", { name: "~Релизы" })).toBeNull();
+    ui.rerender(
+      view({
+        ...post,
+        channelMentions: {
+          "release-notes": { displayName: "Релизы", teamName: "other-team" },
+        },
+      }),
+    );
+    const link = ui.getByRole("link", { name: "~Релизы" });
+    const href = `${serverUrl}/other-team/channels/release-notes`;
+    expect(link.getAttribute("href")).toBe(href);
+    expect(link.nextSibling?.textContent).toMatch(/^\. Остальное ~unknown, /u);
+    expect(
+      ui.getByRole("link", { name: "~release-notes" }).getAttribute("href"),
+    ).toBe("https://example.test/guide");
+    expect(ui.container.querySelector("code")?.textContent).toBe(
+      "~release-notes",
+    );
+    link.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(open).toHaveBeenCalledExactlyOnceWith(href, link);
+    ui.rerender(view({ ...post, channelMentions: {} }));
+    expect(ui.queryByRole("link", { name: "~Релизы" })).toBeNull();
+  },
+);
 
 test.each([
   ["en", "12:00 AM"],

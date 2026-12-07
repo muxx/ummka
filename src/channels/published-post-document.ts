@@ -1,5 +1,6 @@
 import { decodeHTMLStrict } from "entities/decode";
 import type { MarkedToken, Token, Tokens } from "marked";
+import type { PostChannelMentions } from "../mattermost/channel-post-records.ts";
 import {
   emojiShortcodePattern,
   lexPostHeading,
@@ -50,7 +51,7 @@ export type PublishedBlock =
 // Keep the full 12.1 remote handle until its visible boundary is checked.
 const authoredMention = /@([A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?)/u;
 const authoredPattern = new RegExp(
-  `${emojiShortcodePattern.source}|${authoredMention.source}`,
+  `${emojiShortcodePattern.source}|${authoredMention.source}|~([A-Za-z0-9._-]+)`,
   "gu",
 );
 
@@ -106,6 +107,7 @@ function appendAuthoredText(
   insideLink: boolean,
   continues: (end: number) => boolean,
   inQuotedEmail: (start: number) => boolean,
+  channelMentions?: PostChannelMentions,
 ) {
   const append = (text: string) => {
     for (const [index, line] of decodeHTMLStrict(text).split("\n").entries()) {
@@ -114,13 +116,31 @@ function appendAuthoredText(
     }
   };
   let start = 0;
-  for (const { 0: text, 1: emoji, 2: handle, index } of source.matchAll(
-    authoredPattern,
-  )) {
+  for (const {
+    0: text,
+    1: emoji,
+    2: handle,
+    3: channel,
+    index,
+  } of source.matchAll(authoredPattern)) {
     append(source.slice(start, index));
     start = index + text.length;
     const previous = nodes.at(-1);
     const prefix = previous?.kind === "text" ? previous.text : "";
+    if (channel) {
+      const link =
+        channelMentions &&
+        !insideLink &&
+        !/[A-Za-z0-9_]$/u.test(prefix) &&
+        !inQuotedEmail(index)
+          ? channelMentionLink(channel, channelMentions)
+          : undefined;
+      if (link) {
+        nodes.push(link.node);
+        append(channel.slice(link.length));
+      } else append(text);
+      continue;
+    }
     if (
       inQuotedEmail(index) ||
       (handle &&
@@ -141,6 +161,26 @@ function appendAuthoredText(
   append(source.slice(start));
 }
 
+function channelMentionLink(authored: string, mentions: PostChannelMentions) {
+  const name = authored.toLowerCase();
+  let shortest = name.length;
+  while (shortest > 1 && "._-".includes(name[shortest - 1])) shortest--;
+  for (let length = Math.min(name.length, 64); length >= shortest; length--) {
+    const slug = name.slice(0, length);
+    if (!Object.hasOwn(mentions, slug)) continue;
+    const { displayName, teamName } = mentions[slug];
+    const node: PublishedInline = {
+      kind: "linkLabel",
+      target: {
+        kind: "installationPath",
+        href: `${encodeURIComponent(teamName)}/channels/${slug}`,
+      },
+      children: [{ kind: "text", text: `~${displayName}` }],
+    };
+    return { node, length };
+  }
+}
+
 function quotedEmailAt(inlines: readonly Token[]) {
   if (!inlines.some(({ raw }) => possibleEmailQuote.test(raw))) return;
   const offsets = new Map<MarkedToken, number>();
@@ -158,6 +198,7 @@ function quotedEmailAt(inlines: readonly Token[]) {
 // Marked also types optional extension nodes. Our shared lexer uses only its built-in grammar.
 function inline(
   tokens: Token[],
+  channelMentions?: PostChannelMentions,
   insideLink = false,
   inQuotedEmail = quotedEmailAt(tokens),
 ): PublishedInline[] {
@@ -177,6 +218,7 @@ function inline(
           linked,
           (end) => continuesMention(token.raw, end, inlines, index + 1),
           (index) => inQuotedEmail?.(token, index) ?? false,
+          channelMentions,
         );
       continue;
     }
@@ -200,7 +242,12 @@ function inline(
       case "del": {
         nodes.push({
           kind: emphasisKinds[token.type],
-          children: inline(token.tokens, linked, inQuotedEmail),
+          children: inline(
+            token.tokens,
+            channelMentions,
+            linked,
+            inQuotedEmail,
+          ),
         });
         break;
       }
@@ -213,7 +260,7 @@ function inline(
             target: linked ? null : publishedLinkTarget(token.href),
             children: token.autolink
               ? [{ kind: "text", text: token.text }]
-              : inline(token.tokens, true),
+              : inline(token.tokens, undefined, true),
           });
         }
         break;
@@ -221,7 +268,7 @@ function inline(
         nodes.push({
           kind: "imageDescription",
           target: linked ? null : publishedLinkTarget(token.href),
-          text: publishedInlineText(inline(token.tokens, true)),
+          text: publishedInlineText(inline(token.tokens, undefined, true)),
         });
         break;
       case "checkbox":
@@ -241,7 +288,10 @@ function taskMarker(item: Tokens.ListItem): string | null {
   return marker?.type === "checkbox" ? marker.raw.trim() : null;
 }
 
-function blocks(tokens: Token[]): PublishedBlock[] {
+function blocks(
+  tokens: Token[],
+  channelMentions?: PostChannelMentions,
+): PublishedBlock[] {
   const nodes: PublishedBlock[] = [];
   for (const token of tokens as MarkedToken[]) {
     switch (token.type) {
@@ -249,18 +299,21 @@ function blocks(tokens: Token[]): PublishedBlock[] {
       case "text":
         nodes.push({
           kind: "paragraph",
-          children: inline(token.tokens ?? [token]),
+          children: inline(token.tokens ?? [token], channelMentions),
         });
         break;
       case "heading":
         nodes.push({
           kind: "heading",
           level: token.depth,
-          children: inline(token.tokens),
+          children: inline(token.tokens, channelMentions),
         });
         break;
       case "blockquote":
-        nodes.push({ kind: "quote", blocks: blocks(token.tokens) });
+        nodes.push({
+          kind: "quote",
+          blocks: blocks(token.tokens, channelMentions),
+        });
         break;
       case "hr":
         nodes.push({ kind: "rule" });
@@ -274,7 +327,7 @@ function blocks(tokens: Token[]): PublishedBlock[] {
         break;
       case "table": {
         const row = (cells: Tokens.TableCell[]) =>
-          cells.map((cell) => inline(cell.tokens));
+          cells.map((cell) => inline(cell.tokens, channelMentions));
         nodes.push({
           kind: "table",
           align: token.align,
@@ -290,7 +343,7 @@ function blocks(tokens: Token[]): PublishedBlock[] {
           loose: token.loose,
           items: token.items.map((item: Tokens.ListItem) => ({
             taskMarker: taskMarker(item),
-            blocks: blocks(item.tokens),
+            blocks: blocks(item.tokens, channelMentions),
           })),
         });
         break;
@@ -305,13 +358,17 @@ function blocks(tokens: Token[]): PublishedBlock[] {
   return nodes;
 }
 
-type DisplayedPost = { message: string };
+type DisplayedPost = { message: string; channelMentions?: PostChannelMentions };
 export function hasPublishedMessage(post: object): post is DisplayedPost {
   return "message" in post && typeof post.message === "string";
 }
 const documents = new WeakMap<
   DisplayedPost,
-  { message: string; document: PublishedBlock[] }
+  {
+    message: string;
+    channelMentions?: PostChannelMentions;
+    document: PublishedBlock[];
+  }
 >();
 
 /** Takes the displayed text of a published post, including an intentionally empty body. */
@@ -319,13 +376,17 @@ export function publishedPostDocument(
   post: DisplayedPost,
   projection: Parameters<typeof lexPostMarkdown>[1] = "channels",
 ): PublishedBlock[] {
-  const { message } = post;
+  const { message, channelMentions } = post;
   if (projection !== "channels")
     return blocks(lexPostMarkdown(message, projection));
   const cached = documents.get(post);
-  if (cached?.message === message) return cached.document;
-  const document = blocks(lexPostMarkdown(message, projection));
-  documents.set(post, { message, document });
+  if (cached?.message === message && cached.channelMentions === channelMentions)
+    return cached.document;
+  const document = blocks(
+    lexPostMarkdown(message, projection),
+    channelMentions,
+  );
+  documents.set(post, { message, channelMentions, document });
   return document;
 }
 
