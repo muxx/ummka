@@ -5132,6 +5132,7 @@ dependencies = [
  "dirs",
  "dispatch2",
  "futures-util",
+ "gdkx11",
  "gtk",
  "http-cache-semantics",
  "httpdate",

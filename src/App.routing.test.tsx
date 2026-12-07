@@ -37,8 +37,8 @@ import { outgoingRowState } from "./mattermost/outgoing-row-state.ts";
 import { watchSystemChannelsLinks } from "./mattermost/system-channels-links";
 import type { SidebarSelectionReceipt } from "./mattermost/team-sidebar.ts";
 
-vi.mock("./mattermost/mac-notifications.ts", () => ({
-  macNotifications: () => ({
+vi.mock("./mattermost/desktop-notifications.ts", () => ({
+  desktopNotifications: () => ({
     listener: { opened: vi.fn(), notice: vi.fn(), closed: vi.fn() },
     reconcileRecipients: async () => {},
     windowFocused: vi.fn(),
