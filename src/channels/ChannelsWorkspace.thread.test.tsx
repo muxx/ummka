@@ -19176,18 +19176,34 @@ test("the desktop Find shortcut focuses the scoped query and preserves its draft
 });
 
 test("the conversation shortcut leaves Quick Switch in control", async () => {
+  const command = buildPlatform.targetPlatform === "darwin";
+  vi.spyOn(buildPlatform, "usesMacOSOverlay", "get").mockReturnValue(!command);
   mount(true, true);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Find a channel" }),
+  const trigger = await screen.findByRole("button", { name: "Find a channel" });
+  expect(trigger.getAttribute("aria-keyshortcuts")).toBe(
+    command ? "Meta+K" : "Control+K",
   );
+  expect(trigger.querySelector("kbd")?.textContent).toBe(
+    command ? "⌘K" : "Ctrl+K",
+  );
+  fireEvent.keyDown(trigger, {
+    code: "KeyK",
+    metaKey: !command,
+    ctrlKey: command,
+  });
+  expect(screen.queryByRole("dialog", { name: "Find a channel" })).toBeNull();
+  fireEvent.keyDown(trigger, {
+    code: "KeyK",
+    metaKey: command,
+    ctrlKey: !command,
+  });
   const chooser = await screen.findByRole("dialog", { name: "Find a channel" });
   const field = within(chooser).getByRole("combobox");
   fireEvent.keyDown(field, {
     code: "KeyF",
     key: "F",
     shiftKey: true,
-    metaKey: usesMacOSOverlay,
-    ctrlKey: !usesMacOSOverlay,
+    ...workspaceCommandModifier(),
   });
   expect(screen.getAllByRole("dialog")).toEqual([chooser]);
   expect(document.activeElement).toBe(field);
