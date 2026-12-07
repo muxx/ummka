@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import {
-  readOwnEmailInterval,
-  writeOwnEmailInterval,
-} from "../../../src/mattermost/channel-notifications.ts";
+import { readOwnEmailInterval } from "../../../src/mattermost/channel-notifications.ts";
 import {
   Configuration,
+  type Preference,
   PreferencesApi,
   UsersApi,
 } from "../../../vendor/mattermost/index.js";
@@ -82,8 +80,38 @@ export async function checkUserNotifications(
       otherBefore.notifyProps,
     );
     assert.equal(await readOwnEmailInterval(config, active.id), null);
-    await writeOwnEmailInterval(config, active.id, "900");
-    assert.deepEqual(await rawSettings(), muted);
+    for (const [interval, email] of [
+      ["0", "false"],
+      ["900", "true"],
+    ]) {
+      const preference: Preference = {
+        userId: active.id,
+        category: "notifications",
+        name: "email_interval",
+        value: interval,
+      };
+      const preferences = new PreferencesApi(config);
+      assert.equal(
+        (
+          await preferences.updatePreferences({
+            userId: "me",
+            preference: [preference],
+          })
+        )?.status,
+        "OK",
+      );
+      assert.deepEqual(
+        await preferences.getPreferencesByCategoryByName({
+          userId: "me",
+          category: "notifications",
+          preferenceName: "email_interval",
+        }),
+        preference,
+      );
+      await setFixture({ ...(await rawSettings()), email });
+      assert.equal(await readOwnEmailInterval(config, active.id), interval);
+      assert.deepEqual(await rawSettings(), { ...muted, email });
+    }
   } finally {
     await new PreferencesApi(config).deletePreferences({
       userId: "me",

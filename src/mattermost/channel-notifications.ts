@@ -7,7 +7,6 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { isMattermostId } from "./model-fields.ts";
 import { readOwnPreferences } from "./navigation-data.ts";
-import { writeOwnPreferences } from "./preference-write.ts";
 
 export type OwnNotificationChange =
   | { kind: "desktop" | "push"; value: "all" | "mention" | "none" }
@@ -38,23 +37,6 @@ export async function readOwnEmailInterval(
         row.category === "notifications" && row.name === "email_interval",
     )?.value ?? null
   );
-}
-
-export async function writeOwnEmailInterval(
-  config: Configuration,
-  userId: string,
-  value: EmailInterval,
-  signal?: AbortSignal,
-) {
-  if (!isMattermostId(userId) || !["0", "30", "900", "3600"].includes(value))
-    throw new TypeError("Invalid Mattermost email interval.");
-  await writeOwnPreferences(
-    config,
-    [{ userId, category: "notifications", name: "email_interval", value }],
-    signal,
-  );
-  if ((await readOwnEmailInterval(config, userId, signal)) !== value)
-    throw new TypeError("Mattermost did not confirm the email interval.");
 }
 
 const accountFields = [
@@ -92,7 +74,11 @@ export async function readOwnNotificationSettings(
   signal?.throwIfAborted();
   if (user.id !== userId || !user.notifyProps)
     throw TypeError("Invalid signed notification settings.");
-  return selectedFields(user.notifyProps, [
+  return ownNotificationFields(user.notifyProps);
+}
+
+export function ownNotificationFields(props: UserNotifyProps) {
+  return selectedFields(props, [
     ...accountFields,
     "email",
     "firstName",

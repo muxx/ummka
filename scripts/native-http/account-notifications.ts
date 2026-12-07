@@ -6,15 +6,41 @@ export function accountNotificationFixture() {
   const user = "u".repeat(26);
   const props: Record<string, string> = {
     desktop: "mention",
+    email: "true",
     desktop_sound: "true",
     desktop_notification_sound: "Upstairs",
     "plugin.fixture": "unchanged",
   };
   let refuse = true;
+  let interval: unknown;
   return (req: IncomingMessage, res: ServerResponse) => {
-    if (req.url !== me && req.url !== me + "/patch") return false;
+    if (!req.url?.startsWith(me)) return false;
     assert.equal(req.headers.authorization, "Bearer fixture-notifications");
     res.setHeader("Content-Type", "application/json");
+    if (req.url === me + "/preferences") {
+      assert.equal(req.method, "PUT");
+      let body = "";
+      req.setEncoding("utf8").on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        const [pref] = JSON.parse(body);
+        assert.deepEqual(pref, {
+          user_id: user,
+          category: "notifications",
+          name: "email_interval",
+          value: interval ? "900" : "0",
+        });
+        interval = pref;
+        res.end(JSON.stringify({ status: "OK" }));
+      });
+      return true;
+    }
+    if (req.url === me + "/preferences/notifications/name/email_interval") {
+      assert.equal(req.method, "GET");
+      res.end(JSON.stringify(interval));
+      return true;
+    }
     if (req.method === "GET") {
       assert.equal(req.url, me);
       res.end(JSON.stringify({ id: user, notify_props: props }));

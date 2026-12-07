@@ -155,3 +155,30 @@ test.each(["abort", "close"])(
     );
   },
 );
+
+test("uses the signed write response without fetching a later profile", async () => {
+  const ipc = vi.mocked(invoke);
+  ipc.mockResolvedValueOnce(31);
+  const account = await openAccountRestConnection(
+    "https://first.example.test/site",
+    userId,
+  );
+  const read = vi.spyOn(UsersApi.prototype, "getUser");
+  ipc.mockResolvedValueOnce({
+    desktop_sound: "false",
+    desktop_notification_sound: "Upstairs",
+    "plugin.fixture": "unrelated",
+  });
+  await expect(
+    account.updateOwnNotification({ kind: "sound", value: "Off" }),
+  ).resolves.toEqual({
+    desktopSound: "false",
+    desktopNotificationSound: "Upstairs",
+  });
+  expect(ipc).toHaveBeenLastCalledWith("update_own_notification", {
+    rid: 31,
+    change: { kind: "sound", value: "Off" },
+  });
+  expect(read).not.toHaveBeenCalled();
+  await account.close();
+});

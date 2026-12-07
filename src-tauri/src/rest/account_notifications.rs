@@ -2,7 +2,8 @@
 use super::{RestConnection, TransportError};
 use crate::{native_http::limited_body, sessions::SessionToken};
 use reqwest::{Method, Request, StatusCode, Url, header::CONTENT_TYPE};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Deserialize)]
@@ -19,6 +20,7 @@ pub(crate) enum NotificationChange {
     PushThreads(bool),
     Channel(bool),
     Sound(Sound),
+    EmailInterval(Interval),
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,6 +42,18 @@ pub(crate) enum Sound {
     Upstairs,
 }
 
+#[derive(Debug, Deserialize, Serialize, Copy, Clone)]
+pub(crate) enum Interval {
+    #[serde(rename = "0")]
+    Never,
+    #[serde(rename = "30")]
+    Immediate,
+    #[serde(rename = "900")]
+    FifteenMinutes,
+    #[serde(rename = "3600")]
+    Hour,
+}
+
 type Properties = BTreeMap<String, String>;
 
 impl NotificationChange {
@@ -57,6 +71,14 @@ impl NotificationChange {
             DesktopThreads(v) => ("desktop_threads", threads(v)),
             PushThreads(v) => ("push_threads", threads(v)),
             Channel(v) => ("channel", if v { "true" } else { "false" }),
+            EmailInterval(interval) => (
+                "email",
+                if matches!(interval, Interval::Never) {
+                    "false"
+                } else {
+                    "true"
+                },
+            ),
             Sound(sound) => {
                 let melody = match sound {
                     self::Sound::Off => None,
@@ -98,13 +120,22 @@ struct Profile {
     notify_props: Properties,
 }
 
+fn put_json(url: Url, value: Value) -> Request {
+    let mut request = Request::new(Method::PUT, url);
+    request.headers_mut().insert(
+        CONTENT_TYPE,
+        reqwest::header::HeaderValue::from_static("application/json"),
+    );
+    *request.body_mut() = Some(value.to_string().into());
+    request
+}
+
 impl RestConnection {
-    async fn notify_profile(
+    async fn notify_document<T: DeserializeOwned>(
         &self,
         mut request: Request,
         token: &SessionToken,
-        user_id: &str,
-    ) -> Result<Properties, NotificationError> {
+    ) -> Result<T, NotificationError> {
         token.authorize(&mut request);
         let mut response = self
             .http
@@ -116,90 +147,102 @@ impl RestConnection {
                 status: response.status().as_u16(),
             });
         }
-        let invalid = || NotificationError::InvalidNotificationResponse;
         let bytes = limited_body(&mut response, 1024 * 1024)
             .await
-            .ok_or_else(invalid)?;
+            .ok_or(NotificationError::InvalidNotificationResponse)?;
         if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
-            return Err(invalid());
+            return Err(NotificationError::InvalidNotificationResponse);
         }
-        let profile: Profile = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-        if profile.id != user_id {
-            return Err(invalid());
+        serde_json::from_slice(&bytes).map_err(|_| NotificationError::InvalidNotificationResponse)
+    }
+
+    async fn save_notification(
+        &self,
+        token: &SessionToken,
+        account: &crate::sessions::Account,
+        change: NotificationChange,
+    ) -> Result<Properties, NotificationError> {
+        let own = format!("{}/api/v4/users/me", account.installation());
+        let url = |suffix: &str| {
+            Url::parse(&format!("{own}{suffix}"))
+                .map_err(|_| NotificationError::Transport(TransportError::InvalidInstallation))
+        };
+        if let NotificationChange::EmailInterval(value) = change {
+            let pref = json!({"user_id":account.user_id(),"category":"notifications","name":"email_interval","value":value});
+            let status: Value = self
+                .notify_document(put_json(url("/preferences")?, json!([pref])), token)
+                .await?;
+            if status["status"] != "OK" {
+                return Err(NotificationError::InvalidNotificationResponse);
+            }
+            let saved: Value = self
+                .notify_document(
+                    Request::new(
+                        Method::GET,
+                        url("/preferences/notifications/name/email_interval")?,
+                    ),
+                    token,
+                )
+                .await?;
+            if ["user_id", "category", "name", "value"]
+                .iter()
+                .any(|key| saved[key] != pref[key])
+            {
+                return Err(NotificationError::InvalidNotificationResponse);
+            }
         }
-        Ok(profile.notify_props)
+        let before: Profile = self
+            .notify_document(Request::new(Method::GET, url("")?), token)
+            .await?;
+        if before.id != account.user_id() {
+            return Err(NotificationError::InvalidNotificationResponse);
+        }
+        let mut expected = before.notify_props;
+        change.apply(&mut expected);
+        let mut confirmed: Profile = self
+            .notify_document(
+                put_json(url("/patch")?, json!({"notify_props":expected})),
+                token,
+            )
+            .await?;
+        if confirmed.id != account.user_id() || confirmed.notify_props != expected {
+            return Err(NotificationError::InvalidNotificationResponse);
+        }
+        // Only fields consumed by the account form cross the WebView boundary.
+        confirmed.notify_props.retain(|name, _| {
+            matches!(
+                name.as_str(),
+                "desktop"
+                    | "push"
+                    | "desktop_sound"
+                    | "desktop_notification_sound"
+                    | "desktop_threads"
+                    | "push_threads"
+                    | "channel"
+                    | "email"
+                    | "first_name"
+                    | "mention_keys"
+            )
+        });
+        Ok(confirmed.notify_props)
     }
 
     pub(crate) async fn update_own_notification(
         &self,
         change: NotificationChange,
-    ) -> Result<(), NotificationError> {
+    ) -> Result<Properties, NotificationError> {
         let session = self.account.as_ref().ok_or(NotificationError::Transport(
             TransportError::SessionUnavailable,
         ))?;
-        let user_id = session.account().user_id();
-        let base = session.account().installation();
-        let me = Url::parse(&format!("{base}/api/v4/users/me"))
-            .map_err(|_| NotificationError::Transport(TransportError::InvalidInstallation))?;
-        let patch = Url::parse(&format!("{base}/api/v4/users/me/patch"))
-            .map_err(|_| NotificationError::Transport(TransportError::InvalidInstallation))?;
         session
             .dispatch(|token| async move {
                 let _guard = session.notification_writes.lock().await;
-                Ok(async {
-                    let mut expected = self
-                        .notify_profile(Request::new(Method::GET, me), &token, user_id)
-                        .await?;
-                    change.apply(&mut expected);
-                    let mut request = Request::new(Method::PUT, patch);
-                    request
-                        .headers_mut()
-                        .insert(CONTENT_TYPE, "application/json".parse().unwrap());
-                    *request.body_mut() = Some(
-                        serde_json::json!({"notify_props": expected})
-                            .to_string()
-                            .into(),
-                    );
-                    let confirmed = self.notify_profile(request, &token, user_id).await?;
-                    if confirmed != expected {
-                        return Err(NotificationError::InvalidNotificationResponse);
-                    }
-                    Ok(())
-                }
-                .await)
+                Ok(self
+                    .save_notification(&token, session.account(), change)
+                    .await)
             })
             .await
             .map_err(NotificationError::Transport)?
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn muting_keeps_the_selected_melody_and_unrelated_settings() {
-        let mut props = Properties::from([("plugin.key".into(), "verbatim".into())]);
-        NotificationChange::Sound(Sound::Ripple).apply(&mut props);
-        NotificationChange::Sound(Sound::Off).apply(&mut props);
-        assert_eq!(
-            props,
-            Properties::from([
-                ("desktop_sound".into(), "false".into()),
-                ("desktop_notification_sound".into(), "Ripple".into()),
-                ("plugin.key".into(), "verbatim".into()),
-            ])
-        );
-    }
-    #[test]
-    fn accepts_only_known_choices_for_the_signed_owner() {
-        for invalid in [
-            r#"{"kind":"desktop","value":"bad"}"#,
-            r#"{"kind":"push","value":"all","userId":"another"}"#,
-            r#"{"kind":"notify_props","value":{}}"#,
-            r#"{"kind":"sound","value":"other"}"#,
-        ] {
-            assert!(serde_json::from_str::<NotificationChange>(invalid).is_err());
-        }
     }
 }
 
@@ -231,5 +274,66 @@ pub(crate) async fn check_wire(
     );
     a.unwrap();
     b.unwrap();
+    let fresh: Profile = serde_json::from_str(
+        &first
+            .send(Request::new(
+                Method::GET,
+                format!("{site}/api/v4/users/me").parse()?,
+            ))
+            .await?
+            .text()
+            .await?,
+    )?;
+    assert_eq!(
+        fresh.notify_props,
+        Properties::from([
+            ("desktop".into(), "none".into()),
+            ("desktop_sound".into(), "false".into()),
+            ("desktop_notification_sound".into(), "Upstairs".into()),
+            ("plugin.fixture".into(), "unchanged".into()),
+            ("email".into(), "true".into())
+        ])
+    );
+    for (interval, flag) in [
+        (Interval::Never, "false"),
+        (Interval::FifteenMinutes, "true"),
+    ] {
+        let saved = first
+            .update_own_notification(NotificationChange::EmailInterval(interval))
+            .await
+            .unwrap();
+        assert_eq!(saved["email"], flag);
+        assert!(!saved.contains_key("plugin.fixture"));
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn muting_keeps_the_selected_melody_and_unrelated_settings() {
+        let mut props = Properties::from([("plugin.key".into(), "verbatim".into())]);
+        NotificationChange::Sound(Sound::Ripple).apply(&mut props);
+        NotificationChange::Sound(Sound::Off).apply(&mut props);
+        assert_eq!(
+            props,
+            Properties::from([
+                ("desktop_sound".into(), "false".into()),
+                ("desktop_notification_sound".into(), "Ripple".into()),
+                ("plugin.key".into(), "verbatim".into()),
+            ])
+        );
+    }
+    #[test]
+    fn accepts_only_known_choices_for_the_signed_owner() {
+        for invalid in [
+            r#"{"kind":"desktop","value":"bad"}"#,
+            r#"{"kind":"push","value":"all","userId":"another"}"#,
+            r#"{"kind":"notify_props","value":{}}"#,
+            r#"{"kind":"sound","value":"other"}"#,
+        ] {
+            assert!(serde_json::from_str::<NotificationChange>(invalid).is_err());
+        }
+    }
 }

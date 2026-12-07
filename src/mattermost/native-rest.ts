@@ -10,6 +10,7 @@ import {
   type Post,
   PostsApi,
   ResponseError,
+  UserNotifyPropsFromJSON,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isAndroid, targetPlatform } from "../build-platform.ts";
@@ -127,11 +128,11 @@ import { createChannelMembershipChanges } from "./channel-membership-changes.ts"
 import {
   type EmailInterval,
   type OwnNotificationChange,
+  ownNotificationFields,
   readChannelNotifications,
   readOwnEmailInterval,
   readOwnNotificationSettings,
   updateChannelNotifications,
-  writeOwnEmailInterval,
 } from "./channel-notifications.ts";
 import {
   fetchTeamRoleSnapshot,
@@ -453,6 +454,36 @@ export async function openAccountRestConnection(
     workspacePreferenceListeners.clear();
     draftListeners.clear();
     originals.close();
+  }
+  function updateOwnNotification(
+    change:
+      | OwnNotificationChange
+      | { kind: "emailInterval"; value: EmailInterval },
+    signal?: AbortSignal,
+  ) {
+    return withAccountLifetime(async (active) => {
+      active.throwIfAborted();
+      try {
+        const fields = await invoke<Record<string, string>>(
+          "update_own_notification",
+          { rid, change },
+        );
+        active.throwIfAborted();
+        return ownNotificationFields(UserNotifyPropsFromJSON(fields));
+      } catch (error) {
+        active.throwIfAborted();
+        if (
+          typeof error === "object" &&
+          error &&
+          "status" in error &&
+          typeof error.status === "number" &&
+          error.status >= 400 &&
+          error.status <= 599
+        )
+          throw new ResponseError(new Response(null, { status: error.status }));
+        throw error;
+      }
+    }, signal);
   }
   async function readWhileOpen<T>(
     read: () => Promise<T>,
@@ -2542,31 +2573,7 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    updateOwnNotification(change: OwnNotificationChange, signal?: AbortSignal) {
-      return withAccountLifetime(async (active) => {
-        active.throwIfAborted();
-        try {
-          await invoke("update_own_notification", { rid, change });
-        } catch (error) {
-          active.throwIfAborted();
-          if (
-            typeof error === "object" &&
-            error &&
-            "status" in error &&
-            typeof error.status === "number" &&
-            error.status >= 400 &&
-            error.status <= 599
-          )
-            throw new ResponseError(
-              new Response(null, { status: error.status }),
-            );
-          throw error;
-        }
-        active.throwIfAborted();
-        notifyDesktopReads([], true);
-        return readOwnNotificationSettings(config, userId, active);
-      }, signal);
-    },
+    updateOwnNotification,
     readOwnEmailInterval(signal?: AbortSignal) {
       return withAccountLifetime(
         (active) => readOwnEmailInterval(config, userId, active),
@@ -2574,10 +2581,7 @@ export async function openAccountRestConnection(
       );
     },
     updateOwnEmailInterval(value: EmailInterval, signal?: AbortSignal) {
-      return withAccountLifetime(
-        (active) => writeOwnEmailInterval(config, userId, value, active),
-        signal,
-      );
+      return updateOwnNotification({ kind: "emailInterval", value }, signal);
     },
     readChannelNotifications(channelId: string, signal?: AbortSignal) {
       return readWhileOpen(
