@@ -241,7 +241,15 @@ export async function checkAccountNotifications(
   await panel.findByText("Saved “Sound”.");
   click(panel.getByRole("button", { name: "Close" }));
   const reopened = await open();
-  await reopened.findByRole("button", { name: "Sound Ripple" });
+  await waitFor(() => {
+    const sound = reopened.getByRole<HTMLButtonElement>("button", {
+      name: "Sound Ripple",
+    });
+    if (sound.disabled || sound.getAttribute("aria-disabled") === "true")
+      throw Error(
+        "The reopened notification form has not confirmed the saved sound",
+      );
+  });
   click(reopened.getByRole("button", { name: "Close" }));
   if (document.activeElement !== gear || draft.value !== original)
     throw Error("Notification settings changed the draft or lost gear focus");
