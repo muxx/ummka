@@ -4780,60 +4780,82 @@ test.each([false, true])(
   },
 );
 
-test("settings show a committed display preference during the write and restore it on refusal", async () => {
-  vi.stubGlobal("matchMedia", () =>
-    Object.assign(new EventTarget(), { matches: false }),
-  );
-  const { account } = publishedConversation("Pending settings");
-  const pending = new Map<string, (result: boolean) => void>();
-  const write = vi.fn(
-    (setting: { kind: string }) =>
-      new Promise<boolean>((resolve) => {
-        pending.set(setting.kind, resolve);
-      }),
-  );
-  Object.assign(account, {
-    updateAccountDisplaySetting: write,
-    readOwnNotificationSettings: vi
-      .fn()
-      .mockResolvedValue({ desktop: "mention" }),
-  });
-  const settings = await account.readWorkspaceSettings();
-  account.readWorkspaceSettings.mockResolvedValue({
-    ...settings,
-    server: { ...settings.server, linkPreviewsEnabled: true },
-  });
-  await openSyntheticDesign();
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  const dialog = within(
-    await screen.findByRole("dialog", { name: "Settings" }),
-  );
-  fireEvent.click(
-    dialog.queryByRole("tab", { name: "Display" }) ??
-      dialog.getByRole("button", { name: "Display" }),
-  );
-  const previews = await dialog.findByRole<HTMLInputElement>("checkbox", {
-    name: "Link previews",
-  });
-  const before = previews.checked;
-  fireEvent.click(previews);
-  await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
-  expect(previews.disabled).toBe(true);
-  expect(previews.checked).toBe(!before);
-  const clock = dialog.getByRole("button", { name: /^Time / });
-  fireEvent.click(clock);
-  const next = clock.textContent?.includes("24-hour") ? /12-hour/ : /24-hour/;
-  fireEvent.click(await screen.findByRole("option", { name: next }));
-  await waitFor(() => expect(pending.has("clock")).toBe(true));
-  await act(async () => pending.get("linkPreviews")?.(false));
-  expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
-  expect(dialog.getByText("Saving…")).toBeTruthy();
-  await act(async () => pending.get("clock")?.(false));
-  expect(dialog.getByText("Couldn’t save “Time”.")).toBeTruthy();
-  expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
-  expect(previews.checked).toBe(before);
-  expect(previews.disabled).toBe(false);
-});
+test.each(["refusal", "readback"] as const)(
+  "settings keep parallel writes actionable after a %s",
+  async (failure) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = publishedConversation("Pending settings");
+    const pending = new Map<string, (result: boolean) => void>();
+    const write = vi.fn(
+      (setting: { kind: string }) =>
+        new Promise<boolean>((resolve) => {
+          pending.set(setting.kind, resolve);
+        }),
+    );
+    Object.assign(account, {
+      updateAccountDisplaySetting: write,
+      readOwnNotificationSettings: vi
+        .fn()
+        .mockResolvedValue({ desktop: "mention" }),
+    });
+    const settings = await account.readWorkspaceSettings();
+    account.readWorkspaceSettings.mockResolvedValue({
+      ...settings,
+      server: { ...settings.server, linkPreviewsEnabled: true },
+    });
+    await openSyntheticDesign();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Display" }) ??
+        dialog.getByRole("button", { name: "Display" }),
+    );
+    const previews = await dialog.findByRole<HTMLInputElement>("checkbox", {
+      name: "Link previews",
+    });
+    const before = previews.checked;
+    fireEvent.click(previews);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(previews.disabled).toBe(true);
+    expect(previews.checked).toBe(!before);
+    const clock = dialog.getByRole("button", { name: /^Time / });
+    fireEvent.click(clock);
+    const next = clock.textContent?.includes("24-hour") ? /12-hour/ : /24-hour/;
+    fireEvent.click(await screen.findByRole("option", { name: next }));
+    await waitFor(() => expect(pending.has("clock")).toBe(true));
+    if (failure === "readback") {
+      account.refreshJoinedTeams.mockResolvedValueOnce(false);
+      await act(async () => pending.get("clock")?.(true));
+      const check = await dialog.findByRole("button", { name: "Check “Time”" });
+      expect(dialog.getByText("Saving…")).toBeTruthy();
+      account.refreshJoinedTeams.mockResolvedValueOnce(true);
+      fireEvent.click(check);
+      await waitFor(() =>
+        expect(
+          dialog.queryByRole("button", { name: "Check “Time”" }),
+        ).toBeNull(),
+      );
+      expect(document.activeElement?.className).toBe(
+        "workspace-settings__panel",
+      );
+      expect(previews.disabled).toBe(true);
+      await act(async () => pending.get("linkPreviews")?.(false));
+      return;
+    }
+    await act(async () => pending.get("linkPreviews")?.(false));
+    expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
+    expect(dialog.getByText("Saving…")).toBeTruthy();
+    await act(async () => pending.get("clock")?.(false));
+    expect(dialog.getByText("Couldn’t save “Time”.")).toBeTruthy();
+    expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
+    expect(previews.checked).toBe(before);
+    expect(previews.disabled).toBe(false);
+  },
+);
 test("the Settings shortcut returns focus to the composer and keeps the draft", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),

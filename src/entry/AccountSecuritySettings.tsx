@@ -32,6 +32,7 @@ type Row = {
 export function AccountSecuritySettings({
   workspace,
   language,
+  beforeRetry,
   openInBrowser,
 }: {
   workspace: Pick<
@@ -39,6 +40,7 @@ export function AccountSecuritySettings({
     "connection" | "online" | "serverUrl" | "sessionIssue"
   >;
   language: EntryLanguage;
+  beforeRetry?: () => void;
   openInBrowser?: (url: string) => void;
 }) {
   const { connection, online, serverUrl, sessionIssue } = workspace;
@@ -91,7 +93,12 @@ export function AccountSecuritySettings({
         role="alert"
         message={text.failed}
         action={
-          <PanelRetry onClick={() => setAttempt((next) => next + 1)}>
+          <PanelRetry
+            onClick={() => {
+              beforeRetry?.();
+              setAttempt((next) => next + 1);
+            }}
+          >
             {text.retry}
           </PanelRetry>
         }

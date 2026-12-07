@@ -13,6 +13,7 @@ export function AccountNotificationSettings({
   collapsedThreads,
   online,
   language,
+  beforeRetry,
   sessionIssue,
 }: {
   connection: Pick<WorkspaceConnection, "readOwnNotificationSettings">;
@@ -20,6 +21,7 @@ export function AccountNotificationSettings({
   collapsedThreads: boolean;
   online: boolean;
   language: EntryLanguage;
+  beforeRetry?: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const ru = language === "ru";
@@ -116,7 +118,10 @@ export function AccountNotificationSettings({
           <button
             type="button"
             className="entry-secondary"
-            onClick={() => retry((i) => i + 1)}
+            onClick={() => {
+              beforeRetry?.();
+              retry((i) => i + 1);
+            }}
           >
             {ru ? "Повторить" : "Retry"}
           </button>

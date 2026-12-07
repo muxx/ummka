@@ -26,7 +26,10 @@ import type {
 } from "../mattermost/workspace-preferences";
 import { type SaveUpdateDrafts, UpdateSettings } from "../updates/AppUpdates";
 import { AccountNotificationSettings } from "./AccountNotificationSettings";
-import { AccountPreferenceSettings } from "./AccountPreferenceSettings";
+import {
+  AccountPreferenceSettings,
+  accountPreferenceNames,
+} from "./AccountPreferenceSettings";
 import { SidebarActionIcon } from "./SidebarActionMenu";
 import {
   changeConversationLimit,
@@ -135,6 +138,8 @@ export default function WorkspaceSettings({
   const text = labels[language],
     id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const focusSection = () => panel.current?.focus({ preventScroll: true });
   const [selected, select] = useState<Section | null>(
     request.initial === "app" ? "app" : null,
   );
@@ -294,6 +299,8 @@ export default function WorkspaceSettings({
         {active && (
           <section
             key={active}
+            ref={panel}
+            tabIndex={-1}
             id={id + "-panel"}
             role={compact ? undefined : "tabpanel"}
             aria-labelledby={compact ? id : id + active}
@@ -303,6 +310,7 @@ export default function WorkspaceSettings({
             {!compact && <h3>{text[active]}</h3>}
             {active === "notifications" && (
               <AccountNotificationSettings
+                beforeRetry={focusSection}
                 delivery={server?.notificationDelivery}
                 collapsedThreads={preferences?.collapsedThreads === true}
                 language={language}
@@ -327,7 +335,11 @@ export default function WorkspaceSettings({
               <KeyboardShortcuts language={language} />
             )}
             {active === "security" && (
-              <SecurityPage workspace={workspace} language={language} />
+              <SecurityPage
+                beforeRetry={focusSection}
+                workspace={workspace}
+                language={language}
+              />
             )}
             {active === "appearance" && (
               <AppearanceEditor
@@ -380,6 +392,7 @@ export default function WorkspaceSettings({
                   section={active}
                   language={language}
                   failures={failures}
+                  beforeRetry={focusSection}
                 />
               )}
           </section>
@@ -456,11 +469,13 @@ function DeviceTextSettings({ language }: { language: EntryLanguage }) {
 }
 
 function SecurityPage({
+  beforeRetry,
   workspace,
   language,
 }: {
   workspace: TeamWorkspace;
   language: EntryLanguage;
+  beforeRetry: () => void;
 }) {
   const [error, setError] = useState(false);
   const open = (url: string) => {
@@ -470,6 +485,7 @@ function SecurityPage({
   return (
     <>
       <AccountSecuritySettings
+        beforeRetry={beforeRetry}
         workspace={workspace}
         language={language}
         openInBrowser={open}
@@ -490,13 +506,15 @@ function PreferenceFeedback({
   section,
   language,
   failures,
+  beforeRetry,
 }: {
   context: SidebarCommandContext;
   section: "messages" | "display" | "sidebar";
   language: EntryLanguage;
   failures: PreferenceFailure[];
+  beforeRetry: () => void;
 }) {
-  const keys =
+  const keys: (keyof typeof names)[] =
     section === "display"
       ? [
           "clock",
@@ -508,12 +526,19 @@ function PreferenceFeedback({
       : section === "sidebar"
         ? ["limit"]
         : ["send"];
-  const operation = context.actions.blocked(keys),
-    ru = language === "ru";
+  const names = {
+    ...accountPreferenceNames[language],
+    limit: labels[language].limit,
+  };
+  const operations = keys.map((key) => ({
+    key,
+    operation: context.actions.blocked([key]),
+  }));
+  const ru = language === "ru";
   return (
     <>
       {failures
-        .filter((item) => keys.includes(item.key))
+        .filter((item) => keys.some((key) => key === item.key))
         .map((item) => (
           <p key={item.key} className="settings-result" role="alert">
             {ru
@@ -521,25 +546,32 @@ function PreferenceFeedback({
               : `Couldn’t save “${item.title}”.`}
           </p>
         ))}
-      {operation?.phase === "retry" ? (
-        <div className="settings-result" role="status">
-          {ru
-            ? "Не удалось подтвердить изменение."
-            : "Couldn’t confirm the change."}{" "}
-          <button
-            type="button"
-            disabled={!context.online}
-            onClick={() => context.actions.retry(operation)}
-          >
-            {ru ? "Проверить" : "Check"}
-          </button>
-        </div>
-      ) : (
-        operation && (
-          <p className="settings-result" role="status">
-            {ru ? "Сохраняем…" : "Saving…"}
-          </p>
-        )
+      {operations.map(
+        ({ key, operation }) =>
+          operation?.phase === "retry" && (
+            <div key={key} className="settings-result" role="status">
+              {ru
+                ? `Не удалось подтвердить «${names[key]}».`
+                : `Couldn’t confirm “${names[key]}”.`}{" "}
+              <button
+                type="button"
+                disabled={!context.online}
+                onClick={() => {
+                  beforeRetry();
+                  context.actions.retry(operation);
+                }}
+              >
+                {ru ? `Проверить «${names[key]}»` : `Check “${names[key]}”`}
+              </button>
+            </div>
+          ),
+      )}
+      {operations.some(
+        ({ operation }) => operation && operation.phase !== "retry",
+      ) && (
+        <p className="settings-result" role="status">
+          {ru ? "Сохраняем…" : "Saving…"}
+        </p>
       )}
     </>
   );

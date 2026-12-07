@@ -334,6 +334,9 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.workspace-presence-menu[data-presentation="actions"] li button {
+  min-height: 44px;
+}
 @media (max-width: 740px) {
   .workspace-presence-menu {
     max-height: 89dvh;

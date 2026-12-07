@@ -8,6 +8,25 @@ import {
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences";
 import type { SidebarCommandContext } from "./SidebarCommands";
 
+export const accountPreferenceNames = {
+  ru: {
+    clock: "Время",
+    nameFormat: "Имена людей",
+    send: "Отправка",
+    collapsePreviews: "Изображения",
+    linkPreviews: "Предпросмотр ссылок",
+    quickReactions: "Недавние реакции при наведении",
+  },
+  en: {
+    clock: "Time",
+    nameFormat: "Teammate names",
+    send: "Send messages",
+    collapsePreviews: "Images",
+    linkPreviews: "Link previews",
+    quickReactions: "Recent reactions on hover",
+  },
+};
+
 export function AccountPreferenceSettings({
   page,
   preferences,
@@ -29,6 +48,7 @@ export function AccountPreferenceSettings({
 }) {
   const ru = language === "ru";
   const label = (r: string, e: string) => (ru ? r : e);
+  const names = accountPreferenceNames[language];
   const mod = usesMacOSOverlay ? "⌘" : "Ctrl";
   const display = preferences?.display,
     composer = preferences?.composerKeys;
@@ -118,7 +138,7 @@ export function AccountPreferenceSettings({
         <h4>{label("Редактор", "Composer")}</h4>
         {select(
           "send",
-          label("Отправка", "Send messages"),
+          names.send,
           current,
           [
             [
@@ -160,19 +180,19 @@ export function AccountPreferenceSettings({
       {desktop &&
         toggle(
           "quickReactions",
-          label("Недавние реакции при наведении", "Recent reactions on hover"),
+          names.quickReactions,
           display.oneClickReactionsEnabled,
         )}
       {linkPreviewsEnabled &&
         toggle(
           "linkPreviews",
-          label("Предпросмотр ссылок", "Link previews"),
+          names.linkPreviews,
           display.linkPreviews !== false,
         )}
       {desktop &&
         select(
           "collapsePreviews",
-          label("Изображения", "Images"),
+          names.collapsePreviews,
           display.collapsePreviews ? "collapsed" : "expanded",
           [
             ["expanded", label("Развёрнуты", "Expanded")],
@@ -186,7 +206,7 @@ export function AccountPreferenceSettings({
       <h4>{label("Люди и время", "People and time")}</h4>
       {select(
         "nameFormat",
-        label("Имена людей", "Teammate names"),
+        names.nameFormat,
         preferences.nameFormat,
         [
           ["full_name", label("Имя и фамилия", "Full name")],
@@ -213,7 +233,7 @@ export function AccountPreferenceSettings({
       )}
       {select(
         "clock",
-        label("Время", "Time"),
+        names.clock,
         display.useMilitaryTime ? "24" : "12",
         [
           ["24", label("24 часа · 16:05", "24-hour · 16:05")],
