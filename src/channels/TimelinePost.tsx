@@ -2,16 +2,16 @@ import {
   type ReactNode,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
   useRef,
-  useState,
+  useSyncExternalStore,
 } from "react";
 import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
+import type { ActivePostAttempt } from "../mattermost/post-activity.ts";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
@@ -203,23 +203,34 @@ function ReplyCount({
 }
 
 function SendingClock({
-  startedAt,
+  attempt,
   locale,
 }: {
-  startedAt: number;
+  attempt: ActivePostAttempt;
   locale: EntryLanguage;
 }) {
+  const { startedAt, finished } = attempt;
   const deadline = startedAt + 3_000;
-  const [visible, setVisible] = useState(() => performance.now() >= deadline);
-  useEffect(() => {
-    const remaining = deadline - performance.now();
-    if (remaining <= 0) {
-      setVisible(true);
-      return;
-    }
-    const timer = window.setTimeout(() => setVisible(true), remaining);
-    return () => window.clearTimeout(timer);
-  }, [deadline]);
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      if (finished.aborted) return () => {};
+      const remaining = deadline - performance.now();
+      const timer =
+        remaining > 0
+          ? window.setTimeout(changed, Math.ceil(remaining))
+          : undefined;
+      finished.addEventListener("abort", changed);
+      return () => {
+        finished.removeEventListener("abort", changed);
+        window.clearTimeout(timer);
+      };
+    },
+    [deadline, finished],
+  );
+  const visible = useSyncExternalStore(
+    subscribe,
+    () => !finished.aborted && performance.now() >= deadline,
+  );
   if (!visible) return null;
   return (
     <span
@@ -374,7 +385,7 @@ export function TimelinePost({
   const sending = post.outgoing?.state.kind === "sending" && (
     <SendingClock
       key={post.outgoing.attempt}
-      startedAt={post.outgoing.state.startedAt}
+      attempt={post.outgoing.state.attempt}
       locale={locale}
     />
   );
@@ -558,8 +569,8 @@ export function TimelinePost({
         <EventIcon type={post.type} />
       ) : continuation ? (
         <>
-          {timestamp}
           {sending}
+          {timestamp}
         </>
       ) : (
         <div className="timeline-avatar" aria-hidden="true">

@@ -572,12 +572,13 @@ export async function checkChannelTimeline() {
       files: [],
       refusal: null,
     };
-    function authorPosition(post: TimelineMessage) {
+    function authorPosition(post: TimelineMessage, continuation = false) {
       flushSync(() =>
         root.render(
           <div className="channel-timeline">
             <TimelinePost
               post={post}
+              continuation={continuation}
               author={author}
               locale="en"
               time={new Intl.DateTimeFormat("en", { timeStyle: "short" })}
@@ -599,19 +600,40 @@ export async function checkChannelTimeline() {
         bounds.height,
       ];
     }
-    const waiting = authorPosition({
+    const pending = {
       ...sent,
       id: local.pendingId,
       outgoing: {
         ...local,
-        state: { kind: "sending", startedAt: performance.now(), actions: {} },
+        state: {
+          kind: "sending",
+          attempt: {
+            startedAt: performance.now(),
+            finished: new AbortController().signal,
+          },
+          actions: {},
+        },
       },
-    });
+    } satisfies TimelineMessage;
+    const waiting = authorPosition(pending);
     const confirmed = authorPosition(sent);
     if (
       waiting.some((value, index) => Math.abs(value - confirmed[index]) > 0.01)
     )
       throw Error("Confirming an ordinary post shifted the author's name");
+    pending.outgoing.state.attempt.startedAt -= 3_000;
+    authorPosition(pending, true);
+    const clock = host.querySelector(".timeline-sending");
+    const timestamp = host.querySelector(".timeline-continuation-time");
+    if (
+      !clock ||
+      !timestamp ||
+      getComputedStyle(timestamp).visibility !== "hidden" ||
+      !timestamp.getBoundingClientRect().width
+    )
+      throw Error(
+        "A grouped slow send must reserve the timestamp slot and display only the clock",
+      );
   } finally {
     root.unmount();
     fixture.remove();

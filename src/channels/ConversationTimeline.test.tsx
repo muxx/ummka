@@ -13,6 +13,7 @@ import { isAndroid, isMobile } from "../build-platform.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
+import { createPostActivity } from "../mattermost/post-activity.ts";
 import {
   ConversationTimeline,
   useChannelSwitchFade,
@@ -346,9 +347,13 @@ test.each(["quick", "slow", "refused"] as const)(
     try {
       const local = pending(1, { message: "Первое из трёх" });
       const store = account([local], true);
-      const startedAt = performance.now();
+      const activity = createPostActivity();
+      const finish = activity.start(local);
+      store.connection.subscribeToPostActivity.mockImplementation(
+        activity.subscribe,
+      );
       store.connection.getOutgoingPostState = (post) =>
-        outgoingRowState(post, startedAt, true);
+        outgoingRowState(post, activity.current(post), true);
       await act(async () => {
         render(
           <ConversationTimeline
@@ -377,8 +382,18 @@ test.each(["quick", "slow", "refused"] as const)(
               refusal: { status: 403, code: "forbidden", message: "Read only" },
             }
           : { ...local, confirmedPostId: "accepted" };
-      await act(async () => store.changed());
+      let readReceipt!: (records: PendingPost[]) => void;
+      store.connection.readPendingPosts.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            readReceipt = resolve;
+          }),
+      );
+      act(() => finish());
       act(() => vi.advanceTimersByTime(3000));
+      expect(clock()).toBeNull();
+      expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+      await act(async () => readReceipt(store.saved));
       expect(clock()).toBeNull();
       expect(row?.querySelector(".timeline-author-line")).toBe(header);
       if (outcome === "refused")
@@ -400,10 +415,14 @@ test.each([true, false])(
       aiAttribution: { kind: "none" },
     });
     const store = account([local], true);
-    const startedAt = performance.now() - 3_000;
+    const request = new AbortController();
+    const attempt = {
+      startedAt: performance.now() - 3_000,
+      finished: request.signal,
+    };
     let sending = true;
     store.connection.getOutgoingPostState = (post) =>
-      outgoingRowState(post, sending ? startedAt : undefined, true);
+      outgoingRowState(post, sending ? attempt : undefined, true);
     const props = {
       ...view,
       author: () => ({ name: "Ada", isBot: false }),
@@ -438,9 +457,12 @@ test.each([true, false])(
         }),
     );
     sending = false;
-    act(() => store.changed());
+    act(() => {
+      request.abort();
+      store.changed();
+    });
     rendered.rerender(timeline());
-    expect(screen.getByRole("img", { name: "Sending…" })).toBe(indicator);
+    expect(screen.queryByRole("img", { name: "Sending…" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
 
     const receipt = { ...local, confirmedPostId: accepted ? "accepted" : null };
@@ -478,7 +500,13 @@ test("joins an own history update to its receipt before painting it beside the l
   const store = account([local], true);
   let saving = true;
   store.connection.getOutgoingPostState = (post) =>
-    outgoingRowState(post, saving ? 0 : undefined, true);
+    outgoingRowState(
+      post,
+      saving
+        ? { startedAt: 0, finished: new AbortController().signal }
+        : undefined,
+      true,
+    );
   const props = {
     ...view,
     page: page(server("first", 1)),
@@ -615,10 +643,10 @@ test("distinguishes an active send, a definite refusal, an uncertain retry and a
     code: "api.context.permissions.app_error",
     message: "server diagnostic",
   };
-  const startedAt = 0;
+  const attempt = { startedAt: 0, finished: new AbortController().signal };
   const label = (post: PendingPost, sending = false) =>
     outgoingDescription(
-      outgoingRowState(post, sending ? startedAt : undefined, true),
+      outgoingRowState(post, sending ? attempt : undefined, true),
       "ru",
     );
   expect(label(pending(1), true)).toBe("Отправляется…");

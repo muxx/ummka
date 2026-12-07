@@ -1,4 +1,5 @@
 import type { PendingPost, PostRefusal } from "./account-delivery.ts";
+import type { ActivePostAttempt } from "./post-activity.ts";
 
 type SavedOutcome =
   | { kind: "refused"; refusal: PostRefusal }
@@ -15,7 +16,7 @@ type RowState = (
   | SavedOutcome
   | { kind: "previousLogin"; outcome: SavedOutcome }
   | { kind: "delivered"; postId: string }
-  | { kind: "sending"; startedAt: number }
+  | { kind: "sending"; attempt: ActivePostAttempt }
 ) & {
   /** Absent actions are hidden. False keeps a network action visible while offline. */
   actions: Readonly<Partial<Record<Action, boolean>>>;
@@ -23,7 +24,7 @@ type RowState = (
 
 export function outgoingRowState(
   post: PendingPost,
-  startedAt: number | undefined,
+  attempt: ActivePostAttempt | undefined,
   online: boolean,
 ): RowState {
   if (post.confirmedPostId !== null)
@@ -44,8 +45,8 @@ export function outgoingRowState(
       ...outcome,
       actions: { edit: true, sendEdited: online, dismiss: true },
     };
-  if (startedAt !== undefined && !outcome.retryRefusal)
-    return { kind: "sending", startedAt, actions: {} };
+  if (attempt !== undefined && !outcome.retryRefusal)
+    return { kind: "sending", attempt, actions: {} };
   return {
     ...outcome,
     actions: {

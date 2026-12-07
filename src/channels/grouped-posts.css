@@ -86,7 +86,7 @@
   .timeline-continuation-time {
   justify-self: end;
 }
-.timeline-post:has(> .timeline-sending) > .timeline-continuation-time {
+.timeline-sending + .timeline-continuation-time {
   visibility: hidden;
 }
 :root[data-keyboard-navigation]
@@ -123,7 +123,7 @@
   align-self: start;
   padding-block-start: 0.31rem;
 }
-.timeline-post header time:has(> .timeline-sending) {
+.timeline-post[data-outgoing="sending"] header time {
   position: relative;
 }
 .timeline-post header time > .timeline-sending {
