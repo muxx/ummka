@@ -74,6 +74,7 @@ type Props = {
   teamId?: string;
   channelId?: string;
   account?: TimelineAccount;
+  visible?: boolean;
 };
 function open(native: TimelineAccount, props: Props = {}) {
   const ended = vi.fn();
@@ -89,6 +90,7 @@ function open(native: TimelineAccount, props: Props = {}) {
         p.request,
         p.access,
         p.visit,
+        p.visible,
       ),
     { initialProps: props },
   );
@@ -2035,4 +2037,517 @@ test("an unavailable row moves the visit gap to the next visible row in its bloc
     }),
   );
   expect(view.result.current.page?.gapsBefore).toEqual([]);
+});
+
+function catchUpHistory(length: number) {
+  const native = account();
+  const posts = Array.from({ length }, (_, index) => ({
+    ...root,
+    id: index.toString(36).padStart(26, "0"),
+    message: `Post ${index}`,
+  }));
+  let saved = 2;
+  const window = (first: number, last: number): LocalChannelWindow => ({
+    ...page(...posts.slice(first, last + 1).reverse()),
+    older:
+      first === 0
+        ? { kind: "end" }
+        : { kind: "more", postId: posts[first - 1].id },
+    newer:
+      last + 1 === length
+        ? { kind: "end" }
+        : { kind: "more", postId: posts[last + 1].id },
+  });
+  const held = deferred<void>();
+  let hold = false;
+  let refuses = false;
+  native.readChannelWindow.mockImplementation(async (query) => {
+    if (query.kind === "unread") return window(0, 1);
+    if (query.kind === "latest")
+      return saved === length || query.includeHistorical
+        ? window(Math.max(0, saved - query.limit), saved - 1)
+        : null;
+    if (query.kind === "aroundFirst") {
+      const matching = posts
+        .slice(0, saved)
+        .filter(({ id }) => query.candidates.includes(id));
+      const candidate = query.newestFirst ? matching.at(-1) : matching[0];
+      const index = candidate && posts.indexOf(candidate);
+      return typeof index === "number" ? window(index, index) : null;
+    }
+    if (query.kind !== "around") return null;
+    const index = posts.findIndex(({ id }) => id === query.postId);
+    if (index >= saved || index < 0) return null;
+    return window(
+      Math.max(0, index - query.older),
+      Math.min(saved - 1, index + query.newer),
+    );
+  });
+  native.refreshChannelHistory.mockImplementation(async (query, signal) => {
+    if (query.kind === "after") {
+      if (hold) await held.promise;
+      signal?.throwIfAborted();
+      if (!refuses) saved = Math.min(saved + 60, length);
+      native.notify(channelId, signal);
+    }
+    return { kind: "applied" };
+  });
+  return {
+    native,
+    posts,
+    held,
+    hold: () => {
+      hold = true;
+    },
+    refuse: (value: boolean) => {
+      refuses = value;
+    },
+    save: (count: number) => {
+      saved = count;
+    },
+    visit: { userId: "me", lastViewedAt: 50 },
+    requests: () =>
+      native.refreshChannelHistory.mock.calls
+        .map(([query]) => query)
+        .flatMap((query) => (query.kind === "after" ? [query.postId] : [])),
+  };
+}
+
+test("prefetches consecutive bounded pages, including equal timestamps, without growing the reading window", async () => {
+  const fixture = catchUpHistory(127);
+  const { native, posts, visit, requests } = fixture;
+  const view = open(native, { visit, visible: true });
+  await waitFor(() =>
+    expect(requests()).toEqual([posts[1].id, posts[61].id, posts[121].id]),
+  );
+  expect(view.result.current.page?.posts).toEqual(posts.slice(0, 2).reverse());
+  expect(view.result.current.initialUnreadId).toBe(posts[0].id);
+
+  for (const index of [2, 62, 122])
+    await act(async () =>
+      view.result.current.loadEdge("newer", posts[index].id),
+    );
+  // Each page remains part of the continuous reading visit when it is revealed.
+  expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+  expect(requests()).toEqual([posts[1].id, posts[61].id, posts[121].id]);
+});
+
+test("joins an in-flight prefetch when scrolling reaches the same edge", async () => {
+  const fixture = catchUpHistory(5);
+  fixture.hold();
+  const { native, posts, visit, requests, held } = fixture;
+  const view = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  const signal = native.refreshChannelHistory.mock.calls.at(-1)?.[1];
+  let paging: Promise<void> | undefined;
+  act(() => {
+    paging = view.result.current.loadEdge("newer", posts[2].id);
+  });
+  expect(view.result.current.edges.newer?.status).toBe("loading");
+  expect(signal?.aborted).toBe(false);
+  await act(async () => {
+    held.resolve();
+    await paging;
+  });
+  expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+  expect(requests()).toEqual([posts[1].id]);
+});
+
+test("stops a background cursor that made no progress until foreground paging requests it", async () => {
+  const fixture = catchUpHistory(5);
+  fixture.refuse(true);
+  const { native, posts, visit, requests } = fixture;
+  const view = open(native, { visit, visible: true });
+  await waitFor(() =>
+    expect(
+      native.readChannelWindow.mock.calls.some(
+        ([query]) => query.kind === "around" && query.postId === posts[1].id,
+      ),
+    ).toBe(true),
+  );
+  await act(async () => {});
+  expect(requests()).toEqual([posts[1].id]);
+  expect(view.result.current.edges.newer).toBeUndefined();
+  fixture.refuse(false);
+  await act(async () => view.result.current.loadEdge("newer", posts[2].id));
+  expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+  expect(requests()).toEqual([posts[1].id, posts[1].id]);
+});
+
+test.each(["hide", "leave"] as const)(
+  "cancels the visible channel's prefetch on %s",
+  async (exit) => {
+    const fixture = catchUpHistory(70);
+    fixture.hold();
+    const { native, posts, visit, requests, held } = fixture;
+    const view = open(native, { visit, visible: true });
+    await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+    const signal = native.refreshChannelHistory.mock.calls.at(-1)?.[1];
+    if (exit === "hide") view.rerender({ visit, visible: false });
+    else view.unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      held.resolve();
+    });
+    expect(requests()).toEqual([posts[1].id]);
+  },
+);
+
+test("jumps to the prefetched channel end using only the cache", async () => {
+  const { native, posts, visit, requests } = catchUpHistory(127);
+  const channel = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toHaveLength(3));
+  await act(async () => {});
+  expect(channel.result.current.page?.posts).toHaveLength(2);
+  await act(async () => {
+    expect(
+      await channel.result.current.loadLatest(new AbortController().signal),
+    ).toBe(posts.at(-1)?.id);
+  });
+  expect(channel.result.current.page?.posts).toEqual([...posts].reverse());
+  expect(channel.result.current.page?.gapsBefore).toBeUndefined();
+  expect(
+    native.refreshChannelHistory.mock.calls.map(([query]) => query.kind),
+  ).toEqual(["unread", "after", "after", "after"]);
+});
+
+test("jumps to the newest saved row offline without claiming the server end", async () => {
+  const { native, posts, visit, save } = catchUpHistory(127);
+  save(72);
+  const channel = open(native, { visit, online: false, visible: true });
+  await waitFor(() => expect(channel.result.current.savedNewer).toBe(true));
+  expect(channel.result.current.savedNewerEdge).toBe(true);
+  await act(async () => {
+    expect(
+      await channel.result.current.loadLatest(new AbortController().signal),
+    ).toBe(posts[71].id);
+  });
+  expect(channel.result.current.page?.posts).toEqual(
+    posts.slice(0, 72).reverse(),
+  );
+  expect(channel.result.current.page?.newer).toEqual({
+    kind: "more",
+    postId: posts[72].id,
+  });
+  await waitFor(() => expect(channel.result.current.savedNewer).toBe(false));
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+
+test("the saved jump can reach a newer historical SQLite block while offline without a recent block", async () => {
+  const native = account();
+  const previous = page(root, old);
+  const latest = page(newer);
+  const combined = {
+    ...latest,
+    posts: [newer, root, old],
+    gapsBefore: [newer.id],
+  };
+  const readVisit = visitedWindows(combined, { unread: previous, latest });
+  native.readChannelWindow.mockImplementation(async (query) => {
+    if (query.kind === "latest" && !query.includeHistorical) return null;
+    if (
+      query.kind === "around" &&
+      !query.visitedPosts &&
+      query.postId === root.id
+    )
+      return { ...previous, posts: [root] };
+    if (query.kind === "around" && query.visitedPosts) return combined;
+    return readVisit(query);
+  });
+  const channel = open(native, {
+    visit: { userId: "me", lastViewedAt: 50 },
+    online: false,
+    visible: true,
+  });
+  await waitFor(() => expect(channel.result.current.savedNewer).toBe(true));
+  expect(channel.result.current.savedNewerEdge).toBe(false);
+  await act(async () => {
+    expect(
+      await channel.result.current.loadLatest(new AbortController().signal),
+    ).toBe(newer.id);
+  });
+  expect(channel.result.current.page).toEqual(combined);
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+
+test("cancelling a latest jump applies a committed edit without landing at the end", async () => {
+  const native = account();
+  const original = page(root, old);
+  let visible = original;
+  const latestRead = deferred<void>();
+  const releaseLatest = deferred<void>();
+  native.readChannelWindow.mockImplementation(async ({ kind }) => {
+    if (kind === "latest") {
+      latestRead.resolve();
+      await releaseLatest.promise;
+      return end(newer);
+    }
+    return visible;
+  });
+  const channel = open(native, { visit: { userId: "me", lastViewedAt: 50 } });
+  await waitFor(() => expect(channel.result.current.status).toBe("ready"));
+  channel.result.current.viewport.current = viewport([root.id]);
+  const edited = { ...root, message: "Edited during the jump", updateAt: 101 };
+  native.refreshChannelHistory.mockImplementationOnce(
+    async ({ kind }, signal) => {
+      expect(kind).toBe("latest");
+      visible = { ...original, posts: [edited, old] };
+      native.notify(channelId, signal, [{ ...edited, kind: "save" }]);
+      return { kind: "applied" };
+    },
+  );
+  const request = new AbortController();
+  const jump = channel.result.current.loadLatest(request.signal);
+  await latestRead.promise;
+  request.abort();
+  await act(async () => {
+    releaseLatest.resolve();
+    expect(await jump).toBeNull();
+  });
+  await waitFor(() => expect(channel.result.current.page).toEqual(visible));
+  expect(channel.result.current.latest).toBe(false);
+});
+
+test.each(["arrives", "cancelled", "refused"] as const)(
+  "a signed latest page %s while the old window remains readable",
+  async (outcome) => {
+    const native = account();
+    const previous = page(root, old);
+    const latest = end(newer);
+    const combined = {
+      ...latest,
+      posts: [newer, root, old],
+      gapsBefore: [newer.id],
+    };
+    const accepted = deferred<{ kind: "applied" }>();
+    native.readChannelWindow.mockImplementation(
+      visitedWindows(combined, { unread: previous, latest }),
+    );
+    const channel = open(native, { visit: { userId: "me", lastViewedAt: 50 } });
+    await waitFor(() => expect(channel.result.current.status).toBe("ready"));
+    native.refreshChannelHistory.mockReturnValueOnce(accepted.promise);
+    const action = new AbortController();
+    const jumped = channel.result.current.loadLatest(action.signal);
+    expect(channel.result.current.page).toEqual(previous);
+    expect(native.refreshChannelHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "latest" }),
+      expect.any(AbortSignal),
+    );
+    if (outcome === "cancelled") action.abort();
+    await act(async () => {
+      if (outcome === "refused") accepted.reject(denied(503));
+      else accepted.resolve({ kind: "applied" });
+      expect(await jumped).toBe(outcome === "arrives" ? newer.id : null);
+    });
+    expect(channel.result.current.page).toEqual(
+      outcome === "arrives" ? combined : previous,
+    );
+  },
+);
+
+test("restarts prefetch on reconnect after paging when the aborted request has already settled", async () => {
+  const { native, posts, visit, requests, held, hold, save } =
+    catchUpHistory(127);
+  save(62);
+  hold();
+  const view = open(native, { visit, visible: false });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  await act(async () => view.result.current.loadEdge("newer", posts[2].id));
+  const reading = view.result.current.page;
+  view.rerender({ visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[61].id]));
+  const signal = native.refreshChannelHistory.mock.lastCall?.[1];
+  view.rerender({ visit, visible: true, online: false });
+  expect(signal?.aborted).toBe(true);
+  await act(async () => held.resolve());
+  expect(view.result.current.status).toBe("ready");
+  expect(view.result.current.page).toBe(reading);
+  view.rerender({ visit, visible: true, online: true });
+  await waitFor(() =>
+    expect(requests()).toEqual([posts[61].id, posts[61].id, posts[121].id]),
+  );
+  expect(view.result.current.page).toBe(reading);
+});
+
+test.each([false, true])(
+  "paging verifies an entered event only when its shared request omits the count (%s)",
+  async (confirmed) => {
+    const { native, posts, visit, requests, held, hold, save } =
+      catchUpHistory(5);
+    hold();
+    const event = posts[2];
+    event.type = "system_add_to_channel";
+    native.readPostAnchor.mockResolvedValue({
+      post: event,
+      postId: event.id,
+      channelId,
+      rootId: null,
+    });
+    const view = open(native, { visit, visible: true });
+    await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+    const signedCount = native.refreshChannelHistory.mock.lastCall?.[2];
+    save(3);
+    let edge: Promise<void> | undefined;
+    act(() => {
+      edge = view.result.current.loadEdge("newer", event.id);
+    });
+    await waitFor(() =>
+      expect(view.result.current.page?.posts[0]?.id).toBe(event.id),
+    );
+    await act(async () => {
+      if (confirmed) signedCount?.(event.id);
+      held.resolve();
+      await edge;
+    });
+    expect(native.readPostAnchor).toHaveBeenCalledTimes(confirmed ? 0 : 1);
+    expect(requests()).toEqual([posts[1].id]);
+  },
+);
+
+test("starts a fresh foreground page if hiding cancelled the shared prefetch", async () => {
+  const { native, posts, visit, requests, held, hold, save } =
+    catchUpHistory(5);
+  hold();
+  const view = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  const signal = native.refreshChannelHistory.mock.lastCall?.[1];
+  view.rerender({ visit, visible: false });
+  expect(signal?.aborted).toBe(true);
+  view.rerender({ visit, visible: true });
+  native.refreshChannelHistory.mockImplementationOnce(async () => {
+    save(posts.length);
+    return { kind: "applied" };
+  });
+  let edge: Promise<void> | undefined;
+  act(() => {
+    edge = view.result.current.loadEdge("newer", posts[2].id);
+  });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id, posts[1].id]));
+  await act(async () => {
+    held.resolve();
+    await edge;
+  });
+  expect(view.result.current.edges.newer).toBeUndefined();
+  expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+});
+
+test("finishes an edge page shared with the foreground when a thread hides the channel", async () => {
+  const { native, posts, visit, requests, held, hold, save } =
+    catchUpHistory(5);
+  hold();
+  const view = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  const signal = native.refreshChannelHistory.mock.lastCall?.[1];
+  let edge: Promise<void> | undefined;
+  act(() => {
+    edge = view.result.current.loadEdge("newer", posts[2].id);
+  });
+  await waitFor(() =>
+    expect(view.result.current.edges.newer?.status).toBe("loading"),
+  );
+  view.rerender({ visit, visible: false });
+  expect(signal?.aborted).toBe(false);
+  view.rerender({ visit, visible: true });
+  await act(async () => {
+    save(posts.length);
+    held.resolve();
+    await edge;
+  });
+  expect(requests()).toEqual([posts[1].id]);
+  expect(view.result.current.edges.newer).toBeUndefined();
+  expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+});
+
+test("reconnecting during a saved jump lands offline's target and resumes prefetch", async () => {
+  const { native, posts, save, visit, requests } = catchUpHistory(127);
+  save(72);
+  const channel = open(native, { visit, online: false, visible: true });
+  await waitFor(() => expect(channel.result.current.savedNewer).toBe(true));
+  const read = native.readChannelWindow.getMockImplementation();
+  const savedQuery = deferred<void>();
+  native.readChannelWindow.mockImplementationOnce(async (query) => {
+    expect(query.kind).toBe("latest");
+    await savedQuery.promise;
+    return read?.(query) ?? null;
+  });
+  const result = channel.result.current.loadLatest(
+    new AbortController().signal,
+  );
+  channel.rerender({ visit, online: true, visible: true });
+  await act(async () => {
+    savedQuery.resolve();
+    expect(await result).toBe(posts[71].id);
+  });
+  expect(channel.result.current.status).toBe("ready");
+  expect(channel.result.current.page?.posts[0]?.id).toBe(posts[71].id);
+  await waitFor(() => expect(requests()).toEqual([posts[71].id]));
+});
+
+test("a failed shared request pauses prefetch until another edge read", async () => {
+  const { native, posts, visit, hold, held, requests, save } =
+    catchUpHistory(5);
+  hold();
+  const channel = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  let edge: Promise<void> | undefined;
+  act(() => {
+    edge = channel.result.current.loadEdge("newer", posts[2].id);
+  });
+  await act(async () => {
+    held.reject(denied(503));
+    await edge;
+  });
+  expect(channel.result.current.edges.newer).toMatchObject({
+    status: "error",
+    reason: "server",
+  });
+  expect(requests()).toEqual([posts[1].id]);
+  native.refreshChannelHistory.mockImplementationOnce(async () => {
+    save(posts.length);
+    return { kind: "applied" };
+  });
+  await act(async () => channel.result.current.loadEdge("newer", posts[2].id));
+  expect(requests()).toEqual([posts[1].id, posts[1].id]);
+  expect(channel.result.current.page?.posts).toEqual([...posts].reverse());
+});
+
+test("an access refusal still withholds history after a shared page read finishes from SQLite", async () => {
+  const { native, posts, visit, hold, held, requests, save } =
+    catchUpHistory(5);
+  hold();
+  const channel = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  save(3);
+  await act(async () => channel.result.current.loadEdge("newer", posts[2].id));
+  expect(channel.result.current.page?.posts[0]?.id).toBe(posts[2].id);
+  await act(async () => held.reject(denied(403)));
+  expect(channel.result.current).toMatchObject({
+    page: null,
+    status: "forbidden",
+    canRetry: false,
+  });
+  expect(requests()).toEqual([posts[1].id]);
+});
+
+test("a prefetch publication updates the body of a row already revealed from SQLite", async () => {
+  const { native, posts, visit, hold, held, requests, save } =
+    catchUpHistory(5);
+  hold();
+  const channel = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  const source = native.refreshChannelHistory.mock.lastCall?.[1];
+  save(3);
+  await act(async () => channel.result.current.loadEdge("newer", posts[2].id));
+  expect(channel.result.current.page?.posts[0]?.message).toBe("Post 2");
+  channel.result.current.viewport.current = viewport([posts[2].id]);
+  posts[2] = {
+    ...posts[2],
+    message: "Edited",
+    updateAt: posts[2].updateAt + 1,
+  };
+  await act(async () =>
+    native.notify(channelId, source, [{ ...posts[2], kind: "save" }]),
+  );
+  expect(channel.result.current.page?.posts[0]?.message).toBe("Edited");
+  await act(async () => held.resolve());
 });

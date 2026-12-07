@@ -11,7 +11,7 @@ type ChannelScope = { channelId: string; collapsedThreads: boolean };
 
 export type ChannelWindowQuery = ChannelScope &
   (
-    | { kind: "latest"; limit: number }
+    | { kind: "latest"; limit: number; includeHistorical?: true }
     | { kind: "unread"; lastViewedAt: number; newer: number; older: number }
     | {
         kind: "around";

@@ -192,6 +192,10 @@ type EventCountConnection = Pick<
 >;
 type TimelineConnection = EventCountConnection &
   Pick<Connection, "readChannelWindow">;
+export type StartedHistoryRead = {
+  result: ReturnType<TimelineConnection["refreshChannelHistory"]>;
+  confirmedCounts: ReadonlySet<string>;
+};
 export type RevisitedWindowObserver = {
   showSaved: (page: LocalChannelWindow) => void;
   restrict: (access: LiveHistoryAccess) => void;
@@ -258,18 +262,21 @@ export async function refreshRevisitedHistory(
   events: readonly string[],
   signal: AbortSignal,
   restrict?: RevisitedWindowObserver["restrict"],
+  started?: StartedHistoryRead,
 ) {
   const unconfirmed = new Set(events);
   try {
-    const result = await connection.refreshChannelHistory(query, signal, (id) =>
-      unconfirmed.delete(id),
-    );
+    const result = await (started?.result ??
+      connection.refreshChannelHistory(query, signal, (id) =>
+        unconfirmed.delete(id),
+      ));
     signal.throwIfAborted();
     if (result.kind === "applied") {
       // Mattermost's before/after cursors exclude equal timestamps. Only a
       // confirmed count covers an event, even when its channel page succeeded.
       let confirmedChannel = false;
       for (const id of unconfirmed) {
+        if (started?.confirmedCounts.has(id)) continue;
         const status = await recheckEvent(
           connection,
           query.channelId,
@@ -331,6 +338,7 @@ export async function readTimelineEdge(
   signal: AbortSignal,
   observer?: RevisitedWindowObserver,
   visible: readonly string[] = [],
+  requested?: StartedHistoryRead,
 ): Promise<EdgeResult> {
   signal.throwIfAborted();
   const gapIndex =
@@ -428,8 +436,10 @@ export async function readTimelineEdge(
         events,
         signal,
         observer?.restrict,
+        requested,
       )
-    : await connection.refreshChannelHistory(request, signal);
+    : await (requested?.result ??
+        connection.refreshChannelHistory(request, signal));
   signal.throwIfAborted();
   if (!saved && write?.kind === "superseded") return { status: "superseded" };
   if (write?.kind === "inaccessible")

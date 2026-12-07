@@ -9,6 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { DisplayPreferences, HideGuestTags } from "./display-preferences.ts";
@@ -2572,4 +2573,220 @@ test("a held scrollbar can reverse after a failed page and leaves the failed edg
     ["older", "first"],
     ["newer", "last"],
   ]);
+});
+
+test.each([
+  { place: "saved end", canPage: false, canJump: false },
+  { place: "before a saved gap", canPage: false, canJump: true },
+  { place: "inside a saved block", canPage: true, canJump: true },
+])(
+  "offline scrolling at $place follows only adjacent rows",
+  ({ canPage, canJump }) => {
+    const history = page(post("saved", 2), post("first", 1));
+    history.newer = { kind: "more", postId: "later" };
+    const read = vi.fn();
+    const load = vi.fn();
+    render(
+      <ChannelTimeline
+        {...base}
+        page={history}
+        offline
+        savedNewer={canJump}
+        savedNewerEdge={canPage}
+        onReadEdge={read}
+        onLoadLatest={load}
+      />,
+    );
+    expect(
+      Boolean(screen.queryByRole("button", { name: "Show later messages" })),
+    ).toBe(canPage);
+    expect(
+      Boolean(
+        screen.queryByRole("button", { name: "Jump to last saved message" }),
+      ),
+    ).toBe(canJump);
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    fireEvent.wheel(pane, { deltaY: 72 });
+    expect(read.mock.calls).toEqual(canPage ? [["newer", "later"]] : []);
+  },
+);
+
+test("the neutral jump focuses the latest row and hides at the end", () => {
+  const load = vi.fn<(signal: AbortSignal) => Promise<string | null>>();
+  render(
+    <ChannelTimeline
+      {...base}
+      page={page(post("latest", 2), post("older", 1))}
+      onLoadLatest={load}
+    />,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 800 },
+    clientHeight: { value: 300 },
+  });
+  setTimelineScrollTop(pane, 50);
+  fireEvent.scroll(pane);
+  const jump = screen.getByRole("button", { name: "Jump to latest message" });
+  jump.focus();
+  fireEvent.click(jump);
+  expect(document.activeElement).toBe(
+    screen.getByText("latest").closest("article"),
+  );
+  expect(
+    screen.queryByRole("button", { name: "Jump to latest message" }),
+  ).toBeNull();
+  expect(load).not.toHaveBeenCalled();
+});
+
+test.each(["cancel", "success", "failure"] as const)(
+  "a pending jump can %s without losing the reading controls",
+  async (outcome) => {
+    let finish!: (id: string | null) => void;
+    const load = vi.fn(
+      (_signal: AbortSignal) =>
+        new Promise<string | null>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const fail = vi.fn();
+    const partial = {
+      ...page(post("older", 1)),
+      newer: { kind: "more" as const, postId: "latest" },
+    };
+    const show = (value: LocalChannelWindow) => (
+      <ChannelTimeline
+        {...base}
+        page={value}
+        onLoadLatest={load}
+        onLatestError={fail}
+      />
+    );
+    const view = render(show(partial));
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    Object.defineProperties(pane, {
+      scrollHeight: { value: 800 },
+      clientHeight: { value: 300 },
+    });
+    setTimelineScrollTop(pane, 50);
+    const jump = screen.getByRole("button", { name: "Jump to latest message" });
+    jump.focus();
+    fireEvent.click(jump);
+    expect(jump.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(jump);
+    expect(load).toHaveBeenCalledOnce();
+    if (outcome === "cancel") {
+      fireEvent.wheel(pane, { deltaY: 72 });
+      expect(load.mock.calls[0][0].aborted).toBe(true);
+    } else if (outcome === "success") {
+      view.rerender(show(page(post("latest", 2), post("older", 1))));
+    }
+    await act(async () => finish(outcome === "failure" ? null : "latest"));
+    if (outcome === "success") {
+      expect(document.activeElement).toBe(
+        screen.getByText("latest").closest("article"),
+      );
+      expect(
+        screen.queryByRole("button", { name: "Jump to latest message" }),
+      ).toBeNull();
+    } else {
+      expect(jump.getAttribute("aria-busy")).toBeNull();
+      expect(document.activeElement).toBe(jump);
+      expect(pane.scrollTop).toBe(50);
+    }
+    expect(fail).toHaveBeenCalledTimes(outcome === "failure" ? 1 : 0);
+  },
+);
+
+test.each([
+  ["newer", "Show later messages", "latest"],
+  ["older", "Show earlier messages", "previous"],
+] as const)(
+  "opening a %s page cancels the pending latest jump",
+  async (direction, name, postId) => {
+    let finish!: (id: string | null) => void;
+    const load = vi.fn(
+      (_signal: AbortSignal) =>
+        new Promise<string | null>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const read = vi.fn();
+    const fail = vi.fn();
+    const history = page(post("saved", 1));
+    history.older = { kind: "more", postId: "previous" };
+    history.newer = { kind: "more", postId: "latest" };
+    render(
+      <ChannelTimeline
+        {...base}
+        page={history}
+        onReadEdge={read}
+        onLoadLatest={load}
+        onLatestError={fail}
+      />,
+    );
+    const jump = screen.getByRole("button", { name: "Jump to latest message" });
+    fireEvent.click(jump);
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(load.mock.calls[0][0].aborted).toBe(true);
+    expect(read).toHaveBeenCalledExactlyOnceWith(direction, postId);
+    await act(async () => finish(null));
+    expect(jump.getAttribute("aria-busy")).toBeNull();
+    expect(fail).not.toHaveBeenCalled();
+  },
+);
+
+test("focusing the jump arrow with the keyboard reveals and dismisses its shared tooltip", () => {
+  const closeTooltips = observeTextTooltips(window);
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  try {
+    const partial = {
+      ...page(post("older", 1)),
+      newer: { kind: "more" as const, postId: "latest" },
+    };
+    render(<ChannelTimeline {...base} page={partial} onLoadLatest={vi.fn()} />);
+    const button = screen.getByRole("button", {
+      name: "Jump to latest message",
+    });
+    const bounds = new DOMRect(100, 160, 34, 34);
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+      400,
+    );
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(bounds);
+    vi.spyOn(button, "getClientRects").mockReturnValue(
+      Object.assign([bounds], {
+        item: (i: number) => (i === 0 ? bounds : null),
+      }),
+    );
+    button.focus();
+    const tip = document.querySelector<HTMLElement>(".text-tooltip");
+    expect(tip?.hidden).toBe(false);
+    expect(tip?.textContent).toBe("Jump to latest message");
+    fireEvent.keyDown(button, { key: "Escape" });
+    expect(tip?.hidden).toBe(true);
+    expect(document.activeElement).toBe(button);
+  } finally {
+    closeTooltips();
+    document.documentElement.removeAttribute("data-keyboard-navigation");
+  }
+});
+
+test("focuses the visible system event group when it contains the newest row", () => {
+  const group = [channelJoin("second", 2), channelJoin("first", 1)];
+  render(
+    <ChannelTimeline {...base} page={page(...group)} onLoadLatest={vi.fn()} />,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 800 },
+    clientHeight: { value: 300 },
+  });
+  setTimelineScrollTop(pane, 50);
+  fireEvent.scroll(pane);
+  const event = screen.getByRole("article", { name: "System event" });
+  expect(event.querySelector('[data-post-id="second"]')).toBeTruthy();
+  const button = screen.getByRole("button", { name: "Jump to latest message" });
+  button.focus();
+  fireEvent.click(button);
+  expect(document.activeElement).toBe(event);
 });

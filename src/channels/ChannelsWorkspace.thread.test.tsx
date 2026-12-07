@@ -9106,6 +9106,25 @@ test("the bottom of an older window cannot mark a pending signed channel tail as
   expect(screen.getByRole("button", { name: "New messages" })).toBeTruthy();
 });
 
+test("reports a failed jump to the latest message without replacing the open page", async () => {
+  const { account, pane, past, finishAndPageBack } = await unreadWorkspace({
+    gap: 23,
+  });
+  await act(async () => account.notifyChannelHistoryChanged(general));
+  await screen.findByRole("button", { name: "Show earlier messages" });
+  await finishAndPageBack();
+  expect(pane.hasAttribute("data-latest")).toBe(false);
+  account.refreshChannelHistory.mockRejectedValueOnce(Error("History failed"));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Jump to latest message" }),
+  );
+  const error = await screen.findByText("Couldn’t load the latest messages.");
+  expect(error.closest(".workspace-feedback")?.getAttribute("data-shown")).toBe(
+    "true",
+  );
+  expect(screen.getByText(past.message)).toBeTruthy();
+});
+
 test("a signed tail seen from an older window can outlive the next signed page", async () => {
   const { account, target, deliver, pane, peer, past, finishAndPageBack } =
     await unreadWorkspace({ gap: 23 });
