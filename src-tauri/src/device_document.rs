@@ -7,6 +7,7 @@ use std::{
 };
 use tokio::io::{AsyncRead, ReadBuf};
 
+#[cfg(any(target_os = "android", target_os = "macos"))]
 pub mod picker;
 
 #[cfg(target_os = "android")]
@@ -26,11 +27,6 @@ pub struct DocumentInfo {
     pub size: Option<u64>,
     pub mime_type: Option<String>,
 }
-impl DocumentInfo {
-    fn valid(&self) -> bool {
-        crate::rest::file_upload::file_name(&self.name)
-    }
-}
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct DocumentUnavailable;
@@ -42,6 +38,7 @@ impl fmt::Display for DocumentUnavailable {
 impl std::error::Error for DocumentUnavailable {}
 
 enum Location {
+    #[cfg(any(target_os = "android", target_os = "macos"))]
     System(SystemLocation),
     Temporary(tempfile::NamedTempFile),
 }
@@ -53,6 +50,7 @@ pub struct SelectedDocument {
 impl SelectedDocument {
     pub async fn open(self: &Arc<Self>) -> Result<OpenedDocument, DocumentUnavailable> {
         match &self.location {
+            #[cfg(any(target_os = "android", target_os = "macos"))]
             Location::System(location) => location.open(self.clone()).await,
             Location::Temporary(file) => Ok(OpenedDocument {
                 reader: Box::pin(tokio::fs::File::from_std(
@@ -62,6 +60,23 @@ impl SelectedDocument {
                 _source: self.clone(),
             }),
         }
+    }
+
+    pub async fn from_pasted_image(
+        info: DocumentInfo,
+        bytes: Vec<u8>,
+    ) -> Result<Arc<Self>, DocumentUnavailable> {
+        use std::io::Write;
+        tokio::task::spawn_blocking(move || {
+            let mut file = tempfile::NamedTempFile::new().map_err(|_| DocumentUnavailable)?;
+            file.write_all(&bytes).map_err(|_| DocumentUnavailable)?;
+            Ok(Arc::new(Self {
+                info,
+                location: Location::Temporary(file),
+            }))
+        })
+        .await
+        .map_err(|_| DocumentUnavailable)?
     }
 
     #[cfg(target_os = "android")]
@@ -107,5 +122,5 @@ impl AsyncRead for OpenedDocument {
     }
 }
 
-#[cfg(all(target_os = "macos", test))]
+#[cfg(test)]
 mod tests;

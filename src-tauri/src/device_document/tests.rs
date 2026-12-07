@@ -1,8 +1,11 @@
 use super::*;
+#[cfg(target_os = "macos")]
 use objc2_foundation::NSURL;
-use std::{fs, sync::Arc};
+#[cfg(target_os = "macos")]
+use std::fs;
 use tokio::io::AsyncReadExt;
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn selected_file_reopens_from_zero_and_rejects_a_replacement() {
     let dir = tempfile::tempdir().unwrap();
@@ -28,6 +31,7 @@ async fn selected_file_reopens_from_zero_and_rejects_a_replacement() {
     assert_eq!(rest, b"ontents");
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn file_length_change_directory_and_remote_url_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
@@ -46,4 +50,28 @@ async fn file_length_change_directory_and_remote_url_are_rejected() {
     assert_eq!(source.info().size, Some(0));
     fs::write(&path, b"now populated").unwrap();
     assert!(source.open().await.is_err());
+}
+
+#[tokio::test]
+async fn temporary_image_reopens_from_zero_and_outlives_the_selection() {
+    let info = DocumentInfo {
+        name: "снимок.png".into(),
+        size: Some(3),
+        mime_type: Some("image/png".into()),
+    };
+    let source = SelectedDocument::from_pasted_image(info.clone(), vec![1, 2, 3])
+        .await
+        .unwrap();
+    assert_eq!(source.info(), &info);
+    let mut first = source.open().await.unwrap();
+    assert_eq!(first.read_u8().await.unwrap(), 1);
+    let mut second = source.open().await.unwrap();
+    drop(source);
+    assert_eq!(second.length, Some(3));
+    let mut bytes = vec![];
+    second.read_to_end(&mut bytes).await.unwrap();
+    assert_eq!(bytes, [1, 2, 3]);
+    bytes.clear();
+    first.read_to_end(&mut bytes).await.unwrap();
+    assert_eq!(bytes, [2, 3]);
 }

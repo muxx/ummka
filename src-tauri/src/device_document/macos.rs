@@ -58,7 +58,7 @@ impl SelectedDocument {
                 size: Some(meta.len()),
                 mime_type: None,
             };
-            if !info.valid() {
+            if !crate::rest::file_upload::file_name(&info.name) {
                 return Err(DocumentUnavailable);
             }
             Ok(Arc::new(Self {
@@ -68,23 +68,6 @@ impl SelectedDocument {
                     device: meta.dev(),
                     inode: meta.ino(),
                 }),
-            }))
-        })
-        .await
-        .map_err(|_| DocumentUnavailable)?
-    }
-
-    pub async fn from_pasted_image(
-        info: DocumentInfo,
-        bytes: Vec<u8>,
-    ) -> Result<Arc<Self>, DocumentUnavailable> {
-        use std::io::Write;
-        tokio::task::spawn_blocking(move || {
-            let mut file = tempfile::NamedTempFile::new().map_err(|_| DocumentUnavailable)?;
-            file.write_all(&bytes).map_err(|_| DocumentUnavailable)?;
-            Ok(Arc::new(Self {
-                info,
-                location: Location::Temporary(file),
             }))
         })
         .await
