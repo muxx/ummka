@@ -324,6 +324,42 @@ test("an empty mention observation preserves a post's cached Markdown", () => {
   ).toEqual(cached);
 });
 
+test("keeps trailing tildes literal beside a confirmed channel name", () => {
+  const post = {
+    message: "~general~release-notes and ~release-notes. ~general~later~",
+    channelMentions: {
+      general: { displayName: "General", teamName: "workspace" },
+      "release-notes": { displayName: "Release Notes", teamName: "workspace" },
+    },
+  };
+  const general = {
+    kind: "linkLabel",
+    target: { kind: "installationPath", href: "workspace/channels/general" },
+    children: [text("~General")],
+  } as const;
+  const releases = {
+    kind: "linkLabel",
+    target: {
+      kind: "installationPath",
+      href: "workspace/channels/release-notes",
+    },
+    children: [text("~Release Notes")],
+  } as const;
+  expect(publishedPostDocument(post)).toEqual([
+    {
+      kind: "paragraph",
+      children: [
+        general,
+        text("~release-notes and "),
+        releases,
+        text(". "),
+        general,
+        text("~later~"),
+      ],
+    },
+  ]);
+});
+
 test.each([
   [
     "[here](/chat/team/pl/post?x=1&amp;y=2#reply)",

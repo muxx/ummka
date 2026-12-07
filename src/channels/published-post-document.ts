@@ -55,6 +55,10 @@ const channelNameStart = new RegExp(`^${channelNameCharacter}`, "u");
 const channelNameText = new RegExp(`^${channelNameCharacter}+$`, "u");
 const channelMentionTail = new RegExp(`~${channelNameCharacter}*$`, "u");
 const channelMentionHead = /^~((?:[A-Za-z0-9._-]|\\[._-])+)/u;
+const channelMentionEnd = new RegExp(
+  `(?<![A-Za-z0-9_])~(${channelNameCharacter}+)$`,
+  "u",
+);
 const authoredPattern = new RegExp(
   `${emojiShortcodePattern.source}|${authoredMention.source}|~(${channelNameCharacter}+)`,
   "gu",
@@ -112,6 +116,7 @@ function appendAuthoredText(
   insideLink: boolean,
   continues: (end: number) => boolean,
   inQuotedEmail: (start: number) => boolean,
+  authoredPrefix: string,
   channelMentions?: PostChannelMentions,
 ) {
   const append = (text: string) => {
@@ -136,7 +141,9 @@ function appendAuthoredText(
       const link =
         channelMentions &&
         !insideLink &&
-        !/[A-Za-z0-9_]$/u.test(prefix) &&
+        !/[A-Za-z0-9_]/u.test(
+          source[index - 1] ?? authoredPrefix.at(-1) ?? "",
+        ) &&
         !inQuotedEmail(index)
           ? channelMentionLink(channel, channelMentions)
           : undefined;
@@ -231,6 +238,36 @@ function channelMentionLink(authored: string, mentions: PostChannelMentions) {
   return { node, length: slug.length };
 }
 
+function channelMentionGrammar(mentions: PostChannelMentions) {
+  return {
+    starts(source: string) {
+      const name = channelMentionHead.exec(source)?.[1];
+      return (
+        name !== undefined &&
+        channelMentionSlug(name.replace(/\\([._-])/gu, "$1"), mentions) !==
+          undefined
+      );
+    },
+    ends(tokens: readonly Token[]) {
+      const parts: string[] = [];
+      for (let index = tokens.length - 1; index >= 0; index--) {
+        const token = tokens[index] as MarkedToken;
+        if (token.type === "escape" && /^[._-]$/u.test(token.text)) {
+          parts.push(token.text);
+        } else {
+          if (token.type !== "text" || token.escaped) break;
+          parts.push(token.raw);
+          if (!channelNameText.test(token.raw)) break;
+        }
+      }
+      const name = channelMentionEnd.exec(parts.reverse().join(""))?.[1];
+      return (
+        name !== undefined && channelMentionSlug(name, mentions) !== undefined
+      );
+    },
+  };
+}
+
 function quotedEmailAt(inlines: readonly Token[]) {
   if (!inlines.some(({ raw }) => possibleEmailQuote.test(raw))) return;
   const offsets = new Map<MarkedToken, number>();
@@ -257,6 +294,7 @@ function inline(
   let rawLink = false;
   for (const [index, token] of inlines.entries()) {
     const linked = insideLink || rawLink;
+    const previous = inlines[index - 1];
     // Escapes can split visible words across lexer tokens. Only plain text
     // supplies those boundaries, and only authored text supplies mentions.
     if (token.type === "text") {
@@ -268,6 +306,11 @@ function inline(
           linked,
           (end) => continuesMention(token.raw, end, inlines, index + 1),
           (index) => inQuotedEmail?.(token, index) ?? false,
+          previous?.type === "text"
+            ? previous.raw
+            : previous?.type === "escape"
+              ? previous.text
+              : "",
           channelMentions,
         );
       continue;
@@ -437,21 +480,12 @@ export function publishedPostDocument(
   const cached = documents.get(post);
   if (cached?.message === message && cached.channelMentions === channelMentions)
     return cached.document;
-  const startsChannelMention =
+  const grammar =
     channelMentions && Object.keys(channelMentions).length
-      ? (source: string) => {
-          const name = channelMentionHead.exec(source)?.[1];
-          return (
-            !!name &&
-            !!channelMentionSlug(
-              name.replace(/\\([._-])/gu, "$1"),
-              channelMentions,
-            )
-          );
-        }
+      ? channelMentionGrammar(channelMentions)
       : undefined;
   const document = blocks(
-    lexPostMarkdown(message, projection, startsChannelMention),
+    lexPostMarkdown(message, projection, grammar),
     channelMentions,
   );
   documents.set(post, { message, channelMentions, document });

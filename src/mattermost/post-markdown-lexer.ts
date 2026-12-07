@@ -844,7 +844,10 @@ class MentionPostTokenizer extends PostTokenizer {
 export function lexPostMarkdown(
   message: string,
   projection: PostMarkdownProjection | "mention" = "channels",
-  startsChannelMention?: (source: string) => boolean,
+  channelMention?: {
+    starts: (source: string) => boolean;
+    ends: (tokens: readonly Token[]) => boolean;
+  },
 ) {
   if (projection === "mention") {
     const tokenizer = new MentionPostTokenizer("channels");
@@ -858,10 +861,30 @@ export function lexPostMarkdown(
       },
     });
   }
-  const tokenizer = new PostTokenizer(projection, startsChannelMention);
+  const tokenizer = new PostTokenizer(projection, channelMention?.starts);
   const lexer = new Lexer({
     gfm: true,
     tokenizer,
+    ...(projection === "channels" &&
+      channelMention && {
+        extensions: {
+          renderers: {},
+          childTokens: {},
+          inline: [
+            (source, tokens) => {
+              if (
+                source[0] !== "~" ||
+                source[1] === "~" ||
+                tokenizer.lexer.state.inLink ||
+                !channelMention.ends(tokens)
+              )
+                return;
+              // A single tilde after a confirmed name is literal, even before more text.
+              return { type: "text", raw: "~", text: "~" };
+            },
+          ],
+        },
+      }),
     ...(projection === "notification" && {
       extensions: {
         block: [
