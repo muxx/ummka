@@ -3722,13 +3722,14 @@ export function ChannelsWorkspace({
   );
   const receive = useEffectEvent<OpenEventTarget["apply"]>(
     async (notice, signal) => {
-      if (
-        notice.kind === "ownReadChange" ||
-        notice.kind === "followedThreadsChanged"
-      ) {
+      if (notice.kind === "followedThreadsChanged") {
+        inbox.refreshAfterActivity();
+        return;
+      }
+      if (notice.kind === "ownReadChange") {
         if (
-          notice.kind === "followedThreadsChanged" ||
-          (notice.scope !== "channelViews" && notice.scope !== "channelUnread")
+          notice.scope !== "channelViews" &&
+          notice.scope !== "channelUnread"
         ) {
           // A shared D/G thread can be marked from any team. Read this team's
           // signed list and totals even when the event names another team.

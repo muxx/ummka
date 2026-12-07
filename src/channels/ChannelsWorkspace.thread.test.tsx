@@ -17541,7 +17541,59 @@ test("personal channel events refresh the signed sidebar even while only the Thr
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
 
-test.each(["thread notice", "followed update", "reconnect"])(
+test.each(["finish", "unmount"] as const)(
+  "a held Threads refresh releases the DM and coalesces later notices until %s",
+  async (end) => {
+    const account = mount(true, true, { direct: "D", accountEvents: true });
+    await screen.findByText(root.message);
+    await screen.findByRole("button", {
+      name: /^Threads, unread discussions: 1/,
+    });
+    const held =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadTotals"]>>>();
+    const totals = {
+      total: 2,
+      totalUnreadThreads: 0,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    };
+    account.readFollowedThreadTotals
+      .mockClear()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue(totals);
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const activity = {
+      kind: "followedThreadsChanged",
+      change: "updated",
+    } as const;
+    const acknowledged = vi.fn();
+    try {
+      await act(async () => {
+        void account.deliverAccountNotice(activity).then(acknowledged);
+      });
+      await waitFor(() => expect(acknowledged).toHaveBeenCalledOnce());
+      await act(() =>
+        account.deliverAccountNotice({ kind: "posts", changes: [liveRoot] }),
+      );
+      expect(account.refreshChannelHistory).toHaveBeenCalled();
+      await act(() => account.deliverAccountNotice(activity));
+      await act(() => account.deliverAccountNotice(activity));
+      expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(1);
+      if (end === "unmount") {
+        const signal = account.readFollowedThreadTotals.mock.calls[0][1];
+        account.unmount();
+        expect(signal?.aborted).toBe(true);
+      }
+    } finally {
+      await act(async () => held.resolve(totals));
+    }
+    expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(
+      end === "finish" ? 2 : 1,
+    );
+  },
+);
+
+test.each(["thread notice", "reconnect"])(
   "retiring a %s releases the mounted Threads inbox",
   async (kind) => {
     const { account, target } = liveWorkspace();
@@ -17563,17 +17615,12 @@ test.each(["thread notice", "followed update", "reconnect"])(
     const notice =
       kind === "reconnect"
         ? { kind: "reconcile" as const }
-        : kind === "followed update"
-          ? {
-              kind: "followedThreadsChanged" as const,
-              change: "updated" as const,
-            }
-          : {
-              kind: "ownReadChange" as const,
-              scope: "teamThreads" as const,
-              teamId: team.id,
-              timestamp: null,
-            };
+        : {
+            kind: "ownReadChange" as const,
+            scope: "teamThreads" as const,
+            teamId: team.id,
+            timestamp: null,
+          };
     let pending!: Promise<void>;
     await act(async () => {
       pending = target().apply(notice, delivery.signal).then(done);
