@@ -38,6 +38,7 @@ import {
   atDirectoryStep,
   directoryProblem,
   releaseErrorBody,
+  rethrowWithoutBody,
 } from "./account-directory-error.ts";
 import {
   type AccountDisplaySetting,
@@ -1287,7 +1288,7 @@ export async function openAccountRestConnection(
         [403, 404].includes(error.response.status)
       ) {
         denied = true;
-        await error.response.body?.cancel();
+        await releaseErrorBody(error);
       } else {
         await historyWriter.cancel(load);
         throw error;
@@ -1999,7 +2000,7 @@ export async function openAccountRestConnection(
                   postId,
                   active,
                   fileId,
-                ))
+                ).catch(rethrowWithoutBody))
               )
                 throw "unavailable";
               return read();

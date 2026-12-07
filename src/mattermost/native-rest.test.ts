@@ -1699,6 +1699,81 @@ test("Linux refreshes the signed post before reopening a rejoined team's documen
   }
 });
 
+test("a metadata refusal releases the signed exchange before the viewer closes", async () => {
+  const postId = "p".repeat(26);
+  const channelId = "c".repeat(26);
+  const fileId = "f".repeat(26);
+  const userId = "u".repeat(26);
+  const get = vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue({
+    id: postId,
+    channelId,
+    userId,
+    rootId: "",
+    createAt: 1,
+    updateAt: 1,
+    editAt: 0,
+    deleteAt: 0,
+    type: "",
+    message: "Published",
+    hashtags: "",
+    isPinned: false,
+    fileIds: [fileId],
+  });
+  const signal = new AbortController().signal;
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 9;
+      case "prepare_message_media":
+        return 7;
+      case "read_message_document":
+        throw { refreshPost: channelId };
+      case "begin_channel_history_load":
+        return 12;
+      case "prepare_rest_request":
+        return 27;
+      case "send_rest_request":
+        expect(args).toMatchObject({
+          method: "GET",
+          url: `https://chat.example.test/api/v4/posts/${postId}/files/info`,
+        });
+        return { status: 403, headers: [], hasBody: true };
+      case "cancel_rest_request":
+      case "cancel_channel_history_load":
+      case "close_message_media":
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error(command);
+    }
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  try {
+    await expect(
+      account.readMessageDocument?.(postId, fileId, true, signal),
+    ).rejects.toMatchObject({ response: { status: 403 } });
+    expect(signal.aborted).toBe(false);
+    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+      connection: 9,
+      exchange: 27,
+    });
+    expect(ipc).toHaveBeenCalledWith("close_message_media", {
+      rid: 9,
+      operation: 7,
+    });
+    expect(ipc).not.toHaveBeenCalledWith(
+      "store_channel_history_changes",
+      expect.anything(),
+    );
+  } finally {
+    get.mockRestore();
+    await account.close();
+  }
+});
+
 test("discarding a native document read ignores a reply that already left the host", async () => {
   ipc.mockResolvedValue(undefined).mockResolvedValueOnce(9);
   const account = await openAccountRestConnection(
