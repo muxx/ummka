@@ -13,6 +13,17 @@ import type { WorkspaceConnection } from "./use-workspace-read";
 
 export type { NotificationValues } from "./use-account-notification-form";
 
+function returnFocusToLevel(input: HTMLInputElement | null) {
+  if (!input) return;
+  return () => {
+    if (input.ownerDocument.activeElement === input)
+      input
+        .closest("section")
+        ?.querySelector<HTMLButtonElement>(".window-select__trigger")
+        ?.focus({ preventScroll: true });
+  };
+}
+
 export function AccountNotificationSettings({
   connection,
   confirmed,
@@ -36,17 +47,22 @@ export function AccountNotificationSettings({
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const ru = language === "ru";
-  const { values, profile, failed, disabled, retry, save, changes } =
-    useAccountNotificationForm(connection, confirmed, online, sessionIssue);
+  const { values, profile, available, failed, disabled, retry, save, changes } =
+    useAccountNotificationForm(
+      connection,
+      confirmed,
+      online,
+      delivery?.push === true,
+      collapsedThreads,
+      sessionIssue,
+    );
   const labels = notificationCopy[language];
-  function available(kind: string) {
-    if ((kind === "push" || kind === "pushThreads") && delivery?.push !== true)
-      return false;
-    if (kind === "desktopThreads" || kind === "pushThreads") {
-      const device = kind === "desktopThreads" ? "desktop" : "push";
-      return collapsedThreads && (profile?.[device] || "mention") === "mention";
-    }
-    return true;
+  function deviceTitle(kind: string, title: string) {
+    if (kind === "desktop" || kind === "desktopThreads")
+      return (ru ? "На компьютере · " : "Desktop · ") + title;
+    if (kind === "push" || kind === "pushThreads")
+      return (ru ? "На телефоне · " : "Mobile · ") + title;
+    return title;
   }
   function level(kind: "desktop" | "push", title: string) {
     const value = values?.[kind];
@@ -77,7 +93,7 @@ export function AccountNotificationSettings({
           disabled={disabled}
           onChange={(value) => {
             if (value === "all" || value === "mention" || value === "none")
-              void save({ kind, value }, title);
+              void save({ kind, value }, deviceTitle(kind, title));
           }}
         />
         {!profile?.[kind] && (
@@ -98,12 +114,16 @@ export function AccountNotificationSettings({
     return (
       <label className="settings-check">
         <input
+          ref={kind !== "channel" ? returnFocusToLevel : undefined}
           type="checkbox"
           aria-label={title}
           disabled={disabled}
           checked={values[kind] === (kind === "channel" ? "true" : "all")}
           onChange={(event) =>
-            void save({ kind, value: event.target.checked }, title)
+            void save(
+              { kind, value: event.target.checked },
+              deviceTitle(kind, title),
+            )
           }
         />
         <span>
@@ -271,6 +291,7 @@ export function AccountNotificationSettings({
                 <button
                   type="button"
                   className="entry-secondary"
+                  aria-label={ru ? `Повторить: ${title}` : `Retry: ${title}`}
                   disabled={disabled || !available(change.kind)}
                   onClick={() => {
                     beforeRetry?.();

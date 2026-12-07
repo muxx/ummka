@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { OwnNotificationChange } from "../mattermost/channel-notifications";
 import type { WorkspaceConnection } from "./use-workspace-read";
@@ -51,12 +51,33 @@ function displayValues(profile: NotificationValues, changes: Change[]) {
   return values;
 }
 
+function canChange(
+  kind: string,
+  profile: NotificationValues | undefined,
+  pushEnabled: boolean,
+  collapsedThreads: boolean,
+) {
+  if ((kind === "push" || kind === "pushThreads") && !pushEnabled) return false;
+  if (kind === "desktopThreads" || kind === "pushThreads") {
+    const device = kind === "desktopThreads" ? "desktop" : "push";
+    return collapsedThreads && (profile?.[device] || "mention") === "mention";
+  }
+  return true;
+}
+
 export function useAccountNotificationForm(
   connection: Connection,
   confirmed: WeakMap<object, NotificationValues> | undefined,
   online: boolean,
+  pushEnabled: boolean,
+  collapsedThreads: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
+  const policy = useRef({ online, pushEnabled, collapsedThreads });
+  useLayoutEffect(() => {
+    policy.current = { online, pushEnabled, collapsedThreads };
+  }, [online, pushEnabled, collapsedThreads]);
+  const latestProfile = useRef<NotificationValues | undefined>(undefined);
   const observer = useRef<{
     connection: Connection;
     controller: AbortController;
@@ -70,6 +91,7 @@ export function useAccountNotificationForm(
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   function accept(profile: NotificationValues) {
+    latestProfile.current = profile;
     confirmed?.set(connection, profile);
     setSnapshot({ connection, profile });
   }
@@ -90,6 +112,7 @@ export function useAccountNotificationForm(
   useEffect(() => {
     const controller = new AbortController();
     observer.current = { connection, controller };
+    latestProfile.current = undefined;
     setChanges([]);
     return () => controller.abort();
   }, [connection]);
@@ -150,6 +173,19 @@ export function useAccountNotificationForm(
     }
     async function commit() {
       if (signal.aborted) return;
+      const current = policy.current;
+      if (
+        !current.online ||
+        !canChange(
+          change.kind,
+          latestProfile.current,
+          current.pushEnabled,
+          current.collapsedThreads,
+        )
+      ) {
+        finish("refused");
+        return;
+      }
       try {
         const profile = await connection.updateOwnNotification(change);
         if (signal.aborted) return;
@@ -196,6 +232,8 @@ export function useAccountNotificationForm(
   return {
     values: profile && displayValues(profile, changes),
     profile,
+    available: (kind: string) =>
+      canChange(kind, profile, pushEnabled, collapsedThreads),
     failed,
     disabled,
     retry: () => setAttempt((i) => i + 1),

@@ -146,7 +146,7 @@ test("retries the same selection and shows the confirmed melody on return", asyn
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   await screen.findByRole("alert");
   expect(screen.getByRole("button", { name: "Sound Bing" })).toBeTruthy();
-  screen.getByRole("button", { name: "Retry" }).focus();
+  screen.getByRole("button", { name: /^Retry/ }).focus();
   await userEvent.keyboard("{Enter}");
   expect(document.activeElement).toBe(
     screen.getByRole("region", { name: "Settings panel" }),
@@ -246,7 +246,7 @@ test("missing notification fields have the official defaults and remain editable
   fireEvent.click(
     screen.getByRole("option", { name: "Mentions and keywords" }),
   );
-  await screen.findByText("Saved “Notify me about”.");
+  await screen.findByText("Saved “Desktop · Notify me about”.");
   expect(updateOwnNotification).toHaveBeenCalledWith({
     kind: "desktop",
     value: "mention",
@@ -283,7 +283,7 @@ test("a dropped response reads the current server choice before accepting a new 
   fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   await screen.findByRole("button", { name: "Sound Crackle" });
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
   expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
   expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
 });
@@ -368,10 +368,10 @@ test("an account profile refresh restores the retry for a different refused fiel
     screen.getByRole("checkbox", { name: "@channel, @here, @all" }),
   );
   const readError = await screen.findByText("Couldn’t load your settings.");
-  fireEvent.click(within(readError).getByRole("button", { name: "Retry" }));
+  fireEvent.click(within(readError).getByRole("button", { name: /^Retry/ }));
   const refused = await screen.findByText("Couldn’t save “Sound”.");
   const retrySound = within(refused).getByRole<HTMLButtonElement>("button", {
-    name: "Retry",
+    name: /^Retry/,
   });
   await waitFor(() => expect(retrySound.disabled).toBe(false));
   fireEvent.click(retrySound);
@@ -420,7 +420,7 @@ test("a refusal while offline keeps its retry after the same account reconnects"
   await act(async () => refuse());
   view.rerender(panel(true));
   const retry = await screen.findByRole<HTMLButtonElement>("button", {
-    name: "Retry",
+    name: /^Retry/,
   });
   await waitFor(() => expect(retry.disabled).toBe(false));
   fireEvent.click(retry);
@@ -581,14 +581,14 @@ test("retry follows the current delivery policy", async () => {
   await screen.findByRole("alert");
   view.rerender(panel(false));
   const retry = screen.getByRole<HTMLButtonElement>("button", {
-    name: "Retry",
+    name: /^Retry/,
   });
   expect(retry.disabled).toBe(true);
   fireEvent.click(retry);
   expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
   view.rerender(panel(true));
   fireEvent.click(retry);
-  await screen.findByText("Saved “Notify me about”.");
+  await screen.findByText("Saved “Mobile · Notify me about”.");
 });
 test("thread controls follow confirmed levels while a level change can still roll back", async () => {
   let refuse!: () => void;
@@ -631,4 +631,81 @@ test("thread controls follow confirmed levels while a level change can still rol
   expect(
     screen.queryByRole("checkbox", { name: "Followed thread replies" }),
   ).toBeNull();
+});
+
+test("a queued mobile selection obeys the policy at dispatch", async () => {
+  const values = { desktopNotificationSound: "Bing", push: "mention" };
+  let saved!: () => void;
+  const connection = {
+    readOwnNotificationSettings: async () => values,
+    updateOwnNotification: vi.fn(
+      () =>
+        new Promise<typeof values>((resolve) => {
+          saved = () =>
+            resolve({ ...values, desktopNotificationSound: "Ripple" });
+        }),
+    ),
+  };
+  const sessionIssue = vi.fn();
+  const panel = (push: boolean) => (
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      delivery={{ push, email: false }}
+      language="en"
+      online
+      sessionIssue={sessionIssue}
+    />
+  );
+  const view = render(panel(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  const section = screen
+    .getByRole("heading", { name: "Mobile" })
+    .closest("section");
+  if (!section) throw Error("Missing Mobile section");
+  fireEvent.click(
+    within(section).getByRole("button", { name: /Notify me about/ }),
+  );
+  fireEvent.click(screen.getByRole("option", { name: "All new messages" }));
+  view.rerender(panel(false));
+  await act(async () => saved());
+  expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "Retry: Mobile · Notify me about",
+    }).disabled,
+  ).toBe(true);
+});
+test("confirming a level restores focus from its disappearing thread control to the parent selector", async () => {
+  let saved!: () => void;
+  const connection = {
+    readOwnNotificationSettings: async () => ({ desktop: "mention" }),
+    updateOwnNotification: vi.fn(
+      () =>
+        new Promise<{ desktop: string }>((resolve) => {
+          saved = () => resolve({ desktop: "all" });
+        }),
+    ),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  const level = await screen.findByRole("button", {
+    name: "Notify me about Mentions and keywords",
+  });
+  fireEvent.click(level);
+  fireEvent.click(screen.getByRole("option", { name: "All new messages" }));
+  screen.getByRole("checkbox", { name: "Followed thread replies" }).focus();
+  await act(async () => saved());
+  expect(
+    screen.queryByRole("checkbox", { name: "Followed thread replies" }),
+  ).toBeNull();
+  expect(document.activeElement).toBe(level);
 });
