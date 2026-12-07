@@ -270,6 +270,7 @@ export default function WorkspaceSettings({
         )}
         {active && (
           <section
+            key={active}
             id={id + "-panel"}
             role={compact ? undefined : "tabpanel"}
             aria-labelledby={compact ? id : id + active}

@@ -146,7 +146,9 @@ export function AccountPreferenceSettings({
   if (!display) return null;
   return (
     <div className="settings-fields">
-      <h4>{label("Сообщения", "Messages")}</h4>
+      {(desktop || linkPreviewsEnabled) && (
+        <h4>{label("Сообщения", "Messages")}</h4>
+      )}
       {desktop &&
         toggle(
           "quickReactions",
@@ -159,17 +161,18 @@ export function AccountPreferenceSettings({
           label("Предпросмотр ссылок", "Link previews"),
           display.linkPreviews !== false,
         )}
-      {select(
-        "collapsePreviews",
-        label("Изображения", "Images"),
-        display.collapsePreviews ? "collapsed" : "expanded",
-        [
-          ["expanded", label("Развёрнуты", "Expanded")],
-          ["collapsed", label("Свёрнуты", "Collapsed")],
-        ],
-        (value) =>
-          save({ kind: "collapsePreviews", value: value === "collapsed" }),
-      )}
+      {desktop &&
+        select(
+          "collapsePreviews",
+          label("Изображения", "Images"),
+          display.collapsePreviews ? "collapsed" : "expanded",
+          [
+            ["expanded", label("Развёрнуты", "Expanded")],
+            ["collapsed", label("Свёрнуты", "Collapsed")],
+          ],
+          (value) =>
+            save({ kind: "collapsePreviews", value: value === "collapsed" }),
+        )}
       <h4>{label("Люди и время", "People and time")}</h4>
       {select(
         "nameFormat",

@@ -187,6 +187,10 @@
   flex: 1;
   overflow: hidden;
 }
+.workspace-settings__body[data-compact]
+  .workspace-settings__panel[data-appearance-editor] {
+  flex: 1;
+}
 .workspace-settings__body[data-compact] nav {
   border: 0;
   background: var(--canvas);
@@ -196,6 +200,21 @@
   min-height: 48px;
   border-bottom: 1px solid var(--divider);
   border-radius: 0;
+}
+.workspace-settings[data-presentation="screen"] header button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.workspace-settings[data-presentation="screen"]
+  :is(
+    .settings-check,
+    .appearance-modes button,
+    .appearance-actions button,
+    .settings-updates button,
+    .settings-result button,
+    .appearance-colors label
+  ) {
+  min-height: 44px;
 }
 @media (max-width: 740px) {
   .appearance-dialog.workspace-settings[data-presentation="screen"] {

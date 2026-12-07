@@ -4770,6 +4770,10 @@ test.each([false, true])(
     if (!display) throw Error("Missing Display");
     fireEvent.click(display);
     await dialog.findByText("People and time");
+    expect(Boolean(dialog.queryByRole("button", { name: /^Images / }))).toBe(
+      !isMobile,
+    );
+
     expect(
       Boolean(dialog.queryByRole("checkbox", { name: "Link previews" })),
     ).toBe(linkPreviewsEnabled);
