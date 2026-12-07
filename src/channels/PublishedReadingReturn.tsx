@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useEffectEvent, useId } from "react";
-import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
+import { isAndroid, usesCommandKey } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import {
@@ -76,7 +76,7 @@ export function PublishedReadingReturn({
 }) {
   const text = copy[language];
   const status = useId();
-  const shortcut = usesMacOSOverlay ? "Meta+[" : "Alt+ArrowLeft";
+  const shortcut = usesCommandKey ? "Meta+[" : "Alt+ArrowLeft";
   const retry = notice === "offline" || notice === "failed";
   const busy = notice === "busy";
   const run = () => {
@@ -84,7 +84,7 @@ export function PublishedReadingReturn({
   };
   const key = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.shiftKey) return;
-    const matches = usesMacOSOverlay
+    const matches = usesCommandKey
       ? event.metaKey &&
         !event.ctrlKey &&
         !event.altKey &&
