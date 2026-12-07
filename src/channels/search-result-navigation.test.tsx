@@ -5272,6 +5272,57 @@ test.each(["channel", "files", "cancelled"] as const)(
 );
 
 test.skipIf(!isAndroid)(
+  "system Back opens the channel drawer and restores the bear, draft and reading place",
+  async () => {
+    resizeWorkspace(390);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const { account } = fixture();
+    account.readChannelWindow.mockResolvedValue({
+      posts: [{ ...root, channelId: home }],
+      older: { kind: "end" },
+      newer: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    });
+    await screen.findByText(root.message);
+    const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    const viewport = screen.getByRole("region", { name: "Channel messages" });
+    viewport.scrollTop = 137;
+    const message = "Still composing in Home";
+    fireEvent.change(draft, { target: { value: message } });
+    const bear = screen.getByRole("button", { name: "Open channels" });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(bear.getAttribute("aria-expanded")).toBe("false");
+    expect(nativeBack).toBeTypeOf("function");
+    await act(async () => nativeBack?.());
+    expect(bear.getAttribute("aria-expanded")).toBe("true");
+    const close = screen.getByRole("button", { name: "Close channels" });
+    expect(document.activeElement).toBe(close);
+
+    await act(async () => nativeBack?.());
+    expect(bear.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(bear);
+    expect(screen.getByRole("region", { name: "Channel messages" })).toBe(
+      viewport,
+    );
+    expect(viewport.scrollTop).toBe(137);
+    expect(screen.getByRole("textbox", { name: "Message #Home…" })).toBe(draft);
+    expect(draft.value).toBe(message);
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+
+    fireEvent.click(bear);
+    expect(bear.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Close channels" }),
+    );
+  },
+);
+
+test.skipIf(!isAndroid)(
   "search submission reveals the results from the drawer and cancellation keeps the drawer open",
   async () => {
     fixture();
