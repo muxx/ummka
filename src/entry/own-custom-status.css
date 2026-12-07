@@ -6,6 +6,7 @@
   margin-bottom: -7px;
 }
 .own-status-input {
+  min-block-size: 44px;
   display: flex;
   align-items: stretch;
   min-width: 0;

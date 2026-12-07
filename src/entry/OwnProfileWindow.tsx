@@ -132,19 +132,20 @@ export function OwnProfileWindow({
   }, [connection, online, policyReady, loaded, attempt, server, sessionIssue]);
 
   useLayoutEffect(() => {
-    if (editor || (customEditor && customAllowed)) return;
+    if (editor || customEditor) return;
     const node = dialog.current;
     node?.showModal();
-    const target = statusReturn.current
-      ? statusButton.current
-      : returning.current
-        ? edit.current
-        : node?.querySelector<HTMLHeadingElement>("h2");
+    const target =
+      statusReturn.current && statusButton.current
+        ? statusButton.current
+        : returning.current
+          ? edit.current
+          : node?.querySelector<HTMLHeadingElement>("h2");
     statusReturn.current = false;
     returning.current = false;
     target?.focus({ preventScroll: true });
     return () => node?.close();
-  }, [editor, customEditor, customAllowed]);
+  }, [editor, customEditor]);
 
   function returnToProfile() {
     if (editorOnly) {
@@ -154,7 +155,7 @@ export function OwnProfileWindow({
     returning.current = true;
     setEditor(false);
   }
-  if (customEditor && customAllowed) {
+  if (customEditor) {
     const returnToCard = () => {
       statusReturn.current = true;
       setCustomEditor(false);

@@ -147,7 +147,9 @@ export function OwnCustomStatusEditor({
   const end =
     draft.when === "keep"
       ? (original?.expiresAt ?? undefined)
-      : customStatusExpiry(draft.when, now, timeZone, language, draft.exact);
+      : draft.when === "date_and_time" && draft.keptUntil !== undefined
+        ? draft.keptUntil
+        : customStatusExpiry(draft.when, now, timeZone, language, draft.exact);
   const dirty =
     has &&
     (original?.emoji !== emoji ||
@@ -181,7 +183,9 @@ export function OwnCustomStatusEditor({
     const deadline =
       draft.when === "keep"
         ? (original?.expiresAt ?? undefined)
-        : customStatusExpiry(draft.when, at, timeZone, language, draft.exact);
+        : draft.when === "date_and_time"
+          ? end
+          : customStatusExpiry(draft.when, at, timeZone, language, draft.exact);
     if (draft.when !== "" && (deadline === undefined || deadline <= at)) return;
     const duration =
       draft.when === "keep"
@@ -202,6 +206,7 @@ export function OwnCustomStatusEditor({
       emoji: row.emoji,
       text: row.text,
       when: row.duration,
+      keptUntil: undefined,
       exact:
         row.duration === "date_and_time"
           ? customStatusDateInput(
@@ -343,7 +348,10 @@ export function OwnCustomStatusEditor({
                 onChange={(when) =>
                   set({
                     when,
-                    keptUntil: original?.expiresAt ?? undefined,
+                    keptUntil:
+                      when === "keep"
+                        ? (original?.expiresAt ?? undefined)
+                        : undefined,
                     exact:
                       draft.exact ||
                       customStatusDateInput(
@@ -364,7 +372,9 @@ export function OwnCustomStatusEditor({
                     }
                     value={draft.exact}
                     disabled={!editable}
-                    onChange={(event) => set({ exact: event.target.value })}
+                    onChange={(event) =>
+                      set({ exact: event.target.value, keptUntil: undefined })
+                    }
                   />
                 </label>
               )}

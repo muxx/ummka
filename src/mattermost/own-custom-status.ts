@@ -11,9 +11,15 @@ import {
   isStatusEmojiName,
 } from "./custom-user-status.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
-import { mutationFailure } from "./mutation-error.ts";
+import { readMutationRefusal } from "./mutation-error.ts";
 
-export class StatusEmojiNotFound extends Error {}
+export class StatusWriteRefusal extends ResponseError {
+  readonly reason: "emoji" | "disabled" | "refused";
+  constructor(response: Response, reason: "emoji" | "disabled" | "refused") {
+    super(response, "Mattermost declined the custom status change.");
+    this.reason = reason;
+  }
+}
 
 export type OwnCustomStatus = NonNullable<
   ReturnType<typeof decodeCustomUserStatus>
@@ -97,15 +103,26 @@ export async function writeOwnCustomStatus(
       )
     : api.unsetUserCustomStatus({ userId: "me" }, { signal })
   ).catch(async (error: unknown) => {
-    if (error instanceof ResponseError && error.response.status === 400) {
-      const result = await mutationFailure(error);
+    if (error instanceof ResponseError) {
+      const { response } = error;
+      const status = response.status;
       if (
-        result.kind === "refused" &&
-        result.refusal.code ===
-          "api.custom_status.set_custom_statuses.emoji_not_found"
-      )
-        throw new StatusEmojiNotFound();
-      throw error;
+        ((status >= 400 && status < 500 && status !== 401) || status === 501) &&
+        response.headers.get("content-type")?.includes("application/json")
+      ) {
+        const refusal = await readMutationRefusal(response);
+        if (refusal) {
+          if (status === 501 && refusal.code === "api.custom_status.disabled")
+            throw new StatusWriteRefusal(response, "disabled");
+          if (
+            status === 400 &&
+            refusal.code ===
+              "api.custom_status.set_custom_statuses.emoji_not_found"
+          )
+            throw new StatusWriteRefusal(response, "emoji");
+          if (status < 500) throw new StatusWriteRefusal(response, "refused");
+        }
+      }
     }
     return releaseStatusError(error);
   });

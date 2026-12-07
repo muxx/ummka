@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  ResponseError,
-  type UpdateUserCustomStatusRequest,
-} from "../../vendor/mattermost/index.js";
+import type { UpdateUserCustomStatusRequest } from "../../vendor/mattermost/index.js";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import {
   type OwnCustomStatus,
-  StatusEmojiNotFound,
+  StatusWriteRefusal,
 } from "../mattermost/own-custom-status.ts";
 import type { StatusSuggestion } from "../mattermost/recent-custom-statuses.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
@@ -54,11 +51,14 @@ export function useOwnCustomStatusEditor(
   const [readCycle, setReadCycle] = useState(() => new AbortController());
   const lifetime = useRef<AbortController | null>(null);
   const working = useRef(false);
+  const onDetach = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
     return () => {
       controller.abort();
+      onDetach.current?.();
+      onDetach.current = undefined;
     };
   }, []);
   useEffect(() => {
@@ -126,6 +126,50 @@ export function useOwnCustomStatusEditor(
       if (signal.aborted) reportDetached(issue);
       else setIssue(issue);
     };
+    function difference(result: OwnCustomStatus | null) {
+      const before = current?.status;
+      const after = result?.status;
+      return before?.emoji === after?.emoji &&
+        before?.text === after?.text &&
+        before?.expiresAt === after?.expiresAt
+        ? "unchanged"
+        : "changed";
+    }
+    onDetach.current = undefined;
+    function observeAfterClose() {
+      const accountSignal = connection.lifetime;
+      if (accountSignal.aborted) return;
+      let reading = false;
+      const observe = async () => {
+        if (reading || accountSignal.aborted || !navigator.onLine) return;
+        reading = true;
+        try {
+          const result = await connection.readOwnCustomStatus(accountSignal);
+          if (accountSignal.aborted) return;
+          window.removeEventListener("online", observe);
+          if (matches(result, value)) completed(value === null, true);
+          else reportDetached(difference(result));
+        } catch (error) {
+          if (accountSignal.aborted) return;
+          const failure = workspaceFailure(error, "network");
+          if (failure === "unauthorized" || failure === "session") {
+            window.removeEventListener("online", observe);
+            sessionIssue(failure);
+          } else reportDetached("uncertain");
+        } finally {
+          reading = false;
+        }
+      };
+      window.addEventListener("online", observe, { signal: accountSignal });
+      void observe();
+    }
+    const uncertain = () => {
+      if (signal.aborted) observeAfterClose();
+      else {
+        onDetach.current = observeAfterClose;
+        setIssue("uncertain");
+      }
+    };
     try {
       if (!verify) {
         setAttempt({ value });
@@ -137,30 +181,19 @@ export function useOwnCustomStatusEditor(
             (error instanceof DOMException && error.name === "AbortError")
           )
             return;
-          if (error instanceof StatusEmojiNotFound) {
+          if (error instanceof StatusWriteRefusal) {
             setAttempt(undefined);
-            report("emoji");
+            if (error.reason === "disabled")
+              workspace.policy.disableCustomStatuses();
+            report(error.reason);
             return;
           }
-          if (error instanceof ResponseError) {
-            const status = error.response.status;
-            if (status === 401) {
-              sessionIssue("unauthorized");
-              return;
-            }
-            if (status === 501 || (status >= 400 && status < 500)) {
-              setAttempt(undefined);
-              report(status === 501 ? "disabled" : "refused");
-              return;
-            }
-          } else {
-            const failure = workspaceFailure(error, "network");
-            if (failure === "session" || failure === "unauthorized") {
-              sessionIssue(failure);
-              return;
-            }
+          const failure = workspaceFailure(error, "network");
+          if (failure === "session" || failure === "unauthorized") {
+            sessionIssue(failure);
+            return;
           }
-          report("uncertain");
+          uncertain();
           return;
         }
       }
@@ -169,15 +202,9 @@ export function useOwnCustomStatusEditor(
         completed(value === null, signal.aborted);
         return;
       }
-      const before = current?.status;
-      const after = result?.status;
-      const unchanged =
-        before?.emoji === after?.emoji &&
-        before?.text === after?.text &&
-        before?.expiresAt === after?.expiresAt;
       setCurrent(result);
       setAttempt(undefined);
-      report(unchanged ? "unchanged" : "changed");
+      report(difference(result));
     } catch (error) {
       if (
         connection.lifetime.aborted ||
@@ -187,7 +214,7 @@ export function useOwnCustomStatusEditor(
       const failure = workspaceFailure(error, "network");
       if (failure === "unauthorized" || failure === "session")
         sessionIssue(failure);
-      else report("uncertain");
+      else uncertain();
     } finally {
       working.current = false;
       if (!signal.aborted) setPhase("idle");
@@ -197,7 +224,10 @@ export function useOwnCustomStatusEditor(
     current,
     recent,
     recentFailed,
-    issue,
+    issue:
+      workspace.policy.server.value?.customUserStatusesEnabled === false
+        ? ("disabled" as const)
+        : issue,
     busy,
     phase,
     attempt,

@@ -372,6 +372,26 @@ export function useAccountPolicy(
       : Promise.resolve(null);
   }, [connection]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const disableCustomStatuses = useCallback(() => {
+    setResult((previous) => {
+      if (!previous || previous.request.connection !== connection)
+        return previous;
+      const { state } = previous;
+      const value = state.value;
+      if (!value?.server) return previous;
+      return {
+        ...previous,
+        state: {
+          ...state,
+          value: {
+            ...value,
+            server: { ...value.server, customUserStatusesEnabled: false },
+          },
+        },
+      };
+    });
+    retry();
+  }, [connection, retry]);
   const scoped = result?.request.connection === connection ? result : null;
   const isPreviousResult = scoped !== null && scoped.request !== request;
   const state = scoped?.state ?? initialPolicy;
@@ -394,6 +414,7 @@ export function useAccountPolicy(
     user: state.value?.preferences ?? null,
     userReadFailed: !isPreviousResult && state.userReadFailed,
     reloadUser,
+    disableCustomStatuses,
     retry,
   };
 }

@@ -25,3 +25,22 @@ test("reads only the native recent-status preference and preserves server order 
   );
   expect(recentCustomStatuses([])).toEqual([]);
 });
+
+test("keeps a text-only recent status alongside a status with an emoji", () => {
+  const values = [
+    { text: "Review", emoji: "" },
+    { text: "Meeting", emoji: "calendar", duration: "one_hour" },
+  ];
+  expect(
+    recentCustomStatuses([
+      {
+        category: "custom_status",
+        name: "recent_custom_statuses",
+        value: JSON.stringify(values),
+      },
+    ]),
+  ).toEqual([
+    { text: "Review", emoji: "speech_balloon", duration: "" },
+    values[1],
+  ]);
+});

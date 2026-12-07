@@ -148,7 +148,7 @@ export function AccountSessionWindow({
     returning.current = child;
     setChild(null);
   }
-  if (child === "custom" && customAllowed)
+  if (child === "custom")
     return (
       <OwnCustomStatusEditor
         cached={custom}
@@ -225,7 +225,11 @@ export function AccountSessionWindow({
         language={language}
         compact={compact}
         dismiss={onDismiss}
-        focus={returning.current ?? "profile"}
+        focus={
+          returning.current === "custom" && !customAllowed
+            ? "profile"
+            : (returning.current ?? "profile")
+        }
       >
         <SidebarMenuItem
           icon="user"

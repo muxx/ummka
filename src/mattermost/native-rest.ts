@@ -244,6 +244,7 @@ import {
 } from "./own-channel-membership.ts";
 import {
   readOwnCustomStatus,
+  StatusWriteRefusal,
   writeOwnCustomStatus,
 } from "./own-custom-status.ts";
 import {
@@ -3041,10 +3042,23 @@ export async function openAccountRestConnection(
       value: UpdateUserCustomStatusRequest | null,
       signal?: AbortSignal,
     ) {
-      return withAccountLifetime(
-        (active) => writeOwnCustomStatus(config, value, active),
-        signal,
-      );
+      return withAccountLifetime(async (active) => {
+        try {
+          await writeOwnCustomStatus(config, value, active);
+        } catch (error) {
+          if (
+            error instanceof StatusWriteRefusal &&
+            error.reason === "disabled"
+          ) {
+            latestPolicyRead = undefined;
+            liveServerSettings = {
+              ...liveServerSettings,
+              customUserStatusesEnabled: false,
+            };
+          }
+          throw error;
+        }
+      }, signal);
     },
     patchOwnProfileFields(changes: OwnProfilePatch, signal?: AbortSignal) {
       return withAccountLifetime(

@@ -21,10 +21,14 @@ export function recentCustomStatuses(
     if (
       !row ||
       typeof row.text !== "string" ||
-      !isStatusEmojiName(row.emoji) ||
+      (row.emoji === "" ? !row.text.trim() : !isStatusEmojiName(row.emoji)) ||
       !statusDurations.some((value) => value === (row.duration ?? ""))
     )
       throw TypeError("Invalid recent custom status.");
-    return { emoji: row.emoji, text: row.text, duration: row.duration ?? "" };
+    return {
+      emoji: row.emoji || "speech_balloon",
+      text: row.text,
+      duration: row.duration ?? "",
+    };
   });
 }
