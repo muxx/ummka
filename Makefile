@@ -10,6 +10,8 @@ check-js:
 	npm test
 	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts src/channels/DraftAttachmentList.test.tsx src/channels/PublishedAttachments.test.tsx -t "Linux |the desktop Find shortcut|opens a native account by installation|opens and reads a native draft document|a draft Markdown attachment|a bare file ID resolved to Markdown"
 
+build-linux check-linux package-linux-preview: override export CARGO_BUILD_TARGET = $(shell rustc --print host-tuple)
+
 build-linux:
 	TAURI_ENV_PLATFORM=linux npm run build
 	cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol

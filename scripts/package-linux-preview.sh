@@ -5,12 +5,15 @@ set -eu
 CARGO_TARGET_DIR=$(cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 --no-deps |
   node -p "JSON.parse(require('node:fs').readFileSync(0, 'utf8')).target_directory")
 export CARGO_TARGET_DIR
-npm run tauri -- bundle --debug --bundles deb --ci
+# The preview has no updater. Keep the executable byte-identical to the tested host.
+npm run tauri -- bundle --no-binary-patching --debug --bundles deb --target "${CARGO_BUILD_TARGET:?run make package-linux-preview}" --ci
 version=$(node -p "require('./package.json').version")
 arch=$(dpkg --print-architecture)
-package="${CARGO_TARGET_DIR}/debug/bundle/deb/Ummka_${version}_${arch}.deb"
+profile="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/debug"
+package="$profile/bundle/deb/Ummka_${version}_${arch}.deb"
 test "$(dpkg-deb -f "$package" Package)" = ummka
 test "$(dpkg-deb -f "$package" Version)" = "$version"
 test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
+dpkg-deb --fsys-tarfile "$package" | tar -xO usr/bin/ummka | cmp "$profile/ummka" -
 mkdir -p artifacts
 cp "$package" "artifacts/ummka-linux-preview-$arch.deb"
