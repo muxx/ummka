@@ -39,21 +39,25 @@ export async function checkDesktopFileExport(mode: string) {
     "Abc01234567890123456789012",
   );
   try {
+    const post = "p".repeat(26);
     const save = cached ? signed.saveCachedAttachment : signed.saveAttachment;
     if (!save) throw Error("missing signed desktop export");
-    if (cached && (await save("x".repeat(26), "absent.bin")) !== "missing")
+    if (
+      cached &&
+      (await save(post, "x".repeat(26), "absent.bin")) !== "missing"
+    )
       throw Error("missing original offered a file picker");
-    if (cached && (await save("v".repeat(26), "image.png")) !== "missing")
+    if (cached && (await save(post, "v".repeat(26), "image.png")) !== "missing")
       throw Error("thumbnail and preview offered an original for export");
     if (mode.endsWith("cancel")) {
       if (
-        (await save((cached ? "q" : "x").repeat(26), "cancel.bin")) !==
+        (await save(post, (cached ? "q" : "x").repeat(26), "cancel.bin")) !==
         "cancelled"
       )
         throw Error("the system dialog did not cancel");
     } else if (mode.endsWith("owner-retired")) {
       if (
-        (await save((cached ? "q" : "x").repeat(26), "retire.bin")) !==
+        (await save(post, (cached ? "q" : "x").repeat(26), "retire.bin")) !==
         "cancelled"
       )
         throw Error("the owner teardown did not cancel its sheet");
@@ -63,7 +67,7 @@ export async function checkDesktopFileExport(mode: string) {
         ["z", "empty.bin"],
         [cached ? "q" : "r", "replace.bin"],
       ] as const) {
-        if ((await save(key.repeat(26), name)) !== "saved")
+        if ((await save(post, key.repeat(26), name)) !== "saved")
           throw Error(`the system dialog did not save ${name}`);
       }
     } else {

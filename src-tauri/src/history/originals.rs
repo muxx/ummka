@@ -150,34 +150,65 @@ impl AccountHistory {
         }
     }
 
-    /// Commit an external copy only while the original descriptor still names this owner's ready file.
-    #[cfg(target_os = "macos")]
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(crate) fn if_current_original<T>(
         &mut self,
         id: &str,
         held: &File,
         publish: impl FnOnce() -> T,
     ) -> Result<Option<T>, HistoryError> {
+        self.guard_export(id, Some(held), |_| Ok(true), publish)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn publish_attachment<T>(
+        &mut self,
+        request: &super::AttachmentRequest,
+        expected: &super::DocumentAccess,
+        held: Option<&File>,
+        publish: impl FnOnce() -> T,
+    ) -> Result<Option<T>, HistoryError> {
+        self.guard_export(
+            &request.file,
+            held,
+            |tx| Ok(request.access(tx)? == *expected),
+            publish,
+        )
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn guard_export<T>(
+        &mut self,
+        id: &str,
+        held: Option<&File>,
+        allowed: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<bool>,
+        publish: impl FnOnce() -> T,
+    ) -> Result<Option<T>, HistoryError> {
         use std::os::unix::fs::MetadataExt;
         let path = self.originals.ready(id);
-        let previous = held.metadata().map_err(|_| HistoryError::Storage)?;
         let mut publication = None;
         let checked = self.database.access(
             &self.owner,
             rusqlite::TransactionBehavior::Immediate,
-            |_| {
-                let current = cached(&path).map_err(|_| HistoryError::Storage)?;
-                if let Some(current) = current {
+            |tx| {
+                if !allowed(tx)? {
+                    return Ok(());
+                }
+                if let Some(held) = held {
+                    let Some(current) = cached(&path).map_err(|_| HistoryError::Storage)? else {
+                        return Ok(());
+                    };
+                    let old = held.metadata().map_err(|_| HistoryError::Storage)?;
                     let now = current.metadata().map_err(|_| HistoryError::Storage)?;
-                    // Holding the old descriptor keeps its inode from being reused after eviction.
-                    if (previous.dev(), previous.ino()) == (now.dev(), now.ino()) {
-                        publication = Some(publish());
+                    if (old.dev(), old.ino()) != (now.dev(), now.ino()) {
+                        return Ok(());
                     }
                 }
+                publication = Some(publish());
                 Ok(())
             },
         );
-        // This guard performs no SQL writes. The filesystem publication is definitive.
+        // This transaction performs no SQL writes. Once published, the filesystem result is final.
         match publication {
             Some(result) => Ok(Some(result)),
             None => checked.map(|()| None),

@@ -36,6 +36,40 @@ fn cache_port() -> u16 {
         .expect("port")
 }
 
+pub(crate) async fn seed_post(
+    sessions: &crate::sessions::AccountSessions,
+    site: &str,
+) -> Result<(), crate::rest::TransportError> {
+    use crate::rest::TransportError;
+    use serde_json::json;
+    let user = "Abc01234567890123456789012";
+    let channel = "c".repeat(26);
+    let ids = ["q", "r", "v", "x", "z"].map(|key| key.repeat(26));
+    let files = ids
+        .iter()
+        .map(|id| json!({"id":id,"name":"original.bin"}))
+        .collect::<Vec<_>>();
+    let post = serde_json::from_value(json!({
+        "kind":"save","id":"p".repeat(26),"channelId":channel,"userId":user,
+        "createAt":100,"updateAt":100,"editAt":0,"type":"","message":"",
+        "hashtags":"","isPinned":false,"attachments":{"fileIds":ids,"files":files}
+    }))
+    .expect("fixture post");
+    let mut history = crate::rest_ipc::open_transport(site)?
+        .for_account(sessions, user)
+        .await?
+        .open_history(sessions)
+        .await?;
+    tokio::task::spawn_blocking(move || {
+        let load = history.begin_channel_load(&channel)?;
+        history.apply_channel_events(load, vec![post], vec![], &[])?;
+        Ok::<(), crate::history::HistoryError>(())
+    })
+    .await
+    .map_err(|_| TransportError::HistoryStorageUnavailable)?
+    .map_err(|_| TransportError::HistoryStorageUnavailable)
+}
+
 pub(crate) async fn seed(
     sessions: &crate::sessions::AccountSessions,
 ) -> Result<(), crate::rest::TransportError> {
@@ -45,6 +79,7 @@ pub(crate) async fn seed(
     sessions
         .activate(&site, user, "fixture-cached-export")
         .await?;
+    seed_post(sessions, &site).await?;
     let signed = crate::rest_ipc::open_transport(&site)?
         .for_account(sessions, user)
         .await?;

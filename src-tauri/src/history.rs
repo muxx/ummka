@@ -15,6 +15,7 @@ mod visibility;
 pub(crate) use visibility::VisibilityWrite;
 pub use visibility::{ConversationVisibility, VisibilityObservation, VisibilityVersion};
 mod attachments;
+pub(crate) use attachments::AttachmentFormat;
 pub(crate) use attachments::text_document;
 mod attempts;
 mod cards;
@@ -59,8 +60,8 @@ mod reclamation;
 pub use lifecycle::AccountHistory;
 pub use post_acknowledgements::PostAcknowledgements;
 pub(crate) use posts::{
-    CachedPostObservation, CachedPostRead, CardImageVisibility, DocumentAccess, OwnPostLoad,
-    OwnPostTarget, OwnPostWrite, PostEventWrite, PostObservation, ThreadPreview,
+    AttachmentRequest, CachedPostObservation, CachedPostRead, CardImageVisibility, DocumentAccess,
+    OwnPostLoad, OwnPostTarget, OwnPostWrite, PostEventWrite, PostObservation, ThreadPreview,
 };
 pub use posts::{ChannelPostLoad, PageCommit, PageWrite, PostChange, StoredPost};
 mod schedule;

@@ -2,8 +2,12 @@ mod cached;
 #[cfg(all(test, feature = "native-http-check"))]
 pub(super) mod checks;
 mod destination;
+#[cfg(target_os = "macos")]
 mod panel;
-#[cfg(feature = "webview-check")]
+#[cfg(target_os = "linux")]
+#[path = "file_export/linux_panel.rs"]
+mod panel;
+#[cfg(all(target_os = "macos", feature = "webview-check"))]
 pub(crate) mod panel_check;
 
 use super::{exchange::ExchangeError, session};
@@ -26,8 +30,9 @@ use tauri::{Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
 
 struct Export {
+    post: Option<String>,
     file: String,
-    cancel: CancellationToken,
+    access: super::media::AttachmentOperation,
     started: AtomicBool,
 }
 impl Resource for Export {}
@@ -38,6 +43,10 @@ pub(crate) enum ExportError {
     Busy,
     Dialog,
     Destination,
+    Unavailable,
+    RefreshPost {
+        channel: String,
+    },
     Connection {
         cause: ExchangeError,
     },
@@ -111,8 +120,9 @@ pub(crate) fn prepare_file_export<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     file_id: String,
+    post_id: Option<String>,
 ) -> Result<Option<ResourceId>, ExportError> {
-    if !is_mattermost_id(&file_id) {
+    if !is_mattermost_id(&file_id) || post_id.as_deref().is_some_and(|p| !is_mattermost_id(p)) {
         return Err(TransportError::OperationDenied.into());
     }
     let account = session(&webview, rid)?;
@@ -123,8 +133,9 @@ pub(crate) fn prepare_file_export<R: Runtime>(
         return Ok(None);
     };
     Ok(Some(resources.add(Export {
+        post: post_id,
         file: file_id,
-        cancel: account.lifetime.child_token(),
+        access: super::media::AttachmentOperation::new(account.lifetime.child_token()),
         started: AtomicBool::new(false),
     })))
 }
@@ -137,7 +148,7 @@ pub(crate) fn cancel_file_export<R: Runtime>(
 ) -> Result<(), ExportError> {
     let account = session(&webview, rid)?;
     if let Ok(request) = account.open_resources()?.take::<Export>(operation) {
-        request.cancel.cancel();
+        request.access.cancel.cancel();
     }
     Ok(())
 }
@@ -149,6 +160,28 @@ pub(crate) async fn save_attachment<R: Runtime>(
     operation: ResourceId,
     suggested_name: Option<String>,
     source: Source,
+    online: bool,
+) -> Result<SaveResult, ExportError> {
+    let window = webview.window();
+    let name = name_for_panel(suggested_name);
+    save_with_picker(
+        webview,
+        rid,
+        operation,
+        source,
+        online,
+        async move |cancel| panel::choose(window, name, &cancel).await,
+    )
+    .await
+}
+
+async fn save_with_picker<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    operation: ResourceId,
+    source: Source,
+    online: bool,
+    choose: impl AsyncFnOnce(CancellationToken) -> Result<Option<destination::PickedFile>, ExportError>,
 ) -> Result<SaveResult, ExportError> {
     let account = session(&webview, rid)?;
     let request = {
@@ -163,52 +196,102 @@ pub(crate) async fn save_attachment<R: Runtime>(
         return Err(ExportError::Busy);
     }
     let attempt = async {
-        let cached = match source {
-            Source::Server => None,
-            Source::Cache => {
-                let sessions = webview.state::<AccountSessions>();
-                let Some(original) =
-                    cached::Original::open(&account, &sessions, &request.file).await?
-                else {
-                    return Ok(SaveResult::Missing);
-                };
-                Some(original)
-            }
-        };
-        let Some(choice) = panel::choose(
-            webview.window(),
-            name_for_panel(suggested_name),
-            &request.cancel,
+        if matches!(source, Source::Server) && !online {
+            return Err(ExportError::Unavailable);
+        }
+        let sessions = webview.state::<AccountSessions>();
+        let (proof, expected) = super::media::authorize_attachment(
+            &account,
+            &sessions,
+            request.post.clone(),
+            &request.file,
+            online,
+            &request.access,
+            crate::history::AttachmentFormat::Original,
         )
-        .await?
-        else {
+        .await
+        .map_err(|e| match e {
+            super::media::Error::RefreshPost(channel) => ExportError::RefreshPost { channel },
+            _ => ExportError::Unavailable,
+        })?;
+        let mut history = account.http.open_history(&sessions).await?;
+        let cached = if matches!(source, Source::Cache) {
+            let file = request.file.clone();
+            let (returned_history, input) = tokio::task::spawn_blocking(move || {
+                let input = history.open_original(&file);
+                (history, input)
+            })
+            .await
+            .map_err(|_| ExportError::Unavailable)?;
+            history = returned_history;
+            let Some(file) = input.map_err(|_| ExportError::Unavailable)? else {
+                return Ok(SaveResult::Missing);
+            };
+            Some(file)
+        } else {
+            None
+        };
+        let Some(choice) = choose(request.access.cancel.clone()).await? else {
             return Ok(SaveResult::Cancelled);
         };
-        if request.cancel.is_cancelled() {
+        if request.access.cancel.is_cancelled() {
             return Ok(SaveResult::Cancelled);
         }
-        let output = tokio::task::spawn_blocking(move || destination::Destination::open(choice))
-            .await
-            .map_err(|_| ExportError::Destination)?
-            .map_err(|_| ExportError::Destination)?;
-        if let Some(original) = cached {
-            return original
-                .save(output, account.clone(), request.clone(), operation)
-                .await;
-        }
-        account
-            .http
-            .write_attachment(
-                &request.file,
-                FileRepresentation::Original,
-                output,
-                &request.cancel,
-            )
-            .await
-            .map(|_| SaveResult::Saved)
-            .map_err(ExportError::from)
+        let mut output =
+            tokio::task::spawn_blocking(move || destination::Destination::open(choice))
+                .await
+                .map_err(|_| ExportError::Destination)?
+                .map_err(|_| ExportError::Destination)?;
+        let held = if let Some(file) = cached {
+            let mut input = tokio::fs::File::from_std(file);
+            if !cached::stage(&mut input, output.staging_stream(), &request.access.cancel).await? {
+                return Ok(SaveResult::Cancelled);
+            }
+            Some(input.into_std().await)
+        } else {
+            account
+                .http
+                .write_attachment(
+                    &request.file,
+                    FileRepresentation::Original,
+                    output.staging_stream(),
+                    &request.access.cancel,
+                )
+                .await?;
+            None
+        };
+        let owner = account.clone();
+        let pending = request.clone();
+        tokio::task::spawn_blocking(move || {
+            history
+                .publish_attachment(&proof, &expected, held.as_ref(), || {
+                    let resources = owner.open_resources()?;
+                    if pending.access.cancel.is_cancelled()
+                        || !resources
+                            .get::<Export>(operation)
+                            .is_ok_and(|r| Arc::ptr_eq(&r, &pending))
+                    {
+                        return Ok(SaveResult::Cancelled);
+                    }
+                    let Some(_generation) = owner.http.hold_image_delivery() else {
+                        return Ok(SaveResult::Cancelled);
+                    };
+                    output.publish().map_err(|_| ExportError::Destination)?;
+                    Ok(SaveResult::Saved)
+                })
+                .map_err(ExchangeError::from)?
+                .unwrap_or(Err(ExportError::Unavailable))
+        })
+        .await
+        .map_err(|_| ExportError::Destination)?
     }
     .await;
+    if matches!(attempt, Err(ExportError::RefreshPost { .. }))
+        && !request.access.cancel.is_cancelled()
+    {
+        request.started.store(false, Ordering::Release);
+        return attempt;
+    }
     if let Ok(mut resources) = account.open_resources()
         && resources
             .get::<Export>(operation)
@@ -216,7 +299,7 @@ pub(crate) async fn save_attachment<R: Runtime>(
     {
         let _ = resources.take::<Export>(operation);
     }
-    if request.cancel.is_cancelled() && !matches!(attempt, Ok(SaveResult::Saved)) {
+    if request.access.cancel.is_cancelled() && !matches!(attempt, Ok(SaveResult::Saved)) {
         return Ok(SaveResult::Cancelled);
     }
     attempt
@@ -257,6 +340,23 @@ pub(super) async fn save_media<R: Runtime>(
 }
 
 #[cfg(test)]
+pub(in crate::rest_ipc) async fn save_to<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    operation: ResourceId,
+    source: Source,
+    online: bool,
+    path: &std::path::Path,
+) -> Result<SaveResult, ExportError> {
+    save_with_picker(webview, rid, operation, source, online, async |_| {
+        destination::PickedFile::for_test(path)
+            .map(Some)
+            .map_err(|_| ExportError::Destination)
+    })
+    .await
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
@@ -289,7 +389,7 @@ mod tests {
                 .await
                 .unwrap();
             let rid = view.resources_table().add(Session::new(native));
-            let op = prepare_file_export(view.clone(), rid, "f".repeat(26))
+            let op = prepare_file_export(view.clone(), rid, "f".repeat(26), None)
                 .unwrap()
                 .unwrap();
             let held = session(view, rid)
@@ -302,10 +402,10 @@ mod tests {
         }
         let (one, op, first) = &connections[0];
         let (_, _, second) = &connections[1];
-        assert!(prepare_file_export(view.clone(), *one, "bad".into()).is_err());
+        assert!(prepare_file_export(view.clone(), *one, "bad".into(), None).is_err());
         cancel_file_export(view.clone(), *one, *op).unwrap();
-        assert!(first.cancel.is_cancelled());
-        assert!(!second.cancel.is_cancelled());
+        assert!(first.access.cancel.is_cancelled());
+        assert!(!second.access.cancel.is_cancelled());
         assert!(
             session(view, *one)
                 .unwrap()
@@ -315,7 +415,7 @@ mod tests {
                 .is_err()
         );
         super::super::close_rest_connection(view.clone(), connections[1].0).unwrap();
-        assert!(second.cancel.is_cancelled());
+        assert!(second.access.cancel.is_cancelled());
     }
 
     #[test]
@@ -360,7 +460,7 @@ mod tests {
             .await
             .unwrap();
         let rid = view.resources_table().add(Session::new(signed));
-        let operation = prepare_file_export(view.clone(), rid, file.clone())
+        let operation = prepare_file_export(view.clone(), rid, file.clone(), None)
             .unwrap()
             .unwrap();
         assert!(matches!(
@@ -369,7 +469,8 @@ mod tests {
                 rid,
                 operation.wrapping_add(1),
                 None,
-                Source::Server
+                Source::Server,
+                true
             )
             .await,
             Err(ExportError::Connection {
@@ -381,18 +482,18 @@ mod tests {
         accounts.forget(base, &user).await.unwrap();
         assert!(session(view, rid).unwrap().lifetime.is_cancelled());
         assert!(
-            prepare_file_export(view.clone(), rid, file.clone())
+            prepare_file_export(view.clone(), rid, file.clone(), None)
                 .unwrap()
                 .is_none()
         );
         assert!(matches!(
-            save_attachment(view.clone(), rid, operation, None, Source::Server).await,
+            save_attachment(view.clone(), rid, operation, None, Source::Server, true).await,
             Ok(SaveResult::Cancelled)
         ));
 
         crate::rest_ipc::clear_connections(view);
         assert!(matches!(
-            prepare_file_export(view.clone(), rid, file.clone()),
+            prepare_file_export(view.clone(), rid, file.clone(), None),
             Err(ExportError::Connection {
                 cause: ExchangeError::UnknownConnection
             })
@@ -401,7 +502,7 @@ mod tests {
             .resources_table()
             .add(Session::new(RestConnection::new(base).unwrap()));
         assert!(matches!(
-            prepare_file_export(view.clone(), anonymous, file),
+            prepare_file_export(view.clone(), anonymous, file, None),
             Err(ExportError::Transport {
                 cause: TransportError::SessionUnavailable
             })

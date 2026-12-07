@@ -207,6 +207,79 @@ async fn online_csv_uses_the_signed_original_and_reopens_offline_while_attached(
     assert!(matches!(f.read(false, op).await, Err(Error::Unavailable)));
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn desktop_export_rechecks_the_message_before_publishing_the_original() {
+    use crate::rest_ipc::file_export::{self, ExportError, SaveResult, Source};
+    use std::fs;
+    let (f, server) = network_fixture().await;
+    let folder = tempfile::tempdir().unwrap();
+    let target = folder.path().join("Data.bin");
+    fs::write(&target, b"existing").unwrap();
+    let operation = || {
+        file_export::prepare_file_export(f.view(), f.rid, FILE.into(), Some(POST.into()))
+            .unwrap()
+            .unwrap()
+    };
+    let save =
+        |op, source, online| file_export::save_to(f.view(), f.rid, op, source, online, &target);
+    let attached = json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"Data.bin"}]});
+
+    // A cached payload initially has no corresponding post. One online opening
+    // refreshes history, keeping the observation made by this same export.
+    let owner = session(&f.view(), f.rid).unwrap();
+    let cache = owner
+        .http
+        .original_cache(&f.window.state::<AccountSessions>())
+        .await
+        .unwrap();
+    let cancellation = CancellationToken::new();
+    let (cached, ()) = tokio::join!(cache.obtain(FILE, &cancellation), async {
+        respond(&mut server.original_request().await, "cached bytes").await;
+    });
+    drop(cached.unwrap());
+    assert!(matches!(
+        save(operation(), Source::Cache, false).await,
+        Err(ExportError::Unavailable)
+    ));
+    let op = operation();
+    let (discovered, ()) = tokio::join!(save(op, Source::Cache, true), server.describe(POST));
+    assert!(matches!(discovered, Err(ExportError::RefreshPost {channel}) if channel == CHANNEL));
+    f.store_post(1, None, attached).await;
+    assert!(matches!(
+        save(op, Source::Cache, true).await,
+        Ok(SaveResult::Saved)
+    ));
+    assert!(matches!(
+        save(operation(), Source::Cache, false).await,
+        Ok(SaveResult::Saved)
+    ));
+    assert_eq!(fs::read(&target).unwrap(), b"cached bytes");
+    let (completed, ()) = tokio::join!(save(operation(), Source::Server, true), async {
+        respond(&mut server.original_request().await, "new server bytes").await;
+    });
+    assert!(matches!(completed, Ok(SaveResult::Saved)));
+    assert_eq!(fs::read(&target).unwrap(), b"new server bytes");
+
+    let (revoked, ()) = tokio::join!(save(operation(), Source::Server, true), async {
+        let mut stream = server.original_request().await;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nx")
+            .await
+            .unwrap();
+        f.observe_post(2, false).await;
+        stream.write_all(b"y").await.unwrap();
+        stream.shutdown().await.unwrap();
+    });
+    assert!(matches!(revoked, Err(ExportError::Unavailable)));
+    assert!(matches!(
+        save(operation(), Source::Cache, false).await,
+        Err(ExportError::Unavailable)
+    ));
+    assert_eq!(fs::read(&target).unwrap(), b"new server bytes");
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+}
+
 struct Server {
     listener: TcpListener,
     tls: tokio_rustls::TlsAcceptor,

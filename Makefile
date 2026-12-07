@@ -14,6 +14,7 @@ check-linux:
 	TAURI_ENV_PLATFORM=linux npm run build
 	cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+	sh scripts/check-linux-export.sh
 
 check-mattermost: check-mattermost-10.10.1 check-mattermost-12.1.0
 

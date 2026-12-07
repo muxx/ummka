@@ -340,17 +340,17 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
     for (view, origin) in [(&sibling, LOCAL), (main, "https://remote.example.test/")] {
         for (command, body) in [
             ("open_rest_connection", json!({"basePath": SERVER})),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             (
                 "prepare_file_export",
                 json!({"rid":0,"fileId":"a".repeat(26)}),
             ),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             (
                 "save_attachment",
-                json!({"rid":0,"operation":0,"source":"server"}),
+                json!({"rid":0,"operation":0,"source":"server","online":true}),
             ),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             ("cancel_file_export", json!({"rid":0,"operation":0})),
             ("get_current_account_id", json!({"serverUrl":SERVER})),
             ("list_account_ids", json!({"serverUrl":SERVER})),

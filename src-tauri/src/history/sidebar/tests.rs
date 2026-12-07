@@ -1948,10 +1948,15 @@ fn fresh_document_open_uses_restored_membership_and_previous_open_stays_retired(
             db.set_permalink_membership(channel, true).unwrap();
         }
         let current = db.document_observation().unwrap();
-        assert!(
-            matches!(db.document_access(Some(post),file,Some(channel),current).unwrap(),
-            DocumentAccess::RefreshPost(id) if id == *channel)
-        );
+        let request = |opened| crate::history::AttachmentRequest {
+            post: Some(post.to_string()),
+            file: file.to_string(),
+            descriptor_channel: Some(channel.to_string()),
+            opened,
+            format: crate::history::AttachmentFormat::TextDocument,
+        };
+        assert!(matches!(db.attachment_access(&request(current)).unwrap(),
+            DocumentAccess::RefreshPost(id) if id == *channel));
         let load = db.begin_channel_load(channel).unwrap();
         let restored = serde_json::from_value(serde_json::json!({
             "kind":"save","id":post,"channelId":channel,"userId":USER,
@@ -1962,13 +1967,11 @@ fn fresh_document_open_uses_restored_membership_and_previous_open_stays_retired(
         .unwrap();
         db.apply_channel_page(load, &[restored]).unwrap();
         assert!(matches!(
-            db.document_access(Some(post), file, Some(channel), previous)
-                .unwrap(),
+            db.attachment_access(&request(previous)).unwrap(),
             DocumentAccess::Denied
         ));
         assert!(matches!(
-            db.document_access(Some(post), file, Some(channel), current)
-                .unwrap(),
+            db.attachment_access(&request(current)).unwrap(),
             DocumentAccess::Granted { .. }
         ));
     }

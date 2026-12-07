@@ -3,37 +3,37 @@ import { invoke } from "@tauri-apps/api/core";
 type Saved = "saved" | "cancelled";
 
 type Source = "server" | "cache";
-export function saveDesktopAttachment(
-  source: "server",
-  rid: number,
-  fileId: string,
-  suggestedName?: string,
-  signal?: AbortSignal,
-): Promise<Saved>;
-export function saveDesktopAttachment(
-  source: "cache",
-  rid: number,
-  fileId: string,
-  suggestedName?: string,
-  signal?: AbortSignal,
-): Promise<Saved | "missing">;
-export async function saveDesktopAttachment(
-  source: Source,
-  rid: number,
-  fileId: string,
-  suggestedName?: string,
-  signal?: AbortSignal,
-): Promise<Saved | "missing"> {
-  if (signal?.aborted) return "cancelled";
+type ExportOptions = {
+  source: Source;
+  rid: number;
+  postId: string | null;
+  fileId: string;
+  online: boolean;
+  suggestedName?: string;
+  signal: AbortSignal;
+  refresh: (channel: unknown) => Promise<void>;
+};
+export async function saveDesktopAttachment({
+  source,
+  rid,
+  postId,
+  fileId,
+  online,
+  suggestedName,
+  signal,
+  refresh,
+}: ExportOptions): Promise<Saved | "missing"> {
+  if (signal.aborted) return "cancelled";
   let cancel: (() => void) | undefined;
   try {
     const operation = await invoke<number | null>("prepare_file_export", {
       rid,
+      postId,
       fileId,
     });
     if (operation === null) return "cancelled";
     const address = { rid, operation };
-    if (signal?.aborted) {
+    if (signal.aborted) {
       await invoke<void>("cancel_file_export", address);
       return "cancelled";
     }
@@ -41,15 +41,41 @@ export async function saveDesktopAttachment(
       // The save command owns the definitive result, including a concurrent publication.
       void invoke<void>("cancel_file_export", address).catch(() => {});
     };
-    signal?.addEventListener("abort", cancel, { once: true });
-    return await invoke<Saved | "missing">("save_attachment", {
-      source,
-      ...address,
-      suggestedName,
-    });
+    signal.addEventListener("abort", cancel, { once: true });
+    const save = () =>
+      invoke<Saved | "missing">("save_attachment", {
+        source,
+        online,
+        ...address,
+        suggestedName,
+      });
+    try {
+      return await save();
+    } catch (error) {
+      if (
+        !online ||
+        !postId ||
+        !error ||
+        typeof error !== "object" ||
+        !("kind" in error) ||
+        error.kind !== "refresh_post" ||
+        !("channel" in error)
+      )
+        throw error;
+      try {
+        signal.throwIfAborted();
+        await refresh(error.channel);
+        signal.throwIfAborted();
+        return await save();
+      } catch (failure) {
+        await invoke<void>("cancel_file_export", address).catch(() => {});
+        if (signal.aborted) return "cancelled";
+        throw failure;
+      }
+    }
   } catch (error) {
     if (
-      signal?.aborted &&
+      signal.aborted &&
       typeof error === "object" &&
       error !== null &&
       "kind" in error &&
@@ -61,6 +87,6 @@ export async function saveDesktopAttachment(
       return "cancelled";
     throw error;
   } finally {
-    if (cancel) signal?.removeEventListener("abort", cancel);
+    if (cancel) signal.removeEventListener("abort", cancel);
   }
 }

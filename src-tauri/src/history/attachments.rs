@@ -54,9 +54,26 @@ pub(crate) fn text_document(
             .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("csv"))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttachmentFormat {
+    Original,
+    TextDocument,
+}
+
+impl AttachmentFormat {
+    pub(crate) fn accepts(
+        self,
+        mime: Option<&str>,
+        extension: Option<&str>,
+        name: Option<&str>,
+    ) -> bool {
+        self == Self::Original || text_document(mime, extension, name)
+    }
+}
+
 impl StoredPost {
     /// None means the post grants this file ID but carries no format metadata.
-    pub(crate) fn text_attachment(&self, id: &str) -> Option<bool> {
+    pub(crate) fn permits_attachment(&self, id: &str, format: AttachmentFormat) -> Option<bool> {
         let Some(attachments) = self.attachments.as_ref().filter(|a| !a.hidden()) else {
             return Some(false);
         };
@@ -65,7 +82,7 @@ impl StoredPost {
                 return Some(false);
             }
             if file.name.is_some() || file.extension.is_some() || file.mime_type.is_some() {
-                return Some(text_document(
+                return Some(format.accepts(
                     file.mime_type.as_deref(),
                     file.extension.as_deref(),
                     file.name.as_deref(),

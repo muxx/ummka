@@ -223,7 +223,7 @@ export function PdfReader({
     setActing(true);
     try {
       const outcome = save
-        ? await save(fileId, name, active.signal)
+        ? await save(postId, fileId, name, active.signal, online)
         : await show?.(postId, fileId, active.signal);
       if (
         !active.signal.aborted &&

@@ -61,7 +61,10 @@ fn legacy_text_attachment_requires_its_own_signed_descriptor() {
         let PostChange::Save(row) = &page.changes[0] else {
             unreachable!()
         };
-        assert_eq!(row.text_attachment(FILE), expected);
+        assert_eq!(
+            row.permits_attachment(FILE, crate::history::AttachmentFormat::TextDocument),
+            expected
+        );
     }
 }
 

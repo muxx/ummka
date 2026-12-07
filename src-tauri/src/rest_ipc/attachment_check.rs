@@ -86,7 +86,7 @@ async fn signed(
 }
 
 pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     super::file_export::checks::wire(client, base).await?;
     let accounts = using(Arc::new(TestVault::default()));
     let address = format!("{base}/Files%20Site//A%2FB");

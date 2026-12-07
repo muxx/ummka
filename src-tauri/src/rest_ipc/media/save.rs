@@ -1,6 +1,9 @@
 use super::{Error, MediaAction, selected_source};
-use crate::rest_ipc::{image_resource, session};
+#[cfg(any(target_os = "macos", target_os = "android"))]
+use crate::rest_ipc::image_resource;
+use crate::rest_ipc::session;
 use serde::Deserialize;
+#[cfg(any(target_os = "macos", target_os = "android"))]
 use std::io::Cursor;
 #[cfg(target_os = "android")]
 use tauri::Manager;
@@ -23,9 +26,8 @@ pub(crate) enum Source {
         workspace: ResourceId,
         file: uuid::Uuid,
     },
-    Image {
-        path: String,
-    },
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    Image { path: String },
     #[cfg(target_os = "android")]
     Attachment {
         file_id: String,
@@ -51,7 +53,7 @@ pub(crate) async fn save_message_media<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .get::<MediaAction>(operation)
         .map_err(|_| Error::Cancelled)?;
-    let cancel = &action.cancel;
+    let cancel = &action.operation.cancel;
     #[cfg(target_os = "android")]
     if !owner
         .http
@@ -76,6 +78,7 @@ pub(crate) async fn save_message_media<R: Runtime>(
                 grant,
             )
         }
+        #[cfg(any(target_os = "macos", target_os = "android"))]
         Source::Image { path } => {
             let (bytes, format, lifetime) = tokio::select! { biased; _ = cancel.cancelled() => return Err(Error::Cancelled), result = image_resource::original_for_save(&webview, &owner, &path) => result.ok_or(Error::Unavailable)? };
             let (extension, mime) = match format {
@@ -118,7 +121,7 @@ pub(crate) async fn save_message_media<R: Runtime>(
         }
     };
     let saving = cancel.child_token();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let save = {
         let _ = mime;
         crate::rest_ipc::file_export::save_media(

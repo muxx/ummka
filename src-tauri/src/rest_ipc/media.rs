@@ -4,7 +4,7 @@ use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::sync::CancellationToken;
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
 pub(crate) mod save;
 
 const MAX_TEXT: u64 = 512 * 1024;
@@ -21,9 +21,20 @@ pub(crate) enum Error {
 
 type Document = std::sync::Arc<crate::device_document::SelectedDocument>;
 struct MediaAction {
-    cancel: CancellationToken,
+    operation: AttachmentOperation,
     selection: Option<(uuid::Uuid, Document)>,
+}
+pub(super) struct AttachmentOperation {
+    pub(super) cancel: CancellationToken,
     opened: std::sync::OnceLock<i64>,
+}
+impl AttachmentOperation {
+    pub(super) fn new(cancel: CancellationToken) -> Self {
+        Self {
+            cancel,
+            opened: Default::default(),
+        }
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -53,9 +64,8 @@ pub(crate) fn open_draft_preview<R: Runtime>(
                 .open_resources()
                 .map_err(|_| Error::Cancelled)?
                 .add(MediaAction {
-                    cancel,
+                    operation: AttachmentOperation::new(cancel),
                     selection: Some((file, doc)),
-                    opened: Default::default(),
                 });
             Ok(DraftPreview {
                 id: file.to_string(),
@@ -76,10 +86,10 @@ pub(super) fn selected_source(
         .get::<MediaAction>(handle)
         .map_err(|_| Error::Unavailable)?;
     let (id, source) = action.selection.as_ref().ok_or(Error::Unavailable)?;
-    if *id != file || action.cancel.is_cancelled() {
+    if *id != file || action.operation.cancel.is_cancelled() {
         return Err(Error::Unavailable);
     }
-    Ok((source.clone(), action.cancel.child_token()))
+    Ok((source.clone(), action.operation.cancel.child_token()))
 }
 impl Resource for MediaAction {}
 
@@ -94,9 +104,8 @@ pub(crate) fn prepare_message_media<R: Runtime>(
         .open_resources()
         .map_err(|_| Error::Cancelled)?
         .add(MediaAction {
-            cancel,
+            operation: AttachmentOperation::new(cancel),
             selection: None,
-            opened: Default::default(),
         }))
 }
 
@@ -112,7 +121,7 @@ pub(crate) fn close_message_media<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .take::<MediaAction>(operation)
     {
-        action.cancel.cancel();
+        action.operation.cancel.cancel();
     }
     Ok(())
 }
@@ -136,7 +145,7 @@ pub(crate) async fn read_message_document<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .get::<MediaAction>(operation)
         .map_err(|_| Error::Cancelled)?;
-    let cancel = &action.cancel;
+    let cancel = &action.operation.cancel;
     if let Some(workspace) = workspace {
         let id = uuid::Uuid::parse_str(&file_id).map_err(|_| Error::Unavailable)?;
         let (source, grant) =
@@ -180,53 +189,17 @@ async fn read_stored_document(
     online: bool,
     action: &MediaAction,
 ) -> Result<String, Error> {
-    use crate::history::DocumentAccess;
-    let cancel = &action.cancel;
-    let opened = match action.opened.get() {
-        Some(order) => *order,
-        None => {
-            let order = owner
-                .with_history(accounts, |history| history.document_observation())
-                .await
-                .map_err(|_| Error::Unavailable)?;
-            *action.opened.get_or_init(|| order)
-        }
-    };
-    let authorize = |channel: Option<String>| {
-        let post = post_id.clone();
-        let file = file_id.clone();
-        owner.with_history(accounts, move |history| {
-            history.document_access(post.as_deref(), &file, channel.as_deref(), opened)
-        })
-    };
-    let mut access = authorize(None).await.map_err(|_| Error::Unavailable)?;
-    let mut descriptor_channel = None;
-    if matches!(access, DocumentAccess::NeedsDescriptor) && online {
-        let info = owner
-            .http
-            .viewer_file(post_id.as_deref().unwrap_or_default(), &file_id, cancel)
-            .await
-            .map_err(|e| match e {
-                crate::rest::viewer_file::ViewerFileError::Cancelled => Error::Cancelled,
-                _ => Error::Unavailable,
-            })?;
-        if !crate::history::text_document(
-            Some(&info.mime),
-            info.extension.as_deref(),
-            Some(&info.name),
-        ) {
-            return Err(Error::Unavailable);
-        }
-        descriptor_channel = Some(info.channel);
-        access = authorize(descriptor_channel.clone())
-            .await
-            .map_err(|_| Error::Unavailable)?;
-    }
-    match access {
-        DocumentAccess::Granted { .. } => {}
-        DocumentAccess::RefreshPost(channel) if online => return Err(Error::RefreshPost(channel)),
-        _ => return Err(Error::Unavailable),
-    }
+    let cancel = &action.operation.cancel;
+    let (request, access) = authorize_attachment(
+        owner,
+        accounts,
+        post_id,
+        &file_id,
+        online,
+        &action.operation,
+        crate::history::AttachmentFormat::TextDocument,
+    )
+    .await?;
     let cache = owner
         .http
         .original_cache(accounts)
@@ -245,7 +218,8 @@ async fn read_stored_document(
             .ok_or(Error::Unavailable)?
     };
     let content = read_text(tokio::fs::File::from_std(file)).await?;
-    if authorize(descriptor_channel)
+    if owner
+        .with_history(accounts, move |history| history.attachment_access(&request))
         .await
         .map_err(|_| Error::Unavailable)?
         != access
@@ -253,6 +227,75 @@ async fn read_stored_document(
         return Err(Error::Unavailable);
     }
     Ok(content)
+}
+
+pub(super) async fn authorize_attachment(
+    owner: &Session,
+    accounts: &AccountSessions,
+    post_id: Option<String>,
+    file_id: &str,
+    online: bool,
+    operation: &AttachmentOperation,
+    format: crate::history::AttachmentFormat,
+) -> Result<
+    (
+        crate::history::AttachmentRequest,
+        crate::history::DocumentAccess,
+    ),
+    Error,
+> {
+    use crate::history::{AttachmentRequest, DocumentAccess};
+    let opened = &operation.opened;
+    let cancel = &operation.cancel;
+    let order = match opened.get() {
+        Some(order) => *order,
+        None => {
+            let order = owner
+                .with_history(accounts, |history| history.document_observation())
+                .await
+                .map_err(|_| Error::Unavailable)?;
+            *opened.get_or_init(|| order)
+        }
+    };
+    let mut request = AttachmentRequest {
+        post: post_id,
+        file: file_id.to_owned(),
+        descriptor_channel: None,
+        opened: order,
+        format,
+    };
+    let check = |request: AttachmentRequest| {
+        owner.with_history(accounts, move |history| history.attachment_access(&request))
+    };
+    let mut access = check(request.clone())
+        .await
+        .map_err(|_| Error::Unavailable)?;
+    if matches!(access, DocumentAccess::NeedsDescriptor) && online {
+        let info = owner
+            .http
+            .viewer_file(request.post.as_deref().unwrap_or_default(), file_id, cancel)
+            .await
+            .map_err(|e| match e {
+                crate::rest::viewer_file::ViewerFileError::Cancelled => Error::Cancelled,
+                _ => Error::Unavailable,
+            })?;
+        if !format.accepts(
+            Some(&info.mime),
+            info.extension.as_deref(),
+            Some(&info.name),
+        ) {
+            return Err(Error::Unavailable);
+        }
+        request.descriptor_channel = Some(info.channel);
+        access = check(request.clone())
+            .await
+            .map_err(|_| Error::Unavailable)?;
+    }
+    match access {
+        DocumentAccess::Granted { .. } => Ok((request, access)),
+        DocumentAccess::RefreshPost(channel) if online => Err(Error::RefreshPost(channel)),
+        _ => Err(Error::Unavailable),
+    }
 }
 
 #[cfg(test)]

@@ -25,6 +25,25 @@ fn prepare_android_proguard() {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        let portal = pkg_config::Config::new()
+            .cargo_metadata(false)
+            .probe("libportal-gtk3")
+            .expect("libportal GTK 3 headers");
+        cc::Build::new()
+            .includes(portal.include_paths)
+            .file("native/export/portal.c")
+            .warnings_into_errors(true)
+            .compile("ummka_export_portal");
+        for path in portal.link_paths {
+            println!("cargo:rustc-link-search=native={}", path.display());
+        }
+        for library in portal.libs {
+            println!("cargo:rustc-link-lib={library}");
+        }
+        println!("cargo:rerun-if-changed=native/export/portal.c");
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         prepare_android_proguard();
     }
