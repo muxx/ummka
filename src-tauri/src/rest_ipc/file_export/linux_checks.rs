@@ -59,13 +59,32 @@ fn modal_child(parent: &tauri::WebviewWindow, kind: gtk::glib::Type) -> String {
                     .filter(|widget| widget.type_().is_a(kind) && widget.is_mapped())
                     .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
                     .find(|child| child.transient_for().as_ref() == Some(&owner));
-                if let Some(child) = child {
-                    let xid = child
-                        .window()
-                        .unwrap()
-                        .downcast::<gdkx11::X11Window>()
-                        .unwrap()
-                        .xid();
+                let Some(child) = child else {
+                    return gtk::glib::ControlFlow::Continue;
+                };
+                let xid = child
+                    .window()
+                    .unwrap()
+                    .downcast::<gdkx11::X11Window>()
+                    .unwrap()
+                    .xid()
+                    .to_string();
+                // GTK may have queued the map while the X server still rejects input focus.
+                child.display().sync();
+                let state = Command::new("xwininfo")
+                    .args(["-id", &xid])
+                    .env("LC_ALL", "C")
+                    .output()
+                    .unwrap();
+                assert!(
+                    state.status.success(),
+                    "xwininfo {xid}: {}",
+                    String::from_utf8_lossy(&state.stderr)
+                );
+                if String::from_utf8_lossy(&state.stdout)
+                    .lines()
+                    .any(|line| line.trim() == "Map State: IsViewable")
+                {
                     let _ = send.send(xid);
                     gtk::glib::ControlFlow::Break
                 } else {
@@ -76,8 +95,7 @@ fn modal_child(parent: &tauri::WebviewWindow, kind: gtk::glib::Type) -> String {
         .unwrap();
     receive
         .recv_timeout(Duration::from_secs(8))
-        .unwrap_or_else(|error| panic!("missing owned GTK {kind}: {error}"))
-        .to_string()
+        .unwrap_or_else(|error| panic!("missing viewable GTK {kind}: {error}"))
 }
 
 fn choose_file(chooser: &str, path: &Path) {
