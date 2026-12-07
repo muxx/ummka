@@ -428,6 +428,7 @@ export function mergePostObservation<
   received: T,
   equal: "keep" | "refresh",
   {
+    allowEqualChannelMentions = equal === "refresh",
     allowEqualPriority = false,
     allowEqualReactions = true,
     retainEarlierReminder = true,
@@ -450,7 +451,7 @@ export function mergePostObservation<
         ? (received.channelEvent ?? previous.channelEvent)
         : (previous.channelEvent ?? received.channelEvent);
   const channelMentions =
-    newer || equal === "refresh"
+    newer || allowEqualChannelMentions
       ? (received.channelMentions ??
         (received.message === previous.message
           ? previous.channelMentions

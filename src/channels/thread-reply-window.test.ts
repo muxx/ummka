@@ -1107,6 +1107,59 @@ test.each(["up", "down"] as const)(
   },
 );
 
+test.each([false, true])(
+  "refreshes a visible reply's channel mentions without a body edit (initial link=%s)",
+  async (linked) => {
+    const reply = { ...local("a", 100), message: "Ask in ~ummka." };
+    const mentions = { ummka: { displayName: "Ummka", teamName: "workspace" } };
+    const initial = page(
+      [{ ...reply, channelMentions: linked ? mentions : {} }],
+      cursor(reply),
+    );
+    const changed = page(
+      [{ ...reply, channelMentions: linked ? {} : mentions }],
+      cursor(reply),
+    );
+    const held = pendingPage();
+    const readThreadPage = vi
+      .fn()
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(changed)
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce(initial);
+    const view = openThreadReplyWindow({ readThreadPage }, scope);
+    const visible = () =>
+      view.getSnapshot().replies.find(({ id }) => id === reply.id);
+    await view.open();
+    expect(visible()?.channelMentions).toEqual(
+      initial.replies[0].channelMentions,
+    );
+    await view.more("up");
+    expect(visible()?.channelMentions).toEqual(
+      changed.replies[0].channelMentions,
+    );
+
+    const slow = view.more("up");
+    await Promise.resolve();
+    expect(readThreadPage).toHaveBeenCalledTimes(3);
+    await view.refreshEvents(true, [], [], new AbortController().signal);
+    expect(visible()?.channelMentions).toEqual(
+      initial.replies[0].channelMentions,
+    );
+    held.resolve(changed);
+    await slow;
+    expect(visible()).toMatchObject({
+      updateAt: reply.updateAt,
+      message: reply.message,
+    });
+    expect(visible()?.channelMentions).toEqual(
+      initial.replies[0].channelMentions,
+    );
+    expect(readThreadPage).toHaveBeenCalledTimes(4);
+    view.close();
+  },
+);
+
 test("a subscriber can request the next page when the first page finishes", async () => {
   const a = local("a", 130),
     b = local("b", 125);

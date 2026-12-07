@@ -249,6 +249,7 @@ export function openThreadReplyWindow(
   let followingStamp = 0;
   let followingRemembered = false;
   const priorityByPost = new Map<string, number>();
+  const channelMentionsByPost = new Map<string, number>();
   const reactionsByPost = new Map<string, number>();
   // A committed edit can arrive while a signed page is still preparing its authors.
   const reminderEdits = new Map<
@@ -359,6 +360,7 @@ export function openThreadReplyWindow(
     seen.clear();
     verified.clear();
     priorityByPost.clear();
+    channelMentionsByPost.clear();
     reactionsByPost.clear();
     storedReactions.clear();
     reminderEdits.clear();
@@ -437,6 +439,15 @@ export function openThreadReplyWindow(
     equal: "keep" | "refresh",
     stamp: number,
   ) {
+    const allowEqualChannelMentions =
+      (channelMentionsByPost.get(row.id) ?? 0) < stamp;
+    if (
+      row.channelMentions !== undefined &&
+      (!prior ||
+        row.updateAt > prior.updateAt ||
+        (row.updateAt === prior.updateAt && allowEqualChannelMentions))
+    )
+      channelMentionsByPost.set(row.id, stamp);
     const allowEqualPriority = (priorityByPost.get(row.id) ?? 0) < stamp;
     if (
       row.displayPriority !== undefined &&
@@ -457,6 +468,7 @@ export function openThreadReplyWindow(
       reactionsByPost.set(row.id, stamp);
     const merged = withReminderEdit(
       mergePostObservation<LocalPost>(prior, row, equal, {
+        allowEqualChannelMentions,
         allowEqualPriority,
         allowEqualReactions,
       }),
