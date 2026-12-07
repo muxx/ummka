@@ -10,6 +10,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
+import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import {
@@ -273,6 +274,12 @@ export function TimelinePost({
   const eventMembers = eventGroup?.members;
   const profileFocus = useEventProfileFocus(post.id, eventMembers);
   const person = author(post.userId);
+  const customStatus = useCustomUserStatus(
+    !system && !continuation && !post.outgoing && !person?.isBot
+      ? person?.profile
+      : undefined,
+    locale,
+  );
   const workspaceProfiles = useContext(PublishedMentionProfiles);
   const postElement = useRef<HTMLElement>(null);
   const authorElement = useRef<HTMLElement>(null);
@@ -422,6 +429,44 @@ export function TimelinePost({
         />
       )
     );
+  const headerIdentity = (
+    <>
+      {!system && (
+        <strong
+          ref={retainSource && !continuation ? rememberAuthor : undefined}
+          tabIndex={retainSource && !continuation ? -1 : undefined}
+          className={continuation ? "timeline-continuation-author" : undefined}
+          data-custom-status={customStatus ? "" : undefined}
+          aria-description={
+            !openProfile ? customStatus?.description : undefined
+          }
+        >
+          {openProfile ? (
+            <button
+              type="button"
+              className="timeline-author-profile"
+              aria-haspopup="dialog"
+              aria-description={customStatus?.description}
+              ref={rememberAuthor}
+              onClick={(event) => openProfile(event.currentTarget)}
+            >
+              {customStatus ? <bdi>{name}</bdi> : name}
+            </button>
+          ) : customStatus ? (
+            <bdi>{name}</bdi>
+          ) : (
+            name
+          )}
+          <CustomStatusMark status={customStatus} />
+        </strong>
+      )}
+      {authorCard}
+      {!system && person?.isBot && !continuation && (
+        <span className="timeline-bot">{text.bot}</span>
+      )}
+      {!continuation && !eventPost && timestamp}
+    </>
+  );
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Keyboard users open the thread with the row’s thread button.
     <article
@@ -480,35 +525,12 @@ export function TimelinePost({
         </div>
       )}
       <div className="timeline-post-body">
-        <header>
-          {!system && (
-            <strong
-              ref={retainSource && !continuation ? rememberAuthor : undefined}
-              tabIndex={retainSource && !continuation ? -1 : undefined}
-              className={
-                continuation ? "timeline-continuation-author" : undefined
-              }
-            >
-              {openProfile ? (
-                <button
-                  type="button"
-                  className="timeline-author-profile"
-                  aria-haspopup="dialog"
-                  ref={rememberAuthor}
-                  onClick={(event) => openProfile(event.currentTarget)}
-                >
-                  {name}
-                </button>
-              ) : (
-                name
-              )}
-            </strong>
+        <header data-custom-status={customStatus ? "" : undefined}>
+          {!system && !continuation && !post.outgoing ? (
+            <span className="timeline-author-line">{headerIdentity}</span>
+          ) : (
+            headerIdentity
           )}
-          {authorCard}
-          {!system && person?.isBot && !continuation && (
-            <span className="timeline-bot">{text.bot}</span>
-          )}
-          {!continuation && !eventPost && timestamp}
           {post.editAt > 0 && (
             <small className="timeline-edited">
               {showHistory && own && !post.outgoing ? (

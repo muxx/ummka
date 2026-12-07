@@ -36,6 +36,7 @@ import {
 } from "./account-delivery.ts";
 import {
   atDirectoryStep,
+  directoryProblem,
   releaseErrorBody,
 } from "./account-directory-error.ts";
 import {
@@ -151,6 +152,7 @@ import {
   readConversationRecipients,
 } from "./conversation-recipients.ts";
 import { shareCustomEmojiImages } from "./custom-emoji-images.ts";
+import type { StatusPerson } from "./custom-user-status.ts";
 import { saveDesktopAttachment } from "./desktop-file-export.ts";
 import {
   type DesktopDeliveryReason,
@@ -1178,6 +1180,7 @@ export async function openAccountRestConnection(
     | "fileUpload"
     | "mobileFileDownload"
     | "lastActiveTimeEnabled"
+    | "customUserStatusesEnabled"
   > = {};
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
@@ -1329,6 +1332,47 @@ export async function openAccountRestConnection(
     }, signal);
   }
 
+  async function readStatusPeople<T>(
+    read: (confirm: (people: readonly StatusPerson[]) => void) => Promise<T>,
+    people: (result: T) => readonly StatusPerson[],
+    signal?: AbortSignal,
+  ) {
+    const observation = accountProfilesFor(
+      accountLifetime.signal,
+    ).beginPeopleRead();
+    const requiresGrant = new Set<string>();
+    const confirm = (rows: readonly StatusPerson[]) => {
+      signal?.throwIfAborted();
+      accountLifetime.signal.throwIfAborted();
+      for (const id of observation.confirm(rows)) requiresGrant.add(id);
+      // These decoded rows can stay mounted after a visibility change.
+      // The account observation remains the authority for their status.
+      for (const row of rows) delete row.customStatus;
+    };
+    try {
+      const result = await read(confirm);
+      confirm(people(result));
+      if (requiresGrant.size) {
+        const active = accountSignal(signal);
+        try {
+          await reconcileReadScopes(
+            active,
+            [...requiresGrant].map((id) =>
+              readAccountRecipient({ kind: "user-id", id }, active),
+            ),
+          );
+          active.throwIfAborted();
+        } catch (error) {
+          active.throwIfAborted();
+          if (typeof directoryProblem(error) === "string") throw error;
+        }
+      }
+      return result;
+    } finally {
+      observation.stop();
+    }
+  }
+
   async function readSavedProfiles(
     query: VisibleProfileQuery,
   ): Promise<SavedProfiles> {
@@ -1425,7 +1469,10 @@ export async function openAccountRestConnection(
   ) {
     const authors = accountProfilesFor(accountLifetime.signal);
     // Any profile write can also establish a different ID as the surviving owner.
-    const publication = authors.begin(null);
+    const publication = authors.begin(
+      null,
+      "exactId" in scope ? [scope.exactId] : scope.ids,
+    );
     try {
       return await refreshNavigation(
         signal,
@@ -1444,9 +1491,10 @@ export async function openAccountRestConnection(
             observation,
           } = await profileLoad.store(
             load,
-            card
-              ? profiles.map(({ cardDetails: _details, ...profile }) => profile)
-              : profiles,
+            profiles.map(
+              ({ cardDetails: _details, customStatus: _status, ...profile }) =>
+                profile,
+            ),
           );
           const addressed = Object.keys(visibility);
           if (
@@ -1481,6 +1529,7 @@ export async function openAccountRestConnection(
             (id) => accepted.get(id),
             "exactId" in scope ? "exact" : "server",
           );
+          publication.publishStatuses(profiles, BigInt(observation));
           if (card && "exactId" in scope && accepted.has(scope.exactId))
             publication.publishCard(scope.exactId, card, BigInt(observation));
           return stored.flatMap(({ id }) => {
@@ -2404,7 +2453,12 @@ export async function openAccountRestConnection(
       signal?: AbortSignal,
     ) {
       return readWhileOpen(
-        () => readChannelMemberDirectory(config, channelId, query, signal),
+        () =>
+          readStatusPeople(
+            () => readChannelMemberDirectory(config, channelId, query, signal),
+            ({ members }) => members.map(({ profile }) => profile),
+            signal,
+          ),
         signal,
       );
     },
@@ -2497,11 +2551,16 @@ export async function openAccountRestConnection(
     },
     readSearchAuthors(teamId: string, prefix: string, signal?: AbortSignal) {
       return readSearchSuggestions(teamId, signal, async (active) => {
-        const result = await readMentionPeople(
-          new UsersApi(config),
-          teamId,
-          undefined,
-          prefix,
+        const result = await readStatusPeople(
+          () =>
+            readMentionPeople(
+              new UsersApi(config),
+              teamId,
+              undefined,
+              prefix,
+              active,
+            ),
+          ({ users }) => users,
           active,
         );
         return result.users;
@@ -2534,11 +2593,16 @@ export async function openAccountRestConnection(
       return withAccountLifetime((active) => {
         active.throwIfAborted();
         assertKnownConversationIdentity(teamId, channelId);
-        return readMentionPeople(
-          new UsersApi(config),
-          teamId,
-          channelId,
-          prefix,
+        return readStatusPeople(
+          () =>
+            readMentionPeople(
+              new UsersApi(config),
+              teamId,
+              channelId,
+              prefix,
+              active,
+            ),
+          ({ users, outOfChannel }) => [...users, ...outOfChannel],
           active,
         );
       }, signal);
@@ -2581,12 +2645,25 @@ export async function openAccountRestConnection(
     readPrivateConversationRoster(channelId: string, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) =>
-          readPrivateConversationRoster(config, userId, channelId, active),
+          readStatusPeople(
+            () =>
+              readPrivateConversationRoster(config, userId, channelId, active),
+            ({ profiles }) => profiles,
+            active,
+          ),
         signal,
       );
     },
     readVisibleProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
-      return readWhileOpen(() => loadVisibleProfiles(config, query, signal));
+      return readWhileOpen(
+        () =>
+          readStatusPeople(
+            () => loadVisibleProfiles(config, query, signal),
+            (profiles) => profiles,
+            signal,
+          ),
+        signal,
+      );
     },
     readCustomEmoji(emojiName: string, signal?: AbortSignal) {
       return readWhileOpen(() => readCustomEmoji(config, emojiName, signal));
@@ -2972,16 +3049,25 @@ export async function openAccountRestConnection(
     ) {
       return withAccountLifetime(
         (active) =>
-          readConversationRecipients(
-            config,
-            userId,
-            teamId,
-            query,
-            async () =>
-              (await readWhileOpen(readWorkspaceSettings, active)).server ??
-              undefined,
+          readStatusPeople(
+            (confirm) =>
+              readConversationRecipients(
+                config,
+                userId,
+                teamId,
+                query,
+                async () =>
+                  (await readWhileOpen(readWorkspaceSettings, active)).server ??
+                  undefined,
+                active,
+                onLocalPage &&
+                  ((page) => {
+                    confirm(page.profiles);
+                    onLocalPage(page);
+                  }),
+              ),
+            ({ profiles }) => profiles,
             active,
-            onLocalPage,
           ),
         signal,
       );
@@ -3020,6 +3106,7 @@ export async function openAccountRestConnection(
                   fileUpload,
                   mobileFileDownload,
                   lastActiveTimeEnabled,
+                  customUserStatusesEnabled,
                   ...server
                 },
                 syncedDraftsAllowed,
@@ -3049,6 +3136,9 @@ export async function openAccountRestConnection(
                     ...(fileUpload && { fileUpload }),
                     ...(mobileFileDownload && { mobileFileDownload }),
                     ...(lastActiveTimeEnabled && { lastActiveTimeEnabled }),
+                    ...(customUserStatusesEnabled && {
+                      customUserStatusesEnabled,
+                    }),
                   },
                   syncedDraftsAllowed,
                   typing,

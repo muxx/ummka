@@ -8,10 +8,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { MessageLinkPreview, PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 afterEach(cleanup);
@@ -79,6 +82,7 @@ function renderQuote(
   connection: NonNullable<
     React.ContextType<typeof PermalinkAccount>
   >["connection"],
+  statusProfiles?: ReturnType<typeof createWarmAuthorProfiles>,
 ) {
   const open = vi.fn();
   render(
@@ -91,17 +95,150 @@ function renderQuote(
           team: "sever",
         }}
       >
-        <MessageLinkPreview
-          card={{ fields: [], linkPreview: reference }}
-          images={null}
-          language="en"
-          post={post}
-        />
+        <ProfileCardSettings value={{ statusProfiles }}>
+          <MessageLinkPreview
+            card={{ fields: [], linkPreview: reference }}
+            images={null}
+            language="en"
+            post={post}
+          />
+        </ProfileCardSettings>
       </PermalinkAccount>
     </PublishedLinkNavigation>,
   );
   return open;
 }
+
+test.each(["clear", "denial"])(
+  "a permalink withdraws a status after a signed %s",
+  async (outcome) => {
+    const statusProfiles = createWarmAuthorProfiles();
+    const saved = channelProfile({
+      id: source.userId,
+      username: "current-name",
+      updateAt: 12,
+    });
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reconciled = false;
+    let sourceChanged: Parameters<
+      WorkspaceConnection["subscribeToChannelHistory"]
+    >[3];
+    const readConversationRecipient = vi.fn(async () => {
+      const read = statusProfiles.begin([saved.id]);
+      await hold;
+      const denied = reconciled && outcome === "denial";
+      const order = reconciled ? "3" : "2";
+      const earlier = {
+        ...saved,
+        username: "earlier-name",
+        updateAt: 11,
+        nameObservation: order,
+      };
+      read.observeVisibility({
+        [saved.id]: {
+          grantedThrough: denied ? "2" : order,
+          deniedThrough: denied ? "3" : "0",
+        },
+      });
+      read.publish([saved.id], () => (denied ? undefined : earlier), "exact");
+      read.publishStatuses(
+        denied
+          ? []
+          : [
+              {
+                id: saved.id,
+                customStatus: {
+                  updateAt: reconciled ? 13 : 11,
+                  status: reconciled
+                    ? null
+                    : { emoji: "eye", text: "On duty", expiresAt: null },
+                },
+              },
+            ],
+        BigInt(order),
+      );
+      read.stop();
+      return denied ? null : earlier;
+    });
+    renderQuote(
+      {
+        readPermalinkPost: vi.fn().mockResolvedValue(source),
+        readSavedProfiles: vi
+          .fn()
+          .mockResolvedValue({ profiles: { [saved.id]: saved } }),
+        readConversationRecipient,
+        subscribeToChannelHistory: (
+          _channel,
+          _change,
+          _previews,
+          onSourceChanged,
+        ) => {
+          sourceChanged = onSourceChanged;
+          return () => {};
+        },
+      },
+      statusProfiles,
+    );
+    const quote = await screen.findByRole("link", { name: /^current-name\b/u });
+    expect(quote.querySelector(".custom-user-status-mark")).toBeNull();
+    await waitFor(() =>
+      expect(readConversationRecipient).toHaveBeenCalledOnce(),
+    );
+    release();
+    await waitFor(() =>
+      expect(
+        quote
+          .querySelector(".custom-user-status-mark")
+          ?.getAttribute("data-tooltip"),
+      ).toBe("On duty"),
+    );
+    expect(quote.getAttribute("data-published-link-label")).toBe(
+      "current-name",
+    );
+    expect(screen.getByText("Private release")).toBeTruthy();
+    reconciled = true;
+    await act(async () => sourceChanged?.({ kind: "reconcile" }));
+    expect(readConversationRecipient).toHaveBeenCalledTimes(2);
+    expect(quote.getAttribute("data-published-link-label")).toBe(
+      outcome === "denial" ? quote.getAttribute("href") : "current-name",
+    );
+    expect(quote.querySelector(".custom-user-status-mark")).toBeNull();
+    expect(screen.getByText("Private release")).toBeTruthy();
+  },
+);
+
+test.each([true, false])(
+  "a permalink releases a failed profile response with saved author %s",
+  async (hasSavedAuthor) => {
+    const saved = channelProfile({
+      id: source.userId,
+      username: "vera",
+      updateAt: 1,
+    });
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream({ cancel }), {
+      status: 503,
+    });
+    renderQuote(
+      {
+        readPermalinkPost: vi.fn().mockResolvedValue(source),
+        readSavedProfiles: vi.fn().mockResolvedValue({
+          profiles: hasSavedAuthor ? { [saved.id]: saved } : {},
+        }),
+        readConversationRecipient: vi
+          .fn()
+          .mockRejectedValue(new ResponseError(response, "Unavailable")),
+        subscribeToChannelHistory: vi.fn(() => () => {}),
+      },
+      createWarmAuthorProfiles(),
+    );
+    await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+    expect(Boolean(screen.queryByText("Private release"))).toBe(hasSavedAuthor);
+  },
+);
 
 test.each([
   { title: "Integration release", text: "Secondary text" },
@@ -114,7 +251,7 @@ test.each([
       cards: [{ ...card, fields: [] }],
     }),
     readSavedProfiles: vi.fn().mockResolvedValue({ profiles: {} }),
-    readVisibleProfiles: vi.fn().mockResolvedValue([]),
+    readConversationRecipient: vi.fn().mockResolvedValue(null),
     subscribeToChannelHistory: vi.fn(() => () => {}),
   });
   const excerpt = await screen.findByText("Integration release");
@@ -127,7 +264,7 @@ test("reprojecting the same permalink keeps its card mounted and does not issue 
     connection: {
       readPermalinkPost: vi.fn().mockResolvedValue(source),
       readSavedProfiles: vi.fn().mockResolvedValue({ profiles: {} }),
-      readVisibleProfiles: vi.fn().mockResolvedValue([]),
+      readConversationRecipient: vi.fn().mockResolvedValue(null),
       subscribeToChannelHistory: vi.fn(() => () => {}),
     },
     online: true,
@@ -167,7 +304,7 @@ test("a confirmed source denial removes the quote, including when a previous pro
     readSavedProfiles: vi
       .fn()
       .mockResolvedValue({ profiles: {}, usernames: {}, unavailable: [] }),
-    readVisibleProfiles: vi.fn(),
+    readConversationRecipient: vi.fn(),
     subscribeToChannelHistory: (
       _channel: string,
       listener: Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[1],
@@ -179,7 +316,7 @@ test("a confirmed source denial removes the quote, including when a previous pro
     },
   };
   let resolve!: (p: unknown) => void;
-  connection.readVisibleProfiles.mockImplementation(
+  connection.readConversationRecipient.mockImplementation(
     () =>
       new Promise((r) => {
         resolve = r;
@@ -190,7 +327,7 @@ test("a confirmed source denial removes the quote, including when a previous pro
   await act(async () => onHistory?.());
   await waitFor(() => expect(screen.queryByText("Private release")).toBeNull());
   await act(async () =>
-    resolve([channelProfile({ id: source.userId, username: "bear" })]),
+    resolve(channelProfile({ id: source.userId, username: "bear" })),
   );
   expect(screen.queryByRole("link")).toBeNull();
 });
@@ -219,7 +356,7 @@ test("a denial from the initiating signed read supersedes a concurrent cached pr
       usernames: {},
       unavailable: [],
     }),
-    readVisibleProfiles: async () => [],
+    readConversationRecipient: async () => null,
     subscribeToChannelHistory: (_channel: string, listener: typeof publish) => {
       publish = listener;
       return () => {};
@@ -253,7 +390,7 @@ test.each(["server deletion", "local deletion", "team roster"])(
       readSavedProfiles: vi
         .fn()
         .mockResolvedValue({ profiles: {}, usernames: {} }),
-      readVisibleProfiles: vi.fn().mockResolvedValue([]),
+      readConversationRecipient: vi.fn().mockResolvedValue(null),
       subscribeToChannelHistory: (
         _channel,
         listener,
@@ -310,7 +447,7 @@ test("a root deletion before the first source response fences the captured reply
     readSavedProfiles: vi
       .fn()
       .mockResolvedValue({ profiles: {}, usernames: {} }),
-    readVisibleProfiles: vi.fn().mockResolvedValue([]),
+    readConversationRecipient: vi.fn().mockResolvedValue(null),
     subscribeToChannelHistory: (
       _channel,
       _listener,
@@ -335,7 +472,7 @@ test("the permalink header and an author's inline link have separate destination
       message: "**Release** [notes](https://site.test/notes)",
     }),
     readSavedProfiles: vi.fn().mockResolvedValue({ profiles: {} }),
-    readVisibleProfiles: vi.fn().mockResolvedValue([]),
+    readConversationRecipient: vi.fn().mockResolvedValue(null),
     subscribeToChannelHistory: vi.fn(() => () => {}),
   });
   const title = await screen.findByText("Release");

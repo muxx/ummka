@@ -1,9 +1,12 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { mountedStatusIdsFor } from "../mattermost/account-profile-observations.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import {
   isMattermostId,
   isMattermostTime,
 } from "../mattermost/model-fields.ts";
+import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
+import { visibleProfileBatches } from "../mattermost/visible-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -11,7 +14,8 @@ import { workspaceFailure } from "./workspace-data.ts";
 export type ProfileAvatarIdentity = Pick<
   ChannelProfile,
   "id" | "lastPictureUpdate" | "nameObservation"
->;
+> &
+  Partial<Pick<ChannelProfile, "customStatus" | "isBot" | "deleteAt">>;
 export type ProfileAvatarAccount = Pick<
   WorkspaceConnection,
   "lifetime" | "prepareProfileImage"
@@ -368,13 +372,19 @@ export function publishAvatarRevision(
   avatarStores.get(account)?.pictureChanged(identity);
 }
 
-export async function reconcileVisibleAvatars(
+export async function reconcileMountedProfiles(
   account: WorkspaceConnection,
   signal: AbortSignal,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
-  const ids = avatarStores.get(account)?.visibleIds();
-  if (!ids?.length) return;
+  const statusIds = new Set(mountedStatusIdsFor(account.lifetime));
+  const ids = [
+    ...new Set([
+      ...(avatarStores.get(account)?.visibleIds() ?? []),
+      ...statusIds,
+    ]),
+  ];
+  if (!ids.length) return;
   const authors = authorsFor(account);
   if (authors.isClosed()) return;
   const active = AbortSignal.any([account.lifetime, signal]);
@@ -384,7 +394,29 @@ export async function reconcileVisibleAvatars(
     // Another window may have recorded a refusal while this one was offline.
     await account.readSavedProfiles(query);
     active.throwIfAborted();
-    await account.refreshSavedProfiles(query, active);
+    await reconcileReadScopes(
+      active,
+      visibleProfileBatches(ids).map(async (batch) => {
+        const refreshed = await account.refreshSavedProfiles(
+          { ids: batch, usernames: [] },
+          active,
+        );
+        active.throwIfAborted();
+        const returned = new Set(refreshed.map(({ id }) => id));
+        // Only a signed exact refusal establishes a visibility change.
+        await reconcileReadScopes(
+          active,
+          batch
+            .filter((id) => statusIds.has(id) && !returned.has(id))
+            .map((id) =>
+              account.readConversationRecipient(
+                { kind: "user-id", id },
+                active,
+              ),
+            ),
+        );
+      }),
+    );
     active.throwIfAborted();
   } catch (error) {
     active.throwIfAborted();

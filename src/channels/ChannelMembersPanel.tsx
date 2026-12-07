@@ -7,6 +7,7 @@ import {
 import { MembersIcon } from "./ChannelInformationPanel.tsx";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import type { Member, PageReading } from "./channel-list-reading.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
@@ -257,7 +258,11 @@ function MemberRow({
         <ProfileAvatar profile={row.profile}>{initials(name)}</ProfileAvatar>
       </span>
       <span>
-        <strong>{name}</strong>
+        <strong>
+          <CustomStatusName person={row.profile} language={language}>
+            {name}
+          </CustomStatusName>
+        </strong>
         {(row.schemeGuest || row.profile.isGuest) && (
           <small className="channel-member-guest">{copy[language].guest}</small>
         )}

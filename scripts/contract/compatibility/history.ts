@@ -68,6 +68,7 @@ import { checkCollectionActions } from "./collection-actions.ts";
 import { checkCommands } from "./commands.ts";
 import { checkConversationCreation } from "./conversation-creation.ts";
 import { checkCustomEmojiLookup } from "./custom-emoji.ts";
+import { checkCustomUserStatus } from "./custom-user-status.ts";
 import { checkDirectConversationLink } from "./direct-conversation-link.ts";
 import { checkAccountEmojiTone } from "./emoji-tone.ts";
 import { checkEventActions } from "./event-actions.ts";
@@ -2209,6 +2210,10 @@ await checkPostEditWindow(base, token, readerToken);
 await checkGuestTagPolicy(base, token, readerToken);
 await checkMobileFilePolicy(base, token, readerToken);
 await checkPresencePolicy(base, token, readerToken, reader.id);
+await checkCustomUserStatus(base, { id: user.id, token }, readerToken);
+console.log(
+  `Mattermost ${version} verified a signed read of a custom status and its removal.`,
+);
 await checkReactionLimit(base, token, user.id, readerToken, channelId);
 console.log(
   `Mattermost ${version} verified the signed reaction limit against adding a new emoji name.`,

@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { CustomStatusDetail } from "../channels/CustomUserStatus.tsx";
 import type { OwnPresence } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
@@ -213,6 +214,7 @@ export function AccountSessionWindow({
                 {address}
               </p>
             )}
+            <CustomStatusDetail person={ownProfile} language={language} />
             {workspace.directoryNotice && (
               <p role="status">
                 {teamText[language][workspace.directoryNotice]}

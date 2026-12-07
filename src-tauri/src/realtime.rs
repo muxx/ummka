@@ -22,7 +22,7 @@ mod post_change;
 mod post_reaction;
 pub(crate) use post_reaction::PostReactionAddress;
 mod profile_picture;
-pub(crate) use profile_picture::ProfilePictureChange;
+pub(crate) use profile_picture::{ProfilePictureChange, ProfileStatusChange};
 mod read_state;
 pub use read_state::OwnReadChange;
 mod reminder_receipt;

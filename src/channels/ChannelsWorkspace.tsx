@@ -147,7 +147,6 @@ import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import { PrivateMessagesWithoutHistory } from "./PrivateSystemMessages.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
-import { ProfileCardSettings } from "./ProfileCard.tsx";
 import {
   AttachmentWindow,
   useAttachmentWindow,
@@ -173,6 +172,7 @@ import { workspaceWidthClass } from "./pane-widths.ts";
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { newestCollectionItems } from "./post-collection.ts";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { unclaimedGroupMentions } from "./published-mentions.ts";
 import {
   capturePublishedReadingOrigin,
@@ -270,6 +270,7 @@ import {
 } from "./WorkspaceFeedback.tsx";
 import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
+import { authorsFor } from "./warm-author-profiles.ts";
 import type {
   WorkingDraftRow,
   WorkingDraftSelection,
@@ -2334,6 +2335,9 @@ export function ChannelsWorkspace({
   const reopenStatus = chosen ? reopen.status(chosen) : undefined;
   const reopenText = reopenConversationCopy[language];
   const own = profiles.byId.get(userId);
+  const statusProfiles = policy.server.value?.customUserStatusesEnabled
+    ? authorsFor(connection)
+    : undefined;
   const accountName = own
     ? teammateName(own, settings?.nameFormat ?? "full_name")
     : "";
@@ -4106,6 +4110,13 @@ export function ChannelsWorkspace({
       currentRoomName ||
       (channel.kind === "D" ? text.conversation.D : text.nav)
     : text.choose;
+  const directPartner =
+    channel?.kind === "D" && channel.deleteAt === 0
+      ? directPartnerId(channel.name, userId)
+      : null;
+  const directProfile = directPartner
+    ? profiles.byId.get(directPartner)
+    : undefined;
   const channelInfoId = useId();
   const topicSource = channel?.deleteAt === 0 ? channel.header : undefined;
   const channelTopic = useCompactChannelField(topicSource);
@@ -5396,6 +5407,7 @@ export function ChannelsWorkspace({
                       headingRef={ref}
                       title={channelTitle}
                       description={channelDescription}
+                      directProfile={directProfile}
                       topic={channelTopic}
                       openedTopic={
                         infoOpen && infoChannel.stage === "overview"
@@ -5640,6 +5652,7 @@ export function ChannelsWorkspace({
               key={channel.id}
               account={connection}
               channel={channel}
+              directProfile={directProfile}
               name={channelTitle}
               language={language}
               online={online}
@@ -6783,7 +6796,9 @@ export function ChannelsWorkspace({
   );
   return (
     <ProfileAvatars account={connection} online={online}>
-      <ProfileCardSettings value={{ workspace, readerZone: own?.timeZone }}>
+      <ProfileCardSettings
+        value={{ workspace, readerZone: own?.timeZone, statusProfiles }}
+      >
         <PublishedMentionProfiles value={mentionProfiles}>
           <PublishedLinkNavigation.Provider value={linkNavigation}>
             <PublishedEmojiAccount value={connection}>

@@ -16,6 +16,7 @@ type LicenseSettings = {
 
 type Settings = {
   EnableUserStatuses?: string;
+  EnableCustomUserStatuses?: string;
   EnableLastActiveTime?: string;
   HideGuestTags?: string;
   RestrictDirectMessage?: string;
@@ -288,6 +289,7 @@ export type ServerPolicy = {
   syncedDraftsAllowed?: boolean;
   userStatusesEnabled: boolean;
   lastActiveTimeEnabled?: boolean;
+  customUserStatusesEnabled?: boolean;
   hideGuestTags?: boolean;
   dmRecipientScope?: "any" | "team";
   uniqueReactionLimit?: string;
@@ -336,6 +338,9 @@ export function workspaceServerPolicy(
       lastActiveTimeEnabled: true,
     }),
     userStatusesEnabled: config.EnableUserStatuses !== "false",
+    ...(config.EnableCustomUserStatuses === "true" && {
+      customUserStatusesEnabled: true,
+    }),
     scheduledPostsEnabled:
       config.ScheduledPosts === "true" && license.IsLicensed === "true",
     recurringScheduledPostsEnabled:

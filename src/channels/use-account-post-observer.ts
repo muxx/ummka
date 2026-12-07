@@ -17,6 +17,7 @@ import type {
   ChannelPostChange,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
+import { customUserStatus } from "../mattermost/custom-user-status.ts";
 import type { ReadStateCheck } from "../mattermost/native-rest.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
 import type { ReadCatalogView } from "../mattermost/reconcile-team-catalog.ts";
@@ -24,10 +25,11 @@ import { channelVisitsFor } from "./channel-visit.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import {
   publishAvatarRevision,
-  reconcileVisibleAvatars,
+  reconcileMountedProfiles,
 } from "./profile-avatar-store.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { authorsFor } from "./warm-author-profiles.ts";
 import { createWorkingDraftList } from "./working-draft-list.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -159,6 +161,14 @@ export function useAccountPostObserver(
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
+      if (notice.kind === "profileStatus") {
+        authorsFor(current).observeStatus(
+          notice.userId,
+          notice.updateAt,
+          customUserStatus(notice.customStatus),
+        );
+        return;
+      }
       if (notice.kind === "profilePicture") {
         current.lifetime.throwIfAborted();
         publishAvatarRevision(current, {
@@ -198,7 +208,7 @@ export function useAccountPostObserver(
           applyWorkspace(notice, delivery),
           ids
             ? readCatalogs(ids, signal)
-            : reconcileVisibleAvatars(current, signal, sessionIssue),
+            : reconcileMountedProfiles(current, signal, sessionIssue),
         ]);
         signal.throwIfAborted();
       });

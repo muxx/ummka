@@ -1,0 +1,94 @@
+.custom-user-status-mark,
+.custom-user-status-emoji {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.125em;
+  min-height: 1.125em;
+  line-height: normal;
+  white-space: nowrap;
+}
+
+.custom-user-status-mark {
+  margin-inline-start: 4px;
+  font-size: 1rem;
+}
+
+.custom-user-status-emoji {
+  font-size: 1.25rem;
+}
+
+.custom-user-status-emoji .published-inline-emoji,
+.custom-user-status-mark .published-inline-emoji {
+  display: block;
+  width: 1em;
+  height: 1em;
+  object-fit: contain;
+  margin: 0;
+}
+
+.custom-user-status-detail {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.custom-user-status-detail time {
+  display: block;
+  color: var(--muted);
+}
+
+.custom-user-status-name {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.custom-user-status-name > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline-post-body header[data-custom-status] .timeline-pin,
+.timeline-post-body header[data-custom-status] .timeline-edited {
+  white-space: nowrap;
+}
+
+.timeline-post-body strong[data-custom-status] {
+  display: inline-flex;
+  align-items: center;
+  min-width: calc(2ch + 1.125rem + 4px);
+}
+
+.timeline-post-body strong[data-custom-status] > button {
+  min-width: 0;
+}
+
+.timeline-post-body strong[data-custom-status] bdi {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-heading-title .custom-user-status-mark {
+  margin-inline-start: 0;
+}
+
+.channels-account[data-custom-status] {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+}
+
+.channels-account[data-custom-status] .channels-account-glyph {
+  flex: none;
+  width: 26px;
+}

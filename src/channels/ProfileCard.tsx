@@ -1,5 +1,4 @@
 import {
-  createContext,
   type ReactNode,
   type Ref,
   useCallback,
@@ -8,10 +7,10 @@ import {
   useRef,
   useState,
 } from "react";
-import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import { CopyMark } from "./CopyMark.tsx";
+import { CustomStatusDetail } from "./CustomUserStatus.tsx";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { copyToClipboard, useClipboardGrant } from "./post-action-scope.ts";
@@ -20,11 +19,6 @@ import { profileLocalClock, profileTimeCopy } from "./profile-local-time.ts";
 import type { OwnPresence } from "./use-own-presence.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./profile-card.css";
-
-export const ProfileCardSettings = createContext<{
-  readerZone?: string;
-  workspace?: TeamWorkspace;
-}>({});
 
 const labels = {
   en: {
@@ -149,6 +143,7 @@ export function ProfileCard({
         </div>
       </div>
       <div className="profile-card-details">
+        {name && <CustomStatusDetail person={profile} language={language} />}
         {lastActiveTime && (
           <p className="profile-card-last-active">
             {lastSeen && (

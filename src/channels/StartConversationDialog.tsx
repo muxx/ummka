@@ -14,6 +14,7 @@ import {
   teammateName,
 } from "../mattermost/channel-profiles.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
@@ -425,7 +426,12 @@ export function StartConversationDialog({
                     checked={selected.has(person.id)}
                     aria-label={self ? `${name} ${text.you}` : name}
                     aria-disabled={!available || undefined}
-                    aria-describedby={!available ? statusId : undefined}
+                    aria-describedby={[
+                      !available && statusId,
+                      `${statusId}-${person.id}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     onClick={(event) => {
                       if (!available) event.preventDefault();
                     }}
@@ -437,8 +443,14 @@ export function StartConversationDialog({
                     </ProfileAvatar>
                   </span>
                   <span className="recipient-picker__person">
-                    {name}
-                    {self ? ` ${text.you}` : ""}
+                    <CustomStatusName
+                      person={person}
+                      language={language}
+                      descriptionId={`${statusId}-${person.id}`}
+                    >
+                      {name}
+                      {self ? ` ${text.you}` : ""}
+                    </CustomStatusName>
                     <small>
                       {self && selected.size && !selected.has(userId)
                         ? text.onlySelf

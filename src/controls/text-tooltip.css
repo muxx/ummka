@@ -23,6 +23,7 @@
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .text-tooltip:not([data-tooltip-pass-through]) > .text-tooltip__content {

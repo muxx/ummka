@@ -13,7 +13,10 @@ import {
 } from "../mattermost/channel-profiles.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { directConversationNavigation } from "./direct-conversation-navigation.ts";
-import { avatarsFor, reconcileVisibleAvatars } from "./profile-avatar-store.ts";
+import {
+  avatarsFor,
+  reconcileMountedProfiles,
+} from "./profile-avatar-store.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import { observeVisiblePerson } from "./visible-person-observation.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
@@ -341,6 +344,56 @@ test("after reopening, a partial batch cannot hide the signed refusal of a saved
   }
 });
 
+test("a successful profile batch confirms its omissions when another batch fails", async () => {
+  const { open, exact } = nativeBoundary([]);
+  const account = await open("a");
+  const authors = authorsFor(account);
+  const ids = Array.from({ length: 101 }, (_, index) =>
+    `r${index}`.padEnd(26, "r"),
+  );
+  const omitted = ids[0];
+  const unavailable = ids[100];
+  const unsubscribe = ids.map((id) => authors.subscribeStatus(id, vi.fn()));
+  const onDuty = { emoji: "eye", text: "On duty", expiresAt: null };
+  authors.observeStatus(omitted, 11, onDuty);
+  authors.observeStatus(unavailable, 11, onDuty);
+  const batch = vi
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockImplementation(async ({ requestBody }) => {
+      if (requestBody.includes(unavailable))
+        throw new ResponseError(new Response(null, { status: 503 }));
+      return wire(
+        requestBody
+          .filter((id) => id !== omitted)
+          .map((id) => ({ id, username: id, updateAt: 12 })),
+      );
+    });
+  exact.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  try {
+    await reconcileMountedProfiles(
+      account,
+      new AbortController().signal,
+      vi.fn(),
+    );
+    expect(batch.mock.calls.map(([request]) => request.requestBody)).toEqual([
+      ids.slice(0, 100),
+      [unavailable],
+    ]);
+    expect(exact).toHaveBeenCalledExactlyOnceWith(
+      { userId: omitted },
+      expect.any(Object),
+    );
+    expect(authors.refused(omitted)).toBe(true);
+    expect(authors.statusFor({ id: omitted })).toBeNull();
+    expect(authors.statusFor({ id: unavailable })).toEqual(onDuty);
+  } finally {
+    for (const stop of unsubscribe) stop();
+    await account.close();
+  }
+});
+
 test("avatar batches keep confirmed profiles and an exact refusal clears only its account", async () => {
   const { open, exact } = nativeBoundary();
   const [first, second, peer] = await Promise.all([
@@ -388,8 +441,8 @@ test("avatar batches keep confirmed profiles and an exact refusal clears only it
         new ResponseError(new Response(null, { status: 403 })),
       );
     const source = new AbortController().signal;
-    await reconcileVisibleAvatars(first, source, vi.fn());
-    await reconcileVisibleAvatars(first, source, vi.fn());
+    await reconcileMountedProfiles(first, source, vi.fn());
+    await reconcileMountedProfiles(first, source, vi.fn());
     expect(batch).toHaveBeenCalledTimes(2);
     expect(firstView.getSnapshot().value).toEqual(signed(known));
     expect(left.snapshot(known)).toBe("ummka-image://localhost/profile-1");
@@ -398,7 +451,7 @@ test("avatar batches keep confirmed profiles and an exact refusal clears only it
     );
     await peer.refreshVisiblePerson(bot.id);
     batch.mockResolvedValueOnce(wire([]));
-    await reconcileVisibleAvatars(first, source, vi.fn());
+    await reconcileMountedProfiles(first, source, vi.fn());
     expect(firstView.getSnapshot()).toEqual({
       status: "forbidden",
       value: null,

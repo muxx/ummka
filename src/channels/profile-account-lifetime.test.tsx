@@ -403,3 +403,128 @@ test.each([403, 503])(
     }
   },
 );
+
+test("shows one live custom status in the message, DM header and sidebar", async () => {
+  const { account, profileReads } = fixture({
+    homeKind: "D",
+    homeName: [user, peer].join("__"),
+  });
+  const readSidebar = account.readTeamSidebar.getMockImplementation();
+  if (!readSidebar) throw Error("Missing sidebar fixture");
+  account.readTeamSidebar.mockImplementation(async (...args) => {
+    const sidebar = await readSidebar(...args);
+    if (!sidebar) return null;
+    return {
+      ...sidebar,
+      data: {
+        ...sidebar.data,
+        channels: sidebar.data.channels.map((row) =>
+          row.id !== home
+            ? row
+            : {
+                ...row,
+                totalMsgCount: 4,
+                totalMsgCountRoot: 4,
+                msgCount: 0,
+                msgCountRoot: 0,
+              },
+        ),
+      },
+    };
+  });
+  account.readWorkspaceSettings.mockResolvedValue({
+    server: workspaceServerPolicy(
+      {
+        TeammateNameDisplay: "full_name",
+        EnableCustomUserStatuses: "true",
+        CollapsedThreads: "always_off",
+      },
+      {},
+    ),
+    preferences: sidebarPreferences(user, []),
+  });
+  account.readChannelWindow.mockResolvedValue({
+    posts: [post],
+    newer: { kind: "end" },
+    older: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  });
+  profileReads.mockResolvedValue([
+    {
+      ...cached,
+      customStatus: {
+        updateAt: 10,
+        status: { emoji: "eye", text: "On duty", expiresAt: null },
+      },
+    },
+  ]);
+  const marks = () => [
+    ...document.querySelectorAll(".custom-user-status-mark"),
+  ];
+  await waitFor(() => expect(marks()).toHaveLength(3));
+  const author = document.querySelector(".timeline-author-profile");
+  const postStatus = document.querySelector(
+    ".timeline-post-body .custom-user-status-mark",
+  );
+  expect(author?.nextElementSibling).toBe(postStatus);
+  expect(postStatus?.closest("button")).toBeNull();
+  expect(
+    postStatus?.closest("header")?.hasAttribute("data-custom-status"),
+  ).toBe(true);
+  expect(
+    marks().every((mark) => mark.getAttribute("data-tooltip") === "On duty"),
+  ).toBe(true);
+  expect(
+    document.querySelector(".conversation-heading-description")?.textContent,
+  ).toBe("On duty");
+  const observe = account.observeChannelEvents.mock.lastCall;
+  expect(observe).toBeDefined();
+  if (!observe) throw Error("No account event subscription");
+  const [dispatch, signal] = observe;
+  await act(() =>
+    dispatch(
+      {
+        kind: "profileStatus",
+        userId: peer,
+        updateAt: 11,
+        customStatus: JSON.stringify({
+          emoji: "house",
+          text: "Working remotely",
+        }),
+      },
+      signal,
+    ),
+  );
+  expect(
+    marks().every(
+      (mark) => mark.getAttribute("data-tooltip") === "Working remotely",
+    ),
+  ).toBe(true);
+  await act(() =>
+    dispatch(
+      { kind: "profileStatus", userId: peer, updateAt: 12, customStatus: "" },
+      signal,
+    ),
+  );
+  expect(marks()).toHaveLength(0);
+  await act(() =>
+    dispatch(
+      {
+        kind: "profileStatus",
+        userId: peer,
+        updateAt: 13,
+        customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
+      },
+      signal,
+    ),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Find a channel" }),
+  );
+  expect(
+    await screen.findByRole("option", {
+      name: "Cached Name",
+      description: /Unread messages.*Channels.*On duty/u,
+    }),
+  ).toBeTruthy();
+});

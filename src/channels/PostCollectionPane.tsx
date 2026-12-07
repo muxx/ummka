@@ -20,6 +20,7 @@ import {
   useCollectionReading,
 } from "./CollectionScroll.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
@@ -527,7 +528,16 @@ export function PostCollectionPane({
                     </span>
                     <span className="collection-content">
                       <strong className="collection-author collection-result__heading">
-                        {name || text.member}
+                        <CustomStatusName
+                          person={
+                            name && row.userId
+                              ? authorProfile?.(row.userId)
+                              : undefined
+                          }
+                          language={language}
+                        >
+                          {name || text.member}
+                        </CustomStatusName>
                       </strong>
                       {place && (
                         <span className="collection-meta">{place}</span>

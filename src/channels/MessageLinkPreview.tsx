@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
+import { releaseErrorBody } from "../mattermost/account-directory-error.ts";
 import {
   type NameFormat,
   teammateName,
@@ -9,6 +11,7 @@ import type {
   LinkPreview,
 } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import {
@@ -27,6 +30,7 @@ import {
   PublishedPostLink,
 } from "./PublishedPostLink.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { initials } from "./profile-initials.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import { publishedPostDocument } from "./published-post-document.ts";
@@ -40,7 +44,7 @@ export const PermalinkAccount = createContext<{
     | "readPermalinkPost"
     | "subscribeToChannelHistory"
     | "readSavedProfiles"
-    | "readVisibleProfiles"
+    | "readConversationRecipient"
   >;
   online: boolean;
   nameFormat: NameFormat;
@@ -56,6 +60,7 @@ function Permalink({
   language: EntryLanguage;
 }) {
   const hourCycle = useAccountHourCycle();
+  const { statusProfiles } = useContext(ProfileCardSettings);
   const account = useContext(PermalinkAccount),
     navigation = useContext(PublishedLinkNavigation);
   const [quoted, setQuoted] = useState<{
@@ -102,18 +107,23 @@ function Permalink({
         profile: author,
         author: author ? teammateName(author, nameFormat) : "",
       });
-      if (!author && remote) {
-        const profiles = await connection.readVisibleProfiles(
-          query,
+      if (!remote || (author && !statusProfiles)) return;
+      try {
+        const found = await connection.readConversationRecipient(
+          { kind: "user-id", id: post.userId },
           owner.signal,
         );
-        const found = profiles.find((row) => row.id === post.userId);
-        if (found && current())
+        if (!current()) return;
+        if (!found) setQuoted({ post, author: "" });
+        else if (!author)
           setQuoted({
             post,
             profile: found,
             author: teammateName(found, nameFormat),
           });
+      } catch (error) {
+        if (error instanceof ResponseError) await releaseErrorBody(error);
+        if (!author) throw error;
       }
     }
     async function read(remote: boolean, warm = false) {
@@ -209,7 +219,7 @@ function Permalink({
       unsubscribe();
       owner.abort();
     };
-  }, [account, channelId, postId, channelType, team]);
+  }, [account, channelId, postId, channelType, team, statusProfiles]);
   if (!quoted || !navigation) return null;
   const excerpt =
     quoted.post.cards?.length && !publishedPostDocument(quoted.post).length
@@ -237,7 +247,9 @@ function Permalink({
               {initials(quoted.author)}
             </ProfileAvatar>
           </span>
-          {quoted.author}{" "}
+          <CustomStatusName person={quoted.profile} language={language}>
+            {quoted.author}
+          </CustomStatusName>{" "}
           <time dateTime={new Date(quoted.post.createAt).toISOString()}>
             {new Date(quoted.post.createAt).toLocaleString(language, {
               day: "numeric",

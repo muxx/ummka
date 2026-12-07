@@ -6,7 +6,8 @@ import {
   ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
-import { teammateName } from "./channel-profiles.ts";
+import { accountProfilesFor } from "./account-profile-observations.ts";
+import { channelProfile, teammateName } from "./channel-profiles.ts";
 import { readMentionPeople } from "./mention-people.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 
@@ -548,6 +549,234 @@ test("checks empty, malformed and refused channel search responses through the s
       account.readSearchChannels(team, "refused"),
     ).rejects.toMatchObject({ response: { status: 403 } });
     expect(names).toEqual(["", "invalid", "refused"]);
+  } finally {
+    await account.close();
+  }
+});
+
+test("a signed autocomplete clear wins against a warm status, while an omitted field leaves it known", async () => {
+  const previous = channelProfile({
+    id: inside,
+    username: "vera",
+    updateAt: 10,
+    props: { customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }) },
+  });
+  let fields: Record<string, string> = {};
+  fixture(() => ({
+    body: {
+      users: [{ id: inside, username: "vera", update_at: 11, props: fields }],
+      out_of_channel: [],
+    },
+  }));
+  const account = await openAccountRestConnection(base, viewer);
+  const profiles = accountProfilesFor(account.lifetime);
+  const read = profiles.begin([inside]);
+  read.publish([inside], () => previous, "server");
+  read.stop();
+  const load = () => account.readMentionPeople(team, channel, "ve");
+  try {
+    const omitted = (await load()).users[0];
+    expect(omitted.customStatus).toBeUndefined();
+    expect(profiles.statusFor(omitted)?.text).toBe("On duty");
+    fields = { customStatus: "" };
+    const cleared = (await load()).users[0];
+    expect(cleared.customStatus).toBeUndefined();
+    expect(profiles.statusFor(cleared)).toBeNull();
+    expect(profiles.statusFor(previous)).toBeNull();
+    fields = {};
+    expect(profiles.statusFor((await load()).users[0])).toBeNull();
+  } finally {
+    await account.close();
+  }
+});
+
+test("keeps a clear delivered before the first signed autocomplete response mounts its result", async () => {
+  let ready!: () => void;
+  let deliver!: () => void;
+  const bodyReady = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const deliverBody = new Promise<void>((resolve) => {
+    deliver = resolve;
+  });
+  fixture(() => ({
+    body: {
+      users: [
+        {
+          id: inside,
+          username: "vera",
+          update_at: 10,
+          props: {
+            customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
+          },
+        },
+      ],
+      out_of_channel: [],
+    },
+  }));
+  const native = ipc.getMockImplementation();
+  if (!native) throw Error("Missing signed autocomplete fixture");
+  ipc.mockImplementation(async (op, args) => {
+    if (op === "read_rest_body") {
+      ready();
+      await deliverBody;
+    }
+    return native(op, args);
+  });
+  const account = await openAccountRestConnection(base, viewer);
+  const profiles = accountProfilesFor(account.lifetime);
+  try {
+    const request = account.readMentionPeople(team, channel, "ve");
+    await bodyReady;
+    profiles.observeStatus(inside, 11, null);
+    deliver();
+    const person = (await request).users[0];
+    expect(person.customStatus).toBeUndefined();
+    expect(profiles.statusFor(person)).toBeNull();
+    profiles.observeStatus(inside, 12, {
+      emoji: "house",
+      text: "Remote",
+      expiresAt: null,
+    });
+    expect(profiles.statusFor(person)?.text).toBe("Remote");
+  } finally {
+    await account.close();
+  }
+});
+
+test("a people read held across a denial cannot republish its status after a grant", async () => {
+  let arrived!: () => void;
+  let release!: () => void;
+  const bodyReady = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fixture(() => ({
+    body: {
+      users: [
+        {
+          id: inside,
+          username: "vera",
+          update_at: 11,
+          props: {
+            customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
+          },
+        },
+      ],
+      out_of_channel: [],
+    },
+  }));
+  const native = ipc.getMockImplementation();
+  if (!native) throw Error("Missing signed autocomplete fixture");
+  ipc.mockImplementation(async (op, args) => {
+    if (op === "read_rest_body") {
+      arrived();
+      await hold;
+    }
+    return native(op, args);
+  });
+  const account = await openAccountRestConnection(base, viewer);
+  const profiles = accountProfilesFor(account.lifetime);
+  const restored = {
+    ...channelProfile({ id: inside, username: "vera", updateAt: 10 }),
+    nameObservation: "13",
+  };
+  try {
+    const request = account.readMentionPeople(team, channel, "ve");
+    await bodyReady;
+    const refusal = profiles.begin([inside]);
+    refusal.observeVisibility({
+      [inside]: { grantedThrough: "0", deniedThrough: "12" },
+    });
+    refusal.publish([inside], () => undefined, "exact");
+    refusal.stop();
+    profiles.observeStatus(inside, 12, {
+      emoji: "eye",
+      text: "During refusal",
+      expiresAt: null,
+    });
+    const grant = profiles.begin([inside]);
+    grant.observeVisibility({
+      [inside]: { grantedThrough: "13", deniedThrough: "12" },
+    });
+    grant.publish([inside], () => restored, "exact");
+    grant.stop();
+    expect(profiles.statusFor(restored)).toBeNull();
+
+    release();
+    const {
+      users: [person],
+    } = await request;
+    expect(person.customStatus).toBeUndefined();
+    expect(profiles.statusFor(person)).toBeNull();
+    expect(profiles.statusFor(restored)).toBeNull();
+
+    const next = await account.readMentionPeople(team, channel, "ve");
+    expect(profiles.statusFor(next.users[0])?.text).toBe("On duty");
+  } finally {
+    release();
+    await account.close();
+  }
+});
+
+test("a fresh autocomplete result rechecks status visibility after a refusal", async () => {
+  const person = {
+    id: inside,
+    username: "vera",
+    update_at: 11,
+    props: { customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }) },
+  };
+  let visible = false;
+  const exact = vi.fn();
+  fixture(({ pathname }) => {
+    if (pathname.endsWith(`/users/${inside}`)) {
+      exact();
+      return visible ? { body: person } : { status: 403 };
+    }
+    return { body: { users: [person], out_of_channel: [] } };
+  });
+  const native = ipc.getMockImplementation();
+  if (!native) throw Error("Missing signed profile fixture");
+  let order = 11;
+  ipc.mockImplementation(async (op, args) => {
+    if (op === "begin_channel_profile_load") return ++order;
+    if (op === "store_channel_profiles") {
+      const { load, profiles } = args as {
+        load: number;
+        profiles: ReturnType<typeof channelProfile>[];
+      };
+      return {
+        observation: String(load),
+        profiles: profiles.map((profile) => ({
+          ...profile,
+          nameObservation: String(load),
+        })),
+        visibility: {
+          [inside]: {
+            grantedThrough: profiles.length ? String(load) : "0",
+            deniedThrough: "12",
+          },
+        },
+      };
+    }
+    return native(op, args);
+  });
+  const account = await openAccountRestConnection(base, viewer);
+  const profiles = accountProfilesFor(account.lifetime);
+  try {
+    await expect(
+      account.readConversationRecipient({ kind: "user-id", id: inside }),
+    ).resolves.toBeNull();
+    expect(profiles.refused(inside)).toBe(true);
+
+    visible = true;
+    const result = await account.readMentionPeople(team, channel, "ve");
+    expect(exact).toHaveBeenCalledTimes(2);
+    expect(result.users[0].customStatus).toBeUndefined();
+    expect(profiles.refused(inside)).toBe(false);
+    expect(profiles.statusFor(result.users[0])?.text).toBe("On duty");
   } finally {
     await account.close();
   }

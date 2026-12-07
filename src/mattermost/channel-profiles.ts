@@ -1,4 +1,5 @@
 import type { User } from "../../vendor/mattermost/index.js";
+import { profileCustomStatus } from "./custom-user-status.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { visibleProfileTimezone } from "./profile-timezone.ts";
 
@@ -55,6 +56,10 @@ export function channelProfile(user: User) {
     throw new TypeError("Invalid Mattermost bot flag.");
   const timeZone = visibleProfileTimezone(user);
   const isBot = user.isBot === true;
+  const customStatus =
+    isBot || user.deleteAt
+      ? undefined
+      : profileCustomStatus(user.props, user.updateAt);
   const botDescription = isBot ? textField(user.botDescription) : undefined;
   return {
     ...names,
@@ -66,6 +71,7 @@ export function channelProfile(user: User) {
     ...(botDescription && { botDescription }),
     isGuest: textField(user.roles).split(" ").includes("system_guest"),
     ...(timeZone && { timeZone }),
+    ...(customStatus !== undefined && { customStatus }),
   };
 }
 

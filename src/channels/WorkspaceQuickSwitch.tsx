@@ -26,6 +26,7 @@ import { routeChannelsLink } from "../mattermost/route-channels-link.ts";
 import { sidebarCategoryName } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences.ts";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { directInitial } from "./SidebarConversationRow.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -406,6 +407,9 @@ function QuickSwitchDialog({
                 ? text.unread
                 : "";
             const category = categoryTitles.get(row.id);
+            const description = `${list}-${row.id}`;
+            const person =
+              row.kind === "D" && !row.archived ? row.profile : undefined;
 
             return (
               <button
@@ -415,8 +419,14 @@ function QuickSwitchDialog({
                 type="button"
                 tabIndex={-1}
                 aria-label={row.title}
-                aria-description={
-                  [detail, category].filter(Boolean).join(" · ") || undefined
+                aria-describedby={
+                  [
+                    detail && `${description}-detail`,
+                    category && `${description}-category`,
+                    person && `${description}-status`,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
                 }
                 aria-selected={row.id === current?.id}
                 onMouseDown={(event) => event.preventDefault()}
@@ -449,20 +459,33 @@ function QuickSwitchDialog({
                 </span>
                 <span className="quick-switch-copy">
                   <strong>
-                    {range ? (
-                      <>
-                        {row.title.slice(0, range[0])}
-                        <mark>{row.title.slice(range[0], range[1])}</mark>
-                        {row.title.slice(range[1])}
-                      </>
-                    ) : (
-                      row.title
-                    )}
+                    <CustomStatusName
+                      person={person}
+                      language={language}
+                      descriptionId={`${description}-status`}
+                    >
+                      {range ? (
+                        <>
+                          {row.title.slice(0, range[0])}
+                          <mark>{row.title.slice(range[0], range[1])}</mark>
+                          {row.title.slice(range[1])}
+                        </>
+                      ) : (
+                        row.title
+                      )}
+                    </CustomStatusName>
                   </strong>
-                  {detail && <small>{detail}</small>}
+                  {detail && (
+                    <small id={`${description}-detail`}>{detail}</small>
+                  )}
                 </span>
                 {category && (
-                  <span className="quick-switch-meta">{category}</span>
+                  <span
+                    className="quick-switch-meta"
+                    id={`${description}-category`}
+                  >
+                    {category}
+                  </span>
                 )}
               </button>
             );

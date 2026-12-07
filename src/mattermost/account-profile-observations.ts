@@ -1,11 +1,20 @@
 import type { PatchUserRequest } from "../../vendor/mattermost/index.js";
 import type { ChannelProfile } from "./channel-profiles.ts";
+import type {
+  CustomUserStatus,
+  CustomUserStatusObservation,
+  StatusPerson,
+} from "./custom-user-status.ts";
 import { isMattermostTime } from "./model-fields.ts";
 
 const accounts = new WeakMap<
   AbortSignal,
   ReturnType<typeof createWarmAuthorProfiles>
 >();
+
+export function mountedStatusIdsFor(lifetime: AbortSignal) {
+  return accounts.get(lifetime)?.mountedStatusIds() ?? [];
+}
 
 export function accountProfilesFor(lifetime: AbortSignal) {
   let authors = accounts.get(lifetime);
@@ -135,8 +144,14 @@ function eligibleProfiles(ids: readonly string[] | null) {
   };
 }
 
+function statusRevision(person: StatusPerson | null | undefined) {
+  return person?.customStatus?.updateAt ?? -1;
+}
+
 export function createWarmAuthorProfiles() {
   const rows = new Map<string, Entry | Refusal>();
+  const statusChanges = new Map<string, CustomUserStatusObservation>();
+  const statusViews = new Map<string, number>();
   // An ID without a profile retains an exact claim across an ID refusal.
   // A refused username has neither, and only a newer signed match may restore it.
   type Binding = {
@@ -180,11 +195,55 @@ export function createWarmAuthorProfiles() {
     cardDuringRead: Map<string, bigint>;
     deniedThrough: Map<string, bigint>;
     ownEdits?: Map<string, OwnProfileEdits>;
+    signedStatuses: Map<string, CustomUserStatusObservation | undefined>;
   }>();
+  const peopleReads = new Set<Set<string>>();
+  // A signed list result can resolve before its first row subscribes.
+  const listedPeople = new Set<string>();
   const profileObservers = new Set<ProfileObserver>();
   let revision = 0;
   let observationOrder = 0;
   let closed = false;
+
+  function awaitsStatus(id: string) {
+    if (peopleReads.size) return true;
+    for (const read of reads) if (read.server.has(id)) return true;
+    return false;
+  }
+
+  function forgetUnusedStatus(id: string) {
+    if (
+      !rows.get(id)?.profile &&
+      !statusViews.has(id) &&
+      !listedPeople.has(id) &&
+      !awaitsStatus(id)
+    )
+      statusChanges.delete(id);
+  }
+
+  function recordStatus(
+    id: string,
+    value: CustomUserStatusObservation,
+    fromEvent: boolean,
+  ) {
+    const previous = statusChanges.get(id);
+    const { updateAt, status } = value;
+    if (
+      updateAt <
+      Math.max(previous?.updateAt ?? -1, statusRevision(rows.get(id)?.profile))
+    )
+      return false;
+    if (
+      previous?.updateAt === updateAt &&
+      (!fromEvent ||
+        (previous.status?.emoji === status?.emoji &&
+          previous.status?.text === status?.text &&
+          previous.status?.expiresAt === status?.expiresAt))
+    )
+      return false;
+    statusChanges.set(id, value);
+    return true;
+  }
 
   function changed() {
     revision++;
@@ -199,7 +258,10 @@ export function createWarmAuthorProfiles() {
     );
     const excess = dormant.length - retainedProfiles;
     if (excess <= 0) return false;
-    for (const id of dormant.slice(0, excess)) rows.delete(id);
+    for (const id of dormant.slice(0, excess)) {
+      rows.delete(id);
+      forgetUnusedStatus(id);
+    }
     return true;
   }
 
@@ -392,6 +454,98 @@ export function createWarmAuthorProfiles() {
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    subscribeStatus(id: string, listener: () => void) {
+      statusViews.set(id, (statusViews.get(id) ?? 0) + 1);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        const views = statusViews.get(id);
+        if (views && views > 1) statusViews.set(id, views - 1);
+        else {
+          statusViews.delete(id);
+          forgetUnusedStatus(id);
+        }
+      };
+    },
+    mountedStatusIds: () => statusViews.keys(),
+    beginPeopleRead() {
+      const reader = new Set<string>();
+      if (!closed) peopleReads.add(reader);
+      return {
+        confirm(people: Iterable<StatusPerson>) {
+          if (!peopleReads.has(reader)) return [];
+          const requiresGrant: string[] = [];
+          let updated = false;
+          for (const { id, customStatus } of people) {
+            if (reader.has(id)) continue;
+            if (rows.get(id)?.profile === null) {
+              if (customStatus) requiresGrant.push(id);
+              continue;
+            }
+            if (customStatus)
+              updated = recordStatus(id, customStatus, false) || updated;
+            listedPeople.delete(id);
+            listedPeople.add(id);
+            if (listedPeople.size <= retainedProfiles) continue;
+            const first = listedPeople.values().next().value;
+            if (first === undefined) continue;
+            listedPeople.delete(first);
+          }
+          if (updated) changed();
+          return requiresGrant;
+        },
+        stop() {
+          if (peopleReads.delete(reader))
+            for (const id of statusChanges.keys()) forgetUnusedStatus(id);
+        },
+      };
+    },
+    statusFor(person: StatusPerson) {
+      const entry = rows.get(person.id);
+      const confirmed = entry?.profile;
+      if (
+        closed ||
+        confirmed === null ||
+        person.isBot ||
+        person.deleteAt ||
+        confirmed?.isBot ||
+        confirmed?.deleteAt
+      )
+        return null;
+      const latest =
+        statusRevision(confirmed) >= statusRevision(person)
+          ? confirmed
+          : person;
+      const change = statusChanges.get(person.id);
+      return change && change.updateAt >= statusRevision(latest)
+        ? change.status
+        : (latest?.customStatus?.status ?? null);
+    },
+    observeStatus(
+      id: string,
+      updateAt: number,
+      status: CustomUserStatus | null,
+    ) {
+      if (closed) return;
+      const entry = rows.get(id);
+      const event = { updateAt, status };
+      for (const { signedStatuses } of reads) {
+        if (
+          signedStatuses.has(id) &&
+          updateAt >= (signedStatuses.get(id)?.updateAt ?? -1)
+        )
+          signedStatuses.set(id, event);
+      }
+      if (
+        entry?.profile === null ||
+        (!entry?.profile &&
+          !statusViews.has(id) &&
+          !listedPeople.has(id) &&
+          !awaitsStatus(id))
+      )
+        return;
+      if (recordStatus(id, event, true)) changed();
     },
     observeConfirmedProfiles(observer: ProfileObserver) {
       if (closed) observer.close();
@@ -595,8 +749,12 @@ export function createWarmAuthorProfiles() {
       const entry = rows.get(id);
       return !!entry?.profile && entry.verifiedBy.has(receipt);
     },
-    begin(ids: readonly string[] | null) {
+    begin(ids: readonly string[] | null, signedIds: readonly string[] = []) {
       const readOrder = ++observationOrder;
+      const signedStatuses = new Map<
+        string,
+        CustomUserStatusObservation | undefined
+      >(signedIds.map((id) => [id, undefined]));
       const pending = {
         saved: new Map(ids?.map((id) => [id, false])),
         server: eligibleProfiles(ids),
@@ -606,6 +764,7 @@ export function createWarmAuthorProfiles() {
         cardDuringRead: new Map<string, bigint>(),
         deniedThrough: new Map<string, bigint>(),
         ownEdits: undefined as Map<string, OwnProfileEdits> | undefined,
+        signedStatuses,
       };
       const receipts = new Map<string, ProfileVisibility>();
       let aliasReceipt: Readonly<Record<string, string | null>> | undefined;
@@ -672,6 +831,28 @@ export function createWarmAuthorProfiles() {
           }
           updateCard(id, entry, details, order);
         },
+        publishStatuses(people: Iterable<StatusPerson>, order: bigint) {
+          if (!reads.has(pending)) return;
+          let updated = false;
+          for (const { id, customStatus } of people) {
+            const entry = rows.get(id);
+            if (
+              !entry?.profile ||
+              entry.grantedThrough === 0n ||
+              !receipts.has(id) ||
+              order <= entry.deniedThrough ||
+              order <= (pending.deniedThrough.get(id) ?? 0n)
+            )
+              continue;
+            // The grant governs access. Mattermost's revision orders the
+            // status independently of which request owns the saved name.
+            if (customStatus)
+              updated = recordStatus(id, customStatus, false) || updated;
+            const event = signedStatuses.get(id);
+            if (event) updated = recordStatus(id, event, true) || updated;
+          }
+          if (updated) changed();
+        },
         laterEditValues(id: string) {
           const entry = rows.get(id);
           const values: PatchUserRequest = {};
@@ -708,6 +889,11 @@ export function createWarmAuthorProfiles() {
             const order = BigInt(observation.deniedThrough);
             if (!order) continue;
             const entry = rows.get(id);
+            if (order > (entry?.deniedThrough ?? 0n)) {
+              for (const reader of peopleReads) reader.add(id);
+              listedPeople.delete(id);
+              if (statusChanges.delete(id)) changed();
+            }
             if (
               entry?.profile &&
               entry.grantedThrough > order &&
@@ -854,13 +1040,22 @@ export function createWarmAuthorProfiles() {
                 pending.ownEdits?.delete(id);
               }
               // Profile body observations carry no live contact metadata.
-              const profile =
+              let profile =
                 !candidate.cardDetails &&
                 !candidate.isBot &&
                 !candidate.deleteAt &&
                 prior?.profile.cardDetails
                   ? { ...candidate, cardDetails: prior.profile.cardDetails }
                   : candidate;
+              if (
+                observedSource === "saved" &&
+                candidate.customStatus === undefined &&
+                prior?.profile.customStatus !== undefined
+              )
+                profile = {
+                  ...profile,
+                  customStatus: prior.profile.customStatus,
+                };
               next = {
                 profile: ownEdits ? withOwnEdits(profile, ownEdits) : profile,
                 ownEdits,
@@ -876,6 +1071,7 @@ export function createWarmAuthorProfiles() {
               if (receipt) verifiedBy.add(receipt);
             } else if (lane === "server" || previousState?.profile === null) {
               next = { profile: null, deniedThrough: denial };
+              statusChanges.delete(id);
               for (const active of reads) active.ownEdits?.delete(id);
             }
             // Keep a known ID through a refusal so a later accepted exact grant can restore it.
@@ -964,7 +1160,8 @@ export function createWarmAuthorProfiles() {
         },
         stop() {
           pending.ownEdits?.clear();
-          reads.delete(pending);
+          if (reads.delete(pending))
+            for (const id of statusChanges.keys()) forgetUnusedStatus(id);
         },
       };
     },
@@ -974,6 +1171,10 @@ export function createWarmAuthorProfiles() {
       for (const pending of reads) pending.ownEdits?.clear();
       reads.clear();
       rows.clear();
+      statusChanges.clear();
+      statusViews.clear();
+      peopleReads.clear();
+      listedPeople.clear();
       mentionOwners.clear();
       visibleNames.clear();
       active.clear();
