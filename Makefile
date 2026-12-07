@@ -1,6 +1,6 @@
 export PATH := $(CURDIR)/.check-tools:$(PATH)
 
-.PHONY: check check-js check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-android-unit check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
+.PHONY: check check-js check-linux check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-android-unit check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
 check: check-js check-macos check-android check-contract check-mattermost
 
 check-js:
@@ -9,6 +9,11 @@ check-js:
 	node --test scripts/release-app-links.test.ts
 	npm test
 	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts src/channels/DraftAttachmentList.test.tsx src/channels/PublishedAttachments.test.tsx -t "Linux |opens a native account by installation|opens and reads a native draft document|a draft Markdown attachment|a bare file ID resolved to Markdown"
+
+check-linux:
+	TAURI_ENV_PLATFORM=linux npm run build
+	cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol
+	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 
 check-mattermost: check-mattermost-10.10.1 check-mattermost-12.1.0
 
