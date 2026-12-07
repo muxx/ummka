@@ -318,10 +318,6 @@ export function ImageStage({
       points.delete(e.pointerId);
       pinched = true;
     };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "ArrowLeft" && navigate("previous")) e.preventDefault();
-      else if (e.key === "ArrowRight" && navigate("next")) e.preventDefault();
-    };
     // The gallery may promote a sharper decoded image without changing photos.
     const frames = new MutationObserver(() => {
       if (scale > 1) paint();
@@ -331,8 +327,6 @@ export function ImageStage({
       childList: true,
       attributeFilter: ["hidden"],
     });
-    const dialog = box.closest("dialog");
-    dialog?.addEventListener("keydown", key);
     box.addEventListener("pointerdown", down);
     box.addEventListener("pointermove", move);
     box.addEventListener("pointerup", up);
@@ -340,7 +334,6 @@ export function ImageStage({
     box.addEventListener("click", click);
     return () => {
       frames.disconnect();
-      dialog?.removeEventListener("keydown", key);
       box.removeEventListener("pointerdown", down);
       box.removeEventListener("pointermove", move);
       box.removeEventListener("pointerup", up);
@@ -359,6 +352,9 @@ export function ImageStage({
             step[icon] && (
               <button
                 className={`media-action media-step ${icon}`}
+                aria-keyshortcuts={
+                  icon === "previous" ? "ArrowLeft" : "ArrowRight"
+                }
                 key={icon}
                 type="button"
                 aria-label={
