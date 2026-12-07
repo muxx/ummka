@@ -33,8 +33,14 @@ export function compactPostText(
 ): CompactPostText {
   const runs: Run[] = [];
   let length = 0;
-  let space = false;
+  let pendingSpace: Run | undefined;
   let link: Run["link"];
+
+  function separate(owner?: Run["link"]) {
+    // Keep the link of the first space when collapsing consecutive whitespace.
+    if (length)
+      pendingSpace ??= { text: " ", start: length, styles: plain, link: owner };
+  }
 
   function write(
     source: string,
@@ -43,13 +49,16 @@ export function compactPostText(
   ) {
     const normalized = source.replace(/\s+/gu, " ");
     const text = normalized.trim();
-    if (text) {
-      if (length && (space || normalized.startsWith(" ")))
-        runs.push({ text: " ", start: length++, styles: plain, link });
-      runs.push({ text, start: length, styles, token, link });
-      length += text.length;
-      space = normalized.endsWith(" ");
-    } else if (normalized) space = true;
+    if (normalized.startsWith(" ")) separate(link);
+    if (!text) return;
+    if (pendingSpace) {
+      runs.push(pendingSpace);
+      length++;
+      pendingSpace = undefined;
+    }
+    runs.push({ text, start: length, styles, token, link });
+    length += text.length;
+    if (normalized.endsWith(" ")) separate(link);
   }
 
   function readInlines(nodes: readonly PublishedInline[], styles = plain) {
@@ -69,13 +78,19 @@ export function compactPostText(
           write(node.text, [...styles, "code"]);
           break;
         case "lineBreak":
-          space = true;
+          separate(link);
           break;
-        case "linkLabel":
-          link = node;
+        case "linkLabel": {
+          const start = length;
+          const outerLink = link;
+          link ??= node;
           readInlines(node.children, styles);
-          link = undefined;
+          // A whitespace-only label leaves a separator without a focusable link.
+          if (length === start && pendingSpace?.link === node)
+            pendingSpace.link = undefined;
+          link = outerLink;
           break;
+        }
         default:
           readInlines(node.children, [...styles, node.kind]);
       }
@@ -105,7 +120,7 @@ export function compactPostText(
             for (const row of [block.header, ...block.rows]) {
               for (const cell of row) {
                 readInlines(cell);
-                space = true;
+                separate();
               }
             }
           }
@@ -118,7 +133,7 @@ export function compactPostText(
           }
           break;
       }
-      space = true;
+      separate();
     }
   }
 
