@@ -15,6 +15,7 @@ import {
   updatesFromGitHub,
   usesMacOSOverlay,
 } from "../build-platform";
+import { openDialog } from "../controls/open-dialog";
 import { useFocusOnRemoval } from "../controls/use-focus-on-removal";
 import type { EntryLanguage } from "../entry/language";
 import {
@@ -258,10 +259,7 @@ export function UpdateNotice({
   useEffect(() => {
     if (usesMacOSOverlay && check)
       return nativeUpdateMenu(language === "ru", () => {
-        setMenuDialog(
-          document.activeElement?.closest<HTMLDialogElement>("dialog[open]") ??
-            null,
-        );
+        setMenuDialog(openDialog());
         check("card");
       });
   }, [language, check]);

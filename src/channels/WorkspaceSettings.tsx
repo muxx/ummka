@@ -25,7 +25,11 @@ import type {
   ServerPolicy,
   WorkspacePreferences,
 } from "../mattermost/workspace-preferences";
-import { type SaveUpdateDrafts, UpdateSettings } from "../updates/AppUpdates";
+import {
+  type SaveUpdateDrafts,
+  UpdateSettings,
+  useInstallingUpdate,
+} from "../updates/AppUpdates";
 import { AccountNotificationSettings } from "./AccountNotificationSettings";
 import {
   AccountPreferenceSettings,
@@ -177,10 +181,12 @@ export default function WorkspaceSettings({
     security: new URL(workspace.serverUrl).host,
     app: `Ummka ${version}`,
   };
+  const installing = useInstallingUpdate();
   const returning = useRef<Section | null>(null);
   const nav = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   function back() {
+    if (installing) return;
     if (compact && active) {
       returning.current = active;
       select(null);
@@ -223,6 +229,7 @@ export default function WorkspaceSettings({
         {compact && active && (
           <button
             type="button"
+            disabled={installing}
             ref={backButton}
             aria-label={text.back}
             onClick={back}
@@ -231,7 +238,12 @@ export default function WorkspaceSettings({
           </button>
         )}
         <h2 id={id}>{compact && active ? text[active] : text.title}</h2>
-        <button type="button" aria-label={text.close} onClick={close}>
+        <button
+          type="button"
+          disabled={installing}
+          aria-label={text.close}
+          onClick={close}
+        >
           <AppearanceMark name="close" />
         </button>
       </header>
@@ -251,6 +263,7 @@ export default function WorkspaceSettings({
               <button
                 key={key}
                 type="button"
+                disabled={installing}
                 className="settings-tab"
                 data-section={key}
                 aria-label={text[key]}

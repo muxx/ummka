@@ -25,6 +25,7 @@
 }
 .profile-card-dialog .profile-card-body {
   grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
   padding: 0;
   overflow: clip;
@@ -179,7 +180,7 @@
 }
 .profile-card-dialog .profile-card-identity {
   margin: var(--profile-inset) var(--profile-inset) 0;
-  padding-inline-end: 36px;
+  padding-inline-end: var(--profile-controls-width, 36px);
 }
 .profile-card-dialog .profile-card-identity h3 {
   display: -webkit-box;
@@ -196,8 +197,4 @@
   .profile-card-dialog .profile-card-identity h3 {
     -webkit-line-clamp: 1;
   }
-}
-.profile-card-dialog:has(.profile-card-controls button ~ button)
-  .profile-card-identity {
-  padding-inline-end: 80px;
 }

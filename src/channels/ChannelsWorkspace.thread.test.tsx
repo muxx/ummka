@@ -19454,7 +19454,10 @@ test("native Check for Updates shows the workspace card and preserves the focuse
   expect(composer.value).toBe("Keep this draft");
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   const settings = await screen.findByRole("dialog");
-  within(settings).getByRole("button", { name: "Close" }).focus();
+  const closeSettings = within(settings).getByRole("button", { name: "Close" });
+  closeSettings.focus();
+  closeSettings.blur();
+  expect(document.activeElement).toBe(document.body);
   await act(async () => open());
   const nested = await within(settings).findByRole("region", {
     name: "Ummka updates",
@@ -19468,6 +19471,58 @@ test("native Check for Updates shows the workspace card and preserves the focuse
     await screen.findByRole("region", { name: "Ummka updates" }),
   ).toBeTruthy();
 });
+test("Settings keeps inline install progress reachable until the native installer settles", async () => {
+  const support = vi
+    .spyOn(buildPlatform, "updatesFromGitHub", "get")
+    .mockReturnValue(true);
+  const mac = vi
+    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+    .mockReturnValue(!isAndroid);
+  const menu = vi
+    .spyOn(updateClient, "nativeUpdateMenu")
+    .mockReturnValue(() => {});
+  const check = vi
+    .spyOn(updateClient, "checkUpdate")
+    .mockResolvedValue({ version: "0.1.6", downloaded: true });
+  const handoff = deferred<"installer">();
+  const install = vi
+    .spyOn(updateClient, "installUpdate")
+    .mockReturnValue(handoff.promise);
+  onTestFinished(() => {
+    support.mockRestore();
+    mac.mockRestore();
+    menu.mockRestore();
+    check.mockRestore();
+    install.mockRestore();
+  });
+  mount(true, true, { updateReady: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const form = await screen.findByRole("dialog");
+  const dialog = within(form);
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Application" }) ??
+      dialog.getByRole("button", { name: "Application" }),
+  );
+  fireEvent.click(
+    await dialog.findByRole("button", {
+      name: isAndroid ? "Install" : "Restart",
+    }),
+  );
+  await dialog.findByText("Installing update…");
+  const close = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Close",
+  });
+  expect(close.disabled).toBe(true);
+  fireEvent.click(close);
+  fireEvent(form, new Event("cancel", { cancelable: true }));
+  expect(form.isConnected).toBe(true);
+  expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
+  await act(async () => handoff.resolve("installer"));
+  expect(close.disabled).toBe(false);
+  fireEvent.click(close);
+  expect(form.isConnected).toBe(false);
+});
+
 test("the full-screen drawer covers update actions and a running install locks the drawer", async () => {
   const support = vi
     .spyOn(buildPlatform, "updatesFromGitHub", "get")
