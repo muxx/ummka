@@ -6,9 +6,10 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApplication, NSResponder, NSView, NSWindow, NSWindowButton,
-    NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
-    NSWindowDidMoveNotification, NSWindowStyleMask, NSWindowWillCloseNotification,
-    NSWindowWillEnterFullScreenNotification, NSWindowWillExitFullScreenNotification,
+    NSWindowDidChangeOcclusionStateNotification, NSWindowDidEnterFullScreenNotification,
+    NSWindowDidExitFullScreenNotification, NSWindowDidMoveNotification, NSWindowOcclusionState,
+    NSWindowStyleMask, NSWindowWillCloseNotification, NSWindowWillEnterFullScreenNotification,
+    NSWindowWillExitFullScreenNotification,
 };
 use objc2_foundation::{NSIntersectsRect, NSNotification, NSNotificationCenter, NSOperationQueue};
 use serde::Serialize;
@@ -76,7 +77,7 @@ enum Change {
     Entered,
     WillExit,
     Exited,
-    ButtonWindowMoved,
+    ButtonWindowChanged,
     Closed,
 }
 
@@ -130,7 +131,14 @@ fn controls_overlap(window: &NSWindow) -> bool {
     let Some(owner) = button.window() else {
         return false;
     };
-    if !owner.isVisible() || button.isHiddenOrHasHiddenAncestor() {
+    // AppKit sometimes leaves the button window ordered in with an unchanged
+    // frame while the fullscreen menu hides. Occlusion records that transition.
+    if !owner.isVisible()
+        || !owner
+            .occlusionState()
+            .contains(NSWindowOcclusionState::Visible)
+        || button.isHiddenOrHasHiddenAncestor()
+    {
         return false;
     }
     let content = window.convertRectToScreen(content.convertRect_toView(content.bounds(), None));
@@ -160,8 +168,8 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let center = NSNotificationCenter::defaultCenter();
     let queue = NSOperationQueue::mainQueue();
     let target: &AnyObject = native;
-    // These are static AppKit notification names. The move observer also receives
-    // events from the separate system window that hosts the fullscreen buttons.
+    // The global observers also receive events from the system window that
+    // hosts the fullscreen buttons.
     let sources = unsafe {
         [
             (
@@ -184,7 +192,16 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 Some(target),
                 Change::Exited,
             ),
-            (NSWindowDidMoveNotification, None, Change::ButtonWindowMoved),
+            (
+                NSWindowDidMoveNotification,
+                None,
+                Change::ButtonWindowChanged,
+            ),
+            (
+                NSWindowDidChangeOcclusionStateNotification,
+                None,
+                Change::ButtonWindowChanged,
+            ),
             (NSWindowWillCloseNotification, Some(target), Change::Closed),
         ]
     };
@@ -200,8 +217,10 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 if matches!(change, Change::Closed) {
                     return remove_observers();
                 }
-                let moved = matches!(change, Change::ButtonWindowMoved);
-                if moved && app.state::<WindowChrome>().0.lock().unwrap().mode == Chrome::Windowed {
+                let buttons_changed = matches!(change, Change::ButtonWindowChanged);
+                if buttons_changed
+                    && app.state::<WindowChrome>().0.lock().unwrap().mode == Chrome::Windowed
+                {
                     return;
                 }
                 let Ok(pointer) = window.ns_window() else {
@@ -243,7 +262,7 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                     _ => {}
                 }
 
-                if moved {
+                if buttons_changed {
                     let owner = native
                         .standardWindowButton(NSWindowButton::CloseButton)
                         .and_then(|button| button.window());
