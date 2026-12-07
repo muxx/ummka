@@ -28,6 +28,9 @@ GDK_BACKEND=x11 dbus-run-session -- timeout 60 cargo test --manifest-path src-ta
 GDK_BACKEND=x11 dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib \
     device_document::picker::linux_checks::open_and_cancel_local_documents -- --ignored --exact
 
+GDK_BACKEND=x11 dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib \
+    rest_ipc::tests::linux_draft_picker::main_webview_attaches_the_chosen_file -- --ignored --exact
+
 weston --backend=x11-backend.so --socket=export-test --idle-time=0 --no-config --log="$fixture/weston.log" &
 compositor=$!
 for _ in $(seq 1 100); do
