@@ -4,17 +4,13 @@ import {
   type UpdateUserCustomStatusRequest,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
-import { decodeCustomUserStatus } from "./custom-user-status.ts";
 import {
-  isMattermostEmojiName,
-  isMattermostId,
-  isMattermostTime,
-} from "./model-fields.ts";
+  decodeCustomUserStatus,
+  isStatusEmojiName,
+} from "./custom-user-status.ts";
+import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
-export type OwnCustomStatus = NonNullable<
-  ReturnType<typeof decodeCustomUserStatus>
->;
-export const statusDurations = [
+const statusDurations = [
   "",
   "thirty_minutes",
   "one_hour",
@@ -23,7 +19,6 @@ export const statusDurations = [
   "this_week",
   "date_and_time",
 ] as const;
-export type StatusDuration = (typeof statusDurations)[number];
 
 export async function readOwnCustomStatus(
   config: Configuration,
@@ -62,7 +57,7 @@ export async function writeOwnCustomStatus(
   if (value) {
     const { emoji, text, duration = "", expiresAt } = value;
     if (
-      !isMattermostEmojiName(emoji) ||
+      !isStatusEmojiName(emoji) ||
       typeof text !== "string" ||
       Array.from(text).length > 100 ||
       !statusDurations.some((item) => item === duration) ||

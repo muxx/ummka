@@ -11,6 +11,7 @@ import {
   type Reaction,
   ReactionsApi,
   ResponseError,
+  StatusApi,
   SystemApi,
   TeamsApi,
   type User,
@@ -1949,6 +1950,7 @@ test("opens a native account by installation and user ID", async () => {
     "readOwnAccountSecurity",
     "readOwnChannelJoinRequest",
     "readOwnChannelMembership",
+    "readOwnCustomStatus",
     "readOwnEmailInterval",
     "readOwnMentionGroups",
     "readOwnNotificationSettings",
@@ -2068,6 +2070,7 @@ test("opens a native account by installation and user ID", async () => {
     "viewChannel",
     "watchChannelLeave",
     "withdrawOwnChannelJoinRequest",
+    "writeOwnCustomStatus",
   ]);
   const changed = vi.fn();
   connection.presence.watch([userId], changed);
@@ -2078,6 +2081,50 @@ test("opens a native account by installation and user ID", async () => {
   expect(() => connection.presence.watch([userId], changed)).toThrow();
   expect(ipc).toHaveBeenNthCalledWith(2, "close_rest_connection", { rid: 9 });
   expect(ipc).toHaveBeenCalledTimes(2);
+});
+
+test("signed custom status writes and reads update the account observation", async () => {
+  const id = "u".repeat(26);
+  const emoji =
+    "people_holding_hands_medium_light_skin_tone_medium_light_skin_tone";
+  ipc.mockResolvedValueOnce(31);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    id,
+  );
+  const write = vi
+    .spyOn(StatusApi.prototype, "updateUserCustomStatus")
+    .mockResolvedValue({ status: "OK" });
+  const clear = vi
+    .spyOn(StatusApi.prototype, "unsetUserCustomStatus")
+    .mockResolvedValue({ status: "OK" });
+  const profile = vi
+    .spyOn(UsersApi.prototype, "getUser")
+    .mockResolvedValueOnce({
+      id,
+      updateAt: 12,
+      props: { customStatus: JSON.stringify({ emoji, text: "" }) },
+    })
+    .mockResolvedValueOnce({ id, updateAt: 13, props: {} });
+  try {
+    await account.writeOwnCustomStatus({ emoji, text: "" });
+    expect(write.mock.calls[0][0]).toEqual({
+      userId: "me",
+      updateUserCustomStatusRequest: { emoji, text: "" },
+    });
+    expect((await account.readOwnCustomStatus())?.status.emoji).toBe(emoji);
+    const store = accountProfilesFor(account.lifetime);
+    expect(store.statusFor({ id })?.emoji).toBe(emoji);
+    await account.writeOwnCustomStatus(null);
+    expect(clear.mock.calls[0][0]).toEqual({ userId: "me" });
+    expect(await account.readOwnCustomStatus()).toBeNull();
+    expect(store.statusFor({ id })).toBeNull();
+  } finally {
+    profile.mockRestore();
+    clear.mockRestore();
+    write.mockRestore();
+    await account.close();
+  }
 });
 
 test("recent emoji IPC uses the exact canonical variant and the current account handle", async () => {

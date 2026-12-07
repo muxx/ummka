@@ -1,4 +1,14 @@
+import longStandardNames from "../../vendor/emoji/long-names.json" with {
+  type: "json",
+};
 import { isMattermostEmojiName, isMattermostTime } from "./model-fields.ts";
+
+export function isStatusEmojiName(value: unknown): value is string {
+  return (
+    isMattermostEmojiName(value) ||
+    (typeof value === "string" && longStandardNames.includes(value))
+  );
+}
 
 export type CustomUserStatus = Readonly<{
   emoji: string;
@@ -33,7 +43,7 @@ export function decodeCustomUserStatus(value: unknown) {
     unknown
   >;
   const label = typeof text === "string" && text.trim() ? text : "";
-  const name = isMattermostEmojiName(emoji) ? emoji : "";
+  const name = isStatusEmojiName(emoji) ? emoji : "";
   if (!name && !label) return null;
   if (duration !== undefined && typeof duration !== "string") return null;
   const finite =

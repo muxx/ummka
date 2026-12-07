@@ -108,7 +108,8 @@ async function directory(path: string) {
   };
 }
 
-const [baseline, compatible, target, pickerTarget] = process.argv.slice(2);
+const [baseline, compatible, target, pickerTarget, longNamesTarget] =
+  process.argv.slice(2);
 const data = await directory(baseline);
 assert.deepEqual(
   await directory(compatible),
@@ -159,4 +160,16 @@ await writeFile(
     "}",
     "",
   ].join("\n"),
+);
+
+// The status projection is synchronous and loads before the full lazy emoji catalog.
+await writeFile(
+  longNamesTarget,
+  JSON.stringify(
+    data.rows.flatMap(([, ...names]) =>
+      names.filter((name) => name.length > 64),
+    ),
+    null,
+    2,
+  ) + "\n",
 );

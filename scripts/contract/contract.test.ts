@@ -3552,7 +3552,14 @@ test("emoji compatibility checks aliases, categories and variants before replaci
   const run = () =>
     spawnSync(
       process.execPath,
-      ["scripts/contract/standard-emoji.ts", baseline, other, target, picker],
+      [
+        "scripts/contract/standard-emoji.ts",
+        baseline,
+        other,
+        target,
+        picker,
+        `${target}.long.json`,
+      ],
       { encoding: "utf8" },
     );
   writeFileSync(baseline, JSON.stringify([standard, skinned]));

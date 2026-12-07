@@ -43,6 +43,14 @@ export async function checkCustomUserStatus(
       text: "On duty",
       expiresAt: expiresAt.getTime(),
     });
+    const longName =
+      "people_holding_hands_medium_light_skin_tone_medium_light_skin_tone";
+    await writeOwnCustomStatus(owner, { emoji: longName, text: "" });
+    assert.equal(
+      (await readOwnCustomStatus(owner, author.id)).status?.status.emoji,
+      longName,
+    );
+    assert.equal((await read())[0].customStatus?.status?.emoji, longName);
   } finally {
     await writeOwnCustomStatus(owner, null);
   }
