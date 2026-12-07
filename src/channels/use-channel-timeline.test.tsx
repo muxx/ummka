@@ -2063,6 +2063,18 @@ function catchUpHistory(length: number) {
   let refuses = false;
   native.readChannelWindow.mockImplementation(async (query) => {
     if (query.kind === "unread") return window(0, 1);
+    if (query.kind === "latest")
+      return saved === length
+        ? window(Math.max(0, saved - query.limit), saved - 1)
+        : null;
+    if (query.kind === "aroundFirst") {
+      const matching = posts
+        .slice(0, saved)
+        .filter(({ id }) => query.candidates.includes(id));
+      const candidate = query.newestFirst ? matching.at(-1) : matching[0];
+      const index = candidate && posts.indexOf(candidate);
+      return typeof index === "number" ? window(index, index) : null;
+    }
     if (query.kind !== "around") return null;
     const index = posts.findIndex(({ id }) => id === query.postId);
     if (index >= saved || index < 0) return null;
@@ -2089,6 +2101,9 @@ function catchUpHistory(length: number) {
     },
     refuse: (value: boolean) => {
       refuses = value;
+    },
+    save: (count: number) => {
+      saved = count;
     },
     visit: { userId: "me", lastViewedAt: 50 },
     requests: () =>
@@ -2175,5 +2190,81 @@ test.each(["hide", "leave"] as const)(
       held.resolve();
     });
     expect(requests()).toEqual([posts[1].id]);
+  },
+);
+
+test("jumps to the prefetched channel end using only the cache", async () => {
+  const { native, posts, visit, requests } = catchUpHistory(127);
+  const channel = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toHaveLength(3));
+  await act(async () => {});
+  expect(channel.result.current.page?.posts).toHaveLength(2);
+  await act(async () => {
+    expect(
+      await channel.result.current.loadLatest(new AbortController().signal),
+    ).toBe(posts.at(-1)?.id);
+  });
+  expect(channel.result.current.page?.posts).toEqual([...posts].reverse());
+  expect(channel.result.current.page?.gapsBefore).toBeUndefined();
+  expect(
+    native.refreshChannelHistory.mock.calls.map(([query]) => query.kind),
+  ).toEqual(["unread", "after", "after", "after"]);
+});
+
+test("jumps to the newest saved row offline without claiming the server end", async () => {
+  const { native, posts, visit, save } = catchUpHistory(127);
+  save(72);
+  const channel = open(native, { visit, online: false, visible: true });
+  await waitFor(() => expect(channel.result.current.savedNewer).toBe(true));
+  await act(async () => {
+    expect(
+      await channel.result.current.loadLatest(new AbortController().signal),
+    ).toBe(posts[71].id);
+  });
+  expect(channel.result.current.page?.posts).toEqual(
+    posts.slice(0, 72).reverse(),
+  );
+  expect(channel.result.current.page?.newer).toEqual({
+    kind: "more",
+    postId: posts[72].id,
+  });
+  await waitFor(() => expect(channel.result.current.savedNewer).toBe(false));
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+
+test.each(["arrives", "cancelled", "refused"] as const)(
+  "a signed latest page %s while the old window remains readable",
+  async (outcome) => {
+    const native = account();
+    const previous = page(root, old);
+    const latest = end(newer);
+    const combined = {
+      ...latest,
+      posts: [newer, root, old],
+      gapsBefore: [newer.id],
+    };
+    const accepted = deferred<{ kind: "applied" }>();
+    native.readChannelWindow.mockImplementation(
+      visitedWindows(combined, { unread: previous, latest }),
+    );
+    const channel = open(native, { visit: { userId: "me", lastViewedAt: 50 } });
+    await waitFor(() => expect(channel.result.current.status).toBe("ready"));
+    native.refreshChannelHistory.mockReturnValueOnce(accepted.promise);
+    const action = new AbortController();
+    const jumped = channel.result.current.loadLatest(action.signal);
+    expect(channel.result.current.page).toEqual(previous);
+    expect(native.refreshChannelHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "latest" }),
+      expect.any(AbortSignal),
+    );
+    if (outcome === "cancelled") action.abort();
+    await act(async () => {
+      if (outcome === "refused") accepted.reject(denied(503));
+      else accepted.resolve({ kind: "applied" });
+      expect(await jumped).toBe(outcome === "arrives" ? newer.id : null);
+    });
+    expect(channel.result.current.page).toEqual(
+      outcome === "arrives" ? combined : previous,
+    );
   },
 );

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { type Ref, useSyncExternalStore } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import type { LiveUnread } from "./live-unread.ts";
@@ -7,6 +7,8 @@ import { setTimelineScrollTop } from "./timeline-viewport.ts";
 const labels = {
   en: {
     jump: "New messages",
+    latest: "Jump to latest message",
+    saved: "Jump to last saved message",
     channel: "Unread messages",
     thread: "Unread replies",
     newPost: "New message below.",
@@ -16,6 +18,8 @@ const labels = {
   },
   ru: {
     jump: "Новые сообщения",
+    latest: "К последнему сообщению",
+    saved: "К последнему сохранённому сообщению",
     channel: "Непрочитанные сообщения",
     thread: "Непрочитанные ответы",
     newPost: "Новое сообщение ниже.",
@@ -91,29 +95,54 @@ export function LiveUnreadStatus({
   );
 }
 
-export function LiveUnreadJump({
+export function ChannelEndJump({
   language,
   jump,
+  mode,
+  pending,
+  onlyAway,
+  buttonRef,
 }: {
   language: EntryLanguage;
   jump: () => void;
+  mode: "jump" | "latest" | "saved";
+  pending: boolean;
+  onlyAway: boolean;
+  buttonRef: Ref<HTMLButtonElement>;
 }) {
+  const fresh = mode === "jump";
+  const label = labels[language][mode];
   return (
-    <button className="timeline-unread-jump" type="button" onClick={jump}>
-      <svg
-        width="18"
-        height="18"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.65"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M12 5v14m6-6-6 6-6-6" />
-      </svg>
-      {labels[language].jump}
+    <button
+      className="timeline-unread-jump"
+      type="button"
+      data-fresh={fresh || undefined}
+      data-only-away={onlyAway || undefined}
+      aria-label={fresh ? undefined : label}
+      title={fresh ? undefined : label}
+      aria-busy={pending || undefined}
+      aria-disabled={pending || undefined}
+      ref={buttonRef}
+      onClick={pending ? undefined : jump}
+    >
+      {pending ? (
+        <span className="timeline-jump-progress" aria-hidden="true" />
+      ) : (
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 5v14m6-6-6 6-6-6" />
+        </svg>
+      )}
+      {fresh && label}
     </button>
   );
 }

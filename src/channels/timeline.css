@@ -590,17 +590,49 @@
   justify-content: center;
   gap: 6px;
   min-height: 34px;
-  padding: 0 14px 0 11px;
-  border: 1px solid var(--accent);
-  border-radius: 17px;
-  background: var(--accent);
+  min-width: 34px;
+  padding: 0;
+  border: 1px solid var(--divider);
+  border-radius: 999px;
+  background: var(--canvas);
   box-shadow: 0 2px 8px #06183924;
-  color: var(--canvas);
+  color: var(--accent);
   font: inherit;
   font-size: 0.78rem;
   font-weight: 650;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.timeline-frame > .timeline-unread-jump[data-fresh] {
+  padding: 0 14px 0 11px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--canvas);
+}
+
+.timeline-frame > .timeline-unread-jump[hidden] {
+  display: none;
+}
+
+.timeline-jump-progress {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--divider);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .timeline-jump-progress {
+    animation: timeline-jump-progress 0.8s linear infinite;
+  }
+}
+
+@keyframes timeline-jump-progress {
+  to {
+    transform: rotate(1turn);
+  }
 }
 
 .timeline-unread-divider {
@@ -629,10 +661,10 @@
   clip-path: inset(50%);
 }
 
-@media (max-width: 740px) {
+@media (max-width: 740px), (pointer: coarse) {
   .timeline-frame > .timeline-unread-jump {
     min-height: 44px;
-    border-radius: 22px;
+    min-width: 44px;
   }
 }
 

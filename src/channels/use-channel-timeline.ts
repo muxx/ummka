@@ -78,6 +78,7 @@ export function useChannelTimeline(
     retry: reader.retry,
     loadEdge: reader.loadEdge,
     loadUnread: reader.loadUnread,
+    loadLatest: reader.loadLatest,
     showLatest: reader.showLatest,
   };
 }

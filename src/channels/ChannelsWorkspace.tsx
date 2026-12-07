@@ -6526,6 +6526,9 @@ export function ChannelsWorkspace({
               viewport={timeline.viewport}
               unread={channelUnread}
               onOpenUnread={timeline.loadUnread}
+              onLoadLatest={timeline.loadLatest}
+              onLatestError={reportFeedback}
+              savedNewer={timeline.savedNewer}
               channelId={chosen}
               connection={connection}
               latest={timeline.latest}

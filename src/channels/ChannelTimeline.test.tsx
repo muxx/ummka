@@ -2573,3 +2573,90 @@ test("a held scrollbar can reverse after a failed page and leaves the failed edg
     ["newer", "last"],
   ]);
 });
+
+test("the neutral jump focuses the latest row and hides at the end", () => {
+  const load = vi.fn<(signal: AbortSignal) => Promise<string | null>>();
+  render(
+    <ChannelTimeline
+      {...base}
+      page={page(post("latest", 2), post("older", 1))}
+      onLoadLatest={load}
+    />,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 800 },
+    clientHeight: { value: 300 },
+  });
+  setTimelineScrollTop(pane, 50);
+  fireEvent.scroll(pane);
+  const jump = screen.getByRole("button", { name: "Jump to latest message" });
+  jump.focus();
+  fireEvent.click(jump);
+  expect(document.activeElement).toBe(
+    screen.getByText("latest").closest("article"),
+  );
+  expect(
+    screen.queryByRole("button", { name: "Jump to latest message" }),
+  ).toBeNull();
+  expect(load).not.toHaveBeenCalled();
+});
+
+test.each(["cancel", "success", "failure"] as const)(
+  "a pending jump can %s without losing the reading controls",
+  async (outcome) => {
+    let finish!: (id: string | null) => void;
+    const load = vi.fn(
+      (_signal: AbortSignal) =>
+        new Promise<string | null>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const fail = vi.fn();
+    const partial = {
+      ...page(post("older", 1)),
+      newer: { kind: "more" as const, postId: "latest" },
+    };
+    const show = (value: LocalChannelWindow) => (
+      <ChannelTimeline
+        {...base}
+        page={value}
+        onLoadLatest={load}
+        onLatestError={fail}
+      />
+    );
+    const view = render(show(partial));
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    Object.defineProperties(pane, {
+      scrollHeight: { value: 800 },
+      clientHeight: { value: 300 },
+    });
+    setTimelineScrollTop(pane, 50);
+    const jump = screen.getByRole("button", { name: "Jump to latest message" });
+    jump.focus();
+    fireEvent.click(jump);
+    expect(jump.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(jump);
+    expect(load).toHaveBeenCalledOnce();
+    if (outcome === "cancel") {
+      fireEvent.wheel(pane, { deltaY: 72 });
+      expect(load.mock.calls[0][0].aborted).toBe(true);
+    } else if (outcome === "success") {
+      view.rerender(show(page(post("latest", 2), post("older", 1))));
+    }
+    await act(async () => finish(outcome === "failure" ? null : "latest"));
+    if (outcome === "success") {
+      expect(document.activeElement).toBe(
+        screen.getByText("latest").closest("article"),
+      );
+      expect(
+        screen.queryByRole("button", { name: "Jump to latest message" }),
+      ).toBeNull();
+    } else {
+      expect(jump.getAttribute("aria-busy")).toBeNull();
+      expect(document.activeElement).toBe(jump);
+      expect(pane.scrollTop).toBe(50);
+    }
+    expect(fail).toHaveBeenCalledTimes(outcome === "failure" ? 1 : 0);
+  },
+);

@@ -18,6 +18,7 @@ import {
 import {
   readCommittedTimeline,
   readRevisitedTimeline,
+  readSavedTimelineEnd,
 } from "./timeline-reprojection.ts";
 import {
   isTimelineAtEnd,
@@ -138,6 +139,7 @@ type Snapshot = {
   firstInaccessiblePostTime: number;
   latest: boolean;
   canRetry: boolean;
+  savedNewer?: boolean;
 };
 
 function empty(status: Status, latest = false, canRetry = true): Snapshot {
@@ -234,8 +236,12 @@ export function createTimelineReader(
   let prefetchedEnd = false;
   let prefetch: Prefetch | undefined;
   let pending:
-    | { controller: AbortController; request: "channel" | "unread" | Edge }
+    | {
+        controller: AbortController;
+        request: "channel" | "unread" | "latest" | Edge;
+      }
     | undefined;
+  let savedEndCheck: AbortController | undefined;
   let checkingSavedCounts: AbortController | undefined;
   let paged = false;
   let pane: HTMLElement | null = null;
@@ -254,6 +260,66 @@ export function createTimelineReader(
   let projection: AbortController | undefined;
   let changed = false;
   let retryChange = false;
+
+  function checkSavedEnd() {
+    savedEndCheck?.abort();
+    const post = state.page?.posts[0];
+    if (
+      !post ||
+      !visible ||
+      online !== false ||
+      !channelId ||
+      collapsedThreads === null ||
+      state.page?.newer.kind === "end" ||
+      !state.canRetry
+    )
+      return;
+    const scope = { channelId, collapsedThreads };
+    const operation = new AbortController();
+    savedEndCheck = operation;
+    async function check(postId: string) {
+      try {
+        const [near, recent] = await Promise.all([
+          account.readChannelWindow({
+            ...scope,
+            kind: "around",
+            postId,
+            newer: 1,
+            older: 0,
+          }),
+          account.readChannelWindow({ ...scope, kind: "latest", limit: 1 }),
+        ]);
+        if (operation.signal.aborted) return;
+        const other = recent?.posts[0]?.id;
+        const savedNewer =
+          (near?.posts.length ?? 0) > 1 ||
+          Boolean(
+            other &&
+              other !== postId &&
+              (
+                await account.readChannelWindow({
+                  ...scope,
+                  kind: "aroundFirst",
+                  candidates: [postId, other],
+                  newestFirst: true,
+                  newer: 0,
+                  older: 0,
+                })
+              )?.posts[0]?.id === other,
+          );
+        if (
+          !operation.signal.aborted &&
+          savedNewer !== Boolean(state.savedNewer)
+        )
+          publish({ ...state, savedNewer });
+      } catch {
+        // The current page remains usable if probing its saved edge fails.
+      } finally {
+        if (savedEndCheck === operation) savedEndCheck = undefined;
+      }
+    }
+    void check(post.id);
+  }
 
   function interruptPrefetch(postId?: string) {
     if (!prefetch) return;
@@ -598,8 +664,10 @@ export function createTimelineReader(
           delete edges[key];
       } else if (!next.page?.gapsBefore?.includes(key)) delete edges[key];
     }
-    state = { ...next, edges };
+    const pageChanged = next.page !== state.page;
+    state = { ...next, edges, savedNewer: !pageChanged && next.savedNewer };
     for (const listener of listeners) listener();
+    if (pageChanged) checkSavedEnd();
   }
 
   function applyReactions(reaction: ReactionPublication) {
@@ -1069,6 +1137,7 @@ export function createTimelineReader(
     setVisible(next: boolean) {
       if (visible === next) return;
       visible = next;
+      checkSavedEnd();
       if (next) startPrefetch();
       else interruptPrefetch();
     },
@@ -1080,6 +1149,11 @@ export function createTimelineReader(
         checkingSavedCounts?.abort();
         interruptPrefetch();
       } else prefetchFailed = false;
+      checkSavedEnd();
+      if (pending?.request === "latest") {
+        if (!next) pending.controller.abort();
+        return;
+      }
       const activeEdge = pending?.request;
       if (typeof activeEdge === "object") {
         if (!next) {
@@ -1120,6 +1194,7 @@ export function createTimelineReader(
     stop() {
       online = undefined;
       interruptPrefetch();
+      savedEndCheck?.abort();
       changed = false;
       resize?.disconnect();
       resize = undefined;
@@ -1130,6 +1205,7 @@ export function createTimelineReader(
     },
     denyAccess() {
       interruptPrefetch();
+      savedEndCheck?.abort();
       changed = false;
       retryChange = false;
       projection?.abort();
@@ -1153,6 +1229,99 @@ export function createTimelineReader(
       paged = false;
       publish(empty("loading", true));
       return read();
+    },
+    async loadLatest(request: AbortSignal): Promise<string | null> {
+      const previous = state.page;
+      if (
+        !previous ||
+        !state.canRetry ||
+        !channelId ||
+        collapsedThreads === null ||
+        online === undefined ||
+        request.aborted ||
+        pending?.request === "latest"
+      )
+        return null;
+      interruptPrefetch();
+      checkingSavedCounts?.abort();
+      pending?.controller.abort();
+      projection?.abort();
+      const operation = new AbortController();
+      const cancel = () => {
+        operation.abort();
+        if (pending?.controller === operation) pending = undefined;
+      };
+      request.addEventListener("abort", cancel, { once: true });
+      pending = { controller: operation, request: "latest" };
+      const { signal } = operation;
+      const scope = { channelId, collapsedThreads };
+      if (Object.keys(state.edges).length || state.status === "refreshing")
+        publish({ ...state, edges: {}, status: online ? "ready" : "offline" });
+      try {
+        if (online && !prefetchedEnd) {
+          const result = await account.refreshChannelHistory(
+            { ...scope, kind: "latest", perPage: channelPageSize },
+            signal,
+          );
+          signal.throwIfAborted();
+          if (result.kind === "inaccessible") {
+            clearPage("inaccessible", result.firstInaccessiblePostTime);
+            return null;
+          }
+          if (result.kind === "applied" && result.firstInaccessiblePostTime)
+            restrictHistory({
+              kind: "cutoff",
+              time: result.firstInaccessiblePostTime,
+            });
+        }
+        const page = online
+          ? (
+              await readCommittedTimeline(
+                account,
+                scope,
+                "latest",
+                signal,
+                previous,
+              )
+            ).page
+          : await readSavedTimelineEnd(account, scope, previous, signal);
+        signal.throwIfAborted();
+        if (!page?.posts.length || (online && page.newer.kind !== "end"))
+          return null;
+        // The route may still have a Back destination. Release only this
+        // reader's focused window so late refreshes cannot land on it again.
+        target = undefined;
+        restored = undefined;
+        returnPlace = undefined;
+        paged = true;
+        prefetchedEnd ||= online;
+        publish({
+          ...state,
+          status: online ? "ready" : "offline",
+          page,
+          focus: null,
+          latest: page.newer.kind === "end",
+          notice: null,
+          firstInaccessiblePostTime: page.firstInaccessiblePostTime,
+        });
+        return state.page?.posts[0]?.id ?? null;
+      } catch (error) {
+        if (!signal.aborted) {
+          const failure = workspaceFailure(error, "network");
+          if (
+            failure === "forbidden" ||
+            failure === "session" ||
+            failure === "unauthorized"
+          )
+            clearPage(failure);
+        }
+        return null;
+      } finally {
+        request.removeEventListener("abort", cancel);
+        if (pending?.controller === operation) pending = undefined;
+        if (changed) void readChanges();
+        startPrefetch();
+      }
     },
     async loadUnread(candidates: readonly string[]) {
       if (

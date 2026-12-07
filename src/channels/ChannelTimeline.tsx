@@ -3,6 +3,7 @@ import {
   createRef,
   Fragment,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -20,9 +21,9 @@ import {
   historyPageError,
 } from "./HistoryPageEdge.tsx";
 import {
+  ChannelEndJump,
   focusLiveUnread,
   LiveUnreadDivider,
-  LiveUnreadJump,
   LiveUnreadStatus,
   useLiveUnread,
 } from "./LiveUnread.tsx";
@@ -95,6 +96,7 @@ const copy = {
     newer: "Later messages have not been loaded.",
     readOlder: "Show earlier messages",
     readNewer: "Show later messages",
+    latestFailed: "Couldn’t load the latest messages.",
   },
   ru: {
     history: "Сообщения канала",
@@ -116,6 +118,7 @@ const copy = {
     newer: "Лента ниже ещё не загружена.",
     readOlder: "Показать более ранние сообщения",
     readNewer: "Показать более новые сообщения",
+    latestFailed: "Последние сообщения не загрузились.",
   },
 } as const;
 const noEdgeReads: TimelineEdgeReads = {};
@@ -147,6 +150,9 @@ export type TimelineProps = {
   waitingMessage?: string;
   unread?: LiveUnread;
   onOpenUnread?: (candidates: readonly string[]) => Promise<boolean>;
+  onLoadLatest?: (signal: AbortSignal) => Promise<string | null>;
+  onLatestError?: (message: string) => void;
+  savedNewer?: boolean;
 };
 
 type ScrollProps = {
@@ -162,6 +168,7 @@ type ScrollProps = {
   restoredPosition?: TimelineProps["restoredPosition"];
   unread?: LiveUnread;
   jump?: ReactNode;
+  onScrollIntent?: () => void;
 };
 type ReadingSnapshot = {
   place: TimelinePlace | null;
@@ -221,8 +228,11 @@ class TimelineScroller extends Component<ScrollProps> {
   private readAtRest(target: EventTarget | null, delta: number) {
     const pane = this.pane.current;
     if (!pane || !(target instanceof Node) || !pane.contains(target)) return;
+    const direction = delta < 0 ? "older" : "newer";
+    if (!chainsToChannel(pane, target, direction)) return;
+    this.props.onScrollIntent?.();
     this.finishFocusScroll();
-    this.requestNearEdge(pane, delta < 0 ? "older" : "newer", 1, target);
+    this.requestNearEdge(pane, direction, 1, target);
   }
 
   private requestNearEdge(
@@ -235,11 +245,7 @@ class TimelineScroller extends Component<ScrollProps> {
       direction === "older"
         ? pane.scrollTop
         : pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-    if (
-      edgeLoading(this.props.edgeReads) ||
-      (inputTarget && !chainsToChannel(pane, inputTarget, direction))
-    )
-      return;
+    if (edgeLoading(this.props.edgeReads)) return;
     const duplicate = (side: TimelineDirection, id: string) =>
       !inputTarget &&
       this.lastScrollEdge?.direction === side &&
@@ -345,6 +351,24 @@ class TimelineScroller extends Component<ScrollProps> {
     this.lastCorrection = undefined;
     this.followedEndAt = undefined;
     return true;
+  }
+  jumpToEnd(moveFocus: boolean, postId = this.props.page?.posts[0]?.id) {
+    const pane = this.pane.current;
+    if (!pane) return;
+    this.cancelArrival();
+    this.lastCorrection = undefined;
+    setTimelineScrollTop(pane, pane.scrollHeight);
+    this.followedEndAt = this.props.historical ? undefined : pane.scrollTop;
+    if (moveFocus) {
+      const row =
+        postId &&
+        pane.querySelector<HTMLElement>(
+          `article[data-post-id="${CSS.escape(postId)}"]`,
+        );
+      (row || pane).focus({ preventScroll: true });
+    }
+    this.rememberReading(pane);
+    this.observeUnread();
   }
   private restoredRequest?: number;
   private hiddenPlace: ReadingSnapshot | undefined = { place: null };
@@ -642,6 +666,17 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private observeUnread = () => {
     const pane = this.pane.current;
+    const jump = this.frame.current?.querySelector<HTMLButtonElement>(
+      ".timeline-unread-jump",
+    );
+    if (pane && jump) {
+      const hide =
+        jump.hasAttribute("data-only-away") &&
+        pane.scrollHeight - pane.clientHeight - pane.scrollTop < 180;
+      if (hide && document.activeElement === jump)
+        pane.focus({ preventScroll: true });
+      jump.hidden = hide;
+    }
     const { page, unread } = this.props;
     if (!page || !unread) return;
     const position = unreadViewportPosition(pane, "channel");
@@ -872,12 +907,14 @@ class TimelineScroller extends Component<ScrollProps> {
               );
               return;
             }
-            if (movement && this.focusFrame === undefined)
+            if (movement && this.focusFrame === undefined) {
+              this.props.onScrollIntent?.();
               this.requestNearEdge(
                 pane,
                 movement < 0 ? "older" : "newer",
                 pane.clientHeight / 2,
               );
+            }
             if (previous !== top) this.rememberReading(pane);
             this.observeUnread();
           }}
@@ -921,8 +958,33 @@ export function ChannelTimeline({
   waitingMessage,
   unread,
   onOpenUnread,
+  onLoadLatest,
+  onLatestError,
+  savedNewer,
 }: TimelineProps) {
   const scroller = useRef<TimelineScroller>(null);
+  const jumpButton = useRef<HTMLButtonElement>(null);
+  const [jumping, setJumping] = useState(false);
+  const [latestLanding, setLatestLanding] = useState<string>();
+  const latestJump = useRef<{
+    controller: AbortController;
+    load: NonNullable<TimelineProps["onLoadLatest"]>;
+  }>(undefined);
+  const cancelLatestJump = useCallback(() => {
+    if (!latestJump.current) return;
+    latestJump.current.controller.abort();
+    latestJump.current = undefined;
+    setJumping(false);
+    setLatestLanding(undefined);
+  }, []);
+  useLayoutEffect(() => {
+    if (
+      latestJump.current &&
+      (!visible || latestJump.current.load !== onLoadLatest)
+    )
+      cancelLatestJump();
+  }, [visible, onLoadLatest, cancelLatestJump]);
+  useLayoutEffect(() => () => latestJump.current?.controller.abort(), []);
   const personal = usePrivateMessageWindow(
     { channelId },
     page?.newer.kind === "end" ? scroller : undefined,
@@ -989,7 +1051,9 @@ export function ChannelTimeline({
         ? edgeReads[direction]
         : undefined;
     const action =
-      edge.kind === "more" && onReadEdge
+      edge.kind === "more" &&
+      onReadEdge &&
+      (direction !== "newer" || !offline || !onLoadLatest || savedNewer)
         ? {
             label: direction === "older" ? text.readOlder : text.readNewer,
             busy: edgeLoading(edgeReads),
@@ -1067,6 +1131,63 @@ export function ChannelTimeline({
     setUnreadLanding(undefined);
   }, [ordered, unread, unreadLanding]);
 
+  useLayoutEffect(() => {
+    if (!latestLanding || !latestJump.current) return;
+    if (page?.posts.some(({ id }) => id === latestLanding))
+      scroller.current?.jumpToEnd(
+        document.activeElement === jumpButton.current,
+        latestLanding,
+      );
+    latestJump.current = undefined;
+    setJumping(false);
+    setLatestLanding(undefined);
+  }, [latestLanding, page]);
+
+  const atLatest = page?.newer.kind === "end";
+  const hasLater = !atLatest && (!offline || savedNewer);
+  const fresh = Boolean(live.first) && !jumping;
+  const showEndJump =
+    visible && (fresh || jumping || (onLoadLatest && page?.posts.length));
+  async function jumpToLatest() {
+    if (atLatest || (offline && !savedNewer)) {
+      scroller.current?.jumpToEnd(
+        document.activeElement === jumpButton.current,
+      );
+      return;
+    }
+    if (!onLoadLatest || latestJump.current) return;
+    const controller = new AbortController();
+    latestJump.current = { controller, load: onLoadLatest };
+    setJumping(true);
+    const id = await onLoadLatest(controller.signal);
+    if (controller.signal.aborted) return;
+    if (id) setLatestLanding(id);
+    else {
+      latestJump.current = undefined;
+      setJumping(false);
+      onLatestError?.(text.latestFailed);
+    }
+  }
+  async function jumpToUnread() {
+    if (!unread) return;
+    const { fresh } = unread.getSnapshot();
+    if (!fresh.size) return;
+    const mounted = ordered.filter((row) => !row.outgoing && fresh.has(row.id));
+    const first = mounted[0];
+    // When every older or same-time candidate is mounted, its DOM order
+    // already reflects the committed timeline.
+    const mountedIds = new Set(mounted.map(({ id }) => id));
+    const missingEarlier =
+      first &&
+      [...fresh].some(
+        ([id, stamp]) =>
+          stamp.createAt <= first.createAt && !mountedIds.has(id),
+      );
+    if (first && !missingEarlier && scroller.current?.focusUnread(first.id))
+      unread.dismissJump(fresh);
+    else if (await onOpenUnread?.([...fresh.keys()]))
+      setUnreadLanding({ unread, fresh });
+  }
   const empty =
     page?.older.kind === "end" && page.newer.kind === "end" && !limited;
   return (
@@ -1089,44 +1210,25 @@ export function ChannelTimeline({
         page={page}
         edgeReads={edgeReads}
         onAutoPage={onReadEdge}
+        onScrollIntent={cancelLatestJump}
         messages={ordered}
         historical={!!page && page.newer.kind !== "end"}
         unread={unread}
         jump={
           <>
             <LiveUnreadStatus language={locale} count={live.count} />
-            {live.first && (
-              <LiveUnreadJump
+            {showEndJump ? (
+              <ChannelEndJump
                 language={locale}
-                jump={async () => {
-                  if (!unread) return;
-                  const { fresh } = unread.getSnapshot();
-                  if (!fresh.size) return;
-                  const mounted = ordered.filter(
-                    (row) => !row.outgoing && fresh.has(row.id),
-                  );
-                  const first = mounted[0];
-                  // When every older or same-time candidate is mounted, its DOM
-                  // order already reflects the committed timeline.
-                  const mountedIds = new Set(mounted.map(({ id }) => id));
-                  const missingEarlier =
-                    first &&
-                    [...fresh].some(
-                      ([id, stamp]) =>
-                        stamp.createAt <= first.createAt && !mountedIds.has(id),
-                    );
-                  if (
-                    first &&
-                    !missingEarlier &&
-                    scroller.current?.focusUnread(first.id)
-                  ) {
-                    unread.dismissJump(fresh);
-                  } else if (await onOpenUnread?.([...fresh.keys()])) {
-                    setUnreadLanding({ unread, fresh });
-                  }
-                }}
+                mode={
+                  fresh ? "jump" : offline && !atLatest ? "saved" : "latest"
+                }
+                pending={jumping}
+                onlyAway={!fresh && !jumping && !hasLater}
+                buttonRef={jumpButton}
+                jump={fresh ? jumpToUnread : jumpToLatest}
               />
-            )}
+            ) : null}
           </>
         }
       >

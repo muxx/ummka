@@ -106,6 +106,43 @@ export async function readCommittedTimeline(
   return { page: null, positionLost: true };
 }
 
+// A disconnected visit may have saved more rows without reaching the
+// SQLite window marked recent. Read its confirmed neighbors up to that edge.
+export async function readSavedTimelineEnd(
+  account: TimelineAccount,
+  scope: { channelId: string; collapsedThreads: boolean },
+  previous: LocalChannelWindow,
+  signal: AbortSignal,
+) {
+  const recent = await readCommittedTimeline(
+    account,
+    scope,
+    "latest",
+    signal,
+    previous,
+  );
+  const visited = recent.page ?? previous;
+  let last = visited;
+  while (last.newer.kind === "more") {
+    const anchor = last.posts[0];
+    if (!anchor) break;
+    const page = await account.readChannelWindow({
+      ...scope,
+      kind: "around",
+      postId: anchor.id,
+      newer: channelPageSize,
+      older: 0,
+    });
+    signal.throwIfAborted();
+    if (!page || page.posts.at(-1)?.id !== anchor.id || page.posts.length < 2)
+      break;
+    last = page;
+  }
+  return last === visited
+    ? visited
+    : readVisitedSpan(account, scope, last, visited, signal);
+}
+
 // A saved scroll position can be well outside the latest server page.
 export async function readRevisitedTimeline(
   account: TimelineAccount,
