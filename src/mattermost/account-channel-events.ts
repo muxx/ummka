@@ -123,6 +123,14 @@ export type ChannelEventNotice =
     };
 
 type Packet =
+  | {
+      kind: "activity";
+      generation: number;
+      notice: Extract<
+        ChannelEventNotice,
+        { kind: "postActivity" | "followedThreadsChanged" }
+      >;
+    }
   | { kind: "reader"; generation: number; active: boolean }
   | {
       kind: "notice";
@@ -175,6 +183,7 @@ async function observe(
   onAudience?: (change: ChannelAudienceChange, revision: number) => void,
   onReader?: (active: boolean) => void,
   postedAck?: boolean,
+  liveActivity?: boolean,
 ) {
   if (signal.aborted) return;
   let active = available();
@@ -192,9 +201,11 @@ async function observe(
     audienceRevision = 0;
     onSocket?.(next);
   }
+  let activityScope = new AbortController();
   let current: { receipt: string; attempt: AbortController } | undefined;
   let closed: Promise<void> | undefined;
   function close() {
+    activityScope.abort();
     current?.attempt.abort();
     onReader?.(false);
     publishSocket(null);
@@ -219,6 +230,8 @@ async function observe(
     const next = available();
     if (active === next || closed) return;
     active = next;
+    activityScope.abort();
+    activityScope = new AbortController();
     current?.attempt.abort();
     onReader?.(false);
     publishSocket(null);
@@ -237,6 +250,13 @@ async function observe(
     }
     if (closed || !active || signal.aborted || generation !== packet.generation)
       return;
+    if (packet.kind === "activity") {
+      const delivery = activityScope.signal;
+      void apply(packet.notice, delivery).catch((error) => {
+        if (!delivery.aborted) fail(error);
+      });
+      return;
+    }
     if (packet.kind === "reader") {
       onReader?.(packet.active);
       return;
@@ -314,7 +334,10 @@ async function observe(
             notice.kind === "ownPostReminderReceipt"
               ? notice.receiptId
               : undefined;
-          if (receiptId === undefined || !reminderReceipts.has(receiptId)) {
+          if (
+            !(liveActivity && notice.kind === "followedThreadsChanged") &&
+            (receiptId === undefined || !reminderReceipts.has(receiptId))
+          ) {
             await apply(
               notice.kind === "typing"
                 ? {
@@ -322,7 +345,9 @@ async function observe(
                     ageMs:
                       notice.ageMs + Math.trunc(performance.now() - receivedAt),
                   }
-                : notice,
+                : liveActivity && notice.kind === "posts"
+                  ? { ...notice, activityDelivered: true }
+                  : notice,
               delivery,
             );
             if (!delivery.aborted && receiptId !== undefined) {
@@ -362,6 +387,7 @@ async function observe(
     const stream = invoke<void>("run_channel_observer", {
       ...owner,
       ...(postedAck && { postedAck }),
+      ...(liveActivity && { liveActivity }),
       events: new Channel(receive),
     });
     await Promise.race([stream, failure]);
@@ -389,6 +415,7 @@ export function accountChannelEvents(rid: number) {
     onAudience?: (change: ChannelAudienceChange) => void,
     onReader?: (active: boolean) => void,
     postedAck?: boolean,
+    liveActivity?: boolean,
   ): Promise<void> {
     if (signal.aborted) return Promise.resolve();
     const previous = current;
@@ -417,6 +444,7 @@ export function accountChannelEvents(rid: number) {
         },
         onReader,
         postedAck,
+        liveActivity,
       );
     })().finally(() => {
       if (current?.done === done) current = undefined;

@@ -65,8 +65,29 @@ pub(crate) enum Notice {
 }
 
 #[derive(Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum WorkspaceActivity {
+    PostActivity {
+        channel_ids: Vec<String>,
+        deleted_reply: bool,
+    },
+    FollowedThreadsChanged {
+        #[serde(flatten)]
+        change: FollowedThreadChange,
+    },
+}
+
+#[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum EventPacket {
+    Activity {
+        generation: u32,
+        notice: WorkspaceActivity,
+    },
     Reader {
         generation: u32,
         active: bool,
@@ -524,6 +545,7 @@ enum Address {
 }
 
 struct WindowSink {
+    live_activity: bool,
     started: Instant,
     account: Account,
     sessions: AccountSessions,
@@ -534,6 +556,25 @@ struct WindowSink {
 }
 
 impl WindowSink {
+    fn workspace_activity(&self, notice: WorkspaceActivity) -> Result<(), EventConnectionError> {
+        let generation = {
+            let mut window = self.owner.events.lock().unwrap();
+            if !window.allowed {
+                return Ok(());
+            }
+            let Some(listener) = window.current(&self.observer) else {
+                return Ok(());
+            };
+            if !listener.available {
+                return Ok(());
+            }
+            listener.generation
+        };
+        self.events
+            .send(EventPacket::Activity { generation, notice })
+            .map_err(|_| EventConnectionError::ConsumerUnavailable)
+    }
+
     fn audience_changed(&self, change: ChannelAudienceChange) -> Result<(), EventConnectionError> {
         let packet = {
             let mut window = self.owner.events.lock().unwrap();
@@ -652,6 +693,11 @@ impl crate::realtime::EventConsumer for WindowSink {
             return Ok(Some(Address::Reconcile));
         }
         if let Some(change) = event.followed_thread_change(self.account.user_id())? {
+            if self.live_activity {
+                self.workspace_activity(WorkspaceActivity::FollowedThreadsChanged {
+                    change: change.clone(),
+                })?;
+            }
             return Ok(Some(Address::FollowedThreadsChanged(change)));
         }
         if let Some(channel) = event
@@ -742,21 +788,31 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(typing) = event.channel_typing(self.account.user_id()) {
             return Ok(Some(Address::Typing(typing, Instant::now())));
         }
-        event
-            .channel_post_change(self.account.user_id())
-            .map(|change| {
-                change.map(|change| {
-                    if event.name == "persistent_notification_triggered" {
-                        // A replay has the same server queue position. A later reminder for the same post has a new one.
-                        Address::PersistentNotification(
-                            change,
-                            format!("{}:{}", cursor.connection_id(), cursor.next_sequence()),
-                        )
+        let Some(change) = event.channel_post_change(self.account.user_id())? else {
+            return Ok(None);
+        };
+        if event.name == "persistent_notification_triggered" {
+            // A replay has the same server queue position. A later reminder for the same post has a new one.
+            return Ok(Some(Address::PersistentNotification(
+                change,
+                format!("{}:{}", cursor.connection_id(), cursor.next_sequence()),
+            )));
+        }
+        if self.live_activity {
+            use crate::realtime::PostChangeKind;
+            let deleted_reply = change.kind == PostChangeKind::Deleted && change.root_id.is_some();
+            if change.kind == PostChangeKind::Created || deleted_reply {
+                self.workspace_activity(WorkspaceActivity::PostActivity {
+                    channel_ids: if deleted_reply {
+                        Vec::new()
                     } else {
-                        Address::Post(change)
-                    }
-                })
-            })
+                        vec![change.channel_id.clone()]
+                    },
+                    deleted_reply,
+                })?;
+            }
+        }
+        Ok(Some(Address::Post(change)))
     }
     async fn apply(&self, addresses: Vec<Address>) -> Result<(), EventConnectionError> {
         let mut addresses = addresses.into_iter().peekable();
@@ -891,6 +947,7 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
     observer: String,
     events: Channel<EventPacket>,
     posted_ack: Option<bool>,
+    live_activity: Option<bool>,
 ) -> Result<(), ExchangeError> {
     let owner = session(&webview, rid)?;
     let active = owner
@@ -905,6 +962,7 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
         .account()
         .ok_or(ExchangeError::InvalidExchangeState)?;
     let sink = WindowSink {
+        live_activity: live_activity == Some(true),
         started: Instant::now(),
         account: account.clone(),
         sessions: webview.state::<AccountSessions>().inner().clone(),

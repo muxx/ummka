@@ -51,6 +51,24 @@ export function windowEventsFixture() {
       }),
     );
   };
+  const secondPost = post(
+    2,
+    "posted",
+    2,
+    {
+      mentions: ["p".repeat(26)],
+      followers: JSON.stringify(["Abc01234567890123456789012"]),
+      channel_type: "O",
+      channel_display_name: "Releases",
+      sender_name: "Build Bot",
+    },
+    undefined,
+    {
+      from_webhook: "true",
+      override_username: "Build Bot",
+      private_url: "https://example.invalid/fixture",
+    },
+  );
   return {
     upgrade(req: IncomingMessage, socket: Duplex) {
       const url = new URL(req.url ?? "/", "https://localhost");
@@ -76,29 +94,12 @@ export function windowEventsFixture() {
       console.log("Window event fixture accepted connection", visits);
       upgradeEventSocket(req, socket);
       if (visits === 1) {
-        socket.write(Buffer.concat([hello(queue), post(1)]));
+        socket.write(Buffer.concat([hello(queue), post(1), secondPost]));
       } else if (visits === 2) {
         socket.end(
           Buffer.concat([
             post(1),
-            post(
-              2,
-              "posted",
-              2,
-              {
-                mentions: ["p".repeat(26)],
-                followers: JSON.stringify(["Abc01234567890123456789012"]),
-                channel_type: "O",
-                channel_display_name: "Releases",
-                sender_name: "Build Bot",
-              },
-              undefined,
-              {
-                from_webhook: "true",
-                override_username: "Build Bot",
-                private_url: "https://example.invalid/fixture",
-              },
-            ),
+            secondPost,
             post(3, "post_edited", 2, { sender_name: "ignored edit" }),
             post(4, "post_deleted", 2, { image: "true" }),
             post(

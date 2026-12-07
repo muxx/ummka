@@ -1779,7 +1779,7 @@ export async function openAccountRestConnection(
       onSocket?: Parameters<typeof channelEvents.observeChannelEvents>[2],
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
       onReader?: (active: boolean) => void,
-      _viewChannel?: () => string | null,
+      viewChannel?: () => string | null,
       postedAck?: boolean,
     ) {
       let readerActive = false;
@@ -1861,6 +1861,7 @@ export async function openAccountRestConnection(
               if (!active) incomingTyping.clear();
             },
             postedAck,
+            isAndroid && viewChannel !== undefined,
           ),
         ),
       ).finally(() =>

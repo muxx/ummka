@@ -100,6 +100,7 @@ async fn fixture() -> (WindowSink, TypingSlot, Arc<Mutex<Vec<Value>>>) {
         Ok(())
     });
     let sink = WindowSink {
+        live_activity: false,
         started: Instant::now(),
         account,
         sessions,
@@ -549,4 +550,50 @@ async fn disabling_a_replay_before_pong_retires_the_published_reader() {
         .map(|p| p["active"].as_bool())
         .collect();
     assert_eq!(status, vec![Some(true), Some(false)]);
+}
+
+#[tokio::test]
+async fn live_projection_keeps_history_and_follow_addresses_for_ordered_application() {
+    let (mut sink, _, packets) = fixture().await;
+    sink.live_activity = true;
+    packets.lock().unwrap().clear();
+    let channel = "c".repeat(26);
+    let root = "r".repeat(26);
+    let post = "p".repeat(26);
+    let user = "u".repeat(26);
+    let cursor = test_cursor();
+    let project = |event| {
+        sink.project(event, Continuity::Continuing, &cursor)
+            .unwrap()
+    };
+    let changed = |name: &str| {
+        frame(
+            name,
+            json!({"post":json!({"id":post,"channel_id":channel,"root_id":root}).to_string()}),
+            json!({"channel_id":channel}),
+        )
+    };
+    for name in ["posted", "post_edited", "post_deleted"] {
+        assert!(matches!(project(changed(name)), Some(Address::Post(_))));
+    }
+    let follow = |user: &str| {
+        frame(
+            "thread_follow_changed",
+            json!({"thread_id":root,"state":false}),
+            json!({"user_id":user}),
+        )
+    };
+    assert!(matches!(
+        project(follow(&user)),
+        Some(Address::FollowedThreadsChanged(_))
+    ));
+    assert!(project(follow(&"x".repeat(26))).is_none());
+    assert_eq!(
+        *packets.lock().unwrap(),
+        vec![
+            json!({"kind":"activity","generation":1,"notice":{"kind":"postActivity","channelIds":[channel],"deletedReply":false}}),
+            json!({"kind":"activity","generation":1,"notice":{"kind":"postActivity","channelIds":[],"deletedReply":true}}),
+            json!({"kind":"activity","generation":1,"notice":{"kind":"followedThreadsChanged","change":"following","threadId":root,"following":false}}),
+        ]
+    );
 }

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { invoke } from "@tauri-apps/api/core";
+import { renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelsApi, ResponseError } from "../../vendor/mattermost/index.js";
 import { channelVisitsFor } from "../channels/channel-visit.ts";
@@ -7,6 +8,8 @@ import {
   createAccountRosterCheck,
   createReadStateChecks,
 } from "../channels/read-state-checks.ts";
+import { useAccountPostObserver } from "../channels/use-account-post-observer.ts";
+import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import {
   accountChannelEvents,
@@ -43,6 +46,130 @@ afterEach(() => {
   platform.mobile = false;
   vi.resetAllMocks();
   vi.restoreAllMocks();
+});
+
+test("decoded Android activity reaches the workspace while history keeps its native receipt", async () => {
+  const started = deferred<(packet: unknown) => void>(),
+    stopped = deferred<void>();
+  const entered = deferred<void>(),
+    held = deferred<void>();
+  const receipts: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (op, args) => {
+    if (op === "prepare_channel_observer") return "observer";
+    if (op === "run_channel_observer") {
+      const stream = args as {
+        liveActivity: boolean;
+        events: { onmessage(packet: unknown): void };
+      };
+      expect(stream.liveActivity).toBe(true);
+      started.resolve(stream.events.onmessage);
+      return stopped.promise;
+    }
+    if (op === "acknowledge_channel_notice")
+      receipts.push((args as { receipt: string }).receipt);
+    if (op === "close_channel_observer") stopped.resolve();
+  });
+  const owner = new AbortController();
+  const apply = vi.fn(
+    async (notice: ChannelEventNotice, _signal: AbortSignal) => {
+      if (notice.kind === "posts") {
+        entered.resolve();
+        await held.promise;
+      }
+    },
+  );
+  const native = accountChannelEvents(7);
+  const refreshReadSidebars = vi.fn().mockResolvedValue(undefined);
+  let observed!: Promise<void>;
+  const account = {
+    observeChannelEvents: (
+      receive: Parameters<typeof native.observeChannelEvents>[0],
+      signal: AbortSignal,
+    ) => {
+      observed = native.observeChannelEvents(
+        receive,
+        signal,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+      return observed;
+    },
+    refreshReadSidebars,
+  } as unknown as WorkspaceConnection;
+  const sessionIssue = vi.fn();
+  const state = { preferredTeam: "team", check: vi.fn(), report: vi.fn() };
+  const hook = renderHook(() =>
+    useAccountPostObserver(account, sessionIssue, undefined, state),
+  );
+  hook.result.current.active.current = {
+    channelId: "general",
+    signal: owner.signal,
+    apply,
+    suppressDesktopNotification: () => false,
+  };
+  try {
+    const send = await started.promise;
+    send({
+      kind: "notice",
+      generation: 0,
+      receipt: "history",
+      notice: created,
+    });
+    await entered.promise;
+    const neighboring = {
+      kind: "postActivity",
+      channelIds: ["design"],
+      deletedReply: false,
+    };
+    const deletion = {
+      kind: "postActivity",
+      channelIds: [],
+      deletedReply: true,
+    };
+    const unfollow = {
+      kind: "followedThreadsChanged",
+      change: "following",
+      threadId: "root",
+      following: false,
+    };
+    for (const notice of [neighboring, deletion, unfollow])
+      send({ kind: "activity", generation: 0, notice });
+    await vi.waitFor(() => {
+      expect(refreshReadSidebars.mock.calls.map((call) => call[1])).toEqual([
+        ["design"],
+      ]);
+      expect(apply.mock.calls.map(([n]) => n)).toEqual([
+        { ...created, activityDelivered: true },
+        deletion,
+        unfollow,
+      ]);
+    });
+    expect(receipts).toEqual([]);
+    held.resolve();
+    await vi.waitFor(() => expect(receipts).toEqual(["history"]));
+    send({
+      kind: "notice",
+      generation: 0,
+      receipt: "follow",
+      notice: unfollow,
+    });
+    await vi.waitFor(() => expect(receipts).toEqual(["history", "follow"]));
+    expect(apply).toHaveBeenCalledTimes(3);
+    send({ kind: "activity", generation: 1, notice: neighboring });
+    expect(apply).toHaveBeenCalledTimes(3);
+    owner.abort();
+    hook.unmount();
+    send({ kind: "activity", generation: 0, notice: neighboring });
+    expect(apply).toHaveBeenCalledTimes(3);
+  } finally {
+    held.resolve();
+    owner.abort();
+    hook.unmount();
+    await observed;
+  }
 });
 
 test("a replacement socket delivers a post while a retired catalog check waits for a local action", async () => {

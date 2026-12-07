@@ -61,7 +61,7 @@ fn number(value: &Value) -> Result<u64, EventConnectionError> {
         .ok_or_else(invalid)
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "change",
     rename_all = "camelCase",
