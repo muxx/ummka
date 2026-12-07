@@ -130,7 +130,7 @@ export function findThreadDraft(host: HTMLElement) {
         `article[data-post-id="${systemReply}"]`,
       );
       const field = pane?.querySelector<HTMLTextAreaElement>(
-        'textarea[aria-label="Reply in thread…"]',
+        'textarea[aria-label="Reply in thread…"]:enabled',
       );
       const visible = field && field.getClientRects().length > 0;
       if (!pane || !reply || !visible) {

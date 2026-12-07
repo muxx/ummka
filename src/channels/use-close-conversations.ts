@@ -92,8 +92,11 @@ export function useCloseConversations({
     };
   }, [owner]);
 
-  function notify(message: string, success = false) {
-    reportFeedback(message, { check: success });
+  function notify(
+    message: string,
+    tone: "success" | "error" | "info" = "error",
+  ) {
+    reportFeedback(message, { check: tone === "success", tone });
   }
   async function confirmed(
     id: string,
@@ -108,7 +111,7 @@ export function useCloseConversations({
     owner.work.delete(id);
     repaint();
     if (kept === false) notify(`${text.closed}. ${selectionError}`);
-    else notify(text.closed, true);
+    else notify(text.closed, "success");
   }
   function reportOpen(id: string) {
     owner.work.get(id)?.command?.settled(false);
@@ -158,7 +161,7 @@ export function useCloseConversations({
       return;
     }
     op.commit = prepared;
-    notify(latest.current.text.writing);
+    notify(latest.current.text.writing, "info");
     try {
       if (op.command) {
         await owner.connection.closeKnownConversation(
@@ -215,6 +218,7 @@ export function useCloseConversations({
       repaint();
       notify(
         visibility ? latest.current.text.checking : latest.current.text.lost,
+        "info",
       );
       await verify(id, op, signal);
       return;

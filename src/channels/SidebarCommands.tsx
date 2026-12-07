@@ -268,7 +268,9 @@ export function SidebarCommands({
           confirmed !== undefined &&
           confirmed < readIds.length
         ) {
-          report(bulkReadCopy[language].partial(confirmed, readIds.length));
+          report(bulkReadCopy[language].partial(confirmed, readIds.length), {
+            tone: "error",
+          });
           partialReported = true;
         }
         return visits.afterPending(() => {
@@ -600,9 +602,9 @@ export function SidebarCommands({
             () => !connection.lifetime.aborted,
           ).then(
             (copied) => {
-              if (copied) report(text.copied);
+              if (copied) report(text.copied, { tone: "success" });
             },
-            () => report(text.copyFailed),
+            () => report(text.copyFailed, { tone: "error" }),
           );
           close();
         }}

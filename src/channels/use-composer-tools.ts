@@ -36,6 +36,15 @@ function readSelection(field: HTMLTextAreaElement): ComposerSelection {
 
 export type EmojiInsertion = { text: string; reference: RecentEmoji };
 
+export function useComposerFormatting(formattingKey: FormattingBarContext) {
+  const preferences = useContext(ComposerFormattingPreferences);
+  const snapshot = useSyncExternalStore(
+    preferences?.subscribe ?? noFormattingSubscription,
+    () => preferences?.snapshot(formattingKey) ?? unknownFormatting,
+  );
+  return { preferences, snapshot };
+}
+
 export function useComposerTools({
   field,
   message,
@@ -61,11 +70,7 @@ export function useComposerTools({
   linkLabel: string;
   submit: () => void;
 }) {
-  const preferences = useContext(ComposerFormattingPreferences);
-  const snapshot = useSyncExternalStore(
-    preferences?.subscribe ?? noFormattingSubscription,
-    () => preferences?.snapshot(formattingKey) ?? unknownFormatting,
-  );
+  const { preferences, snapshot } = useComposerFormatting(formattingKey);
   const [source] = useState(() => Symbol());
   const formattingStatusId = useId();
   const formattingBusy = formattingIsBusy(snapshot.attempt);

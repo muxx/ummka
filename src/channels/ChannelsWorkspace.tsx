@@ -2756,7 +2756,7 @@ export function ChannelsWorkspace({
     online && !directoryDenied,
     sidebarActions,
     closing,
-    reportFeedback,
+    (message) => reportFeedback(message, { tone: "error" }),
   );
   const nav = (
     <>
@@ -3555,7 +3555,7 @@ export function ChannelsWorkspace({
     async (
       notice: Exclude<
         Parameters<OpenEventTarget["apply"]>[0],
-        { kind: "ownReadChange" }
+        { kind: "ownReadChange" | "followedThreadsChanged" }
       >,
       signal: AbortSignal,
     ) => {
@@ -3722,6 +3722,10 @@ export function ChannelsWorkspace({
   );
   const receive = useEffectEvent<OpenEventTarget["apply"]>(
     async (notice, signal) => {
+      if (notice.kind === "followedThreadsChanged") {
+        inbox.refreshAfterActivity();
+        return;
+      }
       if (notice.kind === "ownReadChange") {
         if (
           notice.scope !== "channelViews" &&
@@ -3761,7 +3765,8 @@ export function ChannelsWorkspace({
       if (connection.lifetime.aborted) return;
       const issue = workspaceFailure(error, "network");
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
-      else if (!signal.aborted) reportFeedback(text.unreadUnknown);
+      else if (!signal.aborted)
+        reportFeedback(text.unreadUnknown, { tone: "error" });
     });
     void inbox.model?.refreshReadState();
   });
@@ -4016,7 +4021,7 @@ export function ChannelsWorkspace({
         ownedArchive.channel.id,
         directory.state.value,
       );
-      if (hide) reportFeedback(words.archived);
+      if (hide) reportFeedback(words.archived, { tone: "success" });
       else setArchiveNotice(words.missing);
     } else focusAfterClose.current = ownedArchive.opener;
   }
@@ -4320,7 +4325,7 @@ export function ChannelsWorkspace({
           ),
           mark(post) {
             if (!online) {
-              reportFeedback(text.unreadOffline);
+              reportFeedback(text.unreadOffline, { tone: "error" });
               return;
             }
             void channelVisit
@@ -4329,6 +4334,7 @@ export function ChannelsWorkspace({
                 (applied) => {
                   if (applied)
                     reportFeedback(text.unreadConfirmed, {
+                      tone: "success",
                       announcementOnly: true,
                       route: presentationScope,
                     });
@@ -4336,6 +4342,7 @@ export function ChannelsWorkspace({
                 (error: unknown) => {
                   if (workspaceFailure(error, "network") === "forbidden")
                     reportFeedback(text.unreadRefused, {
+                      tone: "error",
                       route: presentationScope,
                     });
                 },
@@ -6489,7 +6496,9 @@ export function ChannelsWorkspace({
                 onClick={() => {
                   void channelVisit
                     .checkUnread(settings?.collapsedThreads ?? false)
-                    .catch(() => reportFeedback(text.unreadUnknown));
+                    .catch(() =>
+                      reportFeedback(text.unreadUnknown, { tone: "error" }),
+                    );
                 }}
               >
                 {text.checkUnread}
@@ -6679,7 +6688,9 @@ export function ChannelsWorkspace({
             language={language}
             close={() => setSettingsOpen(null)}
             opener={settingsButton}
-            applied={(message) => reportFeedback(message, { check: true })}
+            applied={(message) =>
+              reportFeedback(message, { check: true, tone: "success" })
+            }
           />
         </Suspense>
       )}
@@ -6757,7 +6768,9 @@ export function ChannelsWorkspace({
             } else {
               showDirectory("filter");
               if (reason === "revoked")
-                reportFeedback(createTeamChannelCopy[language].revoked);
+                reportFeedback(createTeamChannelCopy[language].revoked, {
+                  tone: "error",
+                });
             }
           }}
         />

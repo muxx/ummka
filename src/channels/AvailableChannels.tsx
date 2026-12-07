@@ -404,7 +404,7 @@ export function AvailableChannels({
             >
               {status !== "loading" && (
                 <button
-                  className="page-edge__action"
+                  className="page-edge__action text-action"
                   type="button"
                   ref={edge}
                   disabled={!online}

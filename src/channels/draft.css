@@ -291,7 +291,7 @@
   cursor: default;
 }
 
-.channel-composer > .workspace-notice[role="status"] {
+.channel-composer > .draft-opening {
   box-sizing: border-box;
   min-block-size: var(--retained-channel-composer-height, 0);
 }
@@ -342,4 +342,12 @@
   min-inline-size: 2ch;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Match the ready toolbar without exposing actions during a draft read. */
+.draft-opening
+  .composer-tool-buttons
+  > button:disabled:not(.composer-preview-toggle),
+.draft-opening .composer-format-row button:disabled {
+  opacity: 1;
 }

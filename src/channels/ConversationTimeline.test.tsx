@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import { type PropsWithChildren, useLayoutEffect } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import {
@@ -27,9 +28,14 @@ import {
 } from "./conversation-rows.ts";
 import { outgoingDescription } from "./outgoing-copy.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
 import type { TimelineViewport } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import {
+  useWorkspaceFeedback,
+  WorkspaceFeedback,
+} from "./WorkspaceFeedback.tsx";
 import { channelPageSize } from "./workspace-data.ts";
 
 import "./workspace-dom.test-utils.ts";
@@ -149,6 +155,7 @@ function account(rows: PendingPost[], online = false) {
   const saved = [...rows];
   const connection = {
     rid: 1,
+    lifetime: new AbortController().signal,
     readPendingPosts: vi.fn(
       async ({
         channelId,
@@ -723,16 +730,56 @@ test("distinguishes an active send, a definite refusal, an uncertain retry and a
       outgoingRowState(post, sending ? attempt : undefined, true),
       "ru",
     );
-  expect(label(pending(1), true)).toBe("Отправляется…");
-  expect(label(pending(1, { refusal }))).toContain("Не отправлено");
-  expect(label(pending(1, { retryRefusal: refusal }))).toContain(
+  expect(label(pending(1), true)).toBeNull();
+  expect(label(pending(1, { refusal }))).toEqual({
+    title: "Не отправлено.",
+    detail: "Нет права писать в этот канал.",
+  });
+  expect(label(pending(1, { retryRefusal: refusal }))?.detail).toContain(
     "Первая отправка могла дойти",
   );
-  expect(label(pending(1, { previousLogin: true }))).toContain(
-    "прежнему входу",
+  expect(label(pending(1, { previousLogin: true }))?.detail).toContain(
+    "могло дойти до повторного входа",
   );
-  expect(label(pending(1, { confirmedPostId: "server" }))).toBe("");
+  expect(label(pending(1, { confirmedPostId: "server" }))).toBeNull();
 });
+
+const feedbackAccount = {
+  lifetime: new AbortController().signal,
+  getSavedPostState: vi.fn(),
+  getSavedPostPresentation: vi.fn(),
+  isSavedPostPending: vi.fn(),
+  subscribeToSavedPostState: () => () => {},
+  setPostSaved: vi.fn(),
+};
+
+function TimelineFeedback({ children }: PropsWithChildren) {
+  const { setActiveRoutes, report, notice, announcement } =
+    useWorkspaceFeedback(feedbackAccount, "team");
+  useLayoutEffect(() => setActiveRoutes(["timeline"]), [setActiveRoutes]);
+  const scope = usePostActionScope(
+    "timeline",
+    "https://chat.example.test",
+    "team",
+    "me",
+    "en",
+    true,
+    feedbackAccount,
+    true,
+    () => {},
+    report,
+  );
+  return (
+    <PostActionScope value={scope}>
+      {children}
+      <WorkspaceFeedback
+        notice={notice}
+        announcement={announcement}
+        hidden={false}
+      />
+    </PostActionScope>
+  );
+}
 
 test.skipIf(isAndroid)(
   "copies the shown text on desktop including line breaks from an earlier login without network",
@@ -746,12 +793,18 @@ test.skipIf(isAndroid)(
     };
     vi.stubGlobal("navigator", { clipboard, onLine: false });
     const store = account([pending(7, { message, previousLogin: true })]);
-    render(<ConversationTimeline {...view} connection={store.connection} />);
+    render(<ConversationTimeline {...view} connection={store.connection} />, {
+      wrapper: TimelineFeedback,
+    });
     const button = await screen.findByRole("button", { name: "Copy text" });
     fireEvent.click(button);
     await screen.findByText("Couldn’t copy the text.");
     fireEvent.click(button);
-    await screen.findByText("Text copied.");
+    expect(
+      (await screen.findByText("Text copied.")).closest(
+        ".workspace-announcement",
+      ),
+    ).toBeTruthy();
     expect(clipboard.writeText).toHaveBeenCalledWith(message);
     expect(store.connection.dismissPendingPost).not.toHaveBeenCalled();
     expect(store.saved).toHaveLength(1);
@@ -764,7 +817,9 @@ test.runIf(isAndroid)(
     const store = account([
       pending(7, { message: "Previous login", previousLogin: true }),
     ]);
-    render(<ConversationTimeline {...view} connection={store.connection} />);
+    render(<ConversationTimeline {...view} connection={store.connection} />, {
+      wrapper: TimelineFeedback,
+    });
     await screen.findByText("Previous login");
     expect(screen.queryByRole("button", { name: "Copy text" })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
@@ -773,7 +828,9 @@ test.runIf(isAndroid)(
 
 test("removes just the observed attempt, refreshes offline and returns keyboard focus to this timeline", async () => {
   const store = account([pending(8, { message: "local only" })]);
-  render(<ConversationTimeline {...view} connection={store.connection} />);
+  render(<ConversationTimeline {...view} connection={store.connection} />, {
+    wrapper: TimelineFeedback,
+  });
   const button = await screen.findByRole("button", { name: "Remove" });
   button.focus();
   fireEvent.click(button);
@@ -791,7 +848,9 @@ test("removes just the observed attempt, refreshes offline and returns keyboard 
 
 test("reloads a newer attempt after a stale removal and leaves failed storage actionable", async () => {
   const store = account([pending(9, { message: "old row" })]);
-  render(<ConversationTimeline {...view} connection={store.connection} />);
+  render(<ConversationTimeline {...view} connection={store.connection} />, {
+    wrapper: TimelineFeedback,
+  });
   const button = await screen.findByRole("button", { name: "Remove" });
   store.connection.dismissPendingPost.mockRejectedValueOnce(
     "history_storage_unavailable",
@@ -824,6 +883,7 @@ test("a late removal reply cannot announce or focus in a different conversation"
   );
   const current = render(
     <ConversationTimeline {...view} connection={store.connection} />,
+    { wrapper: TimelineFeedback },
   );
   const button = await screen.findByRole("button", { name: "Remove" });
   button.focus();
@@ -849,6 +909,7 @@ test("only an explicit second click retries the displayed attempt; cancellation 
       offline={false}
       connection={store.connection}
     />,
+    { wrapper: TimelineFeedback },
   );
   const repeat = () => screen.getByRole("button", { name: "Send again" });
   fireEvent.click(await screen.findByRole("button", { name: "Send again" }));
@@ -882,7 +943,9 @@ test("going offline during confirmation prevents dispatch; a replaced attempt ne
   let online = true;
   store.connection.getOutgoingPostState = (post) =>
     outgoingRowState(post, undefined, online);
-  render(<ConversationTimeline {...view} connection={store.connection} />);
+  render(<ConversationTimeline {...view} connection={store.connection} />, {
+    wrapper: TimelineFeedback,
+  });
   fireEvent.click(await screen.findByRole("button", { name: "Send again" }));
   online = false;
   act(() => store.changed());

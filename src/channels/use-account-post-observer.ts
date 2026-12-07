@@ -44,7 +44,10 @@ export type NotificationReadingAddress = Pick<
 type WorkspaceNotice =
   | ChannelHistoryNotice
   | ChannelReactionNotice
-  | Extract<ChannelEventNotice, { kind: "ownReadChange" }>;
+  | Extract<
+      ChannelEventNotice,
+      { kind: "ownReadChange" | "followedThreadsChanged" }
+    >;
 
 function changedChannels(notice: WorkspaceNotice) {
   if (notice.kind !== "ownReadChange") return;
@@ -194,6 +197,7 @@ export function useAccountPostObserver(
       }
       if (
         notice.kind !== "ownReadChange" &&
+        notice.kind !== "followedThreadsChanged" &&
         notice.kind !== "posts" &&
         notice.kind !== "reconcile" &&
         notice.kind !== "reactions"

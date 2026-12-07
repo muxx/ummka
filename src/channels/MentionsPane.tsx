@@ -347,7 +347,7 @@ export function MentionsPane({
               {canPage && state.edge !== "loading" && (
                 <button
                   ref={edge}
-                  className="page-edge__action"
+                  className="page-edge__action text-action"
                   type="button"
                   onClick={readNext}
                 >

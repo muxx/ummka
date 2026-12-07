@@ -64,7 +64,10 @@ import {
   type ComposerMentionSource,
   useComposerSuggestions,
 } from "./use-composer-suggestions.tsx";
-import { useComposerTools } from "./use-composer-tools.ts";
+import {
+  useComposerFormatting,
+  useComposerTools,
+} from "./use-composer-tools.ts";
 import { type DraftSendContext, useDraftSend } from "./use-draft-send.ts";
 import { useLiveChannelAudience } from "./use-live-channel-audience.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -114,19 +117,32 @@ type DeletedFieldProps = Pick<FieldProps, "language" | "sessionIssue"> & {
 type Props = DraftOwner & (FieldProps | DeletedFieldProps);
 
 export function DraftComposer(props: Props) {
+  const [opening, setOpening] = useState(false);
   return (
-    <DraftPlace
-      key={JSON.stringify([
-        props.connection.rid,
-        props.channelId,
-        props.rootId,
-      ])}
-      {...props}
-    />
+    <>
+      <span className="draft-announcement" role="status">
+        {opening && draftCopy[props.language].loading}
+      </span>
+      <DraftPlace
+        key={JSON.stringify([
+          props.connection.rid,
+          props.channelId,
+          props.rootId,
+        ])}
+        {...props}
+        onOpening={setOpening}
+      />
+    </>
   );
 }
 
-function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
+function DraftPlace({
+  connection,
+  channelId,
+  rootId,
+  onOpening,
+  ...field
+}: Props & { onOpening: (loading: boolean) => void }) {
   const [attempt, setAttempt] = useState(0);
   const [switchedAt] = useState(() =>
     rootId === undefined ? performance.now() : undefined,
@@ -136,6 +152,8 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
     value: VisibleDraft | "failed";
   } | null>(null);
   const result = loaded?.attempt === attempt ? loaded.value : null;
+  const opening = result === null && !("deletedRoot" in field);
+  useEffect(() => onOpening(opening), [opening, onOpening]);
   const retryButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (
@@ -180,23 +198,98 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
         {...field}
       />
     );
-  return (
-    <div
-      className="workspace-notice"
-      role={result === "failed" ? "alert" : "status"}
-    >
-      {result === "failed" ? copy.loadFailed : copy.loading}
-      {result === "failed" && (
+  if (result === "failed")
+    return (
+      <div className="workspace-notice" role="alert">
+        {copy.loadFailed}
         <button
           ref={retryButton}
           type="button"
-          onClick={() => {
-            setAttempt((n) => n + 1);
-          }}
+          onClick={() => setAttempt((n) => n + 1)}
         >
           {copy.retry}
         </button>
-      )}
+      </div>
+    );
+  if ("deletedRoot" in field) return null;
+  return <OpeningDraft {...field} rootId={rootId} channelId={channelId} />;
+}
+
+// The new location owns this inert form until its own SQLite read settles.
+function OpeningDraft({
+  language,
+  channelId,
+  rootId,
+  label,
+  attachments,
+  upload,
+  typing,
+  typingAuthor,
+  online,
+  formattingKey = rootId ? "comment" : "post",
+}: FieldProps & { rootId?: string; channelId: string }) {
+  const { snapshot: formatting } = useComposerFormatting(formattingKey);
+  const files = useSyncExternalStore(
+    attachments?.subscribe ?? ignoreFileUpdates,
+    attachments?.snapshot ?? noFiles,
+  );
+  const showFiles = Boolean(
+    attachments && upload?.kind === "allowed" && !files?.denied,
+  );
+  const typingLine = typing?.incomingTyping && typingAuthor && (
+    <EditorTypingLine
+      read={typing.incomingTyping}
+      channelId={channelId}
+      rootId={rootId}
+      author={typingAuthor}
+      language={language}
+    />
+  );
+  return (
+    <div
+      className="draft-wrap draft-opening"
+      data-thread-attachments={attachments && rootId ? "" : undefined}
+      aria-busy="true"
+      aria-hidden="true"
+      inert
+    >
+      {isMobile && typingLine}
+      <div className="draft-box">
+        <ComposerFormatRow
+          language={language}
+          visible={formatting.hidden === false}
+          disabled
+        />
+        <textarea rows={1} disabled tabIndex={-1} aria-label={label} />
+        <div className="draft-send-row">
+          <ComposerToolButtons
+            language={language}
+            disabled
+            quick={
+              isAndroid
+                ? {
+                    hasText: false,
+                    mediaEnabled: false,
+                    showMedia: showFiles,
+                  }
+                : undefined
+            }
+            attachment={
+              hasDocumentPicker &&
+              showFiles && (
+                <button className="draft-attach" type="button" disabled>
+                  <DraftFileIcon name="attachment" />
+                </button>
+              )
+            }
+          />
+          {!online && <small>{draftCopy[language].offline}</small>}
+          <button type="button" className="draft-send" disabled>
+            <SendIcon />
+          </button>
+        </div>
+      </div>
+      {!isMobile && typingLine}
     </div>
   );
 }
