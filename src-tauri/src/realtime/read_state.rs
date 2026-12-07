@@ -61,12 +61,24 @@ fn number(value: &Value) -> Result<u64, EventConnectionError> {
         .ok_or_else(invalid)
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FollowedThreadChange {
+    Updated,
+    Following,
+}
+
 impl ServerEvent {
-    pub(crate) fn own_thread_follow_change(
+    pub(crate) fn followed_thread_change(
         &self,
         user: &str,
-    ) -> Result<bool, EventConnectionError> {
-        Ok(self.name == "thread_follow_changed" && self.broadcast_address("user_id")? == user)
+    ) -> Result<Option<FollowedThreadChange>, EventConnectionError> {
+        let change = match self.name.as_str() {
+            "thread_updated" => FollowedThreadChange::Updated,
+            "thread_follow_changed" => FollowedThreadChange::Following,
+            _ => return Ok(None),
+        };
+        Ok((self.broadcast_address("user_id")? == user).then_some(change))
     }
 
     pub fn own_read_change(

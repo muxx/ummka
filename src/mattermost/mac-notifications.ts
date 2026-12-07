@@ -586,7 +586,7 @@ function observeAccount(
         break;
       case "followedThreadsChanged":
         pending.threads = true;
-        pending.reconcileCards = true;
+        pending.reconcileCards ||= notice.change === "following";
         break;
       case "channelStateChanged":
         if (notice.archived) dismiss({ channel: notice.channelId });

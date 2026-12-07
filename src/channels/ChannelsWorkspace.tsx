@@ -3555,7 +3555,7 @@ export function ChannelsWorkspace({
     async (
       notice: Exclude<
         Parameters<OpenEventTarget["apply"]>[0],
-        { kind: "ownReadChange" }
+        { kind: "ownReadChange" | "followedThreadsChanged" }
       >,
       signal: AbortSignal,
     ) => {
@@ -3722,10 +3722,13 @@ export function ChannelsWorkspace({
   );
   const receive = useEffectEvent<OpenEventTarget["apply"]>(
     async (notice, signal) => {
-      if (notice.kind === "ownReadChange") {
+      if (
+        notice.kind === "ownReadChange" ||
+        notice.kind === "followedThreadsChanged"
+      ) {
         if (
-          notice.scope !== "channelViews" &&
-          notice.scope !== "channelUnread"
+          notice.kind === "followedThreadsChanged" ||
+          (notice.scope !== "channelViews" && notice.scope !== "channelUnread")
         ) {
           // A shared D/G thread can be marked from any team. Read this team's
           // signed list and totals even when the event names another team.

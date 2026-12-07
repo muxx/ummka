@@ -256,6 +256,16 @@ export async function checkReadStateEvents(
     } finally {
       await stream.close();
     }
+    await send(channelId, "A new reply in the followed thread", root);
+    const updated = await sockets[1].until(
+      (frame) =>
+        frame.event === "thread_updated" &&
+        typeof frame.data?.thread === "string" &&
+        JSON.parse(frame.data.thread).id === root,
+    );
+    assert.equal(updated.broadcast?.user_id, owner.id);
+    assert.equal(updated.broadcast?.team_id, teamId);
+    assert.ok(((await threads.getUserThread(thread)).unreadReplies ?? 0) > 0);
   } finally {
     try {
       await Promise.all(sockets.map((socket) => socket.close()));
