@@ -44,7 +44,8 @@ function Avatar({ workspace }: { workspace: TeamWorkspace }) {
           accountName="Anna North"
           address="work.example.test/mattermost"
           onPresenceAnnouncement={() => {}}
-          onTeamChoice={() => {}}
+          anchor={() => null}
+          compact={false}
           onDismiss={() => setOpen(false)}
         />
       )}
@@ -106,7 +107,7 @@ function button(name: string) {
 }
 function openSignOut() {
   fireEvent.click(button("Account"));
-  fireEvent.click(button("Sign out"));
+  fireEvent.click(screen.getByRole("button", { name: /^Sign out/ }));
 }
 function approve() {
   openSignOut();

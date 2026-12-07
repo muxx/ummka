@@ -430,10 +430,10 @@ export async function verifyWorkspaceBack(
       channel.value !== channelText
     )
       throw Error("Returning from the reply attachment lost a composer draft");
-    const palette = ui.getByRole("button", { name: "Appearance" });
+    const palette = ui.getByRole("button", { name: "Settings" });
     flushSync(() => fireEvent.click(palette));
     const appearanceDialog = await ui.findByRole("dialog", {
-      name: "Appearance",
+      name: "Settings",
     });
     if (
       appearanceDialog.matches(
@@ -445,6 +445,10 @@ export async function verifyWorkspaceBack(
         "The Android Appearance window moves its system bar and controls on open",
       );
     const appearance = within(appearanceDialog);
+    const appearanceTab =
+      appearance.queryByRole("tab", { name: "Appearance" }) ??
+      appearance.getByRole("button", { name: "Appearance" });
+    flushSync(() => fireEvent.click(appearanceTab));
     const dark = appearance.getByRole("button", { name: "Dark" });
     const light = appearance.getByRole("button", { name: "Light" });
     const initialMode = appearance.getByRole("button", { pressed: true });
@@ -460,6 +464,8 @@ export async function verifyWorkspaceBack(
         throw Error("The active workspace did not adopt the chosen appearance");
     });
     flushSync(() => fireEvent.click(initialMode));
+    const backToSettings = appearance.queryByRole("button", { name: "Back" });
+    if (backToSettings) flushSync(() => fireEvent.click(backToSettings));
     await press("appearance");
     await waitFor(() => {
       if (
@@ -942,30 +948,12 @@ export async function verifyWorkspaceBack(
       const avatar = ui.getByRole("button", { name: "Account" });
       flushSync(() => fireEvent.click(avatar));
       const original = ui.getByRole("dialog");
-      const choice = within(original).getByRole("button", {
-        name: "Teams and servers",
-      });
-      flushSync(() => fireEvent.click(choice));
-      const nested = ui.getByRole("dialog", { name: "Teams and servers" });
-      await press("team-choice-nested");
-      const resumed = await waitFor(() => {
-        const menu = ui.queryByRole("dialog");
-        if (
-          nested.isConnected ||
-          original.isConnected ||
-          !menu ||
-          document.activeElement !==
-            within(menu).getByRole("button", { name: "Teams and servers" })
-        )
-          throw Error(
-            "Team choice Back did not return to its account menu action",
-          );
-        return menu;
-      });
+      if (within(original).queryByRole("button", { name: "Teams and servers" }))
+        throw Error("Account menu duplicates team navigation");
       await press("team-choice-account");
       await waitFor(() => {
         if (
-          resumed.isConnected ||
+          original.isConnected ||
           document.activeElement !== avatar ||
           !channel.isConnected ||
           channel.value !== channelText

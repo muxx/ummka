@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { writeAccountDisplaySetting } from "../../../src/mattermost/account-display-setting.ts";
+import { readOwnNotificationSettings } from "../../../src/mattermost/channel-notifications.ts";
 import { indexChannelProfiles } from "../../../src/mattermost/channel-profiles.ts";
 import {
   loadAccountDirectory,
   loadTeamDirectory,
   readOwnPreferences,
 } from "../../../src/mattermost/navigation-data.ts";
+import { readOwnAccountSecurity } from "../../../src/mattermost/own-account-security.ts";
 import {
   type SidebarDisplaySetting,
   updateSidebarDisplaySetting,
@@ -96,11 +99,27 @@ export async function checkSidebarDisplaySettings(
       value: "true",
     })),
   ];
+  const writtenKeys = [
+    ["advanced_settings", "send_on_ctrl_enter"],
+    ["advanced_settings", "code_block_ctrl_enter"],
+    ["display_settings", "name_format"],
+    ["display_settings", "collapse_previews"],
+    ["display_settings", "link_previews"],
+  ].map(([category, name]) => ({
+    userId: owner.id,
+    category,
+    name,
+    value: "",
+  }));
   const peerFixture = [
     preference(peer.id, limit, "40"),
     preference(peer.id, unreads, "false"),
     ...displayClockAndReactions(peer.id, false, true),
   ];
+  const notifications = await readOwnNotificationSettings(owner.read, owner.id);
+  assert.equal(typeof notifications.desktop, "string");
+  const security = await readOwnAccountSecurity(owner.read, owner.id);
+  assert.equal(security.signIn, "email");
   const ownBefore = await readOwnPreferences(owner.read, owner.id);
   const peerBefore = await readOwnPreferences(peer.config, peer.id);
   async function restore(
@@ -247,6 +266,39 @@ export async function checkSidebarDisplaySettings(
     for (const key of rowsByKey(reversed).keys())
       assert.equal(resetRows.has(key), false);
     assert.deepEqual(readDisplay(reset.preferences, owner.id), defaultDisplay);
+    for (const send of ["enter", "mod", "code"] as const) {
+      await writeAccountDisplaySetting(owner.write, owner.id, {
+        kind: "send",
+        value: send,
+      });
+      const { composerKeys } = sidebarPreferences(
+        owner.id,
+        await readOwnPreferences(owner.read, owner.id),
+      );
+      assert.deepEqual(composerKeys, {
+        sendOnCtrlEnter: send === "mod",
+        codeBlockOnCtrlEnter: send !== "enter",
+      });
+    }
+    for (const setting of [
+      { kind: "clock", value: true },
+      { kind: "quickReactions", value: false },
+      { kind: "collapsePreviews", value: true },
+      { kind: "linkPreviews", value: false },
+      { kind: "nameFormat", value: "nickname_full_name" },
+    ] as const)
+      await writeAccountDisplaySetting(owner.write, owner.id, setting);
+    const changedSettings = sidebarPreferences(
+      owner.id,
+      await readOwnPreferences(owner.read, owner.id),
+    );
+    assert.deepEqual(changedSettings.display, {
+      useMilitaryTime: true,
+      oneClickReactionsEnabled: false,
+      collapsePreviews: true,
+      linkPreviews: false,
+    });
+    assert.equal(changedSettings.nameFormat, "nickname_full_name");
     assert.deepEqual(
       rowsByKey(await readOwnPreferences(peer.config, peer.id)),
       other,
@@ -254,6 +306,7 @@ export async function checkSidebarDisplaySettings(
   } finally {
     await restore(ownApi, ownBefore, [
       ...fixture,
+      ...writtenKeys,
       preference(owner.id, unreads, ""),
     ]);
     await restore(peerApi, peerBefore, peerFixture);

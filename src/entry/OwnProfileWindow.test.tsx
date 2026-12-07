@@ -21,6 +21,7 @@ import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import { AccountSessionWindow } from "./AccountSessionWindow.tsx";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
+import { OwnProfileWindow } from "./OwnProfileWindow.tsx";
 import type { OwnProfile } from "./own-profile-edit.ts";
 
 beforeEach(() => {
@@ -88,7 +89,8 @@ function TestAccount({
           address="first.example.test/mm"
           ownProfile={cached}
           onDismiss={() => setOpen(false)}
-          onTeamChoice={() => {}}
+          anchor={() => null}
+          compact={false}
           onPresenceAnnouncement={() => {}}
         />
       )}
@@ -661,4 +663,46 @@ test.each([
   } finally {
     device.mockRestore();
   }
+});
+
+test("the card names the current presence under the profile, as in the prototype", async () => {
+  const { connection } = fixture();
+  cleanup();
+  const workspace = {
+    userId: owner,
+    connection,
+    online: true,
+    serverUrl: "https://first.example.test/mm",
+    policy: { server: { status: "ready", value: null } },
+    sessionIssue: vi.fn(),
+  } as unknown as TeamWorkspace;
+  const card = (online: boolean) => (
+    <OwnProfileWindow
+      workspace={{ ...workspace, online }}
+      cached={identity}
+      presence="dnd"
+      language="en"
+      back={() => {}}
+      close={() => {}}
+    />
+  );
+  const view = render(card(true));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "My profile" }),
+  );
+  const line = dialog.getByText("Do not disturb", {
+    selector: ".own-profile-presence",
+  });
+  // The portrait keeps the spoken presence, so the visible line is not read twice.
+  expect(line.getAttribute("aria-hidden")).toBe("true");
+  expect(
+    dialog.getAllByText("Do not disturb", {
+      ignore: "[aria-hidden] *, [aria-hidden]",
+    }),
+  ).toHaveLength(1);
+  expect(button("Edit profile").classList).toContain("own-profile-edit");
+  view.rerender(card(false));
+  expect(
+    dialog.queryByText("Do not disturb", { selector: ".own-profile-presence" }),
+  ).toBeNull();
 });

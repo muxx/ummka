@@ -14,6 +14,10 @@ export async function checkEventConfiguration(
   });
   const { eventAddress, server, typing } =
     await loadWorkspaceConfiguration(member);
+  assert.equal(typeof server.notificationDelivery?.push, "boolean");
+  assert.equal(typeof server.notificationDelivery?.email, "boolean");
+  assert.equal(typeof server.emojiPickerEnabled, "boolean");
+  assert.equal(typeof server.linkPreviewsEnabled, "boolean");
   assert.deepEqual(eventAddress, { url: "", securePort: "443" });
   assert.deepEqual(typing, {
     enabled: true,

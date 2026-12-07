@@ -287,13 +287,10 @@ import {
 } from "./workspace-data.ts";
 import "./workspace.css";
 
-const AppearanceDialog = lazy(
-  () => import("../appearance/AppearanceDialog.tsx"),
-);
+const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
 
 type AccountOverlay =
-  | { kind: "account"; focusTeamChoice?: boolean }
-  | { kind: "team-from-account" }
+  | { kind: "account" }
   | { kind: "menu"; opener: HTMLButtonElement; focusTeamChoice?: boolean }
   | { kind: "team" | "team-from-menu" | "create"; opener: HTMLButtonElement };
 
@@ -557,10 +554,28 @@ export function ChannelsWorkspace({
     },
   );
   const [conversationFocus, focusConversation] = useState(0);
-  const appearanceButton = useRef<HTMLButtonElement>(null);
+  const settingsButton = useRef<HTMLButtonElement>(null);
   const savedButton = useRef<HTMLButtonElement>(null);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const appearanceLabel = language === "ru" ? "Оформление" : "Appearance";
+  const [settingsOpen, setSettingsOpen] = useState<{
+    initial: "home" | "app";
+    returnFocus: HTMLElement | null;
+  } | null>(null);
+  const openSettingsFromFocus = useCallback((initial: "home" | "app") => {
+    const focused = document.activeElement;
+    setSettingsOpen((current) => ({
+      initial,
+      returnFocus: current
+        ? current.returnFocus
+        : focused instanceof HTMLElement
+          ? focused
+          : null,
+    }));
+  }, []);
+  const openUpdateSettings = useCallback(
+    () => openSettingsFromFocus("app"),
+    [openSettingsFromFocus],
+  );
+  const settingsLabel = language === "ru" ? "Настройки" : "Settings";
   const {
     notice: feedback,
     announcement: feedbackAnnouncement,
@@ -1159,20 +1174,26 @@ export function ChannelsWorkspace({
       recent.current.add(chosen);
     }
   }, [chosen, draftAddress]);
-  const baseSettings = useMemo(
-    () =>
-      policy.user && policy.server.value
-        ? effectiveWorkspacePreferences(policy.user, policy.server.value)
-        : null,
-    [policy.user, policy.server.value],
+  const projectPreferences = sidebarActions.projectPreferences;
+  const userPreferences = useMemo(
+    () => policy.user && projectPreferences(policy.user),
+    [policy.user, projectPreferences],
   );
-  const pendingLimit = sidebarActions.limit;
+  const display = userPreferences?.display;
+  const emojiPickerEnabled = policy.server.value?.emojiPickerEnabled === true;
+  const displayPreferences = useMemo(
+    () =>
+      display?.oneClickReactionsEnabled && !emojiPickerEnabled
+        ? { ...display, oneClickReactionsEnabled: false }
+        : display,
+    [display, emojiPickerEnabled],
+  );
   const settings = useMemo(
     () =>
-      baseSettings && pendingLimit !== undefined
-        ? { ...baseSettings, limit: pendingLimit }
-        : baseSettings,
-    [baseSettings, pendingLimit],
+      userPreferences && policy.server.value
+        ? effectiveWorkspacePreferences(userPreferences, policy.server.value)
+        : null,
+    [userPreferences, policy.server.value],
   );
   const historyAccessScope = useMemo(
     () => ({
@@ -3333,14 +3354,10 @@ export function ChannelsWorkspace({
     inbox.visible,
   ]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Unread replies belong to this open thread visit.
-  const threadUnread = useMemo(createLiveUnread, [
-    connection,
-    team.id,
-    paneId,
-    eventRoot,
-    currentMode,
-    inbox.visible,
-  ]);
+  const threadUnread = useMemo(
+    () => createLiveUnread(eventRoot),
+    [connection, team.id, paneId, eventRoot, currentMode, inbox.visible],
+  );
   const reserveSignedChannelPage = useEffectEvent(
     (rows: readonly ChannelPostChange[], order?: readonly string[]) => {
       const before = timeline.getSnapshot().page;
@@ -4040,7 +4057,7 @@ export function ChannelsWorkspace({
       setEditUnavailable(null);
   }, [editUnavailable, chosen, directoryOpen, inbox.visible]);
   function workspaceBack() {
-    if (appearanceOpen) return () => setAppearanceOpen(false);
+    if (settingsOpen) return () => setSettingsOpen(null);
     if (channelMenuOpen)
       return () => {
         setChannelMenuOpen(null);
@@ -4165,6 +4182,22 @@ export function ChannelsWorkspace({
       ? channel
       : null;
   const searchShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      !event.defaultPrevented &&
+      !event.repeat &&
+      !event.isComposing &&
+      event.key === "," &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (usesMacOSOverlay
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey) &&
+      !document.querySelector("dialog[open]")
+    ) {
+      event.preventDefault();
+      openSettingsFromFocus("home");
+      return;
+    }
     if (
       event.defaultPrevented ||
       event.isComposing ||
@@ -4433,7 +4466,7 @@ export function ChannelsWorkspace({
     connection,
     userId,
     server: policy.server.value,
-    keys: policy.user?.composerKeys,
+    keys: userPreferences?.composerKeys,
     online,
     files: composerFiles,
     upload: (id) =>
@@ -4564,7 +4597,7 @@ export function ChannelsWorkspace({
       mobilePage.choice.requestId !== workspace.messages.requestId) ||
       overlayOpen ||
       search.dialog ||
-      appearanceOpen ||
+      settingsOpen ||
       channelMenuOpen ||
       (ownPublished.form?.kind === "edit" &&
         ownPublished.form.key !== mobilePage.choice?.editKey))
@@ -4589,7 +4622,7 @@ export function ChannelsWorkspace({
     readingBackVisible &&
       !drawerOpener &&
       !ownPublished.form &&
-      !appearanceOpen &&
+      !settingsOpen &&
       !channelMenuOpen &&
       !search.dialog &&
       !infoOpen &&
@@ -4676,7 +4709,7 @@ export function ChannelsWorkspace({
           (!compact || panes.dataset.page === "conversation") &&
           !overlayOpen &&
           !search.dialog &&
-          !appearanceOpen &&
+          !settingsOpen &&
           channelPositionVisible(scene, channelRequest.channelId)
           ? "visible"
           : "absent";
@@ -4790,7 +4823,7 @@ export function ChannelsWorkspace({
     policyIssue,
     overlayOpen,
     search.dialog,
-    appearanceOpen,
+    settingsOpen,
   ]);
   const threadRootId = panePost?.rootId ?? panePost?.id ?? null;
   const threadRoom = snapshot?.data.channels.find(
@@ -5116,7 +5149,7 @@ export function ChannelsWorkspace({
           direct: target.kind === "D" || target.kind === "G",
         }}
         maxPostSize={policy.server.value?.maxPostSize}
-        keys={policy.user?.composerKeys}
+        keys={userPreferences?.composerKeys}
         sendContext={channelDraftActions(
           workspace,
           target,
@@ -5207,6 +5240,11 @@ export function ChannelsWorkspace({
         {savedLinkButton}
       </CollectionReturnBar>
     ) : null;
+  async function saveUpdateDrafts(): Promise<"editing" | "files" | "ready"> {
+    if (ownPublished.form?.kind === "edit") return "editing";
+    await flushVisibleDrafts(connection);
+    return composerFiles?.hasUnsentAttachments() ? "files" : "ready";
+  }
   const content = (
     <div
       ref={host}
@@ -5215,11 +5253,8 @@ export function ChannelsWorkspace({
     >
       <ChannelsFrame
         compact={compact}
-        saveDrafts={async () => {
-          if (ownPublished.form?.kind === "edit") return "editing";
-          await flushVisibleDrafts(connection);
-          return composerFiles?.hasUnsentAttachments() ? "files" : "ready";
-        }}
+        saveDrafts={saveUpdateDrafts}
+        openUpdateSettings={openUpdateSettings}
         language={language}
         standalonePanel={
           collections.view?.kind === "mentions" &&
@@ -5277,15 +5312,17 @@ export function ChannelsWorkspace({
               )}
             </button>
             <button
-              ref={appearanceButton}
+              ref={settingsButton}
               type="button"
-              className="channels-icon-action appearance-trigger"
-              data-tooltip={appearanceLabel}
-              aria-label={appearanceLabel}
+              className="channels-icon-action settings-trigger"
+              data-tooltip={settingsLabel}
+              aria-label={settingsLabel}
               aria-haspopup="dialog"
-              onClick={() => setAppearanceOpen(true)}
+              onClick={() =>
+                setSettingsOpen({ initial: "home", returnFocus: null })
+              }
             >
-              <AppearanceMark name="palette" />
+              <AppearanceMark name="settings" />
             </button>
           </>
         }
@@ -5982,10 +6019,8 @@ export function ChannelsWorkspace({
                   accountName={accountName}
                   ownProfile={own}
                   address={serverAddress}
-                  focusTeamChoice={accountOverlay.focusTeamChoice}
-                  onTeamChoice={() =>
-                    setAccountOverlay({ kind: "team-from-account" })
-                  }
+                  anchor={() => accountButton.current}
+                  compact={compact}
                   onDismiss={closed}
                   currentPresence={currentPresence}
                   onPresenceAnnouncement={(value) =>
@@ -6243,7 +6278,7 @@ export function ChannelsWorkspace({
                       visible:
                         (!selection || Boolean(selection.confirmedRoot)) &&
                         !overlayOpen &&
-                        !appearanceOpen &&
+                        !settingsOpen &&
                         !channelMenuOpen &&
                         !search.dialog &&
                         !visibleSearchPanel &&
@@ -6627,12 +6662,20 @@ export function ChannelsWorkspace({
           dismiss={() => closeNotification(false)}
         />
       )}
-      {appearanceOpen && (
+      {settingsOpen && (
         <Suspense fallback={null}>
-          <AppearanceDialog
+          <WorkspaceSettings
+            key={connection.rid}
+            compact={compact}
+            request={settingsOpen}
+            server={policy.server.value}
+            saveDrafts={saveUpdateDrafts}
+            sidebar={sidebarContext}
+            workspace={workspace}
+            preferences={settings}
             language={language}
-            close={() => setAppearanceOpen(false)}
-            opener={appearanceButton}
+            close={() => setSettingsOpen(null)}
+            opener={settingsButton}
             applied={(message) => reportFeedback(message, { check: true })}
           />
         </Suspense>
@@ -6717,25 +6760,21 @@ export function ChannelsWorkspace({
         />
       )}
       {(accountOverlay?.kind === "team" ||
-        accountOverlay?.kind === "team-from-menu" ||
-        accountOverlay?.kind === "team-from-account") && (
+        accountOverlay?.kind === "team-from-menu") && (
         <TeamSwitchDialog
           workspace={workspace}
           language={language}
           address={serverAddress}
           accountName={accountName}
           onBack={
-            accountOverlay.kind === "team-from-account"
+            accountOverlay.kind === "team-from-menu"
               ? () =>
-                  setAccountOverlay({ kind: "account", focusTeamChoice: true })
-              : accountOverlay.kind === "team-from-menu"
-                ? () =>
-                    setAccountOverlay({
-                      kind: "menu",
-                      opener: accountOverlay.opener,
-                      focusTeamChoice: true,
-                    })
-                : undefined
+                  setAccountOverlay({
+                    kind: "menu",
+                    opener: accountOverlay.opener,
+                    focusTeamChoice: true,
+                  })
+              : undefined
           }
           onClose={closeTeamChoice}
         />
@@ -6825,7 +6864,7 @@ export function ChannelsWorkspace({
                 <PublishedReaderWindow value={reader.value}>
                   <SearchPostHighlight value={searchHighlight}>
                     <ComposerEmojiModal value={setComposerEmoji}>
-                      <DisplayPreferences value={policy.user?.display}>
+                      <DisplayPreferences value={displayPreferences}>
                         <OwnPublishedPost value={ownPublished}>
                           <PublishedReactions value={publishedReactions}>
                             <MediaDownloads

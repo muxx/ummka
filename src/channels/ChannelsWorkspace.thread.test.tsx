@@ -247,6 +247,7 @@ function mount(
     reactionLimit?: string;
     reactions?: Reaction[];
     quickReactions?: boolean | null;
+    emojiPickerEnabled?: boolean;
     editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
     typing?: boolean;
@@ -389,6 +390,16 @@ function mount(
     ...(options.additionalProfiles ?? []),
   ];
   const profileRefresh = mockedProfileRefresh(storedProfiles);
+  const writeThreadRead =
+    vi.fn<
+      (
+        team: string,
+        root: string,
+        through?: number,
+        signal?: AbortSignal,
+        sent?: () => void,
+      ) => ReturnType<Connection["markFollowedThreadRead"]>
+    >();
   const connection = {
     canDecodeAttachments: buildPlatform.targetPlatform !== "linux",
     openCardImageView: vi.fn<Connection["openCardImageView"]>(),
@@ -473,7 +484,19 @@ function mount(
         new ResponseError(new Response(null, { status: 404 })),
       ),
     markThreadUnreadFromPost: vi.fn<Connection["markThreadUnreadFromPost"]>(),
-    markFollowedThreadRead: vi.fn<Connection["markFollowedThreadRead"]>(),
+    markFollowedThreadRead(
+      ...[team, root, at, signal, sent]: Parameters<
+        Connection["markFollowedThreadRead"]
+      >
+    ) {
+      return writeThreadRead(
+        team,
+        root,
+        typeof at === "function" ? at() : at,
+        signal,
+        sent,
+      );
+    },
     readTeamSidebar: vi
       .fn()
       .mockResolvedValue({ selectedChannel: general, data }),
@@ -774,6 +797,7 @@ function mount(
               EnableConfirmNotificationsToChannel: "true",
               MaxNotificationsPerChannel: "5",
             }),
+            EnableEmojiPicker: String(options.emojiPickerEnabled ?? true),
             EnableUserStatuses: String(
               options.presenceEnabled ?? Boolean(options.presence),
             ),
@@ -838,6 +862,7 @@ function mount(
   let reactionObservation = 1000;
   return {
     ...connection,
+    markFollowedThreadRead: writeThreadRead,
     accountConnection: workspace.connection,
     messageNavigation: workspace.messages,
     visits: channelVisitsFor(workspace.connection),
@@ -6371,6 +6396,8 @@ test("shows the cold root and returns to retained replies while the inbox revali
     rootId: first.id,
     postId: freshA.id,
   });
+  expect(viewport.querySelector('[data-thread-edge="down"]')).toBeTruthy();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   const divider = pane.getByRole("separator", { name: "Unread replies" });
   expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(newer);
   expect(viewport.scrollTop).toBe(42);
@@ -9774,95 +9801,147 @@ test("an additional reply stays eligible across two signed reconciliations with 
   );
 });
 
-test("an ordinary forward page reserves a signed reply before its late address", async () => {
-  const intersections = new Map<Element, () => void>();
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      private target?: Element;
-      constructor(private readonly callback: IntersectionObserverCallback) {}
-      observe(target: Element) {
-        this.target = target;
-        intersections.set(target, () =>
-          this.callback(
-            [{ target, isIntersecting: true } as IntersectionObserverEntry],
-            this as unknown as IntersectionObserver,
-          ),
-        );
-      }
-      disconnect() {
-        if (this.target) intersections.delete(this.target);
-      }
-    },
-  );
-  const { account, openThread, deliver, target } = liveWorkspace();
-  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
-  const preceding = { ...reply, userId: foreign };
-  const anchor = {
-    ...preceding,
-    id: "h".repeat(26),
-    createAt: 300,
-    updateAt: 300,
-    message: "Forward page anchor",
-  };
-  const peer = {
-    ...preceding,
-    id: liveReply.postId,
-    createAt: 400,
-    updateAt: 400,
-    message: "Peer on an ordinary forward page",
-  };
-  account.readThreadPage.mockResolvedValueOnce({
-    ...page,
-    replies: [preceding],
-  });
-  const thread = within(await openThread());
-  await thread.findByText(preceding.message);
-  const pane = thread.getByRole("region", { name: "Replies" });
-  Object.defineProperties(pane, {
-    clientHeight: { value: 200 },
-    scrollHeight: { value: 800 },
-  });
-  pane.scrollTop = 42;
-  fireEvent.scroll(pane);
-  const cursor = ({ id, createAt }: Pick<LocalPost, "id" | "createAt">) => ({
-    id,
-    createAt,
-  });
-  account.readThreadPage.mockResolvedValueOnce({
-    ...page,
-    replies: [preceding, anchor],
-    next: cursor(anchor),
-  });
-  const owner = target();
-  await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
-  await thread.findByText(anchor.message);
-  const forward = pane.querySelector('[data-thread-edge="down"]');
-  if (!forward) throw Error("Missing forward edge");
-  const intersect = intersections.get(forward);
-  if (!intersect) throw Error("Missing forward intersection");
-  account.readThreadPage.mockResolvedValueOnce({
-    ...page,
-    replies: [peer],
-    next: cursor(peer),
-  });
-  await act(async () => intersect());
-  const row = (await thread.findByText(peer.message)).closest("article");
-  expect(pane.querySelector('[data-thread-edge="down"]')).toBeTruthy();
-  expect(
-    thread.queryByRole("separator", { name: "Unread replies" }),
-  ).toBeNull();
-  await deliver(liveReply);
-  const divider = thread.getByRole("separator", { name: "Unread replies" });
-  expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(row);
-  expect(
-    account.readThreadPage.mock.calls.map(([query]) => query.direction),
-  ).toEqual(["up", "down", "down"]);
-  expect(account.readThreadPage.mock.calls.at(-1)?.[0].cursor).toEqual(
-    cursor(anchor),
-  );
-  expect(pane.scrollTop).toBe(42);
-});
+test.each(["before", "after"] as const)(
+  "an ordinary forward page verifies a reply whose address arrived %s the page",
+  async (order) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const intersections = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        private target?: Element;
+        constructor(private readonly callback: IntersectionObserverCallback) {}
+        observe(target: Element) {
+          this.target = target;
+          intersections.set(target, () =>
+            this.callback(
+              [{ target, isIntersecting: true } as IntersectionObserverEntry],
+              this as unknown as IntersectionObserver,
+            ),
+          );
+        }
+        disconnect() {
+          if (this.target) intersections.delete(this.target);
+        }
+      },
+    );
+    const { account, openThread, deliver, target } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const read = {
+      id: root.id,
+      lastViewedAt: 250,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    };
+    account.readFollowedThreadState.mockResolvedValue({
+      ...read,
+      following: true,
+    });
+    account.markFollowedThreadRead.mockResolvedValue({
+      ...read,
+      lastViewedAt: 401,
+    });
+    const preceding = { ...reply, userId: foreign };
+    const anchor = {
+      ...preceding,
+      id: "h".repeat(26),
+      createAt: 300,
+      updateAt: 300,
+      message: "Forward page anchor",
+    };
+    const peer = {
+      ...preceding,
+      id: liveReply.postId,
+      createAt: 400,
+      updateAt: 400,
+      message: "Peer on an ordinary forward page",
+    };
+    account.readThreadPage.mockResolvedValueOnce({
+      ...page,
+      replies: [preceding],
+    });
+    const thread = within(await openThread());
+    await thread.findByText(preceding.message);
+    const pane = thread.getByRole("region", { name: "Replies" });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 800 },
+    });
+    pane.scrollTop = 42;
+    fireEvent.scroll(pane);
+    const cursor = ({ id, createAt }: Pick<LocalPost, "id" | "createAt">) => ({
+      id,
+      createAt,
+    });
+    account.readThreadPage.mockResolvedValueOnce({
+      ...page,
+      replies: [preceding, anchor],
+      next: cursor(anchor),
+    });
+    const owner = target();
+    await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
+    await thread.findByText(anchor.message);
+    const forward = pane.querySelector('[data-thread-edge="down"]');
+    if (!forward) throw Error("Missing forward edge");
+    const intersect = intersections.get(forward);
+    if (!intersect) throw Error("Missing forward intersection");
+    if (order === "before") {
+      await deliver(liveReply);
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    }
+    account.readThreadPage.mockResolvedValueOnce({
+      ...page,
+      replies: [peer],
+      next: order === "before" ? null : cursor(peer),
+    });
+    await act(async () => intersect());
+    const row = (await thread.findByText(peer.message)).closest("article");
+    if (order === "before") {
+      expect(pane.querySelector('[data-thread-edge="down"]')).toBeNull();
+      await waitFor(() =>
+        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+      );
+      return;
+    }
+    expect(pane.querySelector('[data-thread-edge="down"]')).toBeTruthy();
+    expect(
+      thread.queryByRole("separator", { name: "Unread replies" }),
+    ).toBeNull();
+    await deliver(liveReply);
+    const divider = thread.getByRole("separator", { name: "Unread replies" });
+    expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(row);
+    expect(
+      account.readThreadPage.mock.calls.map(([query]) => query.direction),
+    ).toEqual(["up", "down", "down"]);
+    expect(account.readThreadPage.mock.calls.at(-1)?.[0].cursor).toEqual(
+      cursor(anchor),
+    );
+    expect(pane.scrollTop).toBe(42);
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    const last = {
+      ...peer,
+      id: "l".repeat(26),
+      createAt: 500,
+      message: "Last reply beyond the forward gap",
+    };
+    account.readThreadPage.mockResolvedValueOnce({
+      ...page,
+      replies: [last],
+      next: null,
+    });
+    const edge = pane.querySelector('[data-thread-edge="down"]');
+    const load = edge && intersections.get(edge);
+    if (!load) throw Error("Missing final forward intersection");
+    await act(async () => load());
+    await thread.findByText(last.message);
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    expect(account.markFollowedThreadRead.mock.lastCall?.[2]).toBeGreaterThan(
+      last.createAt,
+    );
+  },
+);
 
 test("a reconciled reply omitted from the next covered range cannot announce itself later", async () => {
   const { account, openThread, deliver, target } = liveWorkspace();
@@ -10399,57 +10478,65 @@ test("the message picker keeps common groups and at-limit existing choices", asy
   expect(account.removeOwnReaction).not.toHaveBeenCalled();
 });
 
-test("one-click actions wait for a known preference in the channel and open thread", async () => {
-  const recorded = fixtureReaction(root.id, "thumbsup");
-  const account = mount(true, true, {
-    quickReactions: null,
-    directoryPermissions: ["add_reaction", "remove_reaction"],
-    reactions: [recorded],
-  });
-  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
-  const row = (await screen.findByText(root.message)).closest("article");
-  if (!row) throw Error("Missing ordinary channel message");
-  const shown = within(row);
+test.each([true, false])(
+  "one-click actions honor the signed preference and emoji picker policy %s in the channel and thread",
+  async (emojiPickerEnabled) => {
+    const recorded = fixtureReaction(root.id, "thumbsup");
+    const account = mount(true, true, {
+      quickReactions: null,
+      emojiPickerEnabled,
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [recorded],
+    });
+    account.readRecentEmoji.mockResolvedValue([
+      { kind: "standard", name: "+1" },
+    ]);
+    const row = (await screen.findByText(root.message)).closest("article");
+    if (!row) throw Error("Missing ordinary channel message");
+    const shown = within(row);
 
-  fireEvent.click(shown.getByRole("button", { name: /Open thread/ }));
-  const thread = within(
-    await screen.findByRole("complementary", { name: "Thread" }),
-  );
-  const threadRow = (await thread.findByText(root.message)).closest("article");
-  if (!threadRow) throw Error("Missing thread root");
-  const posts = [row, threadRow];
-  await waitFor(() => expect(account.readRecentEmoji).toHaveBeenCalled());
+    fireEvent.click(shown.getByRole("button", { name: /Open thread/ }));
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const threadRow = (await thread.findByText(root.message)).closest(
+      "article",
+    );
+    if (!threadRow) throw Error("Missing thread root");
+    const posts = [row, threadRow];
+    await waitFor(() => expect(account.readRecentEmoji).toHaveBeenCalled());
 
-  async function checkControls(enabled: boolean) {
-    for (const post of posts) {
-      const controls = within(post);
-      await controls.findByRole("button", { name: /^Reaction thumbsup, 1/ });
-      expect(post.querySelector(".post-reaction-palette")).toBeTruthy();
-      if (enabled) {
-        const quick = await controls.findByRole("button", {
-          name: "Remove reaction :+1:",
-        });
-        expect(quick.getAttribute("aria-pressed")).toBe("true");
-      } else {
-        expect(post.querySelector(".post-reaction-quick")).toBeNull();
+    async function checkControls(enabled: boolean) {
+      for (const post of posts) {
+        const controls = within(post);
+        await controls.findByRole("button", { name: /^Reaction thumbsup, 1/ });
+        expect(post.querySelector(".post-reaction-palette")).toBeTruthy();
+        if (enabled) {
+          const quick = await controls.findByRole("button", {
+            name: "Remove reaction :+1:",
+          });
+          expect(quick.getAttribute("aria-pressed")).toBe("true");
+        } else {
+          expect(post.querySelector(".post-reaction-quick")).toBeNull();
+        }
       }
     }
-  }
 
-  await checkControls(false);
-  account.confirmQuickReactions(false);
-  await checkControls(false);
-  account.confirmQuickReactions(true);
-  await checkControls(true);
-  account.confirmQuickReactions(false);
-  await checkControls(false);
-  account.confirmQuickReactions();
-  await checkControls(true);
+    await checkControls(false);
+    account.confirmQuickReactions(false);
+    await checkControls(false);
+    account.confirmQuickReactions(true);
+    await checkControls(emojiPickerEnabled);
+    account.confirmQuickReactions(false);
+    await checkControls(false);
+    account.confirmQuickReactions();
+    await checkControls(emojiPickerEnabled);
 
-  expect(account.readPostReactions).not.toHaveBeenCalled();
-  expect(account.addOwnReaction).not.toHaveBeenCalled();
-  expect(account.removeOwnReaction).not.toHaveBeenCalled();
-});
+    expect(account.readPostReactions).not.toHaveBeenCalled();
+    expect(account.addOwnReaction).not.toHaveBeenCalled();
+    expect(account.removeOwnReaction).not.toHaveBeenCalled();
+  },
+);
 
 test("the reaction palette marks only its actual source when both panes show the same post", async ({
   onTestFinished,
@@ -13618,7 +13705,7 @@ async function openPresence(label: string) {
   });
   fireEvent.click(owner);
   const menu = within(await screen.findByRole("dialog"));
-  fireEvent.click(menu.getByRole("button", { name: label }));
+  fireEvent.click(menu.getByRole("button", { name: "Status " + label }));
   return {
     owner,
     choices: within(await screen.findByRole("dialog", { name: "Presence" })),
@@ -13657,7 +13744,7 @@ test("choosing own presence with the keyboard keeps the channel draft and return
   );
   expect(draft.value).toBe("Draft before menu");
 });
-test.each([30, 60, 240, 0])(
+test.each([30, 60, 120, -1, 0])(
   "DND duration %i is sent in Unix seconds only after explicit application",
   async (minutes) => {
     const { writes } = presenceFixture("away");
@@ -13666,32 +13753,29 @@ test.each([30, 60, 240, 0])(
     const form = within(
       await screen.findByRole("dialog", { name: "Do not disturb" }),
     );
-    const selector = form.getByRole("button", { name: "Duration 1 hour" });
-    expect(document.activeElement).toBe(selector);
-    fireEvent.click(selector);
-    const options = within(screen.getByRole("listbox", { name: "Duration" }));
-    const labels = ["30 minutes", "1 hour", "4 hours", "Until I turn it off"];
-    expect(
-      options.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(labels);
-    expect(options.getByRole("option", { selected: true }).textContent).toBe(
+    expect(document.activeElement).toBe(
+      form.getByRole("button", { name: "1 hour" }),
+    );
+    const label = [
+      "30 minutes",
       "1 hour",
-    );
-    const label = labels[[30, 60, 240, 0].indexOf(minutes)];
-    fireEvent.click(options.getByRole("option", { name: label }));
-    expect(screen.queryByRole("listbox", { name: "Duration" })).toBeNull();
-    expect(form.getByRole("button", { name: `Duration ${label}` })).toBe(
-      selector,
-    );
-    expect(document.activeElement).toBe(selector);
+      "2 hours",
+      "Until tomorrow",
+      "Until I turn it off",
+    ][[30, 60, 120, -1, 0].indexOf(minutes)];
     expect(writes).toHaveLength(0);
     const earliest = Math.floor(Date.now() / 1000);
-    fireEvent.click(form.getByRole("button", { name: "Turn on" }));
+    fireEvent.click(form.getByRole("button", { name: label }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body.status).toBe("dnd");
     const seconds = writes[0].body.dnd_end_time;
     if (minutes === 0) expect(seconds).toBe(0);
-    else {
+    else if (minutes === -1) {
+      const morning = new Date(earliest * 1000);
+      morning.setDate(morning.getDate() + 1);
+      morning.setHours(9, 0, 0, 0);
+      expect(seconds).toBe(morning.getTime() / 1000);
+    } else {
       expect(seconds).toBeGreaterThanOrEqual(earliest + minutes * 60);
       expect(seconds).toBeLessThanOrEqual(
         Math.floor(Date.now() / 1000) + minutes * 60,
@@ -13714,17 +13798,12 @@ test("cancelling the duration and status dialogs restores each invoking control"
   );
   fireEvent.click(choices.getByRole("button", { name: "Do not disturb" }));
   const form = await screen.findByRole("dialog", { name: "Do not disturb" });
-  const duration = within(form).getByRole("button", {
-    name: "Duration 1 hour",
-  });
-  fireEvent.keyDown(duration, { key: "ArrowDown" });
-  const list = screen.getByRole("listbox", { name: "Duration" });
-  fireEvent.keyDown(list, { key: "End" });
+  const duration = within(form).getByRole("button", { name: "1 hour" });
+  fireEvent.keyDown(duration, { key: "End" });
+  expect(document.activeElement).toBe(
+    within(form).getByRole("button", { name: "Until I turn it off" }),
+  );
   const cancel = () => new Event("cancel", { cancelable: true });
-  fireEvent(screen.getByRole("dialog", { name: "Duration" }), cancel());
-  expect(screen.queryByRole("listbox", { name: "Duration" })).toBeNull();
-  expect(duration.textContent).toBe("1 hour");
-  expect(document.activeElement).toBe(duration);
   fireEvent(form, cancel());
   expect(document.activeElement).toBe(
     choices.getByRole("button", { name: "Do not disturb" }),
@@ -13732,40 +13811,27 @@ test("cancelling the duration and status dialogs restores each invoking control"
   fireEvent(await screen.findByRole("dialog", { name: "Presence" }), cancel());
   const account = within(await screen.findByRole("dialog"));
   expect(document.activeElement).toBe(
-    account.getByRole("button", { name: "Away" }),
+    account.getByRole("button", { name: "Status Away" }),
   );
   expect(writes).toHaveLength(0);
 });
 
-test("losing the connection closes the duration list, keeps the chosen time and requires explicit saving", async () => {
+test("reconnecting in the duration menu requires explicitly choosing a duration", async () => {
   const { writes, workspace } = presenceFixture("away");
   const { choices } = await openPresence("Away");
   fireEvent.click(choices.getByRole("button", { name: "Do not disturb" }));
   const form = within(
     await screen.findByRole("dialog", { name: "Do not disturb" }),
   );
-  const duration = form.getByRole("button", { name: "Duration 1 hour" });
-  fireEvent.click(duration);
-  fireEvent.click(screen.getByRole("option", { name: "4 hours" }));
-  fireEvent.click(duration);
-  expect(screen.getByRole("listbox", { name: "Duration" })).toBeTruthy();
-
+  const apply = form.getByRole("button", { name: "2 hours" });
+  apply.focus();
   workspace.setOnline(false);
-  expect(screen.queryByRole("listbox", { name: "Duration" })).toBeNull();
-  expect(duration.getAttribute("aria-disabled")).toBe("true");
-  expect(document.activeElement).toBe(duration);
-  expect(duration.textContent).toBe("4 hours");
-  expect(form.getByRole("status").textContent).toMatch(/You’re offline/u);
-  const apply = form.getByRole("button", { name: "Turn on" });
   expect(apply.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.keyDown(duration, { key: "ArrowDown" });
+  expect(form.getByRole("status").textContent).toMatch(/You’re offline/u);
   fireEvent.click(apply);
-  expect(screen.queryByRole("listbox", { name: "Duration" })).toBeNull();
   expect(writes).toHaveLength(0);
-
   workspace.setOnline(true);
   await waitFor(() => expect(apply.hasAttribute("aria-disabled")).toBe(false));
-  expect(duration.textContent).toBe("4 hours");
   expect(writes).toHaveLength(0);
   fireEvent.click(apply);
   await waitFor(() => expect(writes).toHaveLength(1));
@@ -13863,9 +13929,12 @@ test("an offline user and an unavailable status keep their distinct account acti
   const account = await screen.findByRole("button", { name: "Account" });
   fireEvent.click(account);
   const menu = within(await screen.findByRole("dialog"));
+  fireEvent.click(menu.getByRole("button", { name: /^Status/ }));
   expect(
-    menu.getByRole<HTMLButtonElement>("button", { name: "Presence" }).disabled,
-  ).toBe(true);
+    screen
+      .getByRole("button", { name: "Online" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
   expect(unknown.writes).toHaveLength(0);
 });
 
@@ -13901,11 +13970,9 @@ test("the open presence menu disables selection on a missing row and returns foc
   fireEvent.click(away);
   fireEvent.click(choices.getByRole("button", { name: "Back" }));
   const account = within(await screen.findByRole("dialog"));
-  expect(document.activeElement).toBe(account.getByRole("heading"));
-  expect(
-    account.getByRole<HTMLButtonElement>("button", { name: "Presence" })
-      .disabled,
-  ).toBe(true);
+  expect(document.activeElement).toBe(
+    account.getByRole("button", { name: /^Status/ }),
+  );
   expect(document.activeElement).not.toBe(owner);
   expect(fixture.writes).toHaveLength(0);
 });
@@ -13942,12 +14009,9 @@ test("going back keeps the chosen duration, and keeping Out of Office closes the
   const { choices, owner } = await openPresence("Out of office");
   const dnd = choices.getByRole("button", { name: "Do not disturb" });
   fireEvent.click(dnd);
-  fireEvent.click(screen.getByRole("button", { name: "Duration 1 hour" }));
-  fireEvent.click(screen.getByRole("option", { name: "4 hours" }));
-  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  fireEvent.click(screen.getByRole("button", { name: "2 hours" }));
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByRole("button", { name: "Duration 4 hours" })).toBeTruthy();
-  const apply = screen.getByRole("button", { name: "Turn on" });
+  const apply = screen.getByRole("button", { name: "2 hours" });
   expect(document.activeElement).toBe(apply);
   fireEvent.click(apply);
   fireEvent.click(screen.getByRole("button", { name: "Keep Out of Office" }));
@@ -14044,7 +14108,7 @@ test.each([true, false])(
     const fixture = presenceFixture("ooo");
     const { choices } = await openPresence("Out of office");
     fireEvent.click(choices.getByRole("button", { name: "Do not disturb" }));
-    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    fireEvent.click(screen.getByRole("button", { name: "1 hour" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Turn on “Do not disturb”" }),
     );
@@ -14092,7 +14156,7 @@ test("closing a pending DND returns to the account button while a refusal permit
   const form = within(
     await screen.findByRole("dialog", { name: "Do not disturb" }),
   );
-  const enable = form.getByRole("button", { name: "Turn on" });
+  const enable = form.getByRole("button", { name: "1 hour" });
   fireEvent.click(enable);
   await waitFor(() => expect(fixture.writes).toHaveLength(1));
   expect(enable.getAttribute("aria-disabled")).toBe("true");
@@ -18649,6 +18713,58 @@ test.each(["channel", "thread"])(
   },
 );
 
+test("every native Check for Updates opens Application even after switching settings tabs", async () => {
+  vi.stubGlobal("innerWidth", 1280);
+  vi.stubGlobal("innerHeight", 800);
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const support = vi
+    .spyOn(buildPlatform, "updatesFromGitHub", "get")
+    .mockReturnValue(true);
+  const mac = vi
+    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+    .mockReturnValue(true);
+  const menu = vi
+    .spyOn(updateClient, "nativeUpdateMenu")
+    .mockReturnValue(() => {});
+  const check = vi.spyOn(updateClient, "checkUpdate").mockResolvedValue(null);
+  onTestFinished(() => {
+    support.mockRestore();
+    mac.mockRestore();
+    menu.mockRestore();
+    check.mockRestore();
+  });
+  mount(true, true, { updateReady: true });
+  await screen.findByRole("button", { name: "Settings" });
+  await waitFor(() => expect(menu.mock.calls.length).toBeGreaterThan(0));
+  const open = menu.mock.calls.at(-1)?.[1];
+  if (!open) throw Error("Missing native menu");
+  const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: /Message #General/,
+  });
+  fireEvent.change(composer, { target: { value: "Keep this draft" } });
+  composer.focus();
+  await act(async () => open());
+  const dialog = within(await screen.findByRole("dialog"));
+  await dialog.findByRole("heading", { name: "Version and updates" });
+  const back = dialog.queryByRole("button", { name: "Back" });
+  if (back) fireEvent.click(back);
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  expect(
+    dialog.queryByRole("heading", { name: "Version and updates" }),
+  ).toBeNull();
+  const checked = check.mock.calls.length;
+  await act(async () => open());
+  await dialog.findByRole("heading", { name: "Version and updates" });
+  expect(check).toHaveBeenCalledTimes(checked + 1);
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(composer);
+  expect(composer.value).toBe("Keep this draft");
+});
 test("the full-screen drawer covers update actions and a running install locks the drawer", async () => {
   const support = vi
     .spyOn(buildPlatform, "updatesFromGitHub", "get")
@@ -19451,4 +19567,716 @@ test.each([
   fireEvent.click(more);
   const menu = within(await screen.findByRole("dialog"));
   expect(menu.queryByRole("button", { name: "Reply" })).toBeNull();
+});
+
+test.each(["focused", "background"] as const)(
+  "a %s open thread confirms another author's live reply without reopening",
+  async (mode) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { account, openThread, deliver } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const first = { ...reply, userId: foreign };
+    const arrival = {
+      ...first,
+      id: liveReply.postId,
+      createAt: Date.now() + 5000,
+      message: "Another reply during the same visit",
+    };
+    const read = {
+      id: root.id,
+      lastViewedAt: first.createAt - 1,
+      unreadReplies: 1,
+      unreadMentions: 0,
+    };
+    account.readFollowedThreadState.mockResolvedValue({
+      ...read,
+      following: true,
+    });
+    account.markFollowedThreadRead.mockImplementation(
+      async (_team, _root, at) => ({
+        ...read,
+        lastViewedAt: at ?? Date.now(),
+        unreadReplies: 0,
+      }),
+    );
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: [first],
+    });
+    const pane = within(await openThread());
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    if (mode === "background") {
+      focus.mockReturnValue(false);
+      fireEvent(window, new Event("blur"));
+    }
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: [first, arrival],
+    });
+    await deliver(liveReply);
+    await pane.findByText(arrival.message);
+    if (mode === "background") {
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+      focus.mockReturnValue(true);
+      fireEvent(window, new Event("focus"));
+    }
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+    );
+    expect(account.markFollowedThreadRead.mock.lastCall?.[2]).toBeGreaterThan(
+      arrival.createAt,
+    );
+    await deliver(liveReply);
+    expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2);
+  },
+);
+
+test.each([
+  "before opening page",
+  "after opening page",
+  "already read replay",
+] as const)(
+  "a live address %s is matched to the signed opening mark and history",
+  async (timing) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { account, openThread, deliver } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const first = {
+      ...reply,
+      id: liveReply.postId,
+      userId: foreign,
+      createAt: 400,
+    };
+    const read = {
+      id: root.id,
+      lastViewedAt: timing === "already read replay" ? 401 : 390,
+      unreadReplies: 0,
+      unreadMentions: 0,
+      following: true as const,
+    };
+    const membership = deferred<typeof read>();
+    account.readFollowedThreadState.mockReturnValue(membership.promise);
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: [first],
+    });
+    account.markFollowedThreadRead.mockResolvedValue({
+      ...read,
+      lastViewedAt: 401,
+    });
+    const open = openThread();
+    await waitFor(() =>
+      expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+    );
+    if (timing === "before opening page") await deliver(liveReply);
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+    await act(async () => membership.resolve(read));
+    const pane = within(await open);
+    await pane.findByText(first.message);
+    if (timing !== "before opening page") {
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      await deliver(liveReply);
+    }
+    if (timing === "already read replay")
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    else
+      await waitFor(() =>
+        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+      );
+  },
+);
+
+test("the opening receipt covers its rendered reply when a posted event replays", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, openThread, deliver } = liveWorkspace();
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const first = {
+    ...reply,
+    id: liveReply.postId,
+    userId: foreign,
+    createAt: 400,
+  };
+  const membership = {
+    id: root.id,
+    lastViewedAt: 390,
+    unreadReplies: 1,
+    unreadMentions: 0,
+    following: true as const,
+  };
+  account.readFollowedThreadState.mockResolvedValue(membership);
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: { ...root, isFollowing: true },
+    replies: [first],
+  });
+  account.markFollowedThreadRead.mockResolvedValue({
+    ...membership,
+    unreadReplies: 0,
+    lastViewedAt: 401,
+  });
+  const pane = within(await openThread());
+  await pane.findByText(first.message);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  await deliver(liveReply);
+  expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+});
+
+test("focus reads the surviving reply after the newer background reply is deleted", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, openThread, deliver } = liveWorkspace();
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const first = { ...reply, userId: foreign };
+  const a = {
+    ...first,
+    id: liveReply.postId,
+    createAt: 400,
+    message: "Earlier live answer",
+  };
+  const b = {
+    ...a,
+    id: "k".repeat(26),
+    createAt: 450,
+    message: "Temporary live answer",
+  };
+  const read = {
+    id: root.id,
+    lastViewedAt: 300,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  };
+  account.readFollowedThreadState.mockResolvedValue({
+    ...read,
+    following: true,
+  });
+  account.markFollowedThreadRead.mockResolvedValue({
+    ...read,
+    lastViewedAt: 401,
+  });
+  const send = (replies: (typeof first)[]) =>
+    account.readThreadPage.mockResolvedValue({ ...page, replies });
+  send([first]);
+  const pane = within(await openThread());
+  await pane.findByText(first.message);
+  focus.mockReturnValue(false);
+  fireEvent.blur(window);
+  send([first, a, b]);
+  await deliver(liveReply, { ...liveReply, postId: b.id });
+  await pane.findByText(b.message);
+  send([first, a]);
+  account.applyChannelPostEvents.mockResolvedValue({
+    result: { kind: "applied" },
+    changes: [{ kind: "remove", id: b.id, channelId: general }],
+  });
+  await deliver({
+    channelId: general,
+    rootId: root.id,
+    postId: b.id,
+    kind: "deleted",
+  });
+  expect(pane.queryByText(b.message)).toBeNull();
+  expect(pane.getByText(a.message)).toBeTruthy();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  focus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+});
+
+test.each([400, 403])(
+  "a dispatched inbox receipt retains its preview across blur and applies a %s response",
+  async (status) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { account, deliver, target } = liveWorkspace();
+    const post = inboxRow(account);
+    const arrival = {
+      ...reply,
+      id: liveReply.postId,
+      channelId: design,
+      rootId: post.id,
+      userId: foreign,
+      createAt: 350,
+      message: "New answer in the open discussion",
+    };
+    const own = {
+      ...arrival,
+      id: "v".repeat(26),
+      userId: root.userId,
+      createAt: 351,
+      message: "My later reply",
+    };
+    let unread = 0;
+    account.readFollowedThreads.mockImplementation(async () => ({
+      items: [
+        {
+          ...inboxItem(post),
+          unreadReplies: unread,
+          lastViewedAt: 300,
+          lastReplyAt: unread ? own.createAt : 202,
+        },
+      ],
+      nextBefore: null,
+    }));
+    account.readThreadPage.mockImplementation(async () => ({
+      ...page,
+      root: {
+        ...post,
+        rootId: "",
+        messageSource: undefined,
+        isFollowing: true,
+      },
+      replies: unread ? [own, arrival] : [],
+    }));
+    const writing =
+      deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
+    account.markFollowedThreadRead.mockImplementation(
+      (_team, _root, _at, _signal, sent) => {
+        sent?.();
+        return writing.promise;
+      },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const row = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    fireEvent.click(row);
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByRole("textbox", { name: "Reply in thread…" });
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    unread = 2;
+    await deliver({ ...liveReply, channelId: design, rootId: post.id });
+    await pane.findByText(arrival.message);
+    await pane.findByText(own.message);
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    const current = target();
+    await act(async () =>
+      current.apply(
+        {
+          kind: "ownReadChange",
+          scope: "teamThreads",
+          teamId: team.id,
+          timestamp: 300,
+        },
+        current.signal,
+      ),
+    );
+    expect(row.hasAttribute("data-unread")).toBe(false);
+    expect(row.textContent).not.toContain("new reply");
+    focus.mockReturnValue(false);
+    await act(async () => fireEvent.blur(window));
+    expect(account.markFollowedThreadRead.mock.lastCall?.[3]?.aborted).toBe(
+      false,
+    );
+    if (status === 400) {
+      expect(row.hasAttribute("data-unread")).toBe(false);
+      focus.mockReturnValue(true);
+      await act(async () => fireEvent.focus(window));
+      focus.mockReturnValue(false);
+      await act(async () => fireEvent.blur(window));
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+      expect(row.hasAttribute("data-unread")).toBe(false);
+    }
+    await act(async () =>
+      writing.reject(new ResponseError(new Response(null, { status }))),
+    );
+    if (status === 403) {
+      await waitFor(() => expect(row.isConnected).toBe(false));
+      expect(pane.queryByText(arrival.message)).toBeNull();
+      return;
+    }
+    await waitFor(() => expect(row.getAttribute("data-unread")).toBe("true"));
+    expect(
+      await pane.findByText("Couldn’t mark this discussion as read."),
+    ).toBeTruthy();
+    expect(pane.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(row.textContent).toContain("2 new replies");
+    expect(pane.getByText(arrival.message)).toBeTruthy();
+  },
+);
+
+test("a late posted address reads a verified reply still mounted outside the new page", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, openThread, deliver, target } = liveWorkspace();
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const first = { ...reply, userId: foreign };
+  const peer = {
+    ...first,
+    id: liveReply.postId,
+    createAt: 350,
+    message: "Earlier verified peer reply",
+  };
+  const overlap = {
+    ...peer,
+    id: "p".repeat(26),
+    createAt: 351,
+    message: "Overlapping row",
+  };
+  const own = {
+    ...overlap,
+    id: "v".repeat(26),
+    userId,
+    createAt: 352,
+    message: "Newer own reply",
+  };
+  const read = {
+    id: root.id,
+    lastViewedAt: 300,
+    unreadReplies: 0,
+    unreadMentions: 0,
+    following: true as const,
+  };
+  account.readFollowedThreadState.mockResolvedValue(read);
+  account.markFollowedThreadRead.mockResolvedValue({
+    ...read,
+    lastViewedAt: 353,
+  });
+  account.readThreadPage.mockResolvedValue({ ...page, replies: [first] });
+  const pane = within(await openThread());
+  await pane.findByText(first.message);
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    replies: [first, peer, overlap],
+  });
+  const current = target();
+  await act(async () => current.apply({ kind: "reconcile" }, current.signal));
+  await pane.findByText(peer.message);
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    replies: [own, overlap],
+    next: { id: overlap.id, createAt: overlap.createAt },
+  });
+  await deliver(liveReply);
+  await pane.findByText(own.message);
+  expect(pane.getByText(peer.message)).toBeTruthy();
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+});
+
+test.each([340, 360])(
+  "a live arrival during a manual row read uses its signed boundary at %i",
+  async (through) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { account, deliver, target } = liveWorkspace();
+    const post = inboxRow(account);
+    const arrival = {
+      ...reply,
+      id: liveReply.postId,
+      channelId: design,
+      rootId: post.id,
+      userId: foreign,
+      createAt: 350,
+      message: "Reply during a manual read",
+    };
+    let unread = 0;
+    let arrived = false;
+    account.readFollowedThreads.mockImplementation(async () => ({
+      items: [
+        {
+          ...inboxItem(post),
+          unreadReplies: unread,
+          lastViewedAt: 300,
+          lastReplyAt: arrived ? 350 : 320,
+        },
+      ],
+      nextBefore: null,
+    }));
+    account.readThreadPage.mockImplementation(async () => ({
+      ...page,
+      root: {
+        ...post,
+        rootId: "",
+        messageSource: undefined,
+        isFollowing: true,
+      },
+      replies: arrived ? [arrival] : [],
+    }));
+    const read = {
+      id: post.id,
+      lastViewedAt: through,
+      unreadMentions: 0,
+      unreadReplies: through < arrival.createAt ? 1 : 0,
+    };
+    const held = deferred<typeof read>();
+    account.markFollowedThreadRead
+      .mockImplementationOnce((_team, _root, _at, _signal, sent) => {
+        sent?.();
+        return held.promise;
+      })
+      .mockResolvedValue({ ...read, lastViewedAt: 361 });
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const row = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    fireEvent.click(row);
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByRole("textbox", { name: "Reply in thread…" });
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    unread = 1;
+    const current = target();
+    await act(async () =>
+      current.apply(
+        {
+          kind: "ownReadChange",
+          scope: "teamThreads",
+          teamId: team.id,
+          timestamp: 300,
+        },
+        current.signal,
+      ),
+    );
+    const item = row.closest("li");
+    if (!item) throw Error("Missing inbox row");
+    fireEvent.click(
+      within(item).getByRole("button", { name: "Discussion actions" }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name: "Mark as read" }),
+    );
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    arrived = true;
+    await deliver({ ...liveReply, channelId: design, rootId: post.id });
+    await pane.findByText(arrival.message);
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    await act(async () => held.resolve(read));
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(
+        through < arrival.createAt ? 2 : 1,
+      ),
+    );
+  },
+);
+
+test("a confirmed live retry dismisses its error before the inbox totals finish refreshing", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, openThread, deliver } = liveWorkspace();
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const mark = {
+    id: root.id,
+    lastViewedAt: 300,
+    unreadReplies: 0,
+    unreadMentions: 0,
+    following: true as const,
+  };
+  account.readFollowedThreadState.mockResolvedValue(mark);
+  account.readThreadPage.mockResolvedValue(page);
+  account.markFollowedThreadRead
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 400 })),
+    )
+    .mockResolvedValue({ ...mark, lastViewedAt: 401 });
+  const pane = within(await openThread());
+  await pane.findByText(reply.message);
+  const next = {
+    ...reply,
+    id: liveReply.postId,
+    userId: foreign,
+    createAt: 400,
+    message: "Replied during this visit",
+  };
+  account.readThreadPage.mockResolvedValue({ ...page, replies: [next, reply] });
+  await deliver(liveReply);
+  const error = "Couldn’t mark this discussion as read.";
+  await pane.findByText(error);
+  const totals =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadTotals"]>>>();
+  account.readFollowedThreadTotals.mockReturnValue(totals.promise);
+  fireEvent.click(pane.getByRole("button", { name: "Try again" }));
+  try {
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() => expect(pane.queryByText(error)).toBeNull());
+    expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
+  } finally {
+    await act(async () =>
+      totals.resolve({
+        total: 1,
+        totalUnreadThreads: 0,
+        totalUnreadMentions: 0,
+        totalUnreadUrgentMentions: 0,
+      }),
+    );
+  }
+});
+
+test("a queued live write includes later verified replies when the opening write settles", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, deliver, target } = liveWorkspace();
+  const post = inboxRow(account);
+  const start = {
+    ...reply,
+    channelId: design,
+    rootId: post.id,
+    userId: foreign,
+    createAt: 320,
+    message: "First unread answer",
+  };
+  const peer = {
+    ...start,
+    id: liveReply.postId,
+    createAt: Date.now() + 10000,
+    message: "Peer while opening",
+  };
+  const own = {
+    ...start,
+    id: "v".repeat(26),
+    userId,
+    createAt: peer.createAt + 2,
+    message: "Mine before second dispatch",
+  };
+  let rows = [start];
+  account.readFollowedThreads.mockImplementation(async () => ({
+    items: [
+      {
+        ...inboxItem(post),
+        unreadReplies: rows.length,
+        lastViewedAt: 300,
+        lastReplyAt: rows.at(-1)?.createAt ?? 320,
+      },
+    ],
+    nextBefore: null,
+  }));
+  account.readThreadPage.mockImplementation(async () => ({
+    ...page,
+    root: { ...post, rootId: "", messageSource: undefined, isFollowing: true },
+    replies: rows,
+  }));
+  const outcome = (at: number) => ({
+    id: post.id,
+    lastViewedAt: at,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  });
+  const opening = deferred<ReturnType<typeof outcome>>(),
+    live = deferred<ReturnType<typeof outcome>>();
+  account.markFollowedThreadRead
+    .mockImplementationOnce((_team, _root, _at, _signal, sent) => {
+      sent?.();
+      return opening.promise;
+    })
+    .mockImplementationOnce((_team, _root, _at, _signal, sent) => {
+      sent?.();
+      return live.promise;
+    });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  fireEvent.click(row);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(start.message);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  try {
+    rows = [start, peer];
+    await deliver({ ...liveReply, channelId: design, rootId: post.id });
+    await pane.findByText(peer.message);
+    rows = [start, peer, own];
+    await deliver({
+      ...liveReply,
+      channelId: design,
+      rootId: post.id,
+      postId: own.id,
+    });
+    await pane.findByText(own.message);
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    await act(async () => opening.resolve(outcome(321)));
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+    );
+    const current = target();
+    await act(async () =>
+      current.apply(
+        {
+          kind: "ownReadChange",
+          scope: "teamThreads",
+          teamId: team.id,
+          timestamp: 321,
+        },
+        current.signal,
+      ),
+    );
+    expect.soft(row.hasAttribute("data-unread")).toBe(false);
+    expect(account.markFollowedThreadRead.mock.lastCall?.[2]).toBeGreaterThan(
+      own.createAt,
+    );
+  } finally {
+    await act(async () => {
+      opening.resolve(outcome(321));
+      live.resolve(outcome(own.createAt + 1));
+    });
+  }
+});
+
+test("a later refusal cannot leave a retry button for a deleted live reply", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, openThread, deliver } = liveWorkspace();
+  const mark = {
+    id: root.id,
+    lastViewedAt: 300,
+    unreadReplies: 0,
+    unreadMentions: 0,
+    following: true as const,
+  };
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  account.readFollowedThreadState.mockResolvedValue(mark);
+  account.readThreadPage.mockResolvedValue(page);
+  const write = deferred<typeof mark>();
+  account.markFollowedThreadRead.mockImplementation((_t, _r, _at, _s, sent) => {
+    sent?.();
+    return write.promise;
+  });
+  const pane = within(await openThread());
+  await pane.findByText(reply.message);
+  const peer = {
+    ...reply,
+    id: liveReply.postId,
+    userId: foreign,
+    createAt: 350,
+    message: "Soon deleted reply",
+  };
+  account.readThreadPage.mockResolvedValue({ ...page, replies: [peer, reply] });
+  await deliver(liveReply);
+  await pane.findByText(peer.message);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  account.readThreadPage.mockResolvedValue(page);
+  account.applyChannelPostEvents.mockResolvedValue({
+    result: { kind: "applied" },
+    changes: [{ kind: "remove", id: peer.id, channelId: general }],
+  });
+  await deliver({
+    kind: "deleted",
+    channelId: general,
+    rootId: root.id,
+    postId: peer.id,
+  });
+  expect(pane.queryByText(peer.message)).toBeNull();
+  await act(async () =>
+    write.reject(new ResponseError(new Response(null, { status: 400 }))),
+  );
+  expect(pane.queryByText("Couldn’t mark this discussion as read.")).toBeNull();
+  expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
 });

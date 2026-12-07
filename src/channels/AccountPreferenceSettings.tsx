@@ -1,0 +1,256 @@
+import { usesMacOSOverlay } from "../build-platform";
+import { WindowSelect } from "../controls/WindowSelect";
+import type { EntryLanguage } from "../entry/language";
+import {
+  type AccountDisplaySetting,
+  matchesAccountDisplaySetting,
+  previewAccountDisplaySetting,
+} from "../mattermost/account-display-setting";
+import type { WorkspacePreferences } from "../mattermost/workspace-preferences";
+import type { SidebarCommandContext } from "./SidebarCommands";
+import { verifyPreference } from "./use-sidebar-actions";
+
+export const accountPreferenceNames = {
+  ru: {
+    clock: "Время",
+    nameFormat: "Имена людей",
+    send: "Отправка",
+    collapsePreviews: "Изображения",
+    linkPreviews: "Предпросмотр ссылок",
+    quickReactions: "Недавние реакции при наведении",
+  },
+  en: {
+    clock: "Time",
+    nameFormat: "Teammate names",
+    send: "Send messages",
+    collapsePreviews: "Images",
+    linkPreviews: "Link previews",
+    quickReactions: "Recent reactions on hover",
+  },
+};
+
+export function AccountPreferenceSettings({
+  page,
+  preferences,
+  context,
+  language,
+  lockNames,
+  desktop,
+  linkPreviewsEnabled,
+  emojiPickerEnabled,
+  saved,
+  failed,
+}: {
+  page: "display" | "messages";
+  preferences: WorkspacePreferences | null;
+  context: SidebarCommandContext | null;
+  language: EntryLanguage;
+  lockNames: boolean;
+  desktop: boolean;
+  linkPreviewsEnabled: boolean;
+  emojiPickerEnabled: boolean;
+  saved: (key: string, title: string) => void;
+  failed: (key: string, title: string) => void;
+}) {
+  const ru = language === "ru";
+  const label = (r: string, e: string) => (ru ? r : e);
+  const names = accountPreferenceNames[language];
+  const mod = usesMacOSOverlay ? "⌘" : "Ctrl";
+  const display = preferences?.display,
+    composer = preferences?.composerKeys;
+  if (!context || !preferences || (page === "display" ? !display : !composer))
+    return (
+      <p role="status">
+        {label(
+          "Настройки аккаунта ещё не загружены.",
+          "Account settings haven’t loaded yet.",
+        )}
+      </p>
+    );
+  const reason = context.online
+    ? undefined
+    : label(
+        "Для изменения подключитесь к серверу.",
+        "Connect to the server to change this setting.",
+      );
+  const disabled = (kind: AccountDisplaySetting["kind"]) =>
+    !context.online || !!context.actions.blocked([kind]);
+  function save(setting: AccountDisplaySetting, title: string) {
+    if (!context?.online || (setting.kind === "nameFormat" && lockNames))
+      return;
+    const { connection, actions } = context;
+    actions.run({
+      target: "preferences",
+      keys: [setting.kind],
+      onVerified: () => saved(setting.kind, title),
+      onWriteFailure: () => failed(setting.kind, title),
+      previewPreferences: (current) =>
+        previewAccountDisplaySetting(current, setting),
+      write: (signal) =>
+        connection.updateAccountDisplaySetting(setting, signal),
+      verify: verifyPreference(connection, (current) =>
+        matchesAccountDisplaySetting(current, setting),
+      ),
+    });
+  }
+  function toggle(
+    kind: "quickReactions" | "linkPreviews",
+    title: string,
+    checked: boolean,
+  ) {
+    return (
+      <label className="settings-check">
+        <input
+          type="checkbox"
+          checked={checked}
+          aria-disabled={disabled(kind) || undefined}
+          onChange={(event) => {
+            if (!disabled(kind))
+              save({ kind, value: event.target.checked }, title);
+          }}
+        />
+        {title}
+      </label>
+    );
+  }
+  function select(
+    kind: "clock" | "nameFormat" | "send" | "collapsePreviews",
+    title: string,
+    value: string,
+    options: readonly (readonly [string, string])[],
+    mutation: (value: string) => AccountDisplaySetting | undefined,
+    locked?: string,
+  ) {
+    return (
+      <WindowSelect
+        label={title}
+        value={value}
+        options={options.map(([value, label]) => ({ value, label }))}
+        onChange={(value) => {
+          const setting = mutation(value);
+          if (setting) save(setting, title);
+        }}
+        disabled={disabled(kind) || !!locked}
+        disabledReason={locked || reason}
+      />
+    );
+  }
+  if (page === "messages" && composer) {
+    const current = composer.sendOnCtrlEnter
+      ? "mod"
+      : composer.codeBlockOnCtrlEnter
+        ? "code"
+        : "enter";
+    return (
+      <div className="settings-fields">
+        <h4>{label("Редактор", "Composer")}</h4>
+        {select(
+          "send",
+          names.send,
+          current,
+          [
+            [
+              "enter",
+              label(
+                "Enter, новая строка — Shift+Enter",
+                "Enter, new line with Shift+Enter",
+              ),
+            ],
+            [
+              "mod",
+              label(
+                `${mod}+Enter, Enter — новая строка`,
+                `${mod}+Enter, new line with Enter`,
+              ),
+            ],
+            [
+              "code",
+              label(
+                `${mod}+Enter только в блоке кода`,
+                `${mod}+Enter in code blocks only`,
+              ),
+            ],
+          ],
+          (value) => {
+            if (value === "enter" || value === "mod" || value === "code")
+              return { kind: "send", value };
+          },
+        )}
+      </div>
+    );
+  }
+  if (!display) return null;
+  return (
+    <div className="settings-fields">
+      {(desktop || linkPreviewsEnabled) && (
+        <h4>{label("Сообщения", "Messages")}</h4>
+      )}
+      {desktop &&
+        emojiPickerEnabled &&
+        toggle(
+          "quickReactions",
+          names.quickReactions,
+          display.oneClickReactionsEnabled,
+        )}
+      {linkPreviewsEnabled &&
+        toggle(
+          "linkPreviews",
+          names.linkPreviews,
+          display.linkPreviews !== false,
+        )}
+      {desktop &&
+        select(
+          "collapsePreviews",
+          names.collapsePreviews,
+          display.collapsePreviews ? "collapsed" : "expanded",
+          [
+            ["expanded", label("Развёрнуты", "Expanded")],
+            ["collapsed", label("Свёрнуты", "Collapsed")],
+          ],
+          (value) => ({
+            kind: "collapsePreviews",
+            value: value === "collapsed",
+          }),
+        )}
+      <h4>{label("Люди и время", "People and time")}</h4>
+      {select(
+        "nameFormat",
+        names.nameFormat,
+        preferences.nameFormat,
+        [
+          ["full_name", label("Имя и фамилия", "Full name")],
+          [
+            "nickname_full_name",
+            label("Псевдоним, иначе имя", "Nickname or full name"),
+          ],
+          ["username", label("Логин", "Username")],
+        ],
+        (value) => {
+          if (
+            value === "username" ||
+            value === "full_name" ||
+            value === "nickname_full_name"
+          )
+            return { kind: "nameFormat", value };
+        },
+        lockNames
+          ? label(
+              "Задаёт администратор сервера",
+              "Set by your server administrator",
+            )
+          : undefined,
+      )}
+      {select(
+        "clock",
+        names.clock,
+        display.useMilitaryTime ? "24" : "12",
+        [
+          ["24", label("24 часа · 16:05", "24-hour · 16:05")],
+          ["12", label("12 часов · 4:05 PM", "12-hour · 4:05 PM")],
+        ],
+        (value) => ({ kind: "clock", value: value === "24" }),
+      )}
+      {reason && <p>{reason}</p>}
+    </div>
+  );
+}

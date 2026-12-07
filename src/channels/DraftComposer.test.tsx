@@ -1098,13 +1098,13 @@ test("conflict shows both versions and resolves the revision the user saw", asyn
     name: "Черновик отправлен из другого окна",
   });
   fireEvent.click(screen.getByRole("button", { name: "Оставить черновиком" }));
-  await waitFor(() => expect(rows.get("A/")?.message).toBe(local));
+  await waitFor(() => expect(screen.queryByRole("group")).toBeNull());
+  expect(rows.get("A/")?.message).toBe(local);
   expect(connection.saveDraft).toHaveBeenLastCalledWith({
     channelId: "A",
     expectedRevision: "sent",
     message: local,
   });
-  expect(screen.queryByRole("group")).toBeNull();
 });
 
 test("read and write errors can be retried without sending or clearing the input", async () => {

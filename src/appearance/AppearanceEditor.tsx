@@ -1,12 +1,4 @@
-import {
-  type RefObject,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { EntryLanguage } from "../entry/language";
 import { AppearanceMark } from "./AppearanceMark";
 import { auroraColors, editableRoles, PaletteError } from "./palette";
@@ -96,20 +88,16 @@ function contrastProblem({ roles: [foreground, background] }: PaletteError) {
   return "text";
 }
 
-export default function AppearanceDialog({
+export default function AppearanceEditor({
   language,
   close,
-  opener,
   applied,
 }: {
   language: EntryLanguage;
   close: () => void;
   applied: (message: string) => void;
-  opener: RefObject<HTMLButtonElement | null>;
 }) {
   const text = copy[language];
-  const title = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
   const fields = useRef<HTMLDivElement>(null);
   const { settings, mode } = useSyncExternalStore(
     windowAppearance.subscribe,
@@ -127,15 +115,6 @@ export default function AppearanceDialog({
     setColors(saved);
     setError(null);
   }
-  useLayoutEffect(() => {
-    const node = dialog.current;
-    const button = opener.current;
-    node?.showModal();
-    return () => {
-      node?.close();
-      button?.focus();
-    };
-  }, [opener]);
   useLayoutEffect(() => {
     const scroll = fields.current;
     if (error && scroll) scroll.scrollTop = scroll.scrollHeight;
@@ -156,22 +135,7 @@ export default function AppearanceDialog({
     (role) => saved[role].toLowerCase() !== auroraColors[mode][role],
   );
   return (
-    <WindowDialog
-      presentation="screen"
-      ref={dialog}
-      className="appearance-dialog modal-layout"
-      aria-labelledby={title}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-    >
-      <header>
-        <h2 id={title}>{text.title}</h2>
-        <button type="button" aria-label={text.close} onClick={close}>
-          <AppearanceMark name="close" />
-        </button>
-      </header>
+    <>
       <div ref={fields} className="appearance-fields modal-scroll">
         <h3>{text.theme}</h3>
         <div className="appearance-card">
@@ -251,6 +215,6 @@ export default function AppearanceDialog({
           {text.reset}
         </button>
       </footer>
-    </WindowDialog>
+    </>
   );
 }

@@ -78,21 +78,11 @@ test("direct Back, current team and the account menu close paths preserve the fo
   );
   fireEvent.click(avatar);
   const menu = screen.getByRole("dialog", { name: "example.test" });
-  const action = within(menu).getByRole("button", {
-    name: "Teams and servers",
-  });
-  fireEvent.click(action);
+  expect(
+    within(menu).queryByRole("button", { name: "Teams and servers" }),
+  ).toBeNull();
   back();
-  expect(dialogOrNull()).toBeNull();
   expect(menu.isConnected).toBe(false);
-  const resumed = screen.getByRole("dialog", { name: "example.test" });
-  const choice = within(resumed).getByRole("button", {
-    name: "Teams and servers",
-  });
-  expect(document.activeElement).toBe(choice);
-  fireEvent.click(choice);
-  fireEvent.click(close());
-  expect(dialogOrNull()).toBeNull();
   expect(document.activeElement).toBe(avatar);
   expect(field.isConnected && field.value).toBe("Original unfinished draft");
   expect(viewport.isConnected && viewport.scrollTop).toBe(137);
@@ -115,7 +105,7 @@ test("a delayed team write blocks dismissal and duplicates, restores the failed 
       }),
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Account" }));
+  fireEvent.click(teamTrigger("Winter"));
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", {
       name: "Teams and servers",

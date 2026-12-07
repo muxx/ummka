@@ -13,53 +13,54 @@
   height: var(--post-avatar-width);
   border-radius: 10px;
 }
-.thread-feed {
+.thread-window {
   --post-clock-width: 1.875rem;
   --post-clock-glyphs: 4.75ch;
 }
-:is(.channel-timeline .timeline-scroll, .thread-feed)[data-hour12] {
+:is(.channel-timeline, .thread-window)[data-hour12] {
   --post-clock-width: 3.25rem;
   --post-clock-glyphs: 8.25ch;
 }
-.thread-feed .timeline-post {
+.thread-window .timeline-post {
   --post-avatar-width: 29px;
   --timeline-message-gutter: 15px;
   column-gap: 8px;
   padding-inline: var(--timeline-message-gutter);
 }
-:is(.channel-timeline [data-hour12], .thread-feed) .timeline-post {
+:is(.channel-timeline[data-hour12], .thread-window) .timeline-post {
   grid-template-columns:
     minmax(max(var(--post-avatar-width), var(--post-clock-width)), max-content)
     minmax(0, 1fr);
 }
-:where(.channel-timeline [data-hour12], .thread-feed) .timeline-post::before,
+:where(.channel-timeline[data-hour12], .thread-window) .timeline-post::before,
 .timeline-continuation-time {
   font-size: 0.61rem;
   font-variant-numeric: tabular-nums;
 }
 /* Android WebView text zoom scales glyph widths without scaling rem lengths. */
-:is(.channel-timeline [data-hour12], .thread-feed) .timeline-post::before {
+:is(.channel-timeline[data-hour12], .thread-window) .timeline-post::before {
   content: "";
   grid-area: 1 / 1;
   inline-size: var(--post-clock-glyphs);
   pointer-events: none;
 }
-:is(.channel-timeline, .thread-feed) .timeline-post > .timeline-avatar {
+:is(.channel-timeline, .thread-window) .timeline-post > .timeline-avatar {
   grid-area: 1 / 1;
 }
-:is(.channel-timeline, .thread-feed) .timeline-post > .timeline-post-body {
+:is(.channel-timeline, .thread-window) .timeline-post > .timeline-post-body {
   grid-area: 1 / 2;
 }
-.thread-feed .timeline-post > .timeline-avatar {
+.thread-window .timeline-post > .timeline-avatar {
   width: var(--post-avatar-width);
   height: var(--post-avatar-width);
   border-radius: 8px;
 }
 @media (width > 740px) {
-  :is(.channel-timeline, .thread-feed) .timeline-post:not([data-continuation]) {
+  :is(.channel-timeline, .thread-window)
+    .timeline-post:not([data-continuation]) {
     --timeline-message-block-padding: 7px;
   }
-  :is(.channel-timeline, .thread-feed)
+  :is(.channel-timeline, .thread-window)
     .timeline-post:not([data-continuation])
     > .timeline-post-body
     > header
@@ -90,7 +91,7 @@
   white-space: nowrap;
   opacity: 0;
 }
-:where(.channel-timeline [data-hour12], .thread-feed)
+:where(.channel-timeline[data-hour12], .thread-window)
   .timeline-continuation-time {
   justify-self: end;
 }

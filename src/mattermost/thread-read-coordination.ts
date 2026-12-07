@@ -2,6 +2,7 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "./account-directory-error.ts";
 import type { accountFollowedThreads } from "./account-followed-threads.ts";
 import { isMattermostId } from "./model-fields.ts";
+import { waitForActiveRead } from "./read-reconciliation.ts";
 import { canonicalServerUrl } from "./server-url.ts";
 import type { ThreadPost } from "./thread-following.ts";
 
@@ -17,6 +18,11 @@ type ReadState = Awaited<ReturnType<Transport["markFollowedThreadRead"]>>;
 type AutoReadReview =
   | { kind: "unconfirmed"; mark?: ReadState }
   | { kind: "observed"; mark: ReadState };
+export type ThreadReadReply = { id: string; createAt: number };
+export type ThreadReadWindow = {
+  rows: readonly ThreadReadReply[];
+  through: number;
+};
 type Action = "auto" | "read" | "unread";
 export type ThreadMarkPost = ThreadPost & { createAt: number };
 type Unknown = Readonly<{ action: Action; post?: ThreadMarkPost }>;
@@ -59,6 +65,7 @@ type Root = {
   revision?: symbol;
   active?: Running;
   waiting?: Waiting;
+  autoWrite?: Promise<Outcome>;
   unknown?: Unknown;
   checked?: Unknown;
   autoReview?: AutoReadReview;
@@ -110,6 +117,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
           channelId: string;
           commands: ManualTarget;
           accept: (
+            action: Manual["kind"],
             mark: ReadState | null,
             postId?: string,
             checked?: boolean,
@@ -171,7 +179,8 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
           previous?.detach();
           root.waiting?.cancel(notSent("cancelled"));
           let manual = false;
-          let autoConfirmed = false;
+          let entryConfirmed = false;
+          const covered = new Set<string>();
           let revoked = false;
           let runningAuto: Running | undefined;
 
@@ -209,7 +218,13 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             );
           }
           async function write(
-            command: { kind: "auto" } | Manual,
+            command:
+              | {
+                  kind: "auto";
+                  reply?: ThreadReadReply;
+                  prepareWindow?: () => ThreadReadWindow;
+                }
+              | Manual,
             observer?: AbortSignal,
           ): Promise<Outcome> {
             const controller = new AbortController();
@@ -251,6 +266,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             const onAbort = () => rejectAbort(signal.reason);
             signal.addEventListener("abort", onAbort, { once: true });
             let markedPost: ThreadMarkPost | undefined;
+            let dispatchedWindow: ThreadReadWindow | undefined;
             async function request() {
               if (command.kind === "unread") {
                 startDeadline();
@@ -277,7 +293,19 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               return connection.markFollowedThreadRead(
                 teamId,
                 rootId,
-                undefined,
+                command.kind === "auto" &&
+                  (command.reply || command.prepareWindow)
+                  ? () => {
+                      dispatchedWindow = command.prepareWindow?.();
+                      return command.reply
+                        ? Math.max(
+                            Date.now(),
+                            command.reply.createAt + 1,
+                            (dispatchedWindow?.through ?? 0) + 1,
+                          )
+                        : undefined;
+                    }
+                  : undefined,
                 signal,
                 onSend,
               );
@@ -287,11 +315,18 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               const mark = await Promise.race([request(), interrupted]);
               signal.throwIfAborted();
               outcome = mark ? { kind: "confirmed", mark } : notSent("empty");
-              if (mark && command.kind === "auto") autoConfirmed = true;
+              if (mark && command.kind === "auto") {
+                entryConfirmed = true;
+                if (command.reply) covered.add(command.reply.id);
+                for (const row of dispatchedWindow?.rows ?? [])
+                  if (row.createAt <= mark.lastViewedAt) covered.add(row.id);
+              }
               if (mark && command.kind !== "auto") {
                 setUncertainty();
                 if (!lifetime.signal.aborted && !revoked)
-                  visits.get(rootId)?.accept(mark, markedPost?.id);
+                  visits
+                    .get(rootId)
+                    ?.accept(command.kind, mark, markedPost?.id);
               }
             } catch (error) {
               const status =
@@ -334,6 +369,12 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
           const commands = {
             detach,
             getUncertainty: () => root.unknown,
+            coversReply: (id: string) => covered.has(id),
+            preservesManualUnread: () => manual,
+            isCurrent: () =>
+              visit.attached &&
+              root.visit === visit &&
+              !lifetime.signal.aborted,
             getAutoReview: () => root.autoReview,
             subscribeAutoReview(listener: () => void) {
               root.reviewListeners.add(listener);
@@ -395,19 +436,48 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                     state.lastViewedAt === post.createAt - 1
                       ? post.id
                       : undefined;
-                  visits.get(rootId)?.accept(state, selected, true);
+                  visits
+                    .get(rootId)
+                    ?.accept(unknown.action, state, selected, true);
                 }
                 notifyActions(rootId);
               }
               return state;
             },
-            auto(observer: AbortSignal) {
-              if (!available() || observer.aborted)
-                return Promise.resolve(notSent("cancelled"));
-              if (root.unknown) return Promise.resolve(blocked());
-              if (manual || autoConfirmed || root.active)
-                return Promise.resolve(notSent("busy"));
-              return write({ kind: "auto" }, observer);
+            async auto(
+              observer: AbortSignal,
+              reply?: ThreadReadReply,
+              prepareWindow?: () => ThreadReadWindow,
+            ): Promise<Outcome> {
+              // A newer reply may arrive while the previous receipt is in flight.
+              // Only the still-mounted observer for the latest delivery may continue.
+              if (reply && !observer.aborted) prepareWindow?.();
+              while (root.autoWrite) {
+                try {
+                  await waitForActiveRead(observer, root.autoWrite);
+                } catch (error) {
+                  if (observer.aborted) return notSent("cancelled");
+                  throw error;
+                }
+              }
+              if (!available() || observer.aborted) return notSent("cancelled");
+              if (root.unknown) return blocked();
+              if (
+                manual ||
+                (reply ? covered.has(reply.id) : entryConfirmed) ||
+                root.active
+              )
+                return notSent("busy");
+              const pending = write(
+                { kind: "auto", reply, prepareWindow },
+                observer,
+              );
+              root.autoWrite = pending;
+              try {
+                return await pending;
+              } finally {
+                if (root.autoWrite === pending) root.autoWrite = undefined;
+              }
             },
             manual(command: Manual, afterUnknown?: Unknown): Promise<Outcome> {
               if (!available()) return Promise.resolve(notSent("cancelled"));
@@ -418,7 +488,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 (root.active && root.active.action !== "auto")
               )
                 return Promise.resolve(notSent("busy"));
-              manual = true;
+              if (command.kind === "unread") manual = true;
               if (root.unknown) {
                 // Consuming the permission to proceed does not settle the old write.
                 setUncertainty({ action: root.unknown.action });
@@ -473,9 +543,12 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             channelId,
             commands,
             detach,
-            accept(mark, postId, checked) {
+            accept(action, mark, postId, checked) {
               if (!available()) return;
-              manual = true;
+              manual =
+                !mark ||
+                (action === "unread" && (!checked || mark.unreadReplies > 0));
+              if (!manual) entryConfirmed = true;
               onManual?.(mark, postId, checked);
             },
           });

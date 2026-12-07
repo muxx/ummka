@@ -237,10 +237,11 @@ export function openThreadReplyWindow(
     ...(parked?.savedAuthorsPrepared && { savedAuthorsPrepared: true }),
   };
   const seen = new Set(state.replies.map(({ id }) => id));
+  const verified = new Set<string>();
   const awaitingBody = new Set(restored?.awaitingBody);
   const archived = new Map<string, LocalPost | null>();
   let observation = 0;
-  let observeForwardPage: ReplyPageObserver | undefined;
+  let observeReplyPage: ReplyPageObserver | undefined;
   let followingStamp = 0;
   let followingRemembered = false;
   const priorityByPost = new Map<string, number>();
@@ -352,6 +353,7 @@ export function openThreadReplyWindow(
     lifetime.abort();
     awaitingBody.clear();
     seen.clear();
+    verified.clear();
     priorityByPost.clear();
     reactionsByPost.clear();
     storedReactions.clear();
@@ -545,9 +547,18 @@ export function openThreadReplyWindow(
             ? [...appended, ...state.replies]
             : [...state.replies, ...appended];
       }
-      if (direction === "down" && kind !== "initial")
-        observeForwardPage?.(state.replies, received, true, []);
-      for (const row of received) seen.add(row.id);
+      // Every signed page may supply a row whose posted address arrived first.
+      // Only a forward extension also establishes new tail order for the divider.
+      observeReplyPage?.(
+        state.replies,
+        received,
+        direction === "down" && kind !== "initial",
+        [],
+      );
+      for (const row of received) {
+        seen.add(row.id);
+        verified.add(row.id);
+      }
       readReplies = true;
       if (direction === "down") readForwardPage = true;
       cursors[direction] = visible.page.next ?? undefined;
@@ -770,6 +781,7 @@ export function openThreadReplyWindow(
         ) {
           merged.delete(row.id);
           seen.delete(row.id);
+          verified.delete(row.id);
           removed.push(row.id);
         }
       }
@@ -778,6 +790,7 @@ export function openThreadReplyWindow(
     for (const row of received) {
       merged.set(row.id, merge(merged.get(row.id), row, "keep", stamp));
       seen.add(row.id);
+      verified.add(row.id);
     }
     const rows = [...merged.values()].sort(compareReplies);
     // A refresh of visible replies can advance the forward cursor only if
@@ -954,6 +967,7 @@ export function openThreadReplyWindow(
           deleted.has(change.id)
         )
           continue;
+        verified.add(change.id);
         const wasHidden = !canShow(change);
         withheld.delete(change.id);
         if (change.createAt <= cutoff) confirmedBelowCutoff.add(change.id);
@@ -971,6 +985,14 @@ export function openThreadReplyWindow(
         });
     },
     getSnapshot: () => state,
+    isReplyVerified: (id: string) => verified.has(id),
+    readReceiptWindow() {
+      const rows = state.replies.filter((row) => verified.has(row.id));
+      return {
+        rows,
+        through: rows.reduce((time, row) => Math.max(time, row.createAt), 0),
+      };
+    },
     hasReadPage: () => readReplies,
     rememberFollowing(value: boolean | undefined) {
       if (!collapsedThreads || lifetime.signal.aborted) return;
@@ -1107,10 +1129,10 @@ export function openThreadReplyWindow(
       reason: Exclude<ReplyWindow["unavailable"], "deleted" | undefined>,
       time?: number,
     ) => stop(reason, time),
-    watchForwardPages(observer: ReplyPageObserver) {
-      observeForwardPage = observer;
+    watchReplyPages(observer: ReplyPageObserver) {
+      observeReplyPage = observer;
       return () => {
-        if (observeForwardPage === observer) observeForwardPage = undefined;
+        if (observeReplyPage === observer) observeReplyPage = undefined;
       };
     },
     open(boundary?: ReadBoundary) {
@@ -1140,7 +1162,7 @@ export function openThreadReplyWindow(
     more: (direction: Direction) => load(direction, "ready"),
     retry: (direction: Direction) => load(direction, "error"),
     close() {
-      observeForwardPage = undefined;
+      observeReplyPage = undefined;
       listeners.clear();
       observedUnavailable = undefined;
       archived.clear();

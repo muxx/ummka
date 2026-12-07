@@ -41,7 +41,10 @@ export function observeAnchoredMenu(
   function position() {
     const wasCompact = menu.hasAttribute(compactAttribute);
     const previousFocus = document.activeElement;
-    if (actionSheet?.()) {
+    const sheet = actionSheet?.();
+    const anchor = sheet ? undefined : getAnchor();
+    menu.toggleAttribute("data-anchored-menu-positioned", !!anchor);
+    if (sheet) {
       menu.style.removeProperty("left");
       menu.style.removeProperty("top");
       menu.style.removeProperty("--anchored-menu-max-width");
@@ -50,7 +53,6 @@ export function observeAnchoredMenu(
       if (wasCompact) onCompactChange?.(false, previousFocus);
       return;
     }
-    const anchor = getAnchor();
     if (!anchor) return;
     const rect = anchor.element.getBoundingClientRect();
     const left = viewport?.offsetLeft ?? 0;
@@ -110,6 +112,7 @@ export function observeAnchoredMenu(
   viewport?.addEventListener("resize", position);
   viewport?.addEventListener("scroll", position);
   return () => {
+    menu.removeAttribute("data-anchored-menu-positioned");
     observer.disconnect();
     window.removeEventListener("resize", position);
     viewport?.removeEventListener("resize", position);

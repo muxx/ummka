@@ -171,6 +171,23 @@ async fn serve<F: std::future::Future<Output = ()> + Send>(
 }
 
 #[tokio::test]
+async fn interrupted_proxy_configuration_is_a_transport_failure() {
+    use tokio::io::AsyncWriteExt;
+    let (response, worker) = serve(async |mut stream| {
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{")
+            .await
+            .unwrap();
+    })
+    .await;
+    assert_eq!(
+        read_proxy_configuration(response).await,
+        Err(TransportError::Network.into())
+    );
+    worker.await.unwrap();
+}
+
+#[tokio::test]
 async fn delayed_body_cannot_displace_a_newer_cached_response() {
     use std::time::{Duration, SystemTime};
     use tokio::{io::AsyncWriteExt, sync::oneshot};

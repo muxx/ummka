@@ -686,3 +686,37 @@ test("the old mounted end settles only rows it covers during successive signed d
   unread.observeView([shown, equalTime, later], true, true);
   expect(unread.getSnapshot().fresh.size).toBe(0);
 });
+
+test("a visit chooses the latest accessible mounted delivery and retires only confirmed arrivals", () => {
+  const unread = createLiveUnread("thread");
+  const [a, b, c] = ["a", "b", "c"].map((id) => ({
+    ...post(id),
+    rootId: "thread",
+  }));
+  const verified = () => true;
+  const address = (id: string) => ({ ...event(id), rootId: "thread" });
+  unread.record([address(a.id), address(b.id)], [a, b], [], "me", "away", true);
+  expect(unread.getLatestReply([a, b], "me", verified)?.id).toBe(b.id);
+  unread.restrict({ kind: "body", postId: b.id });
+  expect(unread.getLatestReply([a, b], "me", verified)?.id).toBe(a.id);
+  unread.record([address(c.id)], [], [], "me", "away", false);
+  unread.record({ kind: "signed-page" }, [c], [], "me", "away", true);
+  expect(unread.getLatestReply([a], "me", verified)?.id).toBe(a.id);
+  const covered = new Set([a.id]);
+  const isCovered = (id: string) => covered.has(id);
+  unread.retireCovered(isCovered);
+  expect(unread.getLatestReply([a, b, c], "me", verified)?.id).toBe(c.id);
+  covered.add(c.id);
+  unread.retireCovered(isCovered);
+  unread.record(
+    [address(a.id), address(b.id), address(c.id)],
+    [a, b, c],
+    [],
+    "me",
+    "away",
+    true,
+  );
+  expect(
+    unread.getLatestReply([a, b, c], "me", verified, isCovered),
+  ).toBeUndefined();
+});

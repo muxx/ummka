@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     installation_url::has_credentials,
-    native_http::{BoundedBodyError, NativeHttp, bounded_body, limited_body},
+    native_http::{BoundedBodyError, NativeHttp, bounded_body},
 };
 use reqwest::{Method, Request, Response, StatusCode, Url, header::LOCATION};
 use serde::Deserialize;
@@ -183,6 +183,19 @@ struct ProxyConfig {
     enabled: String,
 }
 
+async fn read_proxy_configuration(mut response: Response) -> Result<bool, CardImageDeliveryError> {
+    if response.status() != StatusCode::OK {
+        return Err(CardImageDeliveryError::Status(response.status().as_u16()));
+    }
+    let bytes = bounded_body(&mut response, MAX_CONFIG_BYTES)
+        .await
+        .map_err(|error| match error {
+            BoundedBodyError::TooLarge => CardImageDeliveryError::InvalidConfiguration,
+            BoundedBodyError::Network => TransportError::Network.into(),
+        })?;
+    image_proxy_enabled(&bytes)
+}
+
 fn image_proxy_enabled(document: &[u8]) -> Result<bool, CardImageDeliveryError> {
     use CardImageDeliveryError::InvalidConfiguration;
     // A struct can also be deserialized from an array. This API returns an object.
@@ -331,14 +344,7 @@ impl RestConnection {
     async fn card_image_proxy_enabled(&self) -> Result<bool, CardImageDeliveryError> {
         let mut url = installation_route(&self.base, &["api", "v4", "config", "client"]);
         url.set_query(Some("format=old"));
-        let mut response = self.send(Request::new(Method::GET, url)).await?;
-        if response.status() != StatusCode::OK {
-            return Err(CardImageDeliveryError::Status(response.status().as_u16()));
-        }
-        let bytes = limited_body(&mut response, MAX_CONFIG_BYTES)
-            .await
-            .ok_or(CardImageDeliveryError::InvalidConfiguration)?;
-        image_proxy_enabled(&bytes)
+        read_proxy_configuration(self.send(Request::new(Method::GET, url)).await?).await
     }
 
     async fn read_card_file(

@@ -10,7 +10,9 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import type {
   AccountThreadReads,
   ThreadMarkPost,
+  ThreadReadReply,
   ThreadReadVisit,
+  ThreadReadWindow,
 } from "../mattermost/thread-read-coordination.ts";
 import type {
   ThreadInboxModel,
@@ -158,21 +160,47 @@ export function useThreadPaneRead(
     return () => request.abort();
   }, [online, visit, listed, manualObserved, observation, denied, handleError]);
 
-  async function confirmView(signal: AbortSignal) {
+  async function confirmView(
+    signal: AbortSignal,
+    readWindow: () => ThreadReadWindow,
+    reply?: ThreadReadReply,
+  ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
+    let through: number | undefined;
+    let finishPreview: (() => void) | undefined;
+    const prepareWindow = () => {
+      const window = readWindow();
+      if (reply) {
+        const next = Math.max(reply.createAt, window.through);
+        if (next !== through) {
+          through = next;
+          const previous = finishPreview;
+          finishPreview = inbox.previewReadRow(rootId, through);
+          previous?.();
+        }
+      }
+      return window;
+    };
     try {
-      const outcome = await visit.auto(signal);
+      const outcome = await visit.auto(signal, reply, prepareWindow);
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
-        await inbox.confirmRead(outcome.mark);
+        void inbox.confirmRead(outcome.mark, through);
+        return outcome.mark;
       }
       if (outcome.kind === "unknown") {
-        if (!signal.aborted) handleError(outcome.error, visit);
+        if (visit.isCurrent()) handleError(outcome.error, visit);
       } else if ("error" in outcome && outcome.error !== undefined)
         throw outcome.error;
     } catch (error) {
-      if (!signal.aborted) handleError(error, visit);
+      if (visit.isCurrent()) {
+        handleError(error, visit);
+        if (reply && !inbox.isRootUnavailable(rootId))
+          void inbox.refreshReadState();
+      }
       throw error;
+    } finally {
+      if (finishPreview) finishPreview();
     }
   }
 
@@ -293,6 +321,11 @@ export function useThreadPaneRead(
         !visit?.getAutoReview() &&
         !denied,
     ),
+    readThrough: mark?.lastViewedAt,
+    canAutoRead:
+      actionState === "ready" &&
+      Boolean(mark) &&
+      (!manual || (manualObserved && !visit?.preservesManualUnread())),
     lastViewedAt:
       mark && mark.unreadReplies > 0 ? mark.lastViewedAt : undefined,
     confirmView,

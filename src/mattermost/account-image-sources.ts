@@ -21,7 +21,12 @@ export type ImageTarget =
     };
 export type ImageResult = {
   status: number;
-  picture: { sourceWidth: number; sourceHeight: number; format: number } | null;
+  picture: {
+    sourceWidth: number;
+    sourceHeight: number;
+    format: number;
+    originalDigest: number[];
+  } | null;
 };
 export type ImageAddress = {
   saveOriginal?: (signal: AbortSignal) => Promise<void>;

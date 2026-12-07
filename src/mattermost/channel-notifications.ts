@@ -32,6 +32,24 @@ function selectedFields<K extends string>(
   return selected;
 }
 
+export async function readOwnNotificationSettings(
+  config: Configuration,
+  userId: string,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const user = await new UsersApi(config).getUser({ userId: "me" }, { signal });
+  signal?.throwIfAborted();
+  if (user.id !== userId || !user.notifyProps)
+    throw TypeError("Invalid signed notification settings.");
+  return selectedFields(user.notifyProps, [
+    ...accountFields,
+    "email",
+    "firstName",
+    "mentionKeys",
+  ] as const);
+}
+
 export async function readChannelNotifications(
   config: Configuration,
   userId: string,
