@@ -2575,28 +2575,41 @@ test("a held scrollbar can reverse after a failed page and leaves the failed edg
   ]);
 });
 
-test("offline scrolling stops at the last saved message", () => {
-  const history = page(post("saved", 2), post("first", 1));
-  history.newer = { kind: "more", postId: "unsaved" };
-  const read = vi.fn();
-  const load = vi.fn();
-  render(
-    <ChannelTimeline
-      {...base}
-      page={history}
-      offline
-      savedNewer={false}
-      onReadEdge={read}
-      onLoadLatest={load}
-    />,
-  );
-  expect(
-    screen.queryByRole("button", { name: "Show later messages" }),
-  ).toBeNull();
-  const pane = screen.getByRole("region", { name: "Channel messages" });
-  fireEvent.wheel(pane, { deltaY: 72 });
-  expect(read).not.toHaveBeenCalled();
-});
+test.each([
+  { place: "saved end", canPage: false, canJump: false },
+  { place: "before a saved gap", canPage: false, canJump: true },
+  { place: "inside a saved block", canPage: true, canJump: true },
+])(
+  "offline scrolling at $place follows only adjacent rows",
+  ({ canPage, canJump }) => {
+    const history = page(post("saved", 2), post("first", 1));
+    history.newer = { kind: "more", postId: "later" };
+    const read = vi.fn();
+    const load = vi.fn();
+    render(
+      <ChannelTimeline
+        {...base}
+        page={history}
+        offline
+        savedNewer={canJump}
+        savedNewerEdge={canPage}
+        onReadEdge={read}
+        onLoadLatest={load}
+      />,
+    );
+    expect(
+      Boolean(screen.queryByRole("button", { name: "Show later messages" })),
+    ).toBe(canPage);
+    expect(
+      Boolean(
+        screen.queryByRole("button", { name: "Jump to last saved message" }),
+      ),
+    ).toBe(canJump);
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    fireEvent.wheel(pane, { deltaY: 72 });
+    expect(read.mock.calls).toEqual(canPage ? [["newer", "later"]] : []);
+  },
+);
 
 test("the neutral jump focuses the latest row and hides at the end", () => {
   const load = vi.fn<(signal: AbortSignal) => Promise<string | null>>();

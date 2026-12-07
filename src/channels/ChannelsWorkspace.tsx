@@ -6545,6 +6545,7 @@ export function ChannelsWorkspace({
                 })
               }
               savedNewer={timeline.savedNewer}
+              savedNewerEdge={timeline.savedNewerEdge}
               channelId={chosen}
               connection={connection}
               latest={timeline.latest}

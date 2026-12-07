@@ -2216,6 +2216,7 @@ test("jumps to the newest saved row offline without claiming the server end", as
   save(72);
   const channel = open(native, { visit, online: false, visible: true });
   await waitFor(() => expect(channel.result.current.savedNewer).toBe(true));
+  expect(channel.result.current.savedNewerEdge).toBe(true);
   await act(async () => {
     expect(
       await channel.result.current.loadLatest(new AbortController().signal),
@@ -2229,6 +2230,41 @@ test("jumps to the newest saved row offline without claiming the server end", as
     postId: posts[72].id,
   });
   await waitFor(() => expect(channel.result.current.savedNewer).toBe(false));
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+
+test("a separate recent SQLite block is reachable by the saved jump alone", async () => {
+  const native = account();
+  const previous = page(root, old);
+  const latest = end(newer);
+  const combined = {
+    ...latest,
+    posts: [newer, root, old],
+    gapsBefore: [newer.id],
+  };
+  const readVisit = visitedWindows(combined, { unread: previous, latest });
+  native.readChannelWindow.mockImplementation(async (query) => {
+    if (
+      query.kind === "around" &&
+      !query.visitedPosts &&
+      query.postId === root.id
+    )
+      return { ...previous, posts: [root] };
+    return readVisit(query);
+  });
+  const channel = open(native, {
+    visit: { userId: "me", lastViewedAt: 50 },
+    online: false,
+    visible: true,
+  });
+  await waitFor(() => expect(channel.result.current.savedNewer).toBe(true));
+  expect(channel.result.current.savedNewerEdge).toBe(false);
+  await act(async () => {
+    expect(
+      await channel.result.current.loadLatest(new AbortController().signal),
+    ).toBe(newer.id);
+  });
+  expect(channel.result.current.page).toEqual(combined);
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
@@ -2433,6 +2469,24 @@ test("a failed shared request pauses prefetch until another edge read", async ()
   await act(async () => channel.result.current.loadEdge("newer", posts[2].id));
   expect(requests()).toEqual([posts[1].id, posts[1].id]);
   expect(channel.result.current.page?.posts).toEqual([...posts].reverse());
+});
+
+test("an access refusal still withholds history after a shared page read finishes from SQLite", async () => {
+  const { native, posts, visit, hold, held, requests, save } =
+    catchUpHistory(5);
+  hold();
+  const channel = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  save(3);
+  await act(async () => channel.result.current.loadEdge("newer", posts[2].id));
+  expect(channel.result.current.page?.posts[0]?.id).toBe(posts[2].id);
+  await act(async () => held.reject(denied(403)));
+  expect(channel.result.current).toMatchObject({
+    page: null,
+    status: "forbidden",
+    canRetry: false,
+  });
+  expect(requests()).toEqual([posts[1].id]);
 });
 
 test("a prefetch publication updates the body of a row already revealed from SQLite", async () => {

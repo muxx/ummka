@@ -141,6 +141,7 @@ type Snapshot = {
   latest: boolean;
   canRetry: boolean;
   savedNewer?: boolean;
+  savedNewerEdge?: boolean;
 };
 
 function empty(status: Status, latest = false, canRetry = true): Snapshot {
@@ -291,9 +292,11 @@ export function createTimelineReader(
           account.readChannelWindow({ ...scope, kind: "latest", limit: 1 }),
         ]);
         if (operation.signal.aborted) return;
+        const savedNewerEdge =
+          !!near && near.posts.length > 1 && near.posts.at(-1)?.id === postId;
         const other = recent?.posts[0]?.id;
         const savedNewer =
-          (near?.posts.length ?? 0) > 1 ||
+          savedNewerEdge ||
           Boolean(
             other &&
               other !== postId &&
@@ -310,9 +313,10 @@ export function createTimelineReader(
           );
         if (
           !operation.signal.aborted &&
-          savedNewer !== Boolean(state.savedNewer)
+          (savedNewer !== Boolean(state.savedNewer) ||
+            savedNewerEdge !== Boolean(state.savedNewerEdge))
         )
-          publish({ ...state, savedNewer });
+          publish({ ...state, savedNewer, savedNewerEdge });
       } catch {
         // The current page remains usable if probing its saved edge fails.
       } finally {
@@ -329,6 +333,18 @@ export function createTimelineReader(
       return prefetch.after;
     }
     prefetch.controller.abort();
+  }
+
+  function withholdPrefetchedHistory(
+    status: "inaccessible" | "forbidden" | "session" | "unauthorized",
+    cutoff?: number,
+  ) {
+    changed = false;
+    projection?.abort();
+    checkingSavedCounts?.abort();
+    pending?.controller.abort();
+    pending = undefined;
+    clearPage(status, cutoff);
   }
 
   function startPrefetch() {
@@ -400,23 +416,26 @@ export function createTimelineReader(
           operation.after = { postId, result, confirmedCounts };
           const confirmation = await result;
           operation.after = undefined;
-          if (signal.aborted || operation.shared) return;
+          if (signal.aborted) return;
           if (confirmation.kind === "inaccessible") {
-            clearPage("inaccessible", confirmation.firstInaccessiblePostTime);
+            withholdPrefetchedHistory(
+              "inaccessible",
+              confirmation.firstInaccessiblePostTime,
+            );
             return;
           }
+          if (operation.shared) return;
         }
       } catch (error) {
         if (signal.aborted) return;
         prefetchFailed = true;
-        if (operation.shared || pending) return;
         const failure = workspaceFailure(error, "network");
         if (
           failure === "forbidden" ||
           failure === "session" ||
           failure === "unauthorized"
         )
-          clearPage(failure);
+          withholdPrefetchedHistory(failure);
       } finally {
         prefetch = undefined;
         startPrefetch();
@@ -671,7 +690,12 @@ export function createTimelineReader(
       } else if (!next.page?.gapsBefore?.includes(key)) delete edges[key];
     }
     const pageChanged = next.page !== state.page;
-    state = { ...next, edges, savedNewer: !pageChanged && next.savedNewer };
+    state = {
+      ...next,
+      edges,
+      savedNewer: !pageChanged && next.savedNewer,
+      savedNewerEdge: !pageChanged && next.savedNewerEdge,
+    };
     for (const listener of listeners) listener();
     if (pageChanged) checkSavedEnd();
   }

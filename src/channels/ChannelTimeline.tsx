@@ -153,6 +153,7 @@ export type TimelineProps = {
   onLoadLatest?: (signal: AbortSignal) => Promise<string | null>;
   onLatestError?: (message: string) => void;
   savedNewer?: boolean;
+  savedNewerEdge?: boolean;
 };
 
 type ScrollProps = {
@@ -963,6 +964,7 @@ export function ChannelTimeline({
   onLoadLatest,
   onLatestError,
   savedNewer,
+  savedNewerEdge,
 }: TimelineProps) {
   const scroller = useRef<TimelineScroller>(null);
   const jumpButton = useRef<HTMLButtonElement>(null);
@@ -1014,7 +1016,7 @@ export function ChannelTimeline({
   const limited = Boolean(
     inaccessibleBefore || page?.firstInaccessiblePostTime,
   );
-  const canReadNewer = !offline || !onLoadLatest || Boolean(savedNewer);
+  const canReadNewer = !offline || !onLoadLatest || Boolean(savedNewerEdge);
   function readEdge(direction: TimelineDirection, postId: string) {
     cancelLatestJump();
     onReadEdge?.(direction, postId);
