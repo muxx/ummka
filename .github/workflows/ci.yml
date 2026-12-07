@@ -71,13 +71,26 @@ jobs:
       - name: Install Linux native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston x11-utils xdotool dbus-x11
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston x11-utils xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           cache-bin: false
       - run: npm ci
-      - run: make check-linux
+      - run: make check-linux package-linux-preview
+      - name: Install and open the Debian package
+        run: |
+          sudo apt-get install -y "./artifacts/ummka-linux-preview-$(dpkg --print-architecture).deb"
+          xvfb-run -a dbus-run-session -- sh scripts/check-installed-linux-preview.sh
+          sudo apt-get purge -y ummka
+          test ! -e /usr/bin/ummka
+      - name: Upload the tested Linux preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ummka-linux-preview-amd64
+          path: artifacts/ummka-linux-preview-amd64.deb
+          if-no-files-found: error
+          retention-days: 7
 
   macos:
     if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'no-macos/')

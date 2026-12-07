@@ -4,6 +4,7 @@
       "contracts/mattermost/**",
       "src/**",
       "scripts/contract/**",
+      "scripts/check-linux-entry-form.js",
       "scripts/native-http/**",
       "scripts/release-app-links*.ts",
       "scripts/webview-check/**",

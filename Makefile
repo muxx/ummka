@@ -1,6 +1,6 @@
 export PATH := $(CURDIR)/.check-tools:$(PATH)
 
-.PHONY: check check-js check-linux check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-android-unit check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
+.PHONY: check check-scripts check-js build-linux check-linux package-linux-preview check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-android-unit check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
 check: check-js check-macos check-android check-contract check-mattermost
 
 check-js:
@@ -10,11 +10,18 @@ check-js:
 	npm test
 	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts src/channels/DraftAttachmentList.test.tsx src/channels/PublishedAttachments.test.tsx -t "Linux |the desktop Find shortcut|the conversation shortcut leaves Quick Switch|opens a native account by installation|opens and reads a native draft document|a draft Markdown attachment|a bare file ID resolved to Markdown"
 
-check-linux:
+build-linux check-linux package-linux-preview: override export CARGO_BUILD_TARGET = $(shell rustc --print host-tuple)
+
+build-linux:
 	TAURI_ENV_PLATFORM=linux npm run build
 	cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol
+
+check-linux: check-scripts build-linux
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 	sh scripts/check-linux-export.sh
+
+package-linux-preview: build-linux
+	sh scripts/package-linux-preview.sh
 
 check-mattermost: check-mattermost-10.10.1 check-mattermost-12.1.0
 
@@ -42,11 +49,13 @@ check-macos-fullscreen-pointer:
 	@mkdir -p .check-tools
 	xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework UserNotifications -framework Intents -framework Security $(filter %.m,$^) -o $@
 
-check-macos: .check-tools/installed check-macos-fullscreen-pointer .check-tools/macos-notification-filter .check-tools/macos-notification-presentation
+check-scripts: .check-tools/installed
+	.check-tools/actionlint -shellcheck .check-tools/shellcheck .github/workflows/*.yml
+	.check-tools/shellcheck scripts/*.sh
+
+check-macos: check-scripts check-macos-fullscreen-pointer .check-tools/macos-notification-filter .check-tools/macos-notification-presentation
 	.check-tools/macos-notification-presentation
 	.check-tools/macos-notification-filter
-	.check-tools/actionlint -shellcheck .check-tools/shellcheck
-	.check-tools/shellcheck scripts/*.sh
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/App.routing.test.tsx src/channels/search-result-navigation.test.tsx
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx -t "the reading address follows a parked Threads view"
 	npm run tauri -- build --bundles app -- --locked
