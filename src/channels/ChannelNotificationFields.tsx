@@ -178,6 +178,7 @@ function DeviceSection({
             checked={level.value === value}
             onChange={() => {
               form.setLevel(device, value);
+              setNotice("");
               changed();
             }}
           />

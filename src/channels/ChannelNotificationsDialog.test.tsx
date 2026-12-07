@@ -255,6 +255,12 @@ test("reply checkboxes show delivery, explain ignored flags and pin the level on
       "On mobile: Mentions and keywords is now a custom channel setting. Save to apply.",
     ),
   ).toBeTruthy();
+  fireEvent.click(
+    group("On mobile").getByRole("radio", { name: /All new messages/u }),
+  );
+  expect(
+    group("On mobile").queryByText(/is now a custom channel setting/u),
+  ).toBeNull();
   fireEvent.click(button("Reset · On desktop"));
   expect(
     group("On desktop").getByText(
@@ -265,7 +271,7 @@ test("reply checkboxes show delivery, explain ignored flags and pin the level on
   await act(async () => {});
   expect(write).toHaveBeenCalledExactlyOnceWith(
     props.channelId,
-    { push: "mention", desktopThreads: "default" },
+    { push: "all", desktopThreads: "default" },
     expect.any(AbortSignal),
   );
 });

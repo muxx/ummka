@@ -130,22 +130,26 @@ export function useAccountNotificationForm(
     const controller = new AbortController();
     markReady(false);
     setFailed(false);
-    if (online)
-      void (async () => {
-        try {
-          await writes.get(connection);
-          if (controller.signal.aborted) return;
-          const profile = await connection.readOwnNotificationSettings(
-            controller.signal,
-          );
-          if (!controller.signal.aborted) {
-            accept(profile);
-            markReady(true);
-          }
-        } catch (error) {
-          if (!controller.signal.aborted) readFailed(error);
+    void (async () => {
+      try {
+        await writes.get(connection);
+        if (controller.signal.aborted) return;
+        if (!online) {
+          const profile = confirmed?.get(connection);
+          if (profile) setSnapshot({ connection, profile });
+          return;
         }
-      })();
+        const profile = await connection.readOwnNotificationSettings(
+          controller.signal,
+        );
+        if (!controller.signal.aborted) {
+          accept(profile);
+          markReady(true);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) readFailed(error);
+      }
+    })();
     return () => {
       controller.abort();
     };

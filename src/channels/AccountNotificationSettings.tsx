@@ -24,6 +24,17 @@ function returnFocusToLevel(input: HTMLInputElement | null) {
   };
 }
 
+function returnFocusToGroup(row: HTMLDivElement | null) {
+  if (!row) return;
+  return () => {
+    if (row.contains(row.ownerDocument.activeElement))
+      row
+        .closest("section")
+        ?.querySelector("h4")
+        ?.focus({ preventScroll: true });
+  };
+}
+
 export function AccountNotificationSettings({
   connection,
   confirmed,
@@ -335,7 +346,7 @@ export function AccountNotificationSettings({
               const disabled = delivery?.[route] === false;
               return (
                 <section key={title}>
-                  <h4>{title}</h4>
+                  <h4 tabIndex={route === "push" ? -1 : undefined}>{title}</h4>
                   <p>
                     {disabled
                       ? ru
@@ -356,10 +367,17 @@ export function AccountNotificationSettings({
             return (
               known.length > 0 && (
                 <section key={title}>
-                  <h4>{title}</h4>
+                  <h4 tabIndex={route === "push" ? -1 : undefined}>{title}</h4>
                   {known.map(([key, label]) => {
                     if (key === "desktop" || key === "push")
-                      return <div key={key}>{level(key, label)}</div>;
+                      return (
+                        <div
+                          key={key}
+                          ref={key === "push" ? returnFocusToGroup : undefined}
+                        >
+                          {level(key, label)}
+                        </div>
+                      );
                     if (key === "desktopSound")
                       return <div key={key}>{sound(label)}</div>;
                     if (

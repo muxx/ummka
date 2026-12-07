@@ -921,8 +921,9 @@ test("an issued change updates the offline cache even after its panel closes", a
   fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   view.unmount();
-  await act(async () => saved());
   render(panel(false));
+  expect(screen.getByRole("button", { name: "Sound Bing" })).toBeTruthy();
+  await act(async () => saved());
   expect(screen.getByRole("button", { name: "Sound Ripple" })).toBeTruthy();
   expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(1);
 });
@@ -956,4 +957,35 @@ test("a mounted polite status region announces a choice from dispatch to confirm
   await act(async () => saved());
   expect(screen.getByRole("status")).toBe(status);
   expect(status.textContent).toContain("Saved “Sound”");
+});
+
+test("revoking mobile delivery returns focus to its settings heading", async () => {
+  const connection = {
+    readOwnNotificationSettings: vi.fn(async () => ({ push: "mention" })),
+    updateOwnNotification: vi.fn(),
+  };
+  const issue = vi.fn();
+  const panel = (push: boolean) => (
+    <AccountNotificationSettings
+      connection={connection}
+      online
+      collapsedThreads
+      language="en"
+      sessionIssue={issue}
+      delivery={{ email: true, push }}
+    />
+  );
+  const view = render(panel(true));
+  const heading = await screen.findByRole("heading", { name: "Mobile" });
+  const section = heading.closest("section");
+  if (!section) throw new Error("Missing Mobile settings section");
+  const button = within(section).getByRole("button", {
+    name: /Notify me about/u,
+  });
+  button.focus();
+  view.rerender(panel(false));
+  expect(document.activeElement).toBe(heading);
+  expect(
+    within(section).getByText("Delivery is disabled by your administrator."),
+  ).toBeTruthy();
 });
