@@ -5239,7 +5239,7 @@ test.each([
     const actions = within(
       screen.getByRole("dialog", { name: "Message actions" }),
     );
-    expect(actions.getByRole("button", { name: "Save" })).toBe(
+    expect(actions.getByRole("button", { name: "Reply" })).toBe(
       document.activeElement,
     );
     expect(actions.queryByRole("button", { name: /thread/i })).toBeNull();
