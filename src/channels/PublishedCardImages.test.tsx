@@ -32,13 +32,18 @@ const picture = (title: string): IntegrationCard => ({
   image: { url: `https://example.invalid/${title}.png` },
   fields: [],
 });
-const sample = (red: number) => ({
-  originalDigest: "same-original",
-  sourceWidth: 24,
-  sourceHeight: 48,
-  format: "image/png" as const,
-  url: `ummka-image://localhost/${red}`,
-});
+const sample = (red: number) => {
+  const image = new Image();
+  image.src = `ummka-image://localhost/${red}`;
+  return {
+    image,
+    originalDigest: "same-original",
+    sourceWidth: 24,
+    sourceHeight: 48,
+    format: "image/png" as const,
+    url: image.src,
+  };
+};
 
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () {
@@ -520,46 +525,54 @@ test("a reply keeps the root image and its grant until the link changes", async 
   page.unmount();
 });
 
-test("Open Graph size hints can enable disclosure without replacing the decoded image", async () => {
-  const readImage = vi.fn().mockResolvedValue(sample(1));
-  const openCardImageView = vi.fn().mockResolvedValue({ readImage });
-  const account = { openCardImageView };
-  const scene = (
-    updateAt: number,
-    metadata?: { width: number; height: number },
-  ) => (
-    <MediaPreferences
-      value={{ scope: "account", collapsed: false, linkPreviews: true }}
-    >
-      {view(
-        account,
-        [
-          {
-            ...picture("Site"),
-            image: { url: "https://site.test/logo", metadata },
-            linkPreview: { kind: "opengraph", href: "https://site.test/" },
-          },
-        ],
-        updateAt,
-      )}
-    </MediaPreferences>
-  );
-  const page = render(scene(400));
-  show(true);
-  const image = await screen.findByRole("img", { name: "Site" });
-  for (const [updateAt, width] of [
-    [401, 600],
-    [402, 100],
-  ]) {
-    page.rerender(scene(updateAt, { width, height: 300 }));
-    expect(
-      screen.queryByRole("button", { name: "Collapse Site" }) !== null,
-    ).toBe(width >= 150);
-    expect(screen.getByRole("img", { name: "Site" })).toBe(image);
-    expect(openCardImageView.mock.calls[0][1].aborted).toBe(false);
-  }
-  expect(readImage).toHaveBeenCalledTimes(1);
-});
+test.each([false, true])(
+  "Open Graph size hints keep the decoded image with collapsed=%s",
+  async (collapsed) => {
+    const readImage = vi.fn().mockResolvedValue(sample(1));
+    const openCardImageView = vi.fn().mockResolvedValue({ readImage });
+    const account = { openCardImageView };
+    const scene = (
+      updateAt: number,
+      metadata?: { width: number; height: number },
+    ) => (
+      <MediaPreferences
+        value={{ scope: "account", collapsed, linkPreviews: true }}
+      >
+        {view(
+          account,
+          [
+            {
+              ...picture("Site"),
+              image: { url: "https://site.test/logo", metadata },
+              linkPreview: { kind: "opengraph", href: "https://site.test/" },
+            },
+          ],
+          updateAt,
+        )}
+      </MediaPreferences>
+    );
+    const page = render(scene(400));
+    show(true);
+    const image = await screen.findByRole("img", { name: "Site" });
+    for (const [updateAt, width] of [
+      [401, 600],
+      [402, 100],
+    ]) {
+      page.rerender(scene(updateAt, { width, height: 300 }));
+      if (collapsed && width >= 150) {
+        expect(screen.queryByRole("img", { name: "Site" })).toBeNull();
+        expect(image.isConnected).toBe(true);
+        fireEvent.click(screen.getByRole("button", { name: "Expand Site" }));
+      }
+      expect(
+        screen.queryByRole("button", { name: "Collapse Site" }) !== null,
+      ).toBe(width >= 150);
+      expect(screen.getByRole("img", { name: "Site" })).toBe(image);
+      expect(openCardImageView.mock.calls[0][1].aborted).toBe(false);
+    }
+    expect(readImage).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("signed post denial revokes every painted image in both mounted copies of the post", async () => {
   const readImage = vi
@@ -602,9 +615,10 @@ test("opening a retained image keeps it visible while confirming the current dow
   const next = new Promise<SavedFrame>((resolve) => {
     confirm = resolve;
   });
+  const painted = { ...sample(1), saveOriginal: vi.fn() };
   const readImage = vi
     .fn()
-    .mockResolvedValueOnce({ ...sample(1), saveOriginal: vi.fn() })
+    .mockResolvedValueOnce(painted)
     .mockReturnValueOnce(next);
   const openCardImageView = vi.fn().mockResolvedValue({ readImage });
   const account = { openCardImageView };
@@ -618,7 +632,7 @@ test("opening a retained image keeps it visible while confirming the current dow
   page.rerender(view(account, cards, 401));
   fireEvent.click(trigger);
   const dialog = screen.getByRole("dialog");
-  expect(dialog.querySelector("img")?.src).toBe(sample(1).url);
+  expect(dialog.querySelector("img")).toBe(painted.image);
   expect(original.aborted).toBe(false);
   await waitFor(() => expect(readImage.mock.calls[1][0].updateAt).toBe(401));
   await act(async () => confirm({ ...sample(2), saveOriginal: save }));

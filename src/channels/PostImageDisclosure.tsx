@@ -2,7 +2,9 @@ import {
   createContext,
   type ReactNode,
   useContext,
+  useLayoutEffect,
   useMemo,
+  useState,
   useSyncExternalStore,
 } from "react";
 import { isMobile } from "../build-platform.ts";
@@ -24,6 +26,7 @@ export function PostImageDisclosure({
   language,
   addressed,
   eligible = true,
+  retain = false,
   children,
 }: {
   postId: string;
@@ -32,6 +35,7 @@ export function PostImageDisclosure({
   language: EntryLanguage;
   addressed?: boolean;
   eligible?: boolean;
+  retain?: boolean;
   children: ReactNode;
 }) {
   const { scope, collapsed } = useContext(MediaPreferences);
@@ -44,6 +48,11 @@ export function PostImageDisclosure({
     preference.read,
     () => true,
   );
+  const visible = !eligible || expanded || isMobile || !scope;
+  const [wasVisible, setWasVisible] = useState(visible && retain);
+  useLayoutEffect(() => {
+    if (retain && visible) setWasVisible(true);
+  }, [retain, visible]);
   if (isMobile || !scope) return children;
   const action =
     language === "ru"
@@ -82,7 +91,16 @@ export function PostImageDisclosure({
           {!expanded && label}
         </button>
       )}
-      {(!eligible || expanded) && children}
+      {retain ? (
+        <div
+          hidden={!visible}
+          style={visible ? { display: "contents" } : undefined}
+        >
+          {(visible || wasVisible) && children}
+        </div>
+      ) : (
+        visible && children
+      )}
     </div>
   );
 }

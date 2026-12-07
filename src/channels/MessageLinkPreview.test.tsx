@@ -42,6 +42,7 @@ test("the Open Graph heading and its illustration open the same page", async () 
           read: async () => ({
             url: "/sample.png",
             originalDigest: "sample",
+            image: new Image(),
             width: 32,
             height: 32,
             sourceWidth: 32,

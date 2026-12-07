@@ -342,6 +342,8 @@ export function MessageLinkPreview({
       )}
       {graphic && (
         <PostImageDisclosure
+          key={graphic.key}
+          retain={embed.kind === "opengraph"}
           language={language}
           postId={post.id}
           place="embed"

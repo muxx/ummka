@@ -309,6 +309,26 @@ function CardImageViewer({
         : undefined;
   const issue = confirmed?.issue;
   const downloads = useContext(MediaDownloads);
+  const imageHost = useRef<HTMLDivElement>(null);
+  const imageFailed = useEffectEvent(() => onUnavailable("failure"));
+  useLayoutEffect(() => {
+    // Reuse the element decoded by the signed read. A new src assignment can
+    // request the old revision again even when its grant is still alive.
+    const image = frame.image;
+    const host = imageHost.current;
+    if (!host) return;
+    image.draggable = false;
+    image.addEventListener("error", imageFailed);
+    host.append(image);
+    return () => {
+      image.removeEventListener("error", imageFailed);
+      image.remove();
+      image.style.removeProperty("transform");
+    };
+  }, [frame.image]);
+  useLayoutEffect(() => {
+    frame.image.alt = label;
+  }, [frame.image, label]);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const summary = useId();
@@ -382,13 +402,7 @@ function CardImageViewer({
         }
       />
       <ImageStage language={locale} close={close}>
-        <img
-          src={frame.url}
-          onError={() => onUnavailable("failure")}
-          alt={label}
-          draggable={false}
-          style={{ aspectRatio: `${frame.size.width} / ${frame.size.height}` }}
-        />
+        <div ref={imageHost} style={{ display: "contents" }} />
       </ImageStage>
       <span hidden id={summary}>
         {frame.format} · {copy[locale].preview}
@@ -408,6 +422,7 @@ type ImageState =
       size: Size;
       url: string;
       originalDigest: string;
+      image: HTMLImageElement;
       save?: (signal: AbortSignal) => Promise<void>;
       format: Frame["format"];
     };
@@ -489,6 +504,7 @@ export function PublishedCardImage({
           format: frame.format,
           url: frame.url,
           originalDigest: frame.originalDigest,
+          image: frame.image,
           save: frame.saveOriginal,
         });
       })

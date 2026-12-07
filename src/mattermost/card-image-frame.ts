@@ -154,6 +154,7 @@ export async function openCardImageView(
         retained = true;
         return {
           url: address.url,
+          image,
           originalDigest: meta.originalDigest.join(","),
           ...(address.saveOriginal && { saveOriginal: address.saveOriginal }),
           format,
