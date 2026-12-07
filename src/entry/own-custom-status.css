@@ -102,9 +102,12 @@
   opacity: 0.55;
 }
 @media (max-width: 740px) {
+  .own-status-input > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
   .own-status-input > button:first-child {
     width: 46px;
-    min-height: 44px;
   }
   .own-status-choice {
     min-height: 48px;

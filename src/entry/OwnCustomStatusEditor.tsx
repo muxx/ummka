@@ -135,6 +135,26 @@ export function OwnCustomStatusEditor({
   useLayoutEffect(() => {
     if (model.issue === "emoji") emojiButton.current?.focus();
   }, [model.issue]);
+  const primary = useRef<HTMLButtonElement>(null);
+  const clearAction = useRef<HTMLButtonElement>(null);
+  const submittedFocus = useRef<HTMLButtonElement | null>(null);
+  function rememberAction(button: HTMLButtonElement | null) {
+    submittedFocus.current = document.activeElement === button ? button : null;
+  }
+  useLayoutEffect(() => {
+    if (model.busy || !model.issue) return;
+    const origin = submittedFocus.current;
+    submittedFocus.current = null;
+    if (!origin || model.issue !== "uncertain") return;
+    const active = document.activeElement;
+    if (
+      !active ||
+      active === origin ||
+      active === document.body ||
+      active === dialog.current
+    )
+      primary.current?.focus({ preventScroll: true });
+  }, [model.busy, model.issue]);
   const locked = model.busy || Boolean(model.attempt);
   const editable =
     !locked &&
@@ -180,6 +200,7 @@ export function OwnCustomStatusEditor({
       ? undefined
       : statusExpiryLabel(end, now, language, timeZone, hourCycle);
   function save() {
+    rememberAction(primary.current);
     if (model.attempt) {
       void model.submit(model.attempt.value, true);
       return;
@@ -268,6 +289,13 @@ export function OwnCustomStatusEditor({
       />
       <form
         className="modal-form"
+        onFocusCapture={() => {
+          if (
+            submittedFocus.current &&
+            document.activeElement !== submittedFocus.current
+          )
+            submittedFocus.current = null;
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           save();
@@ -286,7 +314,13 @@ export function OwnCustomStatusEditor({
               aria-describedby={
                 model.issue === "emoji" ? id + "-emoji-error" : undefined
               }
-              aria-label={c.emoji}
+              aria-label={
+                draft.emoji
+                  ? c.selectedEmoji(draft.emoji.replaceAll("_", " "))
+                  : text
+                    ? c.defaultEmoji
+                    : c.emoji
+              }
               aria-haspopup="dialog"
               aria-expanded={Boolean(picker)}
               disabled={!editable}
@@ -462,11 +496,13 @@ export function OwnCustomStatusEditor({
             {original && !model.attempt && (
               <button
                 type="button"
+                ref={clearAction}
                 className="form-action own-status-clear"
                 disabled={
                   !editable || !workspace.online || model.current === undefined
                 }
                 onClick={() => {
+                  rememberAction(clearAction.current);
                   setEdits(draft);
                   void model.submit(null);
                 }}
@@ -479,6 +515,7 @@ export function OwnCustomStatusEditor({
             </button>
             <button
               type="submit"
+              ref={primary}
               className="form-action"
               data-tone="primary"
               disabled={

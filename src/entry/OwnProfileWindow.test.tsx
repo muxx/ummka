@@ -1016,3 +1016,52 @@ test("a kept status expiry switches the draft to end of day at the exact second"
     vi.useRealTimers();
   }
 });
+
+test.each([
+  ["Save", false],
+  ["Clear status", false],
+  ["Save", true],
+] as const)(
+  "an uncertain %s restores Check focus unless focus moved (%s)",
+  async (action, moved) => {
+    const f = fixture({ customStatuses: true });
+    f.connection.readOwnCustomStatus = vi
+      .fn()
+      .mockResolvedValue({
+        duration: "",
+        status: { emoji: "headphones", text: "", expiresAt: null },
+      });
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    let reject!: (error: Error) => void;
+    f.connection.writeOwnCustomStatus = vi.fn(
+      () =>
+        new Promise<void>((_resolve, fail) => {
+          reject = fail;
+        }),
+    );
+    click("Account");
+    click("Set a custom status");
+    await screen.findByRole("button", {
+      name: "Emoji: headphones. Choose another",
+    });
+    if (action === "Save")
+      fireEvent.change(textBox("Status"), { target: { value: "Edited" } });
+    button(action).focus();
+    click(action);
+    if (moved) button("Cancel").focus();
+    await act(async () => reject(new TypeError("disconnected")));
+    expect(document.activeElement).toBe(button(moved ? "Cancel" : "Check"));
+  },
+);
+
+test("announces the default speech balloon after typing with no selected emoji", async () => {
+  const f = fixture({ customStatuses: true });
+  f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+  f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+  click("Account");
+  click("Set a custom status");
+  await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+  expect(button("Choose emoji")).toBeTruthy();
+  fireEvent.change(textBox("Status"), { target: { value: "Working" } });
+  expect(button("Default emoji: speech balloon. Choose another")).toBeTruthy();
+});
