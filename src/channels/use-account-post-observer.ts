@@ -17,6 +17,7 @@ import type {
   ChannelPostChange,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
+import { postActivity } from "../mattermost/channel-post-event.ts";
 import { customUserStatus } from "../mattermost/custom-user-status.ts";
 import type { ReadStateCheck } from "../mattermost/native-rest.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
@@ -58,6 +59,7 @@ function changedChannels(notice: WorkspaceNotice) {
 type CatalogTarget = { teamId: string; view: ReadCatalogView };
 export type OpenEventTarget = {
   channelId?: string | null;
+  visibleTimeline?: string | null;
   signal: AbortSignal;
   suppressDesktopNotification: (address: NotificationReadingAddress) => boolean;
   apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
@@ -164,15 +166,20 @@ export function useAccountPostObserver(
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
-      if (notice.kind === "postActivity") {
-        if (notice.channelIds.length)
-          void Promise.resolve(
-            readCatalogs(notice.channelIds, owner.signal),
-          ).catch((error) => {
-            if (!owner.signal.aborted) readSettings()?.report(error);
-          });
-        if (notice.deletedReply) await applyWorkspace(notice, delivery);
-        return;
+      if (notice.kind === "posts" || notice.kind === "postActivity") {
+        const activity =
+          notice.kind === "posts" ? postActivity(notice.changes) : notice;
+        const ids = activity.channelIds.filter(
+          (id) => id !== active.current?.visibleTimeline,
+        );
+        if (ids.length)
+          void Promise.resolve(readCatalogs(ids, owner.signal)).catch(
+            (error) => {
+              if (!owner.signal.aborted) readSettings()?.report(error);
+            },
+          );
+        if (activity.deletedReply) await applyWorkspace(activity, delivery);
+        if (notice.kind === "postActivity") return;
       }
       if (notice.kind === "profileStatus") {
         authorsFor(current).observeStatus(

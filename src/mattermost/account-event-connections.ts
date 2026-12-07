@@ -1,6 +1,9 @@
 import { withAbortSignals } from "../device/abort-signal.ts";
 import { directoryProblem } from "./account-directory-error.ts";
-import { channelPostEventBatchSize } from "./channel-post-event.ts";
+import {
+  channelPostEventBatchSize,
+  postActivity,
+} from "./channel-post-event.ts";
 import {
   getCurrentAccountId,
   openAccountRestConnection,
@@ -214,11 +217,12 @@ function channelViewDelivery(
       if (stop.aborted) return;
       if (notice.kind === "posts" && viewChannel) {
         const channel = viewChannel();
-        for (const change of notice.changes) {
-          if (change.kind === "created" && change.channelId !== channel)
-            activityChannels.add(change.channelId);
-          if (change.kind === "deleted" && change.rootId) deletedReply = true;
-        }
+        // The view observes kept posts itself. Preserve only the activity of discarded history.
+        const outside = postActivity(
+          notice.changes.filter((change) => change.channelId !== channel),
+        );
+        for (const id of outside.channelIds) activityChannels.add(id);
+        deletedReply ||= outside.deletedReply;
         const changes = notice.changes.filter(
           (change) => change.channelId === channel,
         );

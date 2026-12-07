@@ -3873,6 +3873,7 @@ export function ChannelsWorkspace({
     const owner = new AbortController();
     const target: OpenEventTarget = {
       channelId: eventChannel,
+      visibleTimeline: channelVisible ? eventChannel : null,
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),
@@ -3932,6 +3933,7 @@ export function ChannelsWorkspace({
     eventSlot,
     eventLocation,
     eventChannel,
+    channelVisible,
     retryEvents,
     connection,
     timeline.viewport,

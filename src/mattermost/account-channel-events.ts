@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { isMobile } from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
-import type { ChannelPostChange } from "./channel-post-event.ts";
+import type { ChannelPostChange, postActivity } from "./channel-post-event.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
 
 export type {
@@ -81,7 +81,7 @@ export type ChannelEventNotice =
       threadId: string;
       following: boolean;
     }
-  | { kind: "postActivity"; channelIds: string[]; deletedReply: boolean }
+  | ReturnType<typeof postActivity>
   | { kind: "channelStateChanged"; channelId: string; archived: boolean }
   | { kind: "threadModeChanged" }
   | { kind: "collapsePreference"; collapsed: boolean }

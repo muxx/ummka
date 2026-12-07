@@ -17522,9 +17522,8 @@ test.each([
     expect(neighbor()?.hasAttribute("data-unread")).toBeFalsy();
     await act(() =>
       account.deliverAccountNotice({
-        kind: "postActivity",
-        channelIds: [design],
-        deletedReply: false,
+        kind: "posts",
+        changes: [{ ...liveRoot, channelId: design }],
       }),
     );
     expect(account.refreshReadSidebars).toHaveBeenCalled();
@@ -17540,7 +17539,7 @@ test.each([
 test.each([0, 1])(
   "deleting a reply while another channel is open leaves %i unread threads",
   async (remaining) => {
-    const { account, target } = liveWorkspace();
+    const account = mount(true, true, { accountEvents: true });
     const nav = await screen.findByRole("button", {
       name: /^Threads, unread discussions: 1/,
     });
@@ -17550,17 +17549,48 @@ test.each([0, 1])(
       totalUnreadMentions: 0,
       totalUnreadUrgentMentions: 0,
     });
-    const owner = target();
+
     await act(() =>
-      owner.apply(
-        { kind: "postActivity", channelIds: [], deletedReply: true },
-        owner.signal,
-      ),
+      account.deliverAccountNotice({
+        kind: "posts",
+        changes: [
+          {
+            kind: "deleted",
+            channelId: design,
+            postId: reply.id,
+            rootId: root.id,
+          },
+        ],
+      }),
     );
     expect(!!nav.querySelector(".workspace-unread")).toBe(Boolean(remaining));
     expect(account.readFollowedThreads).not.toHaveBeenCalled();
   },
 );
+
+test("the sidebar receives root posts in the channel of an open Global Threads discussion", async () => {
+  const account = mount(true, true, { accountEvents: true });
+  const source = inboxRow(account);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+  account.refreshReadSidebars.mockClear();
+  const [, , , , , historyChannel] = account.observeChannelEvents.mock.calls[0];
+  expect(historyChannel?.()).toBe(source.channelId);
+  await act(() =>
+    account.deliverAccountNotice({
+      kind: "posts",
+      changes: [{ ...liveRoot, channelId: source.channelId }],
+    }),
+  );
+  expect(account.refreshReadSidebars.mock.calls.map((args) => args[1])).toEqual(
+    [[source.channelId]],
+  );
+  expect(pane.isConnected).toBe(true);
+});
 
 test.each(["channel", "Threads"])(
   "remote subscription changes update only the matching open bell from %s",
