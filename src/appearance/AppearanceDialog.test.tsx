@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import "../channels/workspace-dom.test-utils.ts";
-import AppearanceDialog from "./AppearanceDialog.tsx";
+import AppearanceEditor from "./AppearanceEditor.tsx";
 import { startAppearance } from "./device.ts";
 import { auroraColors } from "./palette.ts";
 
@@ -35,12 +35,7 @@ function open(language: "en" | "ru") {
   const close = vi.fn(),
     applied = vi.fn();
   render(
-    <AppearanceDialog
-      language={language}
-      close={close}
-      applied={applied}
-      opener={{ current: null }}
-    />,
+    <AppearanceEditor language={language} close={close} applied={applied} />,
   );
   return { close, applied };
 }

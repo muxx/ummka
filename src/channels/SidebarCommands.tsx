@@ -36,6 +36,7 @@ import {
   previewChannel,
   previewRead,
   type SidebarActions,
+  verifyPreference,
 } from "./use-sidebar-actions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
@@ -55,6 +56,32 @@ export type SidebarCommandContext = {
   report: ReportWorkspaceFeedback;
   sessionIssue: (issue: "unauthorized") => void;
 };
+
+export function changeConversationLimit(
+  context: SidebarCommandContext,
+  value: (typeof conversationLimits)[number],
+  feedback?: Pick<Action, "onWriteFailure" | "onVerified">,
+) {
+  const { connection, actions, online } = context;
+  return (
+    online &&
+    actions.run({
+      target: "preferences",
+      keys: ["limit"],
+      ...feedback,
+      previewPreferences: (current) => ({ ...current, limit: value }),
+      write: (signal) =>
+        connection.updateSidebarDisplaySetting(
+          { kind: "conversationLimit", value },
+          signal,
+        ),
+      verify: verifyPreference(
+        connection,
+        (current) => current.limit === value,
+      ),
+    })
+  );
+}
 
 type Category = TeamSidebar["data"]["categories"][number];
 type Channel = TeamSidebar["data"]["channels"][number];
@@ -401,21 +428,9 @@ export function SidebarCommands({
         label={String(value)}
         current={limit === value}
         disabled={blocked || !!context.actions.blocked(["limit"])}
-        onClick={() =>
-          save({
-            target: "preferences",
-            keys: ["limit"],
-            limit: value,
-            write: (signal) =>
-              connection.updateSidebarDisplaySetting(
-                { kind: "conversationLimit", value },
-                signal,
-              ),
-            verify: async (signal, runtime) =>
-              (await connection.refreshJoinedTeams(signal)) &&
-              runtime.reloadPreferences(),
-          })
-        }
+        onClick={() => {
+          if (changeConversationLimit(context, value)) close();
+        }}
       />
     ));
   } else if (page === "rename" && category) {

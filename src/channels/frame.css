@@ -211,7 +211,7 @@
   height: 32px;
   border-radius: 6px;
 }
-.channels-bar .appearance-trigger:hover {
+.channels-bar .settings-trigger:hover {
   background: #ffffff1c;
 }
 .channels-panes {

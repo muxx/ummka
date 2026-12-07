@@ -256,7 +256,7 @@ const commandContext: SidebarCommandContext = {
     available: (source) => source,
     departed: new Set(),
     needsCheck: false,
-    limit: undefined,
+    projectPreferences: (current) => current,
   },
   categoryNameTaken: () => false,
   snapshot: null,

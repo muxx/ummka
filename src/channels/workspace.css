@@ -186,6 +186,13 @@
   color: var(--text);
   box-shadow: 0 12px 40px #08152c33;
 }
+.workspace-presence-menu[data-anchored-menu-positioned] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(292px, var(--anchored-menu-max-width, 95vw));
+  max-height: var(--anchored-menu-max-height, 85dvh);
+}
 .workspace-presence-menu::backdrop {
   background: #06183966;
 }
@@ -325,6 +332,15 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.workspace-presence-menu[data-platform]
+  .context-panel-header--dialog
+  :is(.context-panel-header__back, .context-panel-header__close) {
+  min-width: 44px;
+  min-height: 44px;
+}
+.workspace-presence-menu[data-presentation="actions"] li button {
+  min-height: 44px;
+}
 @media (max-width: 740px) {
   .workspace-presence-menu {
     max-height: 89dvh;
@@ -336,12 +352,12 @@
   .workspace-presence-menu :is(.workspace-presence-fields, footer) {
     padding-inline: 15px;
   }
-  .workspace-presence-menu
+  .workspace-presence-menu:not([data-platform])
     .context-panel-header--dialog
     :is(.context-panel-header__back, .context-panel-header__close) {
     position: relative;
   }
-  .workspace-presence-menu
+  .workspace-presence-menu:not([data-platform])
     .context-panel-header--dialog
     :is(.context-panel-header__back, .context-panel-header__close)::before {
     content: "";
@@ -358,4 +374,15 @@
   .presence-confirm-actions .entry-primary {
     order: -1;
   }
+}
+.account-menu-avatar {
+  display: grid;
+  place-items: center;
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--canvas);
+  font-weight: 600;
+  font-size: 0.8rem;
 }

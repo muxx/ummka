@@ -62,6 +62,10 @@ export function loadWorkspaceConfiguration(
         const response = await api.getClientConfigRaw(format, options);
         const data = await readClientObject(response);
         const policy = selectStringFields(data, [
+          "EnableLinkPreviews",
+          "EnableEmojiPicker",
+          "SendPushNotifications",
+          "SendEmailNotifications",
           "EnableUserStatuses",
           "EnableCustomUserStatuses",
           "EnableLastActiveTime",

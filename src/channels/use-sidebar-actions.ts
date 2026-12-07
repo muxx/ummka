@@ -3,6 +3,7 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import { WriteSuperseded } from "../mattermost/mutation-error.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import type { SidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -17,15 +18,19 @@ type Runtime = {
   catalog: SidebarCategoryCatalog;
   report: ReportWorkspaceFeedback;
   language: EntryLanguage;
-  reloadPreferences: () => Promise<unknown>;
+  reloadPreferences: () => Promise<Awaited<
+    ReturnType<WorkspaceConnection["readWorkspaceSettings"]>
+  > | null>;
 };
 type Action = {
   target: "team" | "conversation" | "preferences";
   keys: string[];
   preview?: Preview;
+  onWriteFailure?: () => void;
+  onVerified?: () => void;
   retainPreview?: () => boolean;
   departure?: { channelId: string; confirmed: () => boolean };
-  limit?: number;
+  previewPreferences?: (current: SidebarPreferences) => SidebarPreferences;
   receiptTimeout?: number;
   write: (signal: AbortSignal, dispatch: () => void) => Promise<unknown>;
   verify?: (
@@ -134,6 +139,23 @@ export function previewRead(
   });
 }
 
+const preferenceMismatch = Symbol("signed preference differs");
+
+export function verifyPreference(
+  connection: Pick<WorkspaceConnection, "refreshJoinedTeams">,
+  matches: (preferences: SidebarPreferences) => boolean | undefined,
+): NonNullable<Action["verify"]> {
+  return async (signal, runtime) => {
+    if (!(await connection.refreshJoinedTeams(signal, "passive"))) return false;
+    const snapshot = await runtime.reloadPreferences();
+    const match = snapshot?.preferences
+      ? matches(snapshot.preferences)
+      : undefined;
+    if (match === undefined) return false;
+    return match || preferenceMismatch;
+  };
+}
+
 function createActions(connection: WorkspaceConnection, teamId: string) {
   const listeners = new Set<() => void>();
   let pending: Pending[] = [];
@@ -152,6 +174,11 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
   }
   function blocked(keys: string[]) {
     return pending.find((op) => op.keys.some((key) => keys.includes(key)));
+  }
+  function reportWriteFailure(op: Pending) {
+    if (!active) return;
+    op.onWriteFailure?.();
+    active.report(sidebarCategoryCopy[active.language].commandFailed);
   }
   async function check(op: Pending) {
     const { signal } = op;
@@ -199,11 +226,19 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
         await check(op);
         return;
       }
+      if (result === preferenceMismatch) {
+        finish(op);
+        reportWriteFailure(op);
+        return;
+      }
       if (typeof result === "function") result();
       if (waiting === "sent") {
         op.phase = "retry";
         publish();
-      } else finish(op);
+      } else {
+        finish(op);
+        op.onVerified?.();
+      }
     } catch (error) {
       if (waiting !== op.waitingForReceipt) return;
       if (signal.aborted) return finish(op);
@@ -260,8 +295,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       );
       if (signal.aborted) return finish(op);
       if (written === false) {
-        if (active)
-          active.report(sidebarCategoryCopy[active.language].commandFailed);
+        reportWriteFailure(op);
         finish(op);
         return;
       }
@@ -271,8 +305,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       if (queued.signal.aborted) return;
       op.projected = false;
       const issue = origin?.failure(error, signal);
-      if (active && issue !== "closed")
-        active.report(sidebarCategoryCopy[active.language].commandFailed);
+      if (issue !== "closed") reportWriteFailure(op);
       if (
         signal.aborted ||
         issue === "closed" ||
@@ -423,6 +456,15 @@ export function useSidebarActions(
     },
     [departed],
   );
+  const projectPreferences = useMemo(
+    () => (current: SidebarPreferences) => {
+      for (const op of accountPending)
+        if (op.projected && op.previewPreferences)
+          current = op.previewPreferences(current);
+      return current;
+    },
+    [accountPending],
+  );
   const display = useMemo(() => {
     const current = available(sidebar);
     if (!current) return null;
@@ -452,7 +494,7 @@ export function useSidebarActions(
     retryAll() {
       for (const op of pending) retry(op);
     },
-    limit: pending.find((op) => op.projected && op.limit !== undefined)?.limit,
+    projectPreferences,
   };
 }
 export type SidebarActions = ReturnType<typeof useSidebarActions>;

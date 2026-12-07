@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -19,6 +20,7 @@ import {
   type SaveUpdateDrafts,
   UpdateEntry,
   UpdateNotice,
+  UpdateSettings,
 } from "./AppUpdates";
 import {
   checkUpdate,
@@ -82,7 +84,7 @@ test("an arriving release leaves focus in the editor and stays dismissed until t
   expect(screen.queryByRole("dialog")).toBeNull();
   click("Скрыть до следующей проверки");
   expect(screen.queryByText("Ummka 0.1.8")).toBeNull();
-  click("Обновления Ummka");
+  click("Проверить сейчас");
   await screen.findByText("Ummka 0.1.8");
   expect((editor as HTMLTextAreaElement).value).toBe("Черновик");
 });
@@ -116,7 +118,7 @@ test("a daily refresh keeps keyboard focus on the existing offer", async () => {
 test("a failed daily check clears the previous manual up-to-date result", async () => {
   vi.mocked(checkUpdate).mockResolvedValue(null);
   await act(async () => mount());
-  click("Обновления Ummka");
+  click("Проверить сейчас");
   await screen.findByText(/Установлена Ummka/);
   const editor = screen.getByRole("textbox");
   editor.focus();
@@ -185,12 +187,12 @@ test("closing the strip during a request keeps its late result hidden", async ()
     )
     .mockResolvedValue(null);
   mount();
-  click("Обновления Ummka");
+  click("Проверить сейчас");
   expect(checkUpdate).toHaveBeenCalledTimes(1);
   click("Скрыть до следующей проверки");
   await act(async () => fail());
   expect(screen.getByRole("status").textContent).toBe("");
-  click("Обновления Ummka");
+  click("Проверить сейчас");
   await screen.findByText(/Установлена Ummka/);
 });
 
@@ -214,30 +216,39 @@ test("retries the pinned installation offline and offers a new download when the
   expect(downloadUpdate).toHaveBeenCalledWith("0.1.8");
 });
 
-test("keeps keyboard focus on the same action throughout download", async () => {
-  vi.mocked(checkUpdate).mockResolvedValue(available);
-  let finish!: () => void;
-  vi.mocked(downloadUpdate).mockImplementation(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  mount();
-  const button = await screen.findByRole("button", { name: "Скачать" });
-  button.focus();
-  fireEvent.click(button);
-  await screen.findByText("Загружаем Ummka 0.1.8…");
-  expect(button.getAttribute("aria-disabled")).toBe("true");
-  expect(document.activeElement).toBe(button);
-  fireEvent.click(button);
-  expect(downloadUpdate).toHaveBeenCalledTimes(1);
-  await act(async () => finish());
-  expect(await screen.findByRole("button", { name: "Установить" })).toBe(
-    button,
-  );
-  expect(document.activeElement).toBe(button);
-});
+test.each(["card", "settings"])(
+  "keeps keyboard focus on the same %s action throughout download",
+  async (surface) => {
+    vi.mocked(checkUpdate).mockResolvedValue(available);
+    let finish!: () => void;
+    vi.mocked(downloadUpdate).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    if (surface === "settings")
+      render(
+        <AppUpdates language="ru">
+          <UpdateSettings language="ru" />
+        </AppUpdates>,
+      );
+    else mount();
+    const button = await screen.findByRole("button", { name: "Скачать" });
+    button.focus();
+    fireEvent.click(button);
+    await screen.findByText("Загружаем Ummka 0.1.8…");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(downloadUpdate).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(await screen.findByRole("button", { name: "Установить" })).toBe(
+      button,
+    );
+    expect(document.activeElement).toBe(button);
+  },
+);
 
 test("installation waits for channel and thread drafts, keeping a failed write available for retry", async () => {
   const store = {
@@ -323,7 +334,7 @@ test("a daily offline check and a manual check keep the downloaded candidate ava
     });
     await screen.findByRole("button", { name: "Установить" });
     click("Скрыть до следующей проверки");
-    click("Обновления Ummka");
+    click("Проверить сейчас");
     click("Установить");
     await waitFor(() =>
       expect(installUpdate).toHaveBeenCalledExactlyOnceWith("0.1.8"),
@@ -346,7 +357,7 @@ test("focus moves to Dismiss when a manual retry removes its action", async () =
         }),
     );
   await act(async () => mount());
-  click("Обновления Ummka");
+  click("Проверить сейчас");
   const retry = await screen.findByRole("button", { name: "Повторить" });
   retry.focus();
   fireEvent.click(retry);
@@ -364,7 +375,7 @@ test("keyboard dismissal restores the editor or the visible manual check control
   mount();
   const closeLabel = "Скрыть до следующей проверки";
   const close = await screen.findByRole("button", { name: closeLabel });
-  const manual = screen.getByRole("button", { name: "Обновления Ummka" });
+  const manual = screen.getByRole("button", { name: "Проверить сейчас" });
   close.focus();
   fireEvent.click(close);
   expect(document.activeElement).toBe(
@@ -459,4 +470,77 @@ test("the compact card follows the reading surface past fixed controls and a lat
     bounds.mockRestore();
     vi.unstubAllGlobals();
   }
+});
+
+test("settings keeps a dismissed update available and reports a manual failure and retry inline", async () => {
+  let complete!: (result: null) => void;
+  vi.mocked(checkUpdate)
+    .mockResolvedValueOnce(available)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+  render(
+    <AppUpdates language="en">
+      <UpdateNotice />
+      <UpdateSettings language="en" />
+    </AppUpdates>,
+  );
+  const panel = screen
+    .getByRole("heading", { name: "Version and updates" })
+    .closest("section");
+  if (!panel) throw Error("Missing update settings panel");
+  const settings = within(panel);
+  const card = await screen.findByRole("region", { name: "Ummka updates" });
+  await within(card).findByRole("button", { name: "Download" });
+  fireEvent.click(within(card).getByRole("button", { name: /Dismiss|Hide/ }));
+  expect(settings.getByRole("button", { name: "Download" })).toBeTruthy();
+  fireEvent.click(settings.getByRole("button", { name: "Check now" }));
+  const retry = await settings.findByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      settings.getByRole("button", { name: "Check now" }),
+    ),
+  );
+  await act(async () => complete(null));
+  await settings.findByText(/up to date/);
+  expect(checkUpdate).toHaveBeenCalledTimes(3);
+});
+
+test("starting installation in Settings restores the dismissed card through failure and retry", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue({ ...available, downloaded: true });
+  let fail!: (error: Error) => void;
+  vi.mocked(installUpdate)
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    )
+    .mockResolvedValueOnce("installer");
+  const app = (showSettings: boolean) => (
+    <AppUpdates language="en">
+      <UpdateNotice />
+      {showSettings && <UpdateSettings language="en" />}
+    </AppUpdates>
+  );
+  const view = render(app(true));
+  const card = await screen.findByRole("region", { name: "Ummka updates" });
+  fireEvent.click(within(card).getByRole("button", { name: /Dismiss|Hide/ }));
+  expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Install" }));
+  await waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(1));
+  view.rerender(app(false));
+  const visible = within(
+    await screen.findByRole("region", { name: "Ummka updates" }),
+  );
+  expect(visible.getByText("Installing update…")).toBeTruthy();
+  await act(async () => fail(Error("installation failed")));
+  fireEvent.click(await visible.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(2));
 });

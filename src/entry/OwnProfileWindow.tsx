@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ProfileCard } from "../channels/ProfileCard.tsx";
 import type { OwnPresence } from "../channels/use-own-presence.ts";
+import { workspaceCopy } from "../channels/workspace-copy.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import {
@@ -221,9 +222,15 @@ export function OwnProfileWindow({
         language={language}
         presence={online ? presence : undefined}
       >
+        {name && online && presence && (
+          // The portrait already names the presence for assistive technology.
+          <p className="own-profile-presence" aria-hidden="true">
+            {workspaceCopy[language].presence[presence]}
+          </p>
+        )}
         <button
           type="button"
-          className="entry-secondary"
+          className="entry-secondary own-profile-edit"
           ref={edit}
           onClick={() => {
             if (viewedEditor.current) retry();

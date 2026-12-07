@@ -28,6 +28,7 @@ import {
   openAccountRestConnection,
 } from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
+import { createDirectoryReadQueue } from "../mattermost/sidebar-read-queue";
 import {
   type SidebarPreferences,
   sidebarPreferences,
@@ -2980,8 +2981,8 @@ test("a modal intercepting the initial post focus leaves the link dismissible af
   });
   act(() => enqueue("first", href(root.id)));
   await waitFor(() => expect(held).toBe(true));
-  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
-  const appearance = await screen.findByRole("dialog", { name: "Appearance" });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const appearance = await screen.findByRole("dialog", { name: "Settings" });
   await act(async () => ready.resolve());
   await waitFor(() => expect(blockedFocus).toHaveBeenCalled());
   expect(acks).toEqual([]);
@@ -4740,11 +4741,410 @@ test.each(["published", "system"] as const)(
   },
 );
 
+test.each([false, true])(
+  "settings follow platform composer behavior and server link previews %s",
+  async (linkPreviewsEnabled) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = publishedConversation("Settings availability");
+    Object.assign(account, {
+      readOwnNotificationSettings: vi
+        .fn()
+        .mockResolvedValue({ desktop: "mention" }),
+    });
+    const settings = await account.readWorkspaceSettings();
+    account.readWorkspaceSettings.mockResolvedValue({
+      ...settings,
+      server: {
+        ...settings.server,
+        linkPreviewsEnabled,
+        emojiPickerEnabled: linkPreviewsEnabled,
+      },
+    });
+    await openSyntheticDesign();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    const findSection = (name: string) =>
+      dialog.queryByRole("tab", { name }) ??
+      dialog.queryByRole("button", { name });
+    expect(Boolean(findSection("Messages"))).toBe(!isMobile);
+    const display = findSection("Display");
+    if (!display) throw Error("Missing Display");
+    fireEvent.click(display);
+    await dialog.findByText("People and time");
+    expect(Boolean(dialog.queryByRole("button", { name: /^Images / }))).toBe(
+      !isMobile,
+    );
+
+    expect(
+      Boolean(
+        dialog.queryByRole("checkbox", { name: "Recent reactions on hover" }),
+      ),
+    ).toBe(!isMobile && linkPreviewsEnabled);
+    expect(
+      Boolean(dialog.queryByRole("checkbox", { name: "Link previews" })),
+    ).toBe(linkPreviewsEnabled);
+  },
+);
+
+test.each([
+  "refusal",
+  "readback",
+  "queued read",
+  "mismatch",
+  "lost write",
+] as const)(
+  "settings keep parallel writes actionable after a %s",
+  async (failure) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = publishedConversation("Pending settings");
+    const pending = new Map<string, (result: boolean) => void>();
+    let loseResponse: (error: Error) => void = () => {};
+    const write = vi.fn(
+      (setting: { kind: string }) =>
+        new Promise<boolean>((resolve, reject) => {
+          if (setting.kind === "linkPreviews") loseResponse = reject;
+          pending.set(setting.kind, resolve);
+        }),
+    );
+    Object.assign(account, {
+      updateAccountDisplaySetting: write,
+      readOwnNotificationSettings: vi
+        .fn()
+        .mockResolvedValue({ desktop: "mention" }),
+    });
+    const settings = await account.readWorkspaceSettings();
+    account.readWorkspaceSettings.mockResolvedValue({
+      ...settings,
+      server: { ...settings.server, linkPreviewsEnabled: true },
+    });
+    await openSyntheticDesign();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Display" }) ??
+        dialog.getByRole("button", { name: "Display" }),
+    );
+    const previews = await dialog.findByRole<HTMLInputElement>("checkbox", {
+      name: "Link previews",
+    });
+    const before = previews.checked;
+    act(() => previews.focus());
+    fireEvent.click(previews);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(previews.getAttribute("aria-disabled")).toBe("true");
+    expect(previews.checked).toBe(!before);
+    expect(document.activeElement).toBe(previews);
+    fireEvent.click(previews);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(previews.checked).toBe(!before);
+    if (failure === "mismatch" || failure === "lost write") {
+      await act(async () => {
+        if (failure === "mismatch") pending.get("linkPreviews")?.(true);
+        else loseResponse(new TypeError("Connection lost"));
+      });
+      await dialog.findByText("Couldn’t save “Link previews”.");
+      expect(dialog.queryByText("Saved “Link previews”.")).toBeNull();
+      expect(previews.checked).toBe(before);
+      expect(previews.hasAttribute("aria-disabled")).toBe(false);
+      return;
+    }
+    const clock = dialog.getByRole("button", { name: /^Time / });
+    fireEvent.click(clock);
+    const useMilitaryTime = !clock.textContent?.includes("24-hour");
+    const next = useMilitaryTime ? /24-hour/ : /12-hour/;
+    fireEvent.click(await screen.findByRole("option", { name: next }));
+    await waitFor(() => expect(pending.has("clock")).toBe(true));
+    if (failure !== "refusal") {
+      account.readWorkspaceSettings.mockResolvedValue({
+        ...settings,
+        server: { ...settings.server, linkPreviewsEnabled: true },
+        preferences: {
+          ...settings.preferences,
+          display: {
+            ...settings.preferences.display,
+            useMilitaryTime,
+            linkPreviews: failure === "queued read" ? !before : before,
+          },
+        },
+      });
+    }
+    if (failure === "queued read") {
+      const queue = createDirectoryReadQueue("concurrent");
+      let finishRead: () => void = () => {};
+      const hold = new Promise<void>((resolve) => {
+        finishRead = resolve;
+      });
+      const reads = vi
+        .fn<() => Promise<boolean>>()
+        .mockImplementationOnce(async () => {
+          await hold;
+          return true;
+        })
+        .mockResolvedValue(true);
+      const refresh = (
+        signal?: AbortSignal,
+        priority: "action" | "passive" = "action",
+      ) => {
+        if (!signal) throw Error("Missing signed read signal");
+        return queue[priority](signal, reads);
+      };
+      account.refreshJoinedTeams.mockClear().mockImplementation(refresh);
+      await act(async () => pending.get("linkPreviews")?.(true));
+      await act(async () => pending.get("clock")?.(true));
+      expect(account.refreshJoinedTeams).toHaveBeenCalledTimes(2);
+      expect(reads).toHaveBeenCalledTimes(1);
+      await act(async () => finishRead());
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(dialog.getByText("Saved “Time”.")).toBeTruthy();
+      expect(dialog.getByText("Saved “Link previews”.")).toBeTruthy();
+      expect(previews.hasAttribute("aria-disabled")).toBe(false);
+      expect(dialog.queryByRole("button", { name: /^Check “/ })).toBeNull();
+      return;
+    }
+    if (failure === "readback") {
+      account.refreshJoinedTeams.mockResolvedValueOnce(false);
+      await act(async () => pending.get("clock")?.(true));
+      const check = await dialog.findByRole("button", { name: "Check “Time”" });
+      expect(dialog.getByText("Saving…")).toBeTruthy();
+      account.refreshJoinedTeams.mockResolvedValueOnce(true);
+      fireEvent.click(check);
+      await waitFor(() =>
+        expect(
+          dialog.queryByRole("button", { name: "Check “Time”" }),
+        ).toBeNull(),
+      );
+      expect(document.activeElement?.className).toBe(
+        "workspace-settings__panel",
+      );
+      await dialog.findByText("Saved “Time”.");
+      expect(dialog.getByText("Saving…")).toBeTruthy();
+      expect(previews.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => pending.get("linkPreviews")?.(false));
+      return;
+    }
+    await act(async () => pending.get("linkPreviews")?.(false));
+    expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
+    expect(dialog.getByText("Saving…")).toBeTruthy();
+    await act(async () => pending.get("clock")?.(false));
+    expect(dialog.getByText("Couldn’t save “Time”.")).toBeTruthy();
+    expect(dialog.getByText("Couldn’t save “Link previews”.")).toBeTruthy();
+    expect(previews.checked).toBe(before);
+    expect(previews.hasAttribute("aria-disabled")).toBe(false);
+  },
+);
+test.each([25, 40])(
+  "Sidebar reports the signed limit %s after changing a custom limit",
+  async (confirmedLimit) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = publishedConversation("Signed sidebar limit");
+    const baseline = await account.readWorkspaceSettings();
+    const snapshot = (limit: number) => ({
+      ...baseline,
+      preferences: { ...baseline.preferences, limit },
+    });
+    account.readWorkspaceSettings.mockResolvedValue(snapshot(25));
+    const write = vi.fn(async () => {
+      account.readWorkspaceSettings.mockResolvedValue(snapshot(confirmedLimit));
+      return true;
+    });
+    Object.assign(account, {
+      updateSidebarDisplaySetting: write,
+      readOwnNotificationSettings: vi
+        .fn()
+        .mockResolvedValue({ desktop: "mention" }),
+    });
+    await openSyntheticDesign();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Sidebar" }) ??
+        dialog.getByRole("button", { name: "Sidebar" }),
+    );
+    fireEvent.click(
+      await dialog.findByRole("button", { name: /Direct messages to show 25/ }),
+    );
+    fireEvent.click(await screen.findByRole("option", { name: "40" }));
+    expect(
+      await dialog.findByText(
+        confirmedLimit === 40
+          ? "Saved “Direct messages to show”."
+          : "Couldn’t save “Direct messages to show”.",
+      ),
+    ).toBeTruthy();
+    expect(
+      dialog
+        .getByRole("button", {
+          name: new RegExp("Direct messages to show " + confirmedLimit),
+        })
+        .getAttribute("aria-disabled"),
+    ).toBeNull();
+    expect(write).toHaveBeenCalledOnce();
+  },
+);
+test.each(["Notifications", "Sign-in and security"] as const)(
+  "returning to %s keeps signed details during verification and clears them after denial",
+  async (name) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = publishedConversation("Account settings");
+    const notifications = vi.fn().mockResolvedValue({
+      desktop: "mention",
+      mentionKeys: "confirmed-keyword",
+    });
+    const security = vi
+      .fn()
+      .mockResolvedValue({ signIn: "email", accessTokens: true });
+    Object.assign(account, {
+      readOwnNotificationSettings: notifications,
+      readOwnAccountSecurity: security,
+    });
+    await openSyntheticDesign();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    const details =
+      name === "Notifications" ? "confirmed-keyword" : "Personal access tokens";
+    function select(name: string) {
+      const row =
+        dialog.queryByRole("tab", { name }) ??
+        dialog.queryByRole("button", { name });
+      if (!row) throw Error("Missing settings section " + name);
+      fireEvent.click(row);
+    }
+    select(name);
+    await dialog.findByText(details);
+    const back = () => {
+      const button = dialog.queryByRole("button", { name: "Back" });
+      if (button) fireEvent.click(button);
+    };
+    back();
+    select("Display");
+    let deny!: (error: Error) => void;
+    const read = name === "Notifications" ? notifications : security;
+    read.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          deny = reject;
+        }),
+    );
+    back();
+    select(name);
+    expect(dialog.getByText(details)).toBeTruthy();
+    await waitFor(() => expect(deny).toBeTypeOf("function"));
+    await act(async () =>
+      deny(new ResponseError(new Response(null, { status: 403 }))),
+    );
+    expect(dialog.queryByText(details)).toBeNull();
+    expect(dialog.getByRole("button", { name: "Retry" })).toBeTruthy();
+  },
+);
+test("the Settings shortcut returns focus to the composer and keeps the draft", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Keyboard settings");
+  Object.assign(account, {
+    readOwnNotificationSettings: vi
+      .fn()
+      .mockResolvedValue({ desktop: "mention" }),
+  });
+  await openSyntheticDesign();
+  const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Design…",
+  });
+  fireEvent.change(editor, { target: { value: "Continue editing" } });
+  act(() => editor.focus());
+  fireEvent.keyDown(editor, {
+    key: "ö",
+    code: "Comma",
+    ctrlKey: !usesMacOSOverlay,
+    metaKey: usesMacOSOverlay,
+  });
+  expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+  fireEvent.keyDown(editor, {
+    key: ",",
+    code: "KeyM",
+    ctrlKey: !usesMacOSOverlay,
+    metaKey: usesMacOSOverlay,
+  });
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(editor);
+  expect(editor.value).toBe("Continue editing");
+});
+
+test.skipIf(isMobile)(
+  "the Settings spelling preference reaches the live composer and survives reopening the window",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = publishedConversation("Spelling settings");
+    Object.assign(account, {
+      readOwnNotificationSettings: vi
+        .fn()
+        .mockResolvedValue({ desktop: "mention" }),
+    });
+    await openSyntheticDesign();
+    const opener = screen.getByRole("button", { name: "Settings" });
+    async function spelling() {
+      fireEvent.click(opener);
+      const dialog = within(
+        await screen.findByRole("dialog", { name: "Settings" }),
+      );
+      fireEvent.click(
+        dialog.queryByRole("tab", { name: "Application" }) ??
+          dialog.getByRole("button", { name: "Application" }),
+      );
+      return dialog.getByRole<HTMLInputElement>("checkbox", {
+        name: "Check spelling",
+      });
+    }
+    const initial = await spelling();
+    const previous = initial.checked;
+    try {
+      fireEvent.click(initial);
+      const frame = document.querySelector(".channels-frame");
+      expect(frame?.getAttribute("spellcheck")).toBe(String(!previous));
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Close",
+        }),
+      );
+      expect(document.activeElement).toBe(opener);
+      expect((await spelling()).checked).toBe(!previous);
+    } finally {
+      localStorage.removeItem("ummka.spellcheck");
+    }
+  },
+);
+
 test("the reading action restores the reply and exact duplicate link, with both drafts", async () => {
   const destination = href(reply.id);
   const { account } = publishedConversation(
     `[First copy](${destination}) [Second copy](${destination})`,
   );
+  Object.assign(account, {
+    readOwnProfileEditability: vi
+      .fn()
+      .mockRejectedValue(new Error("Profile unavailable")),
+  });
   await openSyntheticDesign();
   expect(screen.queryByRole("button", { name: /^Back to link/ })).toBeNull();
   fireEvent.click(await screen.findByRole("link", { name: "Second copy" }));
@@ -4757,7 +5157,7 @@ test("the reading action restores the reply and exact duplicate link, with both 
   const accountOpener = screen.getByRole("button", { name: "Account" });
   fireEvent.click(accountOpener);
   const overlay = within(screen.getByRole("dialog"));
-  fireEvent.click(overlay.getByRole("button", { name: "Teams and servers" }));
+  fireEvent.click(overlay.getByRole("button", { name: "My profile" }));
   const reads = account.readPostAnchor.mock.calls.length;
   if (isMobile) {
     pressBack();
@@ -4772,10 +5172,8 @@ test("the reading action restores the reply and exact duplicate link, with both 
     pressBack();
   }
   await waitFor(() => {
-    expect(
-      screen.queryByRole("dialog", { name: "Teams and servers" }),
-    ).toBeNull();
-    expect(document.activeElement?.textContent).toMatch(/Teams and servers/);
+    expect(screen.queryByRole("dialog", { name: "My profile" })).toBeNull();
+    expect(document.activeElement?.textContent).toMatch(/My profile/);
   });
   pressBack();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -5900,12 +6298,12 @@ test("confirming a normal channel requires its own visible history pane", async 
   await wake();
   expect(acks).toEqual([]);
   feed.dataset.channelId = design;
-  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   // The dialog loads on demand. Keep its import outside the DOM query deadline.
   await act(async () => {
-    await import("../appearance/AppearanceDialog.tsx");
+    await import("./WorkspaceSettings.tsx");
   });
-  const appearance = await screen.findByRole("dialog", { name: "Appearance" });
+  const appearance = await screen.findByRole("dialog", { name: "Settings" });
   await wake();
   expect(acks).toEqual([]);
   fireEvent(appearance, new Event("cancel", { cancelable: true }));

@@ -102,6 +102,14 @@
 .own-profile-card-body .own-profile-saved:empty {
   display: none;
 }
+.own-profile-card-body .own-profile-presence {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.own-profile-card-body .own-profile-edit {
+  justify-self: stretch;
+  font-weight: 600;
+}
 @media (max-width: 740px) {
   .own-profile-dialog .directory-join-close {
     position: relative;

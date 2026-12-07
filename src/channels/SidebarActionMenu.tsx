@@ -10,7 +10,16 @@ const optionsSelector =
   ":is([data-sidebar-menu-option], [data-favorite-action]):not(:disabled)";
 
 const paths = {
+  palette:
+    "M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-3.7 1.6 1.6 0 0 1 1-2.8h2.5a3.5 3.5 0 0 0 3.5-3.5 8 8 0 0 0-9-8Zm-5 8h.1m3-4h.1m5 0h.1m3 4h.1",
+  screen: "M3 4h18v13H3z M9 21h6m-3-4v4",
+  sidebar: "M3 4h18v16H3z M9 4v16",
+  keyboard: "M2 5h20v14H2z M5 9h1m2 0h1m2 0h1m2 0h1m2 0h1M6 14h12",
+  app: "M3 4h18v16H3z M3 9h18",
+
   ...channelKindIconPaths,
+  user: "M8 8a4 4 0 1 0 8 0a4 4 0 0 0 -8 0 M4 21a8 8 0 0 1 16 0",
+  presence: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0 M8 12l3 3 5-6",
   bell: "M5 16h14l-2-4V9a5 5 0 0 0-10 0v3Zm5 3a2 2 0 0 0 4 0",
   edit: "m4 16 11-11 4 4L8 20H4Zm9-9 4 4",
   link: "m10 13 4-4m-2-2 2-2a4 4 0 0 1 6 6l-3 3m-2 1-3 3a4 4 0 0 1-6-6l3-3",
@@ -68,9 +77,11 @@ export function SidebarActionMenu({
   compact,
   language,
   anchor,
+  align,
   focus,
   dialogRef,
   dismiss,
+  closeLabel,
   back,
   children,
 }: {
@@ -82,10 +93,12 @@ export function SidebarActionMenu({
   busy?: boolean;
   compact: boolean;
   language: EntryLanguage;
+  align?: "left" | "right";
   anchor: () => HTMLButtonElement | null;
   focus?: string;
   dialogRef?: RefObject<HTMLDialogElement | null>;
   dismiss: () => void;
+  closeLabel?: string;
   back?: () => void;
   children: ReactNode;
 }) {
@@ -128,14 +141,16 @@ export function SidebarActionMenu({
         if (!element) return;
         return {
           element,
-          align: element.classList.contains("workspace-category__menu")
-            ? "right"
-            : "left",
+          align:
+            align ??
+            (element.classList.contains("workspace-category__menu")
+              ? "right"
+              : "left"),
         };
       },
       { actionSheet: () => prefersActionSheet(compact) },
     );
-  }, [anchor, dialog, compact]);
+  }, [align, anchor, dialog, compact]);
   useLayoutEffect(() => {
     const box = dialog.current;
     const previous = lastFocused.current;
@@ -227,7 +242,7 @@ export function SidebarActionMenu({
         <button
           type="button"
           className="channels-icon-action"
-          aria-label={sidebarCategoryCopy[language].close}
+          aria-label={closeLabel ?? sidebarCategoryCopy[language].close}
           disabled={busy}
           ref={closeButton}
           onClick={close}
@@ -286,6 +301,7 @@ export function SidebarMenuItem({
       className={tile ? "channel-favorite-tile" : "collection-channel-action"}
       data-destructive={destructive || undefined}
       data-sidebar-menu-option={option ?? ""}
+      aria-label={detail ? `${label} ${detail}` : undefined}
       aria-current={current || undefined}
       disabled={disabled}
       onClick={(event) => onClick(event.detail === 0)}
