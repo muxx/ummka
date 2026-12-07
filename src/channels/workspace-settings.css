@@ -90,6 +90,12 @@
   padding: 8px;
   font-size: 0.875rem;
 }
+.settings-updates .settings-check {
+  cursor: pointer;
+}
+.settings-updates .settings-check[data-saving] {
+  cursor: default;
+}
 .settings-check input {
   height: 16px;
   width: 16px;
@@ -208,9 +214,11 @@
   min-width: 44px;
   min-height: 44px;
 }
+.workspace-settings[data-presentation="screen"] .settings-check {
+  min-height: 44px;
+}
 .workspace-settings[data-presentation="screen"]
   :is(
-    .settings-check,
     .appearance-modes button,
     .appearance-actions button,
     .settings-updates button,

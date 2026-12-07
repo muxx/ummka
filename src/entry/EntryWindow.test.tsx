@@ -121,3 +121,28 @@ test("the background offer is retained through sign-in without putting updater c
     mac.mockRestore();
   }
 });
+
+test("an updater build without a native check command starts no check", () => {
+  const available = vi
+    .spyOn(platform, "updatesFromGitHub", "get")
+    .mockReturnValue(true);
+  const mac = vi
+    .spyOn(platform, "usesMacOSOverlay", "get")
+    .mockReturnValue(false);
+  const android = vi.spyOn(platform, "isAndroid", "get").mockReturnValue(false);
+  const check = vi.spyOn(updates, "checkUpdate").mockResolvedValue(null);
+  try {
+    render(
+      <AppUpdates language="en">
+        <EntryWindow>Connect</EntryWindow>
+      </AppUpdates>,
+    );
+    expect(screen.getByText("Connect")).toBeTruthy();
+    expect(check).not.toHaveBeenCalled();
+  } finally {
+    check.mockRestore();
+    android.mockRestore();
+    mac.mockRestore();
+    available.mockRestore();
+  }
+});

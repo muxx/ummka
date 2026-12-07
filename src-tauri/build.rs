@@ -67,6 +67,7 @@ fn main() {
         "read_desktop_window_chrome",
         "set_update_menu",
         "check_app_update",
+        "update_statistics_identity",
         "download_app_update",
         "install_app_update",
         "open_external_post_link",
