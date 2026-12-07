@@ -119,7 +119,7 @@ export function ChannelEndJump({
       data-fresh={fresh || undefined}
       data-only-away={onlyAway || undefined}
       aria-label={fresh ? undefined : label}
-      title={fresh ? undefined : label}
+      data-tooltip={fresh ? undefined : label}
       aria-busy={pending || undefined}
       aria-disabled={pending || undefined}
       ref={buttonRef}

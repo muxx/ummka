@@ -322,7 +322,7 @@ export function createTimelineReader(
   }
 
   function interruptPrefetch(postId?: string) {
-    if (!prefetch) return;
+    if (!prefetch || prefetch.controller.signal.aborted) return;
     if (prefetch.after && prefetch.after.postId === postId)
       return prefetch.after;
     prefetch.controller.abort();

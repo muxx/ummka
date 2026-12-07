@@ -362,9 +362,9 @@ class TimelineScroller extends Component<ScrollProps> {
     if (moveFocus) {
       const row =
         postId &&
-        pane.querySelector<HTMLElement>(
-          `article[data-post-id="${CSS.escape(postId)}"]`,
-        );
+        pane
+          .querySelector<HTMLElement>(`[data-post-id="${CSS.escape(postId)}"]`)
+          ?.closest<HTMLElement>("article[data-post-id]");
       (row || pane).focus({ preventScroll: true });
     }
     this.rememberReading(pane);

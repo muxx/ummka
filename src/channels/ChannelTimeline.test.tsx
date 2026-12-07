@@ -9,6 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { DisplayPreferences, HideGuestTags } from "./display-preferences.ts";
@@ -2660,3 +2661,58 @@ test.each(["cancel", "success", "failure"] as const)(
     expect(fail).toHaveBeenCalledTimes(outcome === "failure" ? 1 : 0);
   },
 );
+
+test("focusing the jump arrow with the keyboard reveals and dismisses its shared tooltip", () => {
+  const closeTooltips = observeTextTooltips(window);
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  try {
+    const partial = {
+      ...page(post("older", 1)),
+      newer: { kind: "more" as const, postId: "latest" },
+    };
+    render(<ChannelTimeline {...base} page={partial} onLoadLatest={vi.fn()} />);
+    const button = screen.getByRole("button", {
+      name: "Jump to latest message",
+    });
+    const bounds = new DOMRect(100, 160, 34, 34);
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+      400,
+    );
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(bounds);
+    vi.spyOn(button, "getClientRects").mockReturnValue(
+      Object.assign([bounds], {
+        item: (i: number) => (i === 0 ? bounds : null),
+      }),
+    );
+    button.focus();
+    const tip = document.querySelector<HTMLElement>(".text-tooltip");
+    expect(tip?.hidden).toBe(false);
+    expect(tip?.textContent).toBe("Jump to latest message");
+    fireEvent.keyDown(button, { key: "Escape" });
+    expect(tip?.hidden).toBe(true);
+    expect(document.activeElement).toBe(button);
+  } finally {
+    closeTooltips();
+    document.documentElement.removeAttribute("data-keyboard-navigation");
+  }
+});
+
+test("focuses the visible system event group when it contains the newest row", () => {
+  const group = [channelJoin("second", 2), channelJoin("first", 1)];
+  render(
+    <ChannelTimeline {...base} page={page(...group)} onLoadLatest={vi.fn()} />,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 800 },
+    clientHeight: { value: 300 },
+  });
+  setTimelineScrollTop(pane, 50);
+  fireEvent.scroll(pane);
+  const event = screen.getByRole("article", { name: "System event" });
+  expect(event.querySelector('[data-post-id="second"]')).toBeTruthy();
+  const button = screen.getByRole("button", { name: "Jump to latest message" });
+  button.focus();
+  fireEvent.click(button);
+  expect(document.activeElement).toBe(event);
+});

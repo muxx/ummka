@@ -212,7 +212,12 @@ export async function checkChannelTimeline() {
       host.querySelector<HTMLButtonElement>(".timeline-unread-jump");
     draw("jump-end", 40, 25, { historical: true, loadLatest });
     const button = jump();
-    if (!button || button.hidden || button.title !== "Jump to latest message")
+    if (
+      !button ||
+      button.hidden ||
+      button.getAttribute("aria-label") !== "Jump to latest message" ||
+      button.dataset.tooltip !== "Jump to latest message"
+    )
       throw Error("A historical window must offer a jump to the end");
     const touch = matchMedia("(max-width: 740px), (pointer: coarse)").matches;
     if (button.getBoundingClientRect().height < (touch ? 44 : 34))

@@ -2327,3 +2327,30 @@ test.each([false, true])(
     expect(requests()).toEqual([posts[1].id]);
   },
 );
+
+test("starts a fresh foreground page if hiding cancelled the shared prefetch", async () => {
+  const { native, posts, visit, requests, held, hold, save } =
+    catchUpHistory(5);
+  hold();
+  const view = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  const signal = native.refreshChannelHistory.mock.lastCall?.[1];
+  view.rerender({ visit, visible: false });
+  expect(signal?.aborted).toBe(true);
+  view.rerender({ visit, visible: true });
+  native.refreshChannelHistory.mockImplementationOnce(async () => {
+    save(posts.length);
+    return { kind: "applied" };
+  });
+  let edge: Promise<void> | undefined;
+  act(() => {
+    edge = view.result.current.loadEdge("newer", posts[2].id);
+  });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id, posts[1].id]));
+  await act(async () => {
+    held.resolve();
+    await edge;
+  });
+  expect(view.result.current.edges.newer).toBeUndefined();
+  expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+});
