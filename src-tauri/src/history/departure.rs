@@ -20,8 +20,8 @@ const BEGIN: &str = "INSERT INTO channel_membership_change(channel_id,team_id,pe
 const TAKE_UPDATE: &str = "UPDATE channel_membership_change SET pending=NULL
     WHERE channel_id=?1 AND team_id=?2 AND pending=?3 AND (observed_member IS NULL OR observed_member=?4) RETURNING departed, departed_team";
 const SET_DEPARTED: &str = "UPDATE channel_membership_change
-    SET departed=?2, departed_team=CASE WHEN ?2 THEN team_id END,
-        departed_order=CASE WHEN ?2 THEN ?3 END, empty_revision=lower(hex(randomblob(16))) WHERE channel_id=?1";
+    SET departed=1, departed_team=team_id,
+        departed_order=?2, empty_revision=lower(hex(randomblob(16))) WHERE channel_id=?1";
 const INVALIDATE_SIDEBAR: &str = "UPDATE sidebar_team SET pending=NULL,
     selection_version=CASE WHEN ?2 AND selected_channel=?3 THEN lower(hex(randomblob(16))) ELSE selection_version END,
     selected_channel=CASE WHEN ?2 AND selected_channel=?3 THEN NULL ELSE selected_channel END
@@ -36,6 +36,25 @@ pub(super) fn is_departed(tx: &Transaction<'_>, channel: &str) -> rusqlite::Resu
         [channel],
         |row| row.get(0),
     )
+}
+
+/// Retire server operations from before the join. Only a completed local
+/// departure has an empty editor revision to renew after purging drafts.
+pub(super) fn restore_membership(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<()> {
+    let restricted = tx.execute(
+        "DELETE FROM permalink_restriction WHERE channel_id=?1 AND post_id=''",
+        [channel],
+    )? != 0;
+    let restored = tx.execute(
+        "UPDATE channel_membership_change SET departed=0,departed_team=NULL,departed_order=NULL,
+            empty_revision=CASE WHEN departed=1 THEN lower(hex(randomblob(16))) ELSE empty_revision END
+         WHERE channel_id=?1 AND (departed=1 OR departed_order IS NOT NULL)",
+        [channel],
+    )?;
+    if restored != 0 || restricted {
+        posts::advance_membership_revision(tx, channel)?;
+    }
+    Ok(())
 }
 
 fn check_channel_team(tx: &Transaction<'_>, team: &str, channel: &str) -> Result<(), HistoryError> {
@@ -151,38 +170,36 @@ impl AccountHistory {
                 return Ok(false);
             };
             if member {
-                tx.execute(
-                    "DELETE FROM permalink_restriction WHERE channel_id=?1 AND post_id=''",
-                    [channel],
-                )?;
-            }
-            let departed = !member;
-            if was_departed == departed && (!departed || departed_team.as_ref() == Some(team)) {
+                restore_membership(tx, channel)?;
+                if was_departed {
+                    tx.execute(INVALIDATE_SIDEBAR, params![team, false, channel])?;
+                }
                 return Ok(true);
             }
-            let order = posts::advance_deletion_revision(tx, channel)?;
-            tx.execute(SET_DEPARTED, params![channel, departed, order])?;
-            tx.execute(INVALIDATE_SIDEBAR, params![team, departed, channel])?;
-            if departed {
-                tx.execute(
-                    "DELETE FROM sidebar_channel WHERE team_id=?1 AND channel_id=?2",
-                    [team, channel],
-                )?;
-                tx.execute(REMOVE_WINDOWS, [channel])?;
-                tx.execute(REMOVE_POSTS, [channel])?;
-                tx.execute(
-                    "DELETE FROM history_body_access WHERE channel_id=?1",
-                    [channel],
-                )?;
-                tx.execute(
-                    "DELETE FROM signed_post_access WHERE channel_id=?1",
-                    [channel],
-                )?;
-                tx.execute("DELETE FROM history_access WHERE channel_id=?1", [channel])?;
-                tx.execute("DELETE FROM composer_draft WHERE channel_id=?1", [channel])?;
-                tx.execute("DELETE FROM server_draft WHERE channel_id=?1", [channel])?;
-                tx.execute("DELETE FROM pending_post WHERE channel_id=?1", [channel])?;
+            if was_departed && departed_team.as_ref() == Some(team) {
+                return Ok(true);
             }
+            let order = posts::advance_membership_revision(tx, channel)?;
+            tx.execute(SET_DEPARTED, params![channel, order])?;
+            tx.execute(INVALIDATE_SIDEBAR, params![team, true, channel])?;
+            tx.execute(
+                "DELETE FROM sidebar_channel WHERE team_id=?1 AND channel_id=?2",
+                [team, channel],
+            )?;
+            tx.execute(REMOVE_WINDOWS, [channel])?;
+            tx.execute(REMOVE_POSTS, [channel])?;
+            tx.execute(
+                "DELETE FROM history_body_access WHERE channel_id=?1",
+                [channel],
+            )?;
+            tx.execute(
+                "DELETE FROM signed_post_access WHERE channel_id=?1",
+                [channel],
+            )?;
+            tx.execute("DELETE FROM history_access WHERE channel_id=?1", [channel])?;
+            tx.execute("DELETE FROM composer_draft WHERE channel_id=?1", [channel])?;
+            tx.execute("DELETE FROM server_draft WHERE channel_id=?1", [channel])?;
+            tx.execute("DELETE FROM pending_post WHERE channel_id=?1", [channel])?;
             Ok(true)
         })
     }

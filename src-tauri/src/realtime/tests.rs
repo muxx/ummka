@@ -36,6 +36,36 @@ fn delivered(
 }
 
 #[test]
+fn a_projection_advances_on_commit_and_starts_over_on_a_new_queue() {
+    let (_, _, first) = delivered(hello(ORIGINAL, 0), None);
+    let (_, _, second) = delivered(event("user_added", 1, json!({})), Some(&first));
+    let mut position = None;
+    assert_eq!(
+        second
+            .clone()
+            .apply_once(&mut position, || Err("write failed")),
+        Err("write failed")
+    );
+    assert!(position.is_none());
+    second
+        .clone()
+        .apply_once(&mut position, || Ok::<_, ()>(()))
+        .unwrap();
+    first
+        .apply_once(&mut position, || -> Result<(), ()> {
+            panic!("older event was already projected")
+        })
+        .unwrap();
+    assert_eq!(position.as_ref(), Some(&second));
+    let (_, _, replacement) = delivered(hello(REPLACEMENT, 0), Some(&second));
+    replacement
+        .clone()
+        .apply_once(&mut position, || Ok::<_, ()>(()))
+        .unwrap();
+    assert_eq!(position, Some(replacement));
+}
+
+#[test]
 fn starts_at_zero_and_resumes_with_the_next_applied_sequence() {
     let (_, continuity, first) = delivered(hello(ORIGINAL, 0), None);
     assert_eq!(continuity, Continuity::FirstConnection);

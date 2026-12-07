@@ -142,15 +142,37 @@ export async function checkOwnMembershipEvents(account: Account) {
     deadline.throwIfAborted();
     if (!done || !confirmed || joined !== 2)
       throw Error("The signed membership was not replayed");
+    if (JSON.stringify(await readDrafts()) !== JSON.stringify(drafts))
+      throw Error(
+        "Membership replay changed local draft contents or revisions",
+      );
     if (
-      JSON.stringify(await readDrafts()) !== JSON.stringify(drafts) ||
-      JSON.stringify(await account.readChannelWindow(history)) !==
-        JSON.stringify(cached) ||
       JSON.stringify(await account.readTeamSidebar(teamId)) !==
-        JSON.stringify(before)
+      JSON.stringify(before)
+    )
+      throw Error("Membership replay changed the sidebar");
+    const after = await account.readChannelWindow(history);
+    if (!after)
+      throw Error("Membership replay removed the saved channel window");
+    const expectedPosts = cached.posts.map((post, index) => {
+      if (post.reactionObservation === undefined) return post;
+      const next = after.posts[index]?.reactionObservation;
+      // Reaction projections carry the account's latest history observation.
+      if (
+        next === undefined ||
+        BigInt(next) <= BigInt(post.reactionObservation)
+      )
+        throw Error(
+          "Membership replay did not advance the reaction projection",
+        );
+      return { ...post, reactionObservation: next };
+    });
+    if (
+      JSON.stringify(after) !==
+      JSON.stringify({ ...cached, posts: expectedPosts })
     )
       throw Error(
-        "Event delivery itself changed the offline membership or draft",
+        "Membership replay changed saved history contents or ordering",
       );
   } finally {
     owner.abort();

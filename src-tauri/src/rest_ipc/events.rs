@@ -506,7 +506,7 @@ enum Address {
     PersistentNotification(ChannelPostChange, String),
     Post(ChannelPostChange),
     Reaction(PostReactionAddress),
-    Membership(OwnChannelMembership),
+    Membership(OwnChannelMembership, crate::realtime::EventCursor),
     TeamDeparture(String),
     FollowedThreadsChanged(FollowedThreadChange),
     ChannelStateChanged { channel_id: String, archived: bool },
@@ -689,7 +689,8 @@ impl crate::realtime::EventConsumer for WindowSink {
             .map_err(EventConnectionError::Protocol)?
         {
             self.audience_changed(ChannelAudienceChange::from(&membership))?;
-            return Ok(own_membership(membership).map(Address::Membership));
+            return Ok(own_membership(membership)
+                .map(|change| Address::Membership(change, cursor.clone())));
         }
         if let Some((team_id, own)) = event
             .departed_team(&self.account)
@@ -806,16 +807,22 @@ impl crate::realtime::EventConsumer for WindowSink {
                     }
                     Notice::Reactions { addresses }
                 }
-                Address::Membership(change) => {
+                Address::Membership(change, cursor) => {
                     let (channel, member) = match &change {
                         OwnChannelMembership::Left { channel_id } => (channel_id.clone(), false),
                         OwnChannelMembership::Joined { channel_id, .. } => {
                             (channel_id.clone(), true)
                         }
                     };
+                    let owner = self.owner.clone();
                     self.owner
                         .with_history(&self.sessions, move |view| {
-                            view.set_permalink_membership(&channel, member)
+                            // A cancelled async delivery can leave its SQLite worker running.
+                            // Commit the projection and mark its position in that same worker.
+                            cursor
+                                .apply_once(&mut owner.membership_position.lock().unwrap(), || {
+                                    view.set_permalink_membership(&channel, member)
+                                })
                         })
                         .await
                         .map_err(history_event_error)?;
