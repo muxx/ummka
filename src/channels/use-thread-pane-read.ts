@@ -307,6 +307,7 @@ export function useThreadPaneRead(
         !visit?.getAutoReview() &&
         !denied,
     ),
+    readThrough: mark?.lastViewedAt,
     canAutoRead:
       Boolean(mark) &&
       (!manual || (manualObserved && manual.mark?.unreadReplies === 0)),

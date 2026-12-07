@@ -464,6 +464,7 @@ export function ThreadPane(props: Props) {
         commandAction={read.action}
         manual={read.manual}
         lastViewedAt={read.lastViewedAt}
+        readThrough={read.readThrough}
         confirmView={
           props.reading?.visible && read.canAutoRead
             ? read.confirmView
@@ -507,6 +508,7 @@ function ThreadContent({
   openingBoundary,
   retryObservation,
   lastViewedAt,
+  readThrough,
   manual,
   onUnavailable,
   inboxWindow,
@@ -523,6 +525,7 @@ function ThreadContent({
   retryObservation?: () => void;
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
+  readThrough?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
   confirmView?: ReturnType<typeof useThreadPaneRead>["confirmView"];
   readVisit?: ThreadReadVisit;
@@ -572,7 +575,7 @@ function ThreadContent({
     () => liveUnread?.getLatestReply(state.replies),
   );
   const replyToRead =
-    arrival && (!manual?.mark || arrival.createAt > manual.mark.lastViewedAt)
+    arrival && readThrough !== undefined && arrival.createAt > readThrough
       ? arrival
       : undefined;
   const mark = useEffectEvent(async (signal: AbortSignal) => {
@@ -715,7 +718,7 @@ function ThreadContent({
       onUnavailable?.("failed");
     else onOpened?.();
   });
-  const observeForwardPage = useCallback<ReplyPageObserver>(
+  const observeReplyPage = useCallback<ReplyPageObserver>(
     (before, received, latest) =>
       liveUnread?.record(
         { kind: "signed-page" },
@@ -728,8 +731,8 @@ function ThreadContent({
     [feedRef, liveUnread, userId],
   );
   useLayoutEffect(
-    () => reader.watchForwardPages(observeForwardPage),
-    [reader, observeForwardPage],
+    () => reader.watchReplyPages(observeReplyPage),
+    [reader, observeReplyPage],
   );
   const confirmedRoot = inboxWindow?.confirmedRoot;
   const mayOpen = !waitingForMark && (!inboxWindow || Boolean(confirmedRoot));

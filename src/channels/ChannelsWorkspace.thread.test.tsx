@@ -19440,6 +19440,62 @@ test.each(["focused", "background"] as const)(
   },
 );
 
+test.each([
+  "before opening page",
+  "after opening page",
+  "already read replay",
+] as const)(
+  "a live address %s is matched to the signed opening mark and history",
+  async (timing) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { account, openThread, deliver } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const first = {
+      ...reply,
+      id: liveReply.postId,
+      userId: foreign,
+      createAt: 400,
+    };
+    const read = {
+      id: root.id,
+      lastViewedAt: timing === "already read replay" ? 401 : 390,
+      unreadReplies: 0,
+      unreadMentions: 0,
+      following: true as const,
+    };
+    const membership = deferred<typeof read>();
+    account.readFollowedThreadState.mockReturnValue(membership.promise);
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: [first],
+    });
+    account.markFollowedThreadRead.mockResolvedValue({
+      ...read,
+      lastViewedAt: 401,
+    });
+    const open = openThread();
+    await waitFor(() =>
+      expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+    );
+    if (timing === "before opening page") await deliver(liveReply);
+    expect(account.readThreadPage).not.toHaveBeenCalled();
+    await act(async () => membership.resolve(read));
+    const pane = within(await open);
+    await pane.findByText(first.message);
+    if (timing !== "before opening page") {
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      await deliver(liveReply);
+    }
+    if (timing === "already read replay")
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    else
+      await waitFor(() =>
+        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+      );
+  },
+);
+
 test("focus reads the surviving reply after the newer background reply is deleted", async () => {
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const { account, openThread, deliver } = liveWorkspace();

@@ -240,7 +240,7 @@ export function openThreadReplyWindow(
   const awaitingBody = new Set(restored?.awaitingBody);
   const archived = new Map<string, LocalPost | null>();
   let observation = 0;
-  let observeForwardPage: ReplyPageObserver | undefined;
+  let observeReplyPage: ReplyPageObserver | undefined;
   let followingStamp = 0;
   let followingRemembered = false;
   const priorityByPost = new Map<string, number>();
@@ -545,8 +545,14 @@ export function openThreadReplyWindow(
             ? [...appended, ...state.replies]
             : [...state.replies, ...appended];
       }
-      if (direction === "down" && kind !== "initial")
-        observeForwardPage?.(state.replies, received, true, []);
+      // Every signed page may supply a row whose posted address arrived first.
+      // Only a forward extension also establishes new tail order for the divider.
+      observeReplyPage?.(
+        state.replies,
+        received,
+        direction === "down" && kind !== "initial",
+        [],
+      );
       for (const row of received) seen.add(row.id);
       readReplies = true;
       if (direction === "down") readForwardPage = true;
@@ -1107,10 +1113,10 @@ export function openThreadReplyWindow(
       reason: Exclude<ReplyWindow["unavailable"], "deleted" | undefined>,
       time?: number,
     ) => stop(reason, time),
-    watchForwardPages(observer: ReplyPageObserver) {
-      observeForwardPage = observer;
+    watchReplyPages(observer: ReplyPageObserver) {
+      observeReplyPage = observer;
       return () => {
-        if (observeForwardPage === observer) observeForwardPage = undefined;
+        if (observeReplyPage === observer) observeReplyPage = undefined;
       };
     },
     open(boundary?: ReadBoundary) {
@@ -1140,7 +1146,7 @@ export function openThreadReplyWindow(
     more: (direction: Direction) => load(direction, "ready"),
     retry: (direction: Direction) => load(direction, "error"),
     close() {
-      observeForwardPage = undefined;
+      observeReplyPage = undefined;
       listeners.clear();
       observedUnavailable = undefined;
       archived.clear();
