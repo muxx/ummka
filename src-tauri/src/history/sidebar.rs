@@ -499,21 +499,29 @@ impl AccountHistory {
             tx.prepare_cached(
                 "INSERT INTO channel_team_observation(channel_id,team_id,observation)
                  SELECT channel_id,CASE WHEN kind IN ('O','P') THEN team_id END,?2
-                 FROM sidebar_channel WHERE team_id=?1 AND delete_at=0
+                 FROM sidebar_channel WHERE team_id=?1
                  ON CONFLICT(channel_id) DO UPDATE SET team_id=excluded.team_id,observation=excluded.observation
                  WHERE excluded.observation>channel_team_observation.observation"
             )?.execute(params![load.team,load.observation])?;
-            // A membership request for the previous team cannot finish a move.
-            tx.prepare_cached(
+            // Only a newer membership in a different team can restore a local departure.
+            // A lagging list from the same team must continue to hide the channel.
+            let mut moved = tx.prepare_cached(
                 "UPDATE channel_membership_change SET team_id=?1,pending=NULL,observed_member=NULL,
-                         empty_revision=lower(hex(randomblob(16)))
+                         departed=0,empty_revision=lower(hex(randomblob(16)))
                  WHERE team_id<>?1 AND channel_id IN (
                    SELECT c.channel_id FROM sidebar_channel c JOIN channel_team_observation o USING(channel_id)
-                   WHERE c.team_id=?1 AND o.team_id=?1 AND o.observation=?2)"
-            )?.execute(params![load.team,load.observation])?;
-            // A lagging replica can still list a channel after this account confirmed its departure.
-            tx.execute("DELETE FROM sidebar_channel WHERE team_id=?1 AND channel_id IN
-                (SELECT channel_id FROM channel_membership_change WHERE team_id=?1 AND departed=1)", [&load.team])?;
+                   WHERE c.team_id=?1 AND o.team_id=?1 AND o.observation=?2)
+                   AND (departed=0 OR NOT EXISTS(SELECT 1 FROM history_channel_deletion d
+                       WHERE d.channel_id=channel_membership_change.channel_id AND d.observation>=?2))
+                 RETURNING channel_id"
+            )?;
+            let changed = moved.query_map(params![load.team,load.observation], |row| row.get::<_,String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for channel in changed {
+                super::posts::advance_deletion_revision(tx, &channel)?;
+            }
+            tx.execute("DELETE FROM sidebar_channel WHERE team_id=?1 AND kind IN ('O','P') AND EXISTS
+                (SELECT 1 FROM channel_membership_change m WHERE m.channel_id=sidebar_channel.channel_id AND m.departed=1)", [&load.team])?;
             tx.execute("UPDATE sidebar_team SET selected_channel = NULL, selection_version = lower(hex(randomblob(16)))
                 WHERE team_id = ?1 AND selected_channel IS NOT NULL
                 AND NOT EXISTS(SELECT 1 FROM sidebar_channel WHERE team_id = ?1 AND channel_id = sidebar_team.selected_channel)",[load.team])?;

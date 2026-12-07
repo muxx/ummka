@@ -67,6 +67,18 @@ test.each(["join", "leave"] as const)(
     );
   },
 );
+test("a leave from a channel's former team stops before the Mattermost write", async () => {
+  const { write, fetchApi } = fixture("leave");
+  ipc.mockRejectedValueOnce("invalid_directory");
+  await expect(write(target, "leave")).rejects.toBe("invalid_directory");
+  expect(fetchApi).not.toHaveBeenCalled();
+  expect(ipc).toHaveBeenCalledExactlyOnceWith(begin, {
+    rid,
+    teamId,
+    channelId: id,
+    change: "leave",
+  });
+});
 test("a failed preparation or an aborted route sends no mutation", async () => {
   const { write, fetchApi } = fixture();
   ipc.mockRejectedValueOnce("history_storage_unavailable");

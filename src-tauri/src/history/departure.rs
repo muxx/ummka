@@ -1,6 +1,6 @@
 use super::{AccountHistory, HistoryError, HistoryOwner, posts};
 use crate::rest::is_mattermost_id;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 /// Bound to one login, team, channel and attempt. Reusable after a failed SQLite commit.
 pub struct ChannelMembershipUpdate {
@@ -12,9 +12,8 @@ pub struct ChannelMembershipUpdate {
 
 const BEGIN: &str = "INSERT INTO channel_membership_change(channel_id,team_id,pending)
     SELECT ?2,?1,randomblob(16) WHERE
-        NOT EXISTS(SELECT 1 FROM channel_team_observation WHERE channel_id=?2 AND team_id IS NOT ?1)
-        AND (EXISTS(SELECT 1 FROM sidebar_channel WHERE team_id=?1 AND channel_id=?2 AND kind IN ('O','P'))
-        OR EXISTS(SELECT 1 FROM channel_membership_change WHERE team_id=?1 AND channel_id=?2))
+        EXISTS(SELECT 1 FROM sidebar_channel WHERE team_id=?1 AND channel_id=?2 AND kind IN ('O','P'))
+        OR EXISTS(SELECT 1 FROM channel_membership_change WHERE team_id=?1 AND channel_id=?2)
     ON CONFLICT(channel_id) DO UPDATE SET pending=excluded.pending, observed_member=NULL
     WHERE team_id=excluded.team_id RETURNING pending";
 
@@ -38,26 +37,52 @@ pub(super) fn is_departed(tx: &Transaction<'_>, channel: &str) -> rusqlite::Resu
     )
 }
 
+fn check_channel_team(tx: &Transaction<'_>, team: &str, channel: &str) -> Result<(), HistoryError> {
+    if tx
+        .prepare_cached(
+            "SELECT 1 FROM channel_team_observation WHERE channel_id=?2 AND team_id<>?1",
+        )?
+        .exists(params![team, channel])?
+    {
+        return Err(HistoryError::InvalidDirectory);
+    }
+    Ok(())
+}
+
 impl AccountHistory {
     pub(crate) fn begin_permalink_rejoin(
         &mut self,
         team_name: &str,
         channel: &str,
     ) -> Result<Option<ChannelMembershipUpdate>, HistoryError> {
-        let team = self.write(|tx| {
-            let team: Option<String> = tx.query_row(
-                "SELECT team_id FROM joined_team t WHERE name=?1
-                 AND NOT EXISTS(SELECT 1 FROM channel_team_observation WHERE channel_id=?2 AND team_id IS NOT t.team_id)
-                 AND (EXISTS(SELECT 1 FROM channel_membership_change WHERE channel_id=?2 AND departed=1)
-                 OR EXISTS(SELECT 1 FROM permalink_restriction WHERE channel_id=?2 AND post_id=''))",
-                params![team_name,channel], |row| row.get(0),
-            ).optional()?;
-            if let Some(team) = &team {
-                tx.execute("INSERT OR IGNORE INTO channel_membership_change(channel_id,team_id)
-                            VALUES(?1,?2)", params![channel,team])?;
-            }
-            Ok(team)
-        })?;
+        let team =
+            self.database
+                .access(&self.owner, TransactionBehavior::Immediate, |tx| {
+                    let team: Option<String> = tx
+                        .query_row(
+                            "SELECT team_id FROM joined_team WHERE name=?1",
+                            [team_name],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let Some(team) = team else {
+                        return Ok(None);
+                    };
+                    check_channel_team(tx, &team, channel)?;
+                    let restricted = tx.prepare_cached(
+                "SELECT 1 FROM channel_membership_change WHERE channel_id=?1 AND departed=1
+                 UNION ALL SELECT 1 FROM permalink_restriction WHERE channel_id=?1 AND post_id=''"
+            )?.exists([channel])?;
+                    if !restricted {
+                        return Ok(None);
+                    }
+                    tx.execute(
+                        "INSERT OR IGNORE INTO channel_membership_change(channel_id,team_id)
+                        VALUES(?1,?2)",
+                        params![channel, team],
+                    )?;
+                    Ok(Some(team))
+                })?;
         match team {
             Some(team) => self.begin_channel_membership_update(&team, channel),
             None => Ok(None),
@@ -73,10 +98,14 @@ impl AccountHistory {
         if !is_mattermost_id(team) || !is_mattermost_id(channel) {
             return Err(HistoryError::InvalidDirectory);
         }
-        let attempt = self.write(|tx| {
-            tx.query_row(BEGIN, [team, channel], |r| r.get(0))
-                .optional()
-        })?;
+        let attempt = self
+            .database
+            .access(&self.owner, TransactionBehavior::Immediate, |tx| {
+                check_channel_team(tx, team, channel)?;
+                Ok(tx
+                    .query_row(BEGIN, [team, channel], |r| r.get(0))
+                    .optional()?)
+            })?;
         Ok(attempt.map(|attempt| ChannelMembershipUpdate {
             owner: self.owner.clone(),
             team: team.to_owned(),
