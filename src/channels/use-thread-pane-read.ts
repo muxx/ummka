@@ -1,4 +1,5 @@
 import {
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -14,11 +15,14 @@ import type {
   ThreadReadVisit,
   ThreadReadWindow,
 } from "../mattermost/thread-read-coordination.ts";
+import type { openThreadFollowControl } from "./thread-follow-control.ts";
 import type {
   ThreadInboxModel,
   ThreadInboxRow,
 } from "./use-workspace-thread-inbox.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
+
+type Following = ReturnType<typeof openThreadFollowControl>;
 
 type Mark = Pick<ThreadInboxRow, "unreadReplies" | "lastViewedAt">;
 
@@ -44,6 +48,7 @@ export function useThreadPaneRead(
   initial: Mark | undefined,
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
+  session: RefObject<{ following?: Following } | null>,
 ) {
   const actionState = useThreadActionState(reads, rootId);
   const [visit, setVisit] = useState<ThreadReadVisit>();
@@ -88,9 +93,12 @@ export function useThreadPaneRead(
   }, [denied, visit]);
   useLayoutEffect(() => {
     if (!inbox || !reads) return;
+    let atSend: ReturnType<Following["getSnapshot"]> | undefined;
     const active = reads.visit(
       { teamId, channelId, rootId },
       (mark, postId, checked) => {
+        if (postId && !checked)
+          session.current?.following?.confirmUnread(atSend);
         setCommandMark(mark ?? undefined);
         setManual({
           status: checked ? "checked" : "confirmed",
@@ -98,13 +106,16 @@ export function useThreadPaneRead(
           postId,
         });
       },
+      () => {
+        atSend = session.current?.following?.getSnapshot();
+      },
     );
     setVisit(active);
     return () => {
       if (inbox.isRootUnavailable(rootId)) active.revoke();
       active.detach();
     };
-  }, [reads, inbox, teamId, channelId, rootId]);
+  }, [reads, inbox, teamId, channelId, rootId, session]);
 
   const handleError = useCallback(
     (error: unknown, active: ThreadReadVisit, onRevoked?: () => void) => {

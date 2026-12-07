@@ -164,6 +164,12 @@ export function openThreadFollowControl(
     else void execute();
   }
 
+  function applyMembership(value: boolean) {
+    observingPage = false;
+    reader.rememberFollowing(value);
+    publish({ value, phase: "ready" });
+  }
+
   return {
     reconcile() {
       // Until an explicit confirmation, history reconciliation supplies the subscription.
@@ -175,9 +181,14 @@ export function openThreadFollowControl(
         readAfter = true;
         return;
       }
-      observingPage = false;
-      reader.rememberFollowing(value);
-      publish({ value, phase: "ready" });
+      applyMembership(value);
+    },
+    confirmUnread(atSend?: State) {
+      if (signal.aborted) return;
+      // The unread receipt implies following at the time of the server write.
+      // Another device may already have changed it before the receipt arrived.
+      if (running || atSend !== state) refresh();
+      else applyMembership(true);
     },
     getSnapshot: () => state,
     subscribe(listener: () => void) {

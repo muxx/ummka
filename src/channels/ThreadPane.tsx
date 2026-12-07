@@ -266,6 +266,7 @@ export function ThreadPane(props: Props) {
     props.reading?.initial,
     props.online,
     props.sessionIssue,
+    eventReader,
   );
   const [opening, setOpening] = useState<{
     retained?: ParkedThreadWindow;
@@ -413,10 +414,6 @@ export function ThreadPane(props: Props) {
     for (const [postId, kind] of historyAccess.unavailablePosts ?? [])
       reader.restrictHistory({ kind, postId });
   }, [session, historyAccess, post, read.denied]);
-  useEffect(() => {
-    if (read.manual?.status === "confirmed" && read.manual.postId)
-      eventReader.current?.following?.confirmMembership(rootId, true);
-  }, [eventReader, rootId, read.manual]);
   if (!session)
     return <ReadingPaneLoading message={copy[props.locale].loading} />;
   // Recovery creates a new history window even when this visit originally had parked replies.

@@ -17636,6 +17636,60 @@ test("marking a reply unread confirms the open bell before any follow echo", asy
   expect(account.setThreadFollowing).not.toHaveBeenCalled();
 });
 
+test("a remote unfollow during a delayed manual unread receipt keeps the server's subscription", async () => {
+  const { account, openThread, target } = liveWorkspace();
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: { ...root, isFollowing: true },
+  });
+  const held =
+    deferred<Awaited<ReturnType<Connection["markThreadUnreadFromPost"]>>>();
+  account.markThreadUnreadFromPost.mockReturnValueOnce(held.promise);
+  const panel = await openThread();
+  const pane = within(panel);
+  const bell = await pane.findByRole("button", {
+    name: "Follow thread",
+    pressed: true,
+  });
+  fireEvent.click(await rowActions(reply.message, panel));
+  fireEvent.click(
+    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+  );
+  await waitFor(() =>
+    expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce(),
+  );
+  const owner = target();
+  await act(() =>
+    owner.apply(
+      {
+        kind: "followedThreadsChanged",
+        change: "following",
+        threadId: root.id,
+        following: false,
+      },
+      owner.signal,
+    ),
+  );
+  expect(bell.getAttribute("aria-pressed")).toBe("false");
+  account.readThreadPage
+    .mockClear()
+    .mockResolvedValue({ ...page, root: { ...root, isFollowing: false } });
+  await act(async () =>
+    held.resolve({
+      id: root.id,
+      lastViewedAt: reply.createAt - 1,
+      unreadReplies: 1,
+      unreadMentions: 0,
+    }),
+  );
+  await pane.findByRole("separator", { name: "Unread replies" });
+  expect(bell.getAttribute("aria-pressed")).toBe("false");
+  expect(
+    account.readThreadPage.mock.calls.filter(([scope]) => scope.perPage === 1),
+  ).toHaveLength(1);
+  expect(account.setThreadFollowing).not.toHaveBeenCalled();
+});
+
 test("the sidebar receives root posts in the channel of an open Global Threads discussion", async () => {
   const account = mount(true, true, { accountEvents: true });
   const source = inboxRow(account);
