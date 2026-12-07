@@ -376,10 +376,10 @@ export function UpdateNotice({
       aria-label={notice ? w.area : undefined}
     >
       <div className="update-card-body">
-        <svg className="update-glyph" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 16v3.5h14V16" />
-        </svg>
         <p role="status">
+          <svg className="update-glyph" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 16v3.5h14V16" />
+          </svg>
           {notice && update.offeredVersion ? (
             <>
               {update.language === "ru" && (
