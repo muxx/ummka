@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -6,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform";
 import { workspaceServerPolicy } from "../mattermost/workspace-preferences";
 import { AccountNotificationSettings } from "./AccountNotificationSettings";
@@ -114,7 +116,9 @@ test("retries the same selection and shows the confirmed melody on return", asyn
     readOwnNotificationSettings: vi.fn(async () => profile),
     updateOwnNotification: vi
       .fn()
-      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      )
       .mockImplementationOnce(async () => {
         profile = { ...profile, desktopNotificationSound: "Ripple" };
         return profile;
@@ -181,7 +185,114 @@ test("returning to the account waits for the selected change; another account op
   expect(second.updateOwnNotification).not.toHaveBeenCalled();
   view.rerender(panel(first));
   expect(first.readOwnNotificationSettings).toHaveBeenCalledTimes(1);
-  finish();
+  await act(async () => finish());
   await screen.findByRole("button", { name: "Sound Upstairs" });
   expect(first.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
+});
+
+test("missing notification fields have the official defaults and remain editable", async () => {
+  render(
+    <AccountNotificationSettings
+      connection={{
+        readOwnNotificationSettings: async () => ({}),
+        updateOwnNotification: vi.fn(),
+      }}
+      collapsedThreads
+      delivery={{ push: true, email: false }}
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  expect(
+    await screen.findAllByRole("button", {
+      name: "Notify me about Mentions and keywords",
+    }),
+  ).toHaveLength(2);
+  expect(
+    screen
+      .getAllByRole<HTMLInputElement>("checkbox", {
+        name: "Followed thread replies",
+      })
+      .map((input) => input.checked),
+  ).toEqual([true, true]);
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "@channel, @here, @all",
+    }).checked,
+  ).toBe(false);
+});
+test("a dropped response reads the current server choice before accepting a new selection", async () => {
+  const profile = { desktopNotificationSound: "Bing" };
+  const connection = {
+    readOwnNotificationSettings: vi.fn(async () => ({ ...profile })),
+    updateOwnNotification: vi.fn(async () => {
+      profile.desktopNotificationSound = "Ripple";
+      profile.desktopNotificationSound = "Crackle"; // a later change from another device
+      throw Error("lost response");
+    }),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  await screen.findByRole("button", { name: "Sound Crackle" });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1);
+  expect(connection.readOwnNotificationSettings).toHaveBeenCalledTimes(2);
+});
+test("pending changes are visible independently and a refusal only rolls back that control", async () => {
+  let refuse!: () => void;
+  const connection = {
+    readOwnNotificationSettings: async () => ({
+      desktopNotificationSound: "Bing",
+      channel: "true",
+    }),
+    updateOwnNotification: vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            refuse = () =>
+              reject(new ResponseError(new Response(null, { status: 400 })));
+          }),
+      )
+      .mockResolvedValueOnce({
+        desktopNotificationSound: "Bing",
+        channel: "false",
+      }),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  expect(screen.getByRole("button", { name: "Sound Ripple" })).toBeTruthy();
+  expect(screen.getByText("Saving “Sound”…")).toBeTruthy();
+  const checkbox = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "@channel, @here, @all",
+  });
+  fireEvent.click(checkbox);
+  expect(checkbox.checked).toBe(false);
+  await act(async () => {
+    await Promise.resolve();
+    refuse();
+  });
+  await screen.findByRole("alert");
+  expect(screen.getByRole("button", { name: "Sound Bing" })).toBeTruthy();
+  expect(checkbox.checked).toBe(false);
+  expect(connection.updateOwnNotification).toHaveBeenCalledTimes(2);
 });

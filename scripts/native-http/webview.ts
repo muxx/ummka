@@ -3771,8 +3771,6 @@ export function webviewServers(
           "presence-back",
           "account-notifications-start",
           "account-notifications-finish",
-          "live-notification-write",
-          ...Array.from({ length: 3 }, () => "live-notification-read"),
           "own-profile-start",
           "own-profile-finish",
           "own-profile-ime",
@@ -4969,6 +4967,10 @@ export function webviewServers(
         "ping-body",
       ];
       expected.push(
+        "account-notifications-start",
+        "account-notifications-finish",
+        "live-notification-write",
+        ...Array.from({ length: 3 }, () => "live-notification-read"),
         "own-profile-start",
         "own-profile-finish",
         ...Array.from({ length: 5 }, () => "live-own-profile-read"),

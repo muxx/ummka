@@ -1,0 +1,188 @@
+import { useEffect, useRef, useState } from "react";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import type { OwnNotificationChange } from "../mattermost/channel-notifications";
+import type { WorkspaceConnection } from "./use-workspace-read";
+import { workspaceFailure } from "./workspace-data";
+
+type Connection = Pick<
+  WorkspaceConnection,
+  "readOwnNotificationSettings" | "updateOwnNotification"
+>;
+export type NotificationValues = Awaited<
+  ReturnType<Connection["readOwnNotificationSettings"]>
+>;
+type Change = {
+  change: OwnNotificationChange;
+  title: string;
+  status: "pending" | "refused" | "verified" | "saved";
+};
+
+// Reopening a window waits for all the selections already committed by this account.
+const writes = new WeakMap<Connection, Promise<void>>();
+
+function displayValues(profile: NotificationValues, changes: Change[]) {
+  const values = {
+    ...profile,
+    desktop: profile.desktop || "mention",
+    push: profile.push || "mention",
+    desktopThreads: profile.desktopThreads || "all",
+    pushThreads: profile.pushThreads || "all",
+    channel: profile.channel || "false",
+  };
+  for (const { change, status } of changes) {
+    if (status !== "pending") continue;
+    switch (change.kind) {
+      case "sound":
+        values.desktopSound = String(change.value !== "Off");
+        if (change.value !== "Off")
+          values.desktopNotificationSound = change.value;
+        break;
+      case "channel":
+        values.channel = String(change.value);
+        break;
+      case "desktopThreads":
+      case "pushThreads":
+        values[change.kind] = change.value ? "all" : "mention";
+        break;
+      default:
+        values[change.kind] = change.value;
+    }
+  }
+  return values;
+}
+
+export function useAccountNotificationForm(
+  connection: Connection,
+  confirmed: WeakMap<object, NotificationValues> | undefined,
+  online: boolean,
+  sessionIssue: (issue: "session" | "unauthorized") => void,
+) {
+  const lifetime = useRef<AbortController | null>(null);
+  const [snapshot, setSnapshot] = useState<{
+    connection: Connection;
+    profile?: NotificationValues;
+  }>();
+  const [changes, setChanges] = useState<Change[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  function accept(profile: NotificationValues) {
+    confirmed?.set(connection, profile);
+    setSnapshot({ connection, profile });
+    setReady(true);
+    setFailed(false);
+  }
+  function readFailed(error: unknown) {
+    const issue = workspaceFailure(error, "network");
+    if (
+      issue === "session" ||
+      issue === "unauthorized" ||
+      issue === "forbidden"
+    ) {
+      confirmed?.delete(connection);
+      setSnapshot({ connection });
+    }
+    setReady(false);
+    if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
+    else setFailed(true);
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each retry opens a new observer of this account.
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    setChanges([]);
+    setReady(false);
+    setFailed(false);
+    if (online)
+      void (async () => {
+        try {
+          await writes.get(connection);
+          if (controller.signal.aborted) return;
+          const profile = await connection.readOwnNotificationSettings(
+            controller.signal,
+          );
+          if (!controller.signal.aborted) accept(profile);
+        } catch (error) {
+          if (!controller.signal.aborted) readFailed(error);
+        }
+      })();
+    return () => {
+      controller.abort();
+    };
+  }, [connection, confirmed, online, attempt, sessionIssue]);
+  const profile =
+    snapshot?.connection === connection
+      ? snapshot.profile
+      : confirmed?.get(connection);
+  const disabled = !online || !ready || !profile;
+  function save(change: OwnNotificationChange, title: string) {
+    const controller = lifetime.current;
+    if (disabled || !controller || controller.signal.aborted) return;
+    const { signal } = controller;
+    const entry: Change = { change, title, status: "pending" };
+    setChanges((items) => [
+      ...items.filter(
+        (item) =>
+          item.change.kind !== change.kind &&
+          item.status !== "saved" &&
+          item.status !== "verified",
+      ),
+      entry,
+    ]);
+    function finish(status: Change["status"]) {
+      setChanges((items) =>
+        items.map((item) => (item === entry ? { ...entry, status } : item)),
+      );
+    }
+    async function commit() {
+      try {
+        const profile = await connection.updateOwnNotification(change);
+        if (signal.aborted) return;
+        accept(profile);
+        finish("saved");
+      } catch (error) {
+        if (signal.aborted) return;
+        const issue = workspaceFailure(error, "network");
+        if (issue === "session" || issue === "unauthorized") {
+          readFailed(error);
+          return;
+        }
+        if (
+          error instanceof ResponseError &&
+          error.response.status >= 400 &&
+          error.response.status < 500 &&
+          error.response.status !== 408
+        ) {
+          finish("refused");
+          return;
+        }
+        // A lost response can follow a successful write. Reconcile before another selection.
+        try {
+          const value = await connection.readOwnNotificationSettings(signal);
+          if (!signal.aborted) {
+            accept(value);
+            finish("verified");
+          }
+        } catch (readError) {
+          if (!signal.aborted) {
+            setChanges((items) => items.filter((item) => item !== entry));
+            readFailed(readError);
+          }
+        }
+      }
+    }
+    const task = (writes.get(connection) ?? Promise.resolve()).then(commit);
+    writes.set(connection, task);
+    void task.finally(() => {
+      if (writes.get(connection) === task) writes.delete(connection);
+    });
+  }
+  return {
+    values: profile && displayValues(profile, changes),
+    failed,
+    disabled,
+    retry: () => setAttempt((i) => i + 1),
+    save,
+    changes,
+  };
+}
