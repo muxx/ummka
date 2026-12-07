@@ -9,6 +9,7 @@ import {
   type Post,
   PostsApi,
   ResponseError,
+  type UpdateUserCustomStatusRequest,
   UserNotifyPropsFromJSON,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
@@ -241,6 +242,10 @@ import {
   type ExpectedChannelMembership,
   readOwnChannelMembership,
 } from "./own-channel-membership.ts";
+import {
+  readOwnCustomStatus,
+  writeOwnCustomStatus,
+} from "./own-custom-status.ts";
 import {
   assertOwnPostTarget,
   ConfirmedPostHistoryError,
@@ -3012,6 +3017,25 @@ export async function openAccountRestConnection(
     },
     readPostDestination(postId: string, signal?: AbortSignal) {
       return readWhileOpen(() => readPostDestination(posts, postId, signal));
+    },
+    readOwnCustomStatus(signal?: AbortSignal) {
+      return withAccountLifetime(async (active) => {
+        const result = await readStatusPeople(
+          () => readOwnCustomStatus(config, userId, active),
+          (read) => [read.person],
+          active,
+        );
+        return result.status;
+      }, signal);
+    },
+    writeOwnCustomStatus(
+      value: UpdateUserCustomStatusRequest | null,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) => writeOwnCustomStatus(config, value, active),
+        signal,
+      );
     },
     patchOwnProfileFields(changes: OwnProfilePatch, signal?: AbortSignal) {
       return withAccountLifetime(

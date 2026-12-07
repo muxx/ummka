@@ -47,6 +47,8 @@ struct Operation<'a> {
     method: &'a str,
     path: &'a str,
     body: Option<BodyKind>,
+    #[serde(default, rename = "profileWrite")]
+    profile_write: bool,
     #[serde(default, rename = "selfOnly")]
     self_only: bool,
     #[serde(default, rename = "noQuery")]
@@ -439,8 +441,8 @@ impl RestConnection {
         let Some(account) = &self.account else {
             return Ok(receive(self.http.send(request).await?, None, policy));
         };
-        if matches!(operation.body, Some(BodyKind::OwnProfilePatch)) {
-            let response = self.send_own_profile_patch(account, request).await?;
+        if operation.profile_write {
+            let response = self.send_own_profile_write(account, request).await?;
             return account
                 .dispatch(
                     |token| async move { Ok(receive(response, Some((account, &token)), policy)) },
@@ -459,7 +461,7 @@ impl RestConnection {
             .await
     }
 
-    async fn send_own_profile_patch(
+    async fn send_own_profile_write(
         &self,
         account: &Arc<AccountSession>,
         mut request: Request,
@@ -471,7 +473,7 @@ impl RestConnection {
             _ = session_end.cancelled() => return Err(TransportError::SessionUnavailable),
             guard = account.profile_writes.clone().lock_owned() => guard,
         };
-        // Once issued, this PUT can commit even if the editor closes. Keep the queue
+        // Once issued, a profile write can commit even if the editor closes. Keep the queue
         // owned by the native request until the server responds or its deadline expires.
         let http = self.http.clone();
         let account = account.clone();
@@ -737,6 +739,51 @@ mod tests {
             assert!(!team_operation.allows(&get, &team_route(bad)), "{bad}");
             assert!(!operation.allows(&get, &route(bad, "room_1")), "{bad}");
             assert!(!operation.allows(&get, &route("team-a", bad)), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn custom_status_writes_require_the_signed_me_route() {
+        let base = "https://fixture.test/team/chat";
+        let user = "u".repeat(26);
+        let sessions = AccountSessions::default();
+        sessions.activate(base, &user, "test-token").await.unwrap();
+        let anonymous = RestConnection::new(base).unwrap();
+        let signed = RestConnection::new(base)
+            .unwrap()
+            .for_account(&sessions, &user)
+            .await
+            .unwrap();
+        for method in [reqwest::Method::PUT, reqwest::Method::DELETE] {
+            for (route, allowed) in [
+                ("/api/v4/users/me/status/custom".to_owned(), true),
+                (format!("/api/v4/users/{user}/status/custom"), false),
+                (
+                    "/api/v4/users/me/status/custom?user_id=other".to_owned(),
+                    false,
+                ),
+                ("/api/v4/users/me/status/custom/recent".to_owned(), false),
+            ] {
+                let mut request = Request::new(
+                    method.clone(),
+                    Url::parse(&format!("{base}{route}")).unwrap(),
+                );
+                if method == reqwest::Method::PUT {
+                    request
+                        .headers_mut()
+                        .insert(CONTENT_TYPE, "application/json".parse().unwrap());
+                    *request.body_mut() = Some(r#"{"emoji":"wave","text":""}"#.into());
+                }
+                assert_eq!(
+                    signed.check_request(&request).is_ok(),
+                    allowed,
+                    "{method} {route}"
+                );
+                assert_eq!(
+                    anonymous.check_request(&request),
+                    Err(TransportError::OperationDenied)
+                );
+            }
         }
     }
 

@@ -649,6 +649,20 @@ pub(crate) async fn check_wire(
             result = fourth.send(control("await-nickname")) => {result?;}
         }
     }
+    let status_url: Url = format!("{site}/api/v4/users/me/status/custom").parse()?;
+    let set = fourth.send(put_json(
+        status_url.clone(),
+        json!({"emoji": "wave", "text": "Queued"}),
+    ));
+    let clear = fourth.send(Request::new(Method::DELETE, status_url));
+    tokio::pin!(set, clear);
+    for pending in [&mut set, &mut clear] {
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), pending)
+                .await
+                .is_err()
+        );
+    }
     let next = fourth.update_own_notification(NotificationChange::Push(Level::Mention));
     tokio::pin!(next);
     assert!(
@@ -657,7 +671,10 @@ pub(crate) async fn check_wire(
             .is_err()
     );
     fourth.send(control("release-nickname")).await?;
-    assert_eq!(next.await.unwrap()["push"], "mention");
+    let (set, clear, next) = tokio::join!(set, clear, next);
+    assert_eq!(set?.status(), StatusCode::OK);
+    assert_eq!(clear?.status(), StatusCode::OK);
+    assert_eq!(next.unwrap()["push"], "mention");
     let edit = fourth.send(patch("Stalled"));
     tokio::pin!(edit);
     tokio::select! {

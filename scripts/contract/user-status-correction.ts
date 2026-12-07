@@ -30,3 +30,28 @@ export function correctUserStatus(source: Fields, newer: Fields): Fields {
     },
   };
 }
+
+// Both handlers in server/channels/api4/status.go call ReturnStatusOK.
+export function correctCustomStatusWrite(
+  operation: Fields,
+  newer: Fields,
+): Fields {
+  const responses = object(operation.responses, "custom status responses");
+  const success = object(responses["200"], "custom status success");
+  if (!isDeepStrictEqual(operation, newer) || Object.hasOwn(success, "content"))
+    throw Error("Review custom status writes against both pinned versions");
+  return {
+    ...operation,
+    responses: {
+      ...responses,
+      200: {
+        ...success,
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/StatusOK" },
+          },
+        },
+      },
+    },
+  };
+}
