@@ -731,9 +731,14 @@ export function ThreadInboxPane({
         {!!rows.length && (
           <ul className="inbox-rows">
             {rows.map((row, index) => {
+              const reading = state.previewRead;
+              const preview =
+                reading?.id === row.id && row.lastReplyAt <= reading.through;
+              const unreadReplies = preview ? 0 : row.unreadReplies;
+              const unreadMentions = preview ? 0 : row.unreadMentions;
               const post = row.post;
               const unread =
-                row.unreadReplies > 0 ||
+                unreadReplies > 0 ||
                 Boolean(post && state.previewUnread.has(row.id));
               const time = new Date(row.lastReplyAt);
               const profile = post && author(post.userId);
@@ -747,7 +752,7 @@ export function ThreadInboxPane({
                     data-inbox-id={row.id}
                     aria-current={selected === row.id ? "true" : undefined}
                     aria-description={
-                      post && unread && !row.unreadMentions
+                      post && unread && !unreadMentions
                         ? text.unread
                         : undefined
                     }
@@ -828,10 +833,8 @@ export function ThreadInboxPane({
                               );
                             })}
                           </span>
-                          {row.unreadReplies > 0 ? (
-                            <strong>
-                              {text.newReplies(row.unreadReplies)}
-                            </strong>
+                          {unreadReplies > 0 ? (
+                            <strong>{text.newReplies(unreadReplies)}</strong>
                           ) : row.replyCount ? (
                             formatReplyCount(row.replyCount, locale)
                           ) : (
@@ -843,19 +846,17 @@ export function ThreadInboxPane({
                             </span>
                           )}
                         </span>
-                        {(row.unreadMentions > 0 || unread) && (
+                        {(unreadMentions > 0 || unread) && (
                           <span className="inbox-row-indicator">
-                            {row.unreadMentions > 0 ? (
+                            {unreadMentions > 0 ? (
                               <span
                                 className="inbox-mention-count"
                                 role="img"
                                 aria-label={workspace.formatMentions(
-                                  row.unreadMentions,
+                                  unreadMentions,
                                 )}
                               >
-                                {row.unreadMentions > 99
-                                  ? "99+"
-                                  : row.unreadMentions}
+                                {unreadMentions > 99 ? "99+" : unreadMentions}
                               </span>
                             ) : (
                               <span
@@ -878,7 +879,7 @@ export function ThreadInboxPane({
                   {post && readCommands && (
                     <ThreadReadAction
                       placement="list"
-                      action={row.unreadReplies > 0 ? "read" : "unread"}
+                      action={unreadReplies > 0 ? "read" : "unread"}
                       commands={readCommands}
                       compact={compact}
                       model={model}

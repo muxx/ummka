@@ -465,9 +465,7 @@ export function ThreadPane(props: Props) {
         manual={read.manual}
         lastViewedAt={read.lastViewedAt}
         confirmView={
-          props.reading?.visible &&
-          !read.manual &&
-          read.lastViewedAt !== undefined
+          props.reading?.visible && read.canAutoRead
             ? read.confirmView
             : undefined
         }
@@ -526,7 +524,7 @@ function ThreadContent({
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
-  confirmView?: (signal: AbortSignal) => Promise<void>;
+  confirmView?: ReturnType<typeof useThreadPaneRead>["confirmView"];
   readVisit?: ThreadReadVisit;
   checkView?: (signal: AbortSignal, onRevoked: () => void) => Promise<void>;
   reader: Reader;
@@ -569,7 +567,19 @@ function ThreadContent({
     readVisit?.subscribeAutoReview ?? noSubscription,
     readVisit?.getAutoReview ?? noReview,
   );
-  const mark = useEffectEvent((signal: AbortSignal) => confirmView?.(signal));
+  const arrival = useSyncExternalStore(
+    liveUnread?.subscribe ?? noSubscription,
+    liveUnread?.getLatestReply ?? noReview,
+  );
+  const replyToRead =
+    arrival &&
+    (!manual?.mark || arrival.createAt > manual.mark.lastViewedAt) &&
+    state.replies.some((row) => row.id === arrival.id)
+      ? arrival
+      : undefined;
+  const mark = useEffectEvent((signal: AbortSignal) =>
+    confirmView?.(signal, replyToRead),
+  );
   const [opened, setOpened] = useState<Reader>();
   const missingMembership = manual?.status === "checked" && !manual.mark;
   const observed = review?.mark;
@@ -582,6 +592,7 @@ function ThreadContent({
       : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
   const canMark = Boolean(
     confirmView &&
+      (lastViewedAt !== undefined || replyToRead) &&
       !review &&
       opened === reader &&
       reader.hasReadPage() &&
@@ -638,7 +649,8 @@ function ThreadContent({
     }
   }
   const retryRead = useRef<(() => void) | null>(null);
-  const marked = useRef(false);
+  const marked = useRef<string>(undefined);
+  const readTarget = replyToRead?.id ?? "entry";
   const finishMark = useEffectEvent(() => {
     if (
       !readVisit?.getAutoReview() &&
@@ -648,42 +660,48 @@ function ThreadContent({
     setReadFailed(false);
   });
   useEffect(() => {
-    if (!online || !canMark || marked.current) return;
+    if (!online || !canMark || marked.current === readTarget) return;
     const lifetime = new AbortController();
-    let running = false;
+    let attempt: AbortController | undefined;
+    function leave() {
+      attempt?.abort();
+      attempt = undefined;
+    }
     async function read() {
-      if (
-        running ||
-        lifetime.signal.aborted ||
-        marked.current ||
-        document.visibilityState !== "visible" ||
-        !document.hasFocus()
-      )
+      if (document.visibilityState !== "visible" || !document.hasFocus()) {
+        leave();
         return;
-      running = true;
+      }
+      if (attempt || lifetime.signal.aborted || marked.current === readTarget)
+        return;
+      const current = new AbortController();
+      attempt = current;
       try {
-        await mark(lifetime.signal);
-        if (!lifetime.signal.aborted) {
-          marked.current = true;
+        await mark(current.signal);
+        if (!current.signal.aborted) {
+          marked.current = readTarget;
           finishMark();
         }
       } catch {
-        if (!lifetime.signal.aborted) setReadFailed(true);
+        if (!current.signal.aborted) setReadFailed(true);
       } finally {
-        running = false;
+        if (attempt === current) attempt = undefined;
       }
     }
     retryRead.current = read;
     void read();
     window.addEventListener("focus", read);
+    window.addEventListener("blur", leave);
     document.addEventListener("visibilitychange", read);
     return () => {
       lifetime.abort();
+      leave();
       retryRead.current = null;
+      window.removeEventListener("blur", leave);
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", read);
     };
-  }, [online, canMark]);
+  }, [online, canMark, readTarget]);
   const [savedRoot, setSavedRoot] = useState<LocalPost | null>(null);
   const [localFailure, setLocalFailure] = useState<ReturnType<
     typeof workspaceFailure

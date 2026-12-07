@@ -759,3 +759,40 @@ test("checking an uncertain manual receipt publishes the signed state to the pan
   expect(proof.writes).toHaveLength(1);
   unsubscribe();
 });
+
+test("an active thread coalesces superseded replies behind its opening write and preserves a later manual unread", async () => {
+  const proof = fixture();
+  const response = deferred<Response>();
+  proof.request.mockReturnValueOnce(response.promise);
+  const opening = proof.visit.auto(observer().signal);
+  await sent(proof, 1);
+  const superseded = observer();
+  const first = proof.visit.auto(superseded.signal, {
+    id: reply,
+    createAt: 201,
+  });
+  superseded.abort();
+  const latest = { id: "z".repeat(26), createAt: Date.now() + 2000 };
+  const last = proof.visit.auto(observer().signal, latest);
+  expect(proof.writes).toHaveLength(1);
+  response.resolve(proof.applyRead(timestamp(proof)));
+  expect((await opening).kind).toBe("confirmed");
+  expect(await first).toMatchObject({ kind: "not-sent", reason: "cancelled" });
+  expect((await last).kind).toBe("confirmed");
+  expect(proof.writes[1].path).toMatch(
+    new RegExp(`/read/${latest.createAt + 1}$`),
+  );
+  expect((await proof.visit.auto(observer().signal, latest)).kind).toBe(
+    "not-sent",
+  );
+  expect((await proof.visit.manual(unreadCommand())).kind).toBe("confirmed");
+  expect(
+    (
+      await proof.visit.auto(observer().signal, {
+        id: reply,
+        createAt: latest.createAt + 1,
+      })
+    ).kind,
+  ).toBe("not-sent");
+  expect(proof.writes.map((w) => w.method)).toEqual(["PUT", "PUT", "POST"]);
+});

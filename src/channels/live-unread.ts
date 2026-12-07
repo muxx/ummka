@@ -72,6 +72,8 @@ export function adoptPostOrder<T extends { createAt: number }>(
 
 export function createLiveUnread() {
   let state = empty;
+  let latestReply: TimedId | undefined;
+  const repliesAtLatestTime = new Set<string>();
   let atEnd = true;
   let entry: string | null = null;
   let entrySettled = false;
@@ -168,6 +170,7 @@ export function createLiveUnread() {
 
   return {
     getSnapshot: () => state,
+    getLatestReply: () => latestReply,
     positionEntry(post: Pick<LocalPost, "id" | "rootId" | "createAt"> | null) {
       if (entrySettled || (post?.id ?? null) === entry) return;
       const boundary = new Map(state.boundary);
@@ -289,6 +292,25 @@ export function createLiveUnread() {
         readable(row.id, row) &&
         (awaitingAddress(row.id) ||
           (!observed.has(row.id) && row.createAt >= knownTail));
+      const previousReply = latestReply;
+      for (const row of received) {
+        if (
+          !row.rootId ||
+          row.userId === userId ||
+          !readable(row.id, row) ||
+          wasRemoved(row.id, row) ||
+          created.get(row.id) !== row.rootId ||
+          (signed && (!latest || !eligible(row))) ||
+          (latestReply && row.createAt < latestReply.createAt)
+        )
+          continue;
+        if (row.createAt !== latestReply?.createAt) repliesAtLatestTime.clear();
+        if (repliesAtLatestTime.has(row.id)) continue;
+        repliesAtLatestTime.add(row.id);
+        latestReply = { id: row.id, createAt: row.createAt };
+      }
+      if (latestReply !== previousReply)
+        for (const listener of listeners) listener();
       const firstAddress = received.findIndex(
         (row) => created.has(row.id) && eligible(row),
       );
@@ -334,6 +356,8 @@ export function createLiveUnread() {
     },
     denyAccess() {
       entry = null;
+      latestReply = undefined;
+      repliesAtLatestTime.clear();
       addressed.clear();
       episodePosts.clear();
       atEnd = true;

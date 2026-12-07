@@ -10,6 +10,7 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import type {
   AccountThreadReads,
   ThreadMarkPost,
+  ThreadReadReply,
   ThreadReadVisit,
 } from "../mattermost/thread-read-coordination.ts";
 import type {
@@ -158,21 +159,33 @@ export function useThreadPaneRead(
     return () => request.abort();
   }, [online, visit, listed, manualObserved, observation, denied, handleError]);
 
-  async function confirmView(signal: AbortSignal) {
+  async function confirmView(signal: AbortSignal, reply?: ThreadReadReply) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
+    const finishPreview = reply && inbox.previewReadRow(rootId, reply.createAt);
+    if (finishPreview)
+      signal.addEventListener("abort", finishPreview, { once: true });
     try {
-      const outcome = await visit.auto(signal);
+      const outcome = await visit.auto(signal, reply);
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
-        await inbox.confirmRead(outcome.mark);
+        await inbox.confirmRead(outcome.mark, reply?.createAt);
       }
       if (outcome.kind === "unknown") {
         if (!signal.aborted) handleError(outcome.error, visit);
       } else if ("error" in outcome && outcome.error !== undefined)
         throw outcome.error;
     } catch (error) {
-      if (!signal.aborted) handleError(error, visit);
+      if (!signal.aborted) {
+        handleError(error, visit);
+        if (reply && !inbox.isRootUnavailable(rootId))
+          void inbox.refreshReadState();
+      }
       throw error;
+    } finally {
+      if (finishPreview) {
+        signal.removeEventListener("abort", finishPreview);
+        finishPreview();
+      }
     }
   }
 
@@ -293,6 +306,9 @@ export function useThreadPaneRead(
         !visit?.getAutoReview() &&
         !denied,
     ),
+    canAutoRead:
+      Boolean(mark) &&
+      (!manual || (manualObserved && manual.mark?.unreadReplies === 0)),
     lastViewedAt:
       mark && mark.unreadReplies > 0 ? mark.lastViewedAt : undefined,
     confirmView,

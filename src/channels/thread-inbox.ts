@@ -136,6 +136,7 @@ export function openThreadInbox(
   let showing = false;
   let selectedId: string | null = null;
   let retainedReadId: string | null = null;
+  let previewRead: { id: string; through: number } | undefined;
   let previewUnread: ReadonlySet<string> = new Set();
   let counts: Counts = { status: "idle", value: null };
   const pages = { followed: blank(), unread: blank() };
@@ -185,10 +186,34 @@ export function openThreadInbox(
   >();
   const listeners = new Set<() => void>();
   const noUnreads = () => counts.value?.totalUnreadThreads === 0;
+  function displayedTotals(): Counts {
+    if (!previewRead || !counts.value) return counts;
+    const { id, through } = previewRead;
+    const row = pages[tab].rows?.find((row) => row.id === id);
+    if (!row?.unreadReplies || row.lastReplyAt > through) return counts;
+    return {
+      ...counts,
+      value: {
+        ...counts.value,
+        totalUnreadThreads: Math.max(0, counts.value.totalUnreadThreads - 1),
+        totalUnreadMentions: Math.max(
+          0,
+          counts.value.totalUnreadMentions - row.unreadMentions,
+        ),
+        totalUnreadUrgentMentions: row.isUrgent
+          ? Math.max(
+              0,
+              counts.value.totalUnreadUrgentMentions - row.unreadMentions,
+            )
+          : counts.value.totalUnreadUrgentMentions,
+      },
+    };
+  }
   const snapshot = () => ({
     tab,
     awaitingEarlier: requestedEarlier.has(tab),
     previewUnread,
+    previewRead,
     page:
       tab === "unread" && pages.unread.status === "idle" && noUnreads()
         ? {
@@ -197,7 +222,7 @@ export function openThreadInbox(
             status: "ready" as const,
           }
         : pages[tab],
-    totals: counts,
+    totals: displayedTotals(),
     closed,
   });
   let current = snapshot();
@@ -838,7 +863,7 @@ export function openThreadInbox(
     publish();
     return showing ? show(tab) : refreshTotals();
   }
-  function confirmRead(mark: Read) {
+  function confirmRead(mark: Read, replyAt?: number) {
     const lastReply = Math.max(
       ...tabs.map(
         (filter) =>
@@ -850,6 +875,14 @@ export function openThreadInbox(
       mark.unreadReplies === 0 && mark.lastViewedAt >= lastReply;
     return afterConfirmation((row, filter) => {
       if (row.id !== mark.id) return row;
+      if (
+        replyAt !== undefined &&
+        row.lastReplyAt > replyAt &&
+        row.unreadReplies &&
+        mark.unreadReplies === 0 &&
+        row.lastReplyAt > mark.lastViewedAt
+      )
+        return row;
       if (filter === "unread") {
         if (fullyRead) {
           if (mark.id !== selectedId) return null;
@@ -893,6 +926,17 @@ export function openThreadInbox(
     );
   }
   return {
+    previewReadRow(id: string, through: number) {
+      if (closed) return;
+      const preview = { id, through };
+      previewRead = preview;
+      publish();
+      return () => {
+        if (previewRead !== preview) return;
+        previewRead = undefined;
+        if (!closed) publish();
+      };
+    },
     previewUnreadRow(id: string) {
       if (closed || previewUnread.has(id)) return;
       previewUnread = new Set(previewUnread).add(id);

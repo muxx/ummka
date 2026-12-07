@@ -6181,6 +6181,12 @@ test("shows the cold root and returns to retained replies while the inbox revali
     })),
     nextBefore: null,
   });
+  account.markFollowedThreadRead.mockResolvedValue({
+    id: first.id,
+    lastViewedAt: Date.now(),
+    unreadReplies: 0,
+    unreadMentions: 0,
+  });
   const access = deferred<void>();
   const warm = deferred<void>();
   const revoked = deferred<void>();
@@ -6370,6 +6376,9 @@ test("shows the cold root and returns to retained replies while the inbox revali
     rootId: first.id,
     postId: freshA.id,
   });
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
   const divider = pane.getByRole("separator", { name: "Unread replies" });
   expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(newer);
   expect(viewport.scrollTop).toBe(42);
@@ -6404,7 +6413,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
       ([query]) => query.rootId === first.id,
     ),
   ).toHaveLength(2);
-  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
 });
 
 test("a replacement RID opens cold and discards the old window's late reply", async () => {
@@ -19334,4 +19343,140 @@ test.each([
   fireEvent.click(more);
   const menu = within(await screen.findByRole("dialog"));
   expect(menu.queryByRole("button", { name: "Reply" })).toBeNull();
+});
+
+test.each(["focused", "background"] as const)(
+  "a %s open thread confirms another author's live reply without reopening",
+  async (mode) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { account, openThread, deliver } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const first = { ...reply, userId: foreign };
+    const arrival = {
+      ...first,
+      id: liveReply.postId,
+      createAt: Date.now() + 5000,
+      message: "Another reply during the same visit",
+    };
+    const read = {
+      id: root.id,
+      lastViewedAt: first.createAt - 1,
+      unreadReplies: 1,
+      unreadMentions: 0,
+    };
+    account.readFollowedThreadState.mockResolvedValue({
+      ...read,
+      following: true,
+    });
+    account.markFollowedThreadRead.mockImplementation(
+      async (_team, _root, at) => ({
+        ...read,
+        lastViewedAt: at ?? Date.now(),
+        unreadReplies: 0,
+      }),
+    );
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: [first],
+    });
+    const pane = within(await openThread());
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    if (mode === "background") {
+      focus.mockReturnValue(false);
+      fireEvent(window, new Event("blur"));
+    }
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: [first, arrival],
+    });
+    await deliver(liveReply);
+    await pane.findByText(arrival.message);
+    if (mode === "background") {
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+      focus.mockReturnValue(true);
+      fireEvent(window, new Event("focus"));
+    }
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+    );
+    expect(account.markFollowedThreadRead.mock.lastCall?.[2]).toBeGreaterThan(
+      arrival.createAt,
+    );
+    await deliver(liveReply);
+    expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("the selected inbox row previews a live receipt and restores the signed unread count if the server refuses", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, deliver, target } = liveWorkspace();
+  const post = inboxRow(account);
+  const arrival = {
+    ...reply,
+    id: liveReply.postId,
+    channelId: design,
+    rootId: post.id,
+    userId: foreign,
+    createAt: 350,
+    message: "New answer in the open discussion",
+  };
+  let unread = 0;
+  account.readFollowedThreads.mockImplementation(async () => ({
+    items: [
+      {
+        ...inboxItem(post),
+        unreadReplies: unread,
+        lastViewedAt: 300,
+        lastReplyAt: unread ? arrival.createAt : 202,
+      },
+    ],
+    nextBefore: null,
+  }));
+  account.readThreadPage.mockImplementation(async () => ({
+    ...page,
+    root: { ...post, rootId: "", messageSource: undefined, isFollowing: true },
+    replies: unread ? [arrival] : [],
+  }));
+  const writing =
+    deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
+  account.markFollowedThreadRead.mockReturnValue(writing.promise);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  fireEvent.click(row);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByRole("textbox", { name: "Reply in thread…" });
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  unread = 1;
+  await deliver({ ...liveReply, channelId: design, rootId: post.id });
+  await pane.findByText(arrival.message);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  const current = target();
+  await act(async () =>
+    current.apply(
+      {
+        kind: "ownReadChange",
+        scope: "teamThreads",
+        teamId: team.id,
+        timestamp: 300,
+      },
+      current.signal,
+    ),
+  );
+  expect(row.hasAttribute("data-unread")).toBe(false);
+  expect(row.textContent).not.toContain("new reply");
+  await act(async () =>
+    writing.reject(new ResponseError(new Response(null, { status: 400 }))),
+  );
+  await waitFor(() => expect(row.getAttribute("data-unread")).toBe("true"));
+  expect(row.textContent).toContain("1 new reply");
+  expect(pane.getByText(arrival.message)).toBeTruthy();
 });
