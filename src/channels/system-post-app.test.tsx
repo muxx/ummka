@@ -3968,10 +3968,13 @@ test("stepping from a local saved post opens the cross-team reply and does not s
         completeRemoval = resolve;
       }),
   );
+  const regions = Array.from(pane.querySelectorAll('[role="status"]'));
   fireEvent.click(
     within(pane).getByRole("button", { name: "Remove from saved" }),
   );
-  await within(pane).findByText("Removing from saved…");
+  expect(regions).toContain(
+    await within(pane).findByText("Removing from saved…"),
+  );
   expect(
     within(pane).queryByText("This message is no longer saved"),
   ).toBeNull();

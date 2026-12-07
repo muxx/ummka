@@ -953,7 +953,7 @@ export function ThreadInboxPane({
             >
               {(error || (page.status === "ready" && page.nextBefore)) && (
                 <button
-                  className="page-edge__action"
+                  className="page-edge__action text-action"
                   type="button"
                   onFocus={(event) => rememberPageControl(event.currentTarget)}
                   onClick={readPage}

@@ -178,7 +178,9 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
   function reportWriteFailure(op: Pending) {
     if (!active) return;
     op.onWriteFailure?.();
-    active.report(sidebarCategoryCopy[active.language].commandFailed);
+    active.report(sidebarCategoryCopy[active.language].commandFailed, {
+      tone: "error",
+    });
   }
   async function check(op: Pending) {
     const { signal } = op;

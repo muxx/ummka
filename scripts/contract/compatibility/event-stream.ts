@@ -18,6 +18,7 @@ export type FixtureFrame = {
     should_ack?: boolean;
     preferences?: string;
     thread_id?: string;
+    thread?: string;
     timestamp?: number;
     unread_replies?: number;
     unread_mentions?: number;

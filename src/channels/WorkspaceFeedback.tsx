@@ -12,13 +12,14 @@ export const workspaceFeedbackDuration = 2600;
 
 type FeedbackOptions = {
   check?: boolean;
+  tone: "error" | "success" | "info";
   announcementOnly?: boolean;
   route?: string;
 };
 
 export type ReportWorkspaceFeedback = (
   message: string,
-  options?: FeedbackOptions,
+  options: FeedbackOptions,
 ) => void;
 
 type FeedbackOwner = { account: { lifetime?: AbortSignal }; teamId: string };
@@ -30,22 +31,24 @@ type FeedbackMessage = {
   shown: boolean;
 };
 
-function useFeedbackMessage(owner: FeedbackOwner) {
-  const [message, setMessage] = useState<FeedbackMessage | null>(null);
-  const current = message?.owner === owner ? message : null;
+type FeedbackState = {
+  notice: FeedbackMessage | null;
+  announcement: FeedbackMessage | null;
+};
+const emptyFeedback: FeedbackState = { notice: null, announcement: null };
+
+function useExpiry(
+  message: FeedbackMessage | null,
+  expire: (message: FeedbackMessage) => void,
+) {
   useEffect(() => {
-    if (!current?.shown) return;
-    const timer = window.setTimeout(() => {
-      setMessage((latest) => {
-        if (latest !== current) return latest;
-        return current.options.announcementOnly
-          ? null
-          : { ...current, shown: false };
-      });
-    }, workspaceFeedbackDuration);
+    if (!message?.shown) return;
+    const timer = window.setTimeout(
+      () => expire(message),
+      workspaceFeedbackDuration,
+    );
     return () => window.clearTimeout(timer);
-  }, [current]);
-  return [current, setMessage] as const;
+  }, [message, expire]);
 }
 
 export function useWorkspaceFeedback(
@@ -55,26 +58,33 @@ export function useWorkspaceFeedback(
   const owner = useMemo(() => ({ account, teamId }), [account, teamId]);
   const active = useRef<typeof owner | null>(null);
   const activeRoutes = useRef<readonly string[]>([]);
-  const [notice, setNotice] = useFeedbackMessage(owner);
-  const [announcement, setAnnouncement] = useFeedbackMessage(owner);
-
+  const [state, setState] = useState(emptyFeedback);
+  const notice = state.notice?.owner === owner ? state.notice : null;
+  const announcement =
+    state.announcement?.owner === owner ? state.announcement : null;
+  const expire = useCallback((message: FeedbackMessage) => {
+    setState((current) =>
+      current.notice === message
+        ? { ...current, notice: { ...message, shown: false } }
+        : current.announcement === message
+          ? { ...current, announcement: null }
+          : current,
+    );
+  }, []);
+  useExpiry(notice, expire);
+  useExpiry(announcement, expire);
   useLayoutEffect(() => {
     active.current = owner;
-    const clear = () => {
-      const clearOwner = (current: FeedbackMessage | null) =>
-        current?.owner === owner ? null : current;
-      setNotice(clearOwner);
-      setAnnouncement(clearOwner);
-    };
+    const clear = () => setState(emptyFeedback);
     owner.account.lifetime?.addEventListener("abort", clear, { once: true });
     return () => {
       active.current = null;
       owner.account.lifetime?.removeEventListener("abort", clear);
     };
-  }, [owner, setNotice, setAnnouncement]);
+  }, [owner]);
 
   const report = useCallback<ReportWorkspaceFeedback>(
-    (message, options = {}) => {
+    (message, options) => {
       if (
         active.current !== owner ||
         owner.account.lifetime?.aborted ||
@@ -82,30 +92,43 @@ export function useWorkspaceFeedback(
           !activeRoutes.current.includes(options.route))
       )
         return;
-      const publish = options.announcementOnly ? setAnnouncement : setNotice;
-      publish((previous) => ({
-        owner,
-        message,
-        options,
-        shown: true,
-        sequence: (previous?.sequence ?? 0) + 1,
-      }));
+      setState((current) => {
+        const keepError =
+          current.notice?.owner === owner &&
+          current.notice.shown &&
+          current.notice.options.tone === "error" &&
+          options.tone !== "error";
+        const slot =
+          options.announcementOnly || keepError ? "announcement" : "notice";
+        return {
+          ...current,
+          [slot]: {
+            owner,
+            message,
+            sequence: (current[slot]?.sequence ?? 0) + 1,
+            options,
+            shown: true,
+          },
+        };
+      });
     },
-    [owner, setNotice, setAnnouncement],
+    [owner],
   );
-  const setActiveRoutes = useCallback(
-    (routes: readonly string[]) => {
-      activeRoutes.current = routes;
-      const keepActive = (current: FeedbackMessage | null) =>
-        current?.options.route !== undefined &&
-        !routes.includes(current.options.route)
-          ? null
-          : current;
-      setNotice(keepActive);
-      setAnnouncement(keepActive);
-    },
-    [setNotice, setAnnouncement],
-  );
+  const setActiveRoutes = useCallback((routes: readonly string[]) => {
+    activeRoutes.current = routes;
+    const keepActive = (current: FeedbackMessage | null) =>
+      current?.options.route !== undefined &&
+      !routes.includes(current.options.route)
+        ? null
+        : current;
+    setState((current) => {
+      const notice = keepActive(current.notice),
+        announcement = keepActive(current.announcement);
+      return notice === current.notice && announcement === current.announcement
+        ? current
+        : { notice, announcement };
+    });
+  }, []);
 
   return { notice, announcement, report, setActiveRoutes };
 }

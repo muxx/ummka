@@ -120,13 +120,15 @@ fn rejects_partial_personal_receipts_without_broadening_the_scope() {
 }
 
 #[test]
-fn follow_changes_invalidate_only_the_recipient_totals() {
-    let event = frame(
-        "thread_follow_changed",
-        json!({"thread_id":POST,"state":false}),
-        TEAM,
-        "",
-    );
-    assert!(event.own_thread_follow_change(USER).unwrap());
-    assert!(!event.own_thread_follow_change(OTHER).unwrap());
+fn only_the_recipient_refreshes_followed_threads_after_replies_and_follow_changes() {
+    for (name, expected) in [
+        ("thread_updated", FollowedThreadChange::Updated),
+        ("thread_follow_changed", FollowedThreadChange::Following),
+    ] {
+        let mut event = frame(name, json!({}), TEAM, "");
+        assert_eq!(event.followed_thread_change(USER), Ok(Some(expected)));
+        assert_eq!(event.followed_thread_change(OTHER), Ok(None));
+        event.broadcast.remove("user_id");
+        assert_eq!(event.followed_thread_change(USER), Ok(None));
+    }
 }

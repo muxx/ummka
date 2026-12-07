@@ -174,27 +174,35 @@ test("delivery waits for the first real write and the next batch starts only aft
   unmount();
   expect(owner.aborted).toBe(true);
 });
-test("a personal read reaches the active workspace without a post notice", async () => {
-  const { account, observe } = observer();
-  const { result } = renderHook(() => useAccountPostObserver(account, session));
-  const [receive, owner] = observe.mock.calls[0];
-  const apply = vi.fn<Listener>().mockResolvedValue();
-  result.current.active.current = {
-    signal: new AbortController().signal,
-    suppressDesktopNotification: () => false,
-    apply,
-  };
-  const change = {
+test.each([
+  { kind: "followedThreadsChanged", change: "updated" },
+  { kind: "followedThreadsChanged", change: "following" },
+  {
     kind: "ownReadChange",
     scope: "channelViews",
     channelTimes: { ["c".repeat(26)]: 120 },
-  } as const;
-  await receive(change, owner);
-  expect(apply).toHaveBeenCalledExactlyOnceWith(
-    change,
-    expect.any(AbortSignal),
-  );
-});
+  },
+] as const)(
+  "a personal $kind reaches the active workspace without a post notice",
+  async (change) => {
+    const { account, observe } = observer();
+    const { result } = renderHook(() =>
+      useAccountPostObserver(account, session),
+    );
+    const [receive, owner] = observe.mock.calls[0];
+    const apply = vi.fn<Listener>().mockResolvedValue();
+    result.current.active.current = {
+      signal: new AbortController().signal,
+      suppressDesktopNotification: () => false,
+      apply,
+    };
+    await receive(change, owner);
+    expect(apply).toHaveBeenCalledExactlyOnceWith(
+      change,
+      expect.any(AbortSignal),
+    );
+  },
+);
 
 test("a navigation cancellation rechecks the new target with a fresh signal without reconnecting", async () => {
   const { account, observe } = observer();

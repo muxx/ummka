@@ -15,6 +15,7 @@ import type { EntryLanguage } from "./language";
 import { OwnPresenceMenu, presenceMenuCopy } from "./OwnPresenceMenu.tsx";
 import { OwnProfileWindow } from "./OwnProfileWindow.tsx";
 import { ownProfileCopy } from "./own-profile-copy.ts";
+import { PresenceMark } from "./PresenceMark.tsx";
 import { signOutText } from "./sign-out-text";
 import { teamText } from "./team-text";
 import "./account-exit.css";
@@ -141,6 +142,7 @@ export function AccountSessionWindow({
       <OwnPresenceMenu
         anchor={anchor}
         compact={compact}
+        accountName={accountName || address}
         current={availablePresence}
         ownerId={workspace.userId}
         connected={workspace.online && presenceAllowed}
@@ -194,7 +196,7 @@ export function AccountSessionWindow({
         />
         {presenceAllowed && (
           <SidebarMenuItem
-            icon="presence"
+            icon={<PresenceMark status={availablePresence} />}
             option="presence"
             label={language === "ru" ? "Статус" : "Status"}
             detail={

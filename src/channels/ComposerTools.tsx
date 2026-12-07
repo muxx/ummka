@@ -157,8 +157,18 @@ const markdownHelp = publishedLinkTarget(
 type Tools = ReturnType<typeof useComposerTools>;
 type Props = { language: EntryLanguage; tools: Tools; disabled: boolean };
 
-export function ComposerFormatRow({ language, tools, disabled }: Props) {
-  if (!tools.formatting) return null;
+export function ComposerFormatRow({
+  language,
+  tools,
+  disabled,
+  visible = tools?.formatting,
+}: {
+  language: EntryLanguage;
+  tools?: Tools;
+  disabled: boolean;
+  visible?: boolean;
+}) {
+  if (!visible) return null;
   const text = copy[language];
   return (
     <fieldset className="composer-format-row" aria-label={text.format}>
@@ -169,16 +179,22 @@ export function ComposerFormatRow({ language, tools, disabled }: Props) {
           data-tooltip={text[action]}
           aria-label={text[action]}
           disabled={disabled}
-          onClick={() => tools.format(action)}
+          onClick={() => tools?.format(action)}
         >
           <Icon name={action} />
         </button>
       ))}
       <span className="composer-markdown-help" data-tooltip={text.help}>
-        <PublishedPostLink target={markdownHelp} label={text.help}>
-          <Icon name="help" />
-          <span className="draft-announcement">{text.help}</span>
-        </PublishedPostLink>
+        {tools ? (
+          <PublishedPostLink target={markdownHelp} label={text.help}>
+            <Icon name="help" />
+            <span className="draft-announcement">{text.help}</span>
+          </PublishedPostLink>
+        ) : (
+          <span className="composer-help-placeholder">
+            <Icon name="help" />
+          </span>
+        )}
       </span>
     </fieldset>
   );
@@ -215,7 +231,11 @@ export function ComposerFormattingStatus({ language, tools, disabled }: Props) {
       )}
       {message && (
         <div
-          className="composer-formatting-status"
+          className={
+            attempt?.kind === "slow"
+              ? "draft-announcement"
+              : "composer-formatting-status"
+          }
           data-error={failure || undefined}
         >
           <p id={tools.formattingStatusId}>{message}</p>
@@ -252,10 +272,11 @@ const quickLabels = {
 };
 
 type QuickActions = {
-  start: (token: "@" | "/") => void;
+  start?: (token: "@" | "/") => void;
   hasText: boolean;
   pick?: (media: "gallery" | "camera") => void;
   mediaEnabled: boolean;
+  showMedia?: boolean;
 };
 
 export function ComposerToolButtons({
@@ -264,20 +285,26 @@ export function ComposerToolButtons({
   disabled,
   attachment,
   quick,
-}: Props & { attachment?: ReactNode; quick?: QuickActions }) {
+}: {
+  language: EntryLanguage;
+  tools?: Tools;
+  disabled: boolean;
+  attachment?: ReactNode;
+  quick?: QuickActions;
+}) {
   const text = copy[language];
   return (
     <div
       className="composer-tool-buttons"
       data-mobile-actions={quick ? true : undefined}
     >
-      {!tools.preview && (
+      {!tools?.preview && (
         <>
           {quick &&
             (["mention", "slash", "camera", "gallery"] as const).map(
               (action) => {
                 const media = action === "gallery" || action === "camera";
-                if (media && !quick.pick) return null;
+                if (media && !(quick.showMedia ?? quick.pick)) return null;
                 return (
                   <button
                     key={action}
@@ -289,7 +316,7 @@ export function ComposerToolButtons({
                     onClick={() => {
                       if (media) {
                         if (quick.mediaEnabled) quick.pick?.(action);
-                      } else quick.start(action === "mention" ? "@" : "/");
+                      } else quick.start?.(action === "mention" ? "@" : "/");
                     }}
                   >
                     <Icon name={action} />
@@ -302,18 +329,18 @@ export function ComposerToolButtons({
             type="button"
             aria-label={text.format}
             data-tooltip={text.format}
-            aria-expanded={tools.formatting}
-            aria-busy={tools.formattingBusy || undefined}
-            aria-disabled={tools.formattingBlocked || undefined}
+            aria-expanded={tools?.formatting}
+            aria-busy={tools?.formattingBusy || undefined}
+            aria-disabled={tools?.formattingBlocked || undefined}
             aria-describedby={
-              tools.formattingUnknown ||
-              (tools.formattingAttempt &&
-                text.formattingStatus[tools.formattingAttempt.kind])
-                ? tools.formattingStatusId
+              tools?.formattingUnknown ||
+              (tools?.formattingAttempt &&
+                text.formattingStatus[tools?.formattingAttempt.kind])
+                ? tools?.formattingStatusId
                 : undefined
             }
             disabled={disabled}
-            onClick={(event) => tools.toggleFormatting(event.currentTarget)}
+            onClick={(event) => tools?.toggleFormatting(event.currentTarget)}
           >
             <Icon name="format" />
           </button>
@@ -323,10 +350,10 @@ export function ComposerToolButtons({
             aria-label={text.emoji}
             data-tooltip={text.emoji}
             aria-haspopup="dialog"
-            aria-expanded={Boolean(tools.emoji)}
+            aria-expanded={Boolean(tools?.emoji)}
             disabled={disabled}
             onClick={(event) =>
-              tools.openEmoji(event.currentTarget, event.detail === 0)
+              tools?.openEmoji(event.currentTarget, event.detail === 0)
             }
           >
             <Icon name="emoji" />
@@ -336,14 +363,14 @@ export function ComposerToolButtons({
       <button
         type="button"
         className="composer-preview-toggle"
-        aria-label={tools.preview ? text.edit : text.preview}
-        data-tooltip={tools.preview ? text.edit : text.preview}
-        aria-pressed={tools.preview}
-        disabled={!tools.preview && (disabled || !tools.canPreview)}
-        onClick={tools.togglePreview}
+        aria-label={tools?.preview ? text.edit : text.preview}
+        data-tooltip={tools?.preview ? text.edit : text.preview}
+        aria-pressed={tools?.preview ?? false}
+        disabled={!tools?.preview && (disabled || !tools?.canPreview)}
+        onClick={tools?.togglePreview}
       >
-        <Icon name={tools.preview ? "pencil" : "preview"} />
-        <span>{tools.preview ? text.edit : text.preview}</span>
+        <Icon name={tools?.preview ? "pencil" : "preview"} />
+        <span>{tools?.preview ? text.edit : text.preview}</span>
       </button>
     </div>
   );
