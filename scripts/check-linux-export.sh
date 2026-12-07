@@ -1,8 +1,11 @@
 #!/bin/sh
 set -eu
 
-# Weston gets an input seat from Xvfb. Both test clients still connect via Wayland.
-xvfb-run -a sh -eu <<'CHECKS'
+# Give the X11 clients and the nested Weston compositor one isolated X server.
+if [ "$#" -eq 0 ]; then
+    exec xvfb-run -a sh "$0" --inside-xvfb
+fi
+test "$1" = --inside-xvfb
 fixture=$(mktemp -d)
 compositor=
 cleanup() {
@@ -36,4 +39,3 @@ GDK_BACKEND=wayland WAYLAND_DISPLAY=export-test dbus-run-session -- timeout 30 c
     rest_ipc::file_export::linux_checks::closing_the_wayland_picker_releases_its_parent -- --ignored --exact
 GDK_BACKEND=wayland WAYLAND_DISPLAY=export-test dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib \
     device_document::picker::linux_checks::open_and_cancel_local_documents -- --ignored --exact
-CHECKS
