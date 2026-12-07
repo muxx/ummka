@@ -169,31 +169,28 @@ export function useThreadPaneRead(
     const through = reply && Math.max(reply.createAt, window.through);
     const finishPreview =
       through !== undefined && inbox.previewReadRow(rootId, through);
-    if (finishPreview)
-      signal.addEventListener("abort", finishPreview, { once: true });
     try {
       const outcome = await visit.auto(signal, reply, window);
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
-        await inbox.confirmRead(outcome.mark, through);
+        const refresh = inbox.confirmRead(outcome.mark, through);
+        if (finishPreview) finishPreview();
+        await refresh;
         return outcome.mark;
       }
       if (outcome.kind === "unknown") {
-        if (!signal.aborted) handleError(outcome.error, visit);
+        if (visit.isCurrent()) handleError(outcome.error, visit);
       } else if ("error" in outcome && outcome.error !== undefined)
         throw outcome.error;
     } catch (error) {
-      if (!signal.aborted) {
+      if (visit.isCurrent()) {
         handleError(error, visit);
         if (reply && !inbox.isRootUnavailable(rootId))
           void inbox.refreshReadState();
       }
       throw error;
     } finally {
-      if (finishPreview) {
-        signal.removeEventListener("abort", finishPreview);
-        finishPreview();
-      }
+      if (finishPreview) finishPreview();
     }
   }
 

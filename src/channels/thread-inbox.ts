@@ -136,7 +136,7 @@ export function openThreadInbox(
   let showing = false;
   let selectedId: string | null = null;
   let retainedReadId: string | null = null;
-  let previewRead: { id: string; through: number } | undefined;
+  let previewReads: readonly { id: string; through: number }[] = [];
   let previewUnread: ReadonlySet<string> = new Set();
   let counts: Counts = { status: "idle", value: null };
   const pages = { followed: blank(), unread: blank() };
@@ -190,7 +190,7 @@ export function openThreadInbox(
     tab,
     awaitingEarlier: requestedEarlier.has(tab),
     previewUnread,
-    previewRead,
+    previewReads,
     page:
       tab === "unread" && pages.unread.status === "idle" && noUnreads()
         ? {
@@ -905,11 +905,13 @@ export function openThreadInbox(
     previewReadRow(id: string, through: number) {
       if (closed) return;
       const preview = { id, through };
-      previewRead = preview;
+      previewReads = [...previewReads, preview];
       publish();
       return () => {
-        if (previewRead !== preview) return;
-        previewRead = undefined;
+        if (!previewReads.includes(preview)) return;
+        previewReads = previewReads.filter(
+          (candidate) => candidate !== preview,
+        );
         if (!closed) publish();
       };
     },
@@ -1145,6 +1147,7 @@ export function openThreadInbox(
     close() {
       if (closed) return;
       closed = true;
+      previewReads = [];
       selectedId = null;
       cancelReads();
       reset("idle");

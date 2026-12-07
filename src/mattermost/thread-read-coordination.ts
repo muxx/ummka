@@ -2,6 +2,7 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "./account-directory-error.ts";
 import type { accountFollowedThreads } from "./account-followed-threads.ts";
 import { isMattermostId } from "./model-fields.ts";
+import { waitForActiveRead } from "./read-reconciliation.ts";
 import { canonicalServerUrl } from "./server-url.ts";
 import type { ThreadPost } from "./thread-following.ts";
 
@@ -359,6 +360,10 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             detach,
             getUncertainty: () => root.unknown,
             coversReply: (id: string) => covered.has(id),
+            isCurrent: () =>
+              visit.attached &&
+              root.visit === visit &&
+              !lifetime.signal.aborted,
             getAutoReview: () => root.autoReview,
             subscribeAutoReview(listener: () => void) {
               root.reviewListeners.add(listener);
@@ -434,8 +439,12 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               // A newer reply may arrive while the previous receipt is in flight.
               // Only the still-mounted observer for the latest delivery may continue.
               while (root.autoWrite) {
-                await root.autoWrite;
-                if (observer.aborted) return notSent("cancelled");
+                try {
+                  await waitForActiveRead(observer, root.autoWrite);
+                } catch (error) {
+                  if (observer.aborted) return notSent("cancelled");
+                  throw error;
+                }
               }
               if (!available() || observer.aborted) return notSent("cancelled");
               if (root.unknown) return blocked();

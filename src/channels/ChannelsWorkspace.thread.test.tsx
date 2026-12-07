@@ -19595,80 +19595,114 @@ test("focus reads the surviving reply after the newer background reply is delete
   );
 });
 
-test("the selected inbox row previews a live receipt and restores the signed unread count if the server refuses", async () => {
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const { account, deliver, target } = liveWorkspace();
-  const post = inboxRow(account);
-  const arrival = {
-    ...reply,
-    id: liveReply.postId,
-    channelId: design,
-    rootId: post.id,
-    userId: foreign,
-    createAt: 350,
-    message: "New answer in the open discussion",
-  };
-  const own = {
-    ...arrival,
-    id: "v".repeat(26),
-    userId: root.userId,
-    createAt: 351,
-    message: "My later reply",
-  };
-  let unread = 0;
-  account.readFollowedThreads.mockImplementation(async () => ({
-    items: [
-      {
-        ...inboxItem(post),
-        unreadReplies: unread,
-        lastViewedAt: 300,
-        lastReplyAt: unread ? own.createAt : 202,
+test.each([400, 403])(
+  "a dispatched inbox receipt retains its preview across blur and applies a %s response",
+  async (status) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { account, deliver, target } = liveWorkspace();
+    const post = inboxRow(account);
+    const arrival = {
+      ...reply,
+      id: liveReply.postId,
+      channelId: design,
+      rootId: post.id,
+      userId: foreign,
+      createAt: 350,
+      message: "New answer in the open discussion",
+    };
+    const own = {
+      ...arrival,
+      id: "v".repeat(26),
+      userId: root.userId,
+      createAt: 351,
+      message: "My later reply",
+    };
+    let unread = 0;
+    account.readFollowedThreads.mockImplementation(async () => ({
+      items: [
+        {
+          ...inboxItem(post),
+          unreadReplies: unread,
+          lastViewedAt: 300,
+          lastReplyAt: unread ? own.createAt : 202,
+        },
+      ],
+      nextBefore: null,
+    }));
+    account.readThreadPage.mockImplementation(async () => ({
+      ...page,
+      root: {
+        ...post,
+        rootId: "",
+        messageSource: undefined,
+        isFollowing: true,
       },
-    ],
-    nextBefore: null,
-  }));
-  account.readThreadPage.mockImplementation(async () => ({
-    ...page,
-    root: { ...post, rootId: "", messageSource: undefined, isFollowing: true },
-    replies: unread ? [own, arrival] : [],
-  }));
-  const writing =
-    deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
-  account.markFollowedThreadRead.mockReturnValue(writing.promise);
-  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
-  const row = await screen.findByRole("button", { name: /Review this build/ });
-  fireEvent.click(row);
-  const pane = within(
-    await screen.findByRole("complementary", { name: "Thread" }),
-  );
-  await pane.findByRole("textbox", { name: "Reply in thread…" });
-  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
-  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
-  unread = 2;
-  await deliver({ ...liveReply, channelId: design, rootId: post.id });
-  await pane.findByText(arrival.message);
-  await pane.findByText(own.message);
-  await waitFor(() =>
-    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
-  );
-  const current = target();
-  await act(async () =>
-    current.apply(
-      {
-        kind: "ownReadChange",
-        scope: "teamThreads",
-        teamId: team.id,
-        timestamp: 300,
+      replies: unread ? [own, arrival] : [],
+    }));
+    const writing =
+      deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
+    account.markFollowedThreadRead.mockImplementation(
+      (_team, _root, _at, _signal, sent) => {
+        sent?.();
+        return writing.promise;
       },
-      current.signal,
-    ),
-  );
-  expect(row.hasAttribute("data-unread")).toBe(false);
-  expect(row.textContent).not.toContain("new reply");
-  await act(async () =>
-    writing.reject(new ResponseError(new Response(null, { status: 400 }))),
-  );
-  await waitFor(() => expect(row.getAttribute("data-unread")).toBe("true"));
-  expect(row.textContent).toContain("2 new replies");
-  expect(pane.getByText(arrival.message)).toBeTruthy();
-});
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const row = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    fireEvent.click(row);
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByRole("textbox", { name: "Reply in thread…" });
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    unread = 2;
+    await deliver({ ...liveReply, channelId: design, rootId: post.id });
+    await pane.findByText(arrival.message);
+    await pane.findByText(own.message);
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    const current = target();
+    await act(async () =>
+      current.apply(
+        {
+          kind: "ownReadChange",
+          scope: "teamThreads",
+          teamId: team.id,
+          timestamp: 300,
+        },
+        current.signal,
+      ),
+    );
+    expect(row.hasAttribute("data-unread")).toBe(false);
+    expect(row.textContent).not.toContain("new reply");
+    focus.mockReturnValue(false);
+    await act(async () => fireEvent.blur(window));
+    expect(account.markFollowedThreadRead.mock.lastCall?.[3]?.aborted).toBe(
+      false,
+    );
+    if (status === 400) {
+      expect(row.hasAttribute("data-unread")).toBe(false);
+      focus.mockReturnValue(true);
+      await act(async () => fireEvent.focus(window));
+      focus.mockReturnValue(false);
+      await act(async () => fireEvent.blur(window));
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+      expect(row.hasAttribute("data-unread")).toBe(false);
+    }
+    await act(async () =>
+      writing.reject(new ResponseError(new Response(null, { status }))),
+    );
+    if (status === 403) {
+      await waitFor(() => expect(row.isConnected).toBe(false));
+      expect(pane.queryByText(arrival.message)).toBeNull();
+      return;
+    }
+    await waitFor(() => expect(row.getAttribute("data-unread")).toBe("true"));
+    expect(row.textContent).toContain("2 new replies");
+    expect(pane.getByText(arrival.message)).toBeTruthy();
+  },
+);

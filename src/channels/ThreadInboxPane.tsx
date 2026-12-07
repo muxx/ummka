@@ -731,9 +731,10 @@ export function ThreadInboxPane({
         {!!rows.length && (
           <ul className="inbox-rows">
             {rows.map((row, index) => {
-              const reading = state.previewRead;
-              const preview =
-                reading?.id === row.id && row.lastReplyAt <= reading.through;
+              const preview = state.previewReads.some(
+                (reading) =>
+                  reading.id === row.id && row.lastReplyAt <= reading.through,
+              );
               const unreadReplies = preview ? 0 : row.unreadReplies;
               const unreadMentions = preview ? 0 : row.unreadMentions;
               const post = row.post;

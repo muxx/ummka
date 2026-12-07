@@ -1520,7 +1520,9 @@ test("a pending live row never subtracts a second read from signed team totals",
       expect(view.getSnapshot().totals.status).toBe("ready"),
     );
     expect(view.getSnapshot().totals.value).toEqual(remaining);
-    expect(view.getSnapshot().previewRead?.id).toBe(a.id);
+    expect(view.getSnapshot().previewReads).toEqual([
+      { id: a.id, through: a.lastReplyAt },
+    ]);
   } finally {
     delayed.resolve(page([a, b]));
     await refresh;

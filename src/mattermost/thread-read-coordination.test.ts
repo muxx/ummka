@@ -775,9 +775,9 @@ test("an active thread coalesces superseded replies behind its opening write and
   const latest = { id: "z".repeat(26), createAt: Date.now() + 2000 };
   const last = proof.visit.auto(observer().signal, latest);
   expect(proof.writes).toHaveLength(1);
+  expect(await first).toMatchObject({ kind: "not-sent", reason: "cancelled" });
   response.resolve(proof.applyRead(timestamp(proof)));
   expect((await opening).kind).toBe("confirmed");
-  expect(await first).toMatchObject({ kind: "not-sent", reason: "cancelled" });
   expect((await last).kind).toBe("confirmed");
   expect(proof.writes[1].path).toMatch(
     new RegExp(`/read/${latest.createAt + 1}$`),
