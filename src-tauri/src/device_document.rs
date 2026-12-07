@@ -16,10 +16,12 @@ mod android;
 use android::SystemLocation;
 #[cfg(all(target_os = "android", feature = "native-http-check"))]
 pub(crate) use android::checks::verify as check_android;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod desktop;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "macos")]
-use macos::SystemLocation;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use desktop::SystemLocation;
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
 pub struct DocumentInfo {
@@ -38,7 +40,7 @@ impl fmt::Display for DocumentUnavailable {
 impl std::error::Error for DocumentUnavailable {}
 
 enum Location {
-    #[cfg(any(target_os = "android", target_os = "macos"))]
+    #[cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))]
     System(SystemLocation),
     Temporary(tempfile::NamedTempFile),
 }
@@ -50,7 +52,7 @@ pub struct SelectedDocument {
 impl SelectedDocument {
     pub async fn open(self: &Arc<Self>) -> Result<OpenedDocument, DocumentUnavailable> {
         match &self.location {
-            #[cfg(any(target_os = "android", target_os = "macos"))]
+            #[cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))]
             Location::System(location) => location.open(self.clone()).await,
             Location::Temporary(file) => Ok(OpenedDocument {
                 reader: Box::pin(tokio::fs::File::from_std(
