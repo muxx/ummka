@@ -18,6 +18,10 @@ type AutoReadReview =
   | { kind: "unconfirmed"; mark?: ReadState }
   | { kind: "observed"; mark: ReadState };
 export type ThreadReadReply = { id: string; createAt: number };
+export type ThreadReadWindow = {
+  rows: readonly ThreadReadReply[];
+  through: number;
+};
 type Action = "auto" | "read" | "unread";
 export type ThreadMarkPost = ThreadPost & { createAt: number };
 type Unknown = Readonly<{ action: Action; post?: ThreadMarkPost }>;
@@ -173,7 +177,8 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
           previous?.detach();
           root.waiting?.cancel(notSent("cancelled"));
           let manual = false;
-          let confirmedReply: string | undefined;
+          let entryConfirmed = false;
+          const covered = new Set<string>();
           let revoked = false;
           let runningAuto: Running | undefined;
 
@@ -211,7 +216,13 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             );
           }
           async function write(
-            command: { kind: "auto"; reply?: ThreadReadReply } | Manual,
+            command:
+              | {
+                  kind: "auto";
+                  reply?: ThreadReadReply;
+                  window?: ThreadReadWindow;
+                }
+              | Manual,
             observer?: AbortSignal,
           ): Promise<Outcome> {
             const controller = new AbortController();
@@ -280,7 +291,11 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 teamId,
                 rootId,
                 command.kind === "auto" && command.reply
-                  ? Math.max(Date.now(), command.reply.createAt + 1)
+                  ? Math.max(
+                      Date.now(),
+                      command.reply.createAt + 1,
+                      (command.window?.through ?? 0) + 1,
+                    )
                   : undefined,
                 signal,
                 onSend,
@@ -291,8 +306,12 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               const mark = await Promise.race([request(), interrupted]);
               signal.throwIfAborted();
               outcome = mark ? { kind: "confirmed", mark } : notSent("empty");
-              if (mark && command.kind === "auto")
-                confirmedReply = command.reply?.id ?? "entry";
+              if (mark && command.kind === "auto") {
+                entryConfirmed = true;
+                if (command.reply) covered.add(command.reply.id);
+                for (const row of command.window?.rows ?? [])
+                  if (row.createAt <= mark.lastViewedAt) covered.add(row.id);
+              }
               if (mark && command.kind !== "auto") {
                 setUncertainty();
                 if (!lifetime.signal.aborted && !revoked)
@@ -339,6 +358,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
           const commands = {
             detach,
             getUncertainty: () => root.unknown,
+            coversReply: (id: string) => covered.has(id),
             getAutoReview: () => root.autoReview,
             subscribeAutoReview(listener: () => void) {
               root.reviewListeners.add(listener);
@@ -409,6 +429,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             async auto(
               observer: AbortSignal,
               reply?: ThreadReadReply,
+              window?: ThreadReadWindow,
             ): Promise<Outcome> {
               // A newer reply may arrive while the previous receipt is in flight.
               // Only the still-mounted observer for the latest delivery may continue.
@@ -420,11 +441,11 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               if (root.unknown) return blocked();
               if (
                 manual ||
-                (confirmedReply && (!reply || confirmedReply === reply.id)) ||
+                (reply ? covered.has(reply.id) : entryConfirmed) ||
                 root.active
               )
                 return notSent("busy");
-              const pending = write({ kind: "auto", reply }, observer);
+              const pending = write({ kind: "auto", reply, window }, observer);
               root.autoWrite = pending;
               try {
                 return await pending;
@@ -499,7 +520,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             accept(mark, postId, checked) {
               if (!available()) return;
               manual = !mark || mark.unreadReplies > 0;
-              if (!manual) confirmedReply = "entry";
+              if (!manual) entryConfirmed = true;
               onManual?.(mark, postId, checked);
             },
           });

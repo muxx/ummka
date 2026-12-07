@@ -840,7 +840,7 @@ export function openThreadInbox(
     publish();
     return showing ? show(tab) : refreshTotals();
   }
-  function confirmRead(mark: Read, replyAt?: number) {
+  function confirmRead(mark: Read, verifiedThrough?: number) {
     const lastReply = Math.max(
       ...tabs.map(
         (filter) =>
@@ -853,11 +853,10 @@ export function openThreadInbox(
     return afterConfirmation((row, filter) => {
       if (row.id !== mark.id) return row;
       if (
-        replyAt !== undefined &&
-        row.lastReplyAt > replyAt &&
+        verifiedThrough !== undefined &&
+        row.lastReplyAt > verifiedThrough &&
         row.unreadReplies &&
-        mark.unreadReplies === 0 &&
-        row.lastReplyAt > mark.lastViewedAt
+        mark.unreadReplies === 0
       )
         return row;
       if (filter === "unread") {

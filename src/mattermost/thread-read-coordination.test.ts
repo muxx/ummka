@@ -796,3 +796,25 @@ test("an active thread coalesces superseded replies behind its opening write and
   ).toBe("not-sent");
   expect(proof.writes.map((w) => w.method)).toEqual(["PUT", "PUT", "POST"]);
 });
+
+test("a reply queued behind the opening receipt is skipped only if the opening window covered it", async () => {
+  const proof = fixture();
+  const response = deferred<Response>();
+  proof.request.mockReturnValueOnce(response.promise);
+  const known = { id: reply, createAt: 200 };
+  const later = { id: "x".repeat(26), createAt: 200 };
+  const opening = proof.visit.auto(observer().signal, undefined, {
+    rows: [known],
+    through: 200,
+  });
+  await sent(proof, 1);
+  const replay = proof.visit.auto(observer().signal, known);
+  response.resolve(proof.applyRead(timestamp(proof)));
+  expect((await opening).kind).toBe("confirmed");
+  expect((await replay).kind).toBe("not-sent");
+  expect(proof.writes).toHaveLength(1);
+  expect((await proof.visit.auto(observer().signal, later)).kind).toBe(
+    "confirmed",
+  );
+  expect(proof.writes).toHaveLength(2);
+});

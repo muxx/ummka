@@ -1527,3 +1527,28 @@ test("a pending live row never subtracts a second read from signed team totals",
     finish?.();
   }
 });
+
+test("a live receipt preserves a newer unread row outside the verified window until refresh", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.show("followed");
+  const pending = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(pending.promise);
+  const refresh = view.confirmRead(
+    {
+      id: a.id,
+      lastViewedAt: a.lastReplyAt + 1,
+      unreadMentions: 0,
+      unreadReplies: 0,
+    },
+    a.lastReplyAt - 1,
+  );
+  try {
+    expect(view.getSnapshot().page.rows?.[0]?.unreadReplies).toBe(
+      a.unreadReplies,
+    );
+  } finally {
+    pending.resolve(page([a]));
+    await refresh;
+  }
+});

@@ -19496,6 +19496,43 @@ test.each([
   },
 );
 
+test("the opening receipt covers its rendered reply when a posted event replays", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, openThread, deliver } = liveWorkspace();
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const first = {
+    ...reply,
+    id: liveReply.postId,
+    userId: foreign,
+    createAt: 400,
+  };
+  const membership = {
+    id: root.id,
+    lastViewedAt: 390,
+    unreadReplies: 1,
+    unreadMentions: 0,
+    following: true as const,
+  };
+  account.readFollowedThreadState.mockResolvedValue(membership);
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: { ...root, isFollowing: true },
+    replies: [first],
+  });
+  account.markFollowedThreadRead.mockResolvedValue({
+    ...membership,
+    unreadReplies: 0,
+    lastViewedAt: 401,
+  });
+  const pane = within(await openThread());
+  await pane.findByText(first.message);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  await deliver(liveReply);
+  expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+});
+
 test("focus reads the surviving reply after the newer background reply is deleted", async () => {
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const { account, openThread, deliver } = liveWorkspace();
@@ -19571,6 +19608,13 @@ test("the selected inbox row previews a live receipt and restores the signed unr
     createAt: 350,
     message: "New answer in the open discussion",
   };
+  const own = {
+    ...arrival,
+    id: "v".repeat(26),
+    userId: root.userId,
+    createAt: 351,
+    message: "My later reply",
+  };
   let unread = 0;
   account.readFollowedThreads.mockImplementation(async () => ({
     items: [
@@ -19578,7 +19622,7 @@ test("the selected inbox row previews a live receipt and restores the signed unr
         ...inboxItem(post),
         unreadReplies: unread,
         lastViewedAt: 300,
-        lastReplyAt: unread ? arrival.createAt : 202,
+        lastReplyAt: unread ? own.createAt : 202,
       },
     ],
     nextBefore: null,
@@ -19586,7 +19630,7 @@ test("the selected inbox row previews a live receipt and restores the signed unr
   account.readThreadPage.mockImplementation(async () => ({
     ...page,
     root: { ...post, rootId: "", messageSource: undefined, isFollowing: true },
-    replies: unread ? [arrival] : [],
+    replies: unread ? [own, arrival] : [],
   }));
   const writing =
     deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
@@ -19600,9 +19644,10 @@ test("the selected inbox row previews a live receipt and restores the signed unr
   await pane.findByRole("textbox", { name: "Reply in thread…" });
   await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
-  unread = 1;
+  unread = 2;
   await deliver({ ...liveReply, channelId: design, rootId: post.id });
   await pane.findByText(arrival.message);
+  await pane.findByText(own.message);
   await waitFor(() =>
     expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
   );
@@ -19624,6 +19669,6 @@ test("the selected inbox row previews a live receipt and restores the signed unr
     writing.reject(new ResponseError(new Response(null, { status: 400 }))),
   );
   await waitFor(() => expect(row.getAttribute("data-unread")).toBe("true"));
-  expect(row.textContent).toContain("1 new reply");
+  expect(row.textContent).toContain("2 new replies");
   expect(pane.getByText(arrival.message)).toBeTruthy();
 });

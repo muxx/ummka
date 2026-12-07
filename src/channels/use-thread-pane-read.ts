@@ -12,6 +12,7 @@ import type {
   ThreadMarkPost,
   ThreadReadReply,
   ThreadReadVisit,
+  ThreadReadWindow,
 } from "../mattermost/thread-read-coordination.ts";
 import type {
   ThreadInboxModel,
@@ -159,16 +160,22 @@ export function useThreadPaneRead(
     return () => request.abort();
   }, [online, visit, listed, manualObserved, observation, denied, handleError]);
 
-  async function confirmView(signal: AbortSignal, reply?: ThreadReadReply) {
+  async function confirmView(
+    signal: AbortSignal,
+    window: ThreadReadWindow,
+    reply?: ThreadReadReply,
+  ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
-    const finishPreview = reply && inbox.previewReadRow(rootId, reply.createAt);
+    const through = reply && Math.max(reply.createAt, window.through);
+    const finishPreview =
+      through !== undefined && inbox.previewReadRow(rootId, through);
     if (finishPreview)
       signal.addEventListener("abort", finishPreview, { once: true });
     try {
-      const outcome = await visit.auto(signal, reply);
+      const outcome = await visit.auto(signal, reply, window);
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
-        await inbox.confirmRead(outcome.mark, reply?.createAt);
+        await inbox.confirmRead(outcome.mark, through);
         return outcome.mark;
       }
       if (outcome.kind === "unknown") {

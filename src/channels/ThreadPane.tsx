@@ -572,15 +572,20 @@ function ThreadContent({
   );
   const arrival = useSyncExternalStore(
     liveUnread?.subscribe ?? noSubscription,
-    () => liveUnread?.getLatestReply(state.replies),
+    () => liveUnread?.getLatestReply(state.replies, readVisit?.coversReply),
   );
   const replyToRead =
     arrival && readThrough !== undefined && arrival.createAt > readThrough
       ? arrival
       : undefined;
   const mark = useEffectEvent(async (signal: AbortSignal) => {
-    const confirmed = await confirmView?.(signal, replyToRead);
-    if (confirmed && replyToRead) liveUnread?.confirmReply(replyToRead);
+    const confirmed = await confirmView?.(
+      signal,
+      reader.readReceiptWindow(),
+      replyToRead,
+    );
+    if (confirmed && readVisit)
+      liveUnread?.retireCovered(readVisit.coversReply);
   });
   const [opened, setOpened] = useState<Reader>();
   const missingMembership = manual?.status === "checked" && !manual.mark;

@@ -237,6 +237,7 @@ export function openThreadReplyWindow(
     ...(parked?.savedAuthorsPrepared && { savedAuthorsPrepared: true }),
   };
   const seen = new Set(state.replies.map(({ id }) => id));
+  const verified = new Set<string>();
   const awaitingBody = new Set(restored?.awaitingBody);
   const archived = new Map<string, LocalPost | null>();
   let observation = 0;
@@ -352,6 +353,7 @@ export function openThreadReplyWindow(
     lifetime.abort();
     awaitingBody.clear();
     seen.clear();
+    verified.clear();
     priorityByPost.clear();
     reactionsByPost.clear();
     storedReactions.clear();
@@ -553,7 +555,10 @@ export function openThreadReplyWindow(
         direction === "down" && kind !== "initial",
         [],
       );
-      for (const row of received) seen.add(row.id);
+      for (const row of received) {
+        seen.add(row.id);
+        verified.add(row.id);
+      }
       readReplies = true;
       if (direction === "down") readForwardPage = true;
       cursors[direction] = visible.page.next ?? undefined;
@@ -776,6 +781,7 @@ export function openThreadReplyWindow(
         ) {
           merged.delete(row.id);
           seen.delete(row.id);
+          verified.delete(row.id);
           removed.push(row.id);
         }
       }
@@ -784,6 +790,7 @@ export function openThreadReplyWindow(
     for (const row of received) {
       merged.set(row.id, merge(merged.get(row.id), row, "keep", stamp));
       seen.add(row.id);
+      verified.add(row.id);
     }
     const rows = [...merged.values()].sort(compareReplies);
     // A refresh of visible replies can advance the forward cursor only if
@@ -960,6 +967,7 @@ export function openThreadReplyWindow(
           deleted.has(change.id)
         )
           continue;
+        verified.add(change.id);
         const wasHidden = !canShow(change);
         withheld.delete(change.id);
         if (change.createAt <= cutoff) confirmedBelowCutoff.add(change.id);
@@ -977,6 +985,13 @@ export function openThreadReplyWindow(
         });
     },
     getSnapshot: () => state,
+    readReceiptWindow() {
+      const rows = state.replies.filter((row) => verified.has(row.id));
+      return {
+        rows,
+        through: rows.reduce((time, row) => Math.max(time, row.createAt), 0),
+      };
+    },
     hasReadPage: () => readReplies,
     rememberFollowing(value: boolean | undefined) {
       if (!collapsedThreads || lifetime.signal.aborted) return;

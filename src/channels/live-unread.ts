@@ -77,8 +77,6 @@ export function createLiveUnread(threadRoot?: string | null) {
   type Arrival = TimedId & { order: number };
   const arrivals = new Map<string, Arrival>();
   let arrivalOrder = 0;
-  let confirmedAt = -1;
-  const confirmedTies = new Set<string>();
   let atEnd = true;
   let entry: string | null = null;
   let entrySettled = false;
@@ -175,12 +173,16 @@ export function createLiveUnread(threadRoot?: string | null) {
 
   return {
     getSnapshot: () => state,
-    getLatestReply(rows: readonly TimedId[]) {
+    getLatestReply(
+      rows: readonly TimedId[],
+      covered?: (id: string) => boolean,
+    ) {
       let latest: Arrival | undefined;
       for (const { id } of rows) {
         const candidate = arrivals.get(id);
         if (
           candidate &&
+          !covered?.(id) &&
           (!latest ||
             candidate.createAt > latest.createAt ||
             (candidate.createAt === latest.createAt &&
@@ -190,21 +192,11 @@ export function createLiveUnread(threadRoot?: string | null) {
       }
       return latest;
     },
-    confirmReply(reply: TimedId) {
-      const confirmed = arrivals.get(reply.id);
-      if (!confirmed || confirmed.createAt < confirmedAt) return;
-      if (confirmed.createAt > confirmedAt) confirmedTies.clear();
-      confirmedAt = confirmed.createAt;
-      for (const [id, arrival] of arrivals) {
-        if (
-          arrival.createAt > confirmedAt ||
-          (arrival.createAt === confirmedAt && arrival.order > confirmed.order)
-        )
-          continue;
-        if (arrival.createAt === confirmedAt) confirmedTies.add(id);
-        arrivals.delete(id);
-      }
-      for (const listener of listeners) listener();
+    retireCovered(covered: (id: string) => boolean) {
+      const priorSize = arrivals.size;
+      for (const id of arrivals.keys()) if (covered(id)) arrivals.delete(id);
+      if (arrivals.size !== priorSize)
+        for (const listener of listeners) listener();
     },
     positionEntry(post: Pick<LocalPost, "id" | "rootId" | "createAt"> | null) {
       if (entrySettled || (post?.id ?? null) === entry) return;
@@ -357,8 +349,7 @@ export function createLiveUnread(threadRoot?: string | null) {
             rootId === threadRoot &&
             !wasRemoved(id, { rootId }) &&
             !isPostHidden(unavailable, id, rootId) &&
-            !arrivals.has(id) &&
-            !confirmedTies.has(id)
+            !arrivals.has(id)
           )
             posted.add(id);
         for (const row of received) {
@@ -374,9 +365,7 @@ export function createLiveUnread(threadRoot?: string | null) {
             row.userId === userId ||
             !readable(row.id, row) ||
             wasRemoved(row.id, row) ||
-            arrivals.has(row.id) ||
-            row.createAt < confirmedAt ||
-            confirmedTies.has(row.id)
+            arrivals.has(row.id)
           )
             continue;
           arrivals.set(row.id, {

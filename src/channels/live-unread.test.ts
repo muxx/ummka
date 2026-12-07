@@ -701,9 +701,12 @@ test("a visit chooses the latest accessible mounted delivery and retires only co
   unread.record([address(c.id)], [], [], "me", "away", false);
   unread.record({ kind: "signed-page" }, [c], [], "me", "away", true);
   expect(unread.getLatestReply([a])?.id).toBe(a.id);
-  unread.confirmReply(a);
+  const covered = new Set([a.id]);
+  const isCovered = (id: string) => covered.has(id);
+  unread.retireCovered(isCovered);
   expect(unread.getLatestReply([a, b, c])?.id).toBe(c.id);
-  unread.confirmReply(c);
+  covered.add(c.id);
+  unread.retireCovered(isCovered);
   unread.record(
     [address(a.id), address(b.id), address(c.id)],
     [a, b, c],
@@ -712,5 +715,5 @@ test("a visit chooses the latest accessible mounted delivery and retires only co
     "away",
     true,
   );
-  expect(unread.getLatestReply([a, b, c])).toBeUndefined();
+  expect(unread.getLatestReply([a, b, c], isCovered)).toBeUndefined();
 });
