@@ -37,7 +37,10 @@ import { checkModalScroll } from "./modal-scroll.ts";
 import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
 import { checkOwnProfileEditor } from "./own-profile-editor.ts";
 import { checkOwnPublishedReply } from "./own-published-post.ts";
-import { checkPendingCommandActions } from "./pending-command-actions.ts";
+import {
+  checkPendingCommandActions,
+  checkThreadNoticeGutter,
+} from "./pending-command-actions.ts";
 import { verifySearchAttachment } from "./published-attachments.ts";
 import {
   checkRowPermalink,
@@ -229,6 +232,7 @@ async function checkThreadReply(
     { name: "Follow thread", pressed: true },
     { timeout: 10_000 },
   );
+  await checkThreadNoticeGutter(pane, field);
   if (isAndroid) await checkAndroidMentionSelection(field);
   await fixtureStep(
     "thread-file-picker",

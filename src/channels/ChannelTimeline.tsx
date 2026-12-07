@@ -151,7 +151,6 @@ export type TimelineProps = {
 
 type ScrollProps = {
   channelId: string;
-  hour12: boolean;
   label: string;
   children: ReactNode;
   viewport?: TimelineViewport;
@@ -758,7 +757,6 @@ class TimelineScroller extends Component<ScrollProps> {
         <section
           className="timeline-scroll"
           data-channel-id={this.props.channelId}
-          data-hour12={this.props.hour12 || undefined}
           {...this.postTouch}
           data-reading-end={this.props.page?.newer.kind === "end" || undefined}
           data-latest={
@@ -1072,7 +1070,11 @@ export function ChannelTimeline({
   const empty =
     page?.older.kind === "end" && page.newer.kind === "end" && !limited;
   return (
-    <div className="channel-timeline" data-surface="message">
+    <div
+      className="channel-timeline"
+      data-surface="message"
+      data-hour12={time.clock.resolvedOptions().hour12 || undefined}
+    >
       {offline && (
         <div className="timeline-status" role="status">
           {page ? text.savedOffline : text.offline}
@@ -1081,7 +1083,6 @@ export function ChannelTimeline({
       <TimelineScroller
         ref={scroller}
         channelId={channelId}
-        hour12={time.clock.resolvedOptions().hour12 === true}
         label={text.history}
         viewport={viewport}
         restoredPosition={restoredPosition}

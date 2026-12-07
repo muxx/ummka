@@ -70,3 +70,41 @@ export async function checkPendingCommandActions(
       throw Error("confirmed repeat did not settle the visible draft");
   });
 }
+
+export async function checkThreadNoticeGutter(
+  pane: HTMLElement,
+  field: HTMLTextAreaElement,
+) {
+  const feed = pane.querySelector<HTMLElement>(".thread-feed");
+  const frame = feed?.parentElement;
+  if (!feed || !frame) throw Error("missing thread scroller");
+  function center(container: HTMLElement, placement: string) {
+    const icon = container
+      .querySelector(`${placement} .private-system-message > svg`)
+      ?.getBoundingClientRect();
+    if (!icon?.width) throw Error(`missing private response in ${placement}`);
+    return icon.left + icon.width / 2;
+  }
+  // Keep the older replies and the composer visible on tall desktop windows too.
+  frame.style.maxHeight = "80px";
+  try {
+    feed.scrollTop = 0;
+    fireEvent.scroll(feed);
+    flushSync(() => fireEvent.input(field, { target: { value: "/leave" } }));
+    const run = await within(pane).findByRole("button", {
+      name: "Run command",
+    });
+    flushSync(() => fireEvent.click(run));
+    const besideComposer = await waitFor(() =>
+      center(pane, ".historical-private-message"),
+    );
+    feed.scrollTop = feed.scrollHeight;
+    fireEvent.scroll(feed);
+    await waitFor(() => {
+      if (Math.abs(center(pane, ".thread-feed") - besideComposer) > 1)
+        throw Error("private response changed avatar columns at the live edge");
+    });
+  } finally {
+    frame.style.removeProperty("max-height");
+  }
+}
