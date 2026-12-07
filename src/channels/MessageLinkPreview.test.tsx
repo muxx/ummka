@@ -36,7 +36,8 @@ test("the Open Graph heading and its illustration open the same page", async () 
           image: { url: "https://site.test/logo" },
         }}
         images={{
-          revision: "1",
+          postKey: post.id,
+          scope: new AbortController().signal,
           read: async () => ({
             url: "/sample.png",
             width: 32,

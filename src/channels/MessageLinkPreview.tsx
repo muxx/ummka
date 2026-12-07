@@ -312,7 +312,7 @@ export function MessageLinkPreview({
   const label = card.title ?? (language === "ru" ? "Изображение" : "Image");
   const graphic = card.image && images && (
     <PublishedCardImage
-      key={images.revision}
+      key={JSON.stringify([images.postKey, card.image.url])}
       images={images}
       card={0}
       role="image"

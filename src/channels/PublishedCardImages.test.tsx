@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -34,6 +35,13 @@ const sample = (red: number) => ({
 });
 
 beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -68,6 +76,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  cleanup();
   observers.clear();
   layoutObservers.clear();
 
@@ -93,12 +102,16 @@ type Connection = NonNullable<
   ComponentProps<typeof CardImageConnection>["value"]
 >["connection"];
 
-function view(connection: Connection, cards: IntegrationCard[]) {
+function view(
+  connection: Connection,
+  cards: IntegrationCard[],
+  updateAt = post.updateAt,
+) {
   return (
     <CardImageConnection value={{ connection, modal() {} }}>
       <PublishedPostCards
         cards={cards}
-        post={post}
+        post={{ ...post, updateAt }}
         locale="en"
         authorName="Build"
       />
@@ -464,6 +477,73 @@ test("only visible cards open a view, and a reordered snapshot rejects old pixel
   expect(connect.mock.calls[1][1].aborted).toBe(true);
 });
 
+test("a reply keeps the root image and its grant until the link changes", async () => {
+  const readImage = vi
+    .fn()
+    .mockResolvedValueOnce(sample(1))
+    .mockResolvedValueOnce(sample(2));
+  const openCardImageView = vi.fn().mockResolvedValue({ readImage });
+  const account = { openCardImageView };
+  const link = (title: string): IntegrationCard => ({
+    ...picture(title),
+    linkPreview: { kind: "image" },
+  });
+  const page = render(view(account, [link("First")]));
+  show(true);
+  await screen.findByRole("button", { name: "Open image: First" });
+  const image = page.container.querySelector("img");
+  const original = openCardImageView.mock.calls[0][1];
+  for (const version of [401, 402]) {
+    page.rerender(view(account, [link("First")], version));
+    expect(page.container.querySelector("img")).toBe(image);
+    expect(image?.src).toBe(sample(1).url);
+    expect(original.aborted).toBe(false);
+  }
+  expect(readImage).toHaveBeenCalledTimes(1);
+  expect(openCardImageView).toHaveBeenCalledTimes(1);
+  page.rerender(view(account, [link("Second")], 403));
+  expect(image?.isConnected).toBe(false);
+  await screen.findByRole("button", { name: "Open image: Second" });
+  expect(original.aborted).toBe(true);
+  expect(readImage.mock.calls[1][0].updateAt).toBe(403);
+  expect(page.container.querySelector("img")?.src).toBe(sample(2).url);
+  page.unmount();
+});
+
+test("opening a retained image keeps it visible while confirming the current download", async () => {
+  const save = vi.fn();
+  type SavedFrame = ReturnType<typeof sample> & { saveOriginal: typeof save };
+  let confirm!: (frame: SavedFrame) => void;
+  const next = new Promise<SavedFrame>((resolve) => {
+    confirm = resolve;
+  });
+  const readImage = vi
+    .fn()
+    .mockResolvedValueOnce(sample(1))
+    .mockReturnValueOnce(next);
+  const openCardImageView = vi.fn().mockResolvedValue({ readImage });
+  const account = { openCardImageView };
+  const cards = [picture("Result")];
+  const page = render(view(account, cards));
+  show(true);
+  const trigger = await screen.findByRole("button", {
+    name: "Open image: Result",
+  });
+  const original = openCardImageView.mock.calls[0][1];
+  page.rerender(view(account, cards, 401));
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.querySelector("img")?.src).toBe(sample(1).url);
+  expect(original.aborted).toBe(false);
+  await waitFor(() => expect(readImage.mock.calls[1][0].updateAt).toBe(401));
+  await act(async () => confirm({ ...sample(2), saveOriginal: save }));
+  expect(original.aborted).toBe(true);
+  expect(dialog.querySelector("img")?.src).toBe(sample(2).url);
+  fireEvent.click(within(dialog).getByRole("button", { name: /Download/ }));
+  expect(save).toHaveBeenCalledOnce();
+  page.unmount();
+});
+
 test("retry confirms only the failed role and retains the adjacent image", async () => {
   const initial = vi.fn(async ({ card }) => {
     if (card === 0) throw { kind: "unexpectedStatus", status: 503 };
@@ -513,7 +593,7 @@ test("returning to a post keeps the successful retry without another read", asyn
   expect(result.container.querySelector("img")?.src).toBe(sample(38).url);
 
   show(false);
-  expect(connect.mock.calls[0][1].aborted).toBe(false);
+  expect(connect.mock.calls[1][1].aborted).toBe(false);
   show(true);
   expect(
     await screen.findByRole("button", { name: "Open image: Result" }),
@@ -748,12 +828,6 @@ test.each([false, true])(
 test.each(["card", "viewer"])(
   "retry after the displayed %s image fails",
   async (surface) => {
-    HTMLDialogElement.prototype.showModal = function () {
-      this.open = true;
-    };
-    HTMLDialogElement.prototype.close = function () {
-      this.open = false;
-    };
     const close = vi.fn().mockResolvedValue(undefined);
     const connect = vi
       .fn()
