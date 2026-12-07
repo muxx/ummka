@@ -529,6 +529,33 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   expect(next.rememberRecentEmoji).not.toHaveBeenCalled();
 });
 
+test("switching again while storage opens keeps the new location in control", async () => {
+  const { connection, rows } = storage();
+  rows.set("C/", { message: "Current destination", revision: "3" });
+  const props = inputs(connection);
+  const view = render(<DraftComposer {...props} />);
+  await field();
+  let resolve!: (draft: ComposerDraft) => void;
+  connection.readDraft.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  view.rerender(<DraftComposer {...props} channelId="B" />);
+  expect(view.container.querySelector(".draft-opening[inert]")).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  view.rerender(<DraftComposer {...props} channelId="C" />);
+  const current = await field();
+  await act(async () =>
+    resolve({ message: "Late draft from B", revision: "2" }),
+  );
+  expect(current.value).toBe("Current destination");
+  expect(current.isConnected).toBe(true);
+  expect(connection.saveDraft).not.toHaveBeenCalled();
+  expect(connection.submitDraft).not.toHaveBeenCalled();
+});
+
 test("leaving a channel with the emoji picker open leaves the next draft alone", async () => {
   vi.stubGlobal(
     "matchMedia",

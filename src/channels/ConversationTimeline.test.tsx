@@ -149,6 +149,7 @@ function account(rows: PendingPost[], online = false) {
   const saved = [...rows];
   const connection = {
     rid: 1,
+    lifetime: new AbortController().signal,
     readPendingPosts: vi.fn(
       async ({
         channelId,
@@ -751,7 +752,9 @@ test.skipIf(isAndroid)(
     fireEvent.click(button);
     await screen.findByText("Couldn’t copy the text.");
     fireEvent.click(button);
-    await screen.findByText("Text copied.");
+    expect(
+      (await screen.findByText("Text copied.")).closest(".workspace-feedback"),
+    ).toBeTruthy();
     expect(clipboard.writeText).toHaveBeenCalledWith(message);
     expect(store.connection.dismissPendingPost).not.toHaveBeenCalled();
     expect(store.saved).toHaveLength(1);

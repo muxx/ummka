@@ -11,11 +11,16 @@ import { OutgoingRowActions } from "./OutgoingRowActions.tsx";
 import { outgoingCopy, outgoingDescription } from "./outgoing-copy.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import {
+  useWorkspaceFeedback,
+  WorkspaceFeedback,
+} from "./WorkspaceFeedback.tsx";
 import { channelPageSize, workspaceFailure } from "./workspace-data.ts";
 
 export type OutgoingAccount = Pick<
   WorkspaceConnection,
   | "rid"
+  | "lifetime"
   | "subscribeToPostActivity"
   | "readPendingPosts"
   | "retireDeliveredPosts"
@@ -90,7 +95,7 @@ export function useConversationOutgoing({
   sessionIssue,
 }: Props) {
   const [pages, setPages] = useState(1);
-  const [actionNotice, notify] = useState("");
+  const feedback = useWorkspaceFeedback(connection, channelId);
   const retry = useRef<(() => void) | null>(null);
   const [slice, setSlice] = useState(emptySlice);
   const copy = outgoingCopy[locale];
@@ -244,20 +249,22 @@ export function useConversationOutgoing({
             dismiss={connection.dismissPendingPost}
             resend={connection.resendPost}
             refresh={() => retry.current?.()}
-            notify={notify}
+            notify={feedback.report}
             accepted={accepted}
             sessionIssue={sessionIssue}
           />
         </>
       );
     },
+    feedback: enabled && (
+      <WorkspaceFeedback
+        hidden={false}
+        notice={feedback.notice}
+        announcement={feedback.announcement}
+      />
+    ),
     localNotice: enabled && (
       <>
-        {actionNotice && (
-          <div className="workspace-notice" role="status">
-            {actionNotice}
-          </div>
-        )}
         {slice.failed && (
           <div className="workspace-notice" role="alert">
             {copy.readFailed}

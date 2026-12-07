@@ -3153,7 +3153,15 @@ test("the workspace offers an explicit return after the last visible message is 
   pane.scrollTop = 100;
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
   row.getBoundingClientRect = () => new DOMRect(0, -8, 100, 36);
-  expect(screen.getByText("Opening draft…")).toBeTruthy();
+  expect(screen.getByText("Opening draft…").className).toBe(
+    "draft-announcement",
+  );
+  expect(
+    document.querySelector(".draft-opening[inert] .draft-box"),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("textbox", { name: "Message #General…" }),
+  ).toBeNull();
   releaseDraft();
   const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #General…",
@@ -16613,6 +16621,10 @@ test("marking a reply in its mounted thread waits for its own receipt and preser
       expect.any(Function),
     ),
   );
+  expect(pane.getByText("Marking the thread unread…").className).toBe(
+    "post-action-announcement",
+  );
+  expect(thread.querySelector(".thread-view-status")).toBeNull();
   expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
   expect(account.recordChannelUnread).not.toHaveBeenCalled();
   fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));

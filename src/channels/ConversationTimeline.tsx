@@ -77,12 +77,15 @@ function Conversation({
     placement: latest ? "timeline" : "hidden",
   });
   return (
-    <ChannelTimeline
-      {...timeline}
-      messages={outgoing.messages}
-      ownName={outgoing.ownName}
-      localNotice={outgoing.localNotice}
-      renderOutgoing={outgoing.renderOutgoing}
-    />
+    <>
+      <ChannelTimeline
+        {...timeline}
+        messages={outgoing.messages}
+        ownName={outgoing.ownName}
+        localNotice={outgoing.localNotice}
+        renderOutgoing={outgoing.renderOutgoing}
+      />
+      {outgoing.feedback}
+    </>
   );
 }

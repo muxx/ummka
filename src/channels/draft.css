@@ -291,7 +291,7 @@
   cursor: default;
 }
 
-.channel-composer > .workspace-notice[role="status"] {
+.channel-composer > .draft-opening {
   box-sizing: border-box;
   min-block-size: var(--retained-channel-composer-height, 0);
 }

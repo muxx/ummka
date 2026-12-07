@@ -441,7 +441,9 @@ export function PostCollectionPane({
           load={() => void model.loadNewer()}
         />
         {state.removing.length > 0 && (
-          <p role="status">{kind === "all" ? text.removing : text.unpinning}</p>
+          <p className="collection-announcement" role="status">
+            {kind === "all" ? text.removing : text.unpinning}
+          </p>
         )}
         {restore?.index !== undefined && (
           <p
