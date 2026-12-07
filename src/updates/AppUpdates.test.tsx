@@ -216,30 +216,39 @@ test("retries the pinned installation offline and offers a new download when the
   expect(downloadUpdate).toHaveBeenCalledWith("0.1.8");
 });
 
-test("keeps keyboard focus on the same action throughout download", async () => {
-  vi.mocked(checkUpdate).mockResolvedValue(available);
-  let finish!: () => void;
-  vi.mocked(downloadUpdate).mockImplementation(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  mount();
-  const button = await screen.findByRole("button", { name: "Скачать" });
-  button.focus();
-  fireEvent.click(button);
-  await screen.findByText("Загружаем Ummka 0.1.8…");
-  expect(button.getAttribute("aria-disabled")).toBe("true");
-  expect(document.activeElement).toBe(button);
-  fireEvent.click(button);
-  expect(downloadUpdate).toHaveBeenCalledTimes(1);
-  await act(async () => finish());
-  expect(await screen.findByRole("button", { name: "Установить" })).toBe(
-    button,
-  );
-  expect(document.activeElement).toBe(button);
-});
+test.each(["card", "settings"])(
+  "keeps keyboard focus on the same %s action throughout download",
+  async (surface) => {
+    vi.mocked(checkUpdate).mockResolvedValue(available);
+    let finish!: () => void;
+    vi.mocked(downloadUpdate).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    if (surface === "settings")
+      render(
+        <AppUpdates language="ru">
+          <UpdateSettings language="ru" />
+        </AppUpdates>,
+      );
+    else mount();
+    const button = await screen.findByRole("button", { name: "Скачать" });
+    button.focus();
+    fireEvent.click(button);
+    await screen.findByText("Загружаем Ummka 0.1.8…");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(downloadUpdate).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(await screen.findByRole("button", { name: "Установить" })).toBe(
+      button,
+    );
+    expect(document.activeElement).toBe(button);
+  },
+);
 
 test("installation waits for channel and thread drafts, keeping a failed write available for retry", async () => {
   const store = {

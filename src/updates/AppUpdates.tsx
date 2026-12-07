@@ -172,8 +172,10 @@ export function UpdateSettings({
               type="button"
               className="entry-secondary"
               ref={actionRef}
-              disabled={update.refreshing || !notice.run}
-              onClick={() => notice.run?.(saveDrafts)}
+              aria-disabled={update.refreshing || !notice.run || undefined}
+              onClick={() => {
+                if (!update.refreshing) notice.run?.(saveDrafts);
+              }}
             >
               {notice.action}
             </button>
