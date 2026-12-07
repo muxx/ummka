@@ -59,7 +59,6 @@ function changedChannels(notice: WorkspaceNotice) {
 type CatalogTarget = { teamId: string; view: ReadCatalogView };
 export type OpenEventTarget = {
   channelId?: string | null;
-  visibleTimeline?: string | null;
   signal: AbortSignal;
   suppressDesktopNotification: (address: NotificationReadingAddress) => boolean;
   apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
@@ -174,23 +173,13 @@ export function useAccountPostObserver(
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
       if (notice.kind === "posts" || notice.kind === "postActivity") {
-        const activity =
-          notice.kind === "posts" ? postActivity(notice.changes) : notice;
-        const visible =
-          notice.kind === "posts" ? active.current?.visibleTimeline : null;
-        refreshPostChannels(activity.channelIds.filter((id) => id !== visible));
-        if (activity.deletedReply) await applyWorkspace(activity, delivery);
-        if (notice.kind === "posts") {
-          await applyWorkspace(notice, delivery);
-          // Navigation can cancel the visible channel's history read and deliver
-          // this batch to its replacement before the receipt completes.
-          if (
-            visible &&
-            visible !== active.current?.visibleTimeline &&
-            activity.channelIds.includes(visible)
-          )
-            refreshPostChannels([visible]);
+        if (notice.kind === "postActivity" || !notice.activityDelivered) {
+          const activity =
+            notice.kind === "posts" ? postActivity(notice.changes) : notice;
+          refreshPostChannels(activity.channelIds);
+          if (activity.deletedReply) await applyWorkspace(activity, delivery);
         }
+        if (notice.kind === "posts") await applyWorkspace(notice, delivery);
         return;
       }
       if (notice.kind === "profileStatus") {

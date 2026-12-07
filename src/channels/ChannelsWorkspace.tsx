@@ -491,7 +491,6 @@ export function ChannelsWorkspace({
   const eventSlot = events?.active;
   const catalogSlot = events?.catalog;
   const retryEvents = events?.retry;
-  const conversationVisibility = useRef(false);
   const eventThread = useRef<OpenThreadSession | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const linkDestination = useRef<{
@@ -3874,11 +3873,6 @@ export function ChannelsWorkspace({
     const owner = new AbortController();
     const target: OpenEventTarget = {
       channelId: eventChannel,
-      get visibleTimeline() {
-        return channelVisible && conversationVisibility.current
-          ? eventChannel
-          : null;
-      },
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),
@@ -3938,7 +3932,6 @@ export function ChannelsWorkspace({
     eventSlot,
     eventLocation,
     eventChannel,
-    channelVisible,
     retryEvents,
     connection,
     timeline.viewport,
@@ -5278,7 +5271,6 @@ export function ChannelsWorkspace({
       onFocusCapture={retainResultControl}
     >
       <ChannelsFrame
-        conversationVisibility={conversationVisibility}
         compact={compact}
         saveDrafts={saveUpdateDrafts}
         openUpdateSettings={openUpdateSettings}

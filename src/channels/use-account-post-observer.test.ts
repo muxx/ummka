@@ -237,7 +237,7 @@ test("a navigation cancellation rechecks the new target with a fresh signal with
   expect(current.mock.calls[0][1].aborted).toBe(false);
   expect(observe).toHaveBeenCalledOnce();
 });
-test("leaving a channel during post delivery refreshes its sidebar once history switches targets", async () => {
+test("a signed count starts before history finishes and survives navigation without a duplicate read", async () => {
   const { account, observe } = observer();
   const refresh = vi.fn().mockResolvedValue(undefined);
   Object.assign(account, { refreshReadSidebars: refresh });
@@ -249,7 +249,7 @@ test("leaving a channel during post delivery refreshes its sidebar once history 
   const old = new AbortController();
   const entered = latch();
   result.current.active.current = {
-    visibleTimeline: "A",
+    channelId: "A",
     signal: old.signal,
     suppressDesktopNotification: () => false,
     apply: async (_, signal) => {
@@ -278,9 +278,9 @@ test("leaving a channel during post delivery refreshes its sidebar once history 
     owner,
   );
   await entered.wait;
-  expect(refresh).not.toHaveBeenCalled();
+  expect(refresh.mock.calls.map((call) => call[1])).toEqual([["A"]]);
   result.current.active.current = {
-    visibleTimeline: "B",
+    channelId: "B",
     signal: new AbortController().signal,
     suppressDesktopNotification: () => false,
     apply: vi.fn().mockResolvedValue(undefined),
@@ -289,7 +289,7 @@ test("leaving a channel during post delivery refreshes its sidebar once history 
   await receipt;
   expect(refresh.mock.calls.map((call) => call[1])).toEqual([["A"]]);
 });
-test("offscreen activity still refreshes a channel opened after its raw history was filtered out", async () => {
+test("pooled activity refreshes the channel once even if its filtered history arrives later", async () => {
   const { account, observe } = observer();
   const refresh = vi.fn().mockResolvedValue(undefined);
   Object.assign(account, { refreshReadSidebars: refresh });
@@ -300,7 +300,7 @@ test("offscreen activity still refreshes a channel opened after its raw history 
   const [receive, owner] = observe.mock.calls[0];
   const apply = vi.fn<Listener>().mockResolvedValue();
   result.current.active.current = {
-    visibleTimeline: "A",
+    channelId: "A",
     signal: owner,
     suppressDesktopNotification: () => false,
     apply,
@@ -311,6 +311,27 @@ test("offscreen activity still refreshes a channel opened after its raw history 
   );
   expect(refresh.mock.calls.map((call) => call[1])).toEqual([["A"]]);
   expect(apply).not.toHaveBeenCalled();
+  const history = {
+    kind: "posts",
+    activityDelivered: true,
+    changes: [
+      {
+        kind: "created",
+        channelId: "A",
+        rootId: null,
+        postId: "p",
+        audience: { mentioned: null, following: null },
+        notification: {},
+      },
+      { kind: "deleted", channelId: "A", rootId: "root", postId: "reply" },
+    ],
+  } satisfies ChannelEventNotice;
+  await receive(history, owner);
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(apply).toHaveBeenCalledExactlyOnceWith(
+    history,
+    expect.any(AbortSignal),
+  );
 });
 test("a cancelled attempt rejects instead of acknowledging and account replacement aborts only its own observer", async () => {
   const first = observer(),

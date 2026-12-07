@@ -10,7 +10,7 @@ export type {
 } from "./channel-post-event.ts";
 
 export type ChannelHistoryNotice =
-  | { kind: "posts"; changes: ChannelPostChange[] }
+  | { kind: "posts"; changes: ChannelPostChange[]; activityDelivered?: true }
   | {
       kind: "reconcile";
       joinedTeams?: string[];

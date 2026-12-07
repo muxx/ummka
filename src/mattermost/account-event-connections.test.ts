@@ -799,7 +799,7 @@ test("background route retries release per-attempt listeners on the older WebVie
 });
 
 test.each([false, true])(
-  "post batches refresh offscreen marks without delivering offscreen history (history held: %s)",
+  "activity reaches the workspace independently of filtered channel history (history held: %s)",
   async (busy) => {
     let receive!: Parameters<Account["observeChannelEvents"]>[0];
     const owner = new AbortController();
@@ -838,53 +838,73 @@ test.each([false, true])(
       notification: {},
     };
     const shown = { ...other, channelId: "open", postId: "shown" };
+    const raw = {
+      kind: "posts",
+      changes: [shown],
+      activityDelivered: true,
+    } as const;
     try {
       if (busy) {
         await receive({ kind: "posts", changes: [shown] }, owner.signal);
         await vi.waitFor(() =>
-          expect(apply).toHaveBeenCalledWith(
-            { kind: "posts", changes: [shown] },
-            expect.any(AbortSignal),
-          ),
+          expect(apply).toHaveBeenCalledWith(raw, expect.any(AbortSignal)),
         );
       }
+      const deletion = {
+        kind: "deleted" as const,
+        channelId: "open",
+        rootId: "root",
+        postId: "gone",
+      };
       await receive(
         {
           kind: "posts",
-          changes: [
-            other,
-            { ...other, postId: "p2" },
-            ...(busy ? [] : [shown]),
-            {
-              kind: "deleted",
-              channelId: "other",
-              rootId: "root",
-              postId: "gone",
-            },
-          ],
+          changes: [other, { ...other, postId: "p2" }, shown, deletion],
         },
         owner.signal,
       );
-      await vi.waitFor(() =>
-        expect(apply).toHaveBeenCalledWith(
-          { kind: "posts", changes: [shown] },
-          expect.any(AbortSignal),
-        ),
-      );
       const activity = {
         kind: "postActivity",
-        channelIds: ["other"],
+        channelIds: ["other", "open"],
         deletedReply: true,
       };
       await vi.waitFor(() =>
         expect(apply).toHaveBeenCalledWith(activity, expect.any(AbortSignal)),
       );
-      expect(apply.mock.calls.map(([n]) => n)).toEqual([
-        { kind: "reconcile" },
-        ...(busy
-          ? [{ kind: "posts", changes: [shown] }, activity]
-          : [activity, { kind: "posts", changes: [shown] }]),
-      ]);
+      const reply = {
+        kind: "followedThreadsChanged",
+        change: "updated",
+      } as const;
+      const membership = {
+        kind: "followedThreadsChanged",
+        change: "following",
+        threadId: "root",
+        following: false,
+      } as const;
+      await receive(reply, owner.signal);
+      await receive(membership, owner.signal);
+      await vi.waitFor(() =>
+        expect(apply).toHaveBeenCalledWith(membership, expect.any(AbortSignal)),
+      );
+      expect(apply).toHaveBeenCalledWith(reply, expect.any(AbortSignal));
+      if (busy)
+        expect(
+          apply.mock.calls.filter(([n]) => n.kind === "posts"),
+        ).toHaveLength(1);
+      held.resolve();
+      const mixed = {
+        kind: "posts",
+        changes: [shown, deletion],
+        activityDelivered: true,
+      };
+      await vi.waitFor(() =>
+        expect(apply).toHaveBeenCalledWith(mixed, expect.any(AbortSignal)),
+      );
+      expect(
+        apply.mock.calls.filter(
+          ([n]) => n.kind === "postActivity" && n.deletedReply,
+        ),
+      ).toHaveLength(1);
     } finally {
       held.resolve();
       owner.abort();

@@ -95,6 +95,10 @@ function channelViewDelivery(
   const recoveryLimit = 128;
   const activityChannels = new Set<string>();
   let deletedReply = false;
+  const threadActivity = new Map<
+    string,
+    Extract<Notice, { kind: "followedThreadsChanged" }>
+  >();
   let recoverUnreadChannel: string | undefined;
   type Post = Extract<Notice, { kind: "posts" }>["changes"][number];
   const posted = new Map<string, Extract<Post, { kind: "created" }>>();
@@ -149,6 +153,7 @@ function channelViewDelivery(
       clearTimeout(timer);
       backlog.length = 0;
       activityChannels.clear();
+      threadActivity.clear();
       posted.clear();
       changed.clear();
     },
@@ -175,15 +180,22 @@ function channelViewDelivery(
     if (activityPending) return;
     activityPending = true;
     try {
-      while (!stop.aborted && (activityChannels.size || deletedReply)) {
-        const notice = {
-          kind: "postActivity" as const,
-          channelIds: [...activityChannels],
-          deletedReply,
-        };
-        activityChannels.clear();
-        deletedReply = false;
-        await apply(notice, stop);
+      while (!stop.aborted) {
+        if (activityChannels.size || deletedReply) {
+          const notice = {
+            kind: "postActivity" as const,
+            channelIds: [...activityChannels],
+            deletedReply,
+          };
+          activityChannels.clear();
+          deletedReply = false;
+          await apply(notice, stop);
+        }
+        const thread = threadActivity.entries().next().value;
+        if (thread) {
+          threadActivity.delete(thread[0]);
+          await apply(thread[1], stop);
+        } else if (!activityChannels.size && !deletedReply) return;
       }
     } catch (error) {
       recover(error);
@@ -217,7 +229,14 @@ function channelViewDelivery(
           delay = 1000;
           return;
         }
-        await apply(notice, stop);
+        // Every post delivered by this filtered pool has already contributed
+        // its activity, including posts retained during snapshot recovery.
+        await apply(
+          notice.kind === "posts" && viewChannel
+            ? { ...notice, activityDelivered: true }
+            : notice,
+          stop,
+        );
         if (
           notice.kind === "reconcile" &&
           !snapshot &&
@@ -235,15 +254,20 @@ function channelViewDelivery(
     start: drain,
     receive(notice: Notice) {
       if (stop.aborted) return;
+      if (notice.kind === "followedThreadsChanged" && viewChannel) {
+        threadActivity.set(
+          notice.change === "following" ? notice.threadId : "",
+          notice,
+        );
+        void deliverActivity();
+        return;
+      }
       if (notice.kind === "posts" && viewChannel) {
         const channel = viewChannel();
-        // The view observes kept posts itself. Preserve only the activity of discarded history.
-        const outside = postActivity(
-          notice.changes.filter((change) => change.channelId !== channel),
-        );
-        for (const id of outside.channelIds) activityChannels.add(id);
-        deletedReply ||= outside.deletedReply;
-        if (outside.channelIds.length || outside.deletedReply)
+        const activity = postActivity(notice.changes);
+        for (const id of activity.channelIds) activityChannels.add(id);
+        deletedReply ||= activity.deletedReply;
+        if (activity.channelIds.length || activity.deletedReply)
           void deliverActivity();
         const changes = notice.changes.filter(
           (change) => change.channelId === channel,
