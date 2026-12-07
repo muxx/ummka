@@ -33,19 +33,47 @@ function hasServerForm(frame) {
 }
 
 Atspi.init();
-const desktop = Atspi.get_desktop(0);
 const pid = Number(ARGV[0]);
+const desktop = Atspi.get_desktop(0);
 const deadline = GLib.get_monotonic_time() + 30_000_000;
-while (
-  !find(
-    desktop,
-    (frame) =>
-      frame.get_role() === Atspi.Role.FRAME &&
-      frame.get_process_id() === pid &&
-      frame.get_name() === "Ummka" &&
-      hasServerForm(frame),
-  )
-) {
+const context = GLib.MainContext.default();
+// libatspi uses this private domain/code when a WebKit accessible disappears
+// during a synchronous read. Every other error still fails the check.
+const atspiError = GLib.quark_from_string("atspi_error");
+const applicationGone = 0;
+
+function hasPackagedForm() {
+  for (let index = 0; index < desktop.get_child_count(); index++) {
+    const app = desktop.get_child_at_index(index);
+    if (!app || app.get_process_id() !== pid) continue;
+    const match = find(
+      app,
+      (frame) =>
+        frame.get_role() === Atspi.Role.FRAME &&
+        frame.get_process_id() === pid &&
+        frame.get_name() === "Ummka" &&
+        hasServerForm(frame),
+    );
+    if (match) return true;
+  }
+  return false;
+}
+
+while (true) {
+  while (context.pending() && GLib.get_monotonic_time() < deadline) {
+    context.iteration(false);
+  }
+  try {
+    if (hasPackagedForm()) break;
+  } catch (error) {
+    if (
+      !(
+        error instanceof GLib.Error &&
+        error.matches(atspiError, applicationGone)
+      )
+    )
+      throw error;
+  }
   if (GLib.get_monotonic_time() >= deadline) {
     throw new Error("Missing server connection form in the packaged window");
   }
