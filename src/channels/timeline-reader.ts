@@ -404,8 +404,9 @@ export function createTimelineReader(
           }
         }
       } catch (error) {
-        if (signal.aborted || pending) return;
+        if (signal.aborted) return;
         prefetchFailed = true;
+        if (pending) return;
         const failure = workspaceFailure(error, "network");
         if (
           failure === "forbidden" ||
@@ -730,6 +731,7 @@ export function createTimelineReader(
     return state.page?.gapsBefore?.includes(postId) ? postId : direction;
   }
   function failEdge(edge: Edge, reason: HistoryPageFailure) {
+    if (edge.direction === "newer") prefetchFailed = true;
     publish({
       ...state,
       edges: {
@@ -747,6 +749,7 @@ export function createTimelineReader(
       online === undefined
     )
       return;
+    const resumesPrefetch = edge?.direction === "newer" && prefetchFailed;
     const after = interruptPrefetch(
       edge?.direction === "newer" ? state.page?.posts[0]?.id : undefined,
     );
@@ -821,7 +824,7 @@ export function createTimelineReader(
         );
         if (signal.aborted) return;
         if (result.status === "ready") {
-          if (direction === "newer") prefetchFailed = false;
+          if (resumesPrefetch) prefetchFailed = false;
           if (reprojectVisiblePage()) return;
           const edges = { ...state.edges };
           delete edges[edgeKey(edge)];
@@ -1091,13 +1094,12 @@ export function createTimelineReader(
             source &&
             (pending?.controller.signal === source ||
               (prefetch?.controller.signal === source &&
-                !posts?.some(
-                  (post) =>
-                    post.kind === "remove" &&
-                    state.page?.posts.some(
-                      (visible) =>
-                        visible.id === post.id || visible.rootId === post.id,
-                    ),
+                !posts?.some((post) =>
+                  state.page?.posts.some(
+                    (visible) =>
+                      visible.id === post.id ||
+                      (post.kind === "remove" && visible.rootId === post.id),
+                  ),
                 )))
           )
             return;
@@ -1154,6 +1156,8 @@ export function createTimelineReader(
       checkSavedEnd();
       if (pending?.request === "latest") {
         if (!next) pending.controller.abort();
+        if (state.page)
+          publish({ ...state, status: next ? "ready" : "offline" });
         return;
       }
       const activeEdge = pending?.request;
@@ -1245,6 +1249,7 @@ export function createTimelineReader(
         pending?.request === "latest"
       )
         return null;
+      const verifyOnline = online;
       interruptPrefetch();
       checkingSavedCounts?.abort();
       pending?.controller.abort();
@@ -1261,7 +1266,7 @@ export function createTimelineReader(
       if (Object.keys(state.edges).length || state.status === "refreshing")
         publish({ ...state, edges: {}, status: online ? "ready" : "offline" });
       try {
-        if (online && !prefetchedEnd) {
+        if (verifyOnline && !prefetchedEnd) {
           const result = await account.refreshChannelHistory(
             { ...scope, kind: "latest", perPage: channelPageSize },
             signal,
@@ -1277,7 +1282,7 @@ export function createTimelineReader(
               time: result.firstInaccessiblePostTime,
             });
         }
-        const page = online
+        const page = verifyOnline
           ? (
               await readCommittedTimeline(
                 account,
@@ -1289,7 +1294,7 @@ export function createTimelineReader(
             ).page
           : await readSavedTimelineEnd(account, scope, previous, signal);
         signal.throwIfAborted();
-        if (!page?.posts.length || (online && page.newer.kind !== "end"))
+        if (!page?.posts.length || (verifyOnline && page.newer.kind !== "end"))
           return null;
         // The route may still have a Back destination. Release only this
         // reader's focused window so late refreshes cannot land on it again.
@@ -1297,7 +1302,7 @@ export function createTimelineReader(
         restored = undefined;
         returnPlace = undefined;
         paged = true;
-        prefetchedEnd ||= online;
+        prefetchedEnd ||= verifyOnline;
         publish({
           ...state,
           status: online ? "ready" : "offline",

@@ -2354,3 +2354,79 @@ test("starts a fresh foreground page if hiding cancelled the shared prefetch", a
   expect(view.result.current.edges.newer).toBeUndefined();
   expect(view.result.current.page?.posts).toEqual([...posts].reverse());
 });
+
+test("reconnecting during a saved jump lands offline's target and resumes prefetch", async () => {
+  const { native, posts, save, visit, requests } = catchUpHistory(127);
+  save(72);
+  const channel = open(native, { visit, online: false, visible: true });
+  await waitFor(() => expect(channel.result.current.savedNewer).toBe(true));
+  const read = native.readChannelWindow.getMockImplementation();
+  const savedQuery = deferred<void>();
+  native.readChannelWindow.mockImplementationOnce(async (query) => {
+    expect(query.kind).toBe("latest");
+    await savedQuery.promise;
+    return read?.(query) ?? null;
+  });
+  const result = channel.result.current.loadLatest(
+    new AbortController().signal,
+  );
+  channel.rerender({ visit, online: true, visible: true });
+  await act(async () => {
+    savedQuery.resolve();
+    expect(await result).toBe(posts[71].id);
+  });
+  expect(channel.result.current.status).toBe("ready");
+  expect(channel.result.current.page?.posts[0]?.id).toBe(posts[71].id);
+  await waitFor(() => expect(requests()).toEqual([posts[71].id]));
+});
+
+test("a failed shared request pauses prefetch until another edge read", async () => {
+  const { native, posts, visit, hold, held, requests, save } =
+    catchUpHistory(5);
+  hold();
+  const channel = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  let edge: Promise<void> | undefined;
+  act(() => {
+    edge = channel.result.current.loadEdge("newer", posts[2].id);
+  });
+  await act(async () => {
+    held.reject(denied(503));
+    await edge;
+  });
+  expect(channel.result.current.edges.newer).toMatchObject({
+    status: "error",
+    reason: "server",
+  });
+  expect(requests()).toEqual([posts[1].id]);
+  native.refreshChannelHistory.mockImplementationOnce(async () => {
+    save(posts.length);
+    return { kind: "applied" };
+  });
+  await act(async () => channel.result.current.loadEdge("newer", posts[2].id));
+  expect(requests()).toEqual([posts[1].id, posts[1].id]);
+  expect(channel.result.current.page?.posts).toEqual([...posts].reverse());
+});
+
+test("a prefetch publication updates the body of a row already revealed from SQLite", async () => {
+  const { native, posts, visit, hold, held, requests, save } =
+    catchUpHistory(5);
+  hold();
+  const channel = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  const source = native.refreshChannelHistory.mock.lastCall?.[1];
+  save(3);
+  await act(async () => channel.result.current.loadEdge("newer", posts[2].id));
+  expect(channel.result.current.page?.posts[0]?.message).toBe("Post 2");
+  channel.result.current.viewport.current = viewport([posts[2].id]);
+  posts[2] = {
+    ...posts[2],
+    message: "Edited",
+    updateAt: posts[2].updateAt + 1,
+  };
+  await act(async () =>
+    native.notify(channelId, source, [{ ...posts[2], kind: "save" }]),
+  );
+  expect(channel.result.current.page?.posts[0]?.message).toBe("Edited");
+  await act(async () => held.resolve());
+});
