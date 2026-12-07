@@ -1,5 +1,5 @@
 use super::{CredentialError, CredentialStore, Removal};
-use crate::history::{AccountHistory, HistoryDatabase, originals::OriginalLocations};
+use crate::history::AccountHistory;
 use crate::rest::is_mattermost_id;
 use crate::sessions::{Account, SessionToken, validate_installation};
 use core_foundation::base::TCFType;
@@ -58,14 +58,6 @@ impl MacCredentialStore {
         })
     }
 
-    fn originals(&self, account: &Account) -> Result<OriginalLocations, CredentialError> {
-        Ok(OriginalLocations::new(
-            self.private_root()?,
-            &self.cache,
-            account,
-        ))
-    }
-
     fn private_root(&self) -> Result<&Path, CredentialError> {
         self.writer
             .parent()
@@ -119,10 +111,7 @@ impl MacCredentialStore {
                 return Ok(Removal::Superseded);
             }
             Ok((_, item)) => {
-                HistoryDatabase::purge_account(self.private_root()?, account)?;
-                self.originals(account)?
-                    .purge()
-                    .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
+                super::files::remove(self.private_root()?, &self.cache, account)?;
                 // The safe item's delete method discards OSStatus. The owned item is live through the call.
                 unsafe { SecKeychainItemDelete(item.as_concrete_TypeRef()) }
             }
@@ -152,15 +141,7 @@ impl CredentialStore for MacCredentialStore {
         let _guard = self.write_guard()?;
         let ids = self.account_ids(account.installation())?;
         super::allow_account(account, &ids)?;
-        HistoryDatabase::retire_existing(self.private_root()?, account, !ids.is_empty())?;
-        // The platform writer excludes a new history binding until old reservations are retired.
-        let originals = self.originals(account)?;
-        if ids.is_empty() {
-            originals.purge()
-        } else {
-            originals.retire()
-        }
-        .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
+        super::files::prepare_login(self.private_root()?, &self.cache, account, !ids.is_empty())?;
         let service = self.service(account.installation());
         match self
             .keychain
