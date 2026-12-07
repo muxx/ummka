@@ -30,6 +30,7 @@ pub mod sessions;
 
 pub use rest_ipc::draft_files;
 mod system_presentation;
+mod update_statistics;
 #[cfg(any(feature = "webview-check", test))]
 mod webview_check_output;
 #[cfg(target_os = "macos")]
@@ -90,6 +91,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
         .manage(sessions)
         .manage(channels_links::ChannelsLinks::default())
         .invoke_handler(tauri::generate_handler![
+            update_statistics::update_statistics_identity,
             #[cfg(target_os = "macos")]
             window_chrome::read_desktop_window_chrome,
             #[cfg(target_os = "macos")]

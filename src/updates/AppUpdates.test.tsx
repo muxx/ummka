@@ -1,3 +1,4 @@
+import * as core from "@tauri-apps/api/core";
 import {
   act,
   cleanup,
@@ -7,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChannelsFrame } from "../channels/ChannelsFrame";
@@ -29,7 +31,12 @@ import {
   type Offer,
   openInstallSettings,
 } from "./client";
+import * as telemetry from "./telemetry";
 
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof core>()),
+  invoke: vi.fn(),
+}));
 vi.mock("../build-platform", () => ({
   isAndroid: true,
   isMobile: true,
@@ -86,6 +93,8 @@ test("an arriving release leaves focus in the editor and stays dismissed until t
   expect(screen.queryByText("Ummka 0.1.8")).toBeNull();
   click("Проверить сейчас");
   await screen.findByText("Ummka 0.1.8");
+  expect(checkUpdate).toHaveBeenNthCalledWith(1, "automatic");
+  expect(checkUpdate).toHaveBeenNthCalledWith(2, "manual");
   expect((editor as HTMLTextAreaElement).value).toBe("Черновик");
 });
 test("a daily refresh keeps keyboard focus on the existing offer", async () => {
@@ -543,4 +552,95 @@ test("starting installation in Settings restores the dismissed card through fail
   await act(async () => fail(Error("installation failed")));
   fireEvent.click(await visible.findByRole("button", { name: "Retry" }));
   await waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(2));
+});
+
+test("reopening App settings during opt-out shows the pending save and its result", async () => {
+  const configured = vi
+    .spyOn(telemetry, "statisticsConfigured", "get")
+    .mockReturnValue(true);
+  let finish!: () => void;
+  vi.mocked(core.invoke).mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  vi.mocked(checkUpdate).mockResolvedValue(null);
+  const app = (show: boolean) => (
+    <AppUpdates language="en">
+      {show && <UpdateSettings language="en" />}
+    </AppUpdates>
+  );
+  try {
+    const view = render(app(true));
+    fireEvent.click(screen.getByRole("checkbox"));
+    view.rerender(app(false));
+    view.rerender(app(true));
+    const box = screen.getByRole<HTMLInputElement>("checkbox");
+    expect(box.getAttribute("aria-disabled")).toBe("true");
+    expect(box.checked).toBe(true);
+    await act(async () => finish());
+    expect(box.hasAttribute("aria-disabled")).toBe(false);
+    expect(box.checked).toBe(false);
+    expect(telemetry.sharesUpdateStatistics()).toBe(false);
+  } finally {
+    localStorage.clear();
+    configured.mockRestore();
+  }
+});
+
+test("the app usage setting persists opt-out and manual updates remain available", async () => {
+  const user = userEvent.setup();
+  let rejectSave!: (error: Error) => void;
+  vi.mocked(core.invoke)
+    .mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        rejectSave = reject;
+      }),
+    )
+    .mockResolvedValue(null);
+  const configured = vi
+    .spyOn(telemetry, "statisticsConfigured", "get")
+    .mockReturnValue(true);
+  vi.mocked(checkUpdate).mockResolvedValue(null);
+  try {
+    render(
+      <AppUpdates language="en">
+        <UpdateSettings language="en" />
+      </AppUpdates>,
+    );
+    const box = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "Share app usage analytics",
+    });
+    expect(box.checked).toBe(true);
+    box.focus();
+    await user.keyboard(" ");
+    expect(box.disabled).toBe(false);
+    expect(box.getAttribute("aria-disabled")).toBe("true");
+    await user.keyboard(" ");
+    expect(core.invoke).toHaveBeenCalledTimes(1);
+    await act(async () => rejectSave(Error("Cannot remove identity")));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not save this setting.",
+    );
+    expect(box.checked).toBe(true);
+    expect(box.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(box);
+    await user.keyboard(" ");
+    await waitFor(() => expect(box.checked).toBe(false));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(telemetry.sharesUpdateStatistics()).toBe(false);
+    await waitFor(() => expect(checkUpdate).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    await waitFor(() => expect(checkUpdate).toHaveBeenCalledWith("manual"));
+    cleanup();
+    render(
+      <AppUpdates language="en">
+        <UpdateSettings language="en" />
+      </AppUpdates>,
+    );
+    expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
+  } finally {
+    localStorage.clear();
+    configured.mockRestore();
+  }
 });

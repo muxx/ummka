@@ -24,6 +24,11 @@ import {
   nativeUpdateMenu,
   openInstallSettings,
 } from "./client";
+import {
+  setUpdateStatistics,
+  sharesUpdateStatistics,
+  statisticsConfigured,
+} from "./telemetry";
 import "./updates.css";
 
 const words = {
@@ -101,7 +106,13 @@ type Notice = {
   action?: string;
   run?: (saveDrafts?: SaveUpdateDrafts) => void;
 };
+type StatisticsSetting = {
+  enabled: boolean;
+  status: "idle" | "saving" | "failed";
+};
 const Updates = createContext<{
+  statistics: StatisticsSetting;
+  saveStatistics: (enabled: boolean) => Promise<void>;
   manual: () => void;
   dismiss: () => void;
   notice: Notice | null;
@@ -166,6 +177,41 @@ export function UpdateSettings({
             >
               {notice.action}
             </button>
+          )}
+          {statisticsConfigured && (
+            <>
+              <label
+                className="settings-check"
+                data-saving={update.statistics.status === "saving" || undefined}
+              >
+                <input
+                  type="checkbox"
+                  checked={update.statistics.enabled}
+                  aria-disabled={
+                    update.statistics.status === "saving" || undefined
+                  }
+                  onChange={(event) => {
+                    if (update.statistics.status !== "saving")
+                      void update.saveStatistics(event.currentTarget.checked);
+                  }}
+                />{" "}
+                {ru
+                  ? "Отправлять аналитику использования приложения"
+                  : "Share app usage analytics"}
+              </label>
+              <p>
+                {ru
+                  ? "Статистика по версиям приложения и операционным системам. Данные аккаунта и переписка не отправляются."
+                  : "Usage statistics by app version and operating system. Account details and conversations are never sent."}
+              </p>
+              {update.statistics.status === "failed" && (
+                <p role="alert">
+                  {ru
+                    ? "Не удалось сохранить настройку."
+                    : "Could not save this setting."}
+                </p>
+              )}
+            </>
           )}
         </>
       )}
@@ -441,6 +487,19 @@ function UpdateProvider({
   language: EntryLanguage;
   children: ReactNode;
 }) {
+  const [statistics, setStatistics] = useState<StatisticsSetting>(() => ({
+    enabled: sharesUpdateStatistics(),
+    status: "idle",
+  }));
+  async function saveStatistics(enabled: boolean) {
+    setStatistics((previous) => ({ ...previous, status: "saving" }));
+    try {
+      await setUpdateStatistics(enabled);
+      setStatistics({ enabled, status: "idle" });
+    } catch {
+      setStatistics((previous) => ({ ...previous, status: "failed" }));
+    }
+  }
   const [versionOffered, setVersionOffered] = useState("");
   const [phase, setPhase] = useState<Phase | null>("checking");
   const [visible, setVisible] = useState(false);
@@ -482,7 +541,7 @@ function UpdateProvider({
     if (manual) setPhase("checking");
     setRefreshing(true);
     try {
-      const result = await checkUpdate();
+      const result = await checkUpdate(manual ? "manual" : "automatic");
       downloaded.current = result?.downloaded ?? false;
       setVersionOffered(result?.version ?? "");
       if (result?.readOnlyVolume) setPhase("moveApp");
@@ -616,6 +675,8 @@ function UpdateProvider({
   return (
     <Updates.Provider
       value={{
+        statistics,
+        saveStatistics,
         manual,
         dismiss,
         installing,
