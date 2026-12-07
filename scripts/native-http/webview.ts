@@ -4884,7 +4884,6 @@ export function webviewServers(
         "scoped-channel-join",
         "scoped-channel-join",
         "scoped-channel-leave",
-        "scoped-channel-leave",
         "own-team-join",
         "own-team-leave",
         "member-add",

@@ -47,7 +47,7 @@ impl super::AccountHistory {
             )?;
             if member {
                 let restored = tx.execute(
-                    "UPDATE channel_membership_change SET departed=0, empty_revision=lower(hex(randomblob(16)))
+                    "UPDATE channel_membership_change SET departed=0, departed_team=NULL, departed_order=NULL, empty_revision=lower(hex(randomblob(16)))
                      WHERE channel_id=?1 AND departed=1",
                     [channel],
                 )?;
