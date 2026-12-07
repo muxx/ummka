@@ -186,10 +186,7 @@ async fn read_stored_document(
             let Some(visible) = history.read_post(&post)? else {
                 return Ok(None);
             };
-            if history
-                .document_access_revision(&visible.channel_id, &post)?
-                .is_none()
-            {
+            if !history.can_read_document(&visible.channel_id, &post, None)? {
                 return Ok(Some(false));
             }
             Ok(visible.text_attachment(&file))
@@ -197,16 +194,20 @@ async fn read_stored_document(
     };
     // A file opened from a panel or draft may have no local post. Its signed
     // descriptor authorizes this read while the channel visibility stays current.
-    let channel_access = |channel: String| {
+    let channel_access = |channel: String, started: i64| {
         let post = post_id.clone().unwrap_or_default();
         owner.with_history(accounts, move |history| {
-            history.document_access_revision(&channel, &post)
+            history.can_read_document(&channel, &post, Some(started))
         })
     };
     let confirmed = match authorize().await.map_err(|_| Error::Unavailable)? {
         Some(true) => None,
         Some(false) => return Err(Error::Unavailable),
         None if online => {
+            let started = owner
+                .with_history(accounts, |history| history.document_read_observation())
+                .await
+                .map_err(|_| Error::Unavailable)?;
             let info = owner
                 .http
                 .viewer_file(post_id.as_deref().unwrap_or_default(), &file_id, cancel)
@@ -222,11 +223,13 @@ async fn read_stored_document(
             ) {
                 return Err(Error::Unavailable);
             }
-            let proof = channel_access(info.channel.clone())
+            if !channel_access(info.channel.clone(), started)
                 .await
                 .map_err(|_| Error::Unavailable)?
-                .ok_or(Error::Unavailable)?;
-            Some((info.channel, proof))
+            {
+                return Err(Error::Unavailable);
+            }
+            Some((info.channel, started))
         }
         None => return Err(Error::Unavailable),
     };
@@ -248,19 +251,17 @@ async fn read_stored_document(
             .ok_or(Error::Unavailable)?
     };
     let content = read_text(tokio::fs::File::from_std(file)).await?;
-    let still_visible = match authorize().await.map_err(|_| Error::Unavailable)? {
-        Some(allowed) => allowed,
-        None => match confirmed {
-            Some((channel, proof)) => {
-                channel_access(channel)
-                    .await
-                    .map_err(|_| Error::Unavailable)?
-                    == Some(proof)
-            }
-            None => false,
-        },
+    let local = authorize().await.map_err(|_| Error::Unavailable)?;
+    if local == Some(false) {
+        return Err(Error::Unavailable);
+    }
+    let visible = match confirmed {
+        Some((channel, started)) => channel_access(channel, started)
+            .await
+            .map_err(|_| Error::Unavailable)?,
+        None => local == Some(true),
     };
-    if !still_visible {
+    if !visible {
         return Err(Error::Unavailable);
     }
     Ok(content)

@@ -339,9 +339,6 @@ async fn pending_text_reads_honor_channel_post_and_thread_revocations() {
     // A reply may be cached, or the file descriptor may be the only local evidence.
     for cached in [true, false] {
         for deleted in [None, Some(POST), Some(ROOT)] {
-            if !cached && deleted == Some(ROOT) {
-                continue; // Only a stored reply identifies its root.
-            }
             let (f, server) = network_fixture().await;
             if cached {
                 f.store_post(
@@ -385,4 +382,29 @@ async fn pending_text_reads_honor_channel_post_and_thread_revocations() {
             ));
         }
     }
+}
+
+#[tokio::test]
+async fn descriptor_cannot_confirm_a_read_started_before_a_channel_deletion() {
+    let (f, server) = network_fixture().await;
+    let operation = f.operation();
+    let serve = async {
+        let mut metadata = server.request(&format!("files/{FILE}/info")).await;
+        session(&f.view(), f.rid)
+            .unwrap()
+            .with_history(&f.window.state::<AccountSessions>(), |history| {
+                history.revoke_deleted_bodies(&[(CHANNEL.into(), ROOT.into())])
+            })
+            .await
+            .unwrap();
+        let info = json!({"id":FILE,"post_id":POST,"channel_id":CHANNEL,
+                          "name":"notes.md","mime_type":"text/markdown"});
+        respond(&mut metadata, &info.to_string()).await;
+    };
+    let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(f.read(true, operation), serve)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(read, Err(Error::Unavailable)));
 }

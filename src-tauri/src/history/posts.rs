@@ -94,12 +94,6 @@ pub enum ChannelEventDetails {
     },
 }
 
-#[derive(PartialEq, Eq)]
-pub(crate) struct DocumentAccessRevision {
-    membership: Option<String>,
-    deletion: i64,
-}
-
 /// Only invalidation markers are read by the native card source selector.
 pub(crate) struct CardImageVisibility {
     pub(crate) membership_revision: Option<String>,
@@ -1082,19 +1076,24 @@ impl AccountHistory {
         })
     }
 
-    pub(crate) fn document_access_revision(
+    pub(crate) fn document_read_observation(&mut self) -> Result<i64, HistoryError> {
+        self.read(|tx| Ok(reactions::projection(tx).optional()?.unwrap_or_default()))
+    }
+
+    pub(crate) fn can_read_document(
         &mut self,
         channel: &str,
         post: &str,
-    ) -> Result<Option<DocumentAccessRevision>, HistoryError> {
+        descriptor_started: Option<i64>,
+    ) -> Result<bool, HistoryError> {
         self.read(|tx| {
             if channel_post_revoked(tx, channel, post)? {
-                return Ok(None);
+                return Ok(false);
             }
-            Ok(Some(DocumentAccessRevision {
-                membership: membership_revision(tx, channel)?,
-                deletion: deletion_revision(tx, channel)?,
-            }))
+            if let Some(started) = descriptor_started {
+                return Ok(last_channel_invalidation(tx, channel)?.is_none_or(|at| at <= started));
+            }
+            Ok(true)
         })
     }
 
