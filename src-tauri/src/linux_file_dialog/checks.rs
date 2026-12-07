@@ -2,6 +2,43 @@ use gtk::prelude::*;
 use std::{future::Future, path::Path, process::Command, time::Duration};
 use tauri::WebviewWindowBuilder;
 
+pub(crate) async fn on_chooser(
+    window: &tauri::WebviewWindow,
+    action: impl FnOnce(gtk::FileChooserDialog) + Send + 'static,
+) {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let owner = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let parent = owner.gtk_window().unwrap().upcast::<gtk::Window>();
+            let mut pending = Some((action, send));
+            gtk::glib::timeout_add_local(Duration::from_millis(10), move || {
+                // Include hidden toplevels: the previous chooser must have been destroyed.
+                let owned: Vec<_> = gtk::Window::list_toplevels()
+                    .into_iter()
+                    .filter_map(|w| w.downcast::<gtk::FileChooserDialog>().ok())
+                    .filter(|w| w.transient_for().as_ref() == Some(&parent))
+                    .collect();
+                let Some(visible) = owned.iter().find(|dialog| dialog.is_mapped()) else {
+                    return gtk::glib::ControlFlow::Continue;
+                };
+                let (action, send) = pending.take().unwrap();
+                let count = owned.len();
+                if count == 1 {
+                    action(visible.clone());
+                }
+                let _ = send.send(count);
+                gtk::glib::ControlFlow::Break
+            });
+        })
+        .unwrap();
+    let count = tokio::time::timeout(Duration::from_secs(8), receive)
+        .await
+        .expect("mapped GTK file chooser")
+        .unwrap();
+    assert_eq!(count, 1, "a previous GTK chooser is still registered");
+}
+
 pub(crate) fn xdotool(args: &[&str]) -> String {
     let output = Command::new("timeout")
         .arg("12")

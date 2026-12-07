@@ -1,5 +1,5 @@
 use super::*;
-use crate::linux_file_dialog::FileDialogOwner;
+use crate::linux_file_dialog::{FileDialogOwner, destroy_dialog};
 use gtk::{FileChooserAction, FileChooserDialog, ResponseType, glib, prelude::*};
 use std::{cell::RefCell, path::PathBuf};
 
@@ -69,9 +69,7 @@ pub(super) fn show<R: Runtime>(
                     }
                     _ => Err(PresentationError::Unavailable),
                 };
-                panel.hide();
-                // The instance is no longer presented. close() may emit another signal.
-                panel.close();
+                destroy_dialog(panel);
                 ACTIVE.deliver(id, result);
             });
             dialog.connect_destroy(move |_| {
@@ -88,8 +86,7 @@ pub(super) fn show<R: Runtime>(
 pub(super) fn dismiss<R: Runtime>(app: &AppHandle<R>, id: Uuid) {
     let _ = app.run_on_main_thread(move || {
         if let Some(dialog) = take_dialog(id) {
-            dialog.hide();
-            dialog.close();
+            destroy_dialog(&dialog);
         }
     });
 }

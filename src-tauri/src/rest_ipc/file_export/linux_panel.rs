@@ -1,5 +1,5 @@
 use super::{ExportError, destination::PickedFile};
-use crate::linux_file_dialog::FileDialogOwner;
+use crate::linux_file_dialog::{FileDialogOwner, destroy_dialog};
 use gtk::{glib, prelude::*};
 use tauri::{Runtime, Window};
 use tokio::sync::oneshot;
@@ -35,8 +35,7 @@ async fn pick(parent: &gtk::Window, name: Option<String>, cancel: &CancellationT
         response = dialog.run_future() => response == gtk::ResponseType::Accept,
     };
     let path = dialog.filename();
-    dialog.hide();
-    dialog.close();
+    destroy_dialog(&dialog);
     if !accepted {
         return Ok(None);
     }
@@ -77,8 +76,7 @@ async fn confirm_replacement(
         () = cancel.cancelled() => false,
         response = dialog.run_future() => response == gtk::ResponseType::Accept,
     };
-    dialog.hide();
-    dialog.close();
+    destroy_dialog(&dialog);
     replace
 }
 

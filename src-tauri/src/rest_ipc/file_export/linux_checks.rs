@@ -1,5 +1,5 @@
 use super::panel;
-use crate::linux_file_dialog::checks::{choose_file, modal_child, run_window, xdotool};
+use crate::linux_file_dialog::checks::{choose_file, modal_child, on_chooser, run_window, xdotool};
 use crate::{
     device_document::{DocumentInfo, SelectedDocument, picker},
     rest::RestConnection,
@@ -11,7 +11,7 @@ use crate::{
     sessions::fixture::{TestVault, using},
 };
 use gtk::prelude::*;
-use std::{future::ready, sync::Arc, time::Duration};
+use std::{future::ready, sync::Arc};
 use tauri::{Manager, Webview};
 use tokio_util::sync::CancellationToken;
 
@@ -133,40 +133,6 @@ fn draft_save_uses_gtk_and_keeps_the_selection_scoped() {
     run_window(exercise);
 }
 
-// GTK reports the owner on both backends. Wayland has no global X11 window IDs.
-async fn wait_for_wayland_dialog(window: &tauri::WebviewWindow) {
-    let (send, receive) = tokio::sync::oneshot::channel();
-    let mut send = Some(send);
-    let handle = window.clone();
-    window
-        .run_on_main_thread(move || {
-            let owner = handle.gtk_window().unwrap();
-            assert_eq!(
-                WidgetExt::display(&owner).type_().name(),
-                "GdkWaylandDisplay"
-            );
-            gtk::glib::timeout_add_local(Duration::from_millis(10), move || {
-                let visible = gtk::Window::list_toplevels()
-                    .into_iter()
-                    .filter_map(|w| w.downcast::<gtk::FileChooserDialog>().ok())
-                    .any(|w| {
-                        w.is_visible() && w.transient_for().as_ref() == Some(owner.upcast_ref())
-                    });
-                if visible {
-                    let _ = send.take().unwrap().send(());
-                    gtk::glib::ControlFlow::Break
-                } else {
-                    gtk::glib::ControlFlow::Continue
-                }
-            });
-        })
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(8), receive)
-        .await
-        .expect("visible owned Wayland dialog")
-        .unwrap();
-}
-
 #[test]
 #[ignore = "requires the isolated headless Wayland display"]
 fn closing_the_wayland_picker_releases_its_parent() {
@@ -177,7 +143,13 @@ fn closing_the_wayland_picker_releases_its_parent() {
             let (saving, ()) = tokio::join!(
                 panel::choose(view.window(), Some("test.bin".into()), &cancel),
                 async {
-                    wait_for_wayland_dialog(&window).await;
+                    on_chooser(&window, |dialog| {
+                        assert_eq!(
+                            WidgetExt::display(&dialog).type_().name(),
+                            "GdkWaylandDisplay"
+                        );
+                    })
+                    .await;
                     let picking =
                         picker::pick(&window, picker::SelectionMode::Multiple, &cancel).await;
                     assert!(matches!(picking, Err(picker::PresentationError::Busy)));
@@ -190,7 +162,13 @@ fn closing_the_wayland_picker_releases_its_parent() {
             let (opening, ()) = tokio::join!(
                 picker::pick(&window, picker::SelectionMode::Multiple, &cancel),
                 async {
-                    wait_for_wayland_dialog(&window).await;
+                    on_chooser(&window, |dialog| {
+                        assert_eq!(
+                            WidgetExt::display(&dialog).type_().name(),
+                            "GdkWaylandDisplay"
+                        );
+                    })
+                    .await;
                     let saving =
                         panel::choose(view.window(), Some("test.bin".into()), &cancel).await;
                     assert!(matches!(saving, Err(super::ExportError::Busy)));

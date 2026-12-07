@@ -2,7 +2,7 @@
 #[cfg(test)]
 pub(crate) mod checks;
 
-use gtk::Window;
+use gtk::{Dialog, Window, prelude::*};
 use std::{cell::RefCell, collections::HashSet};
 
 thread_local! {
@@ -21,4 +21,11 @@ impl Drop for FileDialogOwner {
     fn drop(&mut self) {
         OWNERS.with_borrow_mut(|owners| owners.remove(&self.0));
     }
+}
+
+/// Tear down an owned dialog on the GTK thread before presenting a successor.
+/// Callers must finish reading the response and never access the widget again.
+pub(crate) fn destroy_dialog(dialog: &impl IsA<Dialog>) {
+    // close() queues a delete event that a new modal grab can prevent.
+    unsafe { dialog.as_ref().destroy() }
 }

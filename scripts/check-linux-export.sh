@@ -30,3 +30,5 @@ done
 if [ ! -S "$XDG_RUNTIME_DIR/export-test" ]; then cat "$fixture/weston.log"; exit 1; fi
 GDK_BACKEND=wayland WAYLAND_DISPLAY=export-test dbus-run-session -- timeout 30 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib \
     rest_ipc::file_export::linux_checks::closing_the_wayland_picker_releases_its_parent -- --ignored --exact
+GDK_BACKEND=wayland WAYLAND_DISPLAY=export-test dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib \
+    device_document::picker::linux_checks::open_and_cancel_local_documents -- --ignored --exact
