@@ -472,7 +472,7 @@ export function AppUpdates({
   language: EntryLanguage;
   children: ReactNode;
 }) {
-  if (!updatesFromGitHub || !(usesMacOSOverlay || isAndroid)) return children;
+  if (!updatesFromGitHub) return children;
   return <UpdateProvider language={language}>{children}</UpdateProvider>;
 }
 const day = 24 * 60 * 60 * 1000;

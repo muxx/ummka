@@ -6,7 +6,7 @@ export type UpdateCheckMode = "automatic" | "manual";
 
 const storageKey = "ummka.update-statistics";
 export const statisticsConfigured = Boolean(
-  import.meta.env.VITE_POSTHOG_PROJECT_TOKEN,
+  import.meta.env.UMMKA_POSTHOG_PROJECT_TOKEN,
 );
 
 export function sharesUpdateStatistics() {
@@ -23,7 +23,7 @@ export function setUpdateStatistics(enabled: boolean) {
 }
 
 export async function captureUpdateCheck(mode: UpdateCheckMode) {
-  const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN;
+  const token = import.meta.env.UMMKA_POSTHOG_PROJECT_TOKEN;
   if (!token) return;
   let distinctId = localStorage.getItem(storageKey);
   if (distinctId === "off") return;
