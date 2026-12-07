@@ -616,11 +616,7 @@ pub(crate) async fn update_own_notification<R: Runtime>(
     use crate::rest::account_notifications::NotificationError;
     let owner = session(&webview, rid)
         .map_err(|_| NotificationError::Transport(TransportError::SessionUnavailable))?;
-    tokio::select! {
-        biased;
-        _ = owner.lifetime.cancelled() => Err(NotificationError::Transport(TransportError::SessionUnavailable)),
-        result = owner.http.update_own_notification(change) => result,
-    }
+    owner.http.update_own_notification(change).await
 }
 
 #[cfg(all(test, desktop))]

@@ -7,18 +7,37 @@ export function accountNotificationFixture() {
   const props: Record<string, string> = {
     desktop: "mention",
     email: "true",
+    mention_keys: "ops, releases",
     desktop_sound: "true",
     desktop_notification_sound: "Upstairs",
     "plugin.fixture": "unchanged",
   };
   let refuse = true;
   let interval: unknown;
-  const expectedIntervals = ["0", "0", "900"];
+  const expectedIntervals = ["0", "0", "0", "900"];
   let refuseFirstEmail = true;
+  let refuseVerification = true;
+  let markReceived!: () => void;
+  let finishWrite!: () => void;
+  const received = new Promise<void>((resolve) => {
+    markReceived = resolve;
+  });
+  const release = new Promise<void>((resolve) => {
+    finishWrite = resolve;
+  });
   return (req: IncomingMessage, res: ServerResponse) => {
     if (!req.url?.startsWith(me)) return false;
     assert.equal(req.headers.authorization, "Bearer fixture-notifications");
     res.setHeader("Content-Type", "application/json");
+    if (req.url === me + "?gate=received") {
+      void received.then(() => res.end("{}"));
+      return true;
+    }
+    if (req.url === me + "?gate=release") {
+      finishWrite();
+      res.end("{}");
+      return true;
+    }
     if (req.url === me + "/preferences") {
       assert.equal(req.method, "PUT");
       let body = "";
@@ -40,7 +59,10 @@ export function accountNotificationFixture() {
     }
     if (req.url === me + "/preferences/notifications/name/email_interval") {
       assert.equal(req.method, "GET");
-      res.end(JSON.stringify(interval));
+      if (refuseVerification) {
+        refuseVerification = false;
+        res.writeHead(503).end("{}");
+      } else res.end(JSON.stringify(interval));
       return true;
     }
     if (req.method === "GET") {
@@ -64,7 +86,7 @@ export function accountNotificationFixture() {
     req.setEncoding("utf8").on("data", (chunk) => {
       body += chunk;
     });
-    req.on("end", () => {
+    req.on("end", async () => {
       const patch = JSON.parse(body);
       assert.deepEqual(Object.keys(patch), ["notify_props"]);
       assert.equal(patch.notify_props["plugin.fixture"], "unchanged");
@@ -74,7 +96,12 @@ export function accountNotificationFixture() {
         assert.equal(patch.notify_props.desktop_sound, "false");
       if (props.desktop === "none")
         assert.equal(patch.notify_props.desktop, "none");
+      if (patch.notify_props.push === "all" && props.push !== "all") {
+        markReceived();
+        await release;
+      }
       Object.assign(props, patch.notify_props);
+      props.mention_keys = "ops,releases";
       res.end(JSON.stringify({ id: user, notify_props: props }));
     });
     return true;

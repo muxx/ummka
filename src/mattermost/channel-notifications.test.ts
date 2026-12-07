@@ -229,32 +229,35 @@ test("a caller can cancel before dispatch; a queued choice reports its actual na
   await Promise.all([first.close(), second.close()]);
 });
 
-test("keeps a confirmed email interval distinct from a refused delivery change", async () => {
-  const ipc = vi.mocked(invoke);
-  ipc.mockResolvedValueOnce(31);
-  const account = await openAccountRestConnection(
-    "https://first.example.test/site",
-    userId,
-  );
-  const partial = {
-    email_interval_stored: { interval: "0", cause: { status: 403 } },
-  };
-  ipc.mockRejectedValueOnce(partial);
-  await expect(account.updateOwnEmailInterval("0")).rejects.toEqual(partial);
-  vi.spyOn(PreferencesApi.prototype, "getPreferences").mockResolvedValue([
-    { userId, category: "notifications", name: "email_interval", value: "0" },
-  ]);
-  vi.spyOn(UsersApi.prototype, "getUser").mockResolvedValue({
-    id: userId,
-    notifyProps: { email: "true" },
-  });
-  await expect(account.readOwnEmailChoice()).resolves.toEqual({
-    interval: "0",
-    email: "true",
-  });
-  ipc.mockResolvedValueOnce({ email: "false" });
-  await expect(account.updateOwnEmailInterval("0")).resolves.toEqual({
-    email: "false",
-  });
-  await account.close();
-});
+test.each([
+  { email_interval_stored: { interval: "0", cause: { status: 403 } } },
+  { email_interval_unconfirmed: { attempted: "0", cause: { status: 503 } } },
+])(
+  "reconciles an incomplete delivery change from the two server records",
+  async (partial) => {
+    const ipc = vi.mocked(invoke);
+    ipc.mockResolvedValueOnce(31);
+    const account = await openAccountRestConnection(
+      "https://first.example.test/site",
+      userId,
+    );
+    ipc.mockRejectedValueOnce(partial);
+    await expect(account.updateOwnEmailInterval("0")).rejects.toEqual(partial);
+    vi.spyOn(PreferencesApi.prototype, "getPreferences").mockResolvedValue([
+      { userId, category: "notifications", name: "email_interval", value: "0" },
+    ]);
+    vi.spyOn(UsersApi.prototype, "getUser").mockResolvedValue({
+      id: userId,
+      notifyProps: { email: "true" },
+    });
+    await expect(account.readOwnEmailChoice()).resolves.toEqual({
+      interval: "0",
+      email: "true",
+    });
+    ipc.mockResolvedValueOnce({ email: "false" });
+    await expect(account.updateOwnEmailInterval("0")).resolves.toEqual({
+      email: "false",
+    });
+    await account.close();
+  },
+);

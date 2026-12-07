@@ -106,6 +106,10 @@ impl NotificationChange {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum NotificationError {
     InvalidNotificationResponse,
+    EmailIntervalUnconfirmed {
+        attempted: Interval,
+        cause: Box<NotificationError>,
+    },
     EmailIntervalStored {
         interval: Interval,
         cause: Box<NotificationError>,
@@ -173,11 +177,19 @@ impl RestConnection {
         };
         if let NotificationChange::EmailInterval(value) = change {
             let pref = json!({"user_id":account.user_id(),"category":"notifications","name":"email_interval","value":value});
+            let unconfirmed = |cause| NotificationError::EmailIntervalUnconfirmed {
+                attempted: value,
+                cause: Box::new(cause),
+            };
             let status: Value = self
                 .notify_document(put_json(url("/preferences")?, json!([pref])), token)
-                .await?;
+                .await
+                .map_err(|cause| match cause {
+                    NotificationError::Server { status: 400..=499 } => cause,
+                    other => unconfirmed(other),
+                })?;
             if status["status"] != "OK" {
-                return Err(NotificationError::InvalidNotificationResponse);
+                return Err(unconfirmed(NotificationError::InvalidNotificationResponse));
             }
             let saved: Value = self
                 .notify_document(
@@ -187,12 +199,13 @@ impl RestConnection {
                     ),
                     token,
                 )
-                .await?;
+                .await
+                .map_err(unconfirmed)?;
             if ["user_id", "category", "name", "value"]
                 .iter()
                 .any(|key| saved[key] != pref[key])
             {
-                return Err(NotificationError::InvalidNotificationResponse);
+                return Err(unconfirmed(NotificationError::InvalidNotificationResponse));
             }
         }
         let interval = match change {
@@ -231,6 +244,24 @@ impl RestConnection {
                 token,
             )
             .await?;
+        // PreUpdate normalizes mention_keys on both supported servers. 12.1 also trims whitespace.
+        if let (Some(before), Some(after)) = (
+            expected.get_mut("mention_keys"),
+            confirmed.notify_props.get("mention_keys"),
+        ) && before != after
+            && [false, true].into_iter().any(|trim| {
+                before
+                    .split(',')
+                    .map(|key| if trim { key.trim() } else { key })
+                    .filter(|key| !key.is_empty())
+                    .map(str::to_lowercase)
+                    .collect::<Vec<_>>()
+                    .join(",")
+                    == *after
+            })
+        {
+            before.clone_from(after);
+        }
         if confirmed.id != account.user_id() || confirmed.notify_props != expected {
             return Err(NotificationError::InvalidNotificationResponse);
         }
@@ -262,7 +293,13 @@ impl RestConnection {
         ))?;
         session
             .dispatch(|token| async move {
-                let _guard = session.notification_writes.lock().await;
+                let _guard = tokio::select! {
+                    biased;
+                    _ = self.owner.cancelled() => return Err(TransportError::SessionUnavailable),
+                    guard = session.notification_writes.lock() => guard,
+                };
+                // Once dispatched the server may commit even if this REST handle closes.
+                // Account retirement is still authoritative via AccountSession::dispatch.
                 Ok(self
                     .save_notification(&token, session.account(), change)
                     .await)
@@ -317,8 +354,16 @@ pub(crate) async fn check_wire(
             ("desktop_sound".into(), "false".into()),
             ("desktop_notification_sound".into(), "Upstairs".into()),
             ("plugin.fixture".into(), "unchanged".into()),
-            ("email".into(), "true".into())
+            ("email".into(), "true".into()),
+            ("mention_keys".into(), "ops,releases".into())
         ])
+    );
+    let unknown = first
+        .update_own_notification(NotificationChange::EmailInterval(Interval::Never))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(unknown, NotificationError::EmailIntervalUnconfirmed {attempted:Interval::Never, ref cause} if matches!(**cause, NotificationError::Server {status:503}))
     );
     let partial = first
         .update_own_notification(NotificationChange::EmailInterval(Interval::Never))
@@ -349,6 +394,43 @@ pub(crate) async fn check_wire(
         assert_eq!(saved["email"], flag);
         assert!(!saved.contains_key("plugin.fixture"));
     }
+    let control = |action: &str| {
+        Request::new(
+            Method::GET,
+            format!("{site}/api/v4/users/me?gate={action}")
+                .parse()
+                .unwrap(),
+        )
+    };
+    let closed = first.update_own_notification(NotificationChange::Push(Level::All));
+    let after_close = async {
+        second.send(control("received")).await.unwrap();
+        first.lifetime().cancel();
+        assert!(
+            first
+                .update_own_notification(NotificationChange::Channel(false))
+                .await
+                .is_err()
+        );
+        assert!(
+            second
+                .account
+                .as_ref()
+                .unwrap()
+                .notification_writes
+                .try_lock()
+                .is_err()
+        );
+        let next = second.update_own_notification(NotificationChange::Channel(true));
+        let release = second.send(control("release"));
+        let (saved, released) = tokio::join!(next, release);
+        released.unwrap();
+        let saved = saved.unwrap();
+        assert_eq!(saved["push"], "all");
+        assert_eq!(saved["channel"], "true");
+    };
+    let (saved, ()) = tokio::join!(closed, after_close);
+    assert_eq!(saved.unwrap()["push"], "all");
     Ok(())
 }
 
