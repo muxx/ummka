@@ -72,8 +72,6 @@ export function useAccountNotificationForm(
   function accept(profile: NotificationValues) {
     confirmed?.set(connection, profile);
     setSnapshot({ connection, profile });
-    setReady(true);
-    setFailed(false);
   }
   function readFailed(error: unknown) {
     const issue = workspaceFailure(error, "network");
@@ -108,7 +106,10 @@ export function useAccountNotificationForm(
           const profile = await connection.readOwnNotificationSettings(
             controller.signal,
           );
-          if (!controller.signal.aborted) accept(profile);
+          if (!controller.signal.aborted) {
+            accept(profile);
+            setReady(true);
+          }
         } catch (error) {
           if (!controller.signal.aborted) readFailed(error);
         }

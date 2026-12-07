@@ -454,3 +454,58 @@ test("a retained unsupported melody cannot enable sound or dismiss the chooser",
   expect(screen.getByRole("listbox")).toBeTruthy();
   expect(connection.updateOwnNotification).not.toHaveBeenCalled();
 });
+
+test("a write acknowledged during reconnect does not unlock editing before the fresh read", async () => {
+  const values = { desktopNotificationSound: "Bing", channel: "true" };
+  const updated = { ...values, desktopNotificationSound: "Ripple" };
+  let saved!: () => void;
+  let loaded!: () => void;
+  const connection = {
+    readOwnNotificationSettings: vi
+      .fn()
+      .mockResolvedValueOnce(values)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            loaded = () => resolve(updated);
+          }),
+      ),
+    updateOwnNotification: vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            saved = () => resolve(updated);
+          }),
+      )
+      .mockResolvedValueOnce({ ...updated, channel: "false" }),
+  };
+  const sessionIssue = vi.fn();
+  const panel = (online: boolean) => (
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online={online}
+      sessionIssue={sessionIssue}
+    />
+  );
+  const view = render(panel(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  await waitFor(() =>
+    expect(connection.updateOwnNotification).toHaveBeenCalledTimes(1),
+  );
+  view.rerender(panel(false));
+  view.rerender(panel(true));
+  await act(async () => saved());
+  const channel = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "@channel, @here, @all",
+  });
+  expect(channel.disabled).toBe(true);
+  await act(async () => loaded());
+  expect(channel.disabled).toBe(false);
+  fireEvent.click(channel);
+  await screen.findByText("Saved “@channel, @here, @all”.");
+  expect(channel.checked).toBe(false);
+});
