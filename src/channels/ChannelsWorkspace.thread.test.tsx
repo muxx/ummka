@@ -19498,6 +19498,9 @@ test("native Check for Updates shows the workspace card and preserves the focuse
   ).toBeTruthy();
 });
 test("Settings keeps inline install progress reachable until the native installer settles", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
   const support = vi
     .spyOn(buildPlatform, "updatesFromGitHub", "get")
     .mockReturnValue(true);

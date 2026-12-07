@@ -38,22 +38,22 @@ async function nativeInput(
   }
 }
 
-function checkMobileHeading(surface: ReturnType<typeof within>, size: 32 | 44) {
+function checkMobileHeading(surface: ReturnType<typeof within>) {
   if (!isAndroid) return;
   for (const name of ["Back", "Close"]) {
     const button = surface.getByRole("button", { name });
-    const { width, height, left, right, top, bottom } =
-      button.getBoundingClientRect();
-    const inset = size === 32 ? -5 : 1;
+    const { width, height, left, top } = button.getBoundingClientRect();
+    const x = left + width / 2;
+    const y = top + height / 2;
     const corners = [
-      [left + inset, top + inset],
-      [right - inset, top + inset],
-      [left + inset, bottom - inset],
-      [right - inset, bottom - inset],
+      [x - 21, y - 21],
+      [x + 21, y - 21],
+      [x - 21, y + 21],
+      [x + 21, y + 21],
     ] as const;
     if (
-      width !== size ||
-      height !== size ||
+      width < 44 ||
+      height < 44 ||
       corners.some(
         ([x, y]) =>
           document.elementFromPoint(x, y)?.closest("button") !== button,
@@ -80,14 +80,14 @@ export async function checkOwnProfileEditor(
   click(await ui.findByRole("button", { name: "My profile" }));
   const card = async () =>
     within(await ui.findByRole("dialog", { name: "My profile" }));
-  checkMobileHeading(await card(), 44);
+  checkMobileHeading(await card());
   const openEditor = async () => {
     click((await card()).getByRole("button", { name: "Edit profile" }));
     const dialog = await ui.findByRole<HTMLDialogElement>("dialog", {
       name: "Edit profile",
     });
     const form = within(dialog);
-    checkMobileHeading(form, 32);
+    checkMobileHeading(form);
     const field = (name: string) =>
       form.getByRole<HTMLInputElement>("textbox", { name });
     await waitFor(() => {
@@ -187,9 +187,9 @@ export async function checkOwnProfileEditor(
   last.focus();
   last.setSelectionRange(0, 4);
   await nativeInput(controlPort, "own-profile-dialog-back");
-  const discard = within(
-    await ui.findByRole("dialog", { name: "Discard profile changes?" }),
-  );
+  const discardPrompt = async () =>
+    within(await ui.findByRole("dialog", { name: "Discard profile changes?" }));
+  const discard = await discardPrompt();
   if (
     isAndroid &&
     (!third.dialog.open ||
@@ -209,7 +209,9 @@ export async function checkOwnProfileEditor(
   )
     throw Error("Returning from profile discard lost the field's selection");
   click(third.form.getByRole("button", { name: "Cancel" }));
-  click(discard.getByRole("button", { name: "Discard changes" }));
+  click(
+    (await discardPrompt()).getByRole("button", { name: "Discard changes" }),
+  );
   click((await card()).getByRole("button", { name: "Back" }));
   const mine = await ui.findByRole("button", { name: "My profile" });
   if (document.activeElement !== mine)
