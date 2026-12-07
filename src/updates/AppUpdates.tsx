@@ -538,6 +538,8 @@ function UpdateProvider({
   const install = async (saveDrafts?: SaveUpdateDrafts) => {
     if (!versionOffered || busy.current) return;
     busy.current = true;
+    dismissed.current = false;
+    setVisible(true);
     setPhase("applying");
     try {
       if (phase === "permission") {

@@ -15,6 +15,8 @@ type LicenseSettings = {
 };
 
 type Settings = {
+  SendPushNotifications?: string;
+  SendEmailNotifications?: string;
   EnableUserStatuses?: string;
   EnableCustomUserStatuses?: string;
   EnableLastActiveTime?: string;
@@ -284,6 +286,7 @@ function fileUploadSettings(
 }
 
 export type ServerPolicy = {
+  notificationDelivery?: { push?: boolean; email?: boolean };
   scheduledPostsEnabled?: boolean;
   recurringScheduledPostsEnabled?: boolean;
   syncedDraftsAllowed?: boolean;
@@ -319,6 +322,14 @@ export function workspaceServerPolicy(
       : value === "always_on" || value === "default_on"
         ? value
         : "default_off";
+  const push = configFlag(
+    config.SendPushNotifications,
+    "SendPushNotifications",
+  );
+  const email = configFlag(
+    config.SendEmailNotifications,
+    "SendEmailNotifications",
+  );
   const mentions = mentionSettings(config, license);
   const hideGuestTags = configFlag(config.HideGuestTags, "HideGuestTags");
   const fileUpload = fileUploadSettings(config, license, platform);
@@ -334,6 +345,9 @@ export function workspaceServerPolicy(
         ? editLimit
         : undefined;
   return {
+    ...((push !== undefined || email !== undefined) && {
+      notificationDelivery: { push, email },
+    }),
     ...(config.EnableLastActiveTime === "true" && {
       lastActiveTimeEnabled: true,
     }),

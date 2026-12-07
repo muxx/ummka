@@ -1186,6 +1186,7 @@ export async function openAccountRestConnection(
     | "fileUpload"
     | "mobileFileDownload"
     | "lastActiveTimeEnabled"
+    | "notificationDelivery"
     | "customUserStatusesEnabled"
   > = {};
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
@@ -3135,6 +3136,7 @@ export async function openAccountRestConnection(
                   mobileFileDownload,
                   lastActiveTimeEnabled,
                   customUserStatusesEnabled,
+                  notificationDelivery,
                   ...server
                 },
                 syncedDraftsAllowed,
@@ -3164,6 +3166,7 @@ export async function openAccountRestConnection(
                     ...(fileUpload && { fileUpload }),
                     ...(mobileFileDownload && { mobileFileDownload }),
                     ...(lastActiveTimeEnabled && { lastActiveTimeEnabled }),
+                    ...(notificationDelivery && { notificationDelivery }),
                     ...(customUserStatusesEnabled && {
                       customUserStatusesEnabled,
                     }),

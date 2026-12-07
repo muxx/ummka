@@ -19,7 +19,10 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow";
 import type { EntryLanguage } from "../entry/language";
 import { openExternalPostLink } from "../mattermost/external-post-link";
 import { conversationLimits } from "../mattermost/sidebar-display-settings";
-import type { WorkspacePreferences } from "../mattermost/workspace-preferences";
+import type {
+  ServerPolicy,
+  WorkspacePreferences,
+} from "../mattermost/workspace-preferences";
 import { type SaveUpdateDrafts, UpdateSettings } from "../updates/AppUpdates";
 import { AccountNotificationSettings } from "./AccountNotificationSettings";
 import { AccountPreferenceSettings } from "./AccountPreferenceSettings";
@@ -82,6 +85,8 @@ export default function WorkspaceSettings({
   compact,
   initial,
   opener,
+  returnFocus,
+  delivery,
   close,
   applied,
   sidebar,
@@ -95,6 +100,8 @@ export default function WorkspaceSettings({
   compact: boolean;
   initial: "home" | "app";
   opener: RefObject<HTMLButtonElement | null>;
+  returnFocus: HTMLElement | null;
+  delivery?: ServerPolicy["notificationDelivery"];
   close: () => void;
   applied: (message: string) => void;
   sidebar: SidebarCommandContext | null;
@@ -154,9 +161,13 @@ export default function WorkspaceSettings({
     node?.showModal();
     return () => {
       node?.close();
+      if (returnFocus?.isConnected && returnFocus !== document.body) {
+        returnFocus.focus({ preventScroll: true });
+        if (document.activeElement === returnFocus) return;
+      }
       button?.focus({ preventScroll: true });
     };
-  }, [opener]);
+  }, [opener, returnFocus]);
   useLayoutEffect(() => {
     if (compact && active) backButton.current?.focus();
     else
@@ -265,6 +276,7 @@ export default function WorkspaceSettings({
             {!compact && <h3>{text[active]}</h3>}
             {active === "notifications" && (
               <AccountNotificationSettings
+                delivery={delivery}
                 language={language}
                 connection={workspace.connection}
                 online={workspace.online}

@@ -556,8 +556,16 @@ export function ChannelsWorkspace({
   const [conversationFocus, focusConversation] = useState(0);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const savedButton = useRef<HTMLButtonElement>(null);
-  const [settingsOpen, setSettingsOpen] = useState<"home" | "app" | null>(null);
-  const openUpdateSettings = useCallback(() => setSettingsOpen("app"), []);
+  const [settingsOpen, setSettingsOpen] = useState<{
+    initial: "home" | "app";
+    returnFocus: HTMLElement | null;
+  } | null>(null);
+  const openUpdateSettings = useCallback(() => {
+    setSettingsOpen((current) => ({
+      initial: "app",
+      returnFocus: current?.returnFocus ?? null,
+    }));
+  }, []);
   const settingsLabel = language === "ru" ? "Настройки" : "Settings";
   const {
     notice: feedback,
@@ -4176,7 +4184,13 @@ export function ChannelsWorkspace({
       !document.querySelector("dialog[open]")
     ) {
       event.preventDefault();
-      setSettingsOpen("home");
+      setSettingsOpen({
+        initial: "home",
+        returnFocus:
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null,
+      });
       return;
     }
     if (
@@ -5299,7 +5313,9 @@ export function ChannelsWorkspace({
               data-tooltip={settingsLabel}
               aria-label={settingsLabel}
               aria-haspopup="dialog"
-              onClick={() => setSettingsOpen("home")}
+              onClick={() =>
+                setSettingsOpen({ initial: "home", returnFocus: null })
+              }
             >
               <AppearanceMark name="settings" />
             </button>
@@ -6644,9 +6660,11 @@ export function ChannelsWorkspace({
       {settingsOpen && (
         <Suspense fallback={null}>
           <WorkspaceSettings
-            key={connection.rid + settingsOpen}
+            key={connection.rid + settingsOpen.initial}
             compact={compact}
-            initial={settingsOpen}
+            initial={settingsOpen.initial}
+            returnFocus={settingsOpen.returnFocus}
+            delivery={policy.server.value?.notificationDelivery}
             saveDrafts={saveUpdateDrafts}
             sidebar={sidebarContext}
             workspace={workspace}

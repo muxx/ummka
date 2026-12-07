@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { EntryLanguage } from "../entry/language";
 import { directoryProblem } from "../mattermost/account-directory-error";
+import type { ServerPolicy } from "../mattermost/workspace-preferences";
 import type { WorkspaceConnection } from "./use-workspace-read";
 
 type Values = Awaited<
@@ -8,11 +9,13 @@ type Values = Awaited<
 >;
 export function AccountNotificationSettings({
   connection,
+  delivery,
   online,
   language,
   sessionIssue,
 }: {
-  connection: WorkspaceConnection;
+  connection: Pick<WorkspaceConnection, "readOwnNotificationSettings">;
+  delivery?: ServerPolicy["notificationDelivery"];
   online: boolean;
   language: EntryLanguage;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -58,7 +61,7 @@ export function AccountNotificationSettings({
         true: "On",
         false: "Off",
       };
-  const groups: [string, [keyof Values, string][]][] = [
+  const groups: [string, [keyof Values, string][], ("push" | "email")?][] = [
     [
       ru ? "Компьютер" : "Desktop",
       [
@@ -80,6 +83,7 @@ export function AccountNotificationSettings({
           ru ? "Ответы в отслеживаемых тредах" : "Followed thread replies",
         ],
       ],
+      "push",
     ],
     [
       ru ? "Упоминания" : "Mentions",
@@ -92,6 +96,7 @@ export function AccountNotificationSettings({
     [
       ru ? "Почта" : "Email",
       [["email", ru ? "Письма об активности" : "Email notifications"]],
+      "email",
     ],
   ];
   return (
@@ -125,7 +130,24 @@ export function AccountNotificationSettings({
               ? "Текущие настройки аккаунта на сервере."
               : "Current settings for your server account."}
           </p>
-          {groups.map(([title, rows]) => {
+          {groups.map(([title, rows, route]) => {
+            if (route && delivery?.[route] !== true) {
+              const disabled = delivery?.[route] === false;
+              return (
+                <section key={title}>
+                  <h4>{title}</h4>
+                  <p>
+                    {disabled
+                      ? ru
+                        ? "Доставка отключена администратором."
+                        : "Delivery is disabled by your administrator."
+                      : ru
+                        ? "Нет данных о доступности доставки на сервере."
+                        : "Server delivery status is unavailable."}
+                  </p>
+                </section>
+              );
+            }
             const known = rows.filter(([key]) => values[key] !== undefined);
             return (
               known.length > 0 && (

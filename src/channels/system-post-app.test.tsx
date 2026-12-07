@@ -4740,6 +4740,36 @@ test.each(["published", "system"] as const)(
   },
 );
 
+test("the Settings shortcut returns focus to the composer and keeps the draft", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Keyboard settings");
+  Object.assign(account, {
+    readOwnNotificationSettings: vi
+      .fn()
+      .mockResolvedValue({ desktop: "mention" }),
+  });
+  await openSyntheticDesign();
+  const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Design…",
+  });
+  fireEvent.change(editor, { target: { value: "Continue editing" } });
+  act(() => editor.focus());
+  fireEvent.keyDown(editor, {
+    key: ",",
+    code: "Comma",
+    ctrlKey: !usesMacOSOverlay,
+    metaKey: usesMacOSOverlay,
+  });
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(editor);
+  expect(editor.value).toBe("Continue editing");
+});
+
 test.skipIf(isMobile)(
   "the Settings spelling preference reaches the live composer and survives reopening the window",
   async () => {

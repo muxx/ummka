@@ -489,3 +489,36 @@ test("settings keeps a dismissed update available and reports a manual failure a
   await settings.findByText(/up to date/);
   expect(checkUpdate).toHaveBeenCalledTimes(3);
 });
+
+test("starting installation in Settings restores the dismissed card through failure and retry", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue({ ...available, downloaded: true });
+  let fail!: (error: Error) => void;
+  vi.mocked(installUpdate)
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    )
+    .mockResolvedValueOnce("installer");
+  const app = (showSettings: boolean) => (
+    <AppUpdates language="en">
+      <UpdateNotice />
+      {showSettings && <UpdateSettings language="en" />}
+    </AppUpdates>
+  );
+  const view = render(app(true));
+  const card = await screen.findByRole("region", { name: "Ummka updates" });
+  fireEvent.click(within(card).getByRole("button", { name: /Dismiss|Hide/ }));
+  expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Install" }));
+  await waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(1));
+  view.rerender(app(false));
+  const visible = within(
+    await screen.findByRole("region", { name: "Ummka updates" }),
+  );
+  expect(visible.getByText("Installing update…")).toBeTruthy();
+  await act(async () => fail(Error("installation failed")));
+  fireEvent.click(await visible.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(2));
+});
