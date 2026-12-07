@@ -1,6 +1,6 @@
 use super::{ExportError, destination::PickedFile};
+use crate::linux_file_dialog::FileDialogOwner;
 use gtk::{glib, prelude::*};
-use std::{cell::RefCell, collections::HashSet};
 use tauri::{Runtime, Window};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -82,8 +82,6 @@ async fn confirm_replacement(
     replace
 }
 
-thread_local! { static ACTIVE: RefCell<HashSet<String>> = RefCell::new(HashSet::new()); }
-
 pub(super) async fn choose<R: Runtime>(
     window: Window<R>,
     name: Option<String>,
@@ -98,17 +96,16 @@ pub(super) async fn choose<R: Runtime>(
                 let _ = send.send(Err(ExportError::Dialog));
                 return;
             };
-            let label = owner.label().to_owned();
-            if !ACTIVE.with_borrow_mut(|active| active.insert(label.clone())) {
+            let Some(reservation) = FileDialogOwner::reserve(parent.upcast_ref()) else {
                 let _ = send.send(Err(ExportError::Busy));
                 return;
-            }
+            };
             let stop = lifetime.clone();
             let handler = parent.connect_destroy(move |_| stop.cancel());
             glib::MainContext::default().spawn_local(async move {
                 let result = pick(parent.upcast_ref(), name, &lifetime).await;
                 parent.disconnect(handler);
-                ACTIVE.with_borrow_mut(|active| active.remove(&label));
+                drop(reservation);
                 let _ = send.send(result);
             });
         })

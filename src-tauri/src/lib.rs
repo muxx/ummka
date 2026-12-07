@@ -29,6 +29,8 @@ mod rest_ipc;
 pub mod sessions;
 
 pub use rest_ipc::draft_files;
+#[cfg(target_os = "linux")]
+mod linux_file_dialog;
 mod system_presentation;
 mod update_statistics;
 #[cfg(any(feature = "webview-check", test))]
@@ -193,7 +195,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::draft_files::bridge::open_draft_file_workspace,
             rest_ipc::draft_files::bridge::open_post_edit_files,
             rest_ipc::draft_files::bridge::close_post_edit_files,
-            #[cfg(any(target_os = "android", target_os = "macos"))]
+            #[cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))]
             rest_ipc::draft_files::bridge::selection::choose_draft_files,
             #[cfg(target_os="macos")]
             rest_ipc::draft_files::bridge::selection::paste_draft_image,
@@ -360,7 +362,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 use tauri::Manager;
                 authentication::system_browser::owner_closed(window.app_handle());
-                #[cfg(any(target_os = "macos", target_os = "android"))]
+                #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
                 device_document::picker::owner_closed(window.app_handle());
                 #[cfg(target_os = "macos")]
                 window.state::<device_document::picker::file_drop::FileDrop>().clear();
@@ -372,7 +374,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
                 if webview.label() == "main" {
                     use tauri::Manager;
                     authentication::system_browser::owner_closed(webview.app_handle());
-                    #[cfg(any(target_os = "macos", target_os = "android"))]
+                    #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
                     device_document::picker::owner_closed(webview.app_handle());
                     #[cfg(target_os = "macos")]
                     webview.state::<device_document::picker::file_drop::FileDrop>().clear();

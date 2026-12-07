@@ -18,6 +18,9 @@ mkdir -m 700 "$XDG_RUNTIME_DIR"
 GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib \
     rest_ipc::file_export::linux_checks::draft_save_uses_gtk_and_keeps_the_selection_scoped -- --ignored --exact
 
+GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib \
+    device_document::picker::linux_checks::open_and_cancel_local_documents -- --ignored --exact
+
 weston --backend=headless-backend.so --shell=kiosk-shell.so --socket=export-test --idle-time=0 --no-config --log="$fixture/weston.log" &
 compositor=$!
 for _ in $(seq 1 100); do
