@@ -1179,6 +1179,15 @@ export function ChannelsWorkspace({
     () => policy.user && projectPreferences(policy.user),
     [policy.user, projectPreferences],
   );
+  const display = userPreferences?.display;
+  const emojiPickerEnabled = policy.server.value?.emojiPickerEnabled === true;
+  const displayPreferences = useMemo(
+    () =>
+      display?.oneClickReactionsEnabled && !emojiPickerEnabled
+        ? { ...display, oneClickReactionsEnabled: false }
+        : display,
+    [display, emojiPickerEnabled],
+  );
   const settings = useMemo(
     () =>
       userPreferences && policy.server.value
@@ -6859,7 +6868,7 @@ export function ChannelsWorkspace({
                 <PublishedReaderWindow value={reader.value}>
                   <SearchPostHighlight value={searchHighlight}>
                     <ComposerEmojiModal value={setComposerEmoji}>
-                      <DisplayPreferences value={userPreferences?.display}>
+                      <DisplayPreferences value={displayPreferences}>
                         <OwnPublishedPost value={ownPublished}>
                           <PublishedReactions value={publishedReactions}>
                             <MediaDownloads

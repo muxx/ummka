@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { PanelRetry, PanelState } from "../channels/PanelState.tsx";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import type { OwnAccountSecurity } from "../mattermost/own-account-security.ts";
@@ -49,6 +49,7 @@ export function AccountSecuritySettings({
   const { connection, online, serverUrl, sessionIssue } = workspace;
   const text = accountSecurityCopy[language];
   const noteId = useId();
+  const browserHandoff = useRef<typeof connection | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [read, setRead] = useState<Read>();
   // Details belong to one signed connection. Another login reads its own.
@@ -56,7 +57,29 @@ export function AccountSecuritySettings({
   const value = current ? current.value : confirmed?.get(connection);
   const settled = current?.attempt === attempt;
   useEffect(() => {
-    if (!online || settled) return;
+    function resume() {
+      if (
+        browserHandoff.current !== connection ||
+        document.visibilityState === "hidden"
+      )
+        return;
+      browserHandoff.current = null;
+      setAttempt((n) => n + 1);
+    }
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [connection]);
+  function visit(url: string) {
+    if (!online || !openInBrowser) return;
+    browserHandoff.current = connection;
+    openInBrowser(url);
+  }
+  useEffect(() => {
+    if (!online) return;
     const controller = new AbortController();
     const { signal } = controller;
     connection.readOwnAccountSecurity(signal).then(
@@ -89,7 +112,7 @@ export function AccountSecuritySettings({
       },
     );
     return () => controller.abort();
-  }, [connection, confirmed, online, settled, attempt, sessionIssue]);
+  }, [connection, confirmed, online, attempt, sessionIssue]);
 
   const host = serverUrl.slice(serverUrl.indexOf("://") + 3);
   const readError = (
@@ -153,7 +176,7 @@ export function AccountSecuritySettings({
                     aria-description={text.inBrowser}
                     aria-disabled={!online || undefined}
                     onClick={() => {
-                      if (online) openInBrowser(root);
+                      visit(root);
                     }}
                   >
                     {text.openWeb}
@@ -182,7 +205,7 @@ export function AccountSecuritySettings({
                   aria-disabled={!online || undefined}
                   data-tooltip={text.inBrowser}
                   onClick={() => {
-                    if (online && row.action) openInBrowser(row.action.url);
+                    if (row.action) visit(row.action.url);
                   }}
                 >
                   {row.action.label}

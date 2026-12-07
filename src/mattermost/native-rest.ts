@@ -1187,6 +1187,7 @@ export async function openAccountRestConnection(
     | "mobileFileDownload"
     | "lastActiveTimeEnabled"
     | "linkPreviewsEnabled"
+    | "emojiPickerEnabled"
     | "notificationDelivery"
     | "customUserStatusesEnabled"
   > = {};
@@ -3138,6 +3139,7 @@ export async function openAccountRestConnection(
                   lastActiveTimeEnabled,
                   customUserStatusesEnabled,
                   notificationDelivery,
+                  emojiPickerEnabled,
                   linkPreviewsEnabled,
                   ...server
                 },
@@ -3168,6 +3170,9 @@ export async function openAccountRestConnection(
                     ...(fileUpload && { fileUpload }),
                     ...(mobileFileDownload && { mobileFileDownload }),
                     ...(lastActiveTimeEnabled && { lastActiveTimeEnabled }),
+                    ...(emojiPickerEnabled !== undefined && {
+                      emojiPickerEnabled,
+                    }),
                     ...(linkPreviewsEnabled !== undefined && {
                       linkPreviewsEnabled,
                     }),

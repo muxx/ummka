@@ -16,6 +16,7 @@ type LicenseSettings = {
 
 type Settings = {
   EnableLinkPreviews?: string;
+  EnableEmojiPicker?: string;
   SendPushNotifications?: string;
   SendEmailNotifications?: string;
   EnableUserStatuses?: string;
@@ -288,6 +289,7 @@ function fileUploadSettings(
 
 export type ServerPolicy = {
   linkPreviewsEnabled?: boolean;
+  emojiPickerEnabled?: boolean;
   notificationDelivery?: { push?: boolean; email?: boolean };
   scheduledPostsEnabled?: boolean;
   recurringScheduledPostsEnabled?: boolean;
@@ -324,6 +326,10 @@ export function workspaceServerPolicy(
       : value === "always_on" || value === "default_on"
         ? value
         : "default_off";
+  const emojiPickerEnabled = configFlag(
+    config.EnableEmojiPicker,
+    "EnableEmojiPicker",
+  );
   const linkPreviewsEnabled = configFlag(
     config.EnableLinkPreviews,
     "EnableLinkPreviews",
@@ -351,6 +357,7 @@ export function workspaceServerPolicy(
         ? editLimit
         : undefined;
   return {
+    ...(emojiPickerEnabled !== undefined && { emojiPickerEnabled }),
     ...(linkPreviewsEnabled !== undefined && { linkPreviewsEnabled }),
     ...((push !== undefined || email !== undefined) && {
       notificationDelivery: { push, email },

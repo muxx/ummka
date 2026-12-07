@@ -212,7 +212,10 @@ test("offline before the first read waits for the connection", async () => {
 
 test("going offline keeps the details and blocks opening pages", async () => {
   const openInBrowser = vi.fn();
-  const view = setup({ openInBrowser });
+  const view = setup({
+    openInBrowser,
+    reads: [Promise.resolve(emailAccount), Promise.resolve(emailAccount)],
+  });
   const button = await screen.findByRole("button", {
     name: "Open web app",
   });
@@ -224,9 +227,35 @@ test("going offline keeps the details and blocks opening pages", async () => {
   fireEvent.click(button);
   expect(openInBrowser).not.toHaveBeenCalled();
   view.online(true);
-  expect(view.read).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(view.read).toHaveBeenCalledTimes(2));
 });
 
+test("returning from the web app rechecks the signed security state once", async () => {
+  const refreshed = deferred<OwnAccountSecurity>();
+  const view = setup({
+    openInBrowser: vi.fn(),
+    reads: [
+      Promise.resolve({
+        ...emailAccount,
+        mfa: { active: false, required: false },
+      }),
+      refreshed.promise,
+    ],
+  });
+  const setupButton = await screen.findByRole("button", { name: /^Set up/ });
+  fireEvent.click(setupButton);
+  fireEvent.focus(window);
+  fireEvent.focus(window);
+  expect(view.read).toHaveBeenCalledTimes(2);
+  expect(setupButton.isConnected).toBe(true);
+  refreshed.resolve({
+    ...emailAccount,
+    mfa: { active: true, required: false },
+  });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("button", { name: /^Set up/ })).toBeNull(),
+  );
+});
 test("a failed read offers Retry and reads again", async () => {
   const view = setup({
     reads: [Promise.reject(TypeError("offline")), Promise.resolve(everything)],

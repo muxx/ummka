@@ -59,7 +59,7 @@ export type SidebarCommandContext = {
 export function changeConversationLimit(
   context: SidebarCommandContext,
   value: (typeof conversationLimits)[number],
-  onWriteFailure?: () => void,
+  feedback?: Pick<Action, "onWriteFailure" | "onVerified">,
 ) {
   const { connection, actions, online } = context;
   return (
@@ -67,7 +67,7 @@ export function changeConversationLimit(
     actions.run({
       target: "preferences",
       keys: ["limit"],
-      onWriteFailure,
+      ...feedback,
       previewPreferences: (current) => ({ ...current, limit: value }),
       write: (signal) =>
         connection.updateSidebarDisplaySetting(

@@ -63,6 +63,7 @@ export function loadWorkspaceConfiguration(
         const data = await readClientObject(response);
         const policy = selectStringFields(data, [
           "EnableLinkPreviews",
+          "EnableEmojiPicker",
           "SendPushNotifications",
           "SendEmailNotifications",
           "EnableUserStatuses",

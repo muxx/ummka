@@ -42,7 +42,12 @@ import {
 import { workspaceFeedbackDuration } from "./WorkspaceFeedback";
 import "./workspace-settings.css";
 
-type PreferenceFailure = { key: string; title: string; expires: number };
+type PreferenceResult = {
+  key: string;
+  title: string;
+  expires: number;
+  saved: boolean;
+};
 
 const sectionIcons = {
   notifications: "bell",
@@ -123,20 +128,20 @@ export default function WorkspaceSettings({
     notifications: new WeakMap<object, NotificationValues>(),
     security: new WeakMap<object, OwnAccountSecurity>(),
   }));
-  const [failures, setFailures] = useState<PreferenceFailure[]>([]);
-  function failed(key: string, title: string) {
+  const [results, setResults] = useState<PreferenceResult[]>([]);
+  function feedback(key: string, title: string, saved: boolean) {
     const expires = Date.now() + workspaceFeedbackDuration;
-    setFailures((previous) => [
+    setResults((previous) => [
       ...previous.filter((item) => item.key !== key),
-      { key, title, expires },
+      { key, title, expires, saved },
     ]);
   }
-  const firstExpiry = failures[0]?.expires;
+  const firstExpiry = results[0]?.expires;
   useEffect(() => {
     if (firstExpiry === undefined) return;
     const timer = window.setTimeout(
       () =>
-        setFailures((current) =>
+        setResults((current) =>
           current.filter((item) => item.expires > firstExpiry),
         ),
       Math.max(0, firstExpiry - Date.now()),
@@ -335,7 +340,9 @@ export default function WorkspaceSettings({
                 preferences={preferences}
                 language={language}
                 lockNames={server?.lockNameFormat ?? true}
-                failed={failed}
+                failed={(key, title) => feedback(key, title, false)}
+                saved={(key, title) => feedback(key, title, true)}
+                emojiPickerEnabled={server?.emojiPickerEnabled === true}
                 linkPreviewsEnabled={server?.linkPreviewsEnabled === true}
                 desktop={!isMobile}
               />
@@ -388,9 +395,11 @@ export default function WorkspaceSettings({
                       (n) => String(n) === value,
                     );
                     if (limit)
-                      changeConversationLimit(sidebar, limit, () =>
-                        failed("limit", text.limit),
-                      );
+                      changeConversationLimit(sidebar, limit, {
+                        onWriteFailure: () =>
+                          feedback("limit", text.limit, false),
+                        onVerified: () => feedback("limit", text.limit, true),
+                      });
                   }}
                 />
               ) : (
@@ -405,12 +414,29 @@ export default function WorkspaceSettings({
                   context={sidebar}
                   section={active}
                   language={language}
-                  failures={failures}
+                  failures={results.filter((item) => !item.saved)}
                   beforeRetry={focusSection}
                 />
               )}
           </section>
         )}
+      </div>
+      <div
+        className="workspace-announcement"
+        role="status"
+        aria-live="polite"
+        aria-atomic="false"
+        aria-relevant="additions"
+      >
+        {results
+          .filter((item) => item.saved)
+          .map((item) => (
+            <span key={item.key + item.expires}>
+              {ru
+                ? `Сохранена настройка «${item.title}».`
+                : `Saved “${item.title}”.`}
+            </span>
+          ))}
       </div>
     </WindowDialog>
   );
@@ -528,7 +554,7 @@ function PreferenceFeedback({
   context: SidebarCommandContext;
   section: "messages" | "display" | "sidebar";
   language: EntryLanguage;
-  failures: PreferenceFailure[];
+  failures: PreferenceResult[];
   beforeRetry: () => void;
 }) {
   const keys: (keyof typeof names)[] =

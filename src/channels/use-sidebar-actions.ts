@@ -25,6 +25,7 @@ type Action = {
   keys: string[];
   preview?: Preview;
   onWriteFailure?: () => void;
+  onVerified?: () => void;
   retainPreview?: () => boolean;
   departure?: { channelId: string; confirmed: () => boolean };
   previewPreferences?: (current: SidebarPreferences) => SidebarPreferences;
@@ -210,7 +211,10 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       if (waiting === "sent") {
         op.phase = "retry";
         publish();
-      } else finish(op);
+      } else {
+        finish(op);
+        op.onVerified?.();
+      }
     } catch (error) {
       if (waiting !== op.waitingForReceipt) return;
       if (signal.aborted) return finish(op);

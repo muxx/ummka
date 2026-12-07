@@ -35,6 +35,8 @@ export function AccountPreferenceSettings({
   lockNames,
   desktop,
   linkPreviewsEnabled,
+  emojiPickerEnabled,
+  saved,
   failed,
 }: {
   page: "display" | "messages";
@@ -44,6 +46,8 @@ export function AccountPreferenceSettings({
   lockNames: boolean;
   desktop: boolean;
   linkPreviewsEnabled: boolean;
+  emojiPickerEnabled: boolean;
+  saved: (key: string, title: string) => void;
   failed: (key: string, title: string) => void;
 }) {
   const ru = language === "ru";
@@ -76,6 +80,7 @@ export function AccountPreferenceSettings({
     actions.run({
       target: "preferences",
       keys: [setting.kind],
+      onVerified: () => saved(setting.kind, title),
       onWriteFailure: () => failed(setting.kind, title),
       previewPreferences: (current) =>
         previewAccountDisplaySetting(current, setting),
@@ -179,6 +184,7 @@ export function AccountPreferenceSettings({
         <h4>{label("Сообщения", "Messages")}</h4>
       )}
       {desktop &&
+        emojiPickerEnabled &&
         toggle(
           "quickReactions",
           names.quickReactions,

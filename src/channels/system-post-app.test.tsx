@@ -4756,7 +4756,11 @@ test.each([false, true])(
     const settings = await account.readWorkspaceSettings();
     account.readWorkspaceSettings.mockResolvedValue({
       ...settings,
-      server: { ...settings.server, linkPreviewsEnabled },
+      server: {
+        ...settings.server,
+        linkPreviewsEnabled,
+        emojiPickerEnabled: linkPreviewsEnabled,
+      },
     });
     await openSyntheticDesign();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -4775,6 +4779,11 @@ test.each([false, true])(
       !isMobile,
     );
 
+    expect(
+      Boolean(
+        dialog.queryByRole("checkbox", { name: "Recent reactions on hover" }),
+      ),
+    ).toBe(!isMobile && linkPreviewsEnabled);
     expect(
       Boolean(dialog.queryByRole("checkbox", { name: "Link previews" })),
     ).toBe(linkPreviewsEnabled);
@@ -4840,23 +4849,28 @@ test.each(["refusal", "readback", "queued read"] as const)(
         finishRead = resolve;
       });
       const reads = vi
-        .fn()
+        .fn<() => Promise<boolean>>()
         .mockImplementationOnce(async () => {
           await hold;
           return true;
         })
         .mockResolvedValue(true);
-      const refresh = vi.fn(
-        (signal: AbortSignal, priority: "action" | "passive" = "action") =>
-          queue[priority](signal, reads),
-      );
-      Object.assign(account, { refreshJoinedTeams: refresh });
+      const refresh = (
+        signal?: AbortSignal,
+        priority: "action" | "passive" = "action",
+      ) => {
+        if (!signal) throw Error("Missing signed read signal");
+        return queue[priority](signal, reads);
+      };
+      account.refreshJoinedTeams.mockClear().mockImplementation(refresh);
       await act(async () => pending.get("linkPreviews")?.(true));
       await act(async () => pending.get("clock")?.(true));
-      expect(refresh).toHaveBeenCalledTimes(2);
+      expect(account.refreshJoinedTeams).toHaveBeenCalledTimes(2);
       expect(reads).toHaveBeenCalledTimes(1);
       await act(async () => finishRead());
       expect(reads).toHaveBeenCalledTimes(2);
+      expect(dialog.getByText("Saved “Time”.")).toBeTruthy();
+      expect(dialog.getByText("Saved “Link previews”.")).toBeTruthy();
       expect(previews.hasAttribute("aria-disabled")).toBe(false);
       expect(dialog.queryByRole("button", { name: /^Check “/ })).toBeNull();
       return;
@@ -4876,6 +4890,8 @@ test.each(["refusal", "readback", "queued read"] as const)(
       expect(document.activeElement?.className).toBe(
         "workspace-settings__panel",
       );
+      await dialog.findByText("Saved “Time”.");
+      expect(dialog.getByText("Saving…")).toBeTruthy();
       expect(previews.getAttribute("aria-disabled")).toBe("true");
       await act(async () => pending.get("linkPreviews")?.(false));
       return;

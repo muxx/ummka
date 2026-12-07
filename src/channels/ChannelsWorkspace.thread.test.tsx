@@ -247,6 +247,7 @@ function mount(
     reactionLimit?: string;
     reactions?: Reaction[];
     quickReactions?: boolean | null;
+    emojiPickerEnabled?: boolean;
     editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
     typing?: boolean;
@@ -773,6 +774,7 @@ function mount(
               EnableConfirmNotificationsToChannel: "true",
               MaxNotificationsPerChannel: "5",
             }),
+            EnableEmojiPicker: String(options.emojiPickerEnabled ?? true),
             EnableUserStatuses: String(
               options.presenceEnabled ?? Boolean(options.presence),
             ),
@@ -10398,57 +10400,65 @@ test("the message picker keeps common groups and at-limit existing choices", asy
   expect(account.removeOwnReaction).not.toHaveBeenCalled();
 });
 
-test("one-click actions wait for a known preference in the channel and open thread", async () => {
-  const recorded = fixtureReaction(root.id, "thumbsup");
-  const account = mount(true, true, {
-    quickReactions: null,
-    directoryPermissions: ["add_reaction", "remove_reaction"],
-    reactions: [recorded],
-  });
-  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
-  const row = (await screen.findByText(root.message)).closest("article");
-  if (!row) throw Error("Missing ordinary channel message");
-  const shown = within(row);
+test.each([true, false])(
+  "one-click actions honor the signed preference and emoji picker policy %s in the channel and thread",
+  async (emojiPickerEnabled) => {
+    const recorded = fixtureReaction(root.id, "thumbsup");
+    const account = mount(true, true, {
+      quickReactions: null,
+      emojiPickerEnabled,
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [recorded],
+    });
+    account.readRecentEmoji.mockResolvedValue([
+      { kind: "standard", name: "+1" },
+    ]);
+    const row = (await screen.findByText(root.message)).closest("article");
+    if (!row) throw Error("Missing ordinary channel message");
+    const shown = within(row);
 
-  fireEvent.click(shown.getByRole("button", { name: /Open thread/ }));
-  const thread = within(
-    await screen.findByRole("complementary", { name: "Thread" }),
-  );
-  const threadRow = (await thread.findByText(root.message)).closest("article");
-  if (!threadRow) throw Error("Missing thread root");
-  const posts = [row, threadRow];
-  await waitFor(() => expect(account.readRecentEmoji).toHaveBeenCalled());
+    fireEvent.click(shown.getByRole("button", { name: /Open thread/ }));
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const threadRow = (await thread.findByText(root.message)).closest(
+      "article",
+    );
+    if (!threadRow) throw Error("Missing thread root");
+    const posts = [row, threadRow];
+    await waitFor(() => expect(account.readRecentEmoji).toHaveBeenCalled());
 
-  async function checkControls(enabled: boolean) {
-    for (const post of posts) {
-      const controls = within(post);
-      await controls.findByRole("button", { name: /^Reaction thumbsup, 1/ });
-      expect(post.querySelector(".post-reaction-palette")).toBeTruthy();
-      if (enabled) {
-        const quick = await controls.findByRole("button", {
-          name: "Remove reaction :+1:",
-        });
-        expect(quick.getAttribute("aria-pressed")).toBe("true");
-      } else {
-        expect(post.querySelector(".post-reaction-quick")).toBeNull();
+    async function checkControls(enabled: boolean) {
+      for (const post of posts) {
+        const controls = within(post);
+        await controls.findByRole("button", { name: /^Reaction thumbsup, 1/ });
+        expect(post.querySelector(".post-reaction-palette")).toBeTruthy();
+        if (enabled) {
+          const quick = await controls.findByRole("button", {
+            name: "Remove reaction :+1:",
+          });
+          expect(quick.getAttribute("aria-pressed")).toBe("true");
+        } else {
+          expect(post.querySelector(".post-reaction-quick")).toBeNull();
+        }
       }
     }
-  }
 
-  await checkControls(false);
-  account.confirmQuickReactions(false);
-  await checkControls(false);
-  account.confirmQuickReactions(true);
-  await checkControls(true);
-  account.confirmQuickReactions(false);
-  await checkControls(false);
-  account.confirmQuickReactions();
-  await checkControls(true);
+    await checkControls(false);
+    account.confirmQuickReactions(false);
+    await checkControls(false);
+    account.confirmQuickReactions(true);
+    await checkControls(emojiPickerEnabled);
+    account.confirmQuickReactions(false);
+    await checkControls(false);
+    account.confirmQuickReactions();
+    await checkControls(emojiPickerEnabled);
 
-  expect(account.readPostReactions).not.toHaveBeenCalled();
-  expect(account.addOwnReaction).not.toHaveBeenCalled();
-  expect(account.removeOwnReaction).not.toHaveBeenCalled();
-});
+    expect(account.readPostReactions).not.toHaveBeenCalled();
+    expect(account.addOwnReaction).not.toHaveBeenCalled();
+    expect(account.removeOwnReaction).not.toHaveBeenCalled();
+  },
+);
 
 test("the reaction palette marks only its actual source when both panes show the same post", async ({
   onTestFinished,
