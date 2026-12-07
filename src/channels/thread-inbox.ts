@@ -135,7 +135,7 @@ export function openThreadInbox(
   let closed = false;
   let showing = false;
   let selectedId: string | null = null;
-  let retainedRead: { id: string; pending: boolean } | null = null;
+  let retainedRead: { id: string; mark?: Read } | null = null;
   let previewReads: readonly { id: string; through: number }[] = [];
   let previewUnread: ReadonlySet<string> = new Set();
   let counts: Counts = { status: "idle", value: null };
@@ -767,7 +767,7 @@ export function openThreadInbox(
           const previous = pages[filter].rows ?? [];
           const ids = new Set(previous.map((row) => row.id));
           const items = [...observed.values()];
-          let rows = before
+          const rows = before
             ? previous.concat(items.filter((row) => !ids.has(row.id)))
             : items;
           if (!before && filter === "unread" && selectedId) {
@@ -779,10 +779,17 @@ export function openThreadInbox(
               (retainedRead?.id === id ||
                 previewReads.some((preview) => preview.id === id))
             ) {
-              const selected = previous.find((row) => row.id === id);
-              if (selected) {
-                rows = [selected, ...rows];
-                retainedRead ??= { id, pending: true };
+              const index = previous.findIndex((row) => row.id === id);
+              if (index >= 0) {
+                const selected = previous[index];
+                rows.splice(
+                  index,
+                  0,
+                  retainedRead?.mark
+                    ? { ...selected, ...retainedRead.mark }
+                    : selected,
+                );
+                retainedRead ??= { id };
               }
             }
           }
@@ -863,12 +870,16 @@ export function openThreadInbox(
         verifiedThrough !== undefined &&
         row.lastReplyAt > verifiedThrough &&
         (mark.unreadReplies === 0 || row.lastReplyAt > mark.lastViewedAt)
-      )
+      ) {
+        if (filter === "unread" && fullyRead && mark.id === selectedId)
+          retainedRead = { id: mark.id, mark };
+        refreshNeeded.add(filter);
         return row;
+      }
       if (filter === "unread") {
         if (fullyRead) {
           if (mark.id !== selectedId) return null;
-          retainedRead = { id: mark.id, pending: false };
+          retainedRead = { id: mark.id, mark };
         } else if (retainedRead?.id === mark.id) retainedRead = null;
       }
       return { ...row, ...mark };
@@ -919,8 +930,8 @@ export function openThreadInbox(
           (candidate) => candidate !== preview,
         );
         if (
-          retainedRead?.pending &&
-          retainedRead.id === id &&
+          retainedRead?.id === id &&
+          !retainedRead.mark &&
           !previewReads.some((entry) => entry.id === id)
         )
           clearRetainedRead();
