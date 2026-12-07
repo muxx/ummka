@@ -2234,7 +2234,7 @@ test("offline startup keeps the outbox read when the selected channel history ar
     });
   Object.assign(account, {
     getOutgoingPostState: (post: PendingPost) =>
-      outgoingRowState(post, false, false),
+      outgoingRowState(post, undefined, false),
   });
   await waitFor(() => expect(account.readPendingPosts).toHaveBeenCalledOnce());
   await act(async () => history.resolve());
@@ -6631,8 +6631,10 @@ const requestable = {
 test("signed channel fields share the compact and full readers across directory and access", async () => {
   const guide = "https://docs.example.org/guide";
   const schedule = "https://docs.example.org/schedule";
+  const outer = "https://docs.example.org/outer";
+  const nested = "https://docs.example.org/nested";
   const literal = "https://docs.example.org/releases";
-  const source = `**Release** [Guide](${guide}) and [Schedule](${schedule}) :wave: · code \`:wave:\`. *Current checks.* ${literal}`;
+  const source = `**Release** [Guide](${guide}) and [Schedule](${schedule}) :wave: · code \`:wave:\`. *Current checks.*[ ](https://docs.example.org/blank)Before[ <${nested}>](${outer})After ${literal}`;
   const { account } = namedPost({ homeHeader: source, homePurpose: source });
   account.readSavedTeamRoles.mockResolvedValue({
     systemRoles: "",
@@ -6712,11 +6714,14 @@ test("signed channel fields share the compact and full readers across directory 
     const body = within(element);
     const guides = body.getAllByRole("link", { name: /^Guide$/u });
     const schedules = body.getAllByRole("link", { name: /^Schedule$/u });
+    const nestedLabels = body.getAllByRole("link", { name: nested });
     expect(guides).toHaveLength(copies);
     expect(schedules).toHaveLength(copies);
+    expect(nestedLabels).toHaveLength(copies);
     for (const [link, href] of [
       [guides[0], guide],
       [schedules[0], schedule],
+      [nestedLabels[0], outer],
     ] as const) {
       expect(link.getAttribute("href")).toBe(href);
       const opens = () =>
@@ -6739,6 +6744,17 @@ test("signed channel fields share the compact and full readers across directory 
   );
   if (!topic) throw new Error("Missing channel topic");
   await formatted(topic);
+  expect(topic.textContent).toContain(`Current checks. Before ${nested}After`);
+  expect(
+    within(topic)
+      .getAllByRole("link")
+      .map((link) => [link.textContent, link.getAttribute("href")]),
+  ).toEqual([
+    ["Guide", guide],
+    ["Schedule", schedule],
+    [` ${nested}`, outer],
+    [literal, literal],
+  ]);
   if (topic instanceof HTMLButtonElement) fireEvent.click(topic);
   else {
     fireEvent.click(screen.getByRole("button", { name: "Channel menu, Home" }));

@@ -108,7 +108,7 @@ pub(crate) enum DocumentAccess {
 
 /// Only invalidation markers are read by the native card source selector.
 pub(crate) struct CardImageVisibility {
-    pub(crate) membership_revision: Option<String>,
+    pub(crate) membership_revision: Option<i64>,
     pub(crate) departed: bool,
     pub(crate) deletion_revision: i64,
     pub(crate) post_version: Option<i64>,
@@ -216,7 +216,7 @@ pub(crate) struct OwnPostTarget {
 pub(crate) struct OwnPostLoad {
     history: ChannelPostLoad,
     target: OwnPostTarget,
-    membership_revision: Option<String>,
+    membership_revision: Option<i64>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -617,11 +617,23 @@ impl OwnPostTarget {
     }
 }
 
-fn membership_revision(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<Option<String>> {
-    tx.prepare_cached("SELECT empty_revision FROM channel_membership_change WHERE channel_id=?1")?
+fn membership_revision(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<Option<i64>> {
+    tx.prepare_cached("SELECT observation FROM channel_membership_revision WHERE channel_id=?1")?
         .query_row([channel], |row| row.get(0))
         .optional()
-        .map(Option::flatten)
+}
+
+pub(super) fn advance_membership_revision(
+    tx: &Transaction<'_>,
+    channel: &str,
+) -> rusqlite::Result<i64> {
+    let order = advance_deletion_revision(tx, channel)?;
+    tx.prepare_cached(
+        "INSERT INTO channel_membership_revision(channel_id,observation) VALUES(?1,?2)
+         ON CONFLICT(channel_id) DO UPDATE SET observation=excluded.observation",
+    )?
+    .execute(params![channel, order])?;
+    Ok(order)
 }
 
 fn confirmed_edit_is_visible(

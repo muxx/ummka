@@ -679,7 +679,7 @@ function mount(
     ),
     retireDeliveredPosts: vi.fn().mockResolvedValue(0),
     getOutgoingPostState: (post: PendingPost) =>
-      outgoingRowState(post, false, true),
+      outgoingRowState(post, undefined, true),
     subscribeToPostActivity: vi.fn(() => () => {}),
   };
   const viewer = options.viewer ?? userId;
@@ -13708,7 +13708,7 @@ async function openPresence(label: string) {
   fireEvent.click(menu.getByRole("button", { name: "Status " + label }));
   return {
     owner,
-    choices: within(await screen.findByRole("dialog", { name: "Presence" })),
+    choices: within(await screen.findByRole("dialog", { name: "Status" })),
   };
 }
 test("choosing own presence with the keyboard keeps the channel draft and returns focus only after a successful save", async () => {
@@ -13718,6 +13718,23 @@ test("choosing own presence with the keyboard keeps the channel draft and return
   });
   fireEvent.change(draft, { target: { value: "Draft before menu" } });
   const { owner, choices } = await openPresence("Online");
+  expect(
+    choices
+      .getByRole("button", { name: "Online", current: true })
+      .querySelector('.presence-mark[data-presence="online"]'),
+  ).toBeTruthy();
+  expect(
+    choices.getByRole("button", {
+      name: "Invisible",
+      description: "Appear offline to others",
+    }),
+  ).toBeTruthy();
+  expect(
+    choices.getByRole("button", {
+      name: "Do not disturb",
+      description: "Pause notifications",
+    }),
+  ).toBeTruthy();
   const away = choices.getByRole("button", { name: "Away" });
   away.focus();
   await userEvent.setup().keyboard("{Enter}");
@@ -13808,7 +13825,7 @@ test("cancelling the duration and status dialogs restores each invoking control"
   expect(document.activeElement).toBe(
     choices.getByRole("button", { name: "Do not disturb" }),
   );
-  fireEvent(await screen.findByRole("dialog", { name: "Presence" }), cancel());
+  fireEvent(await screen.findByRole("dialog", { name: "Status" }), cancel());
   const account = within(await screen.findByRole("dialog"));
   expect(document.activeElement).toBe(
     account.getByRole("button", { name: "Status Away" }),
@@ -13938,6 +13955,31 @@ test("an offline user and an unavailable status keep their distinct account acti
   expect(unknown.writes).toHaveLength(0);
 });
 
+test("the status menu stays usable for an unrepresentable DND deadline", async () => {
+  const fixture = presenceFixture("away");
+  const { choices } = await openPresence("Away");
+  fixture.replyToRead("dnd", Number.MAX_SAFE_INTEGER);
+  await act(async () => fixture.readStatus("dnd"));
+  expect(
+    choices.getByRole("button", {
+      name: "Do not disturb",
+      current: true,
+      description: "Pause notifications",
+    }),
+  ).toBeTruthy();
+  fireEvent.click(choices.getByRole("button", { name: "Online" }));
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  await act(async () => fixture.writes[0].reply());
+});
+test("Out of Office is marked as current in the Status menu", async () => {
+  presenceFixture("ooo");
+  const { choices } = await openPresence("Out of office");
+  const row = choices
+    .getByText("Automatic replies are on")
+    .closest("[aria-current=true]");
+  expect(row?.textContent).toContain("Out of office");
+  expect(choices.queryByRole("button", { name: "Out of office" })).toBeNull();
+});
 test("a remote presence change updates the default focus but respects the row the user reached", async () => {
   const fixture = presenceFixture("away");
   const { choices } = await openPresence("Away");
@@ -13958,6 +14000,23 @@ test("a remote presence change updates the default focus but respects the row th
   await act(async () => fixture.readStatus("invisible"));
   expect(invisible.getAttribute("aria-current")).toBe("true");
   expect(fixture.writes).toHaveLength(0);
+});
+
+test("returning to the initial presence row keeps that keyboard choice across a remote update", async () => {
+  const fixture = presenceFixture("away");
+  const { choices } = await openPresence("Away");
+  const keyboard = userEvent.setup();
+  await keyboard.keyboard("{End}{ArrowUp}{ArrowUp}");
+  const away = choices.getByRole("button", { name: "Away" });
+  expect(document.activeElement).toBe(away);
+  await act(async () => fixture.readStatus("online"));
+  expect(
+    choices.getByRole("button", { name: "Online", current: true }),
+  ).toBeTruthy();
+  await keyboard.keyboard("{Enter}");
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  expect(fixture.writes[0].body).toEqual({ user_id: userId, status: "away" });
+  await act(async () => fixture.writes[0].reply());
 });
 
 test("the open presence menu disables selection on a missing row and returns focus to the account heading", async () => {

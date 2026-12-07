@@ -1467,6 +1467,70 @@ fn v80_sidebars_migrate_only_unambiguous_channel_scopes() {
 }
 
 #[test]
+fn old_draft_revisions_survive_the_server_membership_upgrade_and_rollback() {
+    let root = tempdir().unwrap();
+    let mut old = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..82]).unwrap();
+    let owner = old.restore(&account()).unwrap();
+    let channel = "cccccccccccccccccccccccccc";
+    let token = "1".repeat(32);
+    old.write(&owner, |tx| {
+        tx.execute("INSERT INTO channel_membership_change(channel_id,team_id,empty_revision) VALUES(?1,?2,?3)",
+            params![channel, TEAM, token])?;
+        Ok(())
+    }).unwrap();
+    let mut broken = MIGRATIONS[..82]
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    broken.push(Migration {
+        statements: &[
+            include_str!("../migrations/0083_channel_membership_revision.sql"),
+            "SELECT * FROM missing_table",
+        ],
+        objects: MIGRATIONS[82].objects,
+    });
+    assert!(HistoryDatabase::open_with(root.path(), URL, &broken).is_err());
+    old.read(&owner, |tx| {
+        assert_eq!(super::super::schema::version(tx)?, 82);
+        assert!(
+            !tx.prepare("SELECT 1 FROM sqlite_schema WHERE name='channel_membership_revision'")?
+                .exists([])?
+        );
+        Ok(())
+    })
+    .unwrap();
+    let mut db = open(root.path());
+    assert_eq!(
+        db.read_draft(channel, None).unwrap().revision.as_deref(),
+        Some(token.as_str())
+    );
+    assert!(matches!(
+        old.read(&owner, |_| Ok(())),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    let before = db.card_image_visibility(channel, USER).unwrap();
+    assert_eq!(before.membership_revision, None);
+    db.set_permalink_membership(channel, false).unwrap();
+    let changed = db
+        .card_image_visibility(channel, USER)
+        .unwrap()
+        .membership_revision;
+    assert!(changed.is_some());
+    drop(db);
+    let mut db = open(root.path());
+    assert_eq!(
+        db.card_image_visibility(channel, USER)
+            .unwrap()
+            .membership_revision,
+        changed
+    );
+    assert_eq!(db.read_draft(channel, None).unwrap().revision, Some(token));
+}
+
+#[test]
 fn destination_membership_after_a_completed_leave_restores_the_moved_channel() {
     let root = tempdir().unwrap();
     let mut db = open(root.path());
@@ -1478,6 +1542,10 @@ fn destination_membership_after_a_completed_leave_restores_the_moved_channel() {
     let leave = db
         .begin_channel_membership_update(TEAM, channel)
         .unwrap()
+        .unwrap();
+    db.set_permalink_membership(channel, false).unwrap();
+    let removed = "pppppppppppppppppppppppppp";
+    db.revoke_deleted_bodies(&[(channel.clone(), removed.into())])
         .unwrap();
     assert!(db.finish_channel_membership_update(&leave, false).unwrap());
     save(&mut db, TEAM, &data);
@@ -1495,6 +1563,15 @@ fn destination_membership_after_a_completed_leave_restores_the_moved_channel() {
         db.read_sidebar(OTHER).unwrap().unwrap().data.channels,
         data.channels
     );
+    assert!(db.begin_permalink_rejoin(OTHER, channel).unwrap().is_none());
+    db.read(|tx| {
+        assert!(
+            tx.prepare("SELECT 1 FROM permalink_restriction WHERE channel_id=?1 AND post_id=?2")?
+                .exists(params![channel, removed])?
+        );
+        Ok(())
+    })
+    .unwrap();
     let leave = db
         .begin_channel_membership_update(OTHER, channel)
         .unwrap()
@@ -1505,6 +1582,96 @@ fn destination_membership_after_a_completed_leave_restores_the_moved_channel() {
         db.read_sidebar(OTHER).unwrap().unwrap().data.channels.len(),
         1
     );
+}
+
+#[test]
+fn observed_leave_uses_its_team_and_order_across_sidebar_loads() {
+    for leave_again_in_destination in [false, true] {
+        let root = tempdir().unwrap();
+        let mut db = open(root.path());
+        teams(&mut db, &[TEAM, OTHER]);
+        let rows = sidebar(2);
+        let channel = &rows.channels[1].id;
+        save(&mut db, TEAM, &rows);
+        let crossed = db.begin_sidebar_load(OTHER).unwrap().unwrap();
+        db.set_permalink_membership(channel, false).unwrap();
+        assert!(db.store_sidebar(crossed, &rows).unwrap());
+        drop(db);
+        let mut db = open(root.path());
+        assert!(db.begin_permalink_rejoin(OTHER, channel).unwrap().is_some());
+        let next = db.begin_sidebar_load(OTHER).unwrap().unwrap();
+        if leave_again_in_destination {
+            db.set_permalink_membership(channel, false).unwrap();
+        }
+        assert!(db.store_sidebar(next, &rows).unwrap());
+        save(&mut db, OTHER, &rows);
+        assert_eq!(
+            db.begin_permalink_rejoin(OTHER, channel).unwrap().is_some(),
+            leave_again_in_destination
+        );
+    }
+}
+
+#[test]
+fn observed_and_confirmed_joins_retire_server_operations_and_keep_the_draft_editor() {
+    for confirmed in [false, true] {
+        let root = tempdir().unwrap();
+        let mut db = open(root.path());
+        teams(&mut db, &[TEAM]);
+        let rows = sidebar(2);
+        let channel = &rows.channels[1].id;
+        save(&mut db, TEAM, &rows);
+        let draft_before = db.read_draft(channel, None).unwrap();
+        let post = "pppppppppppppppppppppppppp";
+        let target = || crate::history::OwnPostTarget {
+            id: post.into(),
+            user_id: USER.into(),
+            channel_id: channel.clone(),
+            root_id: None,
+        };
+        let row: crate::history::PostChange = serde_json::from_value(serde_json::json!({
+            "kind":"save","id":post,"channelId":channel,"userId":USER,
+            "createAt":1,"updateAt":2,"editAt":2,"type":"","message":"Original","hashtags":"","isPinned":false
+        })).unwrap();
+        let seed = db.begin_channel_load(channel).unwrap();
+        db.apply_channel_page(seed, std::slice::from_ref(&row))
+            .unwrap();
+        let edit = db.begin_own_post_change(target()).unwrap();
+        db.set_permalink_membership(channel, false).unwrap();
+        let held = db.begin_channel_load(channel).unwrap();
+        if confirmed {
+            let join = db.begin_permalink_rejoin(TEAM, channel).unwrap().unwrap();
+            assert!(db.finish_channel_membership_update(&join, true).unwrap());
+        } else {
+            db.set_permalink_membership(channel, true).unwrap();
+        }
+        assert_eq!(
+            db.apply_channel_page(held, &[]).unwrap(),
+            crate::history::PageWrite::Superseded
+        );
+        let draft_after = db.read_draft(channel, None).unwrap();
+        assert_eq!(draft_before.message, draft_after.message);
+        assert_eq!(draft_before.revision, draft_after.revision);
+        assert!(matches!(
+            db.save_draft(
+                channel,
+                None,
+                draft_before.revision.as_deref(),
+                "Continue typing"
+            )
+            .unwrap(),
+            crate::history::DraftSave::Saved(_)
+        ));
+        assert!(matches!(
+            db.store_own_post_change(&edit, &row).unwrap(),
+            crate::history::OwnPostWrite::Unavailable
+        ));
+        let current = db.begin_own_post_change(target()).unwrap();
+        assert!(matches!(
+            db.store_own_post_change(&current, &row).unwrap(),
+            crate::history::OwnPostWrite::Current { .. }
+        ));
+    }
 }
 
 #[test]

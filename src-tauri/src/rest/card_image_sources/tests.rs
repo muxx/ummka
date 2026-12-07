@@ -147,7 +147,7 @@ async fn check_deletion(cached: bool, removed: &str, expected: Result<(), CardIm
     let before = window.visibility().await.unwrap();
     assert_eq!(before.post_version, cached.then_some(400));
     let deletion_revision = before.deletion_revision;
-    let membership_revision = before.membership_revision.clone();
+    let membership_revision = before.membership_revision;
     // Supply a completed signed read. Both visibility reads use the file-backed store.
     let cards = post_images(&serde_json::to_vec(&wire()).unwrap(), CHANNEL, POST, 400).unwrap();
     let confirmation = std::future::ready(Ok(Arc::new(ConfirmedCardImages {

@@ -58,7 +58,7 @@ type DeliverySource =
 export function accountDelivery(
   rid: number,
   whileOpen: <T>(operation: () => Promise<T>) => Promise<T>,
-  posts: PostsApi,
+  posts: Pick<PostsApi, "createPost">,
   userId: string,
   activity: ReturnType<typeof createPostActivity>,
   draftChanged: () => void,
@@ -230,15 +230,21 @@ export function accountDelivery(
   };
   function send(post: PendingPost) {
     awaitingReceipt.set(post.pendingId, post.message);
-    const finished = activity.start(post);
+    const attempt = activity.start(post);
     return whileOpen(async () => {
-      const result = await deliverAccountPost(posts, userId, post, local);
+      const result = await deliverAccountPost(
+        posts,
+        userId,
+        post,
+        local,
+        attempt.requestSettled,
+      );
       if (result.kind === "accepted" && result.post.id)
         confirmed(post.pendingId, result.post.id);
       if (result.kind === "refused" || result.kind === "unauthorized")
         awaitingReceipt.delete(post.pendingId);
       return result;
-    }).finally(finished);
+    }).finally(attempt.release);
   }
   async function submitStagedDraft(stage: () => Promise<StagePost>) {
     if (navigator.onLine === false)
@@ -261,7 +267,7 @@ export function accountDelivery(
     getOutgoingPostState(post: PendingPost) {
       return outgoingRowState(
         post,
-        activity.isSending(post),
+        activity.current(post),
         navigator.onLine !== false,
       );
     },

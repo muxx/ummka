@@ -1,5 +1,6 @@
 import { openDraftEditor } from "../../src/channels/draft-editor.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
+import { checkOutgoingHeader } from "./outgoing-header.tsx";
 import { retryFromTimeline } from "./outgoing-retry.tsx";
 
 type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
@@ -199,6 +200,7 @@ export async function checkSubmissions(
     const unknown = await start(prefixed, "Response lost");
     if ((await unknown.completion).kind !== "unconfirmed")
       throw Error("A 503 cannot prove refusal");
+    checkOutgoingHeader(neighbor, userId, unknown.post);
     await retryFromTimeline(neighbor, userId, unknown.post);
     const wrong = await start(prefixed, "Wrong author");
     if ((await wrong.completion).kind !== "unconfirmed")
