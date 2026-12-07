@@ -13955,6 +13955,31 @@ test("an offline user and an unavailable status keep their distinct account acti
   expect(unknown.writes).toHaveLength(0);
 });
 
+test("the status menu stays usable for an unrepresentable DND deadline", async () => {
+  const fixture = presenceFixture("away");
+  const { choices } = await openPresence("Away");
+  fixture.replyToRead("dnd", Number.MAX_SAFE_INTEGER);
+  await act(async () => fixture.readStatus("dnd"));
+  expect(
+    choices.getByRole("button", {
+      name: "Do not disturb",
+      current: true,
+      description: "Pause notifications",
+    }),
+  ).toBeTruthy();
+  fireEvent.click(choices.getByRole("button", { name: "Online" }));
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  await act(async () => fixture.writes[0].reply());
+});
+test("Out of Office is marked as current in the Status menu", async () => {
+  presenceFixture("ooo");
+  const { choices } = await openPresence("Out of office");
+  const row = choices
+    .getByText("Automatic replies are on")
+    .closest("[aria-current=true]");
+  expect(row?.textContent).toContain("Out of office");
+  expect(choices.queryByRole("button", { name: "Out of office" })).toBeNull();
+});
 test("a remote presence change updates the default focus but respects the row the user reached", async () => {
   const fixture = presenceFixture("away");
   const { choices } = await openPresence("Away");

@@ -126,7 +126,7 @@ export function OwnPresenceMenu({
 
   const hourCycle = useAccountHourCycle();
   const clock = new Intl.DateTimeFormat(language, {
-    hour: "numeric",
+    hour: hourCycle === "h23" ? "2-digit" : "numeric",
     minute: "2-digit",
     hourCycle,
   });
@@ -323,6 +323,7 @@ export function OwnPresenceMenu({
     const list = page === "list";
     function until(seconds: number) {
       const date = new Date(seconds * 1000);
+      if (Number.isNaN(date.getTime())) return text.dnd;
       const time = text.until(clock.format(date));
       if (date.toDateString() === new Date(now).toDateString()) return time;
       const tomorrow = new Date(now);
@@ -356,7 +357,7 @@ export function OwnPresenceMenu({
         back={goBack}
       >
         {list && current === "ooo" && (
-          <div className="presence-current-note">
+          <div className="presence-current-note" aria-current="true">
             <PresenceMark status="ooo" />
             <span>
               {labels.ooo}
