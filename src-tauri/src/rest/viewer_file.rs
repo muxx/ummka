@@ -1,4 +1,5 @@
 //! The file-specific grant used before an Android handoff. The server owns identity, name and MIME.
+use crate::history::DocumentPost;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -133,40 +134,44 @@ struct AttachmentPost {
     channel_id: String,
     root_id: String,
     delete_at: i64,
+    create_at: i64,
     file_ids: Vec<String>,
 }
 
 impl AttachmentPost {
-    fn checked_root(
+    fn checked_post(
         self,
         channel: &str,
         post: &str,
         file: &str,
-    ) -> Result<Option<String>, ViewerFileError> {
+    ) -> Result<DocumentPost, ViewerFileError> {
         if self.id != post
             || self.channel_id != channel
+            || self.create_at <= 0
             || self.delete_at != 0
             || !self.file_ids.iter().any(|id| id == file)
         {
             return Err(ViewerFileError::InvalidFile);
         }
-        if self.root_id.is_empty() {
-            return Ok(None);
-        }
-        if !super::is_mattermost_id(&self.root_id) || self.root_id == post {
+        if !self.root_id.is_empty()
+            && (!super::is_mattermost_id(&self.root_id) || self.root_id == post)
+        {
             return Err(ViewerFileError::InvalidFile);
         }
-        Ok(Some(self.root_id))
+        Ok(DocumentPost {
+            created: self.create_at,
+            root: (!self.root_id.is_empty()).then_some(self.root_id),
+        })
     }
 }
 
 impl super::RestConnection {
-    pub(crate) async fn attachment_post_root(
+    pub(crate) async fn attachment_post(
         &self,
         channel: &str,
         post: &str,
         file: &str,
-    ) -> Result<Option<String>, ViewerFileError> {
+    ) -> Result<DocumentPost, ViewerFileError> {
         let mut response = self.signed_post(post).await?;
         if response.status() != reqwest::StatusCode::OK {
             return Err(ViewerFileError::UnexpectedStatus(
@@ -178,7 +183,7 @@ impl super::RestConnection {
             .ok_or(ViewerFileError::InvalidFile)?;
         let source: AttachmentPost =
             serde_json::from_slice(&bytes).map_err(|_| ViewerFileError::InvalidFile)?;
-        source.checked_root(channel, post, file)
+        source.checked_post(channel, post, file)
     }
 
     pub(crate) async fn viewer_file(
@@ -222,18 +227,29 @@ mod tests {
         let channel = "c".repeat(26);
         let file = "f".repeat(26);
         let root = "r".repeat(26);
-        let source =
-            json!({"id":post,"channel_id":channel,"file_ids":[file],"root_id":root,"delete_at":0});
+        let source = json!({"id":post,"channel_id":channel,"file_ids":[file],"root_id":root,"create_at":100,"delete_at":0});
         let check = |value| {
             serde_json::from_value::<AttachmentPost>(value)
                 .ok()?
-                .checked_root(&channel, &post, &file)
+                .checked_post(&channel, &post, &file)
                 .ok()
         };
-        assert_eq!(check(source.clone()), Some(Some(root)));
+        assert_eq!(
+            check(source.clone()),
+            Some(DocumentPost {
+                root: Some(root),
+                created: 100
+            })
+        );
         let mut top = source.clone();
         top["root_id"] = json!("");
-        assert_eq!(check(top), Some(None));
+        assert_eq!(
+            check(top),
+            Some(DocumentPost {
+                root: None,
+                created: 100
+            })
+        );
         for (field, invalid) in [
             ("id", json!(channel)),
             ("channel_id", json!(post)),

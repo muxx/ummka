@@ -261,8 +261,7 @@ impl Server {
     }
 
     async fn confirm_reply(&self) {
-        let post =
-            json!({"id":POST,"channel_id":CHANNEL,"root_id":ROOT,"delete_at":0,"file_ids":[FILE]});
+        let post = json!({"id":POST,"channel_id":CHANNEL,"root_id":ROOT,"create_at":100,"delete_at":0,"file_ids":[FILE]});
         respond(
             &mut self.request(&format!("posts/{POST}")).await,
             &post.to_string(),
@@ -472,4 +471,51 @@ async fn signed_text_read_observes_a_new_body_denial_and_a_later_confirmed_post(
     )
     .await;
     assert_eq!(f.read(false, operation).await.unwrap(), "a,b");
+}
+
+#[tokio::test]
+async fn signed_document_rechecks_the_current_attachment_and_ordered_history_limits() {
+    use crate::rest_ipc::history::{begin_channel_history_load, store_channel_history_page};
+    for change in ["remove", "channel", "thread", "older_boundary"] {
+        let (f, server) = network_fixture().await;
+        if change == "remove" {
+            f.store_post(1, Some(ROOT), json!({"fileIds":[FILE]})).await;
+        }
+        let operation = f.operation();
+        let serve = async {
+            server.describe(POST).await;
+            server.confirm_reply().await;
+            let mut original = server.original_request().await;
+            if change == "remove" {
+                f.store_post(2, Some(ROOT), json!({"fileIds":[],"files":[]}))
+                    .await;
+            } else {
+                let load = begin_channel_history_load(f.view(), f.rid, CHANNEL.into())
+                    .await
+                    .unwrap();
+                let source = if change == "thread" {
+                    json!({"kind":"thread","rootId":ROOT})
+                } else {
+                    json!({"kind":"latest"})
+                };
+                let limit = if change == "older_boundary" { 50 } else { 150 };
+                let page = json!({"channelId":CHANNEL,"collapsedThreads":false,"source":source,
+                    "order":[],"changes":[],"firstInaccessiblePostTime":limit});
+                store_channel_history_page(f.view(), f.rid, load, page)
+                    .await
+                    .unwrap();
+            }
+            respond(&mut original, "a,b").await;
+        };
+        let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(f.read(true, operation), serve)
+        })
+        .await
+        .unwrap();
+        if change == "older_boundary" {
+            assert_eq!(read.unwrap(), "a,b");
+        } else {
+            assert!(matches!(read, Err(Error::Unavailable)), "{change}");
+        }
+    }
 }

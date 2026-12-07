@@ -176,37 +176,17 @@ async fn read_stored_document(
     online: bool,
     cancel: &CancellationToken,
 ) -> Result<String, Error> {
-    let authorize = || {
+    use crate::history::{DocumentAccess, SignedDocument};
+    let authorize = |signed: Option<SignedDocument>| {
         let post = post_id.clone();
         let file = file_id.clone();
         owner.with_history(accounts, move |history| {
-            let Some(post) = post else {
-                return Ok(None);
-            };
-            let Some(visible) = history.read_post(&post)? else {
-                return Ok(None);
-            };
-            if history
-                .document_access_revision(&visible.channel_id, &post, None)?
-                .is_none()
-            {
-                return Ok(Some(false));
-            }
-            Ok(visible.text_attachment(&file))
+            history.document_access(post.as_deref(), &file, signed.as_ref())
         })
     };
-    // A file opened from a panel or draft may have no local post. Its signed
-    // descriptor authorizes this read while the channel visibility stays current.
-    let channel_access = |channel: String, root: Option<String>| {
-        let post = post_id.clone().unwrap_or_default();
-        owner.with_history(accounts, move |history| {
-            history.document_access_revision(&channel, &post, root.as_deref())
-        })
-    };
-    let confirmed = match authorize().await.map_err(|_| Error::Unavailable)? {
-        Some(true) => None,
-        Some(false) => return Err(Error::Unavailable),
-        None if online => {
+    let (signed, access) = match authorize(None).await.map_err(|_| Error::Unavailable)? {
+        access @ DocumentAccess::Granted { .. } => (None, access),
+        DocumentAccess::NeedsDescriptor(observation) if online => {
             let info = owner
                 .http
                 .viewer_file(post_id.as_deref().unwrap_or_default(), &file_id, cancel)
@@ -222,21 +202,30 @@ async fn read_stored_document(
             ) {
                 return Err(Error::Unavailable);
             }
-            let root = match post_id.as_deref() {
-                Some(post) => owner
-                    .http
-                    .attachment_post_root(&info.channel, post, &file_id)
-                    .await
-                    .map_err(|_| Error::Unavailable)?,
+            let post = match post_id.as_deref() {
+                Some(post) => Some(
+                    owner
+                        .http
+                        .attachment_post(&info.channel, post, &file_id)
+                        .await
+                        .map_err(|_| Error::Unavailable)?,
+                ),
                 None => None,
             };
-            let proof = channel_access(info.channel.clone(), root.clone())
+            let signed = Some(SignedDocument {
+                channel: info.channel,
+                post,
+                observation,
+            });
+            let access = authorize(signed.clone())
                 .await
-                .map_err(|_| Error::Unavailable)?
-                .ok_or(Error::Unavailable)?;
-            Some((info.channel, root, proof))
+                .map_err(|_| Error::Unavailable)?;
+            if !matches!(access, DocumentAccess::Granted { .. }) {
+                return Err(Error::Unavailable);
+            }
+            (signed, access)
         }
-        None => return Err(Error::Unavailable),
+        _ => return Err(Error::Unavailable),
     };
     let cache = owner
         .http
@@ -256,20 +245,7 @@ async fn read_stored_document(
             .ok_or(Error::Unavailable)?
     };
     let content = read_text(tokio::fs::File::from_std(file)).await?;
-    let local = authorize().await.map_err(|_| Error::Unavailable)?;
-    if local == Some(false) {
-        return Err(Error::Unavailable);
-    }
-    let visible = match confirmed {
-        Some((channel, root, proof)) => {
-            channel_access(channel, root)
-                .await
-                .map_err(|_| Error::Unavailable)?
-                == Some(proof)
-        }
-        None => local == Some(true),
-    };
-    if !visible {
+    if authorize(signed).await.map_err(|_| Error::Unavailable)? != access {
         return Err(Error::Unavailable);
     }
     Ok(content)

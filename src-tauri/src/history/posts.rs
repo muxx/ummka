@@ -94,10 +94,28 @@ pub enum ChannelEventDetails {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DocumentPost {
+    pub(crate) root: Option<String>,
+    pub(crate) created: i64,
+}
+
+#[derive(Clone)]
+pub(crate) struct SignedDocument {
+    pub(crate) channel: String,
+    pub(crate) post: Option<DocumentPost>,
+    pub(crate) observation: i64,
+}
+
 #[derive(PartialEq, Eq)]
-pub(crate) struct DocumentAccessRevision {
-    membership: Option<String>,
-    deletion: i64,
+pub(crate) enum DocumentAccess {
+    Denied,
+    NeedsDescriptor(i64),
+    Granted {
+        channel: String,
+        membership: Option<String>,
+        deletion: i64,
+    },
 }
 
 /// Only invalidation markers are read by the native card source selector.
@@ -1087,22 +1105,79 @@ impl AccountHistory {
         })
     }
 
-    pub(crate) fn document_access_revision(
+    /// Authorize the attachment, its post and the signed scope in one SQLite snapshot.
+    pub(crate) fn document_access(
         &mut self,
-        channel: &str,
-        post: &str,
-        signed_root: Option<&str>,
-    ) -> Result<Option<DocumentAccessRevision>, HistoryError> {
+        post: Option<&str>,
+        file: &str,
+        signed: Option<&SignedDocument>,
+    ) -> Result<DocumentAccess, HistoryError> {
+        if post.is_some_and(|id| !is_mattermost_id(id)) {
+            return Err(HistoryError::InvalidPost);
+        }
         self.read(|tx| {
-            if channel_post_revoked(tx, channel, post, signed_root)?
-                || (!post.is_empty() && super::read_access::known_hidden(tx, post)?)
+            let local = if let Some(id) = post {
+                if super::read_access::known_hidden(tx, id)? {
+                    return Ok(DocumentAccess::Denied);
+                }
+                tx.prepare_cached(READ)?
+                    .query_row([id], StoredPost::from_row)
+                    .optional()?
+            } else {
+                None
+            };
+            let id = post.unwrap_or_default();
+            let root = signed
+                .and_then(|s| s.post.as_ref())
+                .and_then(|p| p.root.as_deref());
+            let attachment = local.as_ref().and_then(|row| row.text_attachment(file));
+            if attachment == Some(false)
+                || local.as_ref().is_some_and(|row| {
+                    signed.is_some_and(|s| {
+                        s.channel != row.channel_id || row.root_id.as_deref() != root
+                    })
+                })
             {
-                return Ok(None);
+                return Ok(DocumentAccess::Denied);
             }
-            Ok(Some(DocumentAccessRevision {
-                membership: membership_revision(tx, channel)?,
-                deletion: deletion_revision(tx, channel)?,
-            }))
+            let channel = local
+                .as_ref()
+                .map(|p| p.channel_id.as_str())
+                .or_else(|| signed.map(|s| s.channel.as_str()));
+            if let Some(channel) = channel {
+                if channel_post_revoked(tx, channel, id, root)? {
+                    return Ok(DocumentAccess::Denied);
+                }
+                if let Some(proof) = signed {
+                    if last_channel_invalidation(tx, channel)?
+                        .is_some_and(|order| order > proof.observation)
+                    {
+                        return Ok(DocumentAccess::Denied);
+                    }
+                    if let Some(post) = &proof.post
+                        && super::read_access::document_cutoff(
+                            tx,
+                            channel,
+                            id,
+                            root,
+                            post.created,
+                            proof.observation,
+                        )?
+                    {
+                        return Ok(DocumentAccess::Denied);
+                    }
+                }
+                if signed.is_some() || attachment == Some(true) {
+                    return Ok(DocumentAccess::Granted {
+                        channel: channel.to_owned(),
+                        membership: membership_revision(tx, channel)?,
+                        deletion: deletion_revision(tx, channel)?,
+                    });
+                }
+            }
+            Ok(DocumentAccess::NeedsDescriptor(
+                reactions::projection(tx).optional()?.unwrap_or_default(),
+            ))
         })
     }
 
