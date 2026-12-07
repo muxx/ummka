@@ -13,6 +13,8 @@ export function accountNotificationFixture() {
   };
   let refuse = true;
   let interval: unknown;
+  const expectedIntervals = ["0", "0", "900"];
+  let refuseFirstEmail = true;
   return (req: IncomingMessage, res: ServerResponse) => {
     if (!req.url?.startsWith(me)) return false;
     assert.equal(req.headers.authorization, "Bearer fixture-notifications");
@@ -29,7 +31,7 @@ export function accountNotificationFixture() {
           user_id: user,
           category: "notifications",
           name: "email_interval",
-          value: interval ? "900" : "0",
+          value: expectedIntervals.shift(),
         });
         interval = pref;
         res.end(JSON.stringify({ status: "OK" }));
@@ -50,6 +52,11 @@ export function accountNotificationFixture() {
     assert.equal(req.method, "PUT");
     if (refuse) {
       refuse = false;
+      res.writeHead(403).end("{}");
+      return true;
+    }
+    if (interval && refuseFirstEmail) {
+      refuseFirstEmail = false;
       res.writeHead(403).end("{}");
       return true;
     }

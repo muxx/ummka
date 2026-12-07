@@ -455,35 +455,33 @@ export async function openAccountRestConnection(
     draftListeners.clear();
     originals.close();
   }
-  function updateOwnNotification(
+  // A dispatched account preference is a committed user action, even if its panel closes.
+  async function updateOwnNotification(
     change:
       | OwnNotificationChange
       | { kind: "emailInterval"; value: EmailInterval },
     signal?: AbortSignal,
   ) {
-    return withAccountLifetime(async (active) => {
-      active.throwIfAborted();
-      try {
-        const fields = await invoke<Record<string, string>>(
-          "update_own_notification",
-          { rid, change },
-        );
-        active.throwIfAborted();
-        return ownNotificationFields(UserNotifyPropsFromJSON(fields));
-      } catch (error) {
-        active.throwIfAborted();
-        if (
-          typeof error === "object" &&
-          error &&
-          "status" in error &&
-          typeof error.status === "number" &&
-          error.status >= 400 &&
-          error.status <= 599
-        )
-          throw new ResponseError(new Response(null, { status: error.status }));
-        throw error;
-      }
-    }, signal);
+    if (retired) throw retired;
+    signal?.throwIfAborted();
+    try {
+      const fields = await invoke<Record<string, string>>(
+        "update_own_notification",
+        { rid, change },
+      );
+      return ownNotificationFields(UserNotifyPropsFromJSON(fields));
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error &&
+        "status" in error &&
+        typeof error.status === "number" &&
+        error.status >= 400 &&
+        error.status <= 599
+      )
+        throw new ResponseError(new Response(null, { status: error.status }));
+      throw error;
+    }
   }
   async function readWhileOpen<T>(
     read: () => Promise<T>,
@@ -2574,11 +2572,14 @@ export async function openAccountRestConnection(
       );
     },
     updateOwnNotification,
-    readOwnEmailInterval(signal?: AbortSignal) {
-      return withAccountLifetime(
-        (active) => readOwnEmailInterval(config, userId, active),
-        signal,
-      );
+    readOwnEmailChoice(signal?: AbortSignal) {
+      return withAccountLifetime(async (active) => {
+        const [interval, profile] = await Promise.all([
+          readOwnEmailInterval(config, userId, active),
+          readOwnNotificationSettings(config, userId, active),
+        ]);
+        return { interval, email: profile.email };
+      }, signal);
     },
     updateOwnEmailInterval(value: EmailInterval, signal?: AbortSignal) {
       return updateOwnNotification({ kind: "emailInterval", value }, signal);

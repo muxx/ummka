@@ -1659,7 +1659,7 @@ test("opens a native account by installation and user ID", async () => {
     "readOwnAccountSecurity",
     "readOwnChannelJoinRequest",
     "readOwnChannelMembership",
-    "readOwnEmailInterval",
+    "readOwnEmailChoice",
     "readOwnMentionGroups",
     "readOwnNotificationSettings",
     "readOwnProfileEditability",

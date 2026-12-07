@@ -106,6 +106,10 @@ impl NotificationChange {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum NotificationError {
     InvalidNotificationResponse,
+    EmailIntervalStored {
+        interval: Interval,
+        cause: Box<NotificationError>,
+    },
     #[serde(untagged)]
     Transport(TransportError),
     #[serde(untagged)]
@@ -191,8 +195,30 @@ impl RestConnection {
                 return Err(NotificationError::InvalidNotificationResponse);
             }
         }
+        let interval = match change {
+            NotificationChange::EmailInterval(value) => Some(value),
+            _ => None,
+        };
+        self.save_notification_profile(token, account, change, url)
+            .await
+            .map_err(|cause| match interval {
+                Some(interval) => NotificationError::EmailIntervalStored {
+                    interval,
+                    cause: Box::new(cause),
+                },
+                None => cause,
+            })
+    }
+
+    async fn save_notification_profile(
+        &self,
+        token: &SessionToken,
+        account: &crate::sessions::Account,
+        change: NotificationChange,
+        own_url: impl Fn(&str) -> Result<Url, NotificationError>,
+    ) -> Result<Properties, NotificationError> {
         let before: Profile = self
-            .notify_document(Request::new(Method::GET, url("")?), token)
+            .notify_document(Request::new(Method::GET, own_url("")?), token)
             .await?;
         if before.id != account.user_id() {
             return Err(NotificationError::InvalidNotificationResponse);
@@ -201,7 +227,7 @@ impl RestConnection {
         change.apply(&mut expected);
         let mut confirmed: Profile = self
             .notify_document(
-                put_json(url("/patch")?, json!({"notify_props":expected})),
+                put_json(own_url("/patch")?, json!({"notify_props":expected})),
                 token,
             )
             .await?;
@@ -294,6 +320,24 @@ pub(crate) async fn check_wire(
             ("email".into(), "true".into())
         ])
     );
+    let partial = first
+        .update_own_notification(NotificationChange::EmailInterval(Interval::Never))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(partial, NotificationError::EmailIntervalStored { interval:Interval::Never, ref cause } if matches!(**cause, NotificationError::Server{status:403}))
+    );
+    let before_retry: Profile = serde_json::from_str(
+        &first
+            .send(Request::new(
+                Method::GET,
+                format!("{site}/api/v4/users/me").parse()?,
+            ))
+            .await?
+            .text()
+            .await?,
+    )?;
+    assert_eq!(before_retry.notify_props["email"], "true");
     for (interval, flag) in [
         (Interval::Never, "false"),
         (Interval::FifteenMinutes, "true"),

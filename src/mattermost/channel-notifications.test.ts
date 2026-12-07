@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   ChannelsApi,
   Configuration,
+  PreferencesApi,
   ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
@@ -180,5 +181,80 @@ test("uses the signed write response without fetching a later profile", async ()
     change: { kind: "sound", value: "Off" },
   });
   expect(read).not.toHaveBeenCalled();
+  await account.close();
+});
+
+test("a caller can cancel before dispatch; a queued choice reports its actual native outcome", async () => {
+  const ipc = vi.mocked(invoke);
+  ipc.mockResolvedValueOnce(81).mockResolvedValueOnce(82);
+  const first = await openAccountRestConnection(
+    "https://first.example.test/site",
+    userId,
+  );
+  const second = await openAccountRestConnection(
+    "https://first.example.test/site",
+    userId,
+  );
+  const cancelled = AbortSignal.abort(new Error("not selected"));
+  await expect(
+    second.updateOwnNotification({ kind: "sound", value: "Off" }, cancelled),
+  ).rejects.toBe(cancelled.reason);
+  expect(ipc).toHaveBeenCalledTimes(2);
+  let release!: () => void;
+  const lock = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  ipc
+    .mockImplementationOnce(async () => {
+      await lock;
+      return { desktop: "mention" };
+    })
+    .mockImplementationOnce(async () => {
+      await lock;
+      return { desktop: "none" };
+    });
+  const head = first.updateOwnNotification({
+    kind: "desktop",
+    value: "mention",
+  });
+  const controller = new AbortController();
+  const queued = second.updateOwnNotification(
+    { kind: "desktop", value: "none" },
+    controller.signal,
+  );
+  controller.abort(new Error("panel closed"));
+  release();
+  await expect(head).resolves.toEqual({ desktop: "mention" });
+  await expect(queued).resolves.toEqual({ desktop: "none" });
+  await Promise.all([first.close(), second.close()]);
+});
+
+test("keeps a confirmed email interval distinct from a refused delivery change", async () => {
+  const ipc = vi.mocked(invoke);
+  ipc.mockResolvedValueOnce(31);
+  const account = await openAccountRestConnection(
+    "https://first.example.test/site",
+    userId,
+  );
+  const partial = {
+    email_interval_stored: { interval: "0", cause: { status: 403 } },
+  };
+  ipc.mockRejectedValueOnce(partial);
+  await expect(account.updateOwnEmailInterval("0")).rejects.toEqual(partial);
+  vi.spyOn(PreferencesApi.prototype, "getPreferences").mockResolvedValue([
+    { userId, category: "notifications", name: "email_interval", value: "0" },
+  ]);
+  vi.spyOn(UsersApi.prototype, "getUser").mockResolvedValue({
+    id: userId,
+    notifyProps: { email: "true" },
+  });
+  await expect(account.readOwnEmailChoice()).resolves.toEqual({
+    interval: "0",
+    email: "true",
+  });
+  ipc.mockResolvedValueOnce({ email: "false" });
+  await expect(account.updateOwnEmailInterval("0")).resolves.toEqual({
+    email: "false",
+  });
   await account.close();
 });
