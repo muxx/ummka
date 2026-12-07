@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { TimelinePost } from "./TimelinePost.tsx";
+import { timelinePostPresentation } from "./use-own-published-post.ts";
 
 const reply: LocalPost = {
   id: "r".repeat(26),
@@ -104,6 +105,35 @@ test.each([false, true])(
     expect(ui.queryByRole("link", { name: "~Релизы" })).toBeNull();
   },
 );
+
+test("an own edit keeps its presented body and uses the newer confirmed channel mentions", () => {
+  const post = {
+    ...reply,
+    message: "Ask in ~general.",
+    editAt: reply.updateAt,
+  };
+  const edit = {
+    ...post,
+    channelMentions: {
+      general: { displayName: "General", teamName: "workspace" },
+    },
+    channelMentionsObservation: "19",
+  };
+  const stored = {
+    ...post,
+    editAt: 0,
+    channelMentions: {},
+    channelMentionsObservation: "21",
+  };
+  const own = {
+    form: null,
+    readings: new Map([[post.id, { kind: "post" as const, post: edit }]]),
+  };
+  const presented = timelinePostPresentation(stored, own, "thread").post;
+  expect(presented.editAt).toBe(edit.editAt);
+  expect(presented).toHaveProperty("channelMentions", {});
+  expect(presented).toHaveProperty("channelMentionsObservation", "21");
+});
 
 test.each([
   ["en", "12:00 AM"],

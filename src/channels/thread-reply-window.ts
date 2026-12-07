@@ -433,12 +433,32 @@ export function openThreadReplyWindow(
     else stop("deleted");
     return observedUnavailable === "deleted";
   }
-  function withCommittedEdits(row: LocalPost) {
+  function rememberChannelMentions(post: LocalPost) {
+    const { channelMentions, channelMentionsObservation } = post;
+    const prior = channelMentionEdits.get(post.id);
+    if (
+      channelMentions === undefined ||
+      channelMentionsObservation === undefined ||
+      (prior && !newerStoredChannelMentions(prior, post))
+    )
+      return false;
+    channelMentionEdits.set(post.id, {
+      createAt: post.createAt,
+      message: post.message,
+      updateAt: post.updateAt,
+      channelMentions,
+      channelMentionsObservation,
+    });
+    return true;
+  }
+  function withCommittedChannelMentions(row: LocalPost) {
     const mentions = channelMentionEdits.get(row.id);
-    const current =
-      mentions?.updateAt === row.updateAt
-        ? mergePostChannelMentions(row, row, mentions, false)
-        : row;
+    return mentions?.updateAt === row.updateAt
+      ? mergePostChannelMentions(row, row, mentions, false)
+      : row;
+  }
+  function withCommittedEdits(row: LocalPost) {
+    const current = withCommittedChannelMentions(row);
     const edit = reminderEdits.get(row.id);
     return edit ? mergePostReminder(current, current, edit) : current;
   }
@@ -660,21 +680,7 @@ export function openThreadReplyWindow(
         !canShow(change)
       )
         continue;
-      const { channelMentions, channelMentionsObservation } = change;
-      const priorMentions = channelMentionEdits.get(row.postId);
-      if (
-        channelMentions !== undefined &&
-        channelMentionsObservation !== undefined &&
-        (!priorMentions || newerStoredChannelMentions(priorMentions, change))
-      ) {
-        channelMentionEdits.set(row.postId, {
-          createAt: change.createAt,
-          message: change.message,
-          updateAt: change.updateAt,
-          channelMentions,
-          channelMentionsObservation,
-        });
-      }
+      rememberChannelMentions(change);
       if (
         change.reminderTarget === undefined ||
         change.reminderObservation === undefined
@@ -1003,15 +1009,18 @@ export function openThreadReplyWindow(
     confirmBodies(changes: readonly HistoryChange[]) {
       if (lifetime.signal.aborted) return;
       const restored = [];
+      let mentionsChanged = false;
       for (const change of changes) {
         if (
           change.kind !== "save" ||
           change.cachedProjection ||
           change.channelId !== channelId ||
-          change.rootId !== rootId ||
+          change.rootId !== (change.id === rootId ? null : rootId) ||
           deleted.has(change.id)
         )
           continue;
+        mentionsChanged = rememberChannelMentions(change) || mentionsChanged;
+        if (change.id === rootId) continue;
         verified.add(change.id);
         const wasHidden = !canShow(change);
         withheld.delete(change.id);
@@ -1020,13 +1029,23 @@ export function openThreadReplyWindow(
           awaitingBody.delete(change.id) && !seen.has(change.id);
         if (needsBody || (wasHidden && seen.has(change.id))) {
           seen.add(change.id);
-          restored.push(change);
+          restored.push(withCommittedChannelMentions(change));
         }
       }
-      if (restored.length)
+      if (!restored.length && !mentionsChanged) return;
+      const root = state.root && withCommittedChannelMentions(state.root);
+      const replies = state.replies.map(withCommittedChannelMentions);
+      if (
+        restored.length ||
+        root !== state.root ||
+        replies.some((reply, index) => reply !== state.replies[index])
+      )
         publish({
           ...state,
-          replies: [...state.replies, ...restored].sort(compareReplies),
+          root,
+          replies: restored.length
+            ? [...replies, ...restored].sort(compareReplies)
+            : replies,
         });
     },
     getSnapshot: () => state,
