@@ -6739,6 +6739,11 @@ test("signed channel fields share the compact and full readers across directory 
   );
   if (!topic) throw new Error("Missing channel topic");
   await formatted(topic);
+  expect(
+    within(topic)
+      .getAllByRole("link")
+      .map((link) => link.textContent),
+  ).toEqual(["Guide", "Schedule", literal]);
   if (topic instanceof HTMLButtonElement) fireEvent.click(topic);
   else {
     fireEvent.click(screen.getByRole("button", { name: "Channel menu, Home" }));

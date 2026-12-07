@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
 import { publishedPostDocument } from "./published-post-document.ts";
-import { publishedPostExcerpt } from "./published-post-excerpt.ts";
+import {
+  compactPostText,
+  publishedPostExcerpt,
+} from "./published-post-excerpt.ts";
 
 function excerpt(message: string) {
   return publishedPostExcerpt(publishedPostDocument({ message }));
@@ -36,6 +39,17 @@ test("reads link labels and image descriptions without exposing their targets", 
   expect(excerpt(message)).toBe(
     "Release notes and Map & legend https://example.test/:wave:/",
   );
+});
+
+test("keeps collapsed whitespace in its original link or plain text", () => {
+  const message =
+    "До[ ссылка **с подписью** ](/guide)дальше  \n[ещё](/guide) [ссылка](/guide)";
+  const { text, runs } = compactPostText(publishedPostDocument({ message }));
+
+  expect(text).toBe("До ссылка с подписью дальше ещё ссылка");
+  expect(
+    runs.filter(({ text }) => text === " ").map(({ link }) => Boolean(link)),
+  ).toEqual([true, true, true, false, false]);
 });
 
 test("renders code and unsupported blocks literally, decodes parsed text only once", () => {
