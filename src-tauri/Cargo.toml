@@ -43,6 +43,9 @@ tokio-util = { version = "=0.7.20", features = ["rt", "io"] }
 [target.'cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))'.dependencies]
 rustix = { version = "=1.1.6", features = ["fs"] }
 
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+dirs = "=7.0.0"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "=0.18.2"
 secret-service = { version = "=5.2.0", features = ["rt-async-io-crypto-rust"] }
@@ -60,7 +63,6 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSError", "NSFileManager", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSPathUtilities", "NSProcessInfo", "NSString", "NSURL", "NSUserDefaults"] }
 objc2-authentication-services = { version = "=0.3.2", default-features = false, features = ["std", "ASFoundation", "ASWebAuthenticationSession", "block2"] }
 core-foundation = "=0.10.1"
-dirs = "=7.0.0"
 security-framework = "=3.7.0"
 security-framework-sys = "=2.17.0"
 

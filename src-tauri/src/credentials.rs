@@ -4,7 +4,7 @@ use std::fmt;
 
 #[cfg(target_os = "android")]
 pub mod android;
-#[cfg(any(test, target_os = "macos", target_os = "android"))]
+#[cfg(any(test, target_os = "macos", target_os = "android", target_os = "linux"))]
 mod files;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -75,9 +75,33 @@ pub(crate) fn for_application(_: &str) -> Result<Box<dyn CredentialStore>, Crede
     Ok(Box::new(android::AndroidCredentialStore::for_app()?))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "android")))]
+#[cfg(target_os = "linux")]
+pub(crate) fn for_application(id: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
+    Ok(Box::new(linux::LinuxCredentialStore::for_user(id)?))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
 pub(crate) fn for_application(_: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
     Err(CredentialError::StorageUnavailable)
+}
+
+// A stable file serializes all desktop writers across processes, including history changes.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn desktop_write_guard(path: &std::path::Path) -> Result<std::fs::File, CredentialError> {
+    use std::{fs, os::unix::fs::OpenOptionsExt};
+    let unavailable = |_| CredentialError::StorageUnavailable;
+    let directory = path.parent().ok_or(CredentialError::StorageUnavailable)?;
+    fs::create_dir_all(directory).map_err(unavailable)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)
+        .map_err(unavailable)?;
+    file.lock().map_err(unavailable)?;
+    Ok(file)
 }
 
 fn allow_account(account: &Account, stored_ids: &[String]) -> Result<(), CredentialError> {

@@ -2,6 +2,7 @@ use super::*;
 use crate::history::HistoryDatabase;
 use crate::{rest::TransportError, sessions::AccountSessions};
 use security_framework::os::macos::keychain::CreateOptions;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;

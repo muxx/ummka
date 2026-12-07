@@ -15,6 +15,7 @@ check-linux:
 	cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 	sh scripts/check-linux-export.sh
+	sh scripts/check-linux-keyring.sh
 
 check-mattermost: check-mattermost-10.10.1 check-mattermost-12.1.0
 
