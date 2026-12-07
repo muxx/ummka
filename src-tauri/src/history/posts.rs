@@ -46,6 +46,10 @@ pub struct StoredPost {
     /// None is a legacy row or a read that did not confirm either origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_event: Option<Box<ChannelEventDetails>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) channel_mentions: Option<ChannelMentions>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(super) channel_mentions_observation: Option<String>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub has_saved_event_reply: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,6 +76,62 @@ pub struct StoredPost {
     pub(super) reminder_update_at: Option<i64>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(super) reaction_observation: Option<String>,
+}
+
+type ChannelMentions = HashMap<String, PostChannelMention>;
+
+fn encode_channel_mentions(
+    mentions: &Option<ChannelMentions>,
+) -> Result<Option<String>, HistoryError> {
+    mentions
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| HistoryError::InvalidPost)
+}
+
+fn read_channel_mentions(
+    row: &Row<'_>,
+    column: usize,
+) -> rusqlite::Result<Option<ChannelMentions>> {
+    row.get::<_, Option<String>>(column)?
+        .map(|raw| {
+            serde_json::from_str(&raw).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    column,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })
+        })
+        .transpose()
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PostChannelMention {
+    display_name: String,
+    team_name: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredChannelMentions {
+    channel_mentions: ChannelMentions,
+    channel_mentions_observation: String,
+}
+
+impl StoredChannelMentions {
+    fn from_row(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Self>> {
+        read_channel_mentions(row, column)?
+            .map(|channel_mentions| {
+                Ok(Self {
+                    channel_mentions,
+                    channel_mentions_observation: row.get(column + 1)?,
+                })
+            })
+            .transpose()
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,6 +392,7 @@ pub(crate) struct CachedPostObservation {
 pub(crate) struct PostObservation {
     pub event_reply_count: Option<i64>,
     pub channel_event: Option<Box<ChannelEventDetails>>,
+    pub(super) channel_mentions: Option<ChannelMentions>,
     pub create_at: i64,
     pub root_id: Option<String>,
     pub channel_id: String,
@@ -355,6 +416,8 @@ pub(crate) enum CachedPostRead {
     Superseded,
     Cached {
         changed: bool,
+        #[serde(flatten)]
+        channel_mentions: Option<Box<StoredChannelMentions>>,
         cards: Option<CardSnapshot>,
         acknowledgements: Option<PostAcknowledgements>,
         #[serde(flatten)]
@@ -395,6 +458,8 @@ pub struct PageCommit {
     #[serde(flatten)]
     pub window: PageWrite,
     pub confirmed: Vec<String>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub channel_mention_snapshots: HashMap<String, StoredChannelMentions>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -439,7 +504,8 @@ pub(super) const READ: &str =
                         AND p.type<>'system_auto_responder' THEN EXISTS (
                   SELECT 1 FROM history_post reply WHERE reply.root_id=p.id
                      AND EXISTS (SELECT 1 FROM history_visible_post visible
-                                 WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END
+                                 WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END,
+              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT)
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -448,13 +514,16 @@ pub(super) const REMOVE: &str =
     "DELETE FROM history_post WHERE channel_id = ?1 AND (id = ?2 OR root_id = ?2)";
 const SAVE: &str = "INSERT INTO history_post
     (id, channel_id, user_id, root_id, create_at, update_at, edit_at, type, message, message_source, hashtags, is_pinned,
-     from_webhook, display_priority, priority_observation, ai_source, ai_has_username, channel_event)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+     from_webhook, display_priority, priority_observation, ai_source, ai_has_username, channel_event,
+     channel_mentions, channel_mentions_observation)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
     ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id, root_id=excluded.root_id,
     create_at=excluded.create_at, update_at=excluded.update_at, edit_at=excluded.edit_at,
     type=excluded.type, message=excluded.message, message_source=excluded.message_source,
     hashtags=excluded.hashtags, is_pinned=excluded.is_pinned,
     channel_event=CASE WHEN history_post.type=excluded.type THEN COALESCE(excluded.channel_event,history_post.channel_event) ELSE excluded.channel_event END,
+    channel_mentions=CASE WHEN excluded.channel_mentions IS NULL AND history_post.message=excluded.message THEN history_post.channel_mentions ELSE excluded.channel_mentions END,
+    channel_mentions_observation=CASE WHEN excluded.channel_mentions IS NULL AND history_post.message=excluded.message THEN history_post.channel_mentions_observation ELSE excluded.channel_mentions_observation END,
     from_webhook=COALESCE(excluded.from_webhook,history_post.from_webhook),
     display_priority=COALESCE(excluded.display_priority,history_post.display_priority),
     priority_observation=COALESCE(excluded.priority_observation,history_post.priority_observation),
@@ -471,11 +540,14 @@ const CONFIRM_OBSERVATIONS: &str = "UPDATE history_post SET
     priority_observation=CASE WHEN COALESCE(priority_observation,0) < ?4
                               THEN ?4 ELSE priority_observation END,
     ai_source=COALESCE(ai_source,?5),
-    ai_has_username=COALESCE(ai_has_username,?6)
+    ai_has_username=COALESCE(ai_has_username,?6),
+    channel_mentions=CASE WHEN COALESCE(channel_mentions_observation,0) < ?11 THEN ?10 ELSE channel_mentions END,
+    channel_mentions_observation=CASE WHEN COALESCE(channel_mentions_observation,0) < ?11 THEN ?11 ELSE channel_mentions_observation END
     WHERE id=?1 AND channel_id=?7 AND update_at=?8 AND
       (COALESCE(priority_observation,0) < ?4 OR
        (from_webhook IS NULL AND ?2 IS NOT NULL) OR
-       (ai_source IS NULL AND ?5 IS NOT NULL) OR (channel_event IS NULL AND ?9 IS NOT NULL))";
+       (ai_source IS NULL AND ?5 IS NOT NULL) OR (channel_event IS NULL AND ?9 IS NOT NULL) OR
+       COALESCE(channel_mentions_observation,0) < ?11)";
 const ADVANCE_POST_OBSERVATION: &str =
     "INSERT INTO history_post_observation(owner,priority) VALUES(1,1)
      ON CONFLICT(owner) DO UPDATE SET priority=history_post_observation.priority+1
@@ -534,6 +606,8 @@ impl StoredPost {
                     })
                 })
                 .transpose()?,
+            channel_mentions: read_channel_mentions(row, 31)?,
+            channel_mentions_observation: row.get(32)?,
             id,
             channel_id,
             user_id: row.get(2)?,
@@ -956,6 +1030,7 @@ impl AccountHistory {
             return Err(HistoryError::StaleOwner);
         }
         let ai = observation.ai_attribution.as_ref();
+        let channel_mentions = encode_channel_mentions(&observation.channel_mentions)?;
         let cards = observation
             .cards
             .as_deref()
@@ -1036,6 +1111,8 @@ impl AccountHistory {
                         .map(serde_json::to_string)
                         .transpose()
                         .map_err(|_| HistoryError::InvalidPost)?,
+                    channel_mentions,
+                    channel_mentions.as_ref().map(|_| ticket.observation_order),
                 ])?;
                 let counted = if let Some(reply_count) = observation.event_reply_count {
                     ThreadSummary {
@@ -1094,28 +1171,37 @@ impl AccountHistory {
                     .prepare_cached(
                         "SELECT cards,card_update_at,card_observation,
                                 acknowledgement_observation,acknowledgements,
-                                reminder_observation,reminder_target,reminder_update_at
+                                reminder_observation,reminder_target,reminder_update_at,
+                                CASE WHEN update_at=?3 THEN channel_mentions END,
+                                CAST(channel_mentions_observation AS TEXT)
                            FROM history_post WHERE id=?1 AND channel_id=?2",
                     )?
-                    .query_row(params![ticket.post_id, channel_id], |row| {
-                        Ok((
-                            cards::snapshot(row)?,
-                            post_acknowledgements::from_row(row, 3, 4)?,
-                            post_reminders::from_row(row, 5, 6, &ticket.post_id)?,
-                        ))
-                    })
+                    .query_row(
+                        params![ticket.post_id, channel_id, observation.update_at],
+                        |row| {
+                            Ok((
+                                cards::snapshot(row)?,
+                                post_acknowledgements::from_row(row, 3, 4)?,
+                                post_reminders::from_row(row, 5, 6, &ticket.post_id)?,
+                                StoredChannelMentions::from_row(row, 8)?.map(Box::new),
+                            ))
+                        },
+                    )
                     .optional()?;
                 Ok(match snapshot {
-                    Some((cards, acknowledgements, reminder)) => CachedPostRead::Cached {
-                        changed: counted
-                            || accepted_cards
-                            || accepted_acknowledgements
-                            || accepted_reminder
-                            || count != 0,
-                        cards,
-                        acknowledgements,
-                        reminder,
-                    },
+                    Some((cards, acknowledgements, reminder, channel_mentions)) => {
+                        CachedPostRead::Cached {
+                            changed: counted
+                                || accepted_cards
+                                || accepted_acknowledgements
+                                || accepted_reminder
+                                || count != 0,
+                            cards,
+                            acknowledgements,
+                            channel_mentions,
+                            reminder,
+                        }
+                    }
                     None => CachedPostRead::Unavailable,
                 })
             })
@@ -1372,6 +1458,7 @@ impl AccountHistory {
                 let mut receipt = PageCommit {
                     window: PageWrite::Superseded,
                     confirmed: vec![],
+                    channel_mention_snapshots: HashMap::new(),
                     withheld: vec![],
                     preview_access: None,
                     retained_order: vec![],
@@ -1381,6 +1468,8 @@ impl AccountHistory {
                 }
 
                 receipt.window = write_page(tx, &load, changes, page, &mut receipt)?;
+                receipt.channel_mention_snapshots =
+                    confirmed_channel_mentions(tx, changes, &receipt.confirmed)?;
                 if let Some((channel_id, thread_id)) =
                     page.and_then(ChannelHistoryPage::restricted_scope)
                 {
@@ -1589,6 +1678,31 @@ fn write_page(
     Ok(PageWrite::Applied)
 }
 
+fn confirmed_channel_mentions(
+    tx: &Transaction<'_>,
+    changes: &[PostChange],
+    confirmed: &[String],
+) -> rusqlite::Result<HashMap<String, StoredChannelMentions>> {
+    let confirmed: HashSet<_> = confirmed.iter().map(String::as_str).collect();
+    let mut snapshots = HashMap::new();
+    let mut read = tx.prepare_cached(
+        "SELECT channel_mentions, CAST(channel_mentions_observation AS TEXT)
+         FROM history_post WHERE id=?1 AND update_at=?2",
+    )?;
+    for change in changes {
+        if let PostChange::Save(post) = change
+            && post.message.contains('~')
+            && confirmed.contains(post.id.as_str())
+            && let Some(snapshot) = read.query_row(params![post.id, post.update_at], |row| {
+                StoredChannelMentions::from_row(row, 0)
+            })?
+        {
+            snapshots.insert(post.id.clone(), snapshot);
+        }
+    }
+    Ok(snapshots)
+}
+
 fn confirm_visible_changes<'a>(
     tx: &Transaction<'_>,
     changes: impl IntoIterator<Item = &'a PostChange>,
@@ -1699,6 +1813,8 @@ fn write_changes<'a>(
                     .map(serde_json::to_string)
                     .transpose()
                     .map_err(|_| HistoryError::InvalidPost)?;
+                let channel_mentions = encode_channel_mentions(&p.channel_mentions)?;
+                let mention_stamp = channel_mentions.as_ref().map(|_| load.observation_order);
                 let newer = old_version != Some(p.update_at);
                 let priority = p.display_priority;
                 let stamp = priority.map(|_| load.observation_order);
@@ -1733,11 +1849,14 @@ fn write_changes<'a>(
                         ai_source,
                         ai_has_username,
                         event,
+                        channel_mentions,
+                        mention_stamp,
                     ])?;
                 } else if event.is_some()
                     || priority.is_some()
                     || p.from_webhook.is_some()
                     || ai_source.is_some()
+                    || channel_mentions.is_some()
                 {
                     tx.prepare_cached(CONFIRM_OBSERVATIONS)?.execute(params![
                         id,
@@ -1749,6 +1868,8 @@ fn write_changes<'a>(
                         channel,
                         p.update_at,
                         event,
+                        channel_mentions,
+                        mention_stamp,
                     ])?;
                 }
                 if let Some(payload) = cards {
