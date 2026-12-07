@@ -261,10 +261,7 @@ export function UpdateNotice({
   const language = update?.language;
   useEffect(() => {
     if (usesMacOSOverlay && check)
-      return nativeUpdateMenu(language === "ru", () => {
-        setMenuDialog(openDialog());
-        check("card");
-      });
+      return nativeUpdateMenu(language === "ru", () => check("card"));
   }, [language, check]);
   const surface = useRef<HTMLElement>(null);
   // Expose an empty live region for a paint before publishing a retained offer.
@@ -278,20 +275,15 @@ export function UpdateNotice({
   }, [regionReady]);
   const notice = regionReady ? update?.notice : null;
   const showing = Boolean(notice);
+  const foreground = update?.foreground === true;
   useLayoutEffect(() => {
-    if (!menuDialog) return;
-    if (!showing) {
+    if (!foreground) {
       setMenuDialog(null);
       return;
     }
-    const restore = () => setMenuDialog(openDialog());
-    if (!menuDialog.open || !menuDialog.isConnected) {
-      restore();
-      return;
-    }
-    const dialogs = new MutationObserver(() => {
-      if (!menuDialog.open || !menuDialog.isConnected) restore();
-    });
+    const followDialogs = () => setMenuDialog(openDialog());
+    followDialogs();
+    const dialogs = new MutationObserver(followDialogs);
     dialogs.observe(document.body, {
       childList: true,
       subtree: true,
@@ -299,11 +291,9 @@ export function UpdateNotice({
       attributeFilter: ["open"],
     });
     return () => dialogs.disconnect();
-  }, [menuDialog, showing]);
+  }, [foreground]);
   const [overlapsDrawer, setOverlapsDrawer] = useState(false);
-  const foregroundOverlay = Boolean(
-    menuDialog || (update?.foreground && searchLayout),
-  );
+  const foregroundOverlay = Boolean(menuDialog || (foreground && searchLayout));
   const covered =
     !foregroundOverlay &&
     (searchLayout === "screen" ||

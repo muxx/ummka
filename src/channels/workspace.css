@@ -284,21 +284,13 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-@media (max-width: 740px), (orientation: landscape) and (max-height: 740px) {
-  .workspace-presence-menu
-    .context-panel-header--dialog
-    :is(.context-panel-header__back, .context-panel-header__close) {
-    position: relative;
-    min-width: 32px;
-    min-height: 32px;
-  }
-  .workspace-presence-menu
-    .context-panel-header--dialog
-    :is(.context-panel-header__back, .context-panel-header__close)::before {
-    content: "";
-    position: absolute;
-    inset: -6px;
-  }
+.workspace-presence-menu .context-panel-header--dialog button {
+  position: relative;
+}
+.workspace-presence-menu .context-panel-header--dialog button::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
 }
 @media (max-width: 740px) {
   .workspace-presence-menu {

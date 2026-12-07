@@ -19471,12 +19471,18 @@ test("native Check for Updates shows the workspace card and preserves the focuse
       form.getByRole("button", { name: "Sidebar" }),
   );
   const trigger = form.getByRole("button", { name: /Direct messages to show/ });
+  const incoming = deferred<updateClient.Offer>();
+  check.mockReturnValueOnce(incoming.promise);
+  await act(async () => {
+    void open();
+  });
   fireEvent.click(trigger);
   const list = await screen.findByRole("listbox", {
     name: "Direct messages to show",
   });
-  check.mockResolvedValue({ version: "0.1.8", downloaded: false });
-  await act(async () => open());
+  await act(async () =>
+    incoming.resolve({ version: "0.1.8", downloaded: false }),
+  );
   const picker = list.closest("dialog");
   if (!picker) throw Error("Missing picker dialog");
   await within(picker).findByRole("button", { name: "Download" });
