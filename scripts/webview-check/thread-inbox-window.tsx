@@ -287,7 +287,8 @@ async function checkEnlargedMentionCount(row: HTMLElement) {
         parseFloat(getComputedStyle(badge).fontSize) - regularTextSize * 2.5,
       ) > 0.1 ||
       name.right > time.left ||
-      time.right > indicator.left ||
+      // WebView can report slightly different floats for the same shared edge.
+      time.right - indicator.left > 0.01 ||
       indicator.right > entry.right ||
       indicator.bottom > entry.bottom ||
       Math.abs(indicator.top - action.bottom - 8) > 0.1
