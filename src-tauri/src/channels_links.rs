@@ -91,6 +91,13 @@ impl ChannelsLinks {
 }
 
 /// Keep the queue available to a late subscriber. Only the main view gets a wakeup.
+#[cfg_attr(
+    not(any(test, target_os = "android", target_os = "macos", target_os = "ios")),
+    expect(
+        dead_code,
+        reason = "The native link adapter has yet to be connected on this platform"
+    )
+)]
 pub(crate) fn deliver<R: Runtime>(
     app: &AppHandle<R>,
     urls: impl IntoIterator<Item = Url>,
