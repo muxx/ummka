@@ -155,6 +155,18 @@ fn put_json(url: Url, value: Value) -> Request {
     request
 }
 
+// Go's strings.ToLower maps each scalar independently with unicode.ToLower.
+// U+0130 uses the simple mapping "i"; Greek sigma does not depend on word position.
+fn mention_key_lowercase(key: &str) -> String {
+    key.chars()
+        .map(|ch| {
+            ch.to_lowercase()
+                .next()
+                .expect("nonempty lowercase mapping")
+        })
+        .collect()
+}
+
 impl RestConnection {
     async fn notify_document<T: DeserializeOwned>(
         &self,
@@ -285,7 +297,7 @@ impl RestConnection {
                     .split(',')
                     .map(|key| if trim { key.trim() } else { key })
                     .filter(|key| !key.is_empty())
-                    .map(str::to_lowercase)
+                    .map(mention_key_lowercase)
                     .collect::<Vec<_>>()
                     .join(",")
                     == *after
@@ -386,7 +398,7 @@ pub(crate) async fn check_wire(
             ("desktop_notification_sound".into(), "Upstairs".into()),
             ("plugin.fixture".into(), "unchanged".into()),
             ("email".into(), "true".into()),
-            ("mention_keys".into(), "ops,releases".into())
+            ("mention_keys".into(), "ops,releases,i,οσ".into())
         ])
     );
     let unknown = first

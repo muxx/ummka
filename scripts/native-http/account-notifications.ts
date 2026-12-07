@@ -7,7 +7,7 @@ export function accountNotificationFixture() {
   let props: Record<string, string> = {
     desktop: "mention",
     email: "true",
-    mention_keys: "ops, releases",
+    mention_keys: "ops, releases,İ,ΟΣ",
     desktop_sound: "true",
     desktop_notification_sound: "Upstairs",
     "plugin.fixture": "unchanged",
@@ -163,7 +163,11 @@ export function accountNotificationFixture() {
       if (Object.hasOwn(props, "mention_keys"))
         props.mention_keys = props.mention_keys
           .split(",")
-          .map((key) => key.trim().toLowerCase())
+          .map((key) =>
+            Array.from(key.trim(), (c) => Array.from(c.toLowerCase())[0]).join(
+              "",
+            ),
+          )
           .filter(Boolean)
           .join(",");
       if (delayed) committed();

@@ -112,6 +112,8 @@ export async function checkUserNotifications(
       assert.equal(await readOwnEmailInterval(config, active.id), interval);
       assert.deepEqual(await rawSettings(), { ...muted, email });
     }
+    await setFixture({ ...original, mention_keys: "İ,ΟΣ" });
+    assert.equal((await rawSettings()).mention_keys, "i,οσ");
   } finally {
     await new PreferencesApi(config).deletePreferences({
       userId: "me",
