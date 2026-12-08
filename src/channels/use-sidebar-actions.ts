@@ -26,7 +26,7 @@ type Action = {
   target: "team" | "conversation" | "preferences";
   keys: string[];
   preview?: Preview;
-  feedbackScope?: "account";
+  verifyBeforeFeedback?: boolean;
   onWriteFailure?: () => void;
   onVerified?: () => void;
   retainPreview?: () => boolean;
@@ -195,7 +195,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
     op.onWriteFailure?.();
     active.report(sidebarCategoryCopy[active.language].commandFailed, {
       tone: "error",
-      scope: op.feedbackScope,
+      scope: op.verifyBeforeFeedback ? "account" : undefined,
     });
   }
   async function check(op: Pending) {
@@ -217,14 +217,13 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       : signal;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const { feedbackScope } = op;
-      const verificationRuntime: Runtime = feedbackScope
+      const verificationRuntime: Runtime = op.verifyBeforeFeedback
         ? {
             ...runtime,
             report: (message, options) =>
               runtime.report(message, {
                 ...options,
-                scope: feedbackScope,
+                scope: "account",
               }),
           }
         : runtime;
@@ -334,18 +333,14 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       if (queued.signal.aborted) return;
       op.projected = false;
       const issue = origin?.failure(error, signal);
-      if (issue !== "closed") reportWriteFailure(op);
-      if (
-        signal.aborted ||
-        issue === "closed" ||
-        (error instanceof ResponseError &&
-          error.response.status >= 400 &&
-          error.response.status < 500 &&
-          error.response.status !== 408)
-      ) {
-        finish(op);
-        return;
-      }
+      if (signal.aborted || issue === "closed") return finish(op);
+      const refused =
+        error instanceof ResponseError &&
+        error.response.status >= 400 &&
+        error.response.status < 500 &&
+        error.response.status !== 408;
+      if (refused || !op.verifyBeforeFeedback) reportWriteFailure(op);
+      if (refused) return finish(op);
     } finally {
       clearTimeout(timer);
     }

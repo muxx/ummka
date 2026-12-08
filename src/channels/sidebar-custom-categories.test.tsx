@@ -2138,31 +2138,39 @@ test("the header and sidebar share a pending mute and the confirmed setting", as
   ).toBeTruthy();
 });
 
-test.runIf(isMobile)(
-  "a lost mute reply with an unchanged sidebar never confirms the setting",
-  async () => {
-    const { account } = startMute(390);
-    account.updateChannelNotifications.mockRejectedValueOnce(
-      new TypeError("Network request failed"),
+test.runIf(isMobile).each([true, false])(
+  "mute feedback after a lost reply waits for the readback, applied=%s",
+  async (applied) => {
+    const { account, held } = startMute(390, applied);
+    const readback = deferred();
+    const write = account.updateChannelNotifications.getMockImplementation();
+    const refresh = account.refreshTeamSidebar.getMockImplementation();
+    if (!write || !refresh) throw Error("No mute fixture");
+    account.updateChannelNotifications.mockImplementationOnce(
+      async (...args) => {
+        await write(...args);
+        throw new TypeError("Network request failed");
+      },
     );
     await draft();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    onTestFinished(() => {
-      vi.useRealTimers();
+    account.refreshTeamSidebar.mockImplementationOnce(async (...args) => {
+      await readback.promise;
+      return refresh(...args);
     });
     const opener = screen.getByRole("button", { name: "Channel menu, Home" });
     fireEvent.click(opener);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
-    });
-    expect(screen.getByText("Could not confirm the change.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
+    await act(async () => held.release());
+    const failure = "Could not confirm the change.";
+    expect(screen.queryByText(failure)).toBeNull();
     expect(screen.queryByText("Channel muted")).toBeNull();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(workspaceFeedbackDuration + 1);
-    });
-    expect(screen.queryByText("Channel muted")).toBeNull();
+    await act(async () => readback.release());
+    expect(screen.getByText(applied ? "Channel muted" : failure)).toBeTruthy();
+    expect(screen.queryByText(applied ? failure : "Channel muted")).toBeNull();
     fireEvent.click(opener);
-    const mute = screen.getByRole("menuitem", { name: "Mute" });
+    const mute = screen.getByRole("menuitem", {
+      name: applied ? "Unmute" : "Mute",
+    });
     expect(mute.getAttribute("aria-disabled")).toBeNull();
     expect(account.updateChannelNotifications).toHaveBeenCalledOnce();
   },

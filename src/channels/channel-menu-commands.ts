@@ -24,7 +24,7 @@ export function channelMenuCommands(
         actions.run({
           target: teamChannel ? "team" : "conversation",
           keys: muteKeys,
-          feedbackScope: teamChannel ? "account" : undefined,
+          verifyBeforeFeedback: teamChannel,
           preview: previewChannel(id, { muted: !muted }),
           write: (signal) =>
             connection.updateChannelNotifications(
@@ -50,7 +50,7 @@ export function channelMenuCommands(
             }
             return actions.run({
               ...channelLeaveAction(connection, team.id, id, sessionIssue),
-              feedbackScope: "account",
+              verifyBeforeFeedback: true,
             });
           },
         }
