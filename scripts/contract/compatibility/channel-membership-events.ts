@@ -52,6 +52,33 @@ export async function checkChannelMembershipEvents(
     channelId: control,
     addChannelMemberRequest: { userId: subject.id },
   });
+  const address = { channelId: control, userId: subject.id };
+  const membership = () => api(observer).getChannelMember(address);
+  const initial = await membership();
+  assert.equal(initial.schemeUser, true);
+  assert.equal(initial.schemeAdmin, false);
+  const roles = (schemeAdmin: boolean) => ({
+    ...address,
+    updateChannelMemberSchemeRolesRequest: { schemeUser: true, schemeAdmin },
+  });
+  await assert.rejects(
+    api(subject).updateChannelMemberSchemeRoles(roles(true)),
+    (error) => error instanceof ResponseError && error.response.status === 403,
+  );
+  for (const schemeAdmin of [true, false]) {
+    const confirmation = await api(observer).updateChannelMemberSchemeRolesRaw(
+      roles(schemeAdmin),
+    );
+    assert.equal(confirmation.raw.status, 200);
+    assert.equal((await confirmation.value()).status, "OK");
+    const updated = await membership();
+    assert.equal(updated.schemeUser, true);
+    assert.equal(updated.schemeAdmin, schemeAdmin);
+    assert.equal(updated.explicitRoles, initial.explicitRoles);
+  }
+  console.log(
+    `Mattermost ${version} verified promotion, demotion and refusal to change channel roles without permission.`,
+  );
   const streams = [subject, observer].map((user) =>
     subscribe(base, user.token, "", 0),
   );

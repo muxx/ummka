@@ -15,6 +15,7 @@ import { type SidebarCategoryWithChannels } from '../models/SidebarCategoryWithC
 import { type StatusOK } from '../models/StatusOK.js';
 import { type SubmitChannelJoinRequestRequest } from '../models/SubmitChannelJoinRequestRequest.js';
 import { type SubmitChannelJoinRequestResult } from '../models/SubmitChannelJoinRequestResult.js';
+import { type UpdateChannelMemberSchemeRolesRequest } from '../models/UpdateChannelMemberSchemeRolesRequest.js';
 import { type ViewChannel200Response } from '../models/ViewChannel200Response.js';
 import { type ViewChannelRequest } from '../models/ViewChannelRequest.js';
 export interface AddChannelMemberOperationRequest {
@@ -134,6 +135,11 @@ export interface RestoreChannelRequest {
 export interface SubmitChannelJoinRequestOperationRequest {
     channelId: string;
     submitChannelJoinRequestRequest: SubmitChannelJoinRequestRequest;
+}
+export interface UpdateChannelMemberSchemeRolesOperationRequest {
+    channelId: string;
+    userId: string;
+    updateChannelMemberSchemeRolesRequest: UpdateChannelMemberSchemeRolesRequest;
 }
 export interface UpdateChannelNotifyPropsRequest {
     channelId: string;
@@ -258,6 +264,9 @@ export declare class ChannelsApi extends runtime.BaseAPI {
     submitChannelJoinRequestRequestOpts(requestParameters: SubmitChannelJoinRequestOperationRequest): Promise<runtime.RequestOpts>;
     submitChannelJoinRequestRaw(requestParameters: SubmitChannelJoinRequestOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<SubmitChannelJoinRequestResult>>;
     submitChannelJoinRequest(requestParameters: SubmitChannelJoinRequestOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<SubmitChannelJoinRequestResult>;
+    updateChannelMemberSchemeRolesRequestOpts(requestParameters: UpdateChannelMemberSchemeRolesOperationRequest): Promise<runtime.RequestOpts>;
+    updateChannelMemberSchemeRolesRaw(requestParameters: UpdateChannelMemberSchemeRolesOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
+    updateChannelMemberSchemeRoles(requestParameters: UpdateChannelMemberSchemeRolesOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
     updateChannelNotifyPropsRequestOpts(requestParameters: UpdateChannelNotifyPropsRequest): Promise<runtime.RequestOpts>;
     updateChannelNotifyPropsRaw(requestParameters: UpdateChannelNotifyPropsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     updateChannelNotifyProps(requestParameters: UpdateChannelNotifyPropsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
