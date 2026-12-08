@@ -1,5 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import type { VideoFailure } from "./native-rest.ts";
+
+type ClosedVideo = { failure: VideoFailure | null; readingRange: boolean };
+
 export const MEDIA_OPEN_TIMEOUT_MS = 30_000;
 
 export async function messageMediaOperation<T>(
@@ -31,10 +35,12 @@ export async function prepareMessageMedia(rid: number, signal: AbortSignal) {
   signal.throwIfAborted();
   const operation = await invoke<number>("prepare_message_media", { rid });
   const owner = { rid, operation };
-  let release: Promise<void> | undefined;
+  let release: Promise<ClosedVideo | null> | undefined;
   const close = () => {
     signal.removeEventListener("abort", close);
-    release ??= invoke<void>("close_message_media", owner).catch(() => {});
+    release ??= invoke<ClosedVideo | null>("close_message_media", owner).catch(
+      () => null,
+    );
     return release;
   };
   if (signal.aborted) {

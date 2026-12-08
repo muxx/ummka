@@ -678,3 +678,19 @@
   background: #101318;
   border-radius: 6px;
 }
+
+/* In a short landscape window, leave the center for the movie and stack the controls beside it. */
+@container (max-height: 160px) and (min-width: 240px) {
+  .media-gallery:not([data-video-fullscreen]) .media-video-frame video {
+    max-height: 100cqh;
+    max-width: calc(100cqw - 168px);
+  }
+  .media-gallery:not([data-video-fullscreen]) .media-video-actions {
+    left: calc(100% + 4px);
+    right: auto;
+    top: 50%;
+    transform: translateY(-50%);
+    flex-direction: column;
+    gap: 2px;
+  }
+}

@@ -62,6 +62,13 @@ impl From<VideoBlock> for BlockSlot {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VideoStatus {
+    pub(super) failure: Option<VideoFailure>,
+    pub(super) reading_range: bool,
+}
+
 pub(super) struct Video {
     key: Uuid,
     mime: VideoType,
@@ -70,6 +77,7 @@ pub(super) struct Video {
     access: Option<(AttachmentRequest, DocumentAccess)>,
     lifetime: CancellationToken,
     failure: OnceLock<VideoFailure>,
+    remote_reads: tokio::sync::RwLock<()>,
     block: tokio::sync::Mutex<BlockSlot>,
 }
 
@@ -89,6 +97,14 @@ async fn draft_block(doc: &Document, start: u64) -> Result<VideoBlock, Error> {
 }
 
 impl Video {
+    // Shared guards allow overlapping reads and drop even when a seek is cancelled.
+    pub(super) fn status(&self) -> VideoStatus {
+        VideoStatus {
+            failure: self.failure.get().copied(),
+            reading_range: self.remote_reads.try_write().is_err(),
+        }
+    }
+
     async fn published(
         owner: &Session,
         accounts: &AccountSessions,
@@ -157,6 +173,7 @@ impl Video {
             access: Some(access),
             lifetime: action.cancel.child_token(),
             failure: OnceLock::new(),
+            remote_reads: Default::default(),
             block: tokio::sync::Mutex::new(first.map(BlockSlot::from).unwrap_or_default()),
         })
     }
@@ -165,6 +182,7 @@ impl Video {
         let size = BLOCK.min(self.size - start) as usize;
         let bytes = match &self.source {
             Source::Remote(id) => {
+                let _reading = self.remote_reads.read().await;
                 return owner.http.video_block(id, start).await.map_err(|error| {
                     let _ = self.failure.set(error.into());
                     S::BAD_GATEWAY
@@ -365,6 +383,7 @@ pub(super) async fn open_video<R: Runtime>(
                 access: None,
                 lifetime,
                 failure: OnceLock::new(),
+                remote_reads: Default::default(),
                 block: tokio::sync::Mutex::new(first.into()),
             })
         } else {
@@ -391,26 +410,6 @@ pub(super) async fn open_video<R: Runtime>(
     };
     action.video.set(video).map_err(|_| Error::Unavailable)?;
     Ok(grant)
-}
-
-// HTMLMediaElement exposes only a generic playback error for a failed scheme request.
-#[tauri::command]
-pub(crate) async fn message_video_failure<R: Runtime>(
-    webview: Webview<R>,
-    rid: ResourceId,
-    operation: ResourceId,
-) -> Result<Option<VideoFailure>, Error> {
-    if webview.label() != "main" {
-        return Err(Error::Unavailable);
-    }
-    let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
-    let action = owner
-        .open_resources()
-        .map_err(|_| Error::Cancelled)?
-        .get::<MediaAction>(operation)
-        .map_err(|_| Error::Cancelled)?;
-    let video = action.video.get().ok_or(Error::Unavailable)?;
-    Ok(video.failure.get().copied())
 }
 
 fn fail(status: S) -> Response<Vec<u8>> {

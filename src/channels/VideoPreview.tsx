@@ -69,7 +69,7 @@ function VideoPlayer({
 }: VideoProps & { retry: () => void; focusOnRetry: boolean }) {
   const [source, setSource] = useState<{
     url: string;
-    failure?: () => Promise<VideoFailure | null>;
+    failure?: (expired?: boolean) => Promise<VideoFailure | null>;
     localOpenedOnline?: boolean;
   }>();
   const [ready, setReady] = useState(false);
@@ -125,6 +125,7 @@ function VideoPlayer({
   useEffect(() => {
     if (!active) return;
     const request = new AbortController();
+    let mounted = true;
     setSource(undefined);
     setReady(false);
     setFailed(undefined);
@@ -146,9 +147,17 @@ function VideoPlayer({
         if (!request.signal.aborted) {
           metadataTimer.current = setTimeout(
             () => {
+              const native = failure?.(true);
+              const mediaError =
+                player.current?.error?.code === 2 ? "network" : "unknown";
               request.abort();
               setSource(undefined);
-              setFailed("unknown");
+              setFailed(mediaError);
+              void native
+                ?.then((reason) => {
+                  if (mounted && reason) setFailed(reason);
+                })
+                .catch(() => {});
               onPresent?.();
             },
             Math.max(0, expires - Date.now()),
@@ -179,6 +188,7 @@ function VideoPlayer({
       },
     );
     return () => {
+      mounted = false;
       clearTimeout(metadataTimer.current);
       request.abort();
     };
@@ -333,12 +343,13 @@ function VideoPlayer({
             onError={async (event) => {
               const video = event.currentTarget;
               if (!active) return;
-              clearTimeout(metadataTimer.current);
               const network = video.error?.code === 2;
               const reason = await source.failure?.().catch(() => null);
               if (player.current !== video || frame.current?.inert) return;
+              clearTimeout(metadataTimer.current);
               restoreFocus.current =
-                frame.current?.contains(document.activeElement) ?? false;
+                document.activeElement === stage.current ||
+                !!frame.current?.contains(document.activeElement);
               if (restoreFocus.current)
                 stage.current?.focus({ preventScroll: true });
               setFullscreen(false);

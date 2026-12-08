@@ -2133,14 +2133,14 @@ export async function openAccountRestConnection(
     ): Promise<{
       url: string;
       local: boolean;
-      failure?: () => Promise<VideoFailure | null>;
+      failure?: (expired?: boolean) => Promise<VideoFailure | null>;
     }> {
       const deadline = new AbortController();
       const active = AbortSignal.any([accountSignal(signal), deadline.signal]);
       const remaining = () => Math.max(0, expires - Date.now());
       const arm = () => setTimeout(() => deadline.abort(), remaining());
       let timer = arm();
-      let close: (() => Promise<void>) | undefined;
+      let close: (() => Promise<unknown>) | undefined;
       try {
         const lease = await prepareMessageMedia(rid, active);
         close = lease.close;
@@ -2179,8 +2179,13 @@ export async function openAccountRestConnection(
               ? "http://ummka-video.localhost/"
               : "ummka-video://localhost/") + grant.path,
           local: grant.local,
-          failure: () =>
-            invoke<VideoFailure | null>("message_video_failure", lease.owner),
+          failure: async (expired = false) => {
+            const status = await lease.close();
+            return (
+              status?.failure ??
+              (expired && status?.readingRange ? "network" : null)
+            );
+          },
         };
       } catch (error) {
         await close?.();

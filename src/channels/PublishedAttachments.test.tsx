@@ -2504,6 +2504,99 @@ test.each([true, false])(
 );
 
 test.each([false, true])(
+  "a pre-metadata error preserves the focus owner after retry (header: %s)",
+  async (header) => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const open = vi
+      .fn()
+      .mockRejectedValueOnce({ video: "network" })
+      .mockResolvedValue({
+        url: "ummka-video://localhost/movie",
+        local: false,
+      });
+    setup(
+      [
+        message({
+          files: [{ id: a, name: "clip.mp4", mimeType: "video/mp4" }],
+        }),
+      ],
+      "en",
+      true,
+      {
+        openMessageVideo: open,
+        canDecodeAttachments: true,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+      },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open attachment clip.mp4" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    const next = await screen.findByLabelText("clip.mp4", {
+      selector: "video",
+    });
+    const close = screen.getByRole("button", { name: "Close" });
+    if (header) close.focus();
+    fireEvent.error(next);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(document.activeElement).toBe(header ? close : retry);
+  },
+);
+
+test.each(["pending range", "unresponsive diagnosis"])(
+  "metadata expiry still offers recovery with a %s",
+  async (scenario) => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const failure = vi.fn((expired = false) =>
+      expired && scenario === "pending range"
+        ? Promise.resolve("network" as const)
+        : new Promise<never>(() => {}),
+    );
+    setup(
+      [
+        message({
+          files: [{ id: a, name: "clip.mp4", mimeType: "video/mp4" }],
+        }),
+      ],
+      "en",
+      true,
+      {
+        openMessageVideo: vi.fn().mockResolvedValue({
+          url: "ummka-video://localhost/movie",
+          local: false,
+          failure,
+        }),
+        canDecodeAttachments: true,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+      },
+    );
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open attachment clip.mp4" }),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      if (scenario === "unresponsive diagnosis")
+        fireEvent.error(
+          screen.getByLabelText("clip.mp4", { selector: "video" }),
+        );
+      await act(() => vi.advanceTimersByTimeAsync(29500));
+      expect(failure).toHaveBeenCalledWith(true);
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(screen.queryByText("Loading video…")).toBeNull();
+      expect(
+        Boolean(screen.queryByText("Check your connection and try again.")),
+      ).toBe(scenario === "pending range");
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.each([false, true])(
   "a failed video seek preserves retry or header focus (focus moved: %s)",
   async (moveFocus) => {
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});

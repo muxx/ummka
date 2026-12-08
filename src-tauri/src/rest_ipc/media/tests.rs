@@ -861,6 +861,8 @@ async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() 
             incoming = server.request_headers(&path) => incoming,
         };
         assert!(request.to_ascii_lowercase().contains(&format!("range: bytes={BLOCK}-")));
+        assert!(stream.status().reading_range);
+        assert_eq!(stream.status().failure, None);
         let (tail, ()) = tokio::join!(read("bytes=-12"), serve(5 * BLOCK, b'Z'));
         respond(&mut stalled, "whole response").await;
         assert_eq!(playback.await.unwrap_err(), StatusCode::BAD_GATEWAY);
@@ -881,10 +883,13 @@ async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() 
             Ok(())
         }).await.unwrap();
         assert_eq!(read("bytes=-12").await.unwrap().body(), tail.body());
-        assert_eq!(video::message_video_failure(f.view(), f.rid, operation).await.unwrap(), Some(video::VideoFailure::WholeFile));
+        assert_eq!(stream.status().failure, Some(video::VideoFailure::WholeFile));
 
         f.observe_post(2, false).await;
         assert_eq!(read("bytes=-12").await.unwrap_err(), StatusCode::FORBIDDEN);
+        let closed = close_message_media(f.view(), f.rid, operation).unwrap().unwrap();
+        assert_eq!(closed.failure, Some(video::VideoFailure::WholeFile));
+        assert!(!closed.reading_range);
     })
     .await
     .unwrap();
