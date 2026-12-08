@@ -15,14 +15,24 @@ export function UpdateTeamMemberSchemeRolesRequestFromJSON(json) {
     return UpdateTeamMemberSchemeRolesRequestFromJSONTyped(json, false);
 }
 export function UpdateTeamMemberSchemeRolesRequestFromJSONTyped(json, ignoreDiscriminator) {
-    if (json == null) {
-        return json;
+    if (json == null || typeof json !== 'object') {
+        throw new TypeError('Invalid UpdateTeamMemberSchemeRolesRequest JSON');
     }
-    return {
+    if (json['scheme_user'] !== true) {
+        throw new TypeError('Invalid UpdateTeamMemberSchemeRolesRequest field scheme_user');
+    }
+    if (json['scheme_guest'] !== false && json['scheme_guest'] !== undefined) {
+        throw new TypeError('Invalid UpdateTeamMemberSchemeRolesRequest field scheme_guest');
+    }
+    const decoded = {
         'schemeAdmin': json['scheme_admin'],
         'schemeUser': json['scheme_user'],
         'schemeGuest': json['scheme_guest'] == null ? undefined : json['scheme_guest'],
     };
+    if (!instanceOfUpdateTeamMemberSchemeRolesRequest(decoded)) {
+        throw new TypeError('Invalid UpdateTeamMemberSchemeRolesRequest JSON');
+    }
+    return decoded;
 }
 export function UpdateTeamMemberSchemeRolesRequestToJSON(json) {
     return UpdateTeamMemberSchemeRolesRequestToJSONTyped(json, false);

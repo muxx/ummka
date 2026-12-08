@@ -55,6 +55,8 @@ export function correctTeamMemberSchemeRolesRequest(
     })
   )
     throw Error("Review the pinned UpdateTeamMemberSchemeRoles request");
+  schema["x-typescript-fetch-wire-type"] =
+    "{ scheme_admin: boolean; scheme_user: true; scheme_guest?: false }";
   properties.scheme_admin = {
     type: "boolean",
     "x-typescript-fetch-not-enum-comparison":

@@ -9,3 +9,67 @@
  {{/vars}}
  }{{#parentIsOneOf}};{{/parentIsOneOf}}{{#hasEnums}}
  
+--- a/modelGeneric.mustache
++++ b/modelGeneric.mustache
+@@ -65,9 +65,23 @@
+
+ export function {{classname}}FromJSONTyped(json: any, ignoreDiscriminator: boolean): {{classname}} {
+     {{#hasVars}}
++{{#vendorExtensions.x-typescript-fetch-wire-type}}
++    if (json == null || typeof json !== 'object') {
++        throw new TypeError('Invalid {{classname}} JSON');
++    }
++    {{#vars}}
++    {{#vendorExtensions.x-typescript-boolean-literal}}
++    if (json['{{baseName}}'] !== {{.}}{{^required}} && json['{{baseName}}'] !== undefined{{/required}}) {
++        throw new TypeError('Invalid {{classname}} field {{baseName}}');
++    }
++    {{/vendorExtensions.x-typescript-boolean-literal}}
++    {{/vars}}
++{{/vendorExtensions.x-typescript-fetch-wire-type}}
++{{^vendorExtensions.x-typescript-fetch-wire-type}}
+     if (json == null) {
+         return json;
+     }
++{{/vendorExtensions.x-typescript-fetch-wire-type}}
+ {{#discriminator}}
+     if (!ignoreDiscriminator) {
+ {{#discriminator.mappedModels}}
+@@ -83,7 +97,7 @@
+
+     }
+ {{/discriminator}}
+-    return {
++    {{#vendorExtensions.x-typescript-fetch-wire-type}}const decoded = {{/vendorExtensions.x-typescript-fetch-wire-type}}{{^vendorExtensions.x-typescript-fetch-wire-type}}return {{/vendorExtensions.x-typescript-fetch-wire-type}}{
+         {{#parent}}...{{{.}}}FromJSONTyped(json, true),{{/parent}}
+         {{#additionalPropertiesType}}
+             ...json,
+@@ -138,17 +152,23 @@
+         {{/isPrimitiveType}}
+         {{/vars}}
+     };
++    {{#vendorExtensions.x-typescript-fetch-wire-type}}
++    if (!instanceOf{{classname}}(decoded)) {
++        throw new TypeError('Invalid {{classname}} JSON');
++    }
++    return decoded;
++    {{/vendorExtensions.x-typescript-fetch-wire-type}}
+     {{/hasVars}}
+     {{^hasVars}}
+     return json;
+     {{/hasVars}}
+ }
+
+-export function {{classname}}ToJSON(json: any): {{classname}} {
+-    return {{classname}}ToJSONTyped(json, false);
+-}
+-
+-export function {{classname}}ToJSONTyped(value?: {{#hasReadOnly}}Omit<{{classname}}, {{#readOnlyVars}}'{{name}}'{{^-last}}|{{/-last}}{{/readOnlyVars}}>{{/hasReadOnly}}{{^hasReadOnly}}{{classname}}{{/hasReadOnly}} | null, ignoreDiscriminator: boolean = false): any {
++export function {{classname}}ToJSON(json: {{#vendorExtensions.x-typescript-fetch-wire-type}}{{classname}}{{/vendorExtensions.x-typescript-fetch-wire-type}}{{^vendorExtensions.x-typescript-fetch-wire-type}}any{{/vendorExtensions.x-typescript-fetch-wire-type}}): {{#vendorExtensions.x-typescript-fetch-wire-type}}{{{vendorExtensions.x-typescript-fetch-wire-type}}}{{/vendorExtensions.x-typescript-fetch-wire-type}}{{^vendorExtensions.x-typescript-fetch-wire-type}}{{classname}}{{/vendorExtensions.x-typescript-fetch-wire-type}} {
++    return {{classname}}ToJSONTyped(json, false){{#vendorExtensions.x-typescript-fetch-wire-type}}!{{/vendorExtensions.x-typescript-fetch-wire-type}};
++}
++
++export function {{classname}}ToJSONTyped(value?: {{#hasReadOnly}}Omit<{{classname}}, {{#readOnlyVars}}'{{name}}'{{^-last}}|{{/-last}}{{/readOnlyVars}}>{{/hasReadOnly}}{{^hasReadOnly}}{{classname}}{{/hasReadOnly}} | null, ignoreDiscriminator: boolean = false): {{#vendorExtensions.x-typescript-fetch-wire-type}}{{{vendorExtensions.x-typescript-fetch-wire-type}}} | null | undefined{{/vendorExtensions.x-typescript-fetch-wire-type}}{{^vendorExtensions.x-typescript-fetch-wire-type}}any{{/vendorExtensions.x-typescript-fetch-wire-type}} {
+     {{#hasVars}}
+     if (value == null) {
+         return value;

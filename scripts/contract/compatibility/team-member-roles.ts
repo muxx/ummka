@@ -80,7 +80,7 @@ export async function checkTeamMemberRoles(
     ...address,
     updateTeamMemberSchemeRolesRequest: {
       schemeUser: true,
-      schemeGuest: false,
+      ...(admin ? {} : { schemeGuest: false as const }),
       schemeAdmin: admin,
     },
   });

@@ -8,6 +8,8 @@ import {
   ResponseError,
   SharedChannelsApi,
   TeamsApi,
+  UpdateTeamMemberSchemeRolesRequestFromJSON,
+  UpdateTeamMemberSchemeRolesRequestToJSON,
 } from "../../vendor/mattermost/index.js";
 import { listen } from "./test-server.ts";
 
@@ -94,6 +96,38 @@ test("checks the generated team role flags before narrowing an unknown request",
     assert.equal(
       instanceOfUpdateTeamMemberSchemeRolesRequest(request),
       expected,
+    );
+  }
+});
+
+test("validates the generated team role request when decoding its wire shape", () => {
+  const valid = { scheme_admin: true, scheme_user: true };
+  assert.deepEqual(
+    UpdateTeamMemberSchemeRolesRequestToJSON(
+      UpdateTeamMemberSchemeRolesRequestFromJSON(valid),
+    ),
+    { ...valid, scheme_guest: undefined },
+  );
+  assert.deepEqual(
+    UpdateTeamMemberSchemeRolesRequestFromJSON({
+      ...valid,
+      scheme_guest: false,
+    }),
+    {
+      schemeAdmin: true,
+      schemeUser: true,
+      schemeGuest: false,
+    },
+  );
+  for (const invalid of [
+    null,
+    { ...valid, scheme_user: false },
+    { ...valid, scheme_guest: true },
+    { ...valid, scheme_guest: null },
+  ]) {
+    assert.throws(
+      () => UpdateTeamMemberSchemeRolesRequestFromJSON(invalid),
+      TypeError,
     );
   }
 });
