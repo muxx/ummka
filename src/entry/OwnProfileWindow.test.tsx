@@ -13,6 +13,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import "../channels/workspace-dom.test-utils.ts";
+import { isMobile } from "../build-platform.ts";
 import { ProfileCardSettings } from "../channels/profile-card-settings.ts";
 import {
   useAccountPolicy,
@@ -1344,3 +1345,92 @@ test("the active team presents detached feedback from the same signed account", 
   act(() => report("Stale status", { tone: "success", scope: "account" }));
   expect(third.result.current.notice).toBeNull();
 });
+
+test.each(["waiting for reconnect", "reading"])(
+  "a newer submission retires an older detached status check while %s",
+  async (phase) => {
+    const f = fixture({ customStatuses: true });
+    type Status = Awaited<ReturnType<Connection["readOwnCustomStatus"]>>;
+    let settle!: (status: Status) => void;
+    let olderSignal: AbortSignal | undefined;
+    let stored: Status = null;
+    const read = vi
+      .fn<Connection["readOwnCustomStatus"]>()
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(async (active) => {
+        olderSignal = active;
+        if (phase === "waiting for reconnect")
+          throw new TypeError("disconnected");
+        return new Promise<Status>((done) => {
+          settle = done;
+        });
+      })
+      .mockImplementation(async () => stored);
+    f.connection.readOwnCustomStatus = read;
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    f.connection.writeOwnCustomStatus = vi
+      .fn<Connection["writeOwnCustomStatus"]>()
+      .mockRejectedValueOnce(new TypeError("response lost"))
+      .mockImplementation(async (value) => {
+        if (!value) throw Error("Missing status");
+        stored = {
+          duration: value.duration ?? "",
+          status: {
+            emoji: value.emoji,
+            text: value.text,
+            expiresAt: value.expiresAt ? Date.parse(value.expiresAt) : null,
+          },
+        };
+      });
+    const open = async () => {
+      click("Account");
+      click("Set a custom status");
+      await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+    };
+    await open();
+    fireEvent.change(textBox("Status"), { target: { value: "First" } });
+    click("Save");
+    await screen.findByRole("button", { name: "Check" });
+    click("Close");
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await open();
+    fireEvent.change(textBox("Status"), { target: { value: "Second" } });
+    click("Save");
+    await waitFor(() =>
+      expect(f.announce).toHaveBeenLastCalledWith("Status saved", "success"),
+    );
+    expect(olderSignal?.aborted).toBe(true);
+    const completed = f.announce.mock.calls.length;
+    const reads = read.mock.calls.length;
+    if (phase === "reading") await act(async () => settle(null));
+    fireEvent(window, new Event("online"));
+    await act(async () => {});
+    expect(read).toHaveBeenCalledTimes(reads);
+    expect(f.announce).toHaveBeenCalledTimes(completed);
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(2);
+  },
+);
+
+test.each([true, false])(
+  "initial status editor focus follows keyboard navigation (%s)",
+  async (keyboard) => {
+    document.documentElement.toggleAttribute(
+      "data-keyboard-navigation",
+      keyboard,
+    );
+    try {
+      const f = fixture({ customStatuses: true });
+      f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+      f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+      click("Account");
+      click("Set a custom status");
+      const field = textBox("Status");
+      expect(document.activeElement).toBe(
+        isMobile && !keyboard ? field.closest(".modal-scroll") : field,
+      );
+      await act(async () => {});
+    } finally {
+      document.documentElement.removeAttribute("data-keyboard-navigation");
+    }
+  },
+);

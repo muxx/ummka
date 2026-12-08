@@ -21,7 +21,25 @@ type Write = UpdateUserCustomStatusRequest | null;
 
 // A reopened form reads after the preceding mutation so it cannot edit an older snapshot.
 // The signed native connection also serializes profile writes across windows.
-const pendingWrites = new WeakMap<AbortSignal, Promise<void>>();
+type Submission = {
+  value: Write;
+  controller: AbortController;
+  active: AbortSignal;
+  pending?: Promise<void>;
+};
+const latestSubmissions = new WeakMap<AbortSignal, Submission>();
+
+function beginSubmission(account: AbortSignal, value: Write): Submission {
+  latestSubmissions.get(account)?.controller.abort();
+  const controller = new AbortController();
+  const submission = {
+    value,
+    controller,
+    active: AbortSignal.any([account, controller.signal]),
+  };
+  latestSubmissions.set(account, submission);
+  return submission;
+}
 
 function matches(read: OwnCustomStatus | null, wanted: Write) {
   if (!wanted)
@@ -51,7 +69,7 @@ export function useOwnCustomStatusEditor(
     "idle" | "saving" | "clearing" | "checking"
   >("idle");
   const busy = phase !== "idle";
-  const [attempt, setAttempt] = useState<{ value: Write }>();
+  const [attempt, setAttempt] = useState<Submission>();
   const [readCycle, setReadCycle] = useState(() => new AbortController());
   const lifetime = useRef<AbortController | null>(null);
   const working = useRef(false);
@@ -71,7 +89,7 @@ export function useOwnCustomStatusEditor(
     void withAbortSignals(
       [controller.signal, readCycle.signal],
       async (signal) => {
-        const pending = pendingWrites.get(connection.lifetime);
+        const pending = latestSubmissions.get(connection.lifetime)?.pending;
         if (pending) {
           // The submitting editor reports the outcome. This form needs the current server state.
           await pending.catch(() => {});
@@ -134,6 +152,15 @@ export function useOwnCustomStatusEditor(
       current === undefined
     )
       return;
+    const submission = verify
+      ? attempt
+      : beginSubmission(connection.lifetime, value);
+    if (!submission || submission.active.aborted) {
+      setAttempt(undefined);
+      setCurrent(undefined);
+      return;
+    }
+    const active = submission.active;
     working.current = true;
     setPhase(verify ? "checking" : value === null ? "clearing" : "saving");
     setIssue(undefined);
@@ -152,12 +179,11 @@ export function useOwnCustomStatusEditor(
     }
     onDetach.current = undefined;
     function observeAfterClose() {
-      const accountSignal = connection.lifetime;
-      if (accountSignal.aborted) return;
+      if (active.aborted) return;
       let reading = false;
       let reconnected = false;
       const observe = async () => {
-        if (accountSignal.aborted || !navigator.onLine) return;
+        if (active.aborted || !navigator.onLine) return;
         if (reading) {
           reconnected = true;
           return;
@@ -167,15 +193,14 @@ export function useOwnCustomStatusEditor(
           do {
             reconnected = false;
             try {
-              const result =
-                await connection.readOwnCustomStatus(accountSignal);
-              if (accountSignal.aborted) return;
+              const result = await connection.readOwnCustomStatus(active);
+              if (active.aborted) return;
               window.removeEventListener("online", observe);
               if (matches(result, value)) completed(value === null, true);
               else reportDetached(difference(result));
               return;
             } catch (error) {
-              if (accountSignal.aborted) return;
+              if (active.aborted) return;
               const failure = workspaceFailure(error, "network");
               if (failure === "unauthorized" || failure === "session") {
                 window.removeEventListener("online", observe);
@@ -189,7 +214,7 @@ export function useOwnCustomStatusEditor(
           reading = false;
         }
       };
-      window.addEventListener("online", observe, { signal: accountSignal });
+      window.addEventListener("online", observe, { signal: active });
       void observe();
     }
     const uncertain = () => {
@@ -201,19 +226,18 @@ export function useOwnCustomStatusEditor(
     };
     try {
       if (!verify) {
-        setAttempt({ value });
+        setAttempt(submission);
         try {
           const write = connection.writeOwnCustomStatus(value);
-          pendingWrites.set(connection.lifetime, write);
+          submission.pending = write;
           try {
             await write;
           } finally {
-            if (pendingWrites.get(connection.lifetime) === write)
-              pendingWrites.delete(connection.lifetime);
+            submission.pending = undefined;
           }
         } catch (error) {
           if (
-            connection.lifetime.aborted ||
+            active.aborted ||
             (error instanceof DOMException && error.name === "AbortError")
           )
             return;
@@ -233,7 +257,9 @@ export function useOwnCustomStatusEditor(
           return;
         }
       }
-      const result = await connection.readOwnCustomStatus();
+      active.throwIfAborted();
+      const result = await connection.readOwnCustomStatus(active);
+      if (active.aborted) return;
       if (matches(result, value)) {
         completed(value === null, signal.aborted);
         return;
@@ -243,7 +269,7 @@ export function useOwnCustomStatusEditor(
       report(difference(result));
     } catch (error) {
       if (
-        connection.lifetime.aborted ||
+        active.aborted ||
         (error instanceof DOMException && error.name === "AbortError")
       )
         return;

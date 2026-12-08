@@ -125,7 +125,10 @@ export function OwnCustomStatusEditor({
   useLayoutEffect(() => {
     const node = dialog.current;
     node?.showModal();
-    if (isMobile)
+    if (
+      isMobile &&
+      !document.documentElement.hasAttribute("data-keyboard-navigation")
+    )
       node
         ?.querySelector<HTMLElement>(".modal-scroll")
         ?.focus({ preventScroll: true });
