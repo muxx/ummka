@@ -151,6 +151,7 @@ export function usePostActionScope(
   const [menu, setMenu] = useState<{
     anchor: HTMLButtonElement;
     pointer?: PostMenuPointer;
+    deleteScrollTop?: number;
     presentation: typeof presentation;
   } | null>(null);
   const active = useRef<typeof presentation | null>(null);
@@ -217,8 +218,12 @@ export function usePostActionScope(
     online,
     anchor: menu?.anchor,
     pointer: menu?.pointer,
-    open: (anchor: HTMLButtonElement, pointer?: PostMenuPointer) =>
-      setMenu({ anchor, pointer, presentation }),
+    deleteScrollTop: menu?.deleteScrollTop,
+    open: (
+      anchor: HTMLButtonElement,
+      pointer?: PostMenuPointer,
+      deleteScrollTop?: number,
+    ) => setMenu({ anchor, pointer, deleteScrollTop, presentation }),
     close,
     ownsRoute,
     isCurrent,

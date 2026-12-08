@@ -14011,7 +14011,11 @@ test.each([reply.message, ""])(
       await screen.findByRole("dialog", { name: "Message actions" }),
     );
     expect(menu.queryByRole("button", { name: "Edit" })).toBeNull();
-    fireEvent.click(menu.getByRole("button", { name: "Delete" }));
+    const remove = menu.getByRole("button", { name: "Delete" });
+    const originalList = remove.closest<HTMLElement>(".modal-scroll");
+    if (!originalList) throw Error("Missing scrollable message actions");
+    originalList.scrollTop = 145;
+    fireEvent.click(remove);
     const confirmation = await screen.findByRole("dialog", {
       name: "Delete reply?",
     });
@@ -14024,10 +14028,14 @@ test.each([reply.message, ""])(
       name: "Message actions",
     });
     expect(opener.getAttribute("aria-controls")).toBe(restored.id);
-    expect(restored.contains(document.activeElement)).toBe(true);
+    const restoredRemove = within(restored).getByRole("button", {
+      name: "Delete",
+    });
+    expect(document.activeElement).toBe(restoredRemove);
+    expect(restoredRemove.closest(".modal-scroll")?.scrollTop).toBe(145);
     expect(screen.queryByRole("dialog", { name: "Delete reply?" })).toBeNull();
     expect(account.deletePublishedPost).not.toHaveBeenCalled();
-    fireEvent.click(within(restored).getByRole("button", { name: "Delete" }));
+    fireEvent.click(restoredRemove);
     const final = within(
       await screen.findByRole("dialog", { name: "Delete reply?" }),
     );
