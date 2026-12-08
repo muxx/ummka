@@ -838,7 +838,7 @@ test("a submitted status is verified after dismissal without closing the reopene
   f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
   click("Account");
   click("Set a custom status");
-  await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+  await waitFor(() => expect(screen.queryByText("Loading status…")).toBeNull());
   fireEvent.change(textBox("Status"), { target: { value: "Reading" } });
   click("Save");
   click("Close");
@@ -885,7 +885,9 @@ test("verifies a detached lost response when the device reconnects, without a se
     f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
     click("Account");
     click("Set a custom status");
-    await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+    await waitFor(() =>
+      expect(screen.queryByText("Loading status…")).toBeNull(),
+    );
     fireEvent.change(textBox("Status"), { target: { value: "Testing" } });
     click("Save");
     click("Close");
@@ -966,7 +968,7 @@ test("a confirmed disable hides the custom status actions in the account menu an
     );
   click("Account");
   click("Set a custom status");
-  await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+  await waitFor(() => expect(screen.queryByText("Loading status…")).toBeNull());
   fireEvent.change(textBox("Status"), { target: { value: "Working" } });
   click("Save");
   await screen.findByText("Custom statuses are disabled on this server.");
@@ -988,7 +990,7 @@ test("an open status editor keeps its draft and blocks writes after a signed con
   f.connection.writeOwnCustomStatus = vi.fn();
   click("Account");
   click("Set a custom status");
-  await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+  await waitFor(() => expect(screen.queryByText("Loading status…")).toBeNull());
   fireEvent.change(textBox("Status"), { target: { value: "Draft" } });
   f.show({
     policy: { ...f.workspace.policy, server: { status: "ready", value: null } },
@@ -1084,7 +1086,7 @@ test("announces the default speech balloon after typing with no selected emoji",
   f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
   click("Account");
   click("Set a custom status");
-  await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+  await waitFor(() => expect(screen.queryByText("Loading status…")).toBeNull());
   expect(button("Choose emoji")).toBeTruthy();
   fireEvent.change(textBox("Status"), { target: { value: "Working" } });
   expect(button("Default emoji: speech balloon. Choose another")).toBeTruthy();
@@ -1174,7 +1176,7 @@ test("the avatar menu names an emoji-only custom status", () => {
   ).toBeTruthy();
 });
 
-test("a reopened status editor waits for the previous write before reading and editing", async () => {
+test("a reopened status editor keeps text typed before the previous write resolves", async () => {
   const f = fixture({ customStatuses: true });
   let release!: () => void;
   const gate = new Promise<void>((done) => {
@@ -1202,16 +1204,21 @@ test("a reopened status editor waits for the previous write before reading and e
     click("Set a custom status");
   };
   open();
-  await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+  await waitFor(() => expect(screen.queryByText("Loading status…")).toBeNull());
   fireEvent.change(textBox("Status"), { target: { value: "First" } });
   click("Save");
   click("Close");
   open();
-  expect(textBox("Status").readOnly).toBe(true);
+  expect(textBox("Status").readOnly).toBe(false);
+  fireEvent.change(textBox("Status"), { target: { value: "Second" } });
+  expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
   expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(1);
   await act(async () => release());
-  await waitFor(() => expect(textBox("Status").value).toBe("First"));
-  fireEvent.change(textBox("Status"), { target: { value: "Second" } });
+  await waitFor(() =>
+    expect((button("Save") as HTMLButtonElement).disabled).toBe(false),
+  );
+  expect(textBox("Status").value).toBe("Second");
+  expect(button("Clear status")).toBeTruthy();
   click("Save");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(await f.connection.readOwnCustomStatus()).toMatchObject({
@@ -1239,7 +1246,7 @@ test("rechecks a detached write when a reconnect occurred during its interrupted
     .mockRejectedValue(new TypeError("disconnected"));
   click("Account");
   click("Set a custom status");
-  await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+  await waitFor(() => expect(screen.queryByText("Loading status…")).toBeNull());
   fireEvent.change(textBox("Status"), { target: { value: "First" } });
   click("Save");
   await screen.findByRole("button", { name: "Check" });
@@ -1317,6 +1324,54 @@ test("selecting a custom expiry seeds a future time when the previous half-hour 
   }
 });
 
+test("retains the chosen instant through the repeated hour on a system with a text date field", async () => {
+  const readType = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "type",
+  )?.get;
+  if (!readType) throw Error("Input type getter is unavailable.");
+  vi.spyOn(HTMLInputElement.prototype, "type", "get").mockImplementation(
+    function (this: HTMLInputElement) {
+      return this.getAttribute("type") === "datetime-local"
+        ? "text"
+        : readType.call(this);
+    },
+  );
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-11-01T05:29:00Z"));
+    const f = fixture({
+      customStatuses: true,
+      cached: { ...identity, timeZone: "America/New_York" },
+    });
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue(null);
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    click("Account");
+    click("Set a custom status");
+    await act(async () => {});
+    fireEvent.change(textBox("Status"), { target: { value: "Focus" } });
+    fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
+    fireEvent.click(
+      screen.getByRole("option", { name: "Choose date and time" }),
+    );
+    const field = screen.getByLabelText<HTMLInputElement>("Date and time");
+    expect(screen.getByText("For example, 2027-01-31T14:30").id).toBe(
+      field.getAttribute("aria-describedby"),
+    );
+    fireEvent.change(field, { target: { value: "2026-11-01T01:31" } });
+    expect((button("Save") as HTMLButtonElement).disabled).toBe(false);
+    act(() => vi.advanceTimersByTime(180000));
+    expect(field.value).toBe("2026-11-01T01:31");
+    expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(field, { target: { value: "2026-11-01T01:32" } });
+    expect((button("Save") as HTMLButtonElement).disabled).toBe(false);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+});
+
 test("the active team presents detached feedback from the same signed account", () => {
   const account = new AbortController();
   const connection = { lifetime: account.signal };
@@ -1385,7 +1440,9 @@ test.each(["waiting for reconnect", "reading"])(
     const open = async () => {
       click("Account");
       click("Set a custom status");
-      await waitFor(() => expect(textBox("Status").readOnly).toBe(false));
+      await waitFor(() =>
+        expect(screen.queryByText("Loading status…")).toBeNull(),
+      );
     };
     await open();
     fireEvent.change(textBox("Status"), { target: { value: "First" } });

@@ -40,6 +40,7 @@ pub(crate) enum ErrorBodyPolicy {
     #[default]
     PublicError,
     PreserveEmptyNotFound,
+    ConfirmMutationRefusal,
 }
 
 #[derive(Deserialize)]

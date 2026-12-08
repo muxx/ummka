@@ -80,7 +80,8 @@ export function OwnCustomStatusEditor({
     announce(c.errors[issue]),
   );
   const observed = model.current === undefined ? cached : model.current?.status;
-  const [edits, setEdits] = useState<Draft>();
+  const [edits, setEdits] = useState<Partial<Draft>>();
+  const [plainDate, setPlainDate] = useState(false);
   const deadlines = [edits?.keptUntil, observed?.expiresAt].filter(
     (at): at is number => typeof at === "number" && at > Date.now(),
   );
@@ -92,12 +93,13 @@ export function OwnCustomStatusEditor({
     observed && (observed.expiresAt === null || observed.expiresAt > now)
       ? observed
       : undefined;
-  const values: Draft = edits ?? {
+  const values: Draft = {
     emoji: observed?.emoji ?? "",
     text: observed?.text ?? "",
     when: observed?.expiresAt ? "keep" : observed ? "" : "today",
     keptUntil: observed?.expiresAt ?? undefined,
     exact: "",
+    ...edits,
   };
   const expired =
     values.when === "keep" &&
@@ -193,14 +195,13 @@ export function OwnCustomStatusEditor({
     }
   });
   const locked = model.busy || Boolean(model.attempt);
+  const canType = !locked && model.issue !== "disabled";
   const editable =
-    !locked &&
-    (model.current !== undefined || !workspace.online) &&
-    model.issue !== "disabled";
+    canType && (model.current !== undefined || !workspace.online);
   const set = (change: Partial<Draft>) => {
     if (!editable) return;
-    model.edit();
-    setEdits({ ...draft, ...change });
+    if (model.issue !== "load") model.edit();
+    setEdits({ ...(model.current === undefined ? edits : draft), ...change });
   };
   const text = draft.text.trim(),
     emoji = draft.emoji || (text ? "speech_balloon" : "");
@@ -210,7 +211,7 @@ export function OwnCustomStatusEditor({
   const end =
     draft.when === "keep"
       ? (original?.expiresAt ?? undefined)
-      : draft.when === "date_and_time" && draft.keptUntil !== undefined
+      : draft.when === "date_and_time"
         ? draft.keptUntil
         : customStatusExpiry(draft.when, now, timeZone, language, draft.exact);
   const dirty =
@@ -265,18 +266,24 @@ export function OwnCustomStatusEditor({
       }),
     });
   }
+  function chosenDate(exact: string, at = Date.now()) {
+    return {
+      exact,
+      keptUntil: customStatusExpiry(
+        "date_and_time",
+        at,
+        timeZone,
+        language,
+        exact,
+      ),
+    };
+  }
   function futureExact(previous: string) {
     const at = Date.now();
-    const previousEnd = customStatusExpiry(
-      "date_and_time",
-      at,
-      timeZone,
-      language,
-      previous,
-    );
-    return previousEnd !== undefined && previousEnd > at
-      ? previous
-      : nextCustomStatusDate(at, timeZone);
+    const previousDate = chosenDate(previous, at);
+    return previousDate.keptUntil !== undefined && previousDate.keptUntil > at
+      ? previousDate
+      : chosenDate(nextCustomStatusDate(at, timeZone), at);
   }
   const choose = (row: StatusSuggestion, keyboard: boolean) => {
     suggestionFocus.current = isMobile && !keyboard ? "save" : "text";
@@ -285,7 +292,8 @@ export function OwnCustomStatusEditor({
       text: row.text,
       when: row.duration,
       keptUntil: undefined,
-      exact: row.duration === "date_and_time" ? futureExact("") : "",
+      exact: "",
+      ...(row.duration === "date_and_time" && futureExact("")),
     });
   };
   function group(title: string, rows: StatusSuggestion[]) {
@@ -389,13 +397,16 @@ export function OwnCustomStatusEditor({
               ref={input}
               id={id + "-status"}
               value={draft.text}
-              readOnly={!editable}
+              readOnly={!canType}
               placeholder={c.placeholder}
               autoComplete="off"
               onChange={(event) => {
                 const characters = Array.from(event.target.value);
                 setClipped(characters.length > 100);
-                set({ text: characters.slice(0, 100).join("") });
+                const text = characters.slice(0, 100).join("");
+                if (model.current === undefined && canType)
+                  setEdits({ ...edits, text });
+                else set({ text });
               }}
               aria-invalid={count > 100 || undefined}
               aria-describedby={count >= 80 ? id + "-count" : undefined}
@@ -444,10 +455,7 @@ export function OwnCustomStatusEditor({
                       when === "keep"
                         ? (original?.expiresAt ?? undefined)
                         : undefined,
-                    exact:
-                      when === "date_and_time"
-                        ? futureExact(draft.exact)
-                        : draft.exact,
+                    ...(when === "date_and_time" && futureExact(draft.exact)),
                   })
                 }
               />
@@ -456,17 +464,26 @@ export function OwnCustomStatusEditor({
                   {c.exact}
                   <input
                     type="datetime-local"
+                    ref={(field) => {
+                      if (field) setPlainDate(field.type === "text");
+                    }}
                     aria-invalid={invalidDate || undefined}
                     aria-describedby={
-                      invalidDate ? id + "-date-error" : undefined
+                      [
+                        plainDate && id + "-format",
+                        invalidDate && id + "-date-error",
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined
                     }
                     value={draft.exact}
                     disabled={!editable}
-                    onChange={(event) =>
-                      set({ exact: event.target.value, keptUntil: undefined })
-                    }
+                    onChange={(event) => set(chosenDate(event.target.value))}
                   />
                 </label>
+              )}
+              {draft.when === "date_and_time" && plainDate && (
+                <small id={id + "-format"}>{c.dateFormat}</small>
               )}
               {endLabel && !invalidDate ? (
                 <small>
