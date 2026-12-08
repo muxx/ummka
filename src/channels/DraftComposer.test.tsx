@@ -2359,7 +2359,7 @@ test.each([
   "the composer completes %s@ from its signed scope without sending (thread %s)",
   async (prefix, rootId) => {
     const { connection } = storage();
-    const readMentionPeople = vi.fn().mockResolvedValue({
+    const people = {
       users: [
         {
           id: "u".repeat(26),
@@ -2371,7 +2371,14 @@ test.each([
         },
       ],
       outOfChannel: [],
-    });
+    };
+    let finishSearch!: (result: typeof people) => void;
+    const readMentionPeople = vi.fn(
+      () =>
+        new Promise<typeof people>((resolve) => {
+          finishSearch = resolve;
+        }),
+    );
     const props = {
       ...inputs(connection),
       online: true,
@@ -2399,6 +2406,20 @@ test.each([
     const input = await field();
     input.focus();
     fireEvent.change(input, { target: { value: prefix + "@al" } });
+    if (prefix === "/invite ") {
+      await act(async () => {
+        fireEvent.keyDown(input, { key: "Enter" });
+      });
+      expect(props.sendContext.route).not.toHaveBeenCalled();
+    }
+    await waitFor(() => expect(readMentionPeople).toHaveBeenCalledOnce());
+    if (prefix === "/invite ") {
+      await act(async () => {
+        fireEvent.keyDown(input, { key: "Enter" });
+      });
+      expect(props.sendContext.route).not.toHaveBeenCalled();
+    }
+    await act(async () => finishSearch(people));
     await screen.findByRole("option", { name: "@alice. Алиса" });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(input.value).toBe(prefix + "@alice ");
