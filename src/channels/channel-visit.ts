@@ -9,6 +9,7 @@ import {
 } from "react";
 import { unreadVisitTime } from "../mattermost/sidebar-rows.ts";
 import type {
+  ChannelMemberObservation,
   ChannelVisitReceipt,
   TeamSidebar,
 } from "../mattermost/team-sidebar.ts";
@@ -492,16 +493,22 @@ export function useChannelVisit(
   }
   return {
     retry,
-    beginMemberRead() {
+    beginMemberRead(): ChannelMemberObservation | undefined {
       const hold = scope.remoteUnread;
-      if (!channel || !hold) return queue.publishMany;
-      return (rows: readonly ChannelVisitReceipt[]) => {
-        const previous = queue.snapshot().get(channel)?.order;
-        queue.publishMany(rows);
-        if (current.current !== scope || scope.remoteUnread !== hold) return;
-        const mark = queue.snapshot().get(channel);
-        if (mark && mark.order !== previous)
-          observeViewedAt(mark.counts.lastViewedAt);
+      if (!channel || !hold) return;
+      return {
+        channelId: channel,
+        confirm(mark) {
+          if (
+            mark.channelId !== channel ||
+            current.current !== scope ||
+            scope.remoteUnread !== hold
+          )
+            return;
+          const latest = queue.snapshot().get(channel);
+          if (!latest || BigInt(mark.order) >= BigInt(latest.order))
+            observeViewedAt(mark.counts.lastViewedAt);
+        },
       };
     },
     remoteUnread(channelId: string, lastViewedAt: number) {

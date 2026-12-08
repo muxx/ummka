@@ -111,7 +111,11 @@ import {
 } from "./channel-list-reading.ts";
 import { channelManagementAccess } from "./channel-management-access.ts";
 import { channelUploadCapability } from "./channel-upload-policy.ts";
-import { useChannelVisit, useVisitedSidebar } from "./channel-visit.ts";
+import {
+  channelVisitsFor,
+  useChannelVisit,
+  useVisitedSidebar,
+} from "./channel-visit.ts";
 import {
   closeConversationCopy,
   reopenConversationCopy,
@@ -3784,7 +3788,7 @@ export function ChannelsWorkspace({
       team.id,
       connection.lifetime,
       workspace.checkPersonalRead,
-      channelVisit.beginMemberRead(),
+      channelVisitsFor(connection).publishMany,
       () =>
         signal.aborted
           ? undefined

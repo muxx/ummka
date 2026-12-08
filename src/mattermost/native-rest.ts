@@ -311,6 +311,7 @@ import { storedConversationVisibility } from "./stored-conversation-visibility.t
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
+  type ChannelMemberObservation,
   type ChannelVisitReceipt,
   channelReadReceipt,
   projectChannelTotals,
@@ -877,9 +878,11 @@ export async function openAccountRestConnection(
       request = () =>
         channels.getChannelMember({ userId, channelId }, { signal }),
       includeTotals = false,
+      observation,
     }: {
       request?: () => Promise<ChannelMember & { teamId?: string }>;
       includeTotals?: boolean;
+      observation?: ChannelMemberObservation;
     } = {},
   ) {
     assertKnownConversationIdentity(teamId, channelId);
@@ -960,7 +963,15 @@ export async function openAccountRestConnection(
               ...(receiptTeam !== undefined && { teamId: receiptTeam }),
             },
           });
-          return stored && channelReadReceipt(stored);
+          if (!stored) return null;
+          const mark = channelReadReceipt(stored);
+          // A totals-only SQLite commit can carry membership from a team replica.
+          if (
+            observation?.channelId === channelId &&
+            mark.counts.lastViewedAt === counts.lastViewedAt
+          )
+            observation.confirm(mark);
+          return mark;
         },
         cancel,
       );
@@ -975,6 +986,7 @@ export async function openAccountRestConnection(
     delivery: AbortSignal,
     check: ReadStateCheck,
     publish: (marks: readonly ChannelVisitReceipt[]) => void,
+    observation?: ChannelMemberObservation,
   ) {
     let candidate = team;
     return check(
@@ -982,6 +994,7 @@ export async function openAccountRestConnection(
       async (signal) => {
         const mark = await loadChannelMember(candidate, id, signal, {
           includeTotals: true,
+          observation,
         });
         signal.throwIfAborted();
         if (mark) {
@@ -3506,6 +3519,7 @@ export async function openAccountRestConnection(
       publish: (marks: readonly ChannelVisitReceipt[]) => void,
       check: ReadStateCheck,
       viewFor?: (id: string) => ReadCatalogView | undefined,
+      observation?: ChannelMemberObservation,
     ) {
       return withAccountLifetime(async (lifetime) => {
         const owner = new AbortController();
@@ -3531,7 +3545,14 @@ export async function openAccountRestConnection(
               )
             : Object.entries(targets).flatMap(([team, ids]) =>
                 ids.map((id) =>
-                  checkAddressedChannel(team, id, active, check, publish),
+                  checkAddressedChannel(
+                    team,
+                    id,
+                    active,
+                    check,
+                    publish,
+                    observation,
+                  ),
                 ),
               );
         try {

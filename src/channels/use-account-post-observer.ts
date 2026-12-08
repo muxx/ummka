@@ -22,6 +22,7 @@ import { customUserStatus } from "../mattermost/custom-user-status.ts";
 import type { ReadStateCheck } from "../mattermost/native-rest.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
 import type { ReadCatalogView } from "../mattermost/reconcile-team-catalog.ts";
+import type { ChannelMemberObservation } from "../mattermost/team-sidebar.ts";
 import { channelVisitsFor } from "./channel-visit.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import {
@@ -65,7 +66,7 @@ function changedChannels(notice: WorkspaceNotice) {
 type CatalogTarget = { teamId: string; view: ReadCatalogView };
 export type OpenEventTarget = {
   channelId?: string | null;
-  beginMemberRead?: () => ReturnType<typeof channelVisitsFor>["publishMany"];
+  beginMemberRead?: () => ChannelMemberObservation | undefined;
   signal: AbortSignal;
   suppressDesktopNotification: (address: NotificationReadingAddress) => boolean;
   apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
@@ -125,13 +126,14 @@ export function useAccountPostObserver(
           team,
           ids,
           signal,
-          active.current?.beginMemberRead?.() ?? visits.publishMany,
+          visits.publishMany,
           (key, read, delivery, denied) =>
             state.check(key, read, delivery, denied, completion),
           (id) => {
             const target = catalog.current;
             return target?.teamId === id ? target.view : undefined;
           },
+          active.current?.beginMemberRead?.(),
         );
       };
       return ids === null ? visits.afterPending(refresh) : refresh();

@@ -17627,6 +17627,85 @@ test.each([true, false])(
   },
 );
 
+test("a full catalog from a lagging replica cannot clear a group conversation manual unread", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = mount(true, true, { accountEvents: true, direct: "G" });
+  await screen.findByText(root.message);
+  await waitFor(() =>
+    expect(account.recordChannelVisit).toHaveBeenCalledWith(
+      expect.any(String),
+      general,
+    ),
+  );
+  await act(() =>
+    account.deliverAccountNotice({
+      kind: "channelReadIntent",
+      scope: "channelUnread",
+      channelId: general,
+      postId: root.id,
+      lastViewedAt: 299,
+      msgCount: 2,
+      msgCountRoot: 2,
+      mentionCount: 1,
+      mentionCountRoot: 1,
+      urgentMentionCount: 0,
+    }),
+  );
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  account.refreshTeamSidebar.mockResolvedValue(true);
+  const sidebar: TeamSidebar = await account.readTeamSidebar();
+  account.readTeamSidebar.mockResolvedValue({
+    ...sidebar,
+    memberOrders: { [general]: "40" },
+    data: {
+      ...sidebar.data,
+      channels: sidebar.data.channels.map((channel) => ({
+        ...channel,
+        lastViewedAt: 301,
+      })),
+    },
+  });
+  await act(() => account.deliverAccountNotice({ kind: "reconcile" }));
+  await waitFor(() =>
+    expect(account.visits.snapshot().get(general)?.counts.lastViewedAt).toBe(
+      301,
+    ),
+  );
+  const post = {
+    ...root,
+    id: "p".repeat(26),
+    rootId: null,
+    userId: foreign,
+    createAt: 400,
+    message: "Later group mention",
+    messageSource: null,
+  };
+  account.recordChannelVisit.mockClear();
+  await act(() =>
+    account.deliverAccountNotice({
+      kind: "postActivity",
+      post: {
+        kind: "created",
+        channelId: general,
+        rootId: null,
+        postId: post.id,
+      },
+      channelIds: [],
+      deletedReply: false,
+    }),
+  );
+  await act(async () =>
+    account.notifyChannelHistoryChanged(
+      general,
+      new AbortController().signal,
+      [{ kind: "save", ...post }],
+      [post.id],
+    ),
+  );
+  await account.visits.afterPending(async () => {});
+  expect(account.recordChannelVisit).not.toHaveBeenCalled();
+});
+
 test("a bot mention in the open channel renews its visit without navigating away", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = mount(true, true, { accountEvents: true, second: true });
@@ -17837,23 +17916,26 @@ test("a bot mention in the open channel renews its visit without navigating away
   expect(
     account.recordChannelVisit.mock.calls.filter(([, id]) => id === general),
   ).toHaveLength(0);
-  // A server can return a newer membership without broadcasting channelViews.
+  // The addressed member check can see a later read without a view broadcast.
   account.refreshReadSidebars.mockImplementation(
-    async (_team, _ids, _signal, commit) => {
-      commit([
-        channelReadReceipt({
-          channel: {
-            ...unread,
-            lastViewedAt: message.createAt + 1,
-            mentionCount: 0,
-            mentionCountRoot: 0,
-          },
-          memberOrder: "60",
-        }),
-      ]);
+    async (_team, ids, _signal, commit, _check, _catalog, observation) => {
+      if (!ids?.includes(general)) return;
+      const mark = channelReadReceipt({
+        channel: {
+          ...unread,
+          lastViewedAt: message.createAt + 1,
+          mentionCount: 0,
+          mentionCountRoot: 0,
+        },
+        memberOrder: "60",
+      });
+      observation?.confirm(mark);
+      commit([mark]);
     },
   );
-  await act(() => account.deliverAccountNotice({ kind: "reconcile" }));
+  await act(() =>
+    account.deliverAccountNotice({ kind: "ownReadChange", ...remoteMark }),
+  );
   const views = () =>
     account.recordChannelVisit.mock.calls.filter(([, id]) => id === general);
   expect(views()).toHaveLength(0);
