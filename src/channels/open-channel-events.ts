@@ -26,6 +26,7 @@ type Scope = {
   threadOnly?: boolean;
   firstVisibleReply?: string;
   onHistoryAccess?: (access: LiveHistoryAccess) => void;
+  onChannelPost?: () => void;
   onThreadDeleted?: (rootId: string) => void;
   onThreadPage?: ReplyPageObserver;
 };
@@ -191,6 +192,8 @@ export async function applyOpenChannelEvents(
     );
   if (reconcileChannel || publishedInChannel) {
     if (!(await readLatest())) return "forbidden";
+    signal.throwIfAborted();
+    if (publishedInChannel) scope.onChannelPost?.();
   }
   if (notice.kind === "reconcile") {
     if (!scope.threadOnly && notice.recoverUnreadChannel === channelId)

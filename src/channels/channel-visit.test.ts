@@ -319,6 +319,45 @@ test("the confirmed unread on a post survives leaving its channel while the cate
   hook.unmount();
 });
 
+test("arrival cannot renew a background, manually unread, or departed channel", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = {
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn().mockResolvedValue(null),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(
+    ({ channel }) =>
+      useChannelVisit(account, "team", channel, true, true, vi.fn()),
+    { initialProps: { channel: "A" } },
+  );
+  try {
+    await act(async () => {});
+    const original = hook.result.current;
+    focus.mockReturnValue(false);
+    await act(async () => original.newPost("A"));
+    expect(account.recordChannelVisit.mock.calls).toEqual([["team", "A"]]);
+    focus.mockReturnValue(true);
+    await act(async () => {
+      const manual = original.markUnread({ id: "post", createAt: 100 }, true);
+      original.newPost("A");
+      await manual;
+    });
+    hook.result.current.newPost("A");
+    hook.rerender({ channel: "B" });
+    await act(async () => original.newPost("A"));
+    expect(account.recordChannelVisit.mock.calls).toEqual([
+      ["team", "A"],
+      ["team", null],
+      ["team", "B"],
+    ]);
+  } finally {
+    hook.unmount();
+    focus.mockRestore();
+  }
+});
+
 test("a manual mark follows a pending view and departure, before the next channel view", async () => {
   const calls: string[] = [];
   let release!: () => void;

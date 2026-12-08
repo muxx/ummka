@@ -36,6 +36,7 @@ import { accountProfilesFor } from "../mattermost/account-profile-observations.t
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { createChannelMembershipChanges } from "../mattermost/channel-membership-changes.ts";
+import type { ChannelPostChange } from "../mattermost/channel-post-event.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { createEditorTyping } from "../mattermost/editor-typing.ts";
@@ -17625,6 +17626,118 @@ test.each([true, false])(
     }
   },
 );
+
+test("a bot mention in the open channel renews its visit without navigating away", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = mount(true, true, { accountEvents: true, second: true });
+  const first = await screen.findByText(root.message);
+  await waitFor(() =>
+    expect(account.recordChannelVisit).toHaveBeenCalledWith(
+      expect.any(String),
+      general,
+    ),
+  );
+  account.recordChannelVisit.mockClear();
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const post = { ...liveRoot, audience: { mentioned: true, following: false } };
+  const publish = (changes: ChannelPostChange[]) =>
+    act(() => account.deliverAccountNotice({ kind: "posts", changes }));
+  await publish([{ ...post, channelId: design }, liveReply]);
+  expect(account.recordChannelVisit).not.toHaveBeenCalled();
+  const feed = first.closest(".timeline-scroll");
+  if (!feed) throw Error("Missing open channel timeline");
+  Object.defineProperties(feed, {
+    clientHeight: { value: 400 },
+    scrollHeight: { value: 400 },
+  });
+  const sidebar: TeamSidebar = await account.readTeamSidebar();
+  const channel = sidebar.data.channels.find((row) => row.id === general);
+  if (!channel) throw Error("Missing open channel");
+  const unread = {
+    ...channel,
+    totalMsgCount: 11,
+    totalMsgCountRoot: 11,
+    msgCount: 10,
+    msgCountRoot: 10,
+    mentionCount: 1,
+    mentionCountRoot: 1,
+  };
+  account.recordChannelVisit.mockResolvedValue(
+    channelReadReceipt({
+      channel: {
+        ...unread,
+        msgCount: 11,
+        msgCountRoot: 11,
+        mentionCount: 0,
+        mentionCountRoot: 0,
+      },
+      memberOrder: "52",
+    }),
+  );
+  const slowSidebar = deferred<void>();
+  const published = deferred<void>();
+  account.refreshReadSidebars.mockImplementation(
+    async (_team, _ids, _signal, commit) => {
+      await slowSidebar.promise;
+      commit([
+        channelReadReceipt({
+          channel: unread,
+          memberOrder: "50",
+          totalOrder: "51",
+        }),
+      ]);
+      published.resolve();
+    },
+  );
+  const message = {
+    ...root,
+    id: post.postId,
+    rootId: null,
+    userId: foreign,
+    createAt: 300,
+    updateAt: 300,
+    message: "The bot mentioned you",
+    messageSource: null,
+  };
+  const page = await account.readChannelWindow({
+    channelId: general,
+    kind: "latest",
+    collapsedThreads: true,
+    limit: 60,
+  });
+  if (!page) throw Error("Missing open channel history");
+  account.refreshChannelHistory.mockImplementation(async (_query, signal) => {
+    account.readChannelWindow.mockResolvedValue({
+      ...page,
+      posts: [message, ...page.posts],
+    });
+    account.notifyChannelHistoryChanged(
+      general,
+      signal,
+      [{ kind: "save", ...message }],
+      [message.id],
+    );
+    return { kind: "applied" };
+  });
+  await publish([post]);
+  await waitFor(() =>
+    expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      general,
+    ),
+  );
+  await act(async () => {
+    slowSidebar.resolve();
+    await published.promise;
+  });
+  const selected = document.querySelector(
+    ".sidebar-conversation-row[aria-current]",
+  );
+  expect(selected?.textContent).toContain("General");
+  expect(selected?.hasAttribute("data-unread")).toBe(false);
+  await screen.findByText(message.message);
+  expect(first.isConnected).toBe(true);
+});
 
 test.each([
   { label: "ordinary post", expected: true },

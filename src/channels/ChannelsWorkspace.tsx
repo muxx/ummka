@@ -3642,6 +3642,7 @@ export function ChannelsWorkspace({
             firstVisibleReply,
             thread: activeReader,
             threadOnly: inbox.visible,
+            onChannelPost: () => channelVisit.newPost(eventChannel),
             onThreadPage(before, received, extendsKnownTail, removed) {
               threadPageCommitted = true;
               threadUnread.record(

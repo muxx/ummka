@@ -133,6 +133,7 @@ export function channelVisitQueue(account: View) {
       channel: string | null,
       online: boolean,
       receipt: Receipt,
+      reason: "selection" | "newPost" = "selection",
     ) {
       const target = channel === null ? null : teamId + "/" + channel;
       if (!online) {
@@ -142,7 +143,12 @@ export function channelVisitQueue(account: View) {
         intended = null;
         return;
       }
-      if (intended === target && (channel !== null || active === null)) return;
+      if (reason === "newPost") {
+        // A delivery can complete after navigation or a manual unread.
+        if (!channel || intended !== target) return;
+      } else if (intended === target && (channel !== null || active === null)) {
+        return;
+      }
       intended = target;
       const request = ++generation;
       withdrawVisit?.();
@@ -406,6 +412,16 @@ export function useChannelVisit(
       : null;
   return {
     retry,
+    newPost(channelId: string) {
+      if (
+        selected === channelId &&
+        current.current === scope &&
+        !scope.held &&
+        online &&
+        foreground()
+      )
+        queue.select(teamId, channelId, true, receive, "newPost");
+    },
     markUnread,
     checkUnread,
     manual: ownManual,
