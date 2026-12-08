@@ -38,6 +38,7 @@ export type ComposerMentionSource = {
 };
 
 type Scope = {
+  recipientQuery: string | null;
   teamId: string;
   channel: Place;
   team: Place | null;
@@ -58,7 +59,10 @@ type Reading<T> = {
 
 const delay = 150;
 
-function useMentionScope(source: ComposerMentionSource | undefined) {
+function useMentionScope(
+  source: ComposerMentionSource | undefined,
+  recipientQuery: string | null,
+) {
   const teamId = source?.teamId;
   const channelId = source?.channel.id;
   const channelConstraint = source?.channel.groupConstrained;
@@ -67,10 +71,13 @@ function useMentionScope(source: ComposerMentionSource | undefined) {
   const ldapGroups = source?.groups?.ldapGroups ?? false;
   const customGroups = source?.groups?.customGroups ?? false;
   const canMentionGroups =
-    source?.groupPermission === "allowed" && (ldapGroups || customGroups);
+    recipientQuery === null &&
+    source?.groupPermission === "allowed" &&
+    (ldapGroups || customGroups);
   return useMemo<Scope | null>(() => {
     if (!teamId || !channelId) return null;
     return {
+      recipientQuery,
       teamId,
       channel: { id: channelId, groupConstrained: channelConstraint },
       team: parentId
@@ -79,6 +86,7 @@ function useMentionScope(source: ComposerMentionSource | undefined) {
       policy: { canMentionGroups, ldapGroups, customGroups },
     };
   }, [
+    recipientQuery,
     teamId,
     channelId,
     channelConstraint,
@@ -99,6 +107,7 @@ export function useComposerMentionChoices({
   term,
   online,
   edited,
+  peopleOnly,
   language,
   sessionIssue,
 }: {
@@ -106,11 +115,12 @@ export function useComposerMentionChoices({
   term: string | null;
   online: boolean;
   edited: boolean;
+  peopleOnly: boolean;
   language: EntryLanguage;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const account = source?.account;
-  const scope = useMentionScope(source);
+  const scope = useMentionScope(source, peopleOnly ? term : null);
   const [attempt, setAttempt] = useState(0);
   const retry = () => setAttempt((n) => n + 1);
   const [people, setPeople] = useState<Reading<People> | null>(null);
@@ -170,29 +180,32 @@ export function useComposerMentionChoices({
               : rows,
         }));
     }
-    const timer = window.setTimeout(() => {
-      void read(
-        () => account.readMentionPeople(teamId, channel.id, prefix, signal),
-        setPeople,
-        { users: [], outOfChannel: [] },
-        mergeRefinedMembers,
-      );
-      void read(
-        () =>
-          policy.canMentionGroups
-            ? readSuggestedMentionGroups(
-                account,
-                channel,
-                team,
-                prefix,
-                policy,
-                signal,
-              )
-            : Promise.resolve([]),
-        setGroups,
-        [],
-      );
-    }, delay);
+    const timer = window.setTimeout(
+      () => {
+        void read(
+          () => account.readMentionPeople(teamId, channel.id, prefix, signal),
+          setPeople,
+          { users: [], outOfChannel: [] },
+          scope.recipientQuery === null ? mergeRefinedMembers : undefined,
+        );
+        void read(
+          () =>
+            policy.canMentionGroups
+              ? readSuggestedMentionGroups(
+                  account,
+                  channel,
+                  team,
+                  prefix,
+                  policy,
+                  signal,
+                )
+              : Promise.resolve([]),
+          setGroups,
+          [],
+        );
+      },
+      scope.recipientQuery === null ? delay : 0,
+    );
     return () => {
       window.clearTimeout(timer);
       controller.abort();
@@ -211,8 +224,9 @@ export function useComposerMentionChoices({
   const choices = composerMentionChoices({
     term,
     people: currentPeople?.rows,
+    serverMatchedPeople: peopleOnly,
     groups: currentGroups?.rows,
-    channelMentions: source.channelPermission === "allowed",
+    channelMentions: !peopleOnly && source.channelPermission === "allowed",
     edited,
     language,
   });
