@@ -17,6 +17,12 @@ const isTownThreadReply = (_: string, element: Element | null) =>
   element?.tagName === "P" &&
   element.textContent === "Reply visible only inside Town’s thread for @reader";
 
+function excerptLabel(opener: HTMLButtonElement) {
+  const label = opener.labels?.[0];
+  if (!label) throw Error("The message opener has no excerpt label");
+  return label;
+}
+
 const click = (button: HTMLElement) => flushSync(() => fireEvent.click(button));
 
 function checkPixels(label: string, actual: number, expected: number) {
@@ -392,13 +398,14 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     await waitFor(() => {
       if (remove.isConnected) throw Error("Personal removal not confirmed");
     });
-    const oldest = await saved.findByRole(
+    const oldest = await saved.findByRole<HTMLButtonElement>(
       "button",
       { name: /Oldest saved window result/ },
       { timeout: 10000 },
     );
-    within(oldest).getByText("saved", { selector: "strong" });
-    if (within(oldest).queryByRole("link"))
+    const excerpt = within(excerptLabel(oldest));
+    excerpt.getByText("saved", { selector: "strong" });
+    if (excerpt.queryByRole("link"))
       throw Error("The saved row contains an active Markdown link");
     if (Math.abs(keep.getBoundingClientRect().top - oldY) > 1)
       throw Error("Appending a page moved the reading position");
@@ -830,13 +837,17 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const mentions = ui.getByRole("button", { name: "Mentions" });
     click(mentions);
     const mentionPane = await findPane("Mentions");
-    const mentioned = await mentionPane.findByRole("button", {
-      name: /for @reader/,
-    });
+    const mentioned = await mentionPane.findByRole<HTMLButtonElement>(
+      "button",
+      {
+        name: /for @reader/,
+      },
+    );
     if (isAndroid && matchMedia("(width <= 740px)").matches) {
-      const avatar = mentioned.querySelector(".mention-avatar");
-      const heading = mentioned.querySelector(".collection-result__heading");
-      const excerpt = mentioned.querySelector("small");
+      const label = excerptLabel(mentioned);
+      const avatar = label.querySelector(".mention-avatar");
+      const heading = label.querySelector(".collection-result__heading");
+      const excerpt = label.querySelector("small");
       if (
         !avatar ||
         !heading ||
