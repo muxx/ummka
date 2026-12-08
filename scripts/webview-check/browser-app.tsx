@@ -158,6 +158,17 @@ async function checkTableReturn(
   });
 }
 
+function checkMobileComposerGap(field: HTMLTextAreaElement) {
+  const wrap = field.closest(".draft-wrap");
+  if (!wrap?.querySelector(".draft-attach"))
+    throw Error("The composer gap check requires the attachment button");
+  const gap = Number.parseFloat(getComputedStyle(wrap).paddingBlockEnd);
+  if (gap > 6)
+    throw Error(
+      `The Android composer '${field.getAttribute("aria-label")}' adds ${gap}px inside the safe area`,
+    );
+}
+
 async function checkThreadReply(
   host: HTMLElement,
   opener: HTMLElement,
@@ -180,6 +191,7 @@ async function checkThreadReply(
   const message = "Posted from the thread window";
   const keyboardClosedHeight = isAndroid ? window.innerHeight : undefined;
   if (keyboardClosedHeight !== undefined) {
+    checkMobileComposerGap(field);
     await workspaceFixtureStep(controlPort, "thread-reply-ime", field);
     await waitFor(
       () => {
@@ -199,6 +211,7 @@ async function checkThreadReply(
       },
       { timeout: 5000 },
     );
+    checkMobileComposerGap(field);
   } else field.focus();
   flushSync(() => fireEvent.input(field, { target: { value: message } }));
   flushSync(() =>
@@ -350,6 +363,7 @@ async function checkBrowserWorkspace(
   const townDraft = await ui.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #Town Square…",
   });
+  if (isAndroid) checkMobileComposerGap(townDraft);
   await fixtureStep("channel-mention-picker", () =>
     checkComposerMentionPicker(host, townDraft),
   );
