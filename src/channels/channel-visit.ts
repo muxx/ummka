@@ -18,6 +18,7 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 type View = Pick<WorkspaceConnection, "recordChannelVisit">;
+type AwaitedPost = { id: string; rootId: string | null; dispatched: boolean };
 type Receipt = (receipt: ChannelVisitReceipt | null, error?: unknown) => void;
 
 // Mattermost Web's IGNORE_POST_TYPES; an add directed at this account is visible activity.
@@ -311,7 +312,7 @@ export function useChannelVisit(
       account,
       held: false,
       pending: false,
-      awaitingPost: null as { id: string; rootId: string | null } | null,
+      awaitingPost: null as AwaitedPost | null,
       remoteUnread: null as { at: number } | null,
       signal: undefined as AbortSignal | undefined,
     }),
@@ -342,14 +343,26 @@ export function useChannelVisit(
   const [failed, setFailed] = useState<{
     teamId: string;
     channel: string;
+    post?: AwaitedPost;
   } | null>(null);
   const receive = useEffectEvent(
-    (_mark: ChannelVisitReceipt | null, error?: unknown) => {
+    (
+      _mark: ChannelVisitReceipt | null,
+      error?: unknown,
+      post?: AwaitedPost,
+    ) => {
       if (error !== undefined) {
         const problem = workspaceFailure(error, "network");
         if (problem === "session" || problem === "unauthorized")
           sessionIssue(problem);
-        else if (channel) setFailed({ teamId, channel });
+        else if (channel && (!post || scope.awaitingPost === post))
+          setFailed({
+            teamId,
+            channel,
+            post:
+              post ??
+              (scope.awaitingPost?.dispatched ? scope.awaitingPost : undefined),
+          });
         return;
       }
       setFailed(null);
@@ -478,11 +491,21 @@ export function useChannelVisit(
     online &&
     focused &&
     !scope.remoteUnread &&
-    !scope.held
+    !scope.held &&
+    (failed.post ?? null) === scope.awaitingPost
       ? () => {
-          if (!canViewPost(channel)) return;
-          queue.select(teamId, null, online, receive);
-          queue.select(teamId, channel, online, receive);
+          if (
+            !canViewPost(channel) ||
+            (failed.post ?? null) !== scope.awaitingPost
+          )
+            return;
+          if (failed.post) {
+            failed.post.dispatched = false;
+            renewPost(channel, failed.post);
+          } else {
+            queue.select(teamId, null, online, receive);
+            queue.select(teamId, channel, online, receive);
+          }
           setFailed(null);
         }
       : null;
@@ -495,6 +518,30 @@ export function useChannelVisit(
       foreground() &&
       scope.remoteUnread === null &&
       (queue.intended === null || queue.intended === teamId + "/" + channelId)
+    );
+  }
+  function renewPost(channelId: string, expected: AwaitedPost) {
+    if (expected.dispatched) return;
+    queue.select(
+      teamId,
+      channelId,
+      true,
+      (mark, error) => {
+        if (error === undefined && scope.awaitingPost === expected)
+          scope.awaitingPost = null;
+        receive(mark, error, expected);
+      },
+      () => {
+        if (
+          scope.awaitingPost !== expected ||
+          expected.dispatched ||
+          !canViewPost(channelId)
+        )
+          return false;
+        expected.dispatched = true;
+        queue.rememberRenewedPost(expected.id);
+        return true;
+      },
     );
   }
   function observeViewedAt(viewed: number | null | undefined) {
@@ -576,8 +623,10 @@ export function useChannelVisit(
         canViewPost(channelId) &&
         (!visit || renewsChannelVisit(visit)) &&
         !queue.hasRenewedPost(postId)
-      )
-        scope.awaitingPost = { id: postId, rootId };
+      ) {
+        scope.awaitingPost = { id: postId, rootId, dispatched: false };
+        setFailed(null);
+      }
     },
     cancelPost(channelId: string, postId: string) {
       if (
@@ -629,13 +678,7 @@ export function useChannelVisit(
           scope.awaitingPost = null;
           return;
         }
-        queue.select(teamId, channel, true, receive, () => {
-          if (scope.awaitingPost !== expected) return false;
-          scope.awaitingPost = null;
-          if (!canViewPost(channel)) return false;
-          queue.rememberRenewedPost(expected.id);
-          return true;
-        });
+        renewPost(channel, expected);
       }
     },
     markUnread,

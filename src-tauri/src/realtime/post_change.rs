@@ -95,16 +95,12 @@ struct Address {
     post_type: String,
 }
 
-#[derive(Default, Deserialize)]
-struct VisitProps {
-    from_webhook: Option<String>,
-    #[serde(rename = "addedUserId")]
-    added_user_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct PostVisitFields {
-    props: Option<VisitProps>,
+// Keep values borrowed and opaque. Duplicate object keys use their last value,
+// just as JSON.parse does when the signed history is read.
+fn raw_field<'a>(object: &'a str, field: &str) -> Option<&'a str> {
+    let fields: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
+        serde_json::from_str(object).ok()?;
+    fields.get(field).map(|value| value.get())
 }
 
 fn malformed() -> EventConnectionError {
@@ -136,21 +132,21 @@ impl ServerEvent {
         if !own && !system {
             return None;
         }
-        // Only these two decisions depend on props. Optional hints do not
-        // participate in validating the address for ordered history.
-        let props = if (own && !system) || post.post_type == "system_add_to_channel" {
-            self.decode_object::<PostVisitFields>("post")
-                .ok()?
-                .props
-                .unwrap_or_default()
-        } else {
-            VisitProps::default()
+        let matches_prop = |field: &str, expected: &str| {
+            self.data
+                .get("post")
+                .and_then(Value::as_str)
+                .and_then(|post| raw_field(post, "props"))
+                .and_then(|props| raw_field(props, field))
+                .and_then(|value| serde_json::from_str::<String>(value).ok())
+                .is_some_and(|value| value == expected)
         };
         Some(VisitPost {
             own,
             post_type: post.post_type.clone(),
-            from_webhook: props.from_webhook.as_deref() == Some("true"),
-            added_self: props.added_user_id.as_deref() == Some(account_user),
+            from_webhook: own && !system && matches_prop("from_webhook", "true"),
+            added_self: post.post_type == "system_add_to_channel"
+                && matches_prop("addedUserId", account_user),
         })
     }
 
@@ -476,12 +472,13 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_optional_visit_details_still_deliver_an_own_post_for_signed_history() {
+    fn an_own_post_without_a_webhook_marker_keeps_its_address_and_own_origin() {
         let post = json!({"id":POST,"channel_id":CHANNEL,"user_id":USER,"props":"unknown"});
         let event = frame("posted", post, json!({"channel_id":CHANNEL}));
         let change = event.channel_post_change(USER).unwrap().unwrap();
         assert_eq!(change.post_id, POST);
-        assert!(change.visit.is_none());
+        let visit = change.visit.unwrap();
+        assert!(visit.own && !visit.from_webhook);
     }
 
     #[test]

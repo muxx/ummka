@@ -555,6 +555,61 @@ test("a remote manual unread withdraws a failed automatic visit and its old retr
   }
 });
 
+test.each(["before click", "before dispatch", "no later post"])(
+  "a live Retry rechecks its signed post when there is %s",
+  async (arrival) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const account = {
+      recordChannelVisit: vi.fn().mockResolvedValue(null),
+      recordChannelUnread: vi.fn(),
+      readTeamSidebar: vi.fn(),
+      checkChannelMember: vi.fn(),
+    };
+    const hook = renderHook(() =>
+      useChannelVisit(account, "team", "A", true, true, vi.fn(), false),
+    );
+    try {
+      await act(async () => {});
+      account.recordChannelVisit.mockRejectedValueOnce(new Error("network"));
+      await act(async () => {
+        hook.result.current.awaitPost("A", "first");
+        hook.result.current.confirmPosts([receivedPost("first")], "me");
+      });
+      const retry = hook.result.current.retry;
+      expect(retry).toBeTypeOf("function");
+      account.recordChannelVisit.mockClear();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const pending = channelVisitsFor(account).enqueue(() => held);
+      await act(async () => {
+        if (arrival === "before click")
+          hook.result.current.awaitPost("A", "later");
+        retry?.();
+        if (arrival === "before dispatch")
+          hook.result.current.awaitPost("A", "later");
+        release();
+        await pending;
+        await channelVisitsFor(account).afterPending(async () => {});
+      });
+      if (arrival !== "no later post") {
+        expect(account.recordChannelVisit).not.toHaveBeenCalled();
+        await act(async () =>
+          hook.result.current.confirmPosts([receivedPost("later")], "me"),
+        );
+      }
+      expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+        "team",
+        "A",
+      );
+    } finally {
+      hook.unmount();
+      focus.mockRestore();
+    }
+  },
+);
+
 test("only a later confirmed view of the same channel releases its remote manual unread", async () => {
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = {

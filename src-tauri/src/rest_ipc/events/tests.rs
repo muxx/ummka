@@ -628,7 +628,12 @@ async fn immediate_post_addresses_identify_own_posts_webhooks_and_the_subject_of
     let mut cursor = test_cursor();
     for (author, post_type, props, expected) in [
         (&peer, "", json!({}), None),
-        (&account, "", json!({}), Some((true, false, false))),
+        (
+            &account,
+            "",
+            json!({"addedUserId":42}),
+            Some((true, false, false)),
+        ),
         (
             &account,
             "",
@@ -644,7 +649,7 @@ async fn immediate_post_addresses_identify_own_posts_webhooks_and_the_subject_of
         (
             &peer,
             "system_add_to_channel",
-            json!({"addedUserId":account}),
+            json!({"addedUserId":account,"from_webhook":true}),
             Some((false, false, true)),
         ),
     ] {
