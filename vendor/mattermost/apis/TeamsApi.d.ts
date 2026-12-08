@@ -3,6 +3,7 @@ import { type AddTeamMemberRequest } from '../models/AddTeamMemberRequest.js';
 import { type StatusOK } from '../models/StatusOK.js';
 import { type Team } from '../models/Team.js';
 import { type TeamMember } from '../models/TeamMember.js';
+import { type UpdateTeamMemberSchemeRolesRequest } from '../models/UpdateTeamMemberSchemeRolesRequest.js';
 export interface AddTeamMemberOperationRequest {
     teamId: string;
     addTeamMemberRequest: AddTeamMemberRequest;
@@ -14,6 +15,14 @@ export interface GetTeamIconRequest {
     teamId: string;
     u?: number;
 }
+export interface GetTeamMemberRequest {
+    teamId: string;
+    userId: string;
+}
+export interface GetTeamMembersByIdsRequest {
+    teamId: string;
+    requestBody: Array<string>;
+}
 export interface GetTeamMembersForUserRequest {
     userId: string;
 }
@@ -23,6 +32,11 @@ export interface GetTeamsForUserRequest {
 export interface RemoveTeamMemberRequest {
     teamId: string;
     userId: string;
+}
+export interface UpdateTeamMemberSchemeRolesOperationRequest {
+    teamId: string;
+    userId: string;
+    updateTeamMemberSchemeRolesRequest: UpdateTeamMemberSchemeRolesRequest;
 }
 export declare class TeamsApi extends runtime.BaseAPI {
     addTeamMemberRequestOpts(requestParameters: AddTeamMemberOperationRequest): Promise<runtime.RequestOpts>;
@@ -34,6 +48,12 @@ export declare class TeamsApi extends runtime.BaseAPI {
     getTeamIconRequestOpts(requestParameters: GetTeamIconRequest): Promise<runtime.RequestOpts>;
     getTeamIconRaw(requestParameters: GetTeamIconRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<runtime.HttpFile>>;
     getTeamIcon(requestParameters: GetTeamIconRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile>;
+    getTeamMemberRequestOpts(requestParameters: GetTeamMemberRequest): Promise<runtime.RequestOpts>;
+    getTeamMemberRaw(requestParameters: GetTeamMemberRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<TeamMember>>;
+    getTeamMember(requestParameters: GetTeamMemberRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<TeamMember>;
+    getTeamMembersByIdsRequestOpts(requestParameters: GetTeamMembersByIdsRequest): Promise<runtime.RequestOpts>;
+    getTeamMembersByIdsRaw(requestParameters: GetTeamMembersByIdsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<TeamMember>>>;
+    getTeamMembersByIds(requestParameters: GetTeamMembersByIdsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<TeamMember>>;
     getTeamMembersForUserRequestOpts(requestParameters: GetTeamMembersForUserRequest): Promise<runtime.RequestOpts>;
     getTeamMembersForUserRaw(requestParameters: GetTeamMembersForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<TeamMember>>>;
     getTeamMembersForUser(requestParameters: GetTeamMembersForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<TeamMember>>;
@@ -43,4 +63,7 @@ export declare class TeamsApi extends runtime.BaseAPI {
     removeTeamMemberRequestOpts(requestParameters: RemoveTeamMemberRequest): Promise<runtime.RequestOpts>;
     removeTeamMemberRaw(requestParameters: RemoveTeamMemberRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     removeTeamMember(requestParameters: RemoveTeamMemberRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
+    updateTeamMemberSchemeRolesRequestOpts(requestParameters: UpdateTeamMemberSchemeRolesOperationRequest): Promise<runtime.RequestOpts>;
+    updateTeamMemberSchemeRolesRaw(requestParameters: UpdateTeamMemberSchemeRolesOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
+    updateTeamMemberSchemeRoles(requestParameters: UpdateTeamMemberSchemeRolesOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
 }

@@ -29,3 +29,32 @@ export function correctTeamMemberRequest(
   schema.required = ["team_id", "user_id"];
   return result;
 }
+
+// Both handlers decode SchemeRoles and reject scheme_guest=true on a team promotion.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L479-L500
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L480-L501
+export function correctTeamMemberSchemeRolesRequest(
+  source: Fields,
+  newer: Fields,
+): Fields {
+  const path = "/api/v4/teams/{team_id}/members/{user_id}/schemeRoles";
+  const id = "UpdateTeamMemberSchemeRoles";
+  const reference = object(object(newer[path], path).put, id);
+  const result = structuredClone(source);
+  const body = object(result.requestBody, id);
+  const media = object(object(body.content, id)["application/json"], id);
+  const schema = object(media.schema, id);
+  const properties = object(schema.properties, id);
+  if (
+    source.operationId !== id ||
+    reference.operationId !== id ||
+    !isDeepStrictEqual(source.requestBody, reference.requestBody) ||
+    !isDeepStrictEqual(properties, {
+      scheme_admin: { type: "boolean" },
+      scheme_user: { type: "boolean" },
+    })
+  )
+    throw Error("Review the pinned UpdateTeamMemberSchemeRoles request");
+  properties.scheme_guest = { type: "boolean", enum: [false] };
+  return result;
+}
