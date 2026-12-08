@@ -3648,6 +3648,7 @@ test.each(["teams", "sidebar", "after refusal"] as const)(
 test("an open channel receives the account clock after a confirmed directory refresh", async () => {
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   const { account, publishWorkspacePreferences } = boot();
+  account.refreshJoinedTeams.mockRejectedValueOnce("network");
   const initialSettings = account.readWorkspaceSettings.getMockImplementation();
   if (!initialSettings) throw Error("Missing workspace settings fixture");
   const fresh = sidebarPreferences(user, []);
@@ -3676,7 +3677,7 @@ test("an open channel receives the account clock after a confirmed directory ref
   const post = await screen.findByText(root.message);
   const clock = post.closest("article")?.querySelector("time");
   expect(clock?.textContent).toMatch(/^3:05/u);
-  expect(account.refreshJoinedTeams).not.toHaveBeenCalled();
+  expect(account.refreshJoinedTeams).toHaveBeenCalledOnce();
 
   account.refreshJoinedTeams.mockImplementationOnce(async () => {
     preferences = {
@@ -3689,7 +3690,7 @@ test("an open channel receives the account clock after a confirmed directory ref
   online.mockReturnValue(true);
   act(() => window.dispatchEvent(new Event("online")));
   await waitFor(() => expect(clock?.textContent).toBe("15:05"));
-  expect(account.refreshJoinedTeams).toHaveBeenCalledOnce();
+  expect(account.refreshJoinedTeams).toHaveBeenCalledTimes(2);
   expect(
     screen.getByText(root.message).closest("article")?.querySelector("time"),
   ).toBe(clock);
