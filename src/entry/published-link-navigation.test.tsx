@@ -295,7 +295,6 @@ test("an inbox read failure survives opening and dismissing a post link", async 
 });
 
 test.each([
-  "/mm/team/channels/design",
   "/mm/team/messages/@alice",
   `/mm/team/messages/@alice/${post}`,
   "/mm/team/threads",
@@ -313,6 +312,36 @@ test.each([
     expect(openExternalPostLink).not.toHaveBeenCalled();
   },
 );
+
+test("an inline link refusal opens and dismisses on WebViews without :is()", async () => {
+  const querySelectorAll = document.querySelectorAll.bind(document);
+  const selectors = vi
+    .spyOn(document, "querySelectorAll")
+    .mockImplementation((selector) => {
+      if (selector.includes(":is("))
+        throw new DOMException(selector, "SyntaxError");
+      return querySelectorAll(selector);
+    });
+  try {
+    render(
+      <div className="channels-panes">
+        <Window body="[destination](/mm/team/threads)" />
+        <div className="draft-wrap" />
+      </div>,
+    );
+    const link = screen.getByRole("link", { name: "destination" });
+    fireEvent.click(link);
+    const reason = await screen.findByRole("alert");
+    expect(reason.textContent).toBe("This type of link is not supported yet.");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Don’t open this link" }),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(link);
+  } finally {
+    selectors.mockRestore();
+  }
+});
 
 test("a link error opened from a dialog describes its reason and dismiss action", async () => {
   render(

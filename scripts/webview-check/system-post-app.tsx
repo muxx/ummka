@@ -495,8 +495,18 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
   if (scroll.scrollTop <= 0)
     throw Error("The refusal link was not below the fold");
   const offset = scroll.scrollTop;
+  const workspaceBottoms = () =>
+    Array.from(
+      host.querySelectorAll(
+        ".channels-frame, .channels-sidebar, .channels-conversation .draft-box, .thread-feed",
+      ),
+      (element) => element.getBoundingClientRect().bottom,
+    );
+  const before = workspaceBottoms();
   refusal.click();
-  await page.findByText("This type of link is not supported yet.");
+  const reason = await page.findByText(
+    "This type of link is not supported yet.",
+  );
   if (opener) {
     const dialog = page.getByRole("dialog", { name: "Message link" });
     const description = dialog.getAttribute("aria-describedby");
@@ -505,7 +515,24 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
       throw Error("The link error dialog did not describe the failure");
     await nativeBack("notice");
   } else {
-    page.getByRole("button", { name: "Don’t open this link" }).click();
+    if (workspaceBottoms().join() !== before.join())
+      throw Error("The link error shifted the workspace");
+    const dismiss = page.getByRole("button", { name: "Don’t open this link" });
+    const notice = reason.closest(".workspace-feedback");
+    const compact =
+      matchMedia("(pointer: fine)").matches &&
+      matchMedia("(hover: hover)").matches &&
+      !matchMedia("(any-pointer: coarse)").matches;
+    const actionHeight = dismiss.getBoundingClientRect().height;
+    if (!notice || actionHeight !== (compact ? 32 : 44))
+      throw Error("The link error did not use the expected action height");
+    if (
+      compact &&
+      notice.getBoundingClientRect().height >
+        Math.max(reason.getBoundingClientRect().height, actionHeight)
+    )
+      throw Error("The workspace link error is taller than its contents");
+    dismiss.click();
   }
   await waitFor(() => checkRestored(refusal, offset), {
     onTimeout: (error) => error,
@@ -705,6 +732,106 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
     },
     { timeout: 10_000 },
   );
+  const bookmarkReply = host.querySelector<HTMLElement>(
+    `.thread-feed [data-post-id="${systemReply}"]`,
+  );
+  if (!bookmarkReply) throw Error("The focused reply is missing");
+  const inlineRefusal = within(bookmarkReply).getByRole("link", {
+    name: "Unsupported inline link",
+  });
+  inlineRefusal.scrollIntoView({ block: "center" });
+  inlineRefusal.focus({ preventScroll: true });
+  const workspaceBeforeInlineNotice = workspaceBottoms();
+  inlineRefusal.click();
+  const inlineDismiss = await page.findByRole("button", {
+    name: "Don’t open this link",
+  });
+  const editor = page.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  const composer = editor.closest<HTMLElement>(".draft-wrap");
+  const inlineNotice = inlineDismiss.closest(".workspace-feedback");
+  if (!composer || !inlineNotice) throw Error("Missing inline notice layout");
+  const formatting = within(composer).getByRole("button", {
+    name: "Formatting",
+  });
+  function reachable(element: Element) {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    return element.contains(
+      document.elementFromPoint(left + width / 2, top + height / 2),
+    );
+  }
+  await waitFor(() => {
+    const noticeBottom = inlineNotice.getBoundingClientRect().bottom;
+    const composerTop = composer.getBoundingClientRect().top;
+    const before = workspaceBeforeInlineNotice;
+    const after = workspaceBottoms();
+    // At fractional Android scale factors, equivalent layouts can round differently.
+    const sameWorkspace =
+      before.length === after.length &&
+      before.every((bottom, index) => Math.abs(bottom - after[index]) < 0.5);
+    const editorReachable = reachable(editor);
+    const formattingReachable = reachable(formatting);
+    const dismissReachable = reachable(inlineDismiss);
+    const coarse = matchMedia("(any-pointer: coarse)").matches;
+    const dismissHeight = inlineDismiss.getBoundingClientRect().height;
+    if (
+      noticeBottom > composerTop ||
+      !sameWorkspace ||
+      !editorReachable ||
+      !formattingReachable ||
+      !dismissReachable ||
+      (coarse && dismissHeight < 44)
+    )
+      throw Error(
+        `Inline link error: notice bottom ${noticeBottom}, composer top ${composerTop}, workspace ${before} → ${after}, reachable editor=${editorReachable} formatting=${formattingReachable} dismiss=${dismissReachable}, dismiss height=${dismissHeight} coarse=${coarse}`,
+      );
+  });
+  const setValue = Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )?.set;
+  function type(value: string) {
+    setValue?.call(editor, value);
+    editor.setSelectionRange(value.length, value.length);
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  editor.focus({ preventScroll: true });
+  type("@fixture");
+  const option = await page.findByRole("option", { name: /fixture-peer/i });
+  await waitFor(() => {
+    if (!reachable(option) || !reachable(inlineDismiss))
+      throw Error(
+        "The link error blocked a mention suggestion or its own action",
+      );
+  });
+  option.click();
+  await waitFor(() => {
+    if (editor.value !== "@fixture-peer ")
+      throw Error("The mention suggestion was not inserted into the reply");
+  });
+  type("");
+  inlineDismiss.click();
+  await waitFor(() => {
+    if (document.activeElement !== inlineRefusal)
+      throw Error("Dismissing the inline link error lost its source");
+  });
+  const linkedChannel = within(bookmarkReply).getByRole("link", {
+    name: "~Design",
+  });
+  linkedChannel.scrollIntoView({ block: "center" });
+  linkedChannel.click();
+  await waitFor(() => {
+    const feed = host.querySelector<HTMLElement>(
+      '.channels-panes[data-page="conversation"] .channels-conversation .timeline-scroll',
+    );
+    if (
+      feed?.dataset.channelId !== systemChannel ||
+      !within(feed).queryByText("There are no messages in this channel yet.") ||
+      host.querySelector(".thread-feed, .workspace-feedback[data-actionable]")
+    )
+      throw Error("The published channel mention did not open its channel");
+  });
   if (await invoke("pending_channels_link"))
     throw Error("A published link entered the operating-system queue");
 }
