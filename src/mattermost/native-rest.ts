@@ -370,6 +370,8 @@ export function openNativeRestConnection(serverUrl: string) {
   return openConnection(serverUrl);
 }
 
+export type VideoFailure = "wholeFile" | "network" | "unknown";
+
 export type SavedProfiles = {
   ownershipRevision?: string;
   profiles: Record<string, ChannelProfile>;
@@ -2128,20 +2130,44 @@ export async function openAccountRestConnection(
       online: boolean,
       signal: AbortSignal,
       workspace?: number,
-    ) {
+      expires = Date.now() + MEDIA_OPEN_TIMEOUT_MS,
+    ): Promise<{
+      url: string;
+      local: boolean;
+      failure?: (expired?: boolean) => Promise<VideoFailure | null>;
+    }> {
       const deadline = new AbortController();
       const active = AbortSignal.any([accountSignal(signal), deadline.signal]);
-      const timer = setTimeout(() => deadline.abort(), MEDIA_OPEN_TIMEOUT_MS);
-      let close: (() => Promise<void>) | undefined;
+      const remaining = () => Math.max(0, expires - Date.now());
+      const arm = () => setTimeout(() => deadline.abort(), remaining());
+      let timer = arm();
+      let close: (() => Promise<unknown>) | undefined;
       try {
         const lease = await prepareMessageMedia(rid, active);
         close = lease.close;
         const grant = await withAttachmentDescriptor(
-          () =>
-            invoke<{ path: string; local: boolean }>("open_message_video", {
-              ...lease.owner,
-              file: { postId, fileId, mime, online, workspace },
-            }),
+          async () => {
+            active.throwIfAborted();
+            clearTimeout(timer);
+            try {
+              return await invoke<{ path: string; local: boolean }>(
+                "open_message_video",
+                {
+                  ...lease.owner,
+                  file: {
+                    postId,
+                    fileId,
+                    mime,
+                    online,
+                    workspace,
+                    timeoutMs: remaining(),
+                  },
+                },
+              );
+            } finally {
+              timer = arm();
+            }
+          },
           postId,
           fileId,
           online,
@@ -2154,6 +2180,13 @@ export async function openAccountRestConnection(
               ? "http://ummka-video.localhost/"
               : "ummka-video://localhost/") + grant.path,
           local: grant.local,
+          failure: async (expired = false) => {
+            const status = await lease.close();
+            return (
+              status?.failure ??
+              (expired && status?.readingRange ? "network" : null)
+            );
+          },
         };
       } catch (error) {
         await close?.();

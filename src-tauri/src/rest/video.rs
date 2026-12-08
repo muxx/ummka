@@ -1,6 +1,6 @@
 //! Single bounded ranges of a signed attachment. Never buffer a full response from the server.
 use super::{RestConnection, TransportError, file_transfer::FileRepresentation};
-use crate::native_http::limited_body;
+use crate::native_http::{BoundedBodyError, bounded_body};
 use reqwest::{StatusCode, header};
 use std::time::Duration;
 
@@ -36,6 +36,9 @@ impl RestConnection {
             .dispatch(|token| async move {
                 token.authorize(&mut request);
                 let mut response = self.http.send(request).await?;
+                if response.status() == StatusCode::OK {
+                    return Err(TransportError::RangeUnsupported);
+                }
                 if response.status() != StatusCode::PARTIAL_CONTENT {
                     return Err(TransportError::OperationDenied);
                 }
@@ -43,21 +46,26 @@ impl RestConnection {
                     .headers()
                     .get(header::CONTENT_RANGE)
                     .and_then(|v| v.to_str().ok())
-                    .ok_or(TransportError::Network)?;
+                    .ok_or(TransportError::OperationDenied)?;
                 let total = reported
                     .rsplit_once('/')
                     .and_then(|(_, n)| n.parse::<u64>().ok())
                     .filter(|n| *n > start)
-                    .ok_or(TransportError::Network)?;
+                    .ok_or(TransportError::OperationDenied)?;
                 let last = end.min(total - 1);
                 if reported != format!("bytes {start}-{last}/{total}") {
-                    return Err(TransportError::Network);
+                    return Err(TransportError::OperationDenied);
                 }
                 let size = (last - start + 1) as usize;
-                let bytes = limited_body(&mut response, size)
+                let bytes = bounded_body(&mut response, size)
                     .await
-                    .filter(|b| b.len() == size)
-                    .ok_or(TransportError::Network)?;
+                    .map_err(|err| match err {
+                        BoundedBodyError::Network => TransportError::Network,
+                        BoundedBodyError::TooLarge => TransportError::OperationDenied,
+                    })?;
+                if bytes.len() != size {
+                    return Err(TransportError::OperationDenied);
+                }
                 Ok(VideoBlock {
                     start,
                     total,
