@@ -26,6 +26,7 @@ type Action = {
   target: "team" | "conversation" | "preferences";
   keys: string[];
   preview?: Preview;
+  verifyBeforeFeedback?: boolean;
   onWriteFailure?: () => void;
   onVerified?: () => void;
   retainPreview?: () => boolean;
@@ -139,7 +140,21 @@ export function previewRead(
   });
 }
 
-const preferenceMismatch = Symbol("signed preference differs");
+const writeMismatch = Symbol("signed sidebar value differs");
+
+export function verifyChannelMute(
+  id: string,
+  muted: boolean,
+): NonNullable<Action["verify"]> {
+  return async (signal, { catalog }) => {
+    const sidebar = await catalog.refresh(signal);
+    if (!sidebar) return false;
+    return (
+      sidebar.data.channels.find((row) => row.id === id)?.muted === muted ||
+      writeMismatch
+    );
+  };
+}
 
 export function verifyPreference(
   connection: Pick<WorkspaceConnection, "refreshJoinedTeams">,
@@ -152,7 +167,7 @@ export function verifyPreference(
       ? matches(snapshot.preferences)
       : undefined;
     if (match === undefined) return false;
-    return match || preferenceMismatch;
+    return match || writeMismatch;
   };
 }
 
@@ -180,6 +195,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
     op.onWriteFailure?.();
     active.report(sidebarCategoryCopy[active.language].commandFailed, {
       tone: "error",
+      scope: op.verifyBeforeFeedback ? "account" : undefined,
     });
   }
   async function check(op: Pending) {
@@ -201,9 +217,19 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       : signal;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      const verificationRuntime: Runtime = op.verifyBeforeFeedback
+        ? {
+            ...runtime,
+            report: (message, options) =>
+              runtime.report(message, {
+                ...options,
+                scope: "account",
+              }),
+          }
+        : runtime;
       const reading =
         op.verify && !waiting
-          ? op.verify(readSignal, runtime, publish)
+          ? op.verify(readSignal, verificationRuntime, publish)
           : runtime.catalog.refresh(readSignal);
       const timeout = op.receiptTimeout;
       const result =
@@ -228,7 +254,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
         await check(op);
         return;
       }
-      if (result === preferenceMismatch) {
+      if (result === writeMismatch) {
         finish(op);
         reportWriteFailure(op);
         return;
@@ -307,18 +333,14 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       if (queued.signal.aborted) return;
       op.projected = false;
       const issue = origin?.failure(error, signal);
-      if (issue !== "closed") reportWriteFailure(op);
-      if (
-        signal.aborted ||
-        issue === "closed" ||
-        (error instanceof ResponseError &&
-          error.response.status >= 400 &&
-          error.response.status < 500 &&
-          error.response.status !== 408)
-      ) {
-        finish(op);
-        return;
-      }
+      if (signal.aborted || issue === "closed") return finish(op);
+      const refused =
+        error instanceof ResponseError &&
+        error.response.status >= 400 &&
+        error.response.status < 500 &&
+        error.response.status !== 408;
+      if (refused || !op.verifyBeforeFeedback) reportWriteFailure(op);
+      if (refused) return finish(op);
     } finally {
       clearTimeout(timer);
     }

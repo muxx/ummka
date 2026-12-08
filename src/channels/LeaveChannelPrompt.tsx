@@ -17,7 +17,7 @@ export function LeaveChannelPrompt({
   pending?: ReturnType<SidebarActions["blocked"]>;
   offline: boolean;
   cancel: () => void;
-  confirm: () => void;
+  confirm: (close: () => void) => void;
 }) {
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -51,7 +51,7 @@ export function LeaveChannelPrompt({
           className={pending ? undefined : "form-action"}
           data-tone={pending ? undefined : "danger"}
           disabled={offline || Boolean(pending && pending.phase !== "retry")}
-          onClick={confirm}
+          onClick={() => confirm(() => dialog.current?.close())}
         >
           {pending ? text.check : text.leave}
         </button>

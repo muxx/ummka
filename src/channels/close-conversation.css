@@ -1,14 +1,3 @@
-.collection-channel-action[data-sidebar-menu-option="close-conversation"]
-  > svg {
-  color: var(--error);
-}
-.collection-channel-sheet [data-sidebar-menu-option="close-conversation"] {
-  color: var(--error);
-}
-.collection-channel-sheet
-  [data-sidebar-menu-option="close-conversation"][aria-disabled="true"] {
-  color: var(--muted);
-}
 .close-conversation-confirmation .directory-join-close {
   position: relative;
 }

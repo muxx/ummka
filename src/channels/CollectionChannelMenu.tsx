@@ -1,15 +1,16 @@
 import {
+  type ReactElement,
   type ReactNode,
   type RefObject,
   useId,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
-import { isMobile } from "../build-platform.ts";
 import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { isTextTooltipWithin } from "../controls/text-tooltip.ts";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { StatusPerson } from "../mattermost/custom-user-status.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
@@ -26,11 +27,15 @@ import { channelInformationTitle } from "./ChannelInformationPanel.tsx";
 import { CloseConversationItem } from "./CloseConversation.tsx";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
+import type { channelMenuCommands } from "./channel-menu-commands.ts";
 import { notificationCopy } from "./channel-notification-copy.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
+import { LeaveChannelPrompt } from "./LeaveChannelPrompt.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import type { CompactPostText } from "./published-post-excerpt.ts";
+import { SidebarActionIcon } from "./SidebarActionMenu.tsx";
+import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
 import type { FavoriteControl } from "./use-channel-favorites.ts";
 import type { CloseConversationControl } from "./use-close-conversations.ts";
@@ -201,6 +206,8 @@ export function CollectionChannelMenu({
   onFiles,
   onBookmarks,
   onNotifications,
+  commands,
+  onMuteResult,
   onEdit,
   onArchive,
   onRestore,
@@ -233,6 +240,8 @@ export function CollectionChannelMenu({
   onFiles?: (trigger: HTMLButtonElement) => void;
   onBookmarks?: (trigger: HTMLButtonElement) => void;
   onNotifications?: () => void;
+  commands?: ReturnType<typeof channelMenuCommands>;
+  onMuteResult?: (muted: boolean) => void;
   onEdit?: (trigger: HTMLButtonElement) => void;
   onArchive?: (trigger: HTMLButtonElement) => void;
   onRestore?: (trigger: HTMLButtonElement) => void;
@@ -249,12 +258,26 @@ export function CollectionChannelMenu({
   const sheet = useRef<HTMLDialogElement>(null);
   const titleLabel = useRef<HTMLElement>(null);
   const selected = useRef("info");
+  const [leaving, setLeaving] = useState<string>();
+  const leave = commands?.leave;
+  const confirmingLeave =
+    open === "title" && leave && leaving === commands?.id ? leave : undefined;
+  if (leaving && !confirmingLeave) setLeaving(undefined);
+  const menuOpen = confirmingLeave ? null : open;
   const quick = open === "quick";
-  const titleSheet = isMobile && compact;
+  const titleSheet = prefersActionSheet(compact);
   const showDialog = titleSheet || quick;
   const menuTrigger = quick ? quickTrigger : trigger;
   const labels = channelMenuCopy[language];
-  const actions = [
+  const commandCopy = sidebarCategoryCopy[language];
+  const actions: {
+    key: string;
+    icon: keyof typeof sheetIconPaths | ReactElement;
+    label: string;
+    run?: (opener: HTMLButtonElement) => void;
+    disabled?: boolean;
+    destructive?: boolean;
+  }[] = [
     { key: "info", icon: "info", label: labels.info, run: onInfo },
     { key: "members", icon: "members", label: labels.members, run: onMembers },
     {
@@ -283,6 +306,38 @@ export function CollectionChannelMenu({
       run: onNotifications,
     },
     {
+      key: "mute",
+      icon: (
+        <SidebarActionIcon
+          name={
+            commands?.mute.needsCheck
+              ? "check"
+              : commands?.mute.muted
+                ? "bell"
+                : "bellOff"
+          }
+        />
+      ),
+      label: commands?.mute.needsCheck
+        ? commandCopy.checkMute
+        : commands?.mute.muted
+          ? commandCopy.unmute
+          : commandCopy.mute,
+      run: commands
+        ? () => {
+            if (
+              commands.mute.activate(
+                titleSheet && onMuteResult
+                  ? () => onMuteResult(!commands.mute.muted)
+                  : undefined,
+              )
+            )
+              dismissMenu();
+          }
+        : undefined,
+      disabled: commands?.mute.disabled,
+    },
+    {
       key: "edit",
       icon: "pencil",
       label: editTeamChannelCopy[language].edit,
@@ -300,10 +355,24 @@ export function CollectionChannelMenu({
       label: archiveTeamChannelCopy[language].restore.menu,
       run: onRestore,
     },
-  ] as const;
+    {
+      key: "leave",
+      icon: <SidebarActionIcon name={leave?.needsCheck ? "check" : "logout"} />,
+      label: leave?.needsCheck ? commandCopy.check : commandCopy.leave,
+      disabled: leave?.disabled,
+      destructive: !leave?.needsCheck,
+      run: leave
+        ? () => {
+            if (leave.needsCheck) {
+              if (leave.activate()) dismissMenu();
+            } else setLeaving(commands?.id);
+          }
+        : undefined,
+    },
+  ];
   // biome-ignore lint/correctness/useExhaustiveDependencies: The compact heading can move the anchor without resizing its label.
   useLayoutEffect(() => {
-    if (showDialog || !open) return;
+    if (showDialog || !menuOpen) return;
     const menu = popover.current;
     const anchor = titleLabel.current;
     if (!menu || !anchor) return;
@@ -311,9 +380,9 @@ export function CollectionChannelMenu({
       element: anchor,
       align: "left",
     }));
-  }, [showDialog, open, compact]);
+  }, [showDialog, menuOpen, compact]);
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!menuOpen) return;
     const modal = showDialog ? sheet.current : null;
     modal?.showModal();
     const items = Array.from(
@@ -332,12 +401,12 @@ export function CollectionChannelMenu({
           : items[0]
         : (items.find((entry) => entry.dataset.action === selected.current) ??
           items[0]);
-    item?.focus({ preventScroll: true });
+    item?.focus({ preventScroll: item.dataset.action !== "leave" });
     return () => modal?.close();
-  }, [showDialog, open, quick]);
+  }, [showDialog, menuOpen, quick]);
   useLayoutEffect(() => {
-    if (!open || showDialog) return;
-    const opener = open === "title" ? headingRef : menuTrigger;
+    if (!menuOpen || showDialog) return;
+    const opener = menuOpen === "title" ? headingRef : menuTrigger;
     function outside(event: Event) {
       if (
         event.target instanceof Node &&
@@ -353,7 +422,7 @@ export function CollectionChannelMenu({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("focusin", outside);
     };
-  }, [showDialog, headingRef, menuTrigger, open, setOpen]);
+  }, [showDialog, headingRef, menuTrigger, menuOpen, setOpen]);
   function closeSheet() {
     actionList.current?.closest("dialog")?.close();
     setOpen(null);
@@ -362,14 +431,14 @@ export function CollectionChannelMenu({
     closeSheet();
     menuTrigger.current?.focus({ preventScroll: true });
   }
-  const menu = open && (
+  const menu = menuOpen && (
     <div
       ref={actionList}
       id={id}
       role="menu"
       aria-label={text.menu}
       className={
-        compact && showDialog
+        titleSheet
           ? "collection-sheet-actions"
           : "collection-channel-actions anchored-menu__actions"
       }
@@ -401,7 +470,7 @@ export function CollectionChannelMenu({
       }}
     >
       {actions.map(
-        ({ key, icon, label, run }) =>
+        ({ key, icon, label, run, disabled, destructive }) =>
           run && (
             <button
               type="button"
@@ -409,12 +478,14 @@ export function CollectionChannelMenu({
               role="menuitem"
               className="collection-channel-action"
               data-action={key}
+              data-destructive={destructive || undefined}
+              aria-disabled={disabled || undefined}
               onFocus={() => {
                 selected.current = key;
               }}
               onClick={() => {
                 const opener = menuTrigger.current;
-                if (!opener) return;
+                if (!opener || disabled) return;
                 selected.current = key;
                 run(opener);
               }}
@@ -570,9 +641,9 @@ export function CollectionChannelMenu({
           }
           aria-description={customStatus?.description}
           aria-controls={
-            open === "title" ? (titleSheet ? `${id}-sheet` : id) : undefined
+            menuOpen === "title" ? (titleSheet ? `${id}-sheet` : id) : undefined
           }
-          aria-expanded={open === "title"}
+          aria-expanded={menuOpen === "title"}
           aria-haspopup={titleSheet ? "dialog" : "menu"}
           onClick={(event) => {
             selected.current = "info";
@@ -603,9 +674,23 @@ export function CollectionChannelMenu({
         {!compact && favorite && <ChannelFavoriteStar action={favorite} />}
       </h1>
       {!compact && topicLine}
-      {quick && renderQuick ? (
+      {confirmingLeave ? (
+        <LeaveChannelPrompt
+          language={language}
+          privateChannel={confirmingLeave.privateChannel}
+          pending={confirmingLeave.pending}
+          offline={confirmingLeave.disabled}
+          cancel={() => setLeaving(undefined)}
+          confirm={(close) => {
+            if (confirmingLeave.activate()) {
+              close();
+              dismissMenu();
+            }
+          }}
+        />
+      ) : quick && renderQuick ? (
         renderQuick(quickActions)
-      ) : open && showDialog ? (
+      ) : menuOpen && showDialog ? (
         <WindowDialog
           presentation="actions"
           ref={sheet}
@@ -620,7 +705,7 @@ export function CollectionChannelMenu({
           {menuHeader}
           {quick ? quickActions() : menu}
         </WindowDialog>
-      ) : open ? (
+      ) : menuOpen ? (
         <div
           ref={popover}
           className="collection-channel-popover anchored-menu"

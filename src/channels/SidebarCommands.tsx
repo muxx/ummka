@@ -16,7 +16,7 @@ import {
 } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { bulkReadCopy } from "./BulkReadConfirmation.tsx";
-import { channelLeaveAction } from "./channel-leave-action.ts";
+import { channelMenuCommands } from "./channel-menu-commands.ts";
 import { channelVisitsFor } from "./channel-visit.ts";
 import { LeaveChannelPrompt } from "./LeaveChannelPrompt.tsx";
 import { copyToClipboard } from "./post-action-scope.ts";
@@ -206,8 +206,8 @@ export function SidebarCommands({
     ...(category ? ["read-category:" + category.id] : []),
   ];
   const pendingRead = context.actions.blocked(readKeys);
-  const pendingLeave =
-    channel && context.actions.blocked(["leave:" + channel.id]);
+  const channelCommands = channel && channelMenuCommands(context, channel);
+  const leaveCommand = channelCommands?.leave;
   const check = (op: NonNullable<typeof pendingRead>) => {
     context.actions.retry(op);
     close();
@@ -316,26 +316,20 @@ export function SidebarCommands({
       />
     );
   }
-  if (page === "leave" && channel) {
+  if (page === "leave" && leaveCommand) {
     return (
       <LeaveChannelPrompt
         language={menu.language}
-        privateChannel={channel.kind === "P"}
-        pending={pendingLeave}
+        privateChannel={leaveCommand.privateChannel}
+        pending={leaveCommand.pending}
         offline={blocked}
         cancel={returnToMenu}
-        confirm={() =>
-          pendingLeave
-            ? check(pendingLeave)
-            : save(
-                channelLeaveAction(
-                  connection,
-                  team.id,
-                  channel.id,
-                  context.sessionIssue,
-                ),
-              )
-        }
+        confirm={(closePrompt) => {
+          if (leaveCommand.activate()) {
+            closePrompt();
+            close();
+          }
+        }}
       />
     );
   }
@@ -519,7 +513,7 @@ export function SidebarCommands({
         {children}
       </>
     );
-  } else if (channel) {
+  } else if (channel && channelCommands) {
     const teamChannel = channel.kind === "O" || channel.kind === "P";
     const read = (
       <SidebarMenuItem
@@ -566,23 +560,19 @@ export function SidebarCommands({
     );
     const mute = (
       <SidebarMenuItem
-        icon="bell"
+        icon={channelCommands.mute.needsCheck ? "check" : "bell"}
         tile={Boolean(quickActions)}
-        label={channel.muted ? text.unmute : text.mute}
-        disabled={blocked || !!context.actions.blocked(["mute:" + channel.id])}
-        onClick={() =>
-          save({
-            target: teamChannel ? "team" : "conversation",
-            keys: ["mute:" + channel.id],
-            preview: previewChannel(channel.id, { muted: !channel.muted }),
-            write: (signal) =>
-              connection.updateChannelNotifications(
-                channel.id,
-                { markUnread: channel.muted ? "all" : "mention" },
-                signal,
-              ),
-          })
+        label={
+          channelCommands.mute.needsCheck
+            ? text.checkMute
+            : channelCommands.mute.muted
+              ? text.unmute
+              : text.mute
         }
+        disabled={channelCommands.mute.disabled}
+        onClick={() => {
+          if (channelCommands.mute.activate()) close();
+        }}
       />
     );
     const link = teamChannel && (
@@ -611,18 +601,18 @@ export function SidebarCommands({
       />
     );
     const leave =
-      teamChannel &&
-      channel.name !== "town-square" &&
-      !channel.groupConstrained &&
-      (pendingLeave?.phase === "retry" ? (
+      leaveCommand &&
+      (leaveCommand.needsCheck ? (
         <SidebarMenuItem
           icon="check"
           label={text.check}
-          disabled={blocked}
-          onClick={() => check(pendingLeave)}
+          disabled={leaveCommand.disabled}
+          onClick={() => {
+            if (leaveCommand.activate()) close();
+          }}
         />
       ) : (
-        next("leave", "logout", undefined, !!pendingLeave)
+        next("leave", "logout", undefined, leaveCommand.disabled)
       ));
     actions = quickActions ? (
       quickActions(

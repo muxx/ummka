@@ -164,6 +164,14 @@
 ) {
   --sheet-action-icon: var(--accent);
 }
+.collection-channel-action[data-destructive] {
+  --sheet-action-icon: currentColor;
+  color: var(--error);
+}
+.collection-channel-action:is([aria-disabled="true"], :disabled) {
+  --sheet-action-icon: currentColor;
+  color: var(--muted);
+}
 .collection-rows {
   padding: 13px 14px;
 }
