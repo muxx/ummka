@@ -17837,6 +17837,48 @@ test("a bot mention in the open channel renews its visit without navigating away
   expect(
     account.recordChannelVisit.mock.calls.filter(([, id]) => id === general),
   ).toHaveLength(0);
+  // A server can return a newer membership without broadcasting channelViews.
+  account.refreshReadSidebars.mockImplementation(
+    async (_team, _ids, _signal, commit) => {
+      commit([
+        channelReadReceipt({
+          channel: {
+            ...unread,
+            lastViewedAt: message.createAt + 1,
+            mentionCount: 0,
+            mentionCountRoot: 0,
+          },
+          memberOrder: "60",
+        }),
+      ]);
+    },
+  );
+  await act(() => account.deliverAccountNotice({ kind: "reconcile" }));
+  const views = () =>
+    account.recordChannelVisit.mock.calls.filter(([, id]) => id === general);
+  expect(views()).toHaveLength(0);
+  const later = {
+    ...message,
+    id: "p".repeat(26),
+    createAt: 400,
+    message: "After reading on the other device",
+  };
+  account.refreshChannelHistory.mockImplementation(async (_query, signal) => {
+    account.readChannelWindow.mockResolvedValue({
+      ...savedPage,
+      posts: [later, message, ...savedPage.posts],
+    });
+    account.notifyChannelHistoryChanged(
+      general,
+      signal,
+      [{ kind: "save", ...later }],
+      [later.id],
+    );
+    return { kind: "applied" };
+  });
+  await publish([{ ...post, postId: later.id }]);
+  await screen.findByText(later.message);
+  await waitFor(() => expect(views()).toHaveLength(1));
   expect(first.isConnected).toBe(true);
 });
 

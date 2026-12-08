@@ -111,11 +111,7 @@ import {
 } from "./channel-list-reading.ts";
 import { channelManagementAccess } from "./channel-management-access.ts";
 import { channelUploadCapability } from "./channel-upload-policy.ts";
-import {
-  channelVisitsFor,
-  useChannelVisit,
-  useVisitedSidebar,
-} from "./channel-visit.ts";
+import { useChannelVisit, useVisitedSidebar } from "./channel-visit.ts";
 import {
   closeConversationCopy,
   reopenConversationCopy,
@@ -3781,13 +3777,14 @@ export function ChannelsWorkspace({
       } else await history;
     },
   );
+  const beginMemberRead = useEffectEvent(() => channelVisit.beginMemberRead());
   const recheckOnReturn = useEffectEvent((signal: AbortSignal) => {
     void reconcileTeamCatalog(
       connection,
       team.id,
       connection.lifetime,
       workspace.checkPersonalRead,
-      channelVisitsFor(connection).publishMany,
+      channelVisit.beginMemberRead(),
       () =>
         signal.aborted
           ? undefined
@@ -3897,6 +3894,7 @@ export function ChannelsWorkspace({
     const owner = new AbortController();
     const target: OpenEventTarget = {
       channelId: eventChannel,
+      beginMemberRead: () => beginMemberRead(),
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),

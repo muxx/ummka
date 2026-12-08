@@ -561,6 +561,62 @@ test("only a later confirmed view of the same channel releases its remote manual
   }
 });
 
+test("only a fresh member read started after the current manual mark releases it", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = {
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn(),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(() =>
+    useChannelVisit(account, "team", "A", true, true, vi.fn(), false),
+  );
+  const visit = hook.result.current;
+  const receipt = (order: string, lastViewedAt: number, channelId = "A") => ({
+    channelId,
+    order,
+    counts: {
+      lastViewedAt,
+      msgCount: 1,
+      msgCountRoot: 1,
+      mentionCount: 0,
+      mentionCountRoot: 0,
+      urgentMentionCount: 0,
+    },
+  });
+  const post = () =>
+    act(async () => {
+      visit.awaitPost("A", "post");
+      visit.confirmPosts([receivedPost("post")], "me");
+    });
+  try {
+    await act(async () => {});
+    const before = visit.beginMemberRead();
+    await act(async () => visit.remoteUnread("A", 99));
+    const replaced = visit.beginMemberRead();
+    await act(async () => visit.remoteUnread("A", 99));
+    account.recordChannelVisit.mockClear();
+    before([receipt("20", 150)]);
+    replaced([receipt("21", 150)]);
+    visit.beginMemberRead()([receipt("22", 99), receipt("23", 150, "B")]);
+    visit.beginMemberRead()([receipt("21", 150)]);
+    await post();
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
+    visit.beginMemberRead()([receipt("24", 150)]);
+    await act(async () => {});
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
+    await post();
+    expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+      "team",
+      "A",
+    );
+  } finally {
+    hook.unmount();
+    focus.mockRestore();
+  }
+});
+
 test("a manual mark follows a pending view and departure, before the next channel view", async () => {
   const calls: string[] = [];
   let release!: () => void;

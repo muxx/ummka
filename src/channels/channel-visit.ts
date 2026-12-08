@@ -308,7 +308,7 @@ export function useChannelVisit(
       held: false,
       pending: false,
       awaitingPost: null as { id: string; rootId: string | null } | null,
-      remoteUnreadAt: null as number | null,
+      remoteUnread: null as { at: number } | null,
     }),
     [channel, teamId, account],
   );
@@ -358,7 +358,7 @@ export function useChannelVisit(
     connected.current = online;
     queue.select(
       teamId,
-      scope.remoteUnreadAt === null ? selected : null,
+      scope.remoteUnread === null ? selected : null,
       online,
       receive,
     );
@@ -482,24 +482,38 @@ export function useChannelVisit(
       !scope.held &&
       online &&
       foreground() &&
-      scope.remoteUnreadAt === null &&
+      scope.remoteUnread === null &&
       (queue.intended === null || queue.intended === teamId + "/" + channelId)
     );
   }
+  function observeViewedAt(viewed: number | null | undefined) {
+    if (scope.remoteUnread && viewed != null && viewed > scope.remoteUnread.at)
+      scope.remoteUnread = null;
+  }
   return {
     retry,
+    beginMemberRead() {
+      const hold = scope.remoteUnread;
+      if (!channel || !hold) return queue.publishMany;
+      return (rows: readonly ChannelVisitReceipt[]) => {
+        const previous = queue.snapshot().get(channel)?.order;
+        queue.publishMany(rows);
+        if (current.current !== scope || scope.remoteUnread !== hold) return;
+        const mark = queue.snapshot().get(channel);
+        if (mark && mark.order !== previous)
+          observeViewedAt(mark.counts.lastViewedAt);
+      };
+    },
     remoteUnread(channelId: string, lastViewedAt: number) {
       if (current.current !== scope || channel !== channelId) return;
       scope.awaitingPost = null;
-      scope.remoteUnreadAt = lastViewedAt;
+      scope.remoteUnread = { at: lastViewedAt };
       if (queue.intended === teamId + "/" + channelId)
         queue.select(teamId, null, connected.current, receive);
     },
     remoteViews(times: Readonly<Record<string, number>>) {
       if (!channel || current.current !== scope) return;
-      const viewed = times[channel];
-      if (scope.remoteUnreadAt !== null && viewed > scope.remoteUnreadAt)
-        scope.remoteUnreadAt = null;
+      observeViewedAt(times[channel]);
     },
     // viewChannel acknowledges the whole channel. One awaited ID is enough
     // to connect its newest delivery to a readable row, even on a later page.

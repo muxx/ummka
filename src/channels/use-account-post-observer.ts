@@ -65,6 +65,7 @@ function changedChannels(notice: WorkspaceNotice) {
 type CatalogTarget = { teamId: string; view: ReadCatalogView };
 export type OpenEventTarget = {
   channelId?: string | null;
+  beginMemberRead?: () => ReturnType<typeof channelVisitsFor>["publishMany"];
   signal: AbortSignal;
   suppressDesktopNotification: (address: NotificationReadingAddress) => boolean;
   apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
@@ -124,7 +125,7 @@ export function useAccountPostObserver(
           team,
           ids,
           signal,
-          visits.publishMany,
+          active.current?.beginMemberRead?.() ?? visits.publishMany,
           (key, read, delivery, denied) =>
             state.check(key, read, delivery, denied, completion),
           (id) => {
