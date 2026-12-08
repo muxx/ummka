@@ -4,6 +4,7 @@ import { createRestTransport } from "../../src/mattermost/rest-transport.ts";
 import {
   ChannelsApi,
   Configuration,
+  instanceOfUpdateTeamMemberSchemeRolesRequest,
   ResponseError,
   SharedChannelsApi,
   TeamsApi,
@@ -80,6 +81,22 @@ for (const prefix of ["", "/teams/chat"]) {
     assert.equal(responses.length, 0);
   });
 }
+
+test("checks the generated team role flags before narrowing an unknown request", () => {
+  const valid = { schemeAdmin: true, schemeUser: true };
+  for (const [request, expected] of [
+    [valid, true],
+    [{ ...valid, schemeGuest: false }, true],
+    [{ ...valid, schemeGuest: true }, false],
+    [{ ...valid, schemeUser: false }, false],
+    [{ ...valid, schemeAdmin: "true" }, false],
+  ] as const) {
+    assert.equal(
+      instanceOfUpdateTeamMemberSchemeRolesRequest(request),
+      expected,
+    );
+  }
+});
 
 test("changes a single team membership under the installation prefix", async (t) => {
   const member = { team_id: teamId, user_id: userId };

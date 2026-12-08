@@ -3,6 +3,7 @@ import {
   type Configuration,
   ResponseError,
   TeamsApi,
+  type UpdateTeamMemberSchemeRolesOperationRequest,
 } from "../../../vendor/mattermost/index.js";
 
 export async function checkTeamMemberRoles(
@@ -73,7 +74,9 @@ export async function checkTeamMemberRoles(
     directory.find((row) => row.userId === userId),
     initial,
   );
-  const target = (admin: boolean) => ({
+  const target = (
+    admin: boolean,
+  ): UpdateTeamMemberSchemeRolesOperationRequest => ({
     ...address,
     updateTeamMemberSchemeRolesRequest: {
       schemeUser: true,

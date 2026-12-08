@@ -55,15 +55,24 @@ export function correctTeamMemberSchemeRolesRequest(
     })
   )
     throw Error("Review the pinned UpdateTeamMemberSchemeRoles request");
+  properties.scheme_admin = {
+    type: "boolean",
+    "x-typescript-fetch-not-enum-comparison":
+      "typeof (value as Record<string, unknown>)['schemeAdmin'] !== 'boolean'",
+  };
   properties.scheme_user = {
     type: "boolean",
     enum: [true],
     "x-typescript-boolean-literal": "true",
+    "x-typescript-fetch-not-enum-comparison":
+      "(value as Record<string, unknown>)['schemeUser'] !== true",
   };
   properties.scheme_guest = {
     type: "boolean",
     enum: [false],
     "x-typescript-boolean-literal": "false",
+    "x-typescript-fetch-not-enum-comparison":
+      "(value as Record<string, unknown>)['schemeGuest'] !== undefined && (value as Record<string, unknown>)['schemeGuest'] !== false",
   };
   return result;
 }

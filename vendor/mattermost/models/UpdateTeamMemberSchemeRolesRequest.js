@@ -1,7 +1,13 @@
 export function instanceOfUpdateTeamMemberSchemeRolesRequest(value) {
     if ((!('schemeAdmin' in value) && !('scheme_admin' in value)) || (value['schemeAdmin'] === undefined && value['scheme_admin'] === undefined))
         return false;
+    if (typeof value['schemeAdmin'] !== 'boolean')
+        return false;
     if ((!('schemeUser' in value) && !('scheme_user' in value)) || (value['schemeUser'] === undefined && value['scheme_user'] === undefined))
+        return false;
+    if (value['schemeUser'] !== true)
+        return false;
+    if (value['schemeGuest'] !== undefined && value['schemeGuest'] !== false)
         return false;
     return true;
 }
