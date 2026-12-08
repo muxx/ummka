@@ -7,6 +7,7 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 import smallMark from "../../src-tauri/icons/symbols/ummka-small.svg?no-inline";
@@ -26,7 +27,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { SaveUpdateDrafts } from "../updates/AppUpdates";
 import { UpdateNotice, useUpdateInteractionLock } from "../updates/AppUpdates";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
-import { MessagePresenceVisible } from "./MessageAuthorAvatar.tsx";
+import { MessagePresenceScope } from "./MessageAuthorAvatar.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelState } from "./PanelState.tsx";
 import {
@@ -272,6 +273,9 @@ export function ChannelsFrame({
   );
   const searchOpen = Boolean(searchDrawer);
   const covered = searchOpen && screenSearch;
+  const [searchCoveredAreas, setSearchCoveredAreas] = useState<
+    readonly HTMLElement[]
+  >([]);
   const workspaceLock = covered
     ? { ...interactionLock, inert: true, "aria-hidden": true as const }
     : interactionLock;
@@ -874,9 +878,13 @@ export function ChannelsFrame({
             {!returnInThread && resultReturn}
             <div className="channels-conversation-body">
               <ConversationPaneVisible value={conversationVisible}>
-                <MessagePresenceVisible value={!covered && conversationVisible}>
+                <MessagePresenceScope
+                  value={
+                    !covered && conversationVisible ? searchCoveredAreas : false
+                  }
+                >
                   {children}
-                </MessagePresenceVisible>
+                </MessagePresenceScope>
               </ConversationPaneVisible>
             </div>
             {composer}
@@ -912,15 +920,17 @@ export function ChannelsFrame({
                 : null
             }
           >
-            <MessagePresenceVisible
+            <MessagePresenceScope
               value={
                 !covered &&
                 !sidePanelHidden &&
                 (!compact || visiblePage === "details")
+                  ? searchCoveredAreas
+                  : false
               }
             >
               {sidePanel}
-            </MessagePresenceVisible>
+            </MessagePresenceScope>
           </PublishedMentionProfiles>
           {inboxPlaceholder && !showingPanel && !thread && (
             <aside
@@ -995,11 +1005,15 @@ export function ChannelsFrame({
                 <PublishedMentionProfiles
                   value={!compact || visiblePage === "thread" ? mentions : null}
                 >
-                  <MessagePresenceVisible
-                    value={!covered && (!compact || visiblePage === "thread")}
+                  <MessagePresenceScope
+                    value={
+                      !covered && (!compact || visiblePage === "thread")
+                        ? searchCoveredAreas
+                        : false
+                    }
                   >
                     {thread.content}
-                  </MessagePresenceVisible>
+                  </MessagePresenceScope>
                 </PublishedMentionProfiles>
               </div>
             </aside>
@@ -1010,6 +1024,7 @@ export function ChannelsFrame({
         <SearchDrawerLayer
           screen={screenSearch}
           interactionLock={interactionLock}
+          onCovered={setSearchCoveredAreas}
           surface={
             showingPanel && standalonePanel
               ? "details"

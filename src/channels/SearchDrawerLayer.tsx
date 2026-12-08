@@ -12,12 +12,14 @@ export function SearchDrawerLayer({
   surface,
   screen,
   interactionLock,
+  onCovered,
   collapse,
 }: {
   children: ReactNode;
   surface: "conversation" | "thread" | "details";
   screen: boolean;
   interactionLock: ReturnType<typeof useUpdateInteractionLock>;
+  onCovered: (areas: readonly HTMLElement[]) => void;
   collapse: () => void;
 }) {
   const layer = useRef<HTMLDivElement>(null);
@@ -48,19 +50,23 @@ export function SearchDrawerLayer({
     const initialMinHeight = channelHead?.style.minBlockSize ?? "";
     const covered = new Map<HTMLElement, string | null>();
     function updateCovered(nodes: Set<HTMLElement>) {
+      let changed = false;
       for (const [node, aria] of covered) {
         if (nodes.has(node)) continue;
         node.inert = false;
         if (aria === null) node.removeAttribute("aria-hidden");
         else node.setAttribute("aria-hidden", aria);
         covered.delete(node);
+        changed = true;
       }
       for (const node of nodes) {
         if (node.inert) continue;
         covered.set(node, node.getAttribute("aria-hidden"));
         node.inert = true;
         node.setAttribute("aria-hidden", "true");
+        changed = true;
       }
+      if (changed) onCovered([...covered.keys()]);
     }
     function place() {
       if (!cover || !base) return;
@@ -225,7 +231,7 @@ export function SearchDrawerLayer({
       updateCovered(new Set());
       cover.style.removeProperty("--search-heading-height");
     };
-  }, [surface, screen, interactionLock.inert]);
+  }, [surface, screen, interactionLock.inert, onCovered]);
   useLayoutEffect(() => {
     if (!isAndroid || !screen || interactionLock.inert) return;
     queueMicrotask(syncAndroidSystemBars);

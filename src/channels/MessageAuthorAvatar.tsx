@@ -15,7 +15,9 @@ import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { currentBadge, type OwnPresence } from "./use-own-presence.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 
-export const MessagePresenceVisible = createContext(true);
+export const MessagePresenceScope = createContext<
+  readonly HTMLElement[] | false
+>([]);
 
 type MessageAuthor = {
   type?: string;
@@ -42,13 +44,13 @@ export function MessageAuthorAvatar({
 }) {
   const { workspace } = useContext(ProfileCardSettings);
   const preference = useContext(DisplayPreferences)?.showPostPresence;
-  const visiblePane = useContext(MessagePresenceVisible);
+  const scope = useContext(MessagePresenceScope);
   const target = useRef<HTMLSpanElement>(null);
   const observer = workspace?.connection.presence;
   const self = workspace?.userId === profile?.id;
   const sessionIssue = workspace?.sessionIssue;
   const userId =
-    visiblePane &&
+    scope !== false &&
     preference !== false &&
     workspace?.online &&
     workspace.policy.server.value?.userStatusesEnabled &&
@@ -68,7 +70,15 @@ export function MessageAuthorAvatar({
   }>();
   useLayoutEffect(() => {
     const element = target.current;
-    if (!element || !observer || observer.closed || !userId) return;
+    if (
+      !element ||
+      !observer ||
+      observer.closed ||
+      !userId ||
+      scope === false ||
+      scope.some((area) => area.contains(element))
+    )
+      return;
     let stop: (() => void) | undefined;
     const update: Parameters<typeof observer.watch>[1] = (issue) => {
       const badge = issue ? undefined : currentBadge(observer.get(userId));
@@ -95,7 +105,7 @@ export function MessageAuthorAvatar({
       stop?.();
       setResult(undefined);
     };
-  }, [observer, self, sessionIssue, userId]);
+  }, [observer, self, sessionIssue, userId, scope]);
 
   const badge =
     userId && result?.userId === userId && result.observer === observer
