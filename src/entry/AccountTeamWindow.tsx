@@ -39,6 +39,7 @@ import {
   useAccountPolicy,
   useDeviceOnline,
 } from "../channels/use-workspace-read";
+import { withAbortSignals } from "../device/abort-signal.ts";
 import {
   atDirectoryStep,
   directoryProblem,
@@ -51,6 +52,7 @@ import {
   orderJoinedTeams,
 } from "../mattermost/joined-teams";
 import { openAccountRestConnection } from "../mattermost/native-rest";
+import { waitForActiveRead } from "../mattermost/read-reconciliation.ts";
 import type {
   AccountThreadReads,
   ThreadReadCoordination,
@@ -481,8 +483,15 @@ function AccountWindow({
     }
     async function refreshOnline(active: () => boolean) {
       if (!acquired) return;
+      const current = acquired;
+      const deadline = new AbortController();
+      const timer = setTimeout(() => deadline.abort("network"), 15_000);
       try {
-        await acquired.refreshJoinedTeams(signal);
+        await withAbortSignals(
+          [signal, rosterOwner.signal, deadline.signal],
+          (request) =>
+            waitForActiveRead(request, current.refreshJoinedTeams(request)),
+        );
       } catch (error) {
         const problem = directoryProblem(error);
         if (signal.aborted || invalidated || exiting.current) return;
@@ -497,6 +506,8 @@ function AccountWindow({
           else setNotice(problem);
         }
         return;
+      } finally {
+        clearTimeout(timer);
       }
       if (active()) {
         try {

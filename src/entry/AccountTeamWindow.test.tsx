@@ -292,6 +292,40 @@ test("retries the server with an empty cache while the device reports offline", 
   expect(open).toHaveBeenCalledTimes(2);
 });
 
+test("cancels a stalled directory read and offers an explicit offline retry", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const connection = fixture(null);
+  const ended = vi.fn();
+  const stalled = deferred<boolean>();
+  connection.refreshJoinedTeams.mockReturnValueOnce(stalled.promise);
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      render(view(ended));
+    });
+    const signal = connection.refreshJoinedTeams.mock.calls[0]?.[0];
+    expect(signal?.aborted).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(signal?.aborted).toBe(true);
+    const retry = screen.getByRole("button", { name: "Повторить" });
+    if (!isMobile) expect(document.activeElement).toBe(retry);
+    connection.readJoinedTeams.mockResolvedValueOnce(null).mockResolvedValue({
+      teams: [first, second],
+      selectedTeam: null,
+    });
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(screen.getByRole("button", { name: "Бета" })).toBeTruthy();
+    await act(async () => stalled.reject("cancelled"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(ended).not.toHaveBeenCalled();
+    expect(connection.refreshJoinedTeams).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("keeps the saved team visible while checking a server without a default route", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   const connection = fixture({ teams: [first], selectedTeam: first.id });
