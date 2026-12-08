@@ -55,22 +55,23 @@ impl LinuxCredentialStore {
         expected: Option<&SessionToken>,
     ) -> Result<Removal, CredentialError> {
         let _writer = self.writer()?;
-        let Some(item) = self.keyring.item(account)? else {
-            return Ok(
-                if expected.is_some() && !self.account_ids(account.installation())?.is_empty() {
-                    Removal::Superseded
-                } else {
+        let item = self.keyring.item(account)?;
+        if let Some(expected) = expected {
+            let Some(current) = &item else {
+                return Ok(if self.account_ids(account.installation())?.is_empty() {
                     Removal::Removed
-                },
-            );
-        };
-        if let Some(expected) = expected
-            && expected.secret() != Keyring::token(&item)?.secret()
-        {
-            return Ok(Removal::Superseded);
+                } else {
+                    Removal::Superseded
+                });
+            };
+            if expected.secret() != Keyring::token(current)?.secret() {
+                return Ok(Removal::Superseded);
+            }
         }
         files::remove(&self.root, &self.cache, account)?;
-        item.delete()?;
+        if let Some(item) = item {
+            item.delete()?;
+        }
         Ok(Removal::Removed)
     }
 }

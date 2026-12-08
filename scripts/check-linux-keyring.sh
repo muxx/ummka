@@ -30,6 +30,7 @@ gnome-keyring-daemon --start --components=secrets --control-directory="$XDG_RUNT
 if [ "$1" = reopen ]; then
     phase remove
     phase confirm
+    phase forget-without-item
     exit 0
 fi
 phase seed

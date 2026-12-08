@@ -169,6 +169,45 @@ fn saved_session_process() {
                 .await
                 .unwrap();
         }),
+        "forget-without-item" => tauri::async_runtime::block_on(async {
+            use crate::history::originals::OriginalStart;
+            use std::os::unix::fs::MetadataExt;
+
+            sessions
+                .activate(BASE, USER, "before-forget")
+                .await
+                .unwrap();
+            let store = store();
+            let session = sessions.restore(BASE, USER).await.unwrap();
+            let mut previous = sessions.open_history(session).await.unwrap();
+            previous
+                .save_draft(USER, None, None, "to be removed")
+                .unwrap();
+            let OriginalStart::Write(attempt, file) = previous.start_original(USER).unwrap() else {
+                panic!("expected a new original");
+            };
+            drop(file);
+            previous.publish_original(attempt, || Ok(())).unwrap();
+            let original = previous.open_original(USER).unwrap().unwrap();
+            assert_eq!(original.metadata().unwrap().nlink(), 1);
+            store
+                .keyring
+                .item(&account)
+                .unwrap()
+                .unwrap()
+                .delete()
+                .unwrap();
+            sessions.forget(BASE, USER).await.unwrap();
+            assert_eq!(original.metadata().unwrap().nlink(), 0);
+            assert!(matches!(
+                previous.read_draft(USER, None),
+                Err(crate::history::HistoryError::StaleOwner)
+            ));
+            sessions.activate(BASE, OTHER, "new-owner").await.unwrap();
+            let fresh = sessions.restore(BASE, OTHER).await.unwrap();
+            let mut history = sessions.open_history(fresh).await.unwrap();
+            assert!(history.read_draft(USER, None).unwrap().message.is_empty());
+        }),
         _ => panic!("unknown test phase"),
     }
 }
