@@ -1901,7 +1901,14 @@ test.each([true, false])(
       .getByText(reply.message)
       .closest<HTMLElement>(".thread-feed");
     if (!feed) throw Error("Missing reopened thread feed");
+    let top = 0;
     Object.defineProperties(feed, {
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, feed.scrollHeight - feed.clientHeight);
+        },
+      },
       clientHeight: { get: () => 300 },
       scrollHeight: {
         get: () => (reopened.queryByText(incoming.message) ? 1175 : 900),
@@ -1926,7 +1933,9 @@ test.each([true, false])(
           ?.querySelector("[data-post-id]")
           ?.getAttribute("data-post-id"),
       ).toBe(incoming.id);
-      expect(feed.scrollTop).toBe(600);
+      expect(feed.scrollTop).toBe(
+        buildPlatform.targetPlatform === "darwin" ? 875 : 600,
+      );
     } finally {
       visibility.mockRestore();
     }
@@ -8079,7 +8088,7 @@ test.each(["rendered empty page", "no saved page"] as const)(
 );
 
 test.each(["channel", "thread"] as const)(
-  "a hidden workspace preserves its reading row and unread state in the %s",
+  "a hidden workspace restores its reading position and unread divider in the %s",
   async (surface) => {
     const visibility = vi.spyOn(document, "visibilityState", "get");
     visibility.mockReturnValue("visible");
@@ -8160,8 +8169,9 @@ test.each(["channel", "thread"] as const)(
       expect(room.getByText(earlier.textContent ?? "").closest("article")).toBe(
         row,
       );
-      expect(pane.scrollTop).toBe(600);
-      expect(row.getBoundingClientRect().top).toBe(30);
+      const follows = thread && buildPlatform.targetPlatform === "darwin";
+      expect(pane.scrollTop).toBe(follows ? 880 : 600);
+      if (!follows) expect(row.getBoundingClientRect().top).toBe(30);
       expect(room.getByRole("separator", { name: separator })).toBe(divider);
       expect(draft.value).toBe("Keep the reading draft");
     } finally {
@@ -8295,12 +8305,22 @@ test.each([
   },
 );
 
-test("a reopened inbox thread follows only its mounted end after resuming", async () => {
+test.each([0, 10, 40])(
+  "a reopened inbox thread resumes from %i px above its mounted end",
+  checkResumedThread,
+);
+
+async function checkResumedThread(distance: number) {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const visibility = vi.spyOn(document, "visibilityState", "get");
   visibility.mockReturnValue("visible");
   const { account, deliver } = liveWorkspace();
   const first = inboxRow(account);
-  const other = { ...first, id: "y".repeat(26), message: "Another inbox row" };
+  const other = {
+    ...first,
+    id: "y".repeat(26),
+    message: "Another inbox row",
+  };
   const fixture = (
     await account.readFollowedThreads({ teamId: team.id, unread: false })
   ).items[0];
@@ -8432,6 +8452,14 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
     const feed = reopened.getByRole("region", { name: "Replies" });
     measure(feed, row);
     await act(async () => undefined);
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
+    );
+    feed.scrollTop = 600 - distance;
+    fireEvent.scroll(feed);
+    focus.mockReturnValue(false);
+    fireEvent(window, new Event("blur"));
+    account.markFollowedThreadRead.mockClear();
     visibility.mockReturnValue("hidden");
     fireEvent(document, new Event("visibilitychange"));
     received = [start, hidden];
@@ -8448,10 +8476,12 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
         .item(feed.querySelectorAll(".thread-reply [data-post-id]").length - 1)
         ?.getAttribute("data-post-id"),
     ).toBe(pending.pendingId);
-    expect(feed.scrollTop).toBe(600);
+    expect(feed.scrollTop).toBe(600 - distance);
     visibility.mockReturnValue("visible");
     fireEvent(document, new Event("visibilitychange"));
-    expect(feed.scrollTop).toBe(600);
+    const follows = buildPlatform.targetPlatform === "darwin" && distance <= 10;
+    expect(feed.scrollTop).toBe(follows ? 875 : 600 - distance);
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     received = [...received, restored];
     await deliver({
       ...liveReply,
@@ -8460,12 +8490,12 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
       postId: restored.id,
     });
     await reopened.findByText(restored.message);
-    expect(feed.scrollTop).toBe(600);
-    expect(row.getBoundingClientRect().top).toBe(30);
+    expect(feed.scrollTop).toBe(follows ? 1150 : 600 - distance);
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    if (!follows) expect(row.getBoundingClientRect().top).toBe(30 + distance);
+    focus.mockReturnValue(true);
+    fireEvent(window, new Event("focus"));
     // A later pending row remains last while the new signed reply is inserted before it.
-    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
-      (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
-    );
     feed.scrollTop = feed.scrollHeight - feed.clientHeight - 9;
     fireEvent.scroll(feed);
     received = [...received, following];
@@ -8479,8 +8509,9 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
     expect(feed.scrollTop).toBe(1425);
   } finally {
     visibility.mockRestore();
+    focus.mockRestore();
   }
-});
+}
 
 test("a tall latest channel retains its signed tail during and after minimization", async () => {
   const visibility = vi.spyOn(document, "visibilityState", "get");
