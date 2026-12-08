@@ -5918,24 +5918,38 @@ test("the Threads row and header menus copy the same root permalink", async () =
   const account = mount(true);
   const source = unreadInbox(account);
   const url = `https://chat.example.test/team/chat/winter/pl/${source.id}`;
+  fireEvent.click(await rowActions(root.message));
+  const messageMenu = within(
+    screen.getByRole("dialog", { name: "Message actions" }),
+  );
+  const linkPath = (menu: typeof messageMenu) =>
+    menu
+      .getByRole("button", { name: "Copy link" })
+      .querySelector("svg path")
+      ?.getAttribute("d");
+  const messageLinkPath = linkPath(messageMenu);
+  expect(messageLinkPath).toBeTruthy();
+  fireEvent.click(messageMenu.getByRole("button", { name: "Close" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
   const entry = await screen.findByRole("button", {
     name: /Review this build/,
   });
   const row = entry.closest("li");
   if (!row) throw Error("Missing discussion row");
-  const rowActions = within(row).getByRole("button", {
+  const rowMenu = within(row).getByRole("button", {
     name: "Discussion actions",
   });
   const copyFrom = async (opener: HTMLElement, result: string) => {
     fireEvent.click(opener);
     const dialog = screen.getByRole("dialog", { name: "Discussion actions" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Copy link" }));
+    const menu = within(dialog);
+    expect(linkPath(menu)).toBe(messageLinkPath);
+    fireEvent.click(menu.getByRole("button", { name: "Copy link" }));
     await screen.findByText(result);
     expect(dialog.isConnected).toBe(false);
     expect(document.activeElement).toBe(opener);
   };
-  await copyFrom(rowActions, "Thread link copied.");
+  await copyFrom(rowMenu, "Thread link copied.");
   expect(write).toHaveBeenCalledExactlyOnceWith(url);
   expect(account.readPostDestination).not.toHaveBeenCalled();
   expect(account.readThreadPage).not.toHaveBeenCalled();
