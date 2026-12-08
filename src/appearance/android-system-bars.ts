@@ -5,6 +5,18 @@ import {
 } from "./android-screen-motion.ts";
 import { contrast } from "./palette.ts";
 
+export type AndroidNavigationInsets = {
+  bottom: number;
+  left: number;
+  right: number;
+};
+
+export function readAndroidNavigationInsets() {
+  return invoke<AndroidNavigationInsets>(
+    "plugin:system-bars|navigation_insets",
+  );
+}
+
 let lastDark: boolean | undefined;
 let visibleScreen: HTMLDialogElement | undefined;
 let openerRoute: string | undefined;

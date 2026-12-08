@@ -13949,21 +13949,33 @@ test.each([reply.message, ""])(
     const author = await thread.findByRole("button", { name: person.username });
     const row = author.closest("article");
     if (!row) throw Error("Missing published reply");
-    fireEvent.click(
-      within(row).getByRole("button", { name: /Message actions/ }),
-    );
+    const opener = within(row).getByRole("button", { name: /Message actions/ });
+    fireEvent.click(opener);
     const menu = within(
       await screen.findByRole("dialog", { name: "Message actions" }),
     );
     expect(menu.queryByRole("button", { name: "Edit" })).toBeNull();
     fireEvent.click(menu.getByRole("button", { name: "Delete" }));
-    const dialog = within(
-      await screen.findByRole("dialog", { name: "Delete reply?" }),
-    );
+    const confirmation = await screen.findByRole("dialog", {
+      name: "Delete reply?",
+    });
+    const dialog = within(confirmation);
     expect(dialog.getByText(person.username).parentElement?.textContent).toBe(
       message ? `${person.username} · ${message}` : person.username,
     );
-    fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+    expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(false);
+    const restored = await screen.findByRole("dialog", {
+      name: "Message actions",
+    });
+    expect(opener.getAttribute("aria-controls")).toBe(restored.id);
+    expect(restored.contains(document.activeElement)).toBe(true);
+    expect(screen.queryByRole("dialog", { name: "Delete reply?" })).toBeNull();
+    expect(account.deletePublishedPost).not.toHaveBeenCalled();
+    fireEvent.click(within(restored).getByRole("button", { name: "Delete" }));
+    const final = within(
+      await screen.findByRole("dialog", { name: "Delete reply?" }),
+    );
+    fireEvent.click(final.getByRole("button", { name: "Delete" }));
     expect(account.deletePublishedPost).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         id: reply.id,

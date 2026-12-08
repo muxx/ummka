@@ -1,8 +1,8 @@
 {
   "identifier": "android-system-bars",
-  "description": "Control system bar appearance and fullscreen video in the local application window.",
+  "description": "Read navigation insets and control system bar appearance in the local application window.",
   "local": true,
   "webviews": ["main"],
   "platforms": ["android"],
-  "permissions": ["system-bars:allow-set-dark-icons", "system-bars:allow-set-video-fullscreen"]
+  "permissions": ["system-bars:allow-navigation-insets", "system-bars:allow-set-dark-icons", "system-bars:allow-set-video-fullscreen"]
 }

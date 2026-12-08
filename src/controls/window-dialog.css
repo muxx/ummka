@@ -212,6 +212,11 @@
     border-radius: 18px;
     padding-block-end: 0;
   }
+  .window-dialog[data-presentation="actions"][data-platform="android"] {
+    --window-dialog-safe-bottom: initial;
+    --window-dialog-safe-left: initial;
+    --window-dialog-safe-right: initial;
+  }
 }
 
 /* The first surface supplies the colour of the strip above its controls. */

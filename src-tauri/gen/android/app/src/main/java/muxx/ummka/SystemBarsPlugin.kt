@@ -1,15 +1,38 @@
 package muxx.ummka
 
 import android.app.Activity
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 
 @TauriPlugin
 class SystemBarsPlugin(private val host: Activity) : Plugin(host) {
+    @Command
+    fun navigationInsets(invoke: Invoke) {
+        host.runOnUiThread {
+            val insets = ViewCompat.getRootWindowInsets(host.window.decorView)
+            if (insets == null) {
+                invoke.reject("Android window insets are not available")
+                return@runOnUiThread
+            }
+            val navigation = insets.getInsets(
+                WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            // MainActivity has already reserved the docked keyboard's height.
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val density = host.resources.displayMetrics.density.toDouble()
+            invoke.resolve(JSObject()
+                .put("bottom", (navigation.bottom - keyboard.bottom).coerceAtLeast(0) / density)
+                .put("left", navigation.left / density)
+                .put("right", navigation.right / density))
+        }
+    }
+
     @Command
     fun setVideoFullscreen(invoke: Invoke) {
         val fullscreen = invoke.getArgs().getBoolean("fullscreen")

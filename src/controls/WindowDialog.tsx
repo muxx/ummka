@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core";
 import {
   type ComponentProps,
   type MouseEvent,
@@ -5,8 +6,13 @@ import {
   type RefObject,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
-import { syncAndroidSystemBars } from "../appearance/android-system-bars.ts";
+import {
+  type AndroidNavigationInsets,
+  readAndroidNavigationInsets,
+  syncAndroidSystemBars,
+} from "../appearance/android-system-bars.ts";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import "./window-dialog.css";
 
@@ -109,6 +115,7 @@ export function DialogCloseButton({
 export function WindowDialog({
   presentation,
   className,
+  style,
   onBackdropDismiss,
   onCancel,
   onClick,
@@ -121,6 +128,39 @@ export function WindowDialog({
   onBackdropDismiss?: () => void;
 }) {
   const backdropPress = useRef<{ id: number; released: boolean } | null>(null);
+  const [navigation, setNavigation] = useState<AndroidNavigationInsets>();
+  const usesAndroidNavigation = isAndroid && presentation === "actions";
+  useLayoutEffect(() => {
+    if (!usesAndroidNavigation || !isTauri()) return;
+    let revision = 0;
+    function measure() {
+      const request = ++revision;
+      void readAndroidNavigationInsets().then(
+        (insets) => {
+          if (request === revision) setNavigation(insets);
+        },
+        (error) => {
+          if (request === revision)
+            console.error("Could not read Android navigation insets", error);
+        },
+      );
+    }
+    measure();
+    window.addEventListener("resize", measure);
+    return () => {
+      revision++;
+      window.removeEventListener("resize", measure);
+    };
+  }, [usesAndroidNavigation]);
+  const insetStyle = {
+    ...style,
+    ...(usesAndroidNavigation &&
+      navigation && {
+        "--window-dialog-safe-bottom": `${navigation.bottom}px`,
+        "--window-dialog-safe-left": `${navigation.left}px`,
+        "--window-dialog-safe-right": `${navigation.right}px`,
+      }),
+  };
   useLayoutEffect(() => {
     if (!isAndroid || presentation !== "screen" || props.inert) return;
     // The parent opens the native dialog in its layout effect. Sample after both
@@ -132,6 +172,7 @@ export function WindowDialog({
     // biome-ignore lint/a11y/useKeyWithClickEvents: Keyboard users dismiss the dialog with Escape or its close controls.
     <dialog
       {...props}
+      style={insetStyle}
       onCancel={(event) => {
         if (event.target === event.currentTarget) onCancel?.(event);
       }}

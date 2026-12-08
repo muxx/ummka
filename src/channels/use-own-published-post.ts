@@ -42,6 +42,7 @@ export type PostSurface = "channel" | "thread";
 export type PostOpening = {
   post: LocalPost;
   subjectAuthor?: string;
+  reopenMenu?: (anchor: HTMLButtonElement) => boolean;
   surface: PostSurface;
   origin: HTMLElement;
   field?: HTMLTextAreaElement;
@@ -158,13 +159,16 @@ export function useOwnPublishedPost(settings: Settings) {
     opening: PostOpening;
     route: string;
     row?: boolean;
+    menu?: boolean;
   } | null>(null);
   useLayoutEffect(() => {
     const request = focusReturnRequest.current;
     if (!request || form) return;
     focusReturnRequest.current = null;
-    if (request.route === settings.route)
-      focusReturn(request.opening, request.row);
+    if (request.route !== settings.route) return;
+    const anchor = request.menu ? postMenu(request.opening) : undefined;
+    if (anchor?.isConnected && request.opening.reopenMenu?.(anchor)) return;
+    focusReturn(request.opening, request.row);
   });
   const [verifications, setVerifications] = useState(
     new Map<string, PostVerification>(),
@@ -223,7 +227,7 @@ export function useOwnPublishedPost(settings: Settings) {
       ? next
       : null;
   }
-  function close(value: PostForm, focus: boolean | "row" = true) {
+  function close(value: PostForm, focus: boolean | "row" | "menu" = true) {
     if (!still(value) || (value.busy && value.kind !== "history")) return false;
     operation.current?.controller.abort();
     operation.current = null;
@@ -236,6 +240,7 @@ export function useOwnPublishedPost(settings: Settings) {
           opening: value,
           route: value.route,
           row: focus === "row",
+          menu: focus === "menu",
         };
     }
     return true;
@@ -905,7 +910,7 @@ export function useOwnPublishedPost(settings: Settings) {
         presented.problem !== "unavailable"
       )
         revise(presented, { kind: "edit", problem: undefined }, "field");
-      else close(presented);
+      else close(presented, "menu");
     },
     draftText: () => draft.current,
     editMessage(form: PostForm, message: string) {

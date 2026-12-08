@@ -299,6 +299,14 @@ function ActionDialog({
       origin: anchor,
       surface,
       subjectAuthor: knownAuthor,
+      reopenMenu:
+        kind === "delete" && rights && !rights.own
+          ? (button) => {
+              if (!scope.isCurrent(button)) return false;
+              scope.open(button);
+              return true;
+            }
+          : undefined,
     });
   }
   const dialog = useRef<HTMLDialogElement>(null);
