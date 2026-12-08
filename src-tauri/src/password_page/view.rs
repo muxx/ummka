@@ -187,7 +187,9 @@ impl Page {
             .password-card { background-color: @theme_bg_color; color: @theme_fg_color; border-radius: 16px; }
             .password-detail, .password-error { color: @theme_fg_color; opacity: 1; }
             .password-error, .password-submit { font-weight: bold; }
-            entry:focus { box-shadow: inset 0 0 0 2px @theme_fg_color; }
+            .password-card entry, .password-card button, .password-card check { border-color: mix(@theme_bg_color, @theme_fg_color, 0.65); }
+            .password-card entry:focus, .password-card button:focus { box-shadow: inset 0 0 0 2px @theme_fg_color; }
+            .password-card checkbutton:focus { outline: 2px solid @theme_fg_color; outline-offset: -2px; }
             .password-back { color: white; }
             .password-scroll { background: transparent; }
         "#).map_err(|_| OpenError::Unavailable)?;
@@ -279,6 +281,8 @@ impl Page {
             login.upcast_ref::<gtk::Widget>(),
             password.upcast_ref(),
             code.upcast_ref(),
+            reveal.upcast_ref(),
+            cancel.upcast_ref(),
             submit.upcast_ref(),
         ] {
             widget

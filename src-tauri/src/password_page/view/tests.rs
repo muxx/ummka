@@ -57,16 +57,26 @@ fn painted_column(style: &gtk::StyleContext, state: gtk::StateFlags, card: &gdk:
 
 fn check_controls(page: &Page, entry: &Entry, card: &gdk::RGBA) {
     assert!(entry.is_focus());
-    let pixels = painted_column(&entry.style_context(), gtk::StateFlags::FOCUSED, card);
-    assert!(
-        pixels[..5]
-            .windows(2)
-            .any(|line| line
-                .iter()
-                .all(|pixel| contrast(*pixel, luminance(card)) >= 3.
-                    && contrast(*pixel, pixels[20]) >= 3.)),
-        "focused entry has no contrasting two-pixel edge"
-    );
+    for widget in [
+        entry.upcast_ref::<gtk::Widget>(),
+        page.password.upcast_ref(),
+        page.submit.upcast_ref(),
+        page.cancel.upcast_ref(),
+    ] {
+        for (state, thickness) in [(gtk::StateFlags::NORMAL, 1), (gtk::StateFlags::FOCUSED, 2)] {
+            let pixels = painted_column(&widget.style_context(), state, card);
+            assert!(
+                pixels[..5]
+                    .windows(thickness)
+                    .any(|line| line
+                        .iter()
+                        .all(|pixel| contrast(*pixel, luminance(card)) >= 3.
+                            && contrast(*pixel, pixels[20]) >= 3.)),
+                "{} has no contrasting {thickness}-pixel edge in {state:?}",
+                widget.type_().name()
+            );
+        }
+    }
     let fill = painted_column(&page.submit.style_context(), gtk::StateFlags::NORMAL, card);
     for (busy, label) in [(false, &page.idle), (true, &page.progress)] {
         page.set_busy(busy);
