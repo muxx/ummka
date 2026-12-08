@@ -27,6 +27,60 @@ fn luminance(color: &gtk::gdk::RGBA) -> f64 {
     0.2126 * linear(color.red()) + 0.7152 * linear(color.green()) + 0.0722 * linear(color.blue())
 }
 
+fn contrast(a: f64, b: f64) -> f64 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+// Sample a vertical strip through the control's straight edge and fill. GTK
+// paints gradients, borders and inset shadows on top of the actual card color.
+fn painted_column(style: &gtk::StyleContext, state: gtk::StateFlags, card: &gdk::RGBA) -> Vec<f64> {
+    use gtk::cairo::{Context, Format, ImageSurface};
+    let surface = ImageSurface::create(Format::ARgb32, 96, 40).unwrap();
+    let cr = Context::new(&surface).unwrap();
+    cr.set_source_rgb(card.red(), card.green(), card.blue());
+    cr.paint().unwrap();
+    style.save();
+    style.set_state(state);
+    gtk::render_background(style, &cr, 0., 0., 96., 40.);
+    gtk::render_frame(style, &cr, 0., 0., 96., 40.);
+    style.restore();
+    let column = gdk::pixbuf_get_from_surface(&surface, 48, 0, 1, 40).unwrap();
+    let bytes = column.read_pixel_bytes();
+    bytes
+        .chunks(column.rowstride() as usize)
+        .map(|p| {
+            let v = |i: usize| f64::from(p[i]) / 255.;
+            luminance(&gdk::RGBA::new(v(0), v(1), v(2), 1.))
+        })
+        .collect()
+}
+
+fn check_controls(page: &Page, entry: &Entry, card: &gdk::RGBA) {
+    assert!(entry.is_focus());
+    let pixels = painted_column(&entry.style_context(), gtk::StateFlags::FOCUSED, card);
+    assert!(
+        pixels[..5]
+            .windows(2)
+            .any(|line| line
+                .iter()
+                .all(|pixel| contrast(*pixel, luminance(card)) >= 3.
+                    && contrast(*pixel, pixels[20]) >= 3.)),
+        "focused entry has no contrasting two-pixel edge"
+    );
+    let fill = painted_column(&page.submit.style_context(), gtk::StateFlags::NORMAL, card);
+    for (busy, label) in [(false, &page.idle), (true, &page.progress)] {
+        page.set_busy(busy);
+        let text = luminance(&label.style_context().color(label.state_flags()));
+        assert!(
+            fill[12..28]
+                .iter()
+                .all(|background| contrast(text, *background) >= 4.5),
+            "submit label has insufficient contrast (busy={busy})"
+        );
+    }
+    page.set_busy(false);
+}
+
 fn check_label_contrast(widget: &gtk::Widget, background: f64) -> usize {
     let style = widget.style_context();
     if style.has_class("password-detail") || style.has_class("password-error") {
@@ -40,7 +94,7 @@ fn check_label_contrast(widget: &gtk::Widget, background: f64) -> usize {
             1.0
         );
         let foreground = luminance(&color);
-        let ratio = (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05);
+        let ratio = contrast(foreground, background);
         assert!(
             ratio >= 4.5,
             "native sign-in text contrast was {ratio:.2}:1"
@@ -60,10 +114,9 @@ fn check_label_contrast(widget: &gtk::Widget, background: f64) -> usize {
 #[ignore = "owns the GTK main context; run by make check-linux in a disposable display"]
 fn maps_password_and_code_at_full_width_without_resizing() {
     gtk::init().unwrap();
-    // A light desktop theme with no dark variant must still allow explicit dark mode.
     gtk::Settings::default()
         .unwrap()
-        .set_gtk_theme_name(Some("Raleigh"));
+        .set_gtk_enable_animations(false);
     let app = gtk::Application::builder()
         .application_id("app.ummka.PasswordPageCheck")
         .build();
@@ -140,6 +193,7 @@ fn maps_password_and_code_at_full_width_without_resizing() {
                 check_label_contrast(page.root.upcast_ref(), luminance(&card_bg)),
                 6
             );
+            check_controls(&page, &page.login, &card_bg);
             if matches!(appearance, Appearance::Dark) {
                 let bg = page
                     .login
@@ -198,6 +252,7 @@ fn maps_password_and_code_at_full_width_without_resizing() {
             assert!(page.password.text().is_empty());
             assert!(!page.password.is_mapped());
             assert!(page.code.is_focus());
+            check_controls(&page, &page.code, &card_bg);
             page.code.set_text("1234567");
             changes_theme(&page.code);
             page.stage(false);

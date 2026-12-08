@@ -186,7 +186,8 @@ impl Page {
             #ummka-password-page.night { background-image: url('resource:///ummka/entry/aurora-night.svg'); }
             .password-card { background-color: @theme_bg_color; color: @theme_fg_color; border-radius: 16px; }
             .password-detail, .password-error { color: @theme_fg_color; opacity: 1; }
-            .password-error { font-weight: bold; }
+            .password-error, .password-submit { font-weight: bold; }
+            entry:focus { box-shadow: inset 0 0 0 2px @theme_fg_color; }
             .password-back { color: white; }
             .password-scroll { background: transparent; }
         "#).map_err(|_| OpenError::Unavailable)?;
@@ -273,7 +274,17 @@ impl Page {
             .build();
         let cancel = Button::with_label(lang.text("Cancel", "Отмена"));
         let submit = Button::new();
-        submit.style_context().add_class("suggested-action");
+        submit.style_context().add_class("password-submit");
+        for widget in [
+            login.upcast_ref::<gtk::Widget>(),
+            password.upcast_ref(),
+            code.upcast_ref(),
+            submit.upcast_ref(),
+        ] {
+            widget
+                .style_context()
+                .add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
         let action = gtk::Stack::new();
         let idle = Label::new(None);
         let progress = Label::new(None);
