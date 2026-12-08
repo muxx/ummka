@@ -1361,6 +1361,14 @@ test("retains the catalog operations, security and transitive models", () => {
       );
     }
     const source = object(at(read(file), key), path);
+    if (source.operationId === "GetUsers") {
+      assert.ok(Array.isArray(actual.parameters));
+      assert.deepEqual(actual.parameters.pop(), {
+        name: "cursor_id",
+        in: "query",
+        schema: { type: "string" },
+      });
+    }
     let expected = source;
     if (source.operationId === "ListChannelBookmarksForChannel")
       expected = object(at(read("bookmarks-12.1.0.yaml"), key), path);

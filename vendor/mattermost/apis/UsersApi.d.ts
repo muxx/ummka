@@ -39,6 +39,7 @@ export interface GetUsersRequest {
     roles?: string;
     channelRoles?: string;
     teamRoles?: string;
+    cursorId?: string;
 }
 export interface GetUsersByIdsRequest {
     requestBody: Array<string>;
