@@ -13844,6 +13844,73 @@ test("moderation cannot turn an empty edit into a deletion without the separate 
   expect(document.activeElement).toBe(field);
 });
 
+test.each(["before save", "after delete confirmation"] as const)(
+  "moderation preserves an attachment added %s while clearing the text",
+  async (timing) => {
+    const account = mount(true, true, {
+      rootAuthor: foreign,
+      directoryPermissions: ["edit_others_posts", "delete_others_posts"],
+    });
+    await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    if (!field.form) throw Error("Missing inline editor");
+    fireEvent.change(field, { target: { value: "" } });
+    let confirmation: HTMLElement | null = null;
+    if (timing === "after delete confirmation") {
+      fireEvent.submit(field.form);
+      confirmation = screen.getByRole("dialog", { name: "Delete message?" });
+    }
+    const file = "f".repeat(26);
+    const revision = {
+      ...localRoot(),
+      kind: "save" as const,
+      userId: foreign,
+      updateAt: 500,
+      attachments: confirmation
+        ? { fileIds: [], files: [], redactedFileCount: 1 }
+        : { fileIds: [file], files: [{ id: file, name: "new.txt" }] },
+    };
+    act(() =>
+      account.notifyChannelHistoryChanged(
+        general,
+        new AbortController().signal,
+        [revision],
+      ),
+    );
+    if (confirmation) {
+      fireEvent.click(
+        within(confirmation).getByRole("button", { name: "Delete" }),
+      );
+      await waitFor(() => expect(confirmation.isConnected).toBe(false));
+    }
+    await screen.findByText(/The message was edited in another window/);
+    const edit = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    expect(edit.value).toBe("");
+    if (!edit.form) throw Error("Missing inline editor");
+    account.editPublishedPostMessage.mockResolvedValue({
+      ...revision,
+      message: "",
+      updateAt: 600,
+      editAt: 600,
+    });
+    fireEvent.submit(edit.form);
+    expect(
+      screen.queryByRole("dialog", { name: "Delete message?" }),
+    ).toBeNull();
+    expect(account.deletePublishedPost).not.toHaveBeenCalled();
+    expect(account.editPublishedPostMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: root.id, userId: foreign }),
+      "",
+      expect.any(AbortSignal),
+    );
+    await waitFor(() => expect(edit.isConnected).toBe(false));
+  },
+);
+
 test.each([reply.message, ""])(
   "moderation can delete a thread-only author's reply with text %j and only the delete right",
   async (message) => {

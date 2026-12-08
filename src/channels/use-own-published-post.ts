@@ -404,12 +404,26 @@ export function useOwnPublishedPost(settings: Settings) {
       return;
     }
     if (live.kind === "edit" && !desired) return;
+    const latestPost = availablePost(live.post);
+    if (!latestPost) return;
+    const files = rights.own ? desired?.fileIds : postFileIds(latestPost);
+    const redacted = (rights.own ? live.post : latestPost).attachments
+      ?.redactedFileCount;
+    const hasAttachments = Boolean(files?.length || redacted);
     if (
-      desired &&
-      !desired.message &&
-      !desired.fileIds.length &&
-      !live.post.attachments?.redactedFileCount
+      live.kind === "delete" &&
+      live.fromEdit &&
+      !rights.own &&
+      hasAttachments
     ) {
+      revise(
+        live,
+        { kind: "edit", fromEdit: undefined, problem: "otherWindow" },
+        "field",
+      );
+      return;
+    }
+    if (desired && !desired.message && !hasAttachments) {
       if (rights.remove)
         revise(
           live,
@@ -435,9 +449,7 @@ export function useOwnPublishedPost(settings: Settings) {
     revise(live, { busy: true, problem: undefined });
     try {
       if (live.kind === "edit" && desired) {
-        const initial = postContent(
-          observed.current.get(live.post.id)?.post ?? live.post,
-        );
+        const initial = postContent(latestPost);
         const newFiles =
           rights.own &&
           !samePostContent({ ...desired, message: initial.message }, initial);
@@ -718,6 +730,8 @@ export function useOwnPublishedPost(settings: Settings) {
       if (
         change.updateAt < prior.updateAt ||
         (change.editAt <= prior.editAt &&
+          (change.attachments?.redactedFileCount ?? 0) ===
+            (prior.attachments?.redactedFileCount ?? 0) &&
           samePostContent(postContent(prior), postContent(change)))
       )
         continue;
