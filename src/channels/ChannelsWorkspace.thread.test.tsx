@@ -10180,13 +10180,10 @@ test.each(["accepted", "refused"] as const)(
         completion: completion.promise,
       };
     });
-    fireEvent.change(
-      thread.getByRole("textbox", { name: "Reply in thread…" }),
-      {
-        target: { value: answer.message },
-      },
-    );
-    fireEvent.click(thread.getByRole("button", { name: "Send message" }));
+    const editor = thread.getByRole("textbox", { name: "Reply in thread…" });
+    const send = thread.getByRole("button", { name: "Send message" });
+    fireEvent.change(editor, { target: { value: answer.message } });
+    fireEvent.click(send);
     await waitFor(() => expect(account.submitDraft).toHaveBeenCalledOnce());
     fireEvent.focus(window);
     const row = (await replies.findByText(answer.message)).closest("article");
@@ -10213,10 +10210,67 @@ test.each(["accepted", "refused"] as const)(
     expect(count()).toBe(outcome === "accepted" ? "1 reply" : undefined);
 
     if (outcome === "accepted") {
+      const firstReceipt = { ...pending, confirmedPostId: answer.id };
+      const second = {
+        ...answer,
+        id: "j".repeat(26),
+        message: "Second outgoing answer",
+        createAt: answer.createAt + 1,
+      };
+      const nextPending = {
+        ...pending,
+        pendingId: "local-second-thread-reply",
+        sequence: 2,
+        createdAt: second.createAt,
+        message: second.message,
+      };
+      const nextCompletion = deferred<{
+        kind: "accepted";
+        post: typeof second;
+        matched: boolean;
+      }>();
+      account.submitDraft.mockImplementationOnce(async () => {
+        account.readPendingPosts.mockResolvedValue([nextPending, firstReceipt]);
+        return {
+          kind: "sending",
+          post: nextPending,
+          draft: {
+            message: "",
+            revision: "sent-again",
+            clearedBySubmission: true,
+          },
+          completion: nextCompletion.promise,
+        };
+      });
+      fireEvent.change(editor, { target: { value: second.message } });
+      fireEvent.click(send);
+      await waitFor(() => expect(account.submitDraft).toHaveBeenCalledTimes(2));
+      fireEvent.focus(window);
+      const secondRow = (await replies.findByText(second.message)).closest(
+        "article",
+      );
+      expect(secondRow?.getAttribute("data-outgoing")).toBe("sending");
+      expect(count()).toBe("2 replies");
+
+      account.readPendingPosts.mockResolvedValue([
+        { ...nextPending, confirmedPostId: second.id },
+        firstReceipt,
+      ]);
+      await act(async () => {
+        nextCompletion.resolve({
+          kind: "accepted",
+          post: second,
+          matched: true,
+        });
+        fireEvent.focus(window);
+      });
+      expect(secondRow?.getAttribute("data-outgoing")).toBe("delivered");
+      expect(count()).toBe("2 replies");
+
       account.readThreadPage.mockResolvedValue({
         ...empty,
         root: { ...empty.root, replyCount: 1, lastReplyAt: answer.createAt },
-        replies: [answer],
+        replies: [second, answer],
       });
       const current = target();
       await act(async () =>
@@ -10224,7 +10278,11 @@ test.each(["accepted", "refused"] as const)(
       );
       expect(replies.getByText(answer.message).closest("article")).toBe(row);
       expect(row?.hasAttribute("data-outgoing")).toBe(false);
-      expect(count()).toBe("1 reply");
+      expect(replies.getByText(second.message).closest("article")).toBe(
+        secondRow,
+      );
+      expect(secondRow?.hasAttribute("data-outgoing")).toBe(false);
+      expect(count()).toBe("2 replies");
     }
   },
 );
