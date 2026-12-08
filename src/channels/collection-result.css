@@ -1,4 +1,5 @@
 .collection-result {
+  box-sizing: border-box;
   position: relative;
 }
 .collection-post-action {
@@ -20,19 +21,23 @@
   color: var(--message-link);
 }
 
+.collection-result .collection-excerpt:focus-within,
+.collection-result .mention-result-copy > small:focus-within {
+  display: block;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
 @media (hover: hover) {
-  .collection-result:not(
-    :has(> button:is([aria-current="true"], [aria-disabled="true"]))
-  ):hover {
+  .collection-result:not([data-current]):not([data-disabled]):hover {
     background-color: var(--row-hover);
   }
 }
 
-.collection-result:has(> button[aria-current="true"]) {
+.collection-result[data-current] {
   background-color: var(--row-selected);
 }
 
-.collection-result:has(> button[aria-current="true"])
-  .collection-result__heading {
+.collection-result[data-current] .collection-result__heading {
   font-weight: 710;
 }

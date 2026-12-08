@@ -18,7 +18,11 @@ export function CollectionPostAction({
 }) {
   const label = useId();
   return (
-    <div className={`collection-result ${className}`}>
+    <div
+      className={`collection-result ${className}`}
+      data-current={current || undefined}
+      data-disabled={disabled || undefined}
+    >
       <button
         type="button"
         className="collection-post-action"

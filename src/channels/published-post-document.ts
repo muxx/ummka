@@ -101,7 +101,7 @@ function continuesMention(
   hashtag = false,
 ) {
   const suffix = source.slice(end);
-  let visible = suffix.startsWith("&") ? decodeHTMLStrict(suffix) : suffix;
+  let visible = /^[.:_-]*&/u.test(suffix) ? decodeHTMLStrict(suffix) : suffix;
   const punctuation = hashtag ? /^[._-]*$/u : /^[.:_-]*$/u;
   while (punctuation.test(visible)) {
     const token = tokens[next++];

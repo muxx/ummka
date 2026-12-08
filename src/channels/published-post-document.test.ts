@@ -612,6 +612,9 @@ test("links only whole authored hashtags at visible text boundaries", () => {
   expect(doc("#road\\-map #road\\_map &#65;#hidden &#x41;#hidden")).toEqual([
     paragraph(text("#road-map #road_map A#hidden A#hidden")),
   ]);
+  expect(doc("#road-&#109;ap #road._&#x4d;ap")).toEqual([
+    paragraph(text("#road-map #road._Map")),
+  ]);
   expect(doc("&#40;#road:next")).toEqual([
     paragraph(text("("), { kind: "hashtag", text: "#road" }, text(":next")),
   ]);
