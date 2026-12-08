@@ -78,7 +78,7 @@ export function ThreadActions({
   const text = threadInboxCopy[locale];
   const anchor = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const copying = useRef<HTMLDialogElement | null>(null);
+  const pendingCopy = useRef<(() => boolean) | null>(null);
   const id = useId();
   const scope = useContext(PostActionScope);
   const canCopy =
@@ -165,13 +165,7 @@ export function ThreadActions({
   async function copyLink() {
     const origin = anchor.current;
     const menuDialog = dialog.current;
-    if (
-      !scope ||
-      !canCopy ||
-      !origin ||
-      !menuDialog ||
-      copying.current === menuDialog
-    )
+    if (!scope || !canCopy || !origin || !menuDialog || pendingCopy.current?.())
       return;
     const ownsCopy = scope.copyGuard(origin);
     const isCurrent = () =>
@@ -179,14 +173,14 @@ export function ThreadActions({
       menuDialog.open &&
       available() &&
       ownsCopy();
-    copying.current = menuDialog;
+    pendingCopy.current = isCurrent;
     let copied: boolean;
     try {
       copied = await scope.copyLink(rootId, isCurrent);
     } catch {
       copied = false;
     } finally {
-      if (copying.current === menuDialog) copying.current = null;
+      if (pendingCopy.current === isCurrent) pendingCopy.current = null;
     }
     if (!isCurrent()) return;
     closeMenu();

@@ -6031,9 +6031,19 @@ test.runIf(isAndroid)(
   },
 );
 
-test.runIf(isAndroid)(
-  "a reopened thread menu can copy while its earlier policy read is pending",
-  async () => {
+test
+  .runIf(isAndroid)
+  .each(["reopening the menu", "restoring clipboard access"])(
+  "%s lets the thread menu copy while an earlier policy read is pending",
+  async (change) => {
+    let report!: (allowed: boolean) => void;
+    vi.mocked(clipboardPolicy.observeClipboardAllowed).mockImplementation(
+      (changed) => {
+        report = changed;
+        changed(true);
+        return () => {};
+      },
+    );
     const write = fixtureClipboard();
     const releaseFirst = holdClipboardRead();
     const releaseSecond = holdClipboardRead();
@@ -6046,8 +6056,14 @@ test.runIf(isAndroid)(
     fireEvent.click(opener);
     const first = within(screen.getByRole("dialog", options));
     fireEvent.click(first.getByRole("button", copy));
-    fireEvent.click(first.getByRole("button", { name: "Close" }));
-    fireEvent.click(opener);
+    if (change === "reopening the menu") {
+      fireEvent.click(first.getByRole("button", { name: "Close" }));
+      fireEvent.click(opener);
+    } else {
+      act(() => report(false));
+      expect(first.queryByRole("button", copy)).toBeNull();
+      act(() => report(true));
+    }
     const second = within(screen.getByRole("dialog", options));
     const command = second.getByRole("button", copy);
     fireEvent.click(command);
