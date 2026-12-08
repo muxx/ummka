@@ -136,15 +136,24 @@ function ActionableFeedback({
         update();
       };
       watch = new MutationObserver(watchElements);
-      watch.observe(document.body, { childList: true, subtree: true });
+      watch.observe(document.body, {
+        childList: true,
+        characterData: true,
+        attributes: true,
+        subtree: true,
+      });
       observer.observe(root);
       document.addEventListener("scroll", update, true);
+      document.addEventListener("load", update, true);
       watchElements();
     } else update();
     return () => {
       observer.disconnect();
       watch?.disconnect();
-      if (above) document.removeEventListener("scroll", update, true);
+      if (above) {
+        document.removeEventListener("scroll", update, true);
+        document.removeEventListener("load", update, true);
+      }
       if (reserveSpace) root.removeAttribute("data-actionable-feedback");
       root.style.removeProperty("--actionable-feedback-offset");
       if (above) {

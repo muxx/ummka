@@ -6170,10 +6170,18 @@ test("a link error follows a scrolled suggestion without reserving workspace spa
   if (!notice) throw Error("Missing link feedback");
   Object.defineProperty(notice, "scrollHeight", { value: 100 });
   expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
-  feed.append(picker);
+  const earlier = document.createTextNode("An earlier message");
+  feed.append(earlier, picker);
   await waitFor(() =>
     expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
       "208px",
+    ),
+  );
+  pickerTop = 210;
+  earlier.data = "Edited";
+  await waitFor(() =>
+    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+      "298px",
     ),
   );
   pickerTop = 200;
