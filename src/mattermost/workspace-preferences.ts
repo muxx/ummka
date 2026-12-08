@@ -89,12 +89,15 @@ export function signedSidebarPreferences(
   let collapsePreviews = false,
     linkPreviews = true;
   let oneClickReactionsEnabled = true;
+  let showPostPresence = true;
   for (const row of rows) {
     assertAccountPreference(row, userId);
     const { category, name, value } = row;
     if (category === "display_settings") {
       if (name === "collapse_previews") collapsePreviews = value === "true";
       if (name === "link_previews") linkPreviews = value !== "false";
+      if (name === "availability_status_on_posts")
+        showPostPresence = value === "true";
       if (name === "name_format") nameFormat = value;
       if (name === "collapsed_reply_threads") threadMode = value;
       if (name === "use_military_time") useMilitaryTime = value === "true";
@@ -149,6 +152,7 @@ export function signedSidebarPreferences(
       oneClickReactionsEnabled,
       ...(collapsePreviews && { collapsePreviews }),
       ...(!linkPreviews && { linkPreviews }),
+      ...(!showPostPresence && { showPostPresence }),
     },
     nameFormat:
       nameFormat === undefined ? null : normalizedNameFormat(nameFormat),

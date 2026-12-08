@@ -2928,7 +2928,12 @@ export function webviewServers(
         workspace !== "live-own-presence-write" &&
         workspace !== "live-own-presence-readback" &&
         workspace !== "live-own-presence-dnd" &&
-        (workspace !== "info-channel-members" || !visits.includes(workspace))
+        (![
+          "info-channel-members",
+          "post-presence-peer-profile",
+          "post-presence-peer-read",
+        ].includes(workspace) ||
+          !visits.includes(workspace))
       )
         visits.push(workspace);
       if (workspace === "live-thread-from-reply-down") events.emit(workspace);
@@ -5025,6 +5030,16 @@ export function webviewServers(
         ...Array.from({ length: 2 }, () => "live-own-status-recent"),
         "account-notifications-start",
         "account-notifications-finish",
+        "browser-action-confirmed",
+        "browser-action-confirmed",
+        "post-presence-search",
+        "post-presence-search",
+        "post-presence-peer-profile",
+        "post-presence-peer-read",
+        "post-presence-setting-write",
+        "browser-entry-users/me/preferences",
+        "browser-entry-users/me/teams",
+        "browser-entry-users/me/teams/members",
         "live-notification-write",
         ...Array.from({ length: 3 }, () => "live-notification-read"),
         "own-profile-start",

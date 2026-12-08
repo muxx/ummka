@@ -24,6 +24,7 @@ import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
+import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
@@ -465,6 +466,8 @@ export function PostCollectionPane({
             {rows.map((row, index) => {
               const showRemoval = canRemove && canRead;
               const name = row.userId && authorName(row.userId);
+              const profile =
+                name && row.userId ? authorProfile?.(row.userId) : undefined;
               const room = channelInfo(row.channelId);
               let place = "";
               if (kind === "all") {
@@ -515,27 +518,20 @@ export function PostCollectionPane({
                       );
                     }}
                   >
-                    <span className="collection-avatar" aria-hidden="true">
-                      <ProfileAvatar
-                        profile={
-                          name && row.userId
-                            ? authorProfile?.(row.userId)
-                            : undefined
-                        }
-                      >
+                    <MessageAuthorAvatar
+                      className="collection-avatar"
+                      post={row}
+                      profile={profile}
+                      empty={!name}
+                      language={language}
+                    >
+                      <ProfileAvatar profile={profile}>
                         {name ? Array.from(name)[0] : null}
                       </ProfileAvatar>
-                    </span>
+                    </MessageAuthorAvatar>
                     <span className="collection-content">
                       <strong className="collection-author collection-result__heading">
-                        <CustomStatusName
-                          person={
-                            name && row.userId
-                              ? authorProfile?.(row.userId)
-                              : undefined
-                          }
-                          language={language}
-                        >
+                        <CustomStatusName person={profile} language={language}>
                           {name || text.member}
                         </CustomStatusName>
                       </strong>

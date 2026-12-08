@@ -105,6 +105,7 @@ export async function checkSidebarDisplaySettings(
     ["display_settings", "name_format"],
     ["display_settings", "collapse_previews"],
     ["display_settings", "link_previews"],
+    ["display_settings", "availability_status_on_posts"],
   ].map(([category, name]) => ({
     userId: owner.id,
     category,
@@ -286,6 +287,7 @@ export async function checkSidebarDisplaySettings(
       { kind: "collapsePreviews", value: true },
       { kind: "linkPreviews", value: false },
       { kind: "nameFormat", value: "nickname_full_name" },
+      { kind: "postPresence", value: false },
     ] as const)
       await writeAccountDisplaySetting(owner.write, owner.id, setting);
     const changedSettings = sidebarPreferences(
@@ -297,8 +299,28 @@ export async function checkSidebarDisplaySettings(
       oneClickReactionsEnabled: false,
       collapsePreviews: true,
       linkPreviews: false,
+      showPostPresence: false,
     });
     assert.equal(changedSettings.nameFormat, "nickname_full_name");
+    for (const value of [false, true]) {
+      await writeAccountDisplaySetting(owner.write, owner.id, {
+        kind: "postPresence",
+        value,
+      });
+      const preferences = await readOwnPreferences(owner.read, owner.id);
+      assert.equal(
+        rowsByKey(preferences).get(
+          JSON.stringify(["display_settings", "availability_status_on_posts"]),
+        )?.value,
+        String(value),
+      );
+      assert.equal(
+        sidebarPreferences(owner.id, preferences).display.showPostPresence !==
+          false,
+        value,
+      );
+    }
+
     assert.deepEqual(
       rowsByKey(await readOwnPreferences(peer.config, peer.id)),
       other,

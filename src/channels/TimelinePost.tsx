@@ -14,6 +14,7 @@ import type { ActivePostAttempt } from "../mattermost/post-activity.ts";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
+import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import {
   OwnPostInlineEditor,
   PostVerificationLine,
@@ -571,9 +572,15 @@ export function TimelinePost({
           {timestamp}
         </>
       ) : (
-        <div className="timeline-avatar" aria-hidden="true">
+        <MessageAuthorAvatar
+          as="div"
+          className="timeline-avatar"
+          post={!post.outgoing && post.fromWebhook === false ? post : undefined}
+          profile={person?.profile}
+          language={locale}
+        >
           {avatar}
-        </div>
+        </MessageAuthorAvatar>
       )}
       <div className="timeline-post-body">
         <header data-custom-status={customStatus ? "" : undefined}>

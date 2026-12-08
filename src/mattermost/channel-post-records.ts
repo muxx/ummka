@@ -321,7 +321,7 @@ function readPostAcknowledgements(
 
 // Incoming webhooks use the string "true". Use the observation for display.
 // The servers can warn about malformed values without removing them.
-function webhookOrigin(props: unknown): boolean | undefined {
+export function webhookOrigin(props: unknown): boolean | undefined {
   if (props == null) return false;
   if (typeof props !== "object" || Array.isArray(props)) return undefined;
   const marker = Object.getOwnPropertyDescriptor(props, "from_webhook")?.value;

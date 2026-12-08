@@ -322,6 +322,7 @@
   min-width: 0;
 }
 .settings-check small {
+  display: block;
   color: var(--muted);
   font-size: 0.8rem;
   line-height: 1.4;

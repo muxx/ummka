@@ -67,33 +67,6 @@
   font-size: 0.66rem;
   font-weight: 600;
 }
-.composer-mention__avatar[data-presence]::after {
-  content: "";
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 6px;
-  height: 6px;
-  box-sizing: content-box;
-  border: 2px solid var(--canvas);
-  border-radius: 50%;
-  background: var(--presence, #81c79d);
-}
-.composer-mention__avatar[data-presence="away"]::after {
-  background: var(--presence-away, #ddac42);
-}
-.composer-mention__avatar[data-presence="dnd"]::after {
-  background: #d35768;
-}
-.composer-mention__avatar[data-presence="offline"]::after,
-.composer-mention__avatar[data-presence="ooo"]::after {
-  right: -1px;
-  bottom: -1px;
-  width: 4px;
-  height: 4px;
-  border: 1.5px solid var(--muted);
-  background: var(--canvas);
-}
 @media (max-width: 740px), (pointer: coarse) {
   .composer-mention .composer-mention__option {
     min-block-size: 48px;

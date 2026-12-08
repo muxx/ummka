@@ -39,6 +39,7 @@ import {
   checkAccountNotifications,
   checkCustomStatusEditor,
   checkOwnProfileEditor,
+  checkPostPresenceSetting,
 } from "./own-profile-editor.ts";
 import { checkOwnPublishedReply } from "./own-published-post.ts";
 import {
@@ -443,6 +444,9 @@ async function checkBrowserWorkspace(
   );
   await fixtureStep("browser-account-notifications", () =>
     checkAccountNotifications(host, townDraft, controlPort),
+  );
+  await fixtureStep("browser-post-presence-setting", () =>
+    checkPostPresenceSetting(host),
   );
   const town = ui.getByText("Town fixture message").closest("article");
   if (!town) throw Error("Town post is outside its timeline row");
