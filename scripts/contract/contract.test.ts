@@ -4328,13 +4328,33 @@ test("channel archive and restore use only their channel ID and an empty body", 
   }
 });
 
-test("scopes special error handling to own status mutations and an empty join request", () => {
+test("scopes special error handling to membership readback, own status mutations and an empty join request", () => {
   const marked = catalog.filter(
     (operation) => operation.errorBody !== undefined,
   );
   assert.deepEqual(
     marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
     [
+      [
+        "GET",
+        "/api/v4/channels/{channel_id}/members/{user_id}",
+        "confirmMutationRefusal",
+      ],
+      [
+        "PUT",
+        "/api/v4/channels/{channel_id}/members/{user_id}/schemeRoles",
+        "confirmMutationRefusal",
+      ],
+      [
+        "POST",
+        "/api/v4/channels/{channel_id}/members",
+        "confirmMutationRefusal",
+      ],
+      [
+        "DELETE",
+        "/api/v4/channels/{channel_id}/members/{user_id}",
+        "confirmMutationRefusal",
+      ],
       [
         "PUT",
         "/api/v4/users/{user_id}/status/custom",

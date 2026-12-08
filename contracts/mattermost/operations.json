@@ -212,14 +212,16 @@
     "file": "channels.yaml",
     "method": "GET",
     "path": "/api/v4/channels/{channel_id}/members/{user_id}",
-    "id": "GetChannelMember"
+    "id": "GetChannelMember",
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "channels.yaml",
     "method": "PUT",
     "path": "/api/v4/channels/{channel_id}/members/{user_id}/schemeRoles",
     "id": "UpdateChannelMemberSchemeRoles",
-    "body": "json"
+    "body": "json",
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "channels.yaml",
@@ -234,13 +236,15 @@
     "method": "POST",
     "path": "/api/v4/channels/{channel_id}/members",
     "id": "AddChannelMember",
-    "body": "json"
+    "body": "json",
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "channels.yaml",
     "method": "DELETE",
     "path": "/api/v4/channels/{channel_id}/members/{user_id}",
-    "id": "RemoveUserFromChannel"
+    "id": "RemoveUserFromChannel",
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "channels.yaml",

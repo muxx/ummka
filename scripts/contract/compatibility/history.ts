@@ -8,6 +8,8 @@ import { readManagedChannelCategories } from "../../../src/mattermost/account-ma
 import { readChannelBookmarks } from "../../../src/mattermost/channel-bookmarks.ts";
 import { channelHistoryPage } from "../../../src/mattermost/channel-history-page.ts";
 import { readChannelIdentity } from "../../../src/mattermost/channel-identity.ts";
+import { readChannelMemberCandidates } from "../../../src/mattermost/channel-member-directory.ts";
+import { readChannelMemberState } from "../../../src/mattermost/channel-membership-write.ts";
 import { channelPostChanges } from "../../../src/mattermost/channel-post-records.ts";
 import {
   channelProfile,
@@ -2651,6 +2653,32 @@ await checkRecipientDirectory(
   reader,
   { id: outsideDirectoryUserId, username: "conversation-peer-3" },
   async () => {
+    const teamJoin = await create(
+      `teams/${team.id}/members`,
+      { team_id: team.id, user_id: outsideDirectoryUserId },
+      token,
+    );
+    assert.equal(teamJoin.status, 201);
+    const candidateChannel = await new ChannelsApi(session).createChannel({
+      createChannelRequest: {
+        teamId: team.id,
+        type: "O",
+        name: "inactive-member-candidate",
+        displayName: "Inactive member candidate",
+      },
+    });
+    assert.ok(candidateChannel.id);
+    const address = candidateChannel.id;
+    const candidates = () =>
+      readChannelMemberCandidates(session, team.id, address, {
+        kind: "page",
+        page: 0,
+      });
+    assert.ok(
+      (await candidates()).profiles.some(
+        ({ id }) => id === outsideDirectoryUserId,
+      ),
+    );
     const result = await fetch(
       `${base}/api/v4/users/${outsideDirectoryUserId}/active`,
       {
@@ -2660,6 +2688,19 @@ await checkRecipientDirectory(
       },
     );
     assert.equal(result.status, 200);
+    assert.ok(
+      !(await candidates()).profiles.some(
+        ({ id }) => id === outsideDirectoryUserId,
+      ),
+    );
+    const signedMissing = await readChannelMemberState(
+      new ChannelsApi(session),
+      {
+        channelId: address,
+        userId: outsideDirectoryUserId,
+      },
+    );
+    assert.deepEqual(signedMissing, { kind: "absent" });
   },
   version,
 );

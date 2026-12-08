@@ -60,6 +60,440 @@ beforeEach(() => {
   ipc.mockReset();
 });
 
+test("releases a denied signed channel membership read before returning its status", async () => {
+  const accountId = "a".repeat(26);
+  const channelId = "c".repeat(26);
+  const userId = "b".repeat(26);
+  const base = "https://chat.example.test/team";
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 9;
+      case "prepare_rest_request":
+        return 27;
+      case "send_rest_request":
+        expect(args).toMatchObject({
+          method: "GET",
+          url: `${base}/api/v4/channels/${channelId}/members/${userId}`,
+        });
+        return { status: 403, headers: [], hasBody: true };
+      case "cancel_rest_request":
+        return;
+      default:
+        throw Error(command);
+    }
+  });
+  const account = await openAccountRestConnection(base, accountId);
+  await expect(
+    account.readChannelMemberState({ channelId, userId }),
+  ).rejects.toMatchObject({ response: { status: 403 } });
+  expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+    connection: 9,
+    exchange: 27,
+  });
+});
+
+test("cancelling an in-flight membership read keeps the caller's response body available", async () => {
+  const channelId = "c".repeat(26);
+  const userId = "b".repeat(26);
+  let finish!: (chunk: ArrayBuffer) => void;
+  const bodyRead = new Promise<ArrayBuffer>((resolve) => {
+    finish = resolve;
+  });
+  ipc.mockImplementation(async (command) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 9;
+      case "prepare_rest_request":
+        return 27;
+      case "send_rest_request":
+        return { status: 200, headers: [], hasBody: true };
+      case "read_rest_body":
+        return bodyRead;
+      case "cancel_rest_request":
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error(command);
+    }
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/team",
+    "a".repeat(26),
+  );
+  const caller = new AbortController();
+  const reason = new ResponseError(
+    new Response("caller response", { status: 403 }),
+  );
+  const pending = account
+    .readChannelMemberState({ channelId, userId }, caller.signal)
+    .catch((error: unknown) => error);
+  try {
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith(
+        "read_rest_body",
+        expect.objectContaining({ connection: 9, exchange: 27 }),
+      ),
+    );
+    caller.abort(reason);
+    expect(await pending).toBe(reason);
+    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+      connection: 9,
+      exchange: 27,
+    });
+    await expect(reason.response.text()).resolves.toBe("caller response");
+  } finally {
+    finish(new ArrayBuffer(0));
+    await pending;
+    await account.close();
+  }
+});
+
+test("settled channel member reads and writes release their abort listeners on older WebViews", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  const channelId = "c".repeat(26);
+  const userId = "b".repeat(26);
+  const address = { channelId, userId };
+  const lookup = vi
+    .spyOn(ChannelsApi.prototype, "getChannelMemberRaw")
+    .mockResolvedValue({
+      raw: Response.json({}),
+      value: async () => ({ ...address, schemeAdmin: false }),
+    });
+  const removeMember = vi
+    .spyOn(ChannelsApi.prototype, "removeUserFromChannelRaw")
+    .mockResolvedValue({
+      raw: Response.json({ status: "OK" }),
+      value: async () => ({ status: "OK" }),
+    });
+  ipc.mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/team",
+    "a".repeat(26),
+  );
+  try {
+    const caller = new AbortController();
+    const accountAdd = vi.spyOn(account.lifetime, "addEventListener");
+    const accountRemove = vi.spyOn(account.lifetime, "removeEventListener");
+    const callerAdd = vi.spyOn(caller.signal, "addEventListener");
+    const callerRemove = vi.spyOn(caller.signal, "removeEventListener");
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await expect(
+        account.readChannelMemberState(address, caller.signal),
+      ).resolves.toEqual({ kind: "member", admin: false });
+      await expect(
+        account.changeChannelMember(address, { kind: "remove" }, caller.signal),
+      ).resolves.toEqual({ kind: "applied" });
+    }
+    expect(accountAdd.mock.calls.length).toBeGreaterThan(0);
+    expect(accountRemove.mock.calls).toEqual(accountAdd.mock.calls);
+    expect(callerRemove.mock.calls).toEqual(callerAdd.mock.calls);
+    caller.abort("caller closed");
+    await expect(
+      account.readChannelMemberState(address, caller.signal),
+    ).rejects.toBe("caller closed");
+    expect(lookup).toHaveBeenCalledTimes(4);
+    expect(removeMember).toHaveBeenCalledTimes(4);
+  } finally {
+    lookup.mockRestore();
+    removeMember.mockRestore();
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
+    ipc.mockResolvedValueOnce(undefined);
+    await account.close();
+  }
+});
+
+test.each(["scope", "page", "search"] as const)(
+  "releases the native candidate response after a denied %s request",
+  async (stage) => {
+    const channelId = "c".repeat(26);
+    const teamId = "t".repeat(26);
+    let exchange = 26;
+    let sentIdentity = false;
+    ipc.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 9;
+        case "prepare_rest_request":
+          return ++exchange;
+        case "send_rest_request":
+          if (
+            (args as { exchange: number }).exchange === 27 &&
+            stage !== "scope"
+          )
+            return { status: 200, headers: [], hasBody: true };
+          return { status: 403, headers: [], hasBody: true };
+        case "read_rest_body": {
+          if (sentIdentity) return new ArrayBuffer(0);
+          sentIdentity = true;
+          return Response.json({
+            id: channelId,
+            team_id: teamId,
+            type: "O",
+            delete_at: 0,
+          }).arrayBuffer();
+        }
+        case "cancel_rest_request":
+          return;
+        default:
+          throw Error(command);
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/team",
+      "a".repeat(26),
+    );
+    const query =
+      stage === "search"
+        ? ({ kind: "search", term: "person" } as const)
+        : ({ kind: "page", page: 0 } as const);
+    await expect(
+      account.readChannelMemberCandidates(teamId, channelId, query),
+    ).rejects.toMatchObject({ response: { status: 403 } });
+    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+      connection: 9,
+      exchange: stage === "scope" ? 27 : 28,
+    });
+  },
+);
+
+test.each(["profiles", "membership"] as const)(
+  "releases the native roster exchange after a failed %s response",
+  async (stage) => {
+    const userId = "a".repeat(26);
+    const channelId = "c".repeat(26);
+    const failed = stage === "profiles" ? 27 : 28;
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+    Reflect.deleteProperty(AbortSignal, "any");
+    installAbortSignalMethods();
+    let exchange = 26;
+    let profileSent = false;
+    ipc.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 9;
+        case "prepare_rest_request":
+          return ++exchange;
+        case "send_rest_request":
+          return {
+            status:
+              (args as { exchange: number }).exchange === failed ? 500 : 200,
+            headers: [],
+            hasBody: true,
+          };
+        case "read_rest_body": {
+          expect(args).toMatchObject({ exchange: 27 });
+          if (profileSent) return new ArrayBuffer(0);
+          profileSent = true;
+          return Response.json([
+            { id: userId, username: "vera" },
+          ]).arrayBuffer();
+        }
+        case "cancel_rest_request":
+        case "close_rest_connection":
+          return;
+        default:
+          throw Error(command);
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/team",
+      userId,
+    );
+    const caller = new AbortController();
+    try {
+      await expect(
+        account.readChannelMemberDirectory(
+          channelId,
+          { kind: "page", page: 0 },
+          caller.signal,
+        ),
+      ).rejects.toMatchObject({ response: { status: 500 } });
+      expect(caller.signal.aborted).toBe(false);
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: 9,
+        exchange: failed,
+      });
+    } finally {
+      caller.abort();
+      if (any) Object.defineProperty(AbortSignal, "any", any);
+      else Reflect.deleteProperty(AbortSignal, "any");
+      await account.close();
+    }
+  },
+);
+
+test("reconciling a candidate status releases all scoped listeners on older WebViews", async () => {
+  const id = "a".repeat(26);
+  const teamId = "t".repeat(26);
+  const channelId = "c".repeat(26);
+  const status = { emoji: "eye", text: "Reviewing" };
+  const row = {
+    id,
+    username: "vera",
+    deleteAt: 0,
+    updateAt: 10,
+    props: { customStatus: JSON.stringify(status) },
+  };
+  const any = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  const getChannel = vi
+    .spyOn(ChannelsApi.prototype, "getChannelRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => ({ id: channelId, teamId, type: "O", deleteAt: 0 }),
+    });
+  const getUsers = vi
+    .spyOn(UsersApi.prototype, "getUsers")
+    .mockResolvedValue([row]);
+  const getUser = vi.spyOn(UsersApi.prototype, "getUserRaw").mockResolvedValue({
+    raw: new Response(),
+    value: async () => row,
+  });
+  ipc.mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/team",
+    "u".repeat(26),
+  );
+  try {
+    const authors = accountProfilesFor(account.lifetime);
+    const prior = authors.begin([id]);
+    prior.observeVisibility({
+      [id]: { grantedThrough: "0", deniedThrough: "12" },
+    });
+    prior.publish([id], () => undefined, "exact");
+    prior.stop();
+    expect(authors.refused(id)).toBe(true);
+    expect(authors.statusFor({ id })).toBeNull();
+    const caller = new AbortController();
+    const ownerAdd = vi.spyOn(account.lifetime, "addEventListener");
+    const ownerRemove = vi.spyOn(account.lifetime, "removeEventListener");
+    const callerAdd = vi.spyOn(caller.signal, "addEventListener");
+    const callerRemove = vi.spyOn(caller.signal, "removeEventListener");
+    ipc.mockResolvedValueOnce(13).mockResolvedValueOnce({
+      observation: "13",
+      profiles: [{ ...channelProfile(row), nameObservation: "13" }],
+      visibility: { [id]: { grantedThrough: "13", deniedThrough: "12" } },
+    });
+    await expect(
+      account.readChannelMemberCandidates(
+        teamId,
+        channelId,
+        { kind: "page", page: 0 },
+        caller.signal,
+      ),
+    ).resolves.toMatchObject({ profiles: [{ id }] });
+    expect(getUser).toHaveBeenCalledExactlyOnceWith(
+      { userId: id },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(authors.statusFor({ id })).toMatchObject(status);
+    expect(ownerAdd.mock.calls.length).toBeGreaterThan(0);
+    expect(ownerRemove).toHaveBeenCalledTimes(ownerAdd.mock.calls.length);
+    for (const added of ownerAdd.mock.calls)
+      expect(ownerRemove).toHaveBeenCalledWith(...added);
+    expect(callerRemove).toHaveBeenCalledTimes(callerAdd.mock.calls.length);
+    for (const added of callerAdd.mock.calls)
+      expect(callerRemove).toHaveBeenCalledWith(...added);
+  } finally {
+    getChannel.mockRestore();
+    getUsers.mockRestore();
+    getUser.mockRestore();
+    if (any) Object.defineProperty(AbortSignal, "any", any);
+    else Reflect.deleteProperty(AbortSignal, "any");
+    ipc.mockResolvedValueOnce(undefined);
+    await account.close();
+  }
+});
+
+test.each(["scope", "candidates", "roster"] as const)(
+  "retiring the account cancels a held %s exchange with a caller still open",
+  async (stage) => {
+    const channelId = "c".repeat(26);
+    const teamId = "t".repeat(26);
+    const caller = new AbortController();
+    const result = {
+      status: "server_confirmed_local_removal_failed",
+      cause: "storage",
+    };
+    let deliver!: (head: unknown) => void;
+    const held = new Promise((resolve) => {
+      deliver = resolve;
+    });
+    const heldExchange = stage === "candidates" ? 28 : 27;
+    let exchange = 26;
+    let sentIdentity = false;
+    ipc.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 9;
+        case "prepare_rest_request":
+          return ++exchange;
+        case "send_rest_request":
+          if ((args as { exchange: number }).exchange === heldExchange)
+            return held;
+          return { status: 200, headers: [], hasBody: true };
+        case "read_rest_body": {
+          if (sentIdentity) return new ArrayBuffer(0);
+          sentIdentity = true;
+          return Response.json({
+            id: channelId,
+            team_id: teamId,
+            type: "O",
+            delete_at: 0,
+          }).arrayBuffer();
+        }
+        case "sign_out_account":
+          return result;
+        case "cancel_rest_request":
+          return;
+        default:
+          throw Error(command);
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/team",
+      "a".repeat(26),
+    );
+    const query = { kind: "page", page: 0 } as const;
+    const pending = (
+      stage === "roster"
+        ? account.readChannelMemberDirectory(channelId, query, caller.signal)
+        : account.readChannelMemberCandidates(
+            teamId,
+            channelId,
+            query,
+            caller.signal,
+          )
+    ).catch((error: unknown) => error);
+    try {
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith(
+          "send_rest_request",
+          expect.objectContaining({ exchange: heldExchange }),
+        ),
+      );
+      await expect(account.signOut()).resolves.toEqual(result);
+      expect(account.lifetime.aborted).toBe(true);
+      expect(caller.signal.aborted).toBe(false);
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+          connection: 9,
+          exchange: heldExchange,
+        }),
+      );
+      await expect(pending).resolves.toBe("cancelled");
+    } finally {
+      deliver({ status: 200, headers: [], hasBody: false });
+      await pending;
+    }
+  },
+);
+
 const localQuery = {
   kind: "latest",
   channelId: "c".repeat(26),
@@ -2034,6 +2468,7 @@ test("opens a native account by installation and user ID", async () => {
     "applyChannelPostEvents",
     "basePath",
     "canDecodeAttachments",
+    "changeChannelMember",
     "changeOwnMembership",
     "changeTeamChannelArchive",
     "checkChannelMember",
@@ -2101,8 +2536,10 @@ test("opens a native account by installation and user ID", async () => {
     "readChannelDirectoryPage",
     "readChannelFile",
     "readChannelIdentity",
+    "readChannelMemberCandidates",
     "readChannelMemberCount",
     "readChannelMemberDirectory",
+    "readChannelMemberState",
     "readChannelNotifications",
     "readChannelTimezoneCount",
     "readChannelWindow",
