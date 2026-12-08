@@ -53,11 +53,10 @@ fn maps_password_and_code_at_full_width_without_resizing() {
                     language: Language::En,
                     ldap_only: false,
                     appearance: if system_theme {
-                        Appearance::Light
+                        Appearance::System
                     } else {
                         Appearance::Dark
                     },
-                    system_theme,
                     high_contrast: false,
                 },
                 form,

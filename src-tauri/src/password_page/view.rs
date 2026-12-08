@@ -157,27 +157,30 @@ impl Page {
         let css = gtk::CssProvider::new();
         let style = root.style_context();
         let dark = matches!(p.appearance, Appearance::Dark);
-        if dark {
-            style.add_class("night");
-        }
-        if p.system_theme {
+        let set_night = move |night: bool| {
+            if night {
+                style.add_class("night");
+            } else {
+                style.remove_class("night");
+            }
+        };
+        let system_theme = matches!(p.appearance, Appearance::System);
+        if system_theme {
             let settings = root.settings().ok_or(OpenError::Unavailable)?;
-            let changed =
-                settings.connect_gtk_application_prefer_dark_theme_notify(move |settings| {
-                    if settings.is_gtk_application_prefer_dark_theme() {
-                        style.add_class("night");
-                    } else {
-                        style.remove_class("night");
-                    }
-                });
+            set_night(settings.is_gtk_application_prefer_dark_theme());
+            let changed = settings.connect_gtk_application_prefer_dark_theme_notify(move |s| {
+                set_night(s.is_gtk_application_prefer_dark_theme());
+            });
             let changed = RefCell::new(Some(changed));
             root.connect_destroy(move |_| {
                 if let Some(id) = changed.take() {
                     settings.disconnect(id);
                 }
             });
+        } else {
+            set_night(dark);
         }
-        let desktop_controls = p.system_theme || p.high_contrast;
+        let desktop_controls = system_theme || p.high_contrast;
         let text_styles = if desktop_controls {
             ""
         } else {

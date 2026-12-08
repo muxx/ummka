@@ -45,6 +45,7 @@ impl Language {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Appearance {
+    System,
     Light,
     Dark,
 }
@@ -56,7 +57,6 @@ pub(super) struct Presentation {
     site_name: String,
     login_label: String,
     appearance: Appearance,
-    system_theme: bool,
     high_contrast: bool,
     ldap_only: bool,
     language: Language,

@@ -191,20 +191,18 @@ export function SignInMethods({
         else if (request.cancelling) void cancel(request);
       };
       if (provider === "password") {
+        const preference =
+          document.documentElement.dataset.appearancePreference;
         const outcome = await presentPasswordSignIn(
           {
             serverUrl: profile.serverUrl,
             siteName: profile.siteName,
             language,
             loginLabel,
-            // Read the same resolved appearance that styles the entry window.
             appearance:
-              document.documentElement.dataset.appearance === "dark"
-                ? "dark"
-                : "light",
-            systemTheme:
-              document.documentElement.dataset.appearancePreference ===
-              "system",
+              preference === "dark" || preference === "light"
+                ? preference
+                : "system",
             highContrast: window.matchMedia(
               "(forced-colors: active), (prefers-contrast: more)",
             ).matches,

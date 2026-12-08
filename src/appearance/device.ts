@@ -13,7 +13,7 @@ const keys = {
   light: "ummka.appearance.palette.light",
   dark: "ummka.appearance.palette.dark",
 } as const;
-type Appearance = "system" | PaletteMode;
+export type Appearance = "system" | PaletteMode;
 type Settings = Readonly<{
   version: 1;
   appearance: Appearance;
