@@ -1,6 +1,7 @@
 import {
   createContext,
   useCallback,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -14,6 +15,7 @@ import {
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
+import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
@@ -34,7 +36,7 @@ type Result = Awaited<ReturnType<typeof submitSelectedPostReaction>>;
 type Unconfirmed = Extract<Result, { kind: "unconfirmed" }>;
 type Post = Pick<
   LocalPost,
-  "id" | "channelId" | "rootId" | "type" | "reactions"
+  "id" | "channelId" | "rootId" | "type" | "reactions" | "reactionObservation"
 >;
 type Source = {
   post: Post;
@@ -77,6 +79,7 @@ type PendingBadge = BadgeChange & {
 };
 type AcknowledgedBadge = Pick<BadgeChange, "name" | "channelId"> & {
   acknowledgedAt: number;
+  previousObservation?: string;
   recovery?: CheckOperation;
 } & ({ action: "add"; reaction: Reaction } | { action: "remove" });
 type BadgeIntent = PendingBadge | AcknowledgedBadge;
@@ -386,6 +389,49 @@ export function usePublishedReactions({
     };
   }, [account]);
 
+  const confirmationChannels = new Set<string>();
+  if (owner.current?.account === account)
+    for (const activity of badges.values())
+      for (const { acknowledged } of activity.values())
+        if (acknowledged) confirmationChannels.add(acknowledged.channelId);
+  const watchedConfirmations = JSON.stringify([...confirmationChannels].sort());
+  const acceptReactions = useEffectEvent(
+    (reaction: ReactionPublication, startedAt: number) => {
+      const active = owner.current;
+      if (!active || active.account !== account || !owns(active)) return;
+      const observation = BigInt(reaction.observation);
+      for (const { acknowledged } of active.badges
+        .get(reaction.postId)
+        ?.values() ?? []) {
+        if (
+          !acknowledged ||
+          acknowledged.channelId !== reaction.channelId ||
+          startedAt <= acknowledged.acknowledgedAt ||
+          observation <= BigInt(acknowledged.previousObservation ?? "0")
+        )
+          continue;
+        if (acknowledged.recovery?.reading)
+          acknowledged.recovery.covered = true;
+        else removeIntent(active, reaction.postId, acknowledged);
+      }
+    },
+  );
+  useLayoutEffect(() => {
+    const channels: string[] = JSON.parse(watchedConfirmations);
+    const subscriptions = channels.map((channelId) =>
+      account.subscribeToChannelHistory(
+        channelId,
+        (_source, _posts, _order, signedReadStartedAt, reaction) => {
+          if (reaction && signedReadStartedAt !== undefined)
+            acceptReactions(reaction, signedReadStartedAt);
+        },
+      ),
+    );
+    return () => {
+      for (const unsubscribe of subscriptions) unsubscribe();
+    };
+  }, [account, watchedConfirmations]);
+
   function isCurrent(anchor?: HTMLElement) {
     return current.current === presentation && (!anchor || anchor.isConnected);
   }
@@ -560,6 +606,7 @@ export function usePublishedReactions({
           name,
           channelId: post.channelId,
           acknowledgedAt: performance.now(),
+          previousObservation: post.reactionObservation,
           ...(result.action === "add"
             ? { action: "add", reaction: result.reaction }
             : { action: "remove" }),
@@ -738,18 +785,6 @@ export function usePublishedReactions({
     }
   }
 
-  function observeAcknowledgement(postId: string, intent: AcknowledgedBadge) {
-    const active = owner.current;
-    if (
-      !active ||
-      active.account !== account ||
-      !ownsBadge(active, postId, intent)
-    )
-      return;
-    if (intent.recovery?.reading) intent.recovery.covered = true;
-    else removeIntent(active, postId, intent);
-  }
-
   const customEmojiId = useCallback(
     (name: string) => {
       const active = owner.current;
@@ -913,7 +948,6 @@ export function usePublishedReactions({
     submit,
     submitBadge,
     check,
-    observeAcknowledgement,
     customEmojiId,
   };
 }

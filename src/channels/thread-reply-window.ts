@@ -107,7 +107,6 @@ type ThreadPost = Post & {
   storedBody?: LocalPost;
   reactions?: readonly Reaction[];
   reactionObservation?: string;
-  reactionReadStartedAt?: number;
   cards?: readonly IntegrationCard[];
   cardRevision?: CardRevision;
   acknowledgements?: LocalPost["acknowledgements"];
@@ -128,7 +127,6 @@ function visibleRow(
       ...post.storedBody,
       cardRevision: post.cardRevision,
       reactionObservation: post.reactionObservation,
-      reactionReadStartedAt: post.reactionReadStartedAt,
     };
   const change = channelPostChange(channelId, post.id, post, {
     cardObservation: post,
@@ -154,7 +152,6 @@ function visibleRow(
     }),
     cardRevision: post.cardRevision,
     reactionObservation: post.reactionObservation,
-    reactionReadStartedAt: post.reactionReadStartedAt,
   };
 }
 
@@ -470,7 +467,6 @@ export function openThreadReplyWindow(
     {
       cardRevision,
       reactionObservation,
-      reactionReadStartedAt,
       ...row
     }: ReturnType<typeof visibleRow>,
     equal: "keep" | "refresh",
@@ -524,20 +520,15 @@ export function openThreadReplyWindow(
     if (accepted) cardsByPost.set(row.id, cardRevision);
     const cards = accepted ? row.cards : prior?.cards;
     const acceptedReactionObservation = storedReactions.get(row.id)?.toString();
-    const acceptedReactionRead = latestReactions
-      ? reactionReadStartedAt
-      : prior?.reactionReadStartedAt;
     return merged.cards === cards &&
       merged.reactions === reactions &&
-      merged.reactionObservation === acceptedReactionObservation &&
-      merged.reactionReadStartedAt === acceptedReactionRead
+      merged.reactionObservation === acceptedReactionObservation
       ? merged
       : {
           ...merged,
           cards,
           reactions,
           reactionObservation: acceptedReactionObservation,
-          reactionReadStartedAt: acceptedReactionRead,
         };
   }
   async function read(direction: Direction, kind: ReadKind) {
@@ -908,15 +899,12 @@ export function openThreadReplyWindow(
     },
     signal: lifetime.signal,
     refreshEvents,
-    applyReactionSnapshot(
-      {
-        channelId: channel,
-        postId,
-        reactions,
-        observation,
-      }: ReactionPublication,
-      signedReadStartedAt?: number,
-    ) {
+    applyReactionSnapshot({
+      channelId: channel,
+      postId,
+      reactions,
+      observation,
+    }: ReactionPublication) {
       if (lifetime.signal.aborted || channel !== channelId) return;
       const row =
         state.root?.id === postId
@@ -926,12 +914,7 @@ export function openThreadReplyWindow(
       const order = BigInt(observation);
       if (order <= (storedReactions.get(postId) ?? 0n)) return;
       storedReactions.set(postId, order);
-      const updated = {
-        ...row,
-        reactions,
-        reactionObservation: observation,
-        reactionReadStartedAt: signedReadStartedAt,
-      };
+      const updated = { ...row, reactions, reactionObservation: observation };
       publish(
         row === state.root
           ? { ...state, root: updated }
@@ -1097,7 +1080,6 @@ export function openThreadReplyWindow(
             ...root,
             reactions: previous?.reactions,
             reactionObservation: previous?.reactionObservation,
-            reactionReadStartedAt: previous?.reactionReadStartedAt,
           }
         : root;
       const projected = withCommittedEdits(

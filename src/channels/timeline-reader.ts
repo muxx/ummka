@@ -629,7 +629,6 @@ export function createTimelineReader(
     return {
       ...post,
       reactionObservation: previous.reactionObservation,
-      reactionReadStartedAt: previous.reactionReadStartedAt,
       reactions: previous.reactions,
     };
   }
@@ -705,10 +704,7 @@ export function createTimelineReader(
     if (pageChanged) checkSavedEnd();
   }
 
-  function applyReactions(
-    reaction: ReactionPublication,
-    signedReadStartedAt?: number,
-  ) {
+  function applyReactions(reaction: ReactionPublication) {
     function update(post: LocalPost) {
       if (
         post.id !== reaction.postId ||
@@ -720,7 +716,6 @@ export function createTimelineReader(
         ...post,
         reactions: [...reaction.reactions],
         reactionObservation: reaction.observation,
-        reactionReadStartedAt: signedReadStartedAt,
       };
     }
     const { page, focus } = state;
@@ -1118,7 +1113,7 @@ export function createTimelineReader(
       if (!channelId || !eligible || collapsedThreads === null) return;
       return account.subscribeToChannelHistory(
         channelId,
-        (source, posts, _order, signedReadStartedAt, reaction, access) => {
+        (source, posts, _order, _dispatch, reaction, access) => {
           for (const restriction of access ?? []) restrictHistory(restriction);
           if (posts)
             confirmedCutoff = confirmHistoryBodies(
@@ -1127,7 +1122,7 @@ export function createTimelineReader(
               confirmedCutoff,
             );
           if (reaction) {
-            applyReactions(reaction, signedReadStartedAt);
+            applyReactions(reaction);
             return;
           }
           if (source) {

@@ -2623,7 +2623,6 @@ export async function openAccountRestConnection(
             cards?: readonly IntegrationCard[];
             cardRevision?: CardRevision;
             reactionObservation?: string;
-            reactionReadStartedAt?: number;
             acknowledgements?: PostAcknowledgements;
           } & Partial<StoredPostReminder & StoredChannelMentions> => {
             const snapshot = stored.cards[index];
@@ -2664,7 +2663,6 @@ export async function openAccountRestConnection(
               pendingPostId: stored.pendingPostIds?.[post.id],
               reactions: reactions?.reactions,
               reactionObservation: reactions?.observation,
-              reactionReadStartedAt,
               acknowledgements: stored.acknowledgements[index] ?? undefined,
               ...stored.channelMentionSnapshots?.[post.id],
               ...(current.type === "reminder" && stored.reminders?.[index]),

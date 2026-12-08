@@ -11583,7 +11583,6 @@ test("a later signed thread page reconciles a quick reaction after its exact ref
         ...root,
         reactions: [peer],
         reactionObservation: "1020",
-        reactionReadStartedAt: signedReadStartedAt,
       },
     };
   });
@@ -11638,6 +11637,42 @@ test("a signed reaction list still reconciles the receipt when an overlapping Ch
   expect(shown.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
   expect(account.addOwnReaction).toHaveBeenCalledOnce();
   expect(account.verifySelectedPostReactions).toHaveBeenCalledOnce();
+});
+
+test("a signed reaction list reconciles the receipt while its channel row is unmounted", async () => {
+  const mine = fixtureReaction(root.id, "+1");
+  const peer = fixtureReaction(root.id, "wave", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [],
+  });
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.addOwnReaction.mockResolvedValue(mine);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Add reaction :+1:" }),
+  );
+  await shown.findByRole("button", { name: "Check" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("main", { name: "Design" });
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  await act(async () => account.publishReaction(root.id, [peer]));
+
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  const reopened = (await screen.findByText(root.message)).closest("article");
+  if (!reopened) throw Error("Missing reopened message");
+  const current = within(reopened);
+  await current.findByRole("button", { name: /^Reaction wave, 1\b/ });
+  expect(current.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+  expect(current.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
 });
 
 test("a cold standard catalog cannot offer an Add shortcut for an owned alias", async () => {

@@ -18,7 +18,6 @@ import { createPortal } from "react-dom";
 import { observeTextTooltipActivity } from "../controls/text-tooltip.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import { formatList } from "../entry/language.ts";
-import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import {
   ComposerEmojiPicker,
@@ -49,13 +48,7 @@ import "./published-post-reactions.css";
 type Reactions = NonNullable<ContextType<typeof PublishedReactions>>;
 type Post = Pick<
   LocalPost,
-  | "id"
-  | "channelId"
-  | "rootId"
-  | "type"
-  | "reactions"
-  | "reactionObservation"
-  | "reactionReadStartedAt"
+  "id" | "channelId" | "rootId" | "type" | "reactions" | "reactionObservation"
 >;
 type Source = { post: Post; surface: PostSurface };
 const empty: NonNullable<Post["reactions"]> = [];
@@ -692,45 +685,9 @@ function ReactionDetails({
   const activities = scope.badges(post.id);
   const operation = scope.operation(post.id);
   const changes = [...(activities?.values() ?? [])];
-  const hasConfirmation = changes.some(({ acknowledged }) => acknowledged);
   const recovery = changes.find(
     ({ pending, acknowledged }) => !pending && acknowledged?.recovery,
   )?.acknowledged?.recovery;
-  const acceptAcknowledgements = useEffectEvent(
-    (
-      signedReadStartedAt: number | undefined,
-      reaction?: ReactionPublication,
-    ) => {
-      if (
-        signedReadStartedAt === undefined ||
-        (reaction &&
-          BigInt(reaction.observation) <=
-            BigInt(post.reactionObservation ?? "0"))
-      )
-        return;
-      for (const { acknowledged } of changes) {
-        if (acknowledged && signedReadStartedAt > acknowledged.acknowledgedAt)
-          scope.observeAcknowledgement(post.id, acknowledged);
-      }
-    },
-  );
-  useLayoutEffect(() => {
-    if (!hasConfirmation) return;
-    acceptAcknowledgements(post.reactionReadStartedAt);
-    return scope.account.subscribeToChannelHistory(
-      post.channelId,
-      (_source, _posts, _order, signedReadStartedAt, reaction) => {
-        if (reaction?.postId === post.id)
-          acceptAcknowledgements(signedReadStartedAt, reaction);
-      },
-    );
-  }, [
-    hasConfirmation,
-    post.reactionReadStartedAt,
-    post.channelId,
-    post.id,
-    scope.account,
-  ]);
   const visibleBadges = [
     ...new Set([...badges.keys(), ...(activities?.keys() ?? [])]),
   ].flatMap((name) => {
