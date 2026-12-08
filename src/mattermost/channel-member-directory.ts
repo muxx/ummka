@@ -101,6 +101,7 @@ export async function readChannelMemberCandidates(
   signal?.throwIfAborted();
   if (!isMattermostId(teamId) || !isMattermostId(channelId))
     throw TypeError("Invalid Mattermost candidate scope.");
+  const requested = { ...query };
   try {
     const reply = await new ChannelsApi(config).getChannelRaw(
       { channelId },
@@ -122,7 +123,7 @@ export async function readChannelMemberCandidates(
     const { profiles, nextPage, nextCursor } = await readChannelProfiles(
       config,
       channelId,
-      query,
+      requested,
       signal,
       { teamId, groupConstrained: channel.groupConstrained ?? undefined },
     );
@@ -142,7 +143,7 @@ export async function readChannelMemberDirectory(
   const { profiles, ids, nextPage } = await readChannelProfiles(
     config,
     channelId,
-    query,
+    { ...query },
     signal,
   );
   const roles = new Map<

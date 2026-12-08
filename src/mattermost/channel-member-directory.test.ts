@@ -161,6 +161,32 @@ test("filters deactivated profiles and applies the exact channel's group constra
   });
 });
 
+test("candidate scope and continuation use the original page while selection changes", async () => {
+  const selection = { kind: "page" as const, page: 0 };
+  const { api, fetchApi } = config(
+    Array.from({ length: 100 }, (_, i) => profile(i)),
+    [],
+  );
+  fetchApi.mockImplementationOnce(async () => {
+    selection.page = 1;
+    return Response.json({
+      id: channel,
+      team_id: id(4),
+      type: "O",
+      delete_at: 0,
+    });
+  });
+  const result = await readChannelMemberCandidates(
+    api,
+    id(4),
+    channel,
+    selection,
+  );
+  const url = new URL(String(fetchApi.mock.calls[1][0]));
+  expect(url.searchParams.get("page")).toBe("0");
+  expect(result.nextPage).toBe(1);
+});
+
 test("rejects a stale team ID before browsing or searching candidates", async () => {
   const { api, fetchApi } = config([], []);
   for (const query of [
