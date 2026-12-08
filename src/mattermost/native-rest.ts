@@ -130,6 +130,7 @@ import { createChannelMembershipChanges } from "./channel-membership-changes.ts"
 import {
   type ChannelMemberAction,
   changeChannelMember,
+  readChannelMemberState,
 } from "./channel-membership-write.ts";
 import {
   type EmailInterval,
@@ -3107,6 +3108,15 @@ export async function openAccountRestConnection(
             active,
             historyChanges.sourceChanged,
           ),
+        signal,
+      );
+    },
+    readChannelMemberState(
+      address: { channelId: string; userId: string },
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) => readChannelMemberState(channels, address, active),
         signal,
       );
     },

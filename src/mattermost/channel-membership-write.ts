@@ -1,4 +1,7 @@
-import type { ChannelsApi } from "../../vendor/mattermost/index.js";
+import {
+  type ChannelsApi,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
 import { isMattermostId } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
 
@@ -33,10 +36,9 @@ export async function confirmedChannelMembership(
   return reply.raw.status === 200 && result?.status === "OK";
 }
 
-async function changeChannelAdmin(
+async function readAddressedMember(
   channels: ChannelsApi,
   address: Address,
-  admin: boolean,
   signal?: AbortSignal,
 ) {
   const member = await channels.getChannelMember(address, { signal });
@@ -47,6 +49,36 @@ async function changeChannelAdmin(
   ) {
     throw new TypeError("Mattermost returned a different channel member.");
   }
+  return member;
+}
+
+export async function readChannelMemberState(
+  channels: ChannelsApi,
+  address: Address,
+  signal?: AbortSignal,
+) {
+  if (!isMattermostId(address.channelId) || !isMattermostId(address.userId))
+    throw new TypeError("Invalid Mattermost channel member address.");
+  signal?.throwIfAborted();
+  try {
+    const member = await readAddressedMember(channels, address, signal);
+    return { kind: "member", admin: member.schemeAdmin === true } as const;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (!(error instanceof ResponseError) || error.response.status !== 404)
+      throw error;
+    await error.response.body?.cancel();
+    return { kind: "absent" } as const;
+  }
+}
+
+async function changeChannelAdmin(
+  channels: ChannelsApi,
+  address: Address,
+  admin: boolean,
+  signal?: AbortSignal,
+) {
+  const member = await readAddressedMember(channels, address, signal);
   if (member.schemeGuest === true || member.schemeUser !== true) return false;
   const reply = await channels.updateChannelMemberSchemeRolesRaw(
     {

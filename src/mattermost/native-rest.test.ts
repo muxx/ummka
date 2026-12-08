@@ -2105,6 +2105,7 @@ test("opens a native account by installation and user ID", async () => {
     "readChannelMemberCandidates",
     "readChannelMemberCount",
     "readChannelMemberDirectory",
+    "readChannelMemberState",
     "readChannelNotifications",
     "readChannelTimezoneCount",
     "readChannelWindow",
