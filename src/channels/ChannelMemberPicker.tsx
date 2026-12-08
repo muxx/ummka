@@ -68,6 +68,7 @@ export function ChannelMemberPicker({
   const [unknown, setUnknown] = useState(new Set<string>());
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const cursors = useRef(new Map<number, string>());
   const term = query.trim();
   const reading = useChannelListPages({
     channelId,
@@ -79,9 +80,17 @@ export function ChannelMemberPicker({
       const result = await account.readChannelMemberCandidates(
         teamId,
         channelId,
-        term ? { kind: "search", term } : { kind: "page", page },
+        term
+          ? { kind: "search", term }
+          : { kind: "page", page, cursor: cursors.current.get(page) },
         signal,
       );
+      signal.throwIfAborted();
+      if (!term) {
+        if (page === 0) cursors.current.clear();
+        if (result.nextPage !== null && result.nextCursor)
+          cursors.current.set(result.nextPage, result.nextCursor);
+      }
       return { page, rows: result.profiles, next: result.nextPage };
     },
   });
