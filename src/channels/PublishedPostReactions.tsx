@@ -76,10 +76,9 @@ function useReactionParticipants(
     viewingProfile = false,
   }: { name: string | undefined; open: boolean; viewingProfile?: boolean },
 ) {
-  const { account, loadParticipants, userId } = scope;
+  const { account, connectivity, loadParticipants, userId } = scope;
   const { channelId, id: postId, reactions } = post;
   const online = scope.getAccess(channelId)?.online === true;
-  const connectivity = useMemo(() => ({ online }), [online]);
   const authors = authorsFor(account);
   const view = useMemo(
     () => ({ account, postId, open, pending: new Set<string>() }),
@@ -102,9 +101,13 @@ function useReactionParticipants(
   const select = useMemo(() => authors.select(lookupIds), [authors, lookupIds]);
   const profiles = useSyncExternalStore(authors.subscribe, select);
   const query = useMemo(
-    () => ({ channelId, name, connectivity, view }),
-    [channelId, name, connectivity, view],
+    () => ({ channelId, name, connectivity, view, viewingProfile }),
+    [channelId, name, connectivity, view, viewingProfile],
   );
+  const lastSelection = useRef<{
+    query: typeof query;
+    ids: ReadonlySet<string>;
+  } | null>(null);
   const [unresolved, setUnresolved] = useState<{
     account: typeof account;
     postId: string;
@@ -115,8 +118,12 @@ function useReactionParticipants(
       ? unresolved.ids
       : undefined;
   const settleRead = useEffectEvent(
-    (started: typeof query, covered: readonly string[]): void => {
-      if (activeView.current !== started.view) return;
+    (
+      source: typeof view,
+      dispatched: typeof connectivity,
+      covered: readonly string[],
+    ): void => {
+      if (activeView.current !== source) return;
       const loaded = authors.select(covered)();
       const present = new Set((reactions ?? empty).map((row) => row.userId));
       setUnresolved((current) => {
@@ -131,7 +138,7 @@ function useReactionParticipants(
         }
         return { account, postId, ids };
       });
-      if (online && started.connectivity !== connectivity && !viewingProfile)
+      if (online && dispatched !== connectivity && !viewingProfile)
         readParticipants(covered);
     },
   );
@@ -154,9 +161,9 @@ function useReactionParticipants(
         missing,
       )) {
         for (const id of covered) pending.add(id);
-        void read.then(() => {
+        void read.then((dispatched) => {
           for (const id of covered) pending.delete(id);
-          settleRead(started, covered);
+          settleRead(started.view, dispatched, covered);
         });
       }
     },
@@ -165,15 +172,22 @@ function useReactionParticipants(
     activeView.current = view.open ? view : null;
     return () => {
       activeView.current = null;
+      lastSelection.current = null;
       authors.pin(view, []);
     };
   }, [authors, view]);
   useLayoutEffect(() => {
     if (!query.view.open) return;
     authors.pin(query.view, lookupIds);
-    if (!viewingProfile && query.name !== undefined)
-      readParticipants(lookupIds);
-  }, [authors, lookupIds, query, viewingProfile]);
+    if (query.viewingProfile || query.name === undefined) return;
+    const previous = lastSelection.current;
+    lastSelection.current = { query, ids: new Set(lookupIds) };
+    readParticipants(
+      previous?.query === query
+        ? lookupIds.filter((id) => !previous.ids.has(id))
+        : lookupIds,
+    );
+  }, [authors, lookupIds, query]);
 
   return {
     ids,

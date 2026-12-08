@@ -11244,6 +11244,11 @@ test("the roster counts completed lookups while a different request is still pen
   );
   expect(laterReads).toHaveLength(1);
   expect(laterReads[0][0].ids).toEqual([later.userId]);
+  expect(
+    account.refreshSavedProfiles.mock.calls.filter(([{ ids }]) =>
+      ids.includes(foreign),
+    ),
+  ).toHaveLength(1);
   expect(await roster.findByText("2 more")).toBeTruthy();
   await act(async () => pending.resolve([person]));
   expect(
@@ -11366,12 +11371,13 @@ test("an offline reaction keeps its anonymous count while the saved profile is r
 });
 
 test.each([
-  { finish: "before", found: true },
-  { finish: "after", found: true },
-  { finish: "after", found: false },
+  { finish: "before", found: true, reopen: false },
+  { finish: "after", found: true, reopen: false },
+  { finish: "after", found: false, reopen: false },
+  { finish: "after", found: true, reopen: true },
 ] as const)(
-  "an open roster retries once when the old profile lookup finishes $finish reconnect (profile found: $found)",
-  async ({ finish, found }) => {
+  "a roster retries once when the old profile lookup finishes $finish reconnect (profile found: $found, reopened: $reopen)",
+  async ({ finish, found, reopen }) => {
     const person = channelProfile({
       id: foreign,
       username: "returning-reactor",
@@ -11392,15 +11398,20 @@ test.each([
       name: "Reaction heart, 1",
     });
     fireEvent.contextMenu(counter);
-    const roster = within(
-      await screen.findByRole("dialog", { name: "Reaction participants" }),
-    );
+    const roster = () =>
+      within(screen.getByRole("dialog", { name: "Reaction participants" }));
     await waitFor(() => expect(requests).toBe(1));
+    if (reopen)
+      fireEvent.click(roster().getByRole("button", { name: "Close" }));
     await act(async () => account.setOnline(false));
     const fail = () =>
       act(async () => pending.reject(new TypeError("Network unavailable")));
     if (finish === "before") await fail();
     await act(async () => account.setOnline(true));
+    if (reopen)
+      fireEvent.contextMenu(
+        await screen.findByRole("button", { name: "Reaction heart, 1" }),
+      );
     if (finish === "after") {
       expect(requests).toBe(1);
       await fail();
@@ -11409,12 +11420,12 @@ test.each([
     await waitFor(() => expect(requests).toBe(2));
     if (found) {
       expect(
-        await roster.findByRole("button", {
+        await roster().findByRole("button", {
           name: "returning-reactor @returning-reactor",
         }),
       ).toBeTruthy();
     } else {
-      expect(await roster.findByText("1 more")).toBeTruthy();
+      expect(await roster().findByText("1 more")).toBeTruthy();
       expect(requests).toBe(2);
     }
   },

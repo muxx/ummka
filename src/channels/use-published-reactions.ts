@@ -99,8 +99,9 @@ type Overlay = (Source & { key: object }) &
     | { kind: "participants"; name?: string }
   );
 
+type ReactionConnectivity = { account: WorkspaceConnection; online: boolean };
 type ParticipantRead = {
-  pending: Promise<void>;
+  pending: Promise<ReactionConnectivity>;
   channels: Set<string>;
 };
 
@@ -224,6 +225,7 @@ export const PublishedReactions = createContext<ReturnType<
 
 export function usePublishedReactions({
   account,
+  online,
   userId,
   language,
   route,
@@ -235,6 +237,7 @@ export function usePublishedReactions({
   sessionIssue,
 }: {
   account: WorkspaceConnection;
+  online: boolean;
   userId: string;
   language: EntryLanguage;
   route: string;
@@ -253,6 +256,8 @@ export function usePublishedReactions({
   const current = useRef<typeof presentation | null>(null);
   const owner = useRef<Owner | null>(null);
   const accessFor = useRef(getAccess);
+  const connectivity = useMemo(() => ({ account, online }), [account, online]);
+  const connectivityFor = useRef(connectivity);
   const [operations, setOperations] = useState<ReadonlyMap<string, Operation>>(
     () => new Map(),
   );
@@ -287,7 +292,8 @@ export function usePublishedReactions({
   );
   useLayoutEffect(() => {
     accessFor.current = getAccess;
-  }, [getAccess]);
+    connectivityFor.current = connectivity;
+  }, [getAccess, connectivity]);
   useLayoutEffect(() => {
     current.current = presentation;
     return () => {
@@ -704,7 +710,7 @@ export function usePublishedReactions({
 
   const loadParticipants = useCallback(
     (channelId: string, ids: readonly string[]) => {
-      const reads = new Map<Promise<void>, string[]>();
+      const reads = new Map<Promise<ReactionConnectivity>, string[]>();
       const active = owner.current;
       if (active?.account !== account || active.lifetime.signal.aborted)
         return reads;
@@ -721,7 +727,8 @@ export function usePublishedReactions({
         else newIds.push(id);
       }
       for (const batch of visibleProfileBatches(newIds)) {
-        const pending: Promise<void> = (async () => {
+        const pending: Promise<ReactionConnectivity> = (async () => {
+          let dispatched = connectivity;
           try {
             await prepareSavedAuthors(
               account,
@@ -742,7 +749,8 @@ export function usePublishedReactions({
                 ids.push(id);
               } else participantReads.delete(id);
             }
-            if (!ids.length) return;
+            if (!ids.length) return dispatched;
+            dispatched = connectivityFor.current;
             const read = authors.begin(ids);
             try {
               const profiles = await account.refreshSavedProfiles(
@@ -762,13 +770,14 @@ export function usePublishedReactions({
               read.stop();
             }
           } catch (error) {
-            if (signal.aborted) return;
+            if (signal.aborted) return dispatched;
             const issue = workspaceFailure(error, "network");
             if (issue === "session" || issue === "unauthorized") {
               authors.close();
               sessionIssue(issue);
             }
           }
+          return dispatched;
         })().finally(() => {
           for (const id of batch)
             if (participantReads.get(id)?.pending === pending)
@@ -786,11 +795,12 @@ export function usePublishedReactions({
       }
       return reads;
     },
-    [account, sessionIssue],
+    [account, connectivity, sessionIssue],
   );
 
   return {
     userId,
+    connectivity,
     language,
     text,
     account,
