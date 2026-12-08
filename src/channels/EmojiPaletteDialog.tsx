@@ -60,7 +60,6 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
   const room = side ? lowerEdge - top - 2 * margin : up ? above : below;
   const paneHeight = Math.max(0, Math.min(maxHeight, room));
   modal.toggleAttribute("data-short", paneHeight < (form ? 240 : 160));
-  modal.toggleAttribute("data-dense", Boolean(form && paneHeight < 160));
   let start = bounds.left;
   let end = right - margin;
   if (form && (side || up)) {
