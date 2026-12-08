@@ -124,6 +124,7 @@ import {
   correctTeamIconVersion,
 } from "./team-icon-correction.ts";
 import {
+  correctTeamMemberBatch,
   correctTeamMemberRequest,
   correctTeamMemberSchemeRolesRequest,
 } from "./team-member-correction.ts";
@@ -641,6 +642,11 @@ export function buildSpecification(
       paths[path][method] = correctChannelPrivacy(
         operation,
         read("channels-12.1.0.yaml"),
+      );
+    else if (id === "GetTeamMembersByIds")
+      paths[path][method] = correctTeamMemberBatch(
+        operation,
+        read("teams-12.1.0.yaml"),
       );
     else if (id === "UpdateTeamMemberSchemeRoles")
       paths[path][method] = correctTeamMemberSchemeRolesRequest(

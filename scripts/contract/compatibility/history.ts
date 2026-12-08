@@ -2304,6 +2304,7 @@ await checkTeamMemberRoles(
   reader.id,
   token,
   user.id,
+  observer.id,
   version,
 );
 

@@ -89,6 +89,8 @@ patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/model-array-map.pa
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/boolean-literal.patch
 # Enforce the schema's minimum length before sending a required string query.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/query-min-length.patch
+# Enforce the minimum length of selected REST body arrays.
+patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/body-min-items.patch
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" generate -g typescript-fetch \
     -i "$work/openapi.json" -o "$work/client" -t "$work/templates" --additional-properties=importFileExtension=.js
 strict_tsc() {

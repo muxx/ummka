@@ -5,6 +5,7 @@ import {
   ChannelsApi,
   Configuration,
   instanceOfUpdateTeamMemberSchemeRolesRequest,
+  RequiredError,
   ResponseError,
   SharedChannelsApi,
   TeamsApi,
@@ -130,6 +131,31 @@ test("validates the generated team role request when decoding its wire shape", (
       TypeError,
     );
   }
+});
+
+test("the generated team membership batch rejects an empty request before sending it", async () => {
+  const requests: string[] = [];
+  const api = new TeamsApi(
+    new Configuration({
+      basePath: "https://fixture.test",
+      fetchApi: async (url) => {
+        requests.push(String(url));
+        return Response.json([]);
+      },
+    }),
+  );
+  await assert.rejects(
+    api.getTeamMembersByIds({ teamId, requestBody: [] }),
+    RequiredError,
+  );
+  assert.deepEqual(requests, []);
+  assert.deepEqual(
+    await api.getTeamMembersByIds({ teamId, requestBody: [userId] }),
+    [],
+  );
+  assert.deepEqual(requests, [
+    `https://fixture.test/api/v4/teams/${teamId}/members/ids`,
+  ]);
 });
 
 test("changes a single team membership under the installation prefix", async (t) => {

@@ -13,6 +13,7 @@ export async function checkTeamMemberRoles(
   userId: string,
   adminToken: string,
   adminId: string,
+  outsideId: string,
   version: string,
 ) {
   const teams = new TeamsApi(admin);
@@ -61,9 +62,22 @@ export async function checkTeamMemberRoles(
           schemeGuest: false,
         },
   );
+  const emptyRequest = await fetch(
+    `${admin.basePath}/api/v4/teams/${teamId}/members/ids`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+      },
+      body: "[]",
+    },
+  );
+  assert.equal(emptyRequest.status, 400);
+  await emptyRequest.body?.cancel();
   const directory = await ordinary.getTeamMembersByIds({
     teamId,
-    requestBody: [adminId, userId],
+    requestBody: [adminId, outsideId, userId],
   });
   assert.equal(directory.length, 2);
   assert.deepEqual(
@@ -73,6 +87,10 @@ export async function checkTeamMemberRoles(
   assert.deepEqual(
     directory.find((row) => row.userId === userId),
     initial,
+  );
+  assert.deepEqual(
+    await ordinary.getTeamMembersByIds({ teamId, requestBody: [outsideId] }),
+    [],
   );
   const target = (
     admin: boolean,

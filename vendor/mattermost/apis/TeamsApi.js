@@ -142,6 +142,9 @@ export class TeamsApi extends runtime.BaseAPI {
         return await response.value();
     }
     async getTeamMembersByIdsRequestOpts(requestParameters) {
+        if (!Array.isArray(requestParameters['requestBody']) || requestParameters['requestBody'].length < 1) {
+            throw new runtime.RequiredError('requestBody', 'Parameter "requestBody" requires at least 1 item(s).');
+        }
         if (requestParameters['teamId'] == null) {
             throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling getTeamMembersByIds().');
         }
