@@ -127,7 +127,7 @@ export function listSeparator(
   if (index === 0) return "";
   if (index < length - 1) return ", ";
   if (language === "ru") return kind === "or" ? " или " : " и ";
-  return (length > 2 ? ", " : " ") + kind + " ";
+  return `${length > 2 ? ", " : " "}${kind} `;
 }
 
 export function formatList(

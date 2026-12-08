@@ -64,14 +64,12 @@ afterEach(() => {
   delete document.documentElement.dataset.appearancePreference;
 });
 test("renders sign-in methods on WebViews without Intl.ListFormat", () => {
-  const descriptor = Object.getOwnPropertyDescriptor(Intl, "ListFormat")!;
-  try {
-    Object.defineProperty(Intl, "ListFormat", { value: undefined });
-    mount();
-    expect(screen.getByRole("button", { name: "GitLab" })).toBeDefined();
-  } finally {
-    Object.defineProperty(Intl, "ListFormat", descriptor);
-  }
+  vi.stubGlobal(
+    "Intl",
+    Object.create(Intl, { ListFormat: { value: undefined } }),
+  );
+  mount();
+  expect(screen.getByRole("button", { name: "GitLab" })).toBeDefined();
 });
 test("opens a server-advertised provider and rereads the account after success", async () => {
   signIn.mockResolvedValue("a".repeat(26));
