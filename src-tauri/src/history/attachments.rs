@@ -54,10 +54,58 @@ pub(crate) fn text_document(
             .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("csv"))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+pub(crate) enum VideoType {
+    #[serde(rename = "video/mp4")]
+    Mp4,
+    #[serde(rename = "video/quicktime")]
+    Mov,
+    #[serde(rename = "video/webm")]
+    Webm,
+    #[serde(rename = "video/ogg")]
+    Ogg,
+}
+
+impl VideoType {
+    pub(crate) fn mime(self) -> &'static str {
+        match self {
+            Self::Mp4 => "video/mp4",
+            Self::Mov => "video/quicktime",
+            Self::Webm => "video/webm",
+            Self::Ogg => "video/ogg",
+        }
+    }
+    pub(crate) fn matches(self, mime: Option<&str>, ext: Option<&str>, name: Option<&str>) -> bool {
+        let mime = mime
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim();
+        if !mime.is_empty() && !mime.eq_ignore_ascii_case("application/octet-stream") {
+            return mime.eq_ignore_ascii_case(self.mime())
+                || (self == Self::Mp4 && mime.eq_ignore_ascii_case("video/x-m4v"));
+        }
+        let ext = ext
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .or_else(|| name?.rsplit_once('.').map(|(_, e)| e))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        matches!(
+            (self, ext.as_str()),
+            (Self::Mp4, "mp4" | "m4v")
+                | (Self::Mov, "mov")
+                | (Self::Webm, "webm")
+                | (Self::Ogg, "ogv")
+        )
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AttachmentFormat {
     Original,
     TextDocument,
+    Video(VideoType),
 }
 
 impl AttachmentFormat {
@@ -67,7 +115,11 @@ impl AttachmentFormat {
         extension: Option<&str>,
         name: Option<&str>,
     ) -> bool {
-        self == Self::Original || text_document(mime, extension, name)
+        match self {
+            Self::Original => true,
+            Self::TextDocument => text_document(mime, extension, name),
+            Self::Video(ty) => ty.matches(mime, extension, name),
+        }
     }
 }
 

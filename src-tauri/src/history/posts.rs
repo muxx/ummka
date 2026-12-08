@@ -154,7 +154,7 @@ pub enum ChannelEventDetails {
     },
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum DocumentAccess {
     Denied,
     NeedsDescriptor,
@@ -180,6 +180,14 @@ impl AttachmentRequest {
     pub(super) fn access(
         &self,
         tx: &rusqlite::Transaction<'_>,
+    ) -> rusqlite::Result<DocumentAccess> {
+        self.evaluate(tx, true)
+    }
+
+    fn evaluate(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        check_channel_deletions: bool,
     ) -> rusqlite::Result<DocumentAccess> {
         let post = self.post.as_deref();
         let file = &self.file;
@@ -211,7 +219,8 @@ impl AttachmentRequest {
         let root = local.as_ref().and_then(|p| p.root_id.as_deref());
         if descriptor_channel.is_some_and(|c| c != channel)
             || denied.is_some_and(|order| order > opened)
-            || last_channel_invalidation(tx, channel)?.is_some_and(|order| order > opened)
+            || (check_channel_deletions
+                && last_channel_invalidation(tx, channel)?.is_some_and(|order| order > opened))
             || channel_post_revoked(tx, channel, id, root)?
         {
             return Ok(DocumentAccess::Denied);
@@ -1293,6 +1302,25 @@ impl AccountHistory {
         request: &AttachmentRequest,
     ) -> Result<DocumentAccess, HistoryError> {
         self.read(|tx| request.access(tx))
+    }
+
+    pub(crate) fn video_access_is_current(
+        &mut self,
+        request: &AttachmentRequest,
+        grant: &DocumentAccess,
+    ) -> Result<bool, HistoryError> {
+        self.read(|tx| {
+            if request.post.is_none() {
+                return Ok(request.access(tx)? == *grant);
+            }
+            // A post-backed stream checks its own row, root, file and permissions
+            // on every range. Deleting a different post does not revoke that stream.
+            let current = request.evaluate(tx, false)?;
+            Ok(matches!((grant, current),
+                (DocumentAccess::Granted { channel, membership, .. },
+                 DocumentAccess::Granted { channel: now, membership: revision, .. })
+                    if *channel == now && *membership == revision))
+        })
     }
 
     pub(crate) fn card_image_visibility(

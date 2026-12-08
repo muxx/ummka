@@ -31,11 +31,29 @@ impl SystemLocation {
     pub(super) async fn open(
         &self,
         source: Arc<SelectedDocument>,
+        start: Option<u64>,
     ) -> Result<OpenedDocument, DocumentUnavailable> {
         let (file, offset, declared, asset) = bridge::open(&self.0).await?;
         tokio::task::spawn_blocking(move || {
-            let (reader, length) = open_region(file, offset, declared, source.info.size)
-                .map_err(|_| DocumentUnavailable)?;
+            let (offset, declared, reported) = match start {
+                None => (offset, declared, source.info.size),
+                Some(start) => {
+                    let meta = file.metadata().map_err(|_| DocumentUnavailable)?;
+                    if !meta.is_file() {
+                        return Err(DocumentUnavailable);
+                    }
+                    // A provider can expose just one asset inside a larger backing file.
+                    let available = meta.len().checked_sub(offset).ok_or(DocumentUnavailable)?;
+                    let length = declared.unwrap_or(available);
+                    if length > available || source.info.size.is_some_and(|size| size != length) {
+                        return Err(DocumentUnavailable);
+                    }
+                    let remaining = length.checked_sub(start).ok_or(DocumentUnavailable)?;
+                    (offset + start, Some(remaining), None)
+                }
+            };
+            let (reader, length) =
+                open_region(file, offset, declared, reported).map_err(|_| DocumentUnavailable)?;
             let reader = CheckedReader {
                 reader,
                 asset,

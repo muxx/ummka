@@ -14,11 +14,20 @@ import "./media-viewer.css";
 
 export const MediaDownloads = createContext(true);
 
-type Icon = "download" | "close" | "next" | "previous" | "message";
+type Icon =
+  | "download"
+  | "close"
+  | "next"
+  | "previous"
+  | "message"
+  | "expand"
+  | "contract";
 export function MediaMark({ icon }: { icon: Icon }) {
   const paths = {
     message:
       "M20 3H4a1 1 0 0 0-1 1v15l4-3h13a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1ZM7 8h10M7 12h6",
+    expand: "M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",
+    contract: "M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5",
     download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
     close: "m6 6 12 12M18 6 6 18",
     next: "m9 5 7 7-7 7",
@@ -189,6 +198,7 @@ export function MediaHeader({
 }
 
 export type GalleryStep = {
+  mixedMedia?: boolean;
   previous?: () => void;
   next?: () => void;
   index: number;
@@ -365,32 +375,50 @@ export function ImageStage({
       <div className="media-stage" ref={stage}>
         {children}
       </div>
-      {step &&
-        (["previous", "next"] as const).map(
-          (icon) =>
-            step[icon] && (
-              <button
-                className={`media-action media-step ${icon}`}
-                aria-keyshortcuts={
-                  icon === "previous" ? "ArrowLeft" : "ArrowRight"
-                }
-                key={icon}
-                type="button"
-                aria-label={
-                  language === "ru"
-                    ? icon === "next"
-                      ? "Следующее изображение"
-                      : "Предыдущее изображение"
-                    : icon === "next"
-                      ? "Next image"
-                      : "Previous image"
-                }
-                onClick={step[icon]}
-              >
-                <MediaMark icon={icon} />
-              </button>
-            ),
-        )}
+      <GallerySteps step={step} language={language} />
     </>
+  );
+}
+
+export function GallerySteps({
+  step,
+  language,
+}: {
+  step?: GalleryStep;
+  language: EntryLanguage;
+}) {
+  return (
+    step &&
+    (["previous", "next"] as const).map(
+      (icon) =>
+        step[icon] && (
+          <button
+            className={`media-action media-step ${icon}`}
+            aria-keyshortcuts={icon === "previous" ? "ArrowLeft" : "ArrowRight"}
+            key={icon}
+            type="button"
+            aria-label={
+              step.mixedMedia
+                ? language === "ru"
+                  ? icon === "next"
+                    ? "Следующий файл"
+                    : "Предыдущий файл"
+                  : icon === "next"
+                    ? "Next file"
+                    : "Previous file"
+                : language === "ru"
+                  ? icon === "next"
+                    ? "Следующее изображение"
+                    : "Предыдущее изображение"
+                  : icon === "next"
+                    ? "Next image"
+                    : "Previous image"
+            }
+            onClick={step[icon]}
+          >
+            <MediaMark icon={icon} />
+          </button>
+        ),
+    )
   );
 }

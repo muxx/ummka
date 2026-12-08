@@ -1833,6 +1833,75 @@ test("Linux refreshes the signed post before reopening a rejoined team's documen
   }
 });
 
+test("video opening shares a deadline with the signed post refresh and retains successful streams", async () => {
+  vi.useFakeTimers();
+  ipc.mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  const caller = new AbortController();
+  const postId = "p".repeat(26);
+  const fileId = "f".repeat(26);
+  const channel = "c".repeat(26);
+  let refresh = true;
+  let operation = 0;
+  ipc.mockImplementation(async (command) => {
+    if (command === "prepare_message_media") return ++operation;
+    if (command === "open_message_video") {
+      if (refresh) throw { refreshPost: channel };
+      return { path: "video-path", local: true };
+    }
+    if (command === "begin_channel_history_load") return 12;
+  });
+  const get = vi
+    .spyOn(PostsApi.prototype, "getPost")
+    .mockImplementation(async (_params, init) => {
+      const signal = (init as RequestInit).signal;
+      if (!signal) throw Error("missing video refresh signal");
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    });
+  const open = () =>
+    account.openMessageVideo?.(
+      postId,
+      fileId,
+      "video/mp4",
+      true,
+      caller.signal,
+    );
+  try {
+    const stalled = expect(open()).rejects.toBeDefined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await stalled;
+    expect(ipc).toHaveBeenCalledWith("close_message_media", {
+      rid: 9,
+      operation: 1,
+    });
+    refresh = false;
+    await expect(open()).resolves.toMatchObject({ local: true });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(ipc).not.toHaveBeenCalledWith("close_message_media", {
+      rid: 9,
+      operation: 2,
+    });
+    caller.abort();
+    expect(ipc).toHaveBeenCalledWith("close_message_media", {
+      rid: 9,
+      operation: 2,
+    });
+  } finally {
+    get.mockRestore();
+    await account.close();
+    vi.useRealTimers();
+  }
+});
+
 test("a metadata refusal releases the signed exchange before the viewer closes", async () => {
   const postId = "p".repeat(26);
   const channelId = "c".repeat(26);
@@ -2013,6 +2082,7 @@ test("opens a native account by installation and user ID", async () => {
     "openCardImageView",
     "openDraftFileWorkspace",
     "openDraftPreview",
+    "openMessageVideo",
     ...(process.env.TAURI_ENV_PLATFORM === "android"
       ? ["openOriginalInViewer"]
       : []),

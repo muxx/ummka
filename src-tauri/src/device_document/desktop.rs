@@ -76,11 +76,12 @@ impl SystemLocation {
     pub(super) async fn open(
         &self,
         source: Arc<SelectedDocument>,
+        start: u64,
     ) -> Result<OpenedDocument, DocumentUnavailable> {
         let path = path(&self.locator)?;
         let original = self.original.clone();
         tokio::task::spawn_blocking(move || {
-            let (file, meta) = read_file(&path)?;
+            let (mut file, meta) = read_file(&path)?;
             let selected = original.metadata().map_err(|_| DocumentUnavailable)?;
             if selected.dev() != meta.dev()
                 || selected.ino() != meta.ino()
@@ -88,9 +89,13 @@ impl SystemLocation {
             {
                 return Err(DocumentUnavailable);
             }
+            if start > 0 {
+                std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(start))
+                    .map_err(|_| DocumentUnavailable)?;
+            }
             Ok(OpenedDocument {
                 reader: Box::pin(tokio::fs::File::from_std(file)),
-                length: source.info.size,
+                length: Some(meta.len().saturating_sub(start)),
                 _source: source,
             })
         })

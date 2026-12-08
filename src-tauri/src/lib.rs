@@ -84,6 +84,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
     let builder = builder.manage(window_chrome::WindowChrome::default());
     let sessions = sessions::AccountSessions::for_application(context.config().identifier.clone());
     builder
+        .register_asynchronous_uri_scheme_protocol("ummka-video", rest_ipc::media::video::serve)
         .register_asynchronous_uri_scheme_protocol("ummka-image", rest_ipc::image_resource::serve)
         .plugin(
             tauri_plugin_opener::Builder::new()
@@ -130,6 +131,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::media::close_message_media,
             #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
             rest_ipc::media::save::save_message_media,
+            rest_ipc::media::video::open_message_video,
             rest_ipc::media::read_message_document,
             rest_ipc::image_resource::grant_image_source,
             rest_ipc::image_resource::image_source_result,

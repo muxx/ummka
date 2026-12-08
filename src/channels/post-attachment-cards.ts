@@ -109,13 +109,38 @@ function textFormat(file: PublishedFile) {
   if (file.mimeType === "text/csv") return "csv";
 }
 
+export function videoMime(file: PublishedFile) {
+  if (file.archived) return;
+  const type = file.mimeType?.split(";")[0].trim().toLowerCase();
+  if (type && type !== "application/octet-stream") {
+    if (type === "video/x-m4v") return "video/mp4";
+    return ["video/mp4", "video/quicktime", "video/webm", "video/ogg"].includes(
+      type,
+    )
+      ? type
+      : undefined;
+  }
+  switch (fileExtension(file)) {
+    case "mp4":
+    case "m4v":
+      return "video/mp4";
+    case "mov":
+      return "video/quicktime";
+    case "webm":
+      return "video/webm";
+    case "ogv":
+      return "video/ogg";
+  }
+}
 type PreviewHost = {
+  openMessageVideo?: unknown;
   canDecodeAttachments: boolean;
   readMessageDocument?: unknown;
   saveMessageFile?: unknown;
 };
 
 export function filePreview(file: PublishedFile, host: PreviewHost) {
+  if (host.openMessageVideo && videoMime(file)) return "video";
   if (host.canDecodeAttachments && isPicture(file)) return "picture";
   if (host.canDecodeAttachments && isReadablePdf(file)) return "pdf";
   return host.readMessageDocument ? textFormat(file) : undefined;
@@ -128,7 +153,9 @@ export function canOpenAttachment(file: PublishedFile, host: PreviewHost) {
       filePreview(file, host) ||
       (!file.mimeType &&
         !fileExtension(file) &&
-        (host.canDecodeAttachments || host.readMessageDocument)),
+        (host.canDecodeAttachments ||
+          host.readMessageDocument ||
+          host.openMessageVideo)),
   );
 }
 

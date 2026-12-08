@@ -85,6 +85,7 @@ fn main() {
         "prepare_message_media",
         "close_message_media",
         "save_message_media",
+        "open_message_video",
         "read_message_document",
         "prepare_file_export",
         "save_attachment",
@@ -270,7 +271,8 @@ fn main() {
             )
             .plugin(
                 "system-bars",
-                tauri_build::InlinedPlugin::new().commands(&["set_dark_icons"]),
+                tauri_build::InlinedPlugin::new()
+                    .commands(&["set_dark_icons", "set_video_fullscreen"]),
             )
             .plugin(
                 "clipboard-policy",

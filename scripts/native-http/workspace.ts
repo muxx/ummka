@@ -43,6 +43,7 @@ const team = "Team0123456789012345678901";
 const town = "c".repeat(26);
 const townFile = "h".repeat(26);
 const replyFile = "g".repeat(26);
+const replyVideo = "v".repeat(26);
 const earlierReplyId = "n".repeat(26);
 const design = systemChannel;
 const member = "f".repeat(26);
@@ -467,6 +468,26 @@ export async function respondToWorkspace(
       name: id,
       value: "true",
     }));
+  if (path === `files/${replyVideo}`) {
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    const match = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
+    assert.ok(match);
+    const bytes = await readFile(
+      new URL("./fixtures/clip.mp4", import.meta.url),
+    );
+    const start = Number(match[1]);
+    const end = Math.min(Number(match[2]), bytes.length - 1);
+    assert.ok(start <= end);
+    res
+      .writeHead(206, {
+        "Content-Type": "video/mp4",
+        "Content-Range": `bytes ${start}-${end}/${bytes.length}`,
+        "Content-Length": end - start + 1,
+      })
+      .end(bytes.subarray(start, end + 1));
+    return "published-reply-video";
+  }
   if (
     path === `files/${replyFile}/preview` ||
     path === `files/${replyFile}/thumbnail` ||
@@ -768,7 +789,7 @@ export async function respondToWorkspace(
           `| [Denied published message](/system-post-check/browser/pl/${deniedPost}) |`,
         ].join("\n")
       : "Reply visible only inside Town’s thread\n\n| Reply col |\n| :- |\n| First | **Exact overflow cell** |",
-    file_ids: [replyFile],
+    file_ids: systemLinks ? [replyFile] : [replyFile, replyVideo],
     ...(systemLinks
       ? {
           props: {
@@ -796,6 +817,9 @@ export async function respondToWorkspace(
           size: Buffer.from(emojiCatalogPng.prefix, "base64").length,
           mime_type: "image/png",
         },
+        ...(systemLinks
+          ? []
+          : [{ id: replyVideo, name: "clip.mp4", mime_type: "video/mp4" }]),
       ],
     },
   };

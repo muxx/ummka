@@ -335,6 +335,10 @@ async fn respond(stream: &mut Transfer, body: &str) {
 
 impl Server {
     async fn request(&self, path: &str) -> Transfer {
+        self.request_headers(path).await.0
+    }
+
+    async fn request_headers(&self, path: &str) -> (Transfer, String) {
         let (stream, _) = self.listener.accept().await.unwrap();
         let mut input = BufReader::new(self.tls.accept(stream).await.unwrap());
         let mut request = String::new();
@@ -347,7 +351,7 @@ impl Server {
                 .to_ascii_lowercase()
                 .contains("\r\nauthorization: bearer media-fixture\r\n")
         );
-        input.into_inner()
+        (input.into_inner(), request)
     }
 
     async fn describe(&self, post: &str) {
@@ -785,4 +789,147 @@ async fn moved_private_channel_documents_follow_the_new_team_after_sidebar_clean
             assert!(matches!(offline, Err(Error::Unavailable)));
         }
     }
+}
+
+#[tokio::test]
+async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() {
+    use crate::rest::video::BLOCK;
+    use tauri::http::{StatusCode, header};
+    let (f, server) = network_fixture().await;
+    f.store_post(
+        1,
+        Some(ROOT),
+        json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"screen.mp4","mimeType":"video/mp4"}]}),
+    )
+    .await;
+    let size = 5 * BLOCK + 33;
+    let serve = |start: u64, byte: u8| {
+        let server = &server;
+        async move {
+            let (mut socket, request) = server.request_headers(&format!("files/{FILE}")).await;
+            let end = start + BLOCK - 1;
+            assert!(
+                request
+                    .to_ascii_lowercase()
+                    .contains(&format!("\r\nrange: bytes={start}-{end}\r\n"))
+            );
+            let last = end.min(size - 1);
+            let len = (last - start + 1) as usize;
+            socket.write_all(format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{last}/{size}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+            socket.write_all(&vec![byte; len]).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    };
+    let operation = f.operation();
+    let file = serde_json::from_value(
+        json!({"postId":POST,"fileId":FILE,"mime":"video/mp4","online":true}),
+    )
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let first = async {
+            #[cfg(target_os = "android")]
+            respond(
+                &mut server.request("config/client?format=old").await,
+                r#"{"EnableMobileFileDownload":"true"}"#,
+            )
+            .await;
+            serve(0, b'A').await;
+        };
+        let (grant, ()) = tokio::join!(
+            video::open_message_video(f.view(), f.rid, operation, file),
+            first
+        );
+        grant.unwrap();
+        let owner = session(&f.view(), f.rid).unwrap();
+        let action = owner
+            .open_resources()
+            .unwrap()
+            .get::<MediaAction>(operation)
+            .unwrap();
+        let stream = action.video.get().unwrap();
+        let accounts = f.window.state::<AccountSessions>();
+        let read = |r| stream.read(&owner, &accounts, Some(r), false);
+        let prefix = read("bytes=2-9").await.unwrap();
+        assert_eq!(prefix.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(prefix.body(), b"AAAAAAAA");
+        let playback_range = format!("bytes={BLOCK}-{}", BLOCK + 7);
+        let playback = read(&playback_range);
+        tokio::pin!(playback);
+        let path = format!("files/{FILE}");
+        let (stalled, request) = tokio::select! {
+            result = &mut playback => panic!("read completed without a server response: {result:?}"),
+            incoming = server.request_headers(&path) => incoming,
+        };
+        assert!(request.to_ascii_lowercase().contains(&format!("range: bytes={BLOCK}-")));
+        let (tail, ()) = tokio::join!(read("bytes=-12"), serve(5 * BLOCK, b'Z'));
+        drop(stalled);
+        // The player abandoned the earlier range without consuming its body.
+        let tail = tail.unwrap();
+        assert_eq!(
+            tail.headers()[header::CONTENT_RANGE],
+            format!("bytes {}-{}/{size}", size - 12, size - 1)
+        );
+        assert_eq!(tail.body(), b"ZZZZZZZZZZZZ");
+        owner.with_history(&accounts, |history| {
+            let load = history.begin_channel_load(CHANNEL)?;
+            let unrelated = crate::history::PostChange::Remove {
+                id: "xxxxxxxxxxxxxxxxxxxxxxxxxx".into(),
+                channel_id: CHANNEL.into(),
+            };
+            history.apply_channel_events(load, vec![unrelated], vec![], &[])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(read("bytes=-12").await.unwrap().body(), tail.body());
+        f.observe_post(2, false).await;
+        assert_eq!(read("bytes=-12").await.unwrap_err(), StatusCode::FORBIDDEN);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn incomplete_first_video_range_returns_an_open_error() {
+    check_stalled_video_open(false).await;
+}
+
+#[tokio::test]
+async fn incomplete_android_video_policy_returns_an_open_error() {
+    check_stalled_video_open(true).await;
+}
+
+async fn check_stalled_video_open(stall_policy: bool) {
+    use crate::rest::video::VIDEO_TIMEOUT;
+    let (f, server) = network_fixture().await;
+    f.store_post(
+        1,
+        Some(ROOT),
+        json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"screen.mp4","mimeType":"video/mp4"}]}),
+    )
+    .await;
+    let file = serde_json::from_value(
+        json!({"postId":POST,"fileId":FILE,"mime":"video/mp4","online":true}),
+    )
+    .unwrap();
+    let stalled = async {
+        let mut socket = server.request("config/client?format=old").await;
+        if stall_policy {
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 40\r\n\r\n{").await.unwrap();
+        } else {
+            respond(&mut socket, r#"{"EnableMobileFileDownload":"true"}"#).await;
+            socket = server.request(&format!("files/{FILE}")).await;
+            socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/4\r\nContent-Length: 4\r\n\r\nx").await.unwrap();
+        }
+        socket.flush().await.unwrap();
+        socket
+    };
+    let (opened, _held_socket) =
+        tokio::time::timeout(VIDEO_TIMEOUT + Duration::from_secs(10), async {
+            tokio::join!(
+                video::open_video(f.view(), f.rid, f.operation(), file, true),
+                stalled
+            )
+        })
+        .await
+        .expect("video preparation must time out while the server is still connected");
+    assert!(matches!(opened, Err(Error::Unavailable)));
 }

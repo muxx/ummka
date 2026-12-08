@@ -516,3 +516,61 @@ test("an open restored draft keeps its confirmed document offline and withdraws 
   expect(readMessageDocument).toHaveBeenCalledTimes(1);
   view.unmount();
 });
+
+test("a local draft video keeps the same playback position, speed and grant when connectivity changes", async () => {
+  const file: DraftFile = {
+    id: "local",
+    workspace: 9,
+    document: { name: "movie.mp4", mimeType: "video/mp4", size: "32000" },
+    upload: { kind: "selected" },
+  };
+  const open = vi.fn(
+    async (
+      _post: string | null,
+      _id: string,
+      _mime: string,
+      _online: boolean,
+      _signal: AbortSignal,
+    ) => ({ url: "ummka-video://localhost/draft", local: true }),
+  );
+  const connection = {
+    readPostFiles: vi.fn(),
+    canDecodeAttachments: true,
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    openMessageVideo: open,
+    openDraftPreview: vi.fn().mockResolvedValue({ id: file.id, workspace: 99 }),
+  };
+  const pause = vi
+    .spyOn(HTMLMediaElement.prototype, "pause")
+    .mockImplementation(() => {});
+  const fixture = (online: boolean) => (
+    <DraftPreviewFixture connection={connection} file={file} online={online} />
+  );
+  const view = render(fixture(true));
+  try {
+    fireEvent.click(
+      within(view.container).getByRole("button", { name: "movie.mp4" }),
+    );
+    const player = await within(
+      document.body,
+    ).findByLabelText<HTMLVideoElement>("movie.mp4", { selector: "video" });
+    player.currentTime = 2;
+    fireEvent.change(within(document.body).getByLabelText("Playback speed"), {
+      target: { value: "1.5" },
+    });
+    view.rerender(fixture(false));
+    view.rerender(fixture(true));
+    expect(
+      within(document.body).getByLabelText("movie.mp4", { selector: "video" }),
+    ).toBe(player);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][4].aborted).toBe(false);
+    expect(player.currentTime).toBe(2);
+    expect(player.playbackRate).toBe(1.5);
+    expect(pause).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    pause.mockRestore();
+  }
+});

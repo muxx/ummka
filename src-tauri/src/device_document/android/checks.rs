@@ -43,6 +43,18 @@ pub(crate) async fn verify() -> Result<(), Box<dyn std::error::Error + Send + Sy
             assert_eq!(bytes, data);
         }
     }
+    for (name, bytes) in [
+        ("unknown-range", b"hello".as_slice()),
+        ("whole", b"PRIVATEhelloTRAILER".as_slice()),
+    ] {
+        let doc = select(name).await?;
+        assert_eq!(doc.info().size, None);
+        let mut reader = doc.open_at(2).await?;
+        assert_eq!(reader.length, Some(bytes.len() as u64 - 2));
+        let mut actual = Vec::new();
+        reader.read_to_end(&mut actual).await?;
+        assert_eq!(actual, &bytes[2..]);
+    }
     for key in ["failure", "short"] {
         assert!(
             select(key)

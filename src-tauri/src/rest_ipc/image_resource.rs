@@ -161,7 +161,7 @@ pub(super) async fn original_for_save<R: Runtime>(
     Some((bytes, picture.format, grant.lifetime.clone()))
 }
 
-fn address(path: &str) -> Option<(ResourceId, ResourceId, Uuid)> {
+pub(super) fn address(path: &str) -> Option<(ResourceId, ResourceId, Uuid)> {
     let mut parts = path.split('/');
     let rid = parts.next()?.parse().ok()?;
     let grant = parts.next()?.parse().ok()?;

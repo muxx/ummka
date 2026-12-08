@@ -1,0 +1,436 @@
+//! Revocable media URLs. The player gets bounded byte ranges, never a path or a bearer token.
+use super::{
+    AttachmentOperation, Document, Error, MediaAction, authorize_attachment, selected_source,
+};
+use crate::{
+    history::{AttachmentFormat, AttachmentRequest, DocumentAccess, VideoType},
+    rest::video::{BLOCK, VIDEO_TIMEOUT, VideoBlock},
+    rest_ipc::{Session, session},
+    sessions::AccountSessions,
+};
+use std::sync::Arc;
+use tauri::{
+    Manager, ResourceId, Runtime, Webview,
+    http::{Request, Response, StatusCode as S, header},
+};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::sync::OnceCell;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+enum Source {
+    Remote(String),
+    Cached(tokio::sync::Mutex<tokio::fs::File>),
+    Draft(Document),
+}
+// Keep one range for small adjacent reads. An older in-flight request may finish
+// independently after seeking replaces this slot.
+#[derive(Default)]
+struct BlockSlot {
+    start: u64,
+    data: Arc<OnceCell<VideoBlock>>,
+}
+
+impl From<VideoBlock> for BlockSlot {
+    fn from(block: VideoBlock) -> Self {
+        Self {
+            start: block.start,
+            data: Arc::new(OnceCell::new_with(Some(block))),
+        }
+    }
+}
+
+pub(super) struct Video {
+    key: Uuid,
+    mime: VideoType,
+    size: u64,
+    source: Source,
+    access: Option<(AttachmentRequest, DocumentAccess)>,
+    lifetime: CancellationToken,
+    block: tokio::sync::Mutex<BlockSlot>,
+}
+
+async fn draft_block(doc: &Document, start: u64) -> Result<VideoBlock, Error> {
+    let mut file = doc.open_at(start).await.map_err(|_| Error::Unavailable)?;
+    let remaining = file.length.ok_or(Error::Unavailable)?;
+    let total = start.checked_add(remaining).ok_or(Error::Unavailable)?;
+    let mut bytes = vec![0; remaining.min(BLOCK) as usize];
+    file.read_exact(&mut bytes)
+        .await
+        .map_err(|_| Error::Unavailable)?;
+    Ok(VideoBlock {
+        start,
+        total,
+        bytes,
+    })
+}
+
+impl Video {
+    async fn published(
+        owner: &Session,
+        accounts: &AccountSessions,
+        file: VideoFile,
+        action: &AttachmentOperation,
+        mobile_policy: bool,
+    ) -> Result<Self, Error> {
+        let VideoFile {
+            post_id: post,
+            file_id: file,
+            mime,
+            online,
+            ..
+        } = file;
+        let access = authorize_attachment(
+            owner,
+            accounts,
+            post,
+            &file,
+            online,
+            action,
+            AttachmentFormat::Video(mime),
+        )
+        .await?;
+        let cache = owner
+            .http
+            .original_cache(accounts)
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        let local = cache.open(&file).await.map_err(|_| Error::Unavailable)?;
+        let (source, size, first) = if let Some(local) = local {
+            let size = local.metadata().map_err(|_| Error::Unavailable)?.len();
+            (
+                Source::Cached(tokio::sync::Mutex::new(tokio::fs::File::from_std(local))),
+                size,
+                None,
+            )
+        } else {
+            if !online {
+                return Err(Error::Unavailable);
+            }
+            if mobile_policy
+                && !owner
+                    .http
+                    .mobile_file_download_allowed(&action.cancel)
+                    .await
+                    .map_err(|_| Error::Unavailable)?
+            {
+                return Err(Error::Disabled);
+            }
+            let block = owner
+                .http
+                .video_block(&file, 0)
+                .await
+                .map_err(|_| Error::Unavailable)?;
+            let size = block.total;
+            (Source::Remote(file), size, Some(block))
+        };
+        Ok(Self {
+            key: Uuid::new_v4(),
+            mime,
+            size,
+            source,
+            access: Some(access),
+            lifetime: action.cancel.child_token(),
+            block: tokio::sync::Mutex::new(first.map(BlockSlot::from).unwrap_or_default()),
+        })
+    }
+
+    async fn load_block(&self, owner: &Session, start: u64) -> Result<VideoBlock, S> {
+        let size = BLOCK.min(self.size - start) as usize;
+        let bytes = match &self.source {
+            Source::Remote(id) => {
+                return owner
+                    .http
+                    .video_block(id, start)
+                    .await
+                    .map_err(|_| S::BAD_GATEWAY);
+            }
+            Source::Cached(file) => {
+                let mut file = file.lock().await;
+                file.seek(std::io::SeekFrom::Start(start))
+                    .await
+                    .map_err(|_| S::GONE)?;
+                let mut bytes = vec![0; size];
+                file.read_exact(&mut bytes).await.map_err(|_| S::GONE)?;
+                bytes
+            }
+            Source::Draft(document) => {
+                return draft_block(document, start).await.map_err(|_| S::GONE);
+            }
+        };
+        Ok(VideoBlock {
+            start,
+            total: self.size,
+            bytes,
+        })
+    }
+
+    pub(super) async fn read(
+        &self,
+        owner: &Session,
+        accounts: &AccountSessions,
+        requested: Option<&str>,
+        head: bool,
+    ) -> Result<Response<Vec<u8>>, S> {
+        if self.size == 0 {
+            return Err(S::UNPROCESSABLE_ENTITY);
+        }
+        let Some((start, end)) = interval(requested, self.size) else {
+            return Ok(Response::builder()
+                .status(S::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{}", self.size))
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(Vec::new())
+                .unwrap());
+        };
+        if !head && requested.is_none() && self.size > BLOCK {
+            return Err(S::BAD_REQUEST);
+        }
+        let end = if head {
+            end
+        } else {
+            end.min(start.saturating_add(BLOCK - 1))
+        };
+        let len = end - start + 1;
+        let mut bytes = Vec::new();
+        if !head {
+            let mut cursor = start;
+            while cursor <= end {
+                let base = cursor / BLOCK * BLOCK;
+                let data = {
+                    let mut slot = self.block.lock().await;
+                    if slot.start != base {
+                        *slot = BlockSlot {
+                            start: base,
+                            ..BlockSlot::default()
+                        };
+                    }
+                    slot.data.clone()
+                };
+                let block = data
+                    .get_or_try_init(|| self.load_block(owner, base))
+                    .await?;
+                if block.total != self.size {
+                    return Err(S::CONFLICT);
+                }
+                let offset = (cursor - base) as usize;
+                let count = (end - cursor + 1).min((block.bytes.len() - offset) as u64) as usize;
+                bytes.extend_from_slice(&block.bytes[offset..offset + count]);
+                cursor += count as u64;
+            }
+        }
+        if let Some((request, access)) = &self.access {
+            let request = request.clone();
+            let grant = access.clone();
+            if !owner
+                .with_history(accounts, move |history| {
+                    history.video_access_is_current(&request, &grant)
+                })
+                .await
+                .unwrap_or(false)
+            {
+                return Err(S::FORBIDDEN);
+            }
+        }
+        let mut response = Response::builder()
+            .header(header::CONTENT_TYPE, self.mime.mime())
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_LENGTH, len)
+            .header(header::CACHE_CONTROL, "no-store")
+            .header("X-Content-Type-Options", "nosniff");
+        if requested.is_some() {
+            response = response.status(S::PARTIAL_CONTENT).header(
+                header::CONTENT_RANGE,
+                format!("bytes {start}-{end}/{}", self.size),
+            );
+        }
+        Ok(response.body(bytes).unwrap())
+    }
+}
+
+fn interval(range: Option<&str>, size: u64) -> Option<(u64, u64)> {
+    let last = size.checked_sub(1)?;
+    let Some(range) = range else {
+        return Some((0, last));
+    };
+    let (a, b) = range.strip_prefix("bytes=")?.split_once('-')?;
+    if a.is_empty() {
+        let suffix = b.parse::<u64>().ok()?;
+        return (suffix > 0).then_some((size.saturating_sub(suffix), last));
+    }
+    let start = a.parse::<u64>().ok()?;
+    let end = if b.is_empty() {
+        last
+    } else {
+        last.min(b.parse().ok()?)
+    };
+    (start <= end).then_some((start, end))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VideoFile {
+    post_id: Option<String>,
+    file_id: String,
+    mime: VideoType,
+    online: bool,
+    workspace: Option<ResourceId>,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct VideoGrant {
+    path: String,
+    local: bool,
+}
+
+#[tauri::command]
+pub(crate) async fn open_message_video<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    operation: ResourceId,
+    file: VideoFile,
+) -> Result<VideoGrant, Error> {
+    open_video(webview, rid, operation, file, cfg!(target_os = "android")).await
+}
+
+pub(super) async fn open_video<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    operation: ResourceId,
+    file: VideoFile,
+    mobile_policy: bool,
+) -> Result<VideoGrant, Error> {
+    if webview.label() != "main" {
+        return Err(Error::Unavailable);
+    }
+    let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
+    let action = owner
+        .open_resources()
+        .map_err(|_| Error::Cancelled)?
+        .get::<MediaAction>(operation)
+        .map_err(|_| Error::Cancelled)?;
+    let prepare = async {
+        if let Some(workspace) = file.workspace {
+            let id = file.file_id.parse().map_err(|_| Error::Unavailable)?;
+            let (source, lifetime) = selected_source(&owner, workspace, id)?;
+            let info = source.info();
+            if !file
+                .mime
+                .matches(info.mime_type.as_deref(), None, Some(&info.name))
+            {
+                return Err(Error::Unavailable);
+            }
+            let first = tokio::select! {
+                biased;
+                _ = lifetime.cancelled() => return Err(Error::Cancelled),
+                block = draft_block(&source, 0) => block?,
+            };
+            Ok(Video {
+                key: Uuid::new_v4(),
+                mime: file.mime,
+                size: first.total,
+                source: Source::Draft(source),
+                access: None,
+                lifetime,
+                block: tokio::sync::Mutex::new(first.into()),
+            })
+        } else {
+            let accounts = webview.state::<AccountSessions>();
+            Video::published(&owner, &accounts, file, &action.operation, mobile_policy).await
+        }
+    };
+    let video = tokio::select! {
+        biased;
+        _ = action.operation.cancel.cancelled() => return Err(Error::Cancelled),
+        result = tokio::time::timeout(VIDEO_TIMEOUT, prepare) => result.map_err(|_| Error::Unavailable)??,
+    };
+    let grant = VideoGrant {
+        path: format!("{rid}/{operation}/{}", video.key),
+        local: !matches!(video.source, Source::Remote(_)),
+    };
+    action.video.set(video).map_err(|_| Error::Unavailable)?;
+    Ok(grant)
+}
+
+fn fail(status: S) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(status)
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Vec::new())
+        .unwrap()
+}
+
+pub(crate) fn serve<R: Runtime>(
+    ctx: tauri::UriSchemeContext<'_, R>,
+    request: Request<Vec<u8>>,
+    responder: tauri::UriSchemeResponder,
+) {
+    let target = (|| {
+        if ctx.webview_label() != "main"
+            || !matches!(request.method().as_str(), "GET" | "HEAD")
+            || request.uri().query().is_some()
+        {
+            return None;
+        }
+        let (rid, id, key) =
+            crate::rest_ipc::image_resource::address(request.uri().path().strip_prefix('/')?)?;
+        let view = ctx.app_handle().get_webview_window(ctx.webview_label())?;
+        let owner = session(view.as_ref(), rid).ok()?;
+        let action = owner.open_resources().ok()?.get::<MediaAction>(id).ok()?;
+        (action.video.get()?.key == key).then_some((owner, action))
+    })();
+    let Some((owner, action)) = target else {
+        responder.respond(fail(S::FORBIDDEN));
+        return;
+    };
+    let accounts = ctx.app_handle().state::<AccountSessions>().inner().clone();
+    #[cfg(target_os = "macos")]
+    let app = ctx.app_handle().clone();
+    tauri::async_runtime::spawn(async move {
+        let video = action.video.get().unwrap();
+        let range = request
+            .headers()
+            .get(header::RANGE)
+            .map(|h| h.to_str().unwrap_or(""));
+        let read = video.read(&owner, &accounts, range, request.method() == "HEAD");
+        let response = tokio::select! {biased; _=action.operation.cancel.cancelled()=>Err(S::FORBIDDEN),_=video.lifetime.cancelled()=>Err(S::FORBIDDEN), result=read=>result};
+        let deliver = move || {
+            let generation = owner.http.hold_image_delivery();
+            let resources = owner.open_resources();
+            let live = generation.is_some()
+                && resources.is_ok()
+                && !action.operation.cancel.is_cancelled()
+                && !action.video.get().unwrap().lifetime.is_cancelled();
+            responder.respond(if live {
+                response.unwrap_or_else(fail)
+            } else {
+                fail(S::FORBIDDEN)
+            });
+        };
+        #[cfg(target_os = "macos")]
+        let _ = app.run_on_main_thread(deliver);
+        #[cfg(not(target_os = "macos"))]
+        deliver();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn player_ranges_clip_at_eof_and_reject_invalid_seeks() {
+        for (range, expected) in [
+            (None, Some((0, 8))),
+            (Some("bytes=0-1"), Some((0, 1))),
+            (Some("bytes=6-"), Some((6, 8))),
+            (Some("bytes=4-99"), Some((4, 8))),
+            (Some("bytes=-3"), Some((6, 8))),
+            (Some("bytes=9-"), None),
+            (Some("bytes=-0"), None),
+            (Some("bytes=1-0"), None),
+            (Some("bytes=0-1,3-4"), None),
+        ] {
+            assert_eq!(interval(range, 9), expected);
+        }
+    }
+}

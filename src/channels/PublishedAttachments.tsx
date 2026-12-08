@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import {
   type CSSProperties,
   createContext,
@@ -15,15 +16,18 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { isAndroid } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { MEDIA_OPEN_TIMEOUT_MS } from "../mattermost/message-media-operation.ts";
 import { FileOpenError } from "./FileOpenError.tsx";
 import { MediaDocument } from "./MediaDocument.tsx";
 import {
   type GalleryStep,
+  GallerySteps,
   ImageStage,
   MediaDownloads,
   MediaHeader,
@@ -49,9 +53,11 @@ import {
   isPicture,
   isReadablePdf,
   type PublishedFile,
+  videoMime,
 } from "./post-attachment-cards.ts";
 import { ResultIcon } from "./ResultIcon.tsx";
 import { useImageAddress } from "./use-image-address.ts";
+import { VideoPreview } from "./VideoPreview.tsx";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./published-attachments.css";
 import "./pdf-reader.css";
@@ -68,6 +74,7 @@ type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
         | "imageSources"
         | "lifetime"
         | "openDraftPreview"
+        | "openMessageVideo"
         | "readMessageDocument"
         | "saveMessageFile"
         | "readChannelFile"
@@ -423,7 +430,7 @@ function handlePreviewArrow(event: KeyboardEvent<HTMLDialogElement>) {
     event.shiftKey ||
     !(target instanceof Element) ||
     target.closest("dialog") !== dialog ||
-    target.closest("input, textarea, select, [role=slider]") ||
+    target.closest("video, input, textarea, select, [role=slider]") ||
     (target instanceof HTMLElement && target.isContentEditable)
   )
     return;
@@ -472,7 +479,7 @@ export function AttachmentPreview({
     signal: AbortSignal,
   ) => Promise<{ file: PublishedFile; postId: string | null } | null>;
   showMessage?: (postId: string, button: HTMLButtonElement) => void;
-  file: PublishedFile;
+  file: PublishedFile & { postId?: string | null };
   authorName?: string;
   fallback: string;
   language: EntryLanguage;
@@ -502,12 +509,9 @@ export function AttachmentPreview({
   const [cachedDescriptor, setCachedDescriptor] = useState<{
     file: PublishedFile;
     postId: string | null;
-  } | null>(() =>
-    !online && !known && file.hasPreviewImage && !file.archived
-      ? { file, postId: null }
-      : null,
-  );
+  } | null>(null);
   const [cachedAccessRevoked, setCachedAccessRevoked] = useState(false);
+  const descriptorRequest = useRef<AbortController | null>(null);
   const load = useEffectEvent(read);
   const failedSession = useEffectEvent((issue: "session" | "unauthorized") =>
     window.sessionIssue(issue),
@@ -521,10 +525,21 @@ export function AttachmentPreview({
   ) {
     setCachedDescriptor(state);
     setState({ kind: "loading" });
+  } else if (
+    !online &&
+    !known &&
+    !cachedDescriptor &&
+    !cachedAccessRevoked &&
+    (state.kind === "loading" || state.kind === "failure") &&
+    !file.archived &&
+    (file.hasPreviewImage || (file.postId && videoMime(file)))
+  ) {
+    setCachedDescriptor({ file, postId: file.postId ?? null });
   }
   useEffect(() => {
     if (known || (!attempt && !cachedDescriptor) || !online) return;
     const request = new AbortController();
+    descriptorRequest.current = request;
     setState({ kind: "loading" });
     void load(request.signal).then(
       (found) => {
@@ -558,7 +573,10 @@ export function AttachmentPreview({
         });
       },
     );
-    return () => request.abort();
+    return () => {
+      descriptorRequest.current = null;
+      request.abort();
+    };
   }, [known, attempt, online, cachedDescriptor]);
   const heldDescriptor =
     !cachedAccessRevoked &&
@@ -580,6 +598,23 @@ export function AttachmentPreview({
   const kind = displayed && filePreview(displayed, window.connection);
   const pdf = kind === "pdf";
   const picture = kind === "picture";
+  const video = kind === "video" && displayed && videoMime(displayed);
+  const [fullscreen, setFullscreen] = useState(false);
+  const immersiveVideo =
+    isAndroid && !!video && fullscreen && selection === window.selected;
+  useEffect(() => {
+    if (!immersiveVideo) return;
+    let active = true;
+    const setBars = (fullscreen: boolean) =>
+      invoke("plugin:system-bars|set_video_fullscreen", { fullscreen });
+    void setBars(true).catch(() => {
+      if (active) setFullscreen(false);
+    });
+    return () => {
+      active = false;
+      void setBars(false).catch(console.error);
+    };
+  }, [immersiveVideo]);
   const format = kind === "md" || kind === "csv" ? kind : undefined;
   const readDocument = window.connection.readMessageDocument;
   const [raw, setRaw] = useState(false);
@@ -602,6 +637,22 @@ export function AttachmentPreview({
       state === "ready" ? state : error ? "failed" : "ready",
     );
   }, []);
+  const waitingForFile =
+    waitForContent &&
+    selection === window.selected &&
+    opening === "pending" &&
+    ((!displayed && status === "loading") || !!video);
+  const expireOpening = useEffectEvent(() => {
+    descriptorRequest.current?.abort();
+    if (displayed) markPresentable(true);
+    else setState({ kind: "failure" });
+  });
+  // Keep the same budget as the file list moves from lookup to video metadata.
+  useEffect(() => {
+    if (!waitingForFile) return;
+    const timer = setTimeout(expireOpening, MEDIA_OPEN_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [waitingForFile]);
   const onPresent = waitForContent ? markPresentable : undefined;
   const showViewer = preview && (!waitForContent || opening === "ready");
   const previousRow = window.previous?.row;
@@ -795,9 +846,10 @@ export function AttachmentPreview({
   );
   if (silentPending) return null;
   if (!preview || opening === "failed") {
+    const canRetryPreview = online || !!video;
     const message =
       opening === "failed"
-        ? online
+        ? canRetryPreview
           ? text.previewFailure
           : text.previewOffline
         : !displayed
@@ -827,7 +879,7 @@ export function AttachmentPreview({
                     : text.previewFailure;
     const actions = (
       <>
-        {opening === "failed" && online && (
+        {opening === "failed" && canRetryPreview && (
           <button
             className={waitForContent ? "panel-state__action" : undefined}
             type="button"
@@ -886,6 +938,9 @@ export function AttachmentPreview({
                 : text.retry}
             </button>
           )}
+        {opening === "failed" && video && save && (
+          <MediaSave name={name} language={language} save={save} />
+        )}
         {jump}
       </>
     );
@@ -914,25 +969,27 @@ export function AttachmentPreview({
   return createPortal(
     <WindowDialog
       presentation="screen"
-      data-preparing={(!showViewer && pdf) || undefined}
+      data-preparing={(!showViewer && (pdf || video)) || undefined}
       inert={!showViewer || undefined}
       ref={dialog}
       className={
         pdf
           ? "pdf-reader media-viewer"
-          : picture
+          : picture || video
             ? "media-viewer media-gallery"
             : "media-viewer"
       }
       aria-labelledby={heading}
       data-file-preview-row={selection.row}
-      onKeyDown={handlePreviewArrow}
+      data-video-fullscreen={immersiveVideo || undefined}
+      onKeyDown={immersiveVideo ? undefined : handlePreviewArrow}
       onCancel={(e) => {
         e.preventDefault();
-        window.close(selection.row);
+        if (immersiveVideo) setFullscreen(false);
+        else window.close(selection.row);
       }}
     >
-      {picture ? (
+      {picture || video ? (
         <>
           <MediaHeader
             actions={headerActions}
@@ -949,23 +1006,45 @@ export function AttachmentPreview({
               </small>
             )}
           </MediaHeader>
-          <ImageStage
-            step={step}
-            language={language}
-            close={() => window.close(selection.row)}
-          >
-            {refreshFailure ?? (
-              <FileImage
+          {video && window.connection.openMessageVideo ? (
+            <>
+              <VideoPreview
                 key={displayed.id}
-                file={displayed}
-                variant="preview"
-                language={language}
+                name={name}
+                fileId={displayed.id}
+                postId={resolvedPost}
+                mime={video}
+                online={workspace === undefined && online && !heldDescriptor}
                 workspace={workspace}
+                open={window.connection.openMessageVideo}
+                fullscreen={immersiveVideo}
+                setFullscreen={setFullscreen}
+                active={selection === window.selected}
                 onPresent={onPresent}
-                authorized={!heldDescriptor}
+                language={language}
+                close={() => window.close(selection.row)}
               />
-            )}
-          </ImageStage>
+              <GallerySteps step={step} language={language} />
+            </>
+          ) : (
+            <ImageStage
+              step={step}
+              language={language}
+              close={() => window.close(selection.row)}
+            >
+              {refreshFailure ?? (
+                <FileImage
+                  key={displayed.id}
+                  file={displayed}
+                  variant="preview"
+                  language={language}
+                  workspace={workspace}
+                  onPresent={onPresent}
+                  authorized={!heldDescriptor}
+                />
+              )}
+            </ImageStage>
+          )}
         </>
       ) : format && readDocument ? (
         <>
@@ -1090,19 +1169,24 @@ export function PublishedAttachments({
     if (addressed >= visible.length)
       visible[visible.length - 1] = files[addressed];
   }
-  const index = file ? pictures.indexOf(file) : -1;
+  const media = files.filter((entry) => {
+    const kind = filePreview(entry, window.connection);
+    return kind === "picture" || kind === "video";
+  });
+  const index = file ? media.indexOf(file) : -1;
   const step =
-    selected && index >= 0 && pictures.length > 1
+    selected && index >= 0 && media.length > 1
       ? {
           index,
-          count: pictures.length,
+          mixedMedia: media.length > pictures.length,
+          count: media.length,
           previous:
             index > 0
-              ? () => window.open(row, pictures[index - 1].id, selected.button)
+              ? () => window.open(row, media[index - 1].id, selected.button)
               : undefined,
           next:
-            index < pictures.length - 1
-              ? () => window.open(row, pictures[index + 1].id, selected.button)
+            index < media.length - 1
+              ? () => window.open(row, media[index + 1].id, selected.button)
               : undefined,
         }
       : undefined;

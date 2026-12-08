@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
 pub(crate) mod save;
+pub(crate) mod video;
 
 const MAX_TEXT: u64 = 512 * 1024;
 
@@ -14,13 +15,13 @@ const MAX_TEXT: u64 = 512 * 1024;
 pub(crate) enum Error {
     Unavailable,
     RefreshPost(String),
-    #[cfg(target_os = "android")]
     Disabled,
     Cancelled,
 }
 
 type Document = std::sync::Arc<crate::device_document::SelectedDocument>;
 struct MediaAction {
+    video: std::sync::OnceLock<video::Video>,
     operation: AttachmentOperation,
     selection: Option<(uuid::Uuid, Document)>,
 }
@@ -64,6 +65,7 @@ pub(crate) fn open_draft_preview<R: Runtime>(
                 .open_resources()
                 .map_err(|_| Error::Cancelled)?
                 .add(MediaAction {
+                    video: Default::default(),
                     operation: AttachmentOperation::new(cancel),
                     selection: Some((file, doc)),
                 });
@@ -104,6 +106,7 @@ pub(crate) fn prepare_message_media<R: Runtime>(
         .open_resources()
         .map_err(|_| Error::Cancelled)?
         .add(MediaAction {
+            video: Default::default(),
             operation: AttachmentOperation::new(cancel),
             selection: None,
         }))

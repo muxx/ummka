@@ -220,7 +220,9 @@ import {
   retryPostObservation,
 } from "./message-anchors.ts";
 import {
+  MEDIA_OPEN_TIMEOUT_MS,
   messageMediaOperation,
+  prepareMessageMedia,
   withMessageMediaOperation,
 } from "./message-media-operation.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
@@ -1366,6 +1368,31 @@ export async function openAccountRestConnection(
       throw "unavailable";
   }
 
+  async function withAttachmentDescriptor<T>(
+    read: () => Promise<T>,
+    postId: string | null,
+    fileId: string,
+    online: boolean,
+    signal: AbortSignal,
+  ) {
+    try {
+      return await read();
+    } catch (error) {
+      if (
+        !online ||
+        !postId ||
+        !error ||
+        typeof error !== "object" ||
+        !("refreshPost" in error) ||
+        !isMattermostId(error.refreshPost)
+      )
+        throw error;
+      await refreshAttachment(error.refreshPost, postId, fileId, signal);
+      signal.throwIfAborted();
+      return read();
+    }
+  }
+
   function exportFile(
     source: "server" | "cache",
     postId: string | null,
@@ -2093,6 +2120,47 @@ export async function openAccountRestConnection(
       accountLifetime.signal.throwIfAborted();
       return target;
     },
+    async openMessageVideo(
+      postId: string | null,
+      fileId: string,
+      mime: string,
+      online: boolean,
+      signal: AbortSignal,
+      workspace?: number,
+    ) {
+      const deadline = new AbortController();
+      const active = AbortSignal.any([accountSignal(signal), deadline.signal]);
+      const timer = setTimeout(() => deadline.abort(), MEDIA_OPEN_TIMEOUT_MS);
+      let close: (() => Promise<void>) | undefined;
+      try {
+        const lease = await prepareMessageMedia(rid, active);
+        close = lease.close;
+        const grant = await withAttachmentDescriptor(
+          () =>
+            invoke<{ path: string; local: boolean }>("open_message_video", {
+              ...lease.owner,
+              file: { postId, fileId, mime, online, workspace },
+            }),
+          postId,
+          fileId,
+          online,
+          active,
+        );
+        active.throwIfAborted();
+        return {
+          url:
+            (isAndroid
+              ? "http://ummka-video.localhost/"
+              : "ummka-video://localhost/") + grant.path,
+          local: grant.local,
+        };
+      } catch (error) {
+        await close?.();
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
     readMessageDocument(
       postId: string | null,
       fileId: string,
@@ -2102,36 +2170,22 @@ export async function openAccountRestConnection(
     ) {
       return withAccountLifetime(
         (active) =>
-          withMessageMediaOperation(rid, active, async (owner) => {
-            const read = () =>
-              invoke<string>("read_message_document", {
-                ...owner,
-                postId,
-                fileId,
-                online,
-                workspace,
-              });
-            try {
-              return await read();
-            } catch (error) {
-              if (
-                !online ||
-                !postId ||
-                !error ||
-                typeof error !== "object" ||
-                !("refreshPost" in error) ||
-                !isMattermostId(error.refreshPost)
-              )
-                throw error;
-              await refreshAttachment(
-                error.refreshPost,
-                postId,
-                fileId,
-                active,
-              );
-              return read();
-            }
-          }),
+          withMessageMediaOperation(rid, active, (owner) =>
+            withAttachmentDescriptor(
+              () =>
+                invoke<string>("read_message_document", {
+                  ...owner,
+                  postId,
+                  fileId,
+                  online,
+                  workspace,
+                }),
+              postId,
+              fileId,
+              online,
+              active,
+            ),
+          ),
         signal,
       );
     },
