@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { webhookOrigin } from "../mattermost/channel-post-records.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import { DisplayPreferences } from "./display-preferences.ts";
 import { AvatarPortrait, observeAvatarVisibility } from "./ProfileAvatar.tsx";
@@ -22,8 +23,7 @@ export const MessagePresenceScope = createContext<
 
 type MessageAuthor = {
   type?: string;
-  fromWebhook?: boolean;
-  props?: { from_webhook?: unknown };
+  props?: unknown;
 };
 
 export function MessageAuthorAvatar({
@@ -62,8 +62,7 @@ export function MessageAuthorAvatar({
     workspace.policy.server.value?.userStatusesEnabled &&
     post &&
     !post.type?.startsWith("system_") &&
-    !post.fromWebhook &&
-    post.props?.from_webhook !== "true" &&
+    webhookOrigin(post.props) === false &&
     !profile?.isBot &&
     !profile?.deleteAt &&
     isMattermostId(profile?.id)
@@ -87,7 +86,7 @@ export function MessageAuthorAvatar({
       return;
     let stop: (() => void) | undefined;
     const update: Parameters<typeof observer.watch>[1] = (issue) => {
-      const badge = issue ? undefined : currentBadge(observer.get(userId));
+      const badge = currentBadge(observer.get(userId));
       setResult({
         userId,
         observer,

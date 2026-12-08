@@ -575,7 +575,7 @@ export function TimelinePost({
         <MessageAuthorAvatar
           as="div"
           className="timeline-avatar"
-          post={post.outgoing ? undefined : post}
+          post={!post.outgoing && post.fromWebhook === false ? post : undefined}
           profile={person?.profile}
           language={locale}
         >
