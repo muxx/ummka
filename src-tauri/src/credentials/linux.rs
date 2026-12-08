@@ -58,13 +58,16 @@ impl LinuxCredentialStore {
         allow_account(account, &ids)?;
         let destination = self.keyring.destination(account)?;
         HistoryDatabase::publish_login(&self.root, account, |generation, had_owner| {
-            files::prepare_originals(
-                &self.root,
-                &self.root,
-                account,
-                had_owner || !ids.is_empty(),
-            )?;
-            write(destination, generation)
+            // Purge unowned bytes before granting access. Retire active writers only after renewal succeeds.
+            let preserve_ready = had_owner || !ids.is_empty();
+            if !preserve_ready {
+                files::prepare_originals(&self.root, &self.root, account, false)?;
+            }
+            write(destination, generation)?;
+            if preserve_ready {
+                files::prepare_originals(&self.root, &self.root, account, true)?;
+            }
+            Ok(())
         })
     }
 

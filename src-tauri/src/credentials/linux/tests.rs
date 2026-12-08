@@ -130,9 +130,18 @@ fn saved_session_process() {
             ));
         }
         "rejected-renewal" => {
+            use crate::history::originals::OriginalStart;
+            use std::io::{Read, Write};
+
             let store = store();
             let current = store.read(&account).unwrap().unwrap();
             let mut history = store.open_history(&account, &current).unwrap();
+            let OriginalStart::Write(attempt, mut file) = history.start_original(OTHER).unwrap()
+            else {
+                panic!("expected a new transfer")
+            };
+            file.write_all(b"original in progress").unwrap();
+            drop(file);
             let failed = store.save_login(&account, |destination, generation| {
                 assert_ne!(Some(generation), current.history_generation);
                 let result = std::process::Command::new("gdbus")
@@ -155,6 +164,15 @@ fn saved_session_process() {
                     .save(destination, &account, &token("rejected-renewal"))
             });
             assert_eq!(failed, Err(CredentialError::StorageUnavailable));
+            history.publish_original(attempt, || Ok(())).unwrap();
+            let mut original = Vec::new();
+            history
+                .open_original(OTHER)
+                .unwrap()
+                .unwrap()
+                .read_to_end(&mut original)
+                .unwrap();
+            assert_eq!(original, b"original in progress");
             assert_eq!(
                 history.read_draft(USER, None).unwrap().message,
                 "draft before keyring removal"
