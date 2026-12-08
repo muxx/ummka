@@ -210,7 +210,19 @@ impl HistoryDatabase {
             return Err(HistoryError::OwnerConflict);
         }
         let tx = self.transaction(TransactionBehavior::Immediate)?;
-        let generation = match stored_owner(&tx)? {
+        let (owner, _) = Self::bind_owner(&tx, account, login)?;
+        tx.commit()?;
+        Ok(owner)
+    }
+
+    fn bind_owner(
+        tx: &Transaction<'_>,
+        account: &Account,
+        login: Login,
+    ) -> Result<(HistoryOwner, bool), HistoryError> {
+        let previous = stored_owner(tx)?;
+        let had_owner = previous.is_some();
+        let generation = match previous {
             None => tx.query_row(
                 "INSERT INTO history_owner(slot, installation, user_id, generation) VALUES (1, ?1, ?2, randomblob(16)) RETURNING generation",
                 params![account.installation(), account.user_id()],
@@ -228,11 +240,13 @@ impl HistoryDatabase {
                 }
             }
         };
-        tx.commit()?;
-        Ok(HistoryOwner {
-            account: account.clone(),
-            generation,
-        })
+        Ok((
+            HistoryOwner {
+                account: account.clone(),
+                generation,
+            },
+            had_owner,
+        ))
     }
 
     fn read<T>(

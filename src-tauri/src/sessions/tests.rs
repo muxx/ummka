@@ -11,8 +11,11 @@ async fn verify(session: &AccountSession, expected: &[u8]) -> Result<(), Transpo
     session
         .dispatch(|token| async move {
             assert!(token.appears_in(expected));
-            assert!(token.0.is_sensitive());
-            assert!(!format!("{:?}", token.0).contains(std::str::from_utf8(expected).unwrap()));
+            assert!(token.authorization.is_sensitive());
+            assert!(
+                !format!("{:?}", token.authorization)
+                    .contains(std::str::from_utf8(expected).unwrap())
+            );
             Ok(())
         })
         .await

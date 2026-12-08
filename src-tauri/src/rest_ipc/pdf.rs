@@ -40,9 +40,10 @@ impl OpenDocument {
         let retained = native.clone();
         tauri::async_runtime::spawn(async move {
             end.cancelled().await;
-            let _ =
-                tauri::async_runtime::spawn_blocking(move || drop(retained.lock().unwrap().take()))
-                    .await;
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                retained.lock().unwrap().take();
+            })
+            .await;
         });
         Self {
             pages,
@@ -248,9 +249,11 @@ pub(crate) async fn close_cached_pdf<R: Runtime>(
         doc
     };
     doc.lifetime.cancel();
-    tauri::async_runtime::spawn_blocking(move || drop(doc.native.lock().unwrap().take()))
-        .await
-        .map_err(|_| PdfError::Closed)
+    tauri::async_runtime::spawn_blocking(move || {
+        doc.native.lock().unwrap().take();
+    })
+    .await
+    .map_err(|_| PdfError::Closed)
 }
 
 #[cfg(all(test, target_os = "macos"))]

@@ -4,8 +4,10 @@ use std::fmt;
 
 #[cfg(target_os = "android")]
 pub mod android;
-#[cfg(any(test, target_os = "macos", target_os = "android"))]
+#[cfg(any(test, target_os = "macos", target_os = "android", target_os = "linux"))]
 mod files;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 
@@ -73,9 +75,33 @@ pub(crate) fn for_application(_: &str) -> Result<Box<dyn CredentialStore>, Crede
     Ok(Box::new(android::AndroidCredentialStore::for_app()?))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "android")))]
+#[cfg(target_os = "linux")]
+pub(crate) fn for_application(id: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
+    Ok(Box::new(linux::LinuxCredentialStore::for_user(id)?))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
 pub(crate) fn for_application(_: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
     Err(CredentialError::StorageUnavailable)
+}
+
+// A stable file serializes all desktop writers across processes, including history changes.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn desktop_write_guard(path: &std::path::Path) -> Result<std::fs::File, CredentialError> {
+    use std::{fs, os::unix::fs::OpenOptionsExt};
+    let unavailable = |_| CredentialError::StorageUnavailable;
+    let directory = path.parent().ok_or(CredentialError::StorageUnavailable)?;
+    fs::create_dir_all(directory).map_err(unavailable)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)
+        .map_err(unavailable)?;
+    file.lock().map_err(unavailable)?;
+    Ok(file)
 }
 
 fn allow_account(account: &Account, stored_ids: &[String]) -> Result<(), CredentialError> {
@@ -107,10 +133,21 @@ pub enum Removal {
     Superseded,
 }
 
+fn single_account(mut ids: Vec<String>) -> Result<Option<String>, CredentialError> {
+    if ids.len() > 1 {
+        return Err(CredentialError::InstallationAccountConflict);
+    }
+    Ok(ids.pop())
+}
+
 /// Native, per-account credential storage. Call these blocking operations off the UI thread.
 pub trait CredentialStore {
-    /// Atomically refuse a different user at the same installation, or persist this login.
-    fn save(&self, account: &Account, token: &SessionToken) -> Result<(), CredentialError>;
+    /// Atomically refuse a different user at the same installation, or persist this login. Return the local history generation when bound.
+    fn save(
+        &self,
+        account: &Account,
+        token: &SessionToken,
+    ) -> Result<Option<[u8; 16]>, CredentialError>;
     fn open_history(
         &self,
         account: &Account,
@@ -118,10 +155,29 @@ pub trait CredentialStore {
     ) -> Result<AccountHistory, CredentialError>;
     fn read(&self, account: &Account) -> Result<Option<SessionToken>, CredentialError>;
     fn account_ids(&self, installation: &str) -> Result<Vec<String>, CredentialError>;
+    fn current_account_id(&self, installation: &str) -> Result<Option<String>, CredentialError> {
+        single_account(self.account_ids(installation)?)
+    }
     fn remove(&self, account: &Account) -> Result<(), CredentialError>;
     fn remove_matching(
         &self,
         account: &Account,
         expected: &SessionToken,
     ) -> Result<Removal, CredentialError>;
+    /// Whether a retired connection still has local data to sign out of on this device.
+    fn has_retired_cleanup(
+        &self,
+        _account: &Account,
+        _generation: [u8; 16],
+    ) -> Result<bool, CredentialError> {
+        Ok(false)
+    }
+    /// A store that issued a local history generation can complete cleanup after bearer retirement.
+    fn remove_retired(
+        &self,
+        _account: &Account,
+        _generation: [u8; 16],
+    ) -> Result<Removal, CredentialError> {
+        Ok(Removal::Superseded)
+    }
 }

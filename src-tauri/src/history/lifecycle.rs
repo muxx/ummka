@@ -11,6 +11,11 @@ pub struct AccountHistory {
 }
 
 impl AccountHistory {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn generation(&self) -> [u8; 16] {
+        self.owner.generation
+    }
+
     #[cfg(any(
         test,
         feature = "webview-check",
@@ -54,6 +59,14 @@ impl AccountHistory {
     }
 }
 
+// A password login alone cannot adopt local history whose saved credential is gone.
+fn check_login_continuity(had_owner: bool, credential_exists: bool) -> Result<(), HistoryError> {
+    if had_owner && !credential_exists {
+        return Err(HistoryError::OwnerConflict);
+    }
+    Ok(())
+}
+
 impl HistoryDatabase {
     // All lifecycle callers hold the installation's credential writer. History files stay in place.
     fn existing(root: &Path, account: &Account) -> Result<Option<Self>, HistoryError> {
@@ -80,13 +93,81 @@ impl HistoryDatabase {
         account: &Account,
         credential_exists: bool,
     ) -> Result<(), HistoryError> {
-        if stored_owner(&self.connection)?.is_some() {
-            if !credential_exists {
-                return Err(HistoryError::OwnerConflict);
-            }
+        let had_owner = stored_owner(&self.connection)?.is_some();
+        check_login_continuity(had_owner, credential_exists)?;
+        if had_owner {
             self.new_login(account)?;
         }
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn publish_login<E: From<HistoryError>>(
+        root: &Path,
+        account: &Account,
+        credential_exists: bool,
+        publish: impl FnOnce([u8; 16], bool) -> Result<(), E>,
+    ) -> Result<[u8; 16], E> {
+        let mut database = Self::open(root, account.installation())?;
+        let tx = database.transaction(rusqlite::TransactionBehavior::Immediate)?;
+        let (owner, had_owner) = Self::bind_owner(&tx, account, super::Login::New)?;
+        check_login_continuity(had_owner, credential_exists)?;
+        publish(owner.generation, had_owner)?;
+        tx.commit().map_err(HistoryError::from)?;
+        Ok(owner.generation)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn restore_generation(
+        root: &Path,
+        account: &Account,
+    ) -> Result<[u8; 16], HistoryError> {
+        Ok(Self::open(root, account.installation())?
+            .restore(account)?
+            .generation)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn stored_generation(
+        root: &Path,
+        account: &Account,
+    ) -> Result<Option<[u8; 16]>, HistoryError> {
+        let Some(database) = Self::existing(root, account)? else {
+            return Ok(None);
+        };
+        match stored_owner(&database.connection)? {
+            None => Ok(None),
+            Some((url, user, generation))
+                if url == account.installation() && user == account.user_id() =>
+            {
+                Ok(Some(generation))
+            }
+            Some(_) => Err(HistoryError::OwnerConflict),
+        }
+    }
+
+    // A committed owner deletion can precede both incremental vacuum and WAL truncation.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn reclamation_pending(
+        root: &Path,
+        account: &Account,
+    ) -> Result<bool, HistoryError> {
+        let Some(database) = Self::existing(root, account)? else {
+            return Ok(false);
+        };
+        let free: i64 = database
+            .connection
+            .pragma_query_value(None, "freelist_count", |row| row.get(0))?;
+        let path = database
+            .directory
+            .join(filename(account.installation()))
+            .with_extension("sqlite-wal");
+        let wal_size = match std::fs::metadata(path) {
+            Ok(meta) => meta.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(_) => return Err(HistoryError::Storage),
+        };
+        Ok(free > 0 || wal_size > 0)
     }
 
     pub(crate) fn purge_account(root: &Path, account: &Account) -> Result<(), HistoryError> {

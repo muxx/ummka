@@ -20,6 +20,8 @@ build-linux:
 check-linux: check-scripts build-linux
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 	sh scripts/check-linux-export.sh
+	sh scripts/check-linux-keyring.sh
+	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D clippy::all
 
 package-linux-preview: build-linux
 	sh scripts/package-linux-preview.sh
