@@ -257,6 +257,7 @@ function mount(
     emojiPickerEnabled?: boolean;
     editWindowSeconds?: string;
     serverVersion?: string;
+    restrictDirectMessage?: "team";
     eventSlot?: { current: OpenEventTarget | null };
     typing?: boolean;
     incomingTyping?: Connection["incomingTyping"];
@@ -818,6 +819,7 @@ function mount(
             UniqueEmojiReactionLimitPerPost: options.reactionLimit ?? "8",
             PostEditTimeLimit: options.editWindowSeconds,
             Version: options.serverVersion,
+            RestrictDirectMessage: options.restrictDirectMessage,
             TeammateNameDisplay: options.directProfile
               ? "full_name"
               : undefined,
@@ -13821,6 +13823,60 @@ test.each([
       expect.any(AbortSignal),
     );
     await waitFor(() => expect(field.isConnected).toBe(false));
+  },
+);
+
+test.each(["D", "G"] as const)(
+  "moderation in a team-restricted %s conversation shows the server's refusal without losing the text",
+  async (direct) => {
+    const account = mount(true, true, {
+      direct,
+      directProfile: channelProfile({ id: "v".repeat(26), username: "vera" }),
+      rootAuthor: foreign,
+      directoryPermissions: ["edit_others_posts", "delete_others_posts"],
+      serverVersion: "12.1.0",
+      restrictDirectMessage: "team",
+    });
+    const refused = () =>
+      new ResponseError(
+        Response.json(
+          { id: "restricted_direct", status_code: 400 },
+          { status: 400 },
+        ),
+      );
+    account.editPublishedPostMessage.mockRejectedValueOnce(refused());
+    account.deletePublishedPost.mockRejectedValueOnce(refused());
+
+    await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    const message = "Text after a refused edit";
+    fireEvent.change(field, { target: { value: message } });
+    if (!field.form) throw Error("Missing inline editor");
+    fireEvent.submit(field.form);
+    await screen.findByText(/The server refused the edit/);
+    expect(field.value).toBe(message);
+    expect(account.editPublishedPostMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: root.id, userId: foreign }),
+      message,
+      expect.any(AbortSignal),
+    );
+    fireEvent.click(within(field.form).getByRole("button", { name: "Cancel" }));
+
+    await invokeOwnAction(root.message, "Delete");
+    const confirmation = within(
+      await screen.findByRole("dialog", { name: "Delete message?" }),
+    );
+    fireEvent.click(confirmation.getByRole("button", { name: "Delete" }));
+    await confirmation.findByText(/The server refused the request/);
+    expect(account.deletePublishedPost).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: root.id, userId: foreign }),
+      expect.any(AbortSignal),
+    );
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText(root.message)).toBeTruthy();
   },
 );
 

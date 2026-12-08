@@ -11,10 +11,26 @@ export type AndroidNavigationInsets = {
   right: number;
 };
 
-export function readAndroidNavigationInsets() {
-  return invoke<AndroidNavigationInsets>(
-    "plugin:system-bars|navigation_insets",
-  );
+export async function observeAndroidNavigationInsets(signal: AbortSignal) {
+  let revision = 0;
+  const style = document.documentElement.style;
+  async function measure() {
+    const request = ++revision;
+    try {
+      const { bottom, left, right } = await invoke<AndroidNavigationInsets>(
+        "plugin:system-bars|navigation_insets",
+      );
+      if (signal.aborted || request !== revision) return;
+      style.setProperty("--android-navigation-bottom", `${bottom}px`);
+      style.setProperty("--android-navigation-left", `${left}px`);
+      style.setProperty("--android-navigation-right", `${right}px`);
+    } catch (error) {
+      if (!signal.aborted && request === revision)
+        console.error("Could not read Android navigation insets", error);
+    }
+  }
+  await measure();
+  window.addEventListener("resize", measure, { signal });
 }
 
 let lastDark: boolean | undefined;

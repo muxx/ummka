@@ -1,6 +1,10 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { syncAndroidSystemBars } from "./appearance/android-system-bars";
+import {
+  observeAndroidNavigationInsets,
+  syncAndroidSystemBars,
+} from "./appearance/android-system-bars";
 import { observeKeyboardNavigation } from "./appearance/keyboard-navigation";
 import { windowAppearance } from "./appearance/window";
 import { isAndroid } from "./build-platform";
@@ -22,11 +26,24 @@ const stopTooltips = observeTextTooltips(window);
 const stopSystemBars = isAndroid
   ? windowAppearance.subscribe(syncAndroidSystemBars)
   : undefined;
+const navigation = new AbortController();
 document.addEventListener("copy", copyPublishedMentions);
 import.meta.hot?.dispose(() => {
+  navigation.abort();
   stopKeyboardNavigation();
   stopTooltips();
   stopSystemBars?.();
   document.removeEventListener("copy", copyPublishedMentions);
 });
-createRoot(container).render(<App language={language} />);
+
+const root = createRoot(container);
+function render() {
+  if (!navigation.signal.aborted) root.render(<App language={language} />);
+}
+// Measure before the first menu can open, so it has its final position on the
+// first frame. Further measurements follow changes to the window, not taps.
+if (isAndroid && isTauri()) {
+  void observeAndroidNavigationInsets(navigation.signal).then(render);
+} else {
+  render();
+}
