@@ -221,12 +221,13 @@ impl Video {
         }
         if let Some((request, access)) = &self.access {
             let request = request.clone();
-            if owner
-                .with_history(accounts, move |history| history.attachment_access(&request))
+            let grant = access.clone();
+            if !owner
+                .with_history(accounts, move |history| {
+                    history.video_access_is_current(&request, &grant)
+                })
                 .await
-                .as_ref()
-                .ok()
-                != Some(access)
+                .unwrap_or(false)
             {
                 return Err(S::FORBIDDEN);
             }

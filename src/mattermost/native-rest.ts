@@ -1370,6 +1370,7 @@ export async function openAccountRestConnection(
       )
         throw error;
       await refreshAttachment(error.refreshPost, postId, fileId, signal);
+      signal.throwIfAborted();
       return read();
     }
   }
@@ -2105,9 +2106,13 @@ export async function openAccountRestConnection(
       signal: AbortSignal,
       workspace?: number,
     ) {
-      const active = accountSignal(signal);
-      const lease = await prepareMessageMedia(rid, active);
+      const deadline = new AbortController();
+      const active = AbortSignal.any([accountSignal(signal), deadline.signal]);
+      const timer = setTimeout(() => deadline.abort(), 30_000);
+      let close: (() => Promise<void>) | undefined;
       try {
+        const lease = await prepareMessageMedia(rid, active);
+        close = lease.close;
         const grant = await withAttachmentDescriptor(
           () =>
             invoke<{ path: string; local: boolean }>("open_message_video", {
@@ -2128,8 +2133,10 @@ export async function openAccountRestConnection(
           local: grant.local,
         };
       } catch (error) {
-        await lease.close();
+        await close?.();
         throw error;
+      } finally {
+        clearTimeout(timer);
       }
     },
     readMessageDocument(

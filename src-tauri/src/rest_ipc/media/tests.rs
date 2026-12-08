@@ -870,6 +870,16 @@ async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() 
             format!("bytes {}-{}/{size}", size - 12, size - 1)
         );
         assert_eq!(tail.body(), b"ZZZZZZZZZZZZ");
+        owner.with_history(&accounts, |history| {
+            let load = history.begin_channel_load(CHANNEL)?;
+            let unrelated = crate::history::PostChange::Remove {
+                id: "xxxxxxxxxxxxxxxxxxxxxxxxxx".into(),
+                channel_id: CHANNEL.into(),
+            };
+            history.apply_channel_events(load, vec![unrelated], vec![], &[])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(read("bytes=-12").await.unwrap().body(), tail.body());
         f.observe_post(2, false).await;
         assert_eq!(read("bytes=-12").await.unwrap_err(), StatusCode::FORBIDDEN);
     })
