@@ -26,6 +26,7 @@ import {
   composerLimit,
 } from "./ComposerLengthNotice.tsx";
 import {
+  ComposerAttachButton,
   ComposerFormatRow,
   ComposerFormattingStatus,
   ComposerPreview,
@@ -561,7 +562,7 @@ function DraftField({
           ? fileCopy.policy
           : fileCopy.unavailable;
   if (pasteError && pasteError !== pasteBlock) setPasteError("");
-  function chooseFiles(source?: ComposerFileSource) {
+  function chooseFiles(source?: ComposerFileSource, onSelected?: () => void) {
     if (
       !attachEnabled ||
       !attachments ||
@@ -573,7 +574,7 @@ function DraftField({
     }
     setPasteError("");
     setFileAnnouncement(null);
-    void attachments.choose(upload, source);
+    void attachments.choose(upload, source, onSelected);
   }
   const drop = useComposerFileDrop(attachEnabled, (token) => {
     if (tools.preview) tools.togglePreview();
@@ -1173,17 +1174,13 @@ function DraftField({
               attachments &&
               upload?.kind === "allowed" &&
               !files?.denied && (
-                <button
-                  className="draft-attach"
-                  type="button"
-                  aria-label={fileCopy.attach}
-                  aria-describedby={holdId}
-                  data-tooltip={fileCopy.attach}
-                  aria-disabled={!attachEnabled || undefined}
-                  onClick={() => chooseFiles()}
-                >
-                  <DraftFileIcon name="attachment" />
-                </button>
+                <ComposerAttachButton
+                  label={fileCopy.attach}
+                  describedBy={holdId}
+                  field={fieldRef}
+                  unavailable={!attachEnabled}
+                  choose={(onSelected) => chooseFiles(undefined, onSelected)}
+                />
               )
             }
           />

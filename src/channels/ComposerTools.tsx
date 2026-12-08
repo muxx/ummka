@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
+import { isDesktop } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ComposerFormat } from "./composer-format.ts";
 import { formattingNeedsRead } from "./composer-formatting-preferences.ts";
@@ -278,6 +279,56 @@ type QuickActions = {
   mediaEnabled: boolean;
   showMedia?: boolean;
 };
+
+export function ComposerAttachButton({
+  label,
+  describedBy,
+  field,
+  disabled,
+  unavailable,
+  choose,
+}: {
+  label: string;
+  describedBy?: string;
+  field: RefObject<HTMLTextAreaElement | null>;
+  disabled?: boolean;
+  unavailable?: boolean;
+  choose: (onSelected?: () => void) => void;
+}) {
+  return (
+    <button
+      className="draft-attach"
+      type="button"
+      aria-label={label}
+      aria-describedby={describedBy}
+      data-tooltip={label}
+      disabled={disabled}
+      aria-disabled={unavailable || undefined}
+      onClick={({ currentTarget: button }) => {
+        if (unavailable) return;
+        if (!isDesktop) {
+          choose();
+          return;
+        }
+        const original = field.current;
+        button.focus({ preventScroll: true });
+        choose(() => {
+          if (
+            original?.isConnected &&
+            original === field.current &&
+            !original.disabled &&
+            !original.readOnly &&
+            !original.hidden &&
+            button.ownerDocument.activeElement === button
+          )
+            original.focus({ preventScroll: true });
+        });
+      }}
+    >
+      <DraftFileIcon name="attachment" />
+    </button>
+  );
+}
 
 export function ComposerToolButtons({
   language,

@@ -284,10 +284,15 @@ export function createComposerFileWorkspace(
           publish({ busy: false });
         }
       },
-      choose(policy: Allowed, source?: ComposerFileSource) {
+      choose(
+        policy: Allowed,
+        source?: ComposerFileSource,
+        onSelected?: () => void,
+      ) {
         return change(async (workspace) => {
           const choices = await workspace.choose(policy, source);
           if (closed || retired) return;
+          if (choices.length) onSelected?.();
           const refused: Refused[] = [];
           const added: DraftFile[] = [];
           for (const choice of choices) {

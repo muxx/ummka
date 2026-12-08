@@ -12306,7 +12306,10 @@ function mockNativeFilePicker() {
   });
 }
 
-function readyEditFiles(retainedFileIds: string[] = []) {
+function readyEditFiles(
+  retainedFileIds: string[] = [],
+  pickerResult?: Promise<void>,
+) {
   const close = vi.fn(async () => {});
   const file = {
     id: "local-id",
@@ -12323,6 +12326,7 @@ function readyEditFiles(retainedFileIds: string[] = []) {
     let retained = [...retainedFileIds];
     return {
       choose: async () => {
+        await pickerResult;
         attached = true;
         return [{ kind: "added" as const, file }];
       },
@@ -12342,6 +12346,36 @@ function readyEditFiles(retainedFileIds: string[] = []) {
   });
   return { openEdit, close };
 }
+
+test.runIf(buildPlatform.isAndroid)(
+  "Android edit skips the busy paperclip during keyboard navigation",
+  async () => {
+    const picker = deferred<void>();
+    const { openEdit } = readyEditFiles([], picker.promise);
+    mount(true, true, {
+      directoryPermissions: [...ownPostRights, "upload_file"],
+      fileActions: { openEdit },
+    });
+    await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    if (!field.form) throw Error("Missing edit form");
+    const form = within(field.form);
+    const clip = form.getByRole<HTMLButtonElement>("button", {
+      name: "Attach a file",
+    });
+    fireEvent.click(clip);
+    const format = form.getByRole("button", { name: "Formatting" });
+    format.focus();
+    await userEvent.setup().tab();
+    expect(document.activeElement).not.toBe(clip);
+    expect(clip.disabled).toBe(true);
+    await act(async () => picker.resolve());
+    await form.findByRole("button", { name: "Remove notes.txt" });
+    expect(clip.disabled).toBe(false);
+  },
+);
 
 test.each(["retained", "added"] as const)(
   "Escape from a %s attachment returns to the unsaved message edit",
@@ -15040,8 +15074,109 @@ test.skipIf(buildPlatform.targetPlatform !== "linux")(
   },
 );
 
+test
+  .skipIf(buildPlatform.targetPlatform !== "linux")
+  .each(["channel", "thread"])(
+  "Linux %s picker keeps focus on cancellation and returns it before uploads finish",
+  async (place) => {
+    type Choices = Awaited<ReturnType<DraftFileOwner["choose"]>>;
+    const selection = deferred<Choices>();
+    const lateSelection = deferred<Choices>();
+    const choose = vi
+      .fn<DraftFileOwner["choose"]>()
+      .mockRejectedValueOnce("cancelled")
+      .mockReturnValueOnce(selection.promise)
+      .mockReturnValueOnce(lateSelection.promise);
+    const file = {
+      id: "local-report",
+      document: { name: "report.txt", size: "20", mimeType: "text/plain" },
+      upload: {
+        kind: "ready",
+        id: "r".repeat(26),
+        name: "report.txt",
+        size: "20",
+      },
+    } as const;
+    const upload = deferred<typeof file>();
+    const startUpload = vi
+      .fn<DraftFileOwner["startUpload"]>()
+      .mockReturnValue(upload.promise);
+    mount(true, true, {
+      directoryPermissions: [...ownPostRights, "upload_file"],
+      fileActions: {
+        choose,
+        startUpload,
+        read: async () => ({
+          files: startUpload.mock.calls.length ? [file] : [],
+          channelDenial: null,
+        }),
+      },
+    });
+    if (place === "thread")
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: place === "thread" ? "Reply in thread…" : "Message #General…",
+    });
+    const composer = field.closest<HTMLElement>(".draft-wrap");
+    if (!composer) throw Error("Missing draft composer");
+    const attach = await within(composer).findByRole("button", {
+      name: "Attach a file",
+    });
+    fireEvent.change(field, { target: { value: "Keep typing here" } });
+    fireEvent.click(attach);
+    await waitFor(() => {
+      expect(choose).toHaveBeenCalledTimes(1);
+      expect(attach.getAttribute("aria-disabled")).toBeNull();
+    });
+    expect(document.activeElement).toBe(attach);
+    expect(field.value).toBe("Keep typing here");
+    fireEvent.click(attach);
+    await waitFor(() =>
+      expect(attach.getAttribute("aria-disabled")).toBe("true"),
+    );
+    fireEvent.click(attach);
+    expect(choose).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      selection.resolve([
+        { kind: "added", file },
+        { kind: "tooLarge", document: { ...file.document, name: "large.txt" } },
+      ]),
+    );
+    expect(startUpload).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(field);
+    await act(async () => upload.resolve(file));
+    await within(composer).findByRole("button", { name: "Remove report.txt" });
+    expect(composer.textContent).toContain("large.txt");
+    fireEvent.click(attach);
+    await waitFor(() => expect(choose).toHaveBeenCalledTimes(3));
+    if (place === "channel") {
+      fireEvent.click(screen.getByRole("button", { name: "Design" }));
+      const next = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Message #Design…",
+      });
+      next.focus();
+      expect(field.isConnected).toBe(false);
+      await act(async () =>
+        lateSelection.resolve([{ kind: "tooLarge", document: file.document }]),
+      );
+      expect(document.activeElement).toBe(next);
+      expect(next.value).toBe("");
+    } else {
+      const elsewhere = screen.getByRole("button", { name: "Account" });
+      elsewhere.focus();
+      await act(async () =>
+        lateSelection.resolve([{ kind: "tooLarge", document: file.document }]),
+      );
+      expect(document.activeElement).toBe(elsewhere);
+    }
+    expect(field.value).toBe("Keep typing here");
+  },
+);
+
 test.skipIf(buildPlatform.targetPlatform !== "linux")(
-  "Linux removes a retained file and saves the edit without offering file selection",
+  "Linux removes retained files, attaches a replacement and returns to the message edit",
   async () => {
     const retained = ["a".repeat(26), "b".repeat(26)];
     const files = retained.map((id, i) => ({
@@ -15067,14 +15202,14 @@ test.skipIf(buildPlatform.targetPlatform !== "linux")(
       updateAt: 300,
     });
     await screen.findByRole("textbox", { name: "Message #General…" });
-    expect(screen.queryByRole("button", { name: "Attach a file" })).toBeNull();
+    await screen.findByRole("button", { name: "Attach a file" });
     await invokeOwnAction(root.message, "Edit");
     const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Edit message",
     });
     if (!field.form) throw Error("Missing message editor");
     const form = within(field.form);
-    expect(form.queryByRole("button", { name: "Attach a file" })).toBeNull();
+    const attach = form.getByRole("button", { name: "Attach a file" });
     const first = await form.findByRole("button", { name: "Remove first.zip" });
     first.focus();
     fireEvent.click(first);
@@ -15089,11 +15224,14 @@ test.skipIf(buildPlatform.targetPlatform !== "linux")(
       { channelId: general, postId: root.id },
       retained,
     );
+    fireEvent.click(attach);
+    await form.findByRole("button", { name: "Remove notes.txt" });
+    expect(document.activeElement).toBe(field);
     fireEvent.click(form.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(account.editOwnPostMessage).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ id: root.id }),
-        { message: root.message, fileIds: [] },
+        { message: root.message, fileIds: ["a".repeat(26)] },
         expect.any(AbortSignal),
       ),
     );

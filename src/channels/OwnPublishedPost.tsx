@@ -22,6 +22,7 @@ import {
   composerLimit,
 } from "./ComposerLengthNotice.tsx";
 import {
+  ComposerAttachButton,
   ComposerFormatRow,
   ComposerFormattingStatus,
   ComposerPreview,
@@ -579,20 +580,21 @@ export function OwnPostInlineEditor({
                 files &&
                 upload.kind === "allowed" &&
                 !fileView?.denied && (
-                  <button
-                    className="draft-attach"
-                    type="button"
-                    aria-label={fileText.attach}
-                    data-tooltip={fileText.attach}
+                  <ComposerAttachButton
+                    label={fileText.attach}
+                    field={field}
                     disabled={
                       !actions.online ||
                       locking ||
-                      Boolean(fileView?.busy || fileView?.syncFailed)
+                      Boolean(
+                        fileView?.syncFailed || (isMobile && fileView?.busy),
+                      )
                     }
-                    onClick={() => void files.choose(upload)}
-                  >
-                    <DraftFileIcon name="attachment" />
-                  </button>
+                    unavailable={!isMobile && fileView?.busy}
+                    choose={(onSelected) =>
+                      void files.choose(upload, undefined, onSelected)
+                    }
+                  />
                 )
               }
             />
