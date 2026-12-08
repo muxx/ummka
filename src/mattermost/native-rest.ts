@@ -116,6 +116,7 @@ import {
   createChannelHistoryChanges,
 } from "./channel-history-changes.ts";
 import {
+  type ChannelReactionUpdates,
   type ChannelRefreshRequest,
   type ChannelRefreshResult,
   refreshChannelHistory,
@@ -1158,6 +1159,7 @@ export async function openAccountRestConnection(
           previewAccess?: CheckedThreadPreviews;
         } & Result & {
             confirmed: string[];
+            reactionUpdates?: ChannelReactionUpdates;
             withheld?: string[];
             channelMentionSnapshots?: ChannelMentionSnapshots;
           }
@@ -1169,6 +1171,7 @@ export async function openAccountRestConnection(
       if (previewAccess) historyChanges.publishPreviews(previewAccess);
       return result as Result & {
         confirmed: string[];
+        reactionUpdates?: ChannelReactionUpdates;
         withheld?: string[];
         channelMentionSnapshots?: ChannelMentionSnapshots;
       };
@@ -3950,6 +3953,16 @@ export async function openAccountRestConnection(
           );
         },
         publishedEmoji.observePosts,
+        (reactions) => {
+          const source = signal ?? accountLifetime.signal;
+          if (accountLifetime.signal.aborted || source.aborted) return;
+          for (const reaction of reactions)
+            historyChanges.notifyReaction(
+              source,
+              reaction,
+              signedReadStartedAt,
+            );
+        },
       );
     },
     close() {

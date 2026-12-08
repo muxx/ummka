@@ -1126,6 +1126,10 @@ export function createTimelineReader(
               unavailable,
               confirmedCutoff,
             );
+          if (reaction) {
+            applyReactions(reaction, signedReadStartedAt);
+            return;
+          }
           if (source) {
             const ownRead = pending?.controller.signal === source;
             if (ownRead && pending?.request !== "latest") return;
@@ -1140,10 +1144,6 @@ export function createTimelineReader(
               )
             )
               return;
-          }
-          if (reaction) {
-            applyReactions(reaction, signedReadStartedAt);
-            return;
           }
           // The phone keeps the timeline mounted underneath the thread. A fresh
           // reading position needs visible geometry, but SQLite has already

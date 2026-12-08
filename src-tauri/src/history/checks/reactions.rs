@@ -92,10 +92,9 @@ fn restores_channel_and_thread_reactions_and_orders_equal_versions_across_owners
         &[ROOT],
         &[post(ROOT, 10, Some(json!([])))],
     );
-    assert_eq!(
-        channel.apply_channel_window(earlier, &stale)?,
-        PageWrite::Applied
-    );
+    let stale_commit = channel.commit_channel_window(earlier, &stale)?;
+    assert_eq!(stale_commit.window, PageWrite::Applied);
+    assert!(stale_commit.reaction_updates.is_none());
 
     let latest = channel.begin_channel_load(CHANNEL)?;
     let partial = window(
@@ -126,19 +125,22 @@ fn restores_channel_and_thread_reactions_and_orders_equal_versions_across_owners
         &[ROOT],
         &[post(ROOT, 11, Some(json!([])))],
     );
+    let fresh_commit = reopened.commit_channel_window(complete, &empty)?;
+    assert_eq!(fresh_commit.window, PageWrite::Applied);
+    let updates = fresh_commit.reaction_updates.unwrap();
+    assert_eq!(updates.post_ids, [ROOT]);
     assert_eq!(
-        reopened.apply_channel_window(complete, &empty)?,
-        PageWrite::Applied
+        reopened.read_post(ROOT)?.unwrap().reaction_observation,
+        Some(updates.observation),
     );
     let stale = window(
         json!({"kind": "latest"}),
         &[ROOT],
         &[post(ROOT, 10, Some(first))],
     );
-    assert_eq!(
-        reopened.apply_channel_window(older_version, &stale)?,
-        PageWrite::Applied
-    );
+    let stale_commit = reopened.commit_channel_window(older_version, &stale)?;
+    assert_eq!(stale_commit.window, PageWrite::Applied);
+    assert!(stale_commit.reaction_updates.is_none());
     drop(reopened);
     let mut reopened = AccountHistory::open(dir.path(), &identity)?;
     assert_eq!(stored(&mut reopened, ROOT)?, Some(json!([])));
