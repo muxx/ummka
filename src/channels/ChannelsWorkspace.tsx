@@ -5768,6 +5768,7 @@ export function ChannelsWorkspace({
                 viewer: userId,
                 members: channelManagement.members === "allowed",
                 roles: channelManagement.memberRoles === "allowed",
+                report: reportFeedback,
                 defaultChannel: channel.name === "town-square",
                 groupConstrained: channel.groupConstrained,
               }}

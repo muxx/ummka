@@ -67,6 +67,7 @@ function management() {
       viewer: "v".repeat(26),
       members: true,
       roles: true,
+      report: vi.fn(),
     },
     members,
     check,
@@ -573,10 +574,110 @@ test("refreshes and focuses a surviving row after a confirmed departure during r
     screen.getByRole("button", { name: "Actions for ada Example" }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Make channel admin" }));
-  await screen.findByText("This person is no longer in the channel.");
+  await waitFor(() =>
+    expect(api.report).toHaveBeenCalledWith(
+      "This person is no longer in the channel.",
+      { tone: "info" },
+    ),
+  );
   await waitFor(() => expect(screen.queryByText("@ada")).toBeNull());
   expect(document.activeElement).toBe(screen.getByText("@lin").closest("li"));
   expect(members).toHaveBeenCalledTimes(1);
+});
+
+test.each(["role", "remove"] as const)(
+  "locks only the confirmed member's controls while its roster refresh is pending (%s)",
+  async (kind) => {
+    const { props, read } = setup();
+    const { api, members } = management();
+    let finishRefresh: ((page: Page) => void) | undefined;
+    read
+      .mockResolvedValueOnce({ members: [ada, lin], nextPage: null })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRefresh = resolve;
+          }),
+      );
+    members.mockResolvedValue({ kind: "applied" });
+    render(<ChannelMembersPanel {...props} management={api} />);
+    await screen.findByText("@ada");
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+    const action = screen.getByRole("button", {
+      name: "Actions for ada Example",
+    });
+    fireEvent.click(action);
+    if (kind === "role") {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Make channel admin" }),
+      );
+    } else {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Remove from channel" }),
+      );
+      const confirmation = within(
+        await screen.findByRole("dialog", { name: "Remove from channel?" }),
+      );
+      fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
+    }
+    await waitFor(() =>
+      expect(api.report).toHaveBeenCalledWith("Channel members updated.", {
+        tone: "success",
+      }),
+    );
+    expect(action.getAttribute("aria-disabled")).toBe("true");
+    expect(
+      screen
+        .getByRole("button", { name: "Actions for lin Example" })
+        .hasAttribute("aria-disabled"),
+    ).toBe(false);
+    fireEvent.click(action);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(members).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      finishRefresh?.({
+        members: kind === "role" ? [{ ...ada, schemeAdmin: true }, lin] : [lin],
+        nextPage: null,
+      }),
+    );
+    if (kind === "role")
+      expect(action.hasAttribute("aria-disabled")).toBe(false);
+    else
+      expect(
+        screen.queryByRole("button", { name: "Actions for ada Example" }),
+      ).toBeNull();
+  },
+);
+
+test("reports successful additions when the roster filter keeps the added person out of view", async () => {
+  const { props, read } = setup();
+  const { api, members, candidates } = management();
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates.mockResolvedValue({ profiles: [lin.profile], nextPage: null });
+  members.mockResolvedValue({ kind: "applied" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("@ada");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "ada" } });
+  await waitFor(() =>
+    expect(read).toHaveBeenCalledWith(
+      props.channelId,
+      { kind: "search", term: "ada" },
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add members" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Add members" }),
+  );
+  fireEvent.click(await picker.findByRole("checkbox", { name: /lin Example/ }));
+  fireEvent.click(picker.getByRole("button", { name: "Add" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Add members" })).toBeNull(),
+  );
+  expect(screen.queryByText("@lin")).toBeNull();
+  expect(api.report).toHaveBeenCalledWith("Added 1 of 1 members.", {
+    tone: "success",
+  });
 });
 
 test("retains a member's independent removal action after a role refusal", async () => {

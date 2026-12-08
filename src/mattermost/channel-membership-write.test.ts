@@ -66,6 +66,22 @@ test("changes the admin flag after reading the addressed channel member", async 
   );
 });
 
+test("accepts the exact signed role without repeating a role write", async () => {
+  const { channels, fetchApi } = setup();
+  fetchApi.mockResolvedValueOnce(
+    Response.json({ ...member, scheme_admin: true }),
+  );
+  await expect(
+    changeChannelMember(channels, actor, address, {
+      kind: "role",
+      admin: true,
+    }),
+  ).resolves.toEqual({ kind: "applied" });
+  expect(fetchApi.mock.calls.map(([, options]) => options?.method)).toEqual([
+    "GET",
+  ]);
+});
+
 test("keeps the role write addressed to the member checked before selection changes", async () => {
   const { channels, fetchApi } = setup();
   const selected = { ...address };

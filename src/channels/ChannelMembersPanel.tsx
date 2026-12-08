@@ -31,6 +31,7 @@ import { initials } from "./profile-initials.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 import { authorsFor } from "./warm-author-profiles.ts";
 
 const copy = {
@@ -70,6 +71,7 @@ type Management = {
   viewer: string;
   members: boolean;
   roles: boolean;
+  report: ReportWorkspaceFeedback;
   defaultChannel?: boolean;
   groupConstrained?: boolean;
 };
@@ -161,7 +163,10 @@ export function ChannelMembersPanel({
     row: Member;
     origin: HTMLButtonElement;
   }>();
-  const [notice, setNotice] = useState("");
+  const [reconciling, setReconciling] = useState(() => new Set<string>());
+  useLayoutEffect(() => {
+    if (reconciling.size && state.status === "ready") setReconciling(new Set());
+  }, [reconciling, state.status]);
   const focusAfterDialog = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (picker || selection || !focusAfterDialog.current) return;
@@ -186,7 +191,11 @@ export function ChannelMembersPanel({
       : selection.origin;
     setSelection(undefined);
   }
-  function changeRoster(message?: string, admin?: boolean) {
+  function changeRoster(
+    message?: string,
+    admin?: boolean,
+    tone: "success" | "info" = "success",
+  ) {
     reading.refresh(
       !term && selection && admin !== undefined
         ? {
@@ -195,7 +204,20 @@ export function ChannelMembersPanel({
           }
         : undefined,
     );
-    if (message) setNotice(message);
+    if (message) management?.report(message, { tone });
+  }
+  function refreshSelection(
+    removed: boolean,
+    message?: string,
+    admin?: boolean,
+    tone?: "success" | "info",
+  ) {
+    if (!selection) return;
+    const id = selection.row.profile.id;
+    history?.delete(channelId);
+    setReconciling((current) => new Set([...current, id]));
+    closeSelection(removed);
+    changeRoster(message, admin, tone);
   }
   function canRemove(row: Member) {
     return Boolean(
@@ -274,7 +296,6 @@ export function ChannelMembersPanel({
                 disabled={!online}
                 onKeyDown={(event) => guardButtonActivation(event)}
                 onClick={(event) => {
-                  setNotice("");
                   setPicker(event.currentTarget);
                 }}
               >
@@ -292,9 +313,6 @@ export function ChannelMembersPanel({
             </button>
           </div>
         )}
-        <span className="draft-announcement" role="status">
-          {notice}
-        </span>
         {(!controls.empty || term) && (
           <label className="channel-member-search">
             <svg
@@ -340,7 +358,9 @@ export function ChannelMembersPanel({
           revealFocusedRow={
             state.status === "ready" ? state.request.follow?.id : undefined
           }
-          remember={reading.remember}
+          remember={(place) => {
+            if (!reconciling.size) reading.remember(place);
+          }}
           start={reading.start}
         >
           <div
@@ -357,6 +377,7 @@ export function ChannelMembersPanel({
                     row={row}
                     language={language}
                     nameFormat={nameFormat}
+                    reconciling={reconciling.has(row.profile.id)}
                     onManage={
                       activeManagement &&
                       row.profile.id !== management?.viewer &&
@@ -365,10 +386,7 @@ export function ChannelMembersPanel({
                         (management?.roles &&
                           !row.schemeGuest &&
                           !row.profile.isGuest))
-                        ? (origin) => {
-                            setNotice("");
-                            setSelection({ row, origin });
-                          }
+                        ? (origin) => setSelection({ row, origin })
                         : undefined
                     }
                   />
@@ -413,24 +431,22 @@ export function ChannelMembersPanel({
           origin={selection.origin}
           compact={compact}
           close={(refresh) => {
-            closeSelection();
             if (refresh)
-              changeRoster(
+              refreshSelection(
+                false,
                 undefined,
                 refresh.kind === "role" ? refresh.admin : undefined,
               );
+            else closeSelection();
           }}
           changed={(removed, admin) => {
-            closeSelection(removed);
-            changeRoster(memberText.changed, admin);
+            refreshSelection(removed, memberText.changed, admin);
           }}
           ineligible={() => {
-            closeSelection();
-            changeRoster(memberText.notApplied);
+            refreshSelection(false, memberText.notApplied, undefined, "info");
           }}
           departed={() => {
-            closeSelection(true);
-            changeRoster(memberText.departed);
+            refreshSelection(true, memberText.departed, undefined, "info");
           }}
           sessionIssue={sessionIssue}
         />
@@ -443,11 +459,13 @@ function MemberRow({
   row,
   language,
   nameFormat,
+  reconciling,
   onManage,
 }: {
   row: Member;
   language: EntryLanguage;
   nameFormat: NameFormat;
+  reconciling: boolean;
   onManage?: (origin: HTMLButtonElement) => void;
 }) {
   const scope = useContext(PublishedMentionProfiles);
@@ -508,8 +526,11 @@ function MemberRow({
           className="channels-icon-action channel-member-action"
           aria-haspopup="dialog"
           aria-label={channelMemberManagementCopy[language].actions(name)}
-          onKeyDown={(event) => guardButtonActivation(event)}
-          onClick={(event) => onManage(event.currentTarget)}
+          aria-disabled={reconciling || undefined}
+          onKeyDown={(event) => guardButtonActivation(event, reconciling)}
+          onClick={(event) => {
+            if (!reconciling) onManage(event.currentTarget);
+          }}
         >
           <svg
             width="20"

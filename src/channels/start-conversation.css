@@ -87,6 +87,9 @@
 .recipient-picker__search:focus-within {
   border-color: var(--focus);
 }
+.recipient-picker[data-platform] .recipient-picker__search {
+  min-height: 44px;
+}
 .recipient-picker[data-group-picker] .recipient-picker__search {
   gap: 7px;
 }

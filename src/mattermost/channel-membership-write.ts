@@ -103,6 +103,7 @@ async function changeChannelAdmin(
   const member = await readAddressedMember(channels, address, signal);
   if (member.schemeGuest !== false || member.schemeUser !== true)
     return "ineligible" as const;
+  if (member.schemeAdmin === admin) return true;
   const reply = await channels.updateChannelMemberSchemeRolesRaw(
     {
       ...address,
