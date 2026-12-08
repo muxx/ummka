@@ -1,0 +1,77 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import "../channels/workspace-dom.test-utils.ts";
+import { FeedbackNotice } from "./FeedbackNotice";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+test("entry link feedback leaves the visible sign-in card clear", async () => {
+  const viewport = document.documentElement;
+  vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(400);
+  const { unmount } = render(
+    <>
+      <div className="entry-card" data-testid="sign-in-card">
+        <button type="button">Sign in</button>
+      </div>
+      <FeedbackNotice
+        label="Message link"
+        actions={<button type="button">Try again</button>}
+      >
+        The linked message is waiting.
+      </FeedbackNotice>
+    </>,
+  );
+  const card = screen.getByTestId("sign-in-card");
+  vi.spyOn(card, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(8, 58, 280, 318),
+  );
+  const retry = screen.getByRole("button", { name: "Try again" });
+  const notice = screen.getByRole("complementary", { name: "Message link" });
+  Object.defineProperty(notice, "scrollHeight", { value: 44 });
+  const signIn = screen.getByRole("button", { name: "Sign in" });
+  signIn.focus();
+  fireEvent.scroll(card);
+  await waitFor(() =>
+    expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("350px"),
+  );
+  expect(document.activeElement).toBe(signIn);
+  expect(retry).toBeTruthy();
+  expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
+  unmount();
+  expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("");
+});
+
+test("the latest brief notice gets the shared gap above the composer", () => {
+  const viewport = document.documentElement;
+  vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(400);
+  render(
+    <div className="channels-panes">
+      <div className="draft-wrap" data-testid="draft" />
+      <FeedbackNotice role="status">Message saved.</FeedbackNotice>
+      <FeedbackNotice role="status">Message link copied.</FeedbackNotice>
+    </div>,
+  );
+  const draft = screen.getByTestId("draft");
+  vi.spyOn(draft, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(8, 310, 280, 90),
+  );
+  fireEvent.scroll(draft);
+  expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("98px");
+  expect(
+    screen
+      .getByText("Message link copied.")
+      .hasAttribute("data-feedback-covered"),
+  ).toBe(false);
+  expect(
+    screen.getByText("Message saved.").hasAttribute("data-feedback-covered"),
+  ).toBe(true);
+});

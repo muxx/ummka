@@ -1,14 +1,16 @@
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useCallback } from "react";
 import "./feedback-notice.css";
 
 type VerticalSpan = { top: number; bottom: number };
+const clearOf =
+  ".entry-card, .channels-panes .draft-wrap, .channels-panes .own-post-editor, .channels-panes .draft-command-popup";
 
 function feedbackGap(
-  notice: HTMLElement,
   controls: Set<Element>,
-  briefSpace: number,
+  viewportBottom: number,
+  actionHeight: number,
+  briefHeight: number,
 ) {
-  const viewportBottom = notice.ownerDocument.documentElement.clientHeight;
   const occupied: VerticalSpan[] = [];
   for (const control of controls) {
     const rect = control.getBoundingClientRect();
@@ -39,15 +41,117 @@ function feedbackGap(
   }
   gaps.push({ top: 8, bottom });
 
-  // Prefer the lowest gap that fits. The notice can scroll in a shorter gap.
+  // In a short gap the action can scroll. Brief feedback stays beside it.
   const height = ({ top, bottom }: VerticalSpan) => bottom - top;
-  const desired = Math.min(notice.scrollHeight, viewportBottom * 0.45);
-  const largest = gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
-  const stack =
-    gaps.find((gap) => height(gap) >= desired + briefSpace) ?? largest;
-  const stacked =
-    !briefSpace || height(stack) >= Math.min(desired, 44) + briefSpace;
-  return { inset: viewportBottom - stack.bottom, top: stack.top, stacked };
+  const action = Math.min(actionHeight, viewportBottom * 0.45);
+  const briefSpace = briefHeight ? Math.max(34, briefHeight) + 4 : 0;
+  const gap =
+    gaps.find((gap) => height(gap) >= action + briefSpace) ??
+    gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
+  const paired = Boolean(
+    actionHeight &&
+      briefSpace &&
+      height(gap) < Math.min(action, 44) + briefSpace,
+  );
+  return { gap, paired, briefSpace };
+}
+
+const layouts = new WeakMap<Document, ReturnType<typeof windowFeedback>>();
+
+function windowFeedback(document: Document) {
+  const root = document.documentElement;
+  const notices = new Set<HTMLElement>();
+  let controls = new Set<Element>();
+  function update() {
+    let action: HTMLElement | undefined;
+    let brief: HTMLElement | undefined;
+    for (const notice of notices) {
+      if (notice.hasAttribute("data-actionable")) action = notice;
+      else if (notice.dataset.shown !== "false") brief = notice;
+    }
+    if (!action && !brief) return;
+    for (const notice of notices) {
+      const hidden =
+        notice !== action &&
+        notice !== brief &&
+        notice.dataset.shown !== "false";
+      if (notice.hasAttribute("data-feedback-covered") !== hidden) {
+        if (hidden) notice.setAttribute("data-feedback-covered", "");
+        else notice.removeAttribute("data-feedback-covered");
+      }
+    }
+    const viewport = root.clientHeight;
+    const { gap, paired, briefSpace } = feedbackGap(
+      controls,
+      viewport,
+      action?.scrollHeight ?? 0,
+      brief
+        ? Math.max(brief.scrollHeight, brief.getBoundingClientRect().height)
+        : 0,
+    );
+    root.style.setProperty("--feedback-inset", `${viewport - gap.bottom}px`);
+    root.style.setProperty("--feedback-top", `${gap.top}px`);
+    if (paired) root.setAttribute("data-paired-feedback", "");
+    else root.removeAttribute("data-paired-feedback");
+    if (action) {
+      root.style.setProperty(
+        "--actionable-feedback-brief-space",
+        `${paired ? 0 : briefSpace}px`,
+      );
+      root.style.setProperty(
+        "--actionable-feedback-offset",
+        `${action.getBoundingClientRect().height + 4}px`,
+      );
+    } else {
+      root.style.removeProperty("--actionable-feedback-offset");
+      root.style.removeProperty("--actionable-feedback-brief-space");
+    }
+  }
+  const sizes = new ResizeObserver(update);
+  function watchControls() {
+    if (Array.from(notices).every((notice) => notice.dataset.shown === "false"))
+      return;
+    const next = new Set(document.querySelectorAll(clearOf));
+    for (const control of controls)
+      if (!next.has(control)) sizes.unobserve(control);
+    for (const control of next)
+      if (!controls.has(control)) sizes.observe(control);
+    controls = next;
+    update();
+  }
+  const layout = new MutationObserver(watchControls);
+  layout.observe(document.body, {
+    childList: true,
+    characterData: true,
+    attributes: true,
+    subtree: true,
+  });
+  sizes.observe(root);
+  document.addEventListener("scroll", update, true);
+  document.addEventListener("load", update, true);
+  return (notice: HTMLElement) => {
+    notices.add(notice);
+    sizes.observe(notice);
+    watchControls();
+    return () => {
+      notices.delete(notice);
+      sizes.unobserve(notice);
+      if (notices.size) {
+        update();
+        return;
+      }
+      layout.disconnect();
+      sizes.disconnect();
+      document.removeEventListener("scroll", update, true);
+      document.removeEventListener("load", update, true);
+      root.style.removeProperty("--actionable-feedback-offset");
+      root.style.removeProperty("--feedback-inset");
+      root.style.removeProperty("--feedback-top");
+      root.style.removeProperty("--actionable-feedback-brief-space");
+      root.removeAttribute("data-paired-feedback");
+      layouts.delete(document);
+    };
+  };
 }
 
 export function FeedbackNotice({
@@ -56,31 +160,38 @@ export function FeedbackNotice({
   actions,
   shown,
   role,
-  reserveSpace = true,
-  above,
 }: {
   children: ReactNode;
   label?: string;
   actions?: ReactNode;
   shown?: boolean;
   role?: "status" | "alert";
-  reserveSpace?: boolean;
-  above?: string;
 }) {
+  const ref = useCallback((element: HTMLElement | null) => {
+    if (!element) return;
+    const document = element.ownerDocument;
+    let place = layouts.get(document);
+    if (!place) {
+      place = windowFeedback(document);
+      layouts.set(document, place);
+    }
+    return place(element);
+  }, []);
   if (label)
     return (
-      <ActionableFeedback
-        label={label}
-        role={role}
-        actions={actions}
-        reserveSpace={reserveSpace}
-        above={above}
+      <aside
+        ref={ref}
+        className="workspace-feedback"
+        aria-label={label}
+        data-actionable
       >
-        {children}
-      </ActionableFeedback>
+        <p role={role ?? "status"}>{children}</p>
+        <div className="workspace-feedback__actions">{actions}</div>
+      </aside>
     );
   return (
     <span
+      ref={ref}
       className="workspace-feedback"
       data-shown={shown}
       aria-hidden={shown === false || undefined}
@@ -88,121 +199,5 @@ export function FeedbackNotice({
     >
       {children}
     </span>
-  );
-}
-
-function ActionableFeedback({
-  children,
-  label,
-  actions,
-  role,
-  reserveSpace,
-  above,
-}: {
-  children: ReactNode;
-  label: string;
-  actions?: ReactNode;
-  role?: "status" | "alert";
-  reserveSpace: boolean;
-  above?: string;
-}) {
-  const notice = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const element = notice.current;
-    if (!element) return;
-    const document = element.ownerDocument;
-    const root = document.documentElement;
-    let protectedElements = new Set<Element>();
-    const update = () => {
-      let separation = 12;
-      if (above) {
-        const briefHeight = Math.max(
-          0,
-          ...Array.from(
-            document.querySelectorAll(
-              ".workspace-feedback:not([data-actionable]):not([data-shown='false'])",
-            ),
-            (brief) => brief.getBoundingClientRect().height,
-          ),
-        );
-        if (briefHeight) separation = 4;
-        // The side-by-side layout uses less padding than the stack.
-        const briefSpace = briefHeight
-          ? Math.max(34, briefHeight) + separation
-          : 0;
-        const { inset, top, stacked } = feedbackGap(
-          element,
-          protectedElements,
-          briefSpace,
-        );
-        root.style.setProperty("--actionable-feedback-inset", `${inset}px`);
-        root.style.setProperty("--actionable-feedback-top", `${top}px`);
-        root.style.setProperty(
-          "--actionable-feedback-brief-space",
-          `${stacked ? briefSpace : 0}px`,
-        );
-        if (stacked) root.removeAttribute("data-paired-feedback");
-        else root.setAttribute("data-paired-feedback", "");
-      }
-      const bounds = element.getBoundingClientRect();
-      root.style.setProperty(
-        "--actionable-feedback-offset",
-        `${bounds.height + separation}px`,
-      );
-    };
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    if (reserveSpace) root.setAttribute("data-actionable-feedback", "");
-    let watch: MutationObserver | undefined;
-    if (above) {
-      const watchElements = () => {
-        const next = new Set(document.querySelectorAll(above));
-        for (const control of protectedElements)
-          if (!next.has(control)) observer.unobserve(control);
-        for (const control of next)
-          if (!protectedElements.has(control)) observer.observe(control);
-        protectedElements = next;
-        update();
-      };
-      watch = new MutationObserver(watchElements);
-      watch.observe(document.body, {
-        childList: true,
-        characterData: true,
-        attributes: true,
-        subtree: true,
-      });
-      observer.observe(root);
-      document.addEventListener("scroll", update, true);
-      document.addEventListener("load", update, true);
-      watchElements();
-    } else update();
-    return () => {
-      observer.disconnect();
-      watch?.disconnect();
-      if (above) {
-        document.removeEventListener("scroll", update, true);
-        document.removeEventListener("load", update, true);
-      }
-      if (reserveSpace) root.removeAttribute("data-actionable-feedback");
-      root.style.removeProperty("--actionable-feedback-offset");
-      if (above) {
-        root.style.removeProperty("--actionable-feedback-inset");
-        root.style.removeProperty("--actionable-feedback-top");
-        root.style.removeProperty("--actionable-feedback-brief-space");
-        root.removeAttribute("data-paired-feedback");
-      }
-    };
-  }, [above, reserveSpace]);
-  return (
-    <aside
-      ref={notice}
-      className="workspace-feedback"
-      aria-label={label}
-      data-actionable
-      data-overlay={!reserveSpace || undefined}
-    >
-      <p role={role ?? "status"}>{children}</p>
-      <div className="workspace-feedback__actions">{actions}</div>
-    </aside>
   );
 }

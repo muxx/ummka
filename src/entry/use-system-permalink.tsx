@@ -938,17 +938,7 @@ export function useSystemPermalink(
         ? "status"
         : "alert";
     return (
-      <FeedbackNotice
-        label={label}
-        actions={actions()}
-        role={role}
-        reserveSpace={!source}
-        above={
-          source
-            ? ".channels-panes .draft-wrap, .channels-panes .own-post-editor, .channels-panes .draft-command-popup"
-            : undefined
-        }
-      >
+      <FeedbackNotice label={label} actions={actions()} role={role}>
         {content}
       </FeedbackNotice>
     );
