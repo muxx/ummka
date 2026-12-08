@@ -741,7 +741,7 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
   });
   inlineRefusal.scrollIntoView({ block: "center" });
   inlineRefusal.focus({ preventScroll: true });
-  const workspaceBeforeInlineNotice = workspaceBottoms().join();
+  const workspaceBeforeInlineNotice = workspaceBottoms();
   inlineRefusal.click();
   const inlineDismiss = await page.findByRole("button", {
     name: "Don’t open this link",
@@ -765,7 +765,11 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
     const noticeBottom = inlineNotice.getBoundingClientRect().bottom;
     const composerTop = composer.getBoundingClientRect().top;
     const before = workspaceBeforeInlineNotice;
-    const after = workspaceBottoms().join();
+    const after = workspaceBottoms();
+    // At fractional Android scale factors, equivalent layouts can round differently.
+    const sameWorkspace =
+      before.length === after.length &&
+      before.every((bottom, index) => Math.abs(bottom - after[index]) < 0.5);
     const editorReachable = reachable(editor);
     const formattingReachable = reachable(formatting);
     const dismissReachable = reachable(inlineDismiss);
@@ -773,7 +777,7 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
     const dismissHeight = inlineDismiss.getBoundingClientRect().height;
     if (
       noticeBottom > composerTop ||
-      before !== after ||
+      !sameWorkspace ||
       !editorReachable ||
       !formattingReachable ||
       !dismissReachable ||
