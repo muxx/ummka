@@ -5,6 +5,7 @@ fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 export XDG_CONFIG_HOME="$fixture/config"
 export XDG_CACHE_HOME="$fixture/cache" XDG_DATA_HOME="$fixture/data"
+mkdir -p -m 700 "$XDG_DATA_HOME/keyrings"
 unset GNOME_KEYRING_CONTROL
 
 # The bus has no service activation, so the first process observes a genuinely absent service.
