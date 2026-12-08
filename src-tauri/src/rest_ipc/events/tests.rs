@@ -403,6 +403,7 @@ async fn conversion_projects_only_the_exact_channel_and_team() {
     let team = "t".repeat(26);
     let cursor = test_cursor();
     let progress_packets = packets.lock().unwrap().len();
+    let mut addresses = Vec::new();
     for data in [
         json!({"channel_id": channel}),
         json!({"channel_id": channel,"channel_type":"P"}),
@@ -412,11 +413,11 @@ async fn conversion_projects_only_the_exact_channel_and_team() {
             data,
             json!({"team_id":team,"channel_id":"","user_id":""}),
         );
-        assert!(matches!(
-            sink.project(event, Continuity::Continuing, &cursor).unwrap(),
-            Some(Address::ChannelPrivacyChanged { team_id, channel_id })
-                if team_id == team && channel_id == channel
-        ));
+        addresses.push(
+            sink.project(event, Continuity::Continuing, &cursor)
+                .unwrap()
+                .unwrap(),
+        );
     }
     for (data, broadcast) in [
         (json!({}), json!({"team_id": team})),
@@ -441,6 +442,32 @@ async fn conversion_projects_only_the_exact_channel_and_team() {
         ));
     }
     assert_eq!(packets.lock().unwrap().len(), progress_packets);
+    let mut applying = std::pin::pin!(sink.apply(addresses));
+    for index in 1..=2 {
+        assert!(futures_util::poll!(&mut applying).is_pending());
+        let packet = {
+            let events = packets.lock().unwrap();
+            assert_eq!(events.len(), progress_packets + index);
+            events.last().unwrap().clone()
+        };
+        assert_eq!(packet["kind"], "notice");
+        assert_eq!(
+            packet["notice"],
+            json!({
+                "kind": "channelPrivacyChanged", "teamId": team, "channelId": channel,
+            })
+        );
+        let mut events = sink.owner.events.lock().unwrap();
+        let receipt = events
+            .current(&sink.observer)
+            .unwrap()
+            .pending
+            .take()
+            .unwrap();
+        assert_eq!(packet["receipt"], receipt.id);
+        receipt.ack.send(()).unwrap();
+    }
+    assert_eq!(applying.await, Ok(()));
 }
 
 #[tokio::test]
