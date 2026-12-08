@@ -2391,9 +2391,27 @@ export async function openAccountRestConnection(
       signal?: AbortSignal,
     ) {
       signal?.throwIfAborted();
+      const submit = preparePublishedPostEdit(posts, userId, edit);
       const change = await changePublishedPostHistory(
         target,
-        preparePublishedPostEdit(posts, userId, edit),
+        async (address, active) => {
+          if (
+            address.userId !== userId &&
+            address.rootId &&
+            !(await api.readSavedPost(address.channelId, address.id))
+          ) {
+            const root = await api.readPostAnchor(address.rootId, active);
+            if (
+              root.channelId !== address.channelId ||
+              root.post?.id !== address.rootId ||
+              root.post.rootId !== null
+            )
+              throw new TypeError(
+                "Mattermost did not confirm the thread root.",
+              );
+          }
+          return submit(address, active);
+        },
         signal,
       );
       if (change.kind !== "save")

@@ -824,6 +824,8 @@ fn confirmed_edit_is_visible(
     tx: &Transaction<'_>,
     post: &StoredPost,
     prior: Option<&StoredPost>,
+    moderated_point: bool,
+    membership: Option<i64>,
 ) -> rusqlite::Result<bool> {
     let cutoff: i64 = tx
         .prepare_cached(KNOWN_CUTOFF)?
@@ -836,7 +838,16 @@ fn confirmed_edit_is_visible(
     let Some(root) = &post.root_id else {
         return Ok(true);
     };
-    if cutoff == 0 {
+    if cutoff == 0
+        || (moderated_point
+            && super::read_access::signed_root_is_visible(
+                tx,
+                root,
+                &post.channel_id,
+                cutoff,
+                membership,
+            )?)
+    {
         return Ok(true);
     }
     // A limited thread needs a visible root. A previously observed flat page
@@ -935,20 +946,30 @@ impl AccountHistory {
                 if let PostChange::Save(post) = change {
                     // Moderation can also have an exact signed address without a saved row.
                     // Own writes retain their existing channel revision check before the first row.
+                    let moderated_point =
+                        prior.is_none() && target.user_id != self.owner.account.user_id();
                     let removed = if prior.is_some() {
                         false
-                    } else if target.user_id != self.owner.account.user_id() {
+                    } else if moderated_point {
                         !moderation_target_visible(tx, target, load.membership_revision)?
                     } else {
                         deletion_revision(tx, channel)? != load.history.revision
                     };
                     if removed
+                        || (moderated_point
+                            && super::read_access::uncached_version_is_newer(tx, post)?)
                         || !super::read_access::observe_edit(
                             tx,
                             post,
                             load.history.observation_order,
                         )?
-                        || !confirmed_edit_is_visible(tx, post, prior.as_ref())?
+                        || !confirmed_edit_is_visible(
+                            tx,
+                            post,
+                            prior.as_ref(),
+                            moderated_point,
+                            load.membership_revision,
+                        )?
                     {
                         return Ok(PublishedPostWrite::Unavailable);
                     }

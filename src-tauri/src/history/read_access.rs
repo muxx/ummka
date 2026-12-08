@@ -480,6 +480,43 @@ pub(super) fn observe_point(
     Ok(accepted)
 }
 
+pub(super) fn uncached_version_is_newer(
+    tx: &Transaction<'_>,
+    post: &super::StoredPost,
+) -> rusqlite::Result<bool> {
+    tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM history_body_access
+         WHERE post_id=?1 AND channel_id=?2 AND known_version>?3)",
+    )?
+    .query_row(params![post.id, post.channel_id, post.update_at], |r| {
+        r.get(0)
+    })
+}
+
+pub(super) fn signed_root_is_visible(
+    tx: &Transaction<'_>,
+    root: &str,
+    channel: &str,
+    cutoff: i64,
+    membership: Option<i64>,
+) -> rusqlite::Result<bool> {
+    let point = tx
+        .prepare_cached(
+            "SELECT point_created,point_at FROM history_body_access
+         WHERE post_id=?1 AND channel_id=?2 AND point_root_id IS NULL
+           AND point_user_id IS NOT NULL AND point_created>?3
+           AND point_at>coalesce(denied_at,0) AND point_at>coalesce(?4,0)",
+        )?
+        .query_row(params![root, channel, cutoff, membership], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    match point {
+        Some((created, order)) => Ok(!document_cutoff(tx, channel, root, None, created, order)?),
+        None => Ok(false),
+    }
+}
+
 // A native point read can establish the exact address without adding a timeline row.
 pub(super) fn can_moderate_target(
     tx: &Transaction<'_>,

@@ -901,6 +901,76 @@ fn moderator_uses_the_exact_signed_link_target_without_a_cached_page() -> Result
     Ok(())
 }
 
+#[test]
+fn signed_root_allows_a_point_only_reply_edit_inside_the_history_limit() -> Result<(), HistoryError>
+{
+    use crate::history::{CachedPostRead, PublishedPostTarget, PublishedPostWrite};
+
+    let root = tempfile::tempdir().unwrap();
+    let bob = account(URL, BOB);
+    let mut moderator = AccountHistory::open(root.path(), &bob)?;
+    moderator.write(|tx| {
+        let observation = crate::history::posts::reserve_observation(tx)?;
+        tx.execute(
+            "INSERT INTO history_access(channel_id,thread_id,cutoff,observation) VALUES(?1,'',100,?2)",
+            params![CHANNEL, observation],
+        )?;
+        Ok(())
+    })?;
+    let observe = |history: &mut AccountHistory,
+                   id: &str,
+                   parent: Option<&str>,
+                   created: i64,
+                   version: i64| {
+        let ticket = history.begin_cached_post_observation(id.into())?;
+        let point = serde_json::from_value(serde_json::json!({
+            "channelId": CHANNEL, "userId": ALICE, "rootId": parent,
+            "createAt": created, "updateAt": version
+        }))
+        .unwrap();
+        assert_eq!(
+            history.observe_cached_post(ticket, point)?,
+            CachedPostRead::Uncached
+        );
+        Ok::<(), HistoryError>(())
+    };
+    observe(&mut moderator, ROOT, None, 150, 150)?;
+    observe(&mut moderator, REPLY, Some(ROOT), 200, 200)?;
+    observe(&mut moderator, PEER, Some(ROOT), 201, 201)?;
+
+    let target = |id: &str| PublishedPostTarget {
+        id: id.into(),
+        channel_id: CHANNEL.into(),
+        user_id: ALICE.into(),
+        root_id: Some(ROOT.into()),
+    };
+    let confirmed = |id: &str, created, version| {
+        let PostChange::Save(mut post) =
+            save(id, CHANNEL, Some(ROOT), version, "Edited by moderator")
+        else {
+            unreachable!()
+        };
+        post.create_at = created;
+        PostChange::Save(post)
+    };
+    assert!(moderator.read_post(ROOT)?.is_none());
+    let edit = moderator.begin_published_post_change(target(REPLY))?;
+    assert!(matches!(
+        moderator.store_published_post_change(&edit, &confirmed(REPLY, 200, 202))?,
+        PublishedPostWrite::Current { post } if post.update_at == 202
+    ));
+    assert!(moderator.read_post(ROOT)?.is_none());
+
+    let delayed = moderator.begin_published_post_change(target(PEER))?;
+    observe(&mut moderator, PEER, Some(ROOT), 201, 204)?;
+    assert_eq!(
+        moderator.store_published_post_change(&delayed, &confirmed(PEER, 201, 203))?,
+        PublishedPostWrite::Unavailable
+    );
+    assert!(moderator.read_post(PEER)?.is_none());
+    Ok(())
+}
+
 fn check_plans(view: &mut AccountHistory) -> Result<(), HistoryError> {
     view.write(|tx| {
         tx.execute("WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<2047)

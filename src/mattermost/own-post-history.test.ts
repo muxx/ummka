@@ -136,6 +136,61 @@ async function fixture(
   return { account, updates };
 }
 
+test.each([true, false])(
+  "checks the root of a foreign permalink reply before sending an edit (%s)",
+  async (matches) => {
+    const rootId = "r".repeat(26);
+    const foreign = { ...target, userId: "b".repeat(26), rootId };
+    ipc.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 17;
+        case "begin_published_post_history_change":
+          return 21;
+        case "read_saved_post":
+          return null;
+        case "begin_cached_post_observation":
+          expect(args).toMatchObject({ postId: rootId });
+          return 22;
+        case "finish_cached_post_observation":
+          return { kind: "uncached" };
+        case "cancel_channel_history_load":
+          return undefined;
+        case "store_published_post_history_change":
+          return {
+            kind: "current",
+            post: (args as { change: LocalPost }).change,
+          };
+        default:
+          throw Error(command);
+      }
+    });
+    const read = vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue({
+      ...post("Root", 1),
+      id: rootId,
+      channelId: matches ? channelId : "d".repeat(26),
+    });
+    const write = vi
+      .spyOn(PostsApi.prototype, "patchPostRaw")
+      .mockImplementation(async () => {
+        expect(read).toHaveBeenCalledOnce();
+        return confirm({ ...post("Edited response", 2), ...foreign });
+      });
+    const account = await openAccountRestConnection(serverUrl, accountId);
+    const result = account.editPublishedPostMessage(foreign, "Edited response");
+    if (matches) {
+      await expect(result).resolves.toMatchObject({
+        id: foreign.id,
+        message: "Edited response",
+      });
+      expect(write).toHaveBeenCalledOnce();
+    } else {
+      await expect(result).rejects.toThrow("did not confirm the thread root");
+      expect(write).not.toHaveBeenCalled();
+    }
+  },
+);
+
 test("publishes a committed archive to the current reader after the event view closes", async () => {
   const started = deferred<void>();
   const receipt = deferred<void>();
