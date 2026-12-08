@@ -1,6 +1,9 @@
 import { expect, test, vi } from "vitest";
 import { ChannelsApi, Configuration } from "../../vendor/mattermost/index.js";
-import { changeChannelMember } from "./channel-membership-write.ts";
+import {
+  changeChannelMember,
+  readChannelMemberState,
+} from "./channel-membership-write.ts";
 
 const address = { channelId: "c".repeat(26), userId: "p".repeat(26) };
 const actor = "a".repeat(26);
@@ -77,3 +80,27 @@ test.each([{ scheme_guest: true }, { scheme_user: false }, { user_id: actor }])(
     expect(fetchApi).toHaveBeenCalledOnce();
   },
 );
+
+test("checks exact membership after a lost response and distinguishes denial from absence", async () => {
+  const { channels, fetchApi } = setup();
+  fetchApi
+    .mockResolvedValueOnce(Response.json({ ...member, scheme_admin: true }))
+    .mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({}, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ ...member, user_id: actor }));
+  await expect(readChannelMemberState(channels, address)).resolves.toEqual({
+    kind: "member",
+    admin: true,
+  });
+  await expect(readChannelMemberState(channels, address)).resolves.toEqual({
+    kind: "absent",
+  });
+  await expect(readChannelMemberState(channels, address)).rejects.toMatchObject(
+    {
+      response: { status: 403 },
+    },
+  );
+  await expect(readChannelMemberState(channels, address)).rejects.toThrow(
+    "different channel member",
+  );
+});
