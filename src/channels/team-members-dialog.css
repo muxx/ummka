@@ -1,6 +1,9 @@
 .team-member-picker .recipient-picker__results {
   padding-inline: var(--recipient-padding);
 }
+.team-member-picker .channel-member-list {
+  margin: 0;
+}
 .team-member-picker .channel-member-row {
   padding-inline: 8px;
 }
