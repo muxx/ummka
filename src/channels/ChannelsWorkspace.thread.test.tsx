@@ -26,6 +26,7 @@ import {
 import { CommandResponseFromJSON } from "../../vendor/mattermost/models/CommandResponse.js";
 import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
@@ -10369,6 +10370,23 @@ function fixtureReaction(
   };
 }
 
+function openReactionHint(badge: HTMLElement, input = "mouse") {
+  const bounds = new DOMRect(100, 100, 24, 24);
+  vi.spyOn(badge, "getClientRects").mockReturnValue(
+    Object.assign([bounds], {
+      item: (index: number) => (index === 0 ? bounds : null),
+    }),
+  );
+  onTestFinished(observeTextTooltips(window));
+  if (input === "keyboard") {
+    document.documentElement.setAttribute("data-keyboard-navigation", "");
+    onTestFinished(() =>
+      document.documentElement.removeAttribute("data-keyboard-navigation"),
+    );
+    act(() => badge.focus());
+  } else fireEvent.pointerOver(badge, { pointerType: "mouse" });
+}
+
 test.each([
   { total: 32, known: 32, duplicate: true, more: 0 },
   { total: 33, known: 33, duplicate: false, more: 1 },
@@ -10405,6 +10423,7 @@ test.each([
     const badge = await screen.findByRole("button", {
       name: /^Reaction wave,/,
     });
+    openReactionHint(badge);
     const visible = people
       .slice(0, Math.min(known, 32))
       .map((person) => person.firstName);
@@ -10862,6 +10881,624 @@ test("a lost reply reaction keeps its original thread and retries only the read"
   expect(account.rememberRecentEmoji).not.toHaveBeenCalled();
 });
 
+test("hover and the participant list share one lookup for an uncached reactor", async () => {
+  const person = channelProfile({
+    id: foreign,
+    username: "reactor",
+    firstName: "Hidden reactor",
+  });
+  const pending = deferred<(typeof person)[]>();
+  const account = mount(true, true, {
+    directProfile: channelProfile({ id: "n".repeat(26), username: "neighbor" }),
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [
+      fixtureReaction(root.id, "heart"),
+      fixtureReaction(root.id, "heart", foreign),
+    ],
+  });
+  account.refreshSavedProfiles.mockImplementation(({ ids }) =>
+    ids.includes(foreign) ? pending.promise : Promise.resolve([]),
+  );
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 2: You",
+  });
+  const requests = () =>
+    account.refreshSavedProfiles.mock.calls.filter(([{ ids }]) =>
+      ids.includes(foreign),
+    );
+  expect(requests()).toHaveLength(0);
+  openReactionHint(counter);
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0][0]).toEqual({ ids: [foreign], usernames: [] });
+  fireEvent.contextMenu(counter);
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(roster.getByText("You")).toBeTruthy();
+  expect(roster.queryByText("1 more")).toBeNull();
+  expect(counter.dataset.tooltip).toBe("You");
+  const tab = roster.getByRole("tab");
+  expect(document.activeElement).toBe(tab);
+  await act(async () => pending.resolve([person]));
+  expect(
+    roster.getByRole("button", { name: "Hidden reactor @reactor" }),
+  ).toBeTruthy();
+  expect(counter.dataset.tooltip).toBe("You and Hidden reactor");
+  expect(requests()).toHaveLength(1);
+  expect(document.activeElement).toBe(tab);
+});
+
+test.each(["before", "after"] as const)(
+  "a new channel can request a participant %s network dispatch",
+  async (join) => {
+    const person = channelProfile({ id: foreign, username: "shared-reactor" });
+    const other = channelProfile({
+      id: "n".repeat(26),
+      username: "wave-reactor",
+    });
+    const designPostId = "v".repeat(26);
+    const pending =
+      deferred<Awaited<ReturnType<Connection["readSavedProfiles"]>>>();
+    const heart = deferred<(typeof person)[]>();
+    const wave = deferred<(typeof person)[]>();
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [
+        fixtureReaction(root.id, "heart", person.id),
+        fixtureReaction(root.id, "heart", other.id),
+      ],
+    });
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing channel timeline fixture");
+    account.readChannelWindow.mockImplementation(async (query) =>
+      query.channelId === design
+        ? {
+            posts: [
+              {
+                ...root,
+                id: designPostId,
+                channelId: design,
+                rootId: null,
+                messageSource: null,
+                message: "Design reaction",
+                reactions: [
+                  {
+                    ...fixtureReaction(designPostId, "heart", person.id),
+                    channelId: design,
+                  },
+                  {
+                    ...fixtureReaction(designPostId, "wave", other.id),
+                    channelId: design,
+                  },
+                ],
+              },
+            ],
+            older: { kind: "end" },
+            newer: { kind: "end" },
+            firstInaccessiblePostTime: 0,
+          }
+        : read(query),
+    );
+    account.readSavedProfiles.mockImplementation(({ ids }) =>
+      ids.includes(person.id)
+        ? pending.promise
+        : Promise.resolve({ profiles: {}, usernames: {} }),
+    );
+    account.refreshSavedProfiles.mockImplementation(({ ids }) => {
+      if (ids.includes(person.id)) return heart.promise;
+      if (ids.includes(other.id)) return wave.promise;
+      return Promise.resolve([]);
+    });
+    const requests = () =>
+      account.refreshSavedProfiles.mock.calls
+        .map(([query]) => query.ids)
+        .filter((ids) => ids.includes(person.id) || ids.includes(other.id));
+    const generalBadge = await screen.findByRole("button", {
+      name: "Reaction heart, 2",
+    });
+    openReactionHint(generalBadge);
+    const localReads = () =>
+      account.readSavedProfiles.mock.calls.filter(([{ ids }]) =>
+        ids.includes(person.id),
+      );
+    await waitFor(() => expect(localReads()).toHaveLength(1));
+    expect(localReads()[0][0].ids).toEqual(
+      expect.arrayContaining([person.id, other.id]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    const panel = within(await screen.findByRole("main", { name: "Design" }));
+    fireEvent.contextMenu(
+      await panel.findByRole("button", { name: "Reaction heart, 1" }),
+    );
+    const roster = () =>
+      within(screen.getByRole("dialog", { name: "Reaction participants" }));
+    expect(
+      roster().getByRole("tab", { name: ":heart: (1)" }).ariaSelected,
+    ).toBe("true");
+    expect(localReads()).toHaveLength(1);
+    await act(async () => pending.resolve({ profiles: {}, usernames: {} }));
+    await waitFor(() => expect(requests()).toEqual([[person.id]]));
+    if (join === "before") {
+      await act(async () => heart.resolve([person]));
+      expect(
+        await roster().findByRole("button", {
+          name: "shared-reactor @shared-reactor",
+        }),
+      ).toBeTruthy();
+      expect(requests()).toEqual([[person.id]]);
+    } else {
+      fireEvent.click(roster().getByRole("tab", { name: ":wave: (1)" }));
+      await waitFor(() =>
+        expect(requests()).toEqual([[person.id], [other.id]]),
+      );
+      await act(async () => heart.resolve([person]));
+      fireEvent.click(roster().getByRole("button", { name: "Close" }));
+      fireEvent.contextMenu(
+        panel.getByRole("button", { name: "Reaction wave, 1" }),
+      );
+      await act(async () => wave.resolve([other]));
+      expect(
+        await roster().findByRole("button", {
+          name: "wave-reactor @wave-reactor",
+        }),
+      ).toBeTruthy();
+      expect(requests()).toEqual([[person.id], [other.id]]);
+    }
+    expect(localReads()).toHaveLength(1);
+  },
+);
+
+test("an unrelated live reaction preserves a failed profile lookup in the open hint", async () => {
+  const heart = fixtureReaction(root.id, "heart", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [heart],
+  });
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  openReactionHint(counter);
+  await waitFor(() => expect(counter.dataset.tooltip).toBe("Participants: 1"));
+  const requests = () =>
+    account.refreshSavedProfiles.mock.calls.filter(([{ ids }]) =>
+      ids.includes(foreign),
+    );
+  expect(requests()).toHaveLength(1);
+  await act(async () =>
+    account.publishReaction(root.id, [heart, fixtureReaction(root.id, "wave")]),
+  );
+  expect(
+    screen.getByRole("button", { name: /^Reaction wave, 1\b/ }),
+  ).toBeTruthy();
+  expect(counter.dataset.tooltip).toBe("Participants: 1");
+  expect(requests()).toHaveLength(1);
+});
+
+test.each(["mouse", "keyboard"] as const)(
+  "the open %s hint loads a new reactor until dismissed",
+  async (input) => {
+    const heart = fixtureReaction(root.id, "heart", foreign);
+    const person = channelProfile({
+      id: "n".repeat(26),
+      username: "new-reactor",
+    });
+    const pending = deferred<(typeof person)[]>();
+    const later = fixtureReaction(root.id, "heart", "l".repeat(26));
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [heart],
+    });
+    account.refreshSavedProfiles.mockImplementation(({ ids }) =>
+      ids.includes(person.id) ? pending.promise : Promise.resolve([]),
+    );
+    const counter = await screen.findByRole("button", {
+      name: "Reaction heart, 1",
+    });
+    openReactionHint(counter, input);
+    const tooltip = document.querySelector<HTMLElement>(".text-tooltip");
+    await waitFor(() => {
+      expect(tooltip?.hidden).toBe(false);
+      expect(tooltip?.textContent).toBe("Participants: 1");
+    });
+    const added = fixtureReaction(root.id, "heart", person.id);
+    await act(async () => account.publishReaction(root.id, [heart, added]));
+    expect(tooltip?.hidden).toBe(false);
+    expect(tooltip?.textContent).toBe("Participants: 1");
+    await act(async () => pending.resolve([person]));
+    await waitFor(() => {
+      expect(tooltip?.hidden).toBe(false);
+      expect(tooltip?.textContent).toBe("new-reactor and 1 more");
+    });
+    fireEvent.keyDown(counter, { key: "Escape" });
+    expect(tooltip?.hidden).toBe(true);
+    await act(async () =>
+      account.publishReaction(root.id, [heart, added, later]),
+    );
+    expect(
+      account.refreshSavedProfiles.mock.calls.some(([{ ids }]) =>
+        ids.includes(later.userId),
+      ),
+    ).toBe(false);
+  },
+);
+
+test("the roster keeps the anonymous row while checking a new reactor", async () => {
+  const person = channelProfile({
+    id: "n".repeat(26),
+    username: "new-reactor",
+  });
+  const pending = deferred<(typeof person)[]>();
+  const heart = fixtureReaction(root.id, "heart", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [heart],
+  });
+  account.refreshSavedProfiles.mockImplementation(({ ids }) =>
+    ids.includes(person.id) ? pending.promise : Promise.resolve([]),
+  );
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  fireEvent.contextMenu(counter);
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(await roster.findByText("1 more")).toBeTruthy();
+  await act(async () =>
+    account.publishReaction(root.id, [
+      heart,
+      fixtureReaction(root.id, "heart", person.id),
+    ]),
+  );
+  expect(roster.getByText("1 more")).toBeTruthy();
+  expect(roster.queryByText("2 more")).toBeNull();
+  await act(async () => pending.resolve([person]));
+  expect(
+    roster.getByRole("button", { name: "new-reactor @new-reactor" }),
+  ).toBeTruthy();
+  expect(roster.getByText("1 more")).toBeTruthy();
+});
+
+test.each(["before", "after"] as const)(
+  "returning to an emoji tab counts failures received %s leaving it",
+  async (finish) => {
+    const first = channelProfile({ id: foreign, username: "heart-reactor" });
+    const second = channelProfile({
+      id: "n".repeat(26),
+      username: "wave-reactor",
+    });
+    const initial = deferred<(typeof first)[]>();
+    const retry = deferred<(typeof first)[]>();
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [
+        fixtureReaction(root.id, "heart", first.id),
+        fixtureReaction(root.id, "wave", second.id),
+      ],
+    });
+    let heartReads = 0;
+    account.refreshSavedProfiles.mockImplementation(({ ids }) => {
+      if (ids.includes(second.id)) return Promise.resolve([second]);
+      if (ids.includes(first.id))
+        return ++heartReads === 1 ? initial.promise : retry.promise;
+      return Promise.resolve([]);
+    });
+    const counter = await screen.findByRole("button", {
+      name: "Reaction heart, 1",
+    });
+    fireEvent.contextMenu(counter);
+    const roster = within(
+      await screen.findByRole("dialog", { name: "Reaction participants" }),
+    );
+    await waitFor(() => expect(heartReads).toBe(1));
+    if (finish === "before") {
+      await act(async () => initial.resolve([]));
+      expect(roster.getByText("1 more")).toBeTruthy();
+    }
+    fireEvent.click(roster.getByRole("tab", { name: ":wave: (1)" }));
+    expect(
+      await roster.findByRole("button", { name: "wave-reactor @wave-reactor" }),
+    ).toBeTruthy();
+    if (finish === "after") await act(async () => initial.resolve([]));
+    fireEvent.click(roster.getByRole("tab", { name: ":heart: (1)" }));
+    await waitFor(() => expect(heartReads).toBe(2));
+    expect(roster.getByText("1 more")).toBeTruthy();
+    await act(async () => retry.resolve([first]));
+    expect(roster.queryByText("1 more")).toBeNull();
+    expect(
+      roster.getByRole("button", { name: "heart-reactor @heart-reactor" }),
+    ).toBeTruthy();
+  },
+);
+
+test("the roster counts completed lookups while a different request is still pending", async () => {
+  const person = channelProfile({
+    id: "n".repeat(26),
+    username: "new-reactor",
+  });
+  const pending = deferred<(typeof person)[]>();
+  const heart = fixtureReaction(root.id, "heart", foreign);
+  const added = fixtureReaction(root.id, "heart", person.id);
+  const later = fixtureReaction(root.id, "heart", "l".repeat(26));
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [heart],
+  });
+  account.refreshSavedProfiles.mockImplementation(({ ids }) =>
+    ids.includes(person.id) ? pending.promise : Promise.resolve([]),
+  );
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  fireEvent.contextMenu(counter);
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(await roster.findByText("1 more")).toBeTruthy();
+  await act(async () => account.publishReaction(root.id, [heart, added]));
+  await act(async () =>
+    account.publishReaction(root.id, [heart, added, later]),
+  );
+  const laterReads = account.refreshSavedProfiles.mock.calls.filter(
+    ([{ ids }]) => ids.includes(later.userId),
+  );
+  expect(laterReads).toHaveLength(1);
+  expect(laterReads[0][0].ids).toEqual([later.userId]);
+  expect(
+    account.refreshSavedProfiles.mock.calls.filter(([{ ids }]) =>
+      ids.includes(foreign),
+    ),
+  ).toHaveLength(1);
+  expect(await roster.findByText("2 more")).toBeTruthy();
+  await act(async () => pending.resolve([person]));
+  expect(
+    roster.getByRole("button", { name: "new-reactor @new-reactor" }),
+  ).toBeTruthy();
+  expect(roster.getByText("2 more")).toBeTruthy();
+});
+
+test.each(["omission", "error"] as const)(
+  "later profile batches still complete after a first-batch %s",
+  async (result) => {
+    const ids = Array.from({ length: 101 }, (_, index) =>
+      `batchreactor${String(index).padStart(3, "0")}`.padEnd(26, "a"),
+    );
+    const last = channelProfile({ id: ids[100], username: "last-reactor" });
+    const pending = deferred<(typeof last)[]>();
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: ids.map((id) => fixtureReaction(root.id, "heart", id)),
+    });
+    account.refreshSavedProfiles.mockImplementation(async ({ ids }) => {
+      if (ids.length === 1 && ids[0] === last.id) return pending.promise;
+      if (ids.length > 1 && result === "error")
+        throw new ResponseError(new Response(null, { status: 500 }));
+      return [];
+    });
+    const counter = await screen.findByRole("button", {
+      name: "Reaction heart, 101",
+    });
+    fireEvent.contextMenu(counter);
+    const roster = within(
+      await screen.findByRole("dialog", { name: "Reaction participants" }),
+    );
+    expect(await roster.findByText("100 more")).toBeTruthy();
+    const reads = account.refreshSavedProfiles.mock.calls
+      .map(([query]) => query.ids)
+      .filter((requested) => requested.some((id) => ids.includes(id)));
+    expect(reads).toHaveLength(2);
+    expect(reads).toContainEqual(ids.slice(0, 100));
+    expect(reads).toContainEqual([last.id]);
+    await act(async () => pending.resolve([last]));
+    expect(
+      roster.getByRole("button", { name: "last-reactor @last-reactor" }),
+    ).toBeTruthy();
+    expect(roster.getByText("100 more")).toBeTruthy();
+  },
+);
+
+test("the open reaction hint retains its first names above the profile cache limit", async () => {
+  const people = Array.from({ length: 420 }, (_, index) =>
+    channelProfile({
+      id: `reactor${index}`.padEnd(26, "a"),
+      username: `reactor-${index}`,
+    }),
+  );
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: people.map(({ id }) => fixtureReaction(root.id, "heart", id)),
+  });
+  account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+    people.filter(({ id }) => ids.includes(id)),
+  );
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 420",
+  });
+  openReactionHint(counter);
+  const tooltip = document.querySelector<HTMLElement>(".text-tooltip");
+  await waitFor(() => {
+    expect(tooltip?.hidden).toBe(false);
+    expect(tooltip?.textContent).toMatch(/^reactor-0, reactor-1, /);
+    expect(tooltip?.textContent).toMatch(/reactor-31 and 388 more$/);
+  });
+  const names = people.map(({ username }) => username).join(", ");
+  expect(counter.getAttribute("aria-label")).toBe(
+    `Reaction heart, 420: ${names}`,
+  );
+  const cached = accountProfilesFor(account.lifetime).select(
+    people.map(({ id }) => id),
+  );
+  expect(cached().size).toBe(420);
+  fireEvent.keyDown(counter, { key: "Escape" });
+  expect(cached().size).toBeLessThan(420);
+});
+
+test("an offline reaction keeps its anonymous count while the saved profile is read", async () => {
+  const person = channelProfile({ id: foreign, username: "saved-reactor" });
+  const pending =
+    deferred<Awaited<ReturnType<Connection["readSavedProfiles"]>>>();
+  const account = mount(true, false, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "heart", foreign)],
+  });
+  account.readSavedProfiles.mockImplementation(({ ids }) =>
+    ids.includes(foreign)
+      ? pending.promise
+      : Promise.resolve({ profiles: {}, usernames: {} }),
+  );
+  const counter = await screen.findByLabelText("Reaction heart, 1: 1 more");
+  openReactionHint(counter);
+  const tooltip = document.querySelector<HTMLElement>(".text-tooltip");
+  await waitFor(() => {
+    expect(tooltip?.hidden).toBe(false);
+    expect(tooltip?.textContent).toBe("Participants: 1");
+  });
+  fireEvent.contextMenu(counter);
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(roster.getByText("1 more")).toBeTruthy();
+  await act(async () =>
+    pending.resolve({
+      profiles: { [foreign]: person },
+      usernames: { [person.username]: foreign },
+    }),
+  );
+  expect(
+    roster.getByRole("button", { name: "saved-reactor @saved-reactor" }),
+  ).toBeTruthy();
+  expect(account.refreshSavedProfiles).not.toHaveBeenCalled();
+});
+
+test.each([
+  { finish: "before", found: true, reopen: false },
+  { finish: "after", found: true, reopen: false },
+  { finish: "after", found: false, reopen: false },
+  { finish: "after", found: true, reopen: true },
+] as const)(
+  "a roster retries once when the old profile lookup finishes $finish reconnect (profile found: $found, reopened: $reopen)",
+  async ({ finish, found, reopen }) => {
+    const person = channelProfile({
+      id: foreign,
+      username: "returning-reactor",
+    });
+    const pending = deferred<(typeof person)[]>();
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [fixtureReaction(root.id, "heart", foreign)],
+    });
+    let requests = 0;
+    account.refreshSavedProfiles.mockImplementation(({ ids }) => {
+      if (!ids.includes(foreign)) return Promise.resolve([]);
+      return ++requests === 1
+        ? pending.promise
+        : Promise.resolve(found ? [person] : []);
+    });
+    const counter = await screen.findByRole("button", {
+      name: "Reaction heart, 1",
+    });
+    fireEvent.contextMenu(counter);
+    const roster = () =>
+      within(screen.getByRole("dialog", { name: "Reaction participants" }));
+    await waitFor(() => expect(requests).toBe(1));
+    if (reopen)
+      fireEvent.click(roster().getByRole("button", { name: "Close" }));
+    await act(async () => account.setOnline(false));
+    const fail = () =>
+      act(async () => pending.reject(new TypeError("Network unavailable")));
+    if (finish === "before") await fail();
+    await act(async () => account.setOnline(true));
+    if (reopen)
+      fireEvent.contextMenu(
+        await screen.findByRole("button", { name: "Reaction heart, 1" }),
+      );
+    if (finish === "after") {
+      expect(requests).toBe(1);
+      await fail();
+    }
+
+    await waitFor(() => expect(requests).toBe(2));
+    if (found) {
+      expect(
+        await roster().findByRole("button", {
+          name: "returning-reactor @returning-reactor",
+        }),
+      ).toBeTruthy();
+    } else {
+      expect(await roster().findByText("1 more")).toBeTruthy();
+      expect(requests).toBe(2);
+    }
+  },
+);
+
+test("switching reaction tabs retries a failed lookup for the same participant", async () => {
+  const person = channelProfile({ id: foreign, username: "reactor" });
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [
+      fixtureReaction(root.id, "heart", foreign),
+      fixtureReaction(root.id, "wave", foreign),
+    ],
+  });
+  let requests = 0;
+  account.refreshSavedProfiles.mockImplementation(async ({ ids }) => {
+    if (!ids.includes(foreign)) return [];
+    if (++requests === 1) throw new TypeError("Network unavailable");
+    return [person];
+  });
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  fireEvent.contextMenu(counter);
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(await roster.findByText("1 more")).toBeTruthy();
+  fireEvent.click(roster.getByRole("tab", { name: ":wave: (1)" }));
+  expect(
+    await roster.findByRole("button", { name: "reactor @reactor" }),
+  ).toBeTruthy();
+  expect(requests).toBe(2);
+});
+
+test("a failed thread participant lookup counts the missing profile and retries on reopen", async () => {
+  const person = channelProfile({
+    id: foreign,
+    username: "thread-reactor",
+    firstName: "Thread reactor",
+  });
+  const pending = deferred<(typeof person)[]>();
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(reply.id, "heart", foreign)],
+  });
+  let requests = 0;
+  account.refreshSavedProfiles.mockImplementation(({ ids }) => {
+    if (!ids.includes(foreign)) return Promise.resolve([]);
+    return ++requests === 1 ? pending.promise : Promise.resolve([person]);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /1 reply/ }));
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  fireEvent.keyDown(counter, { key: "F10", shiftKey: true });
+  const roster = () =>
+    within(screen.getByRole("dialog", { name: "Reaction participants" }));
+  await waitFor(() => expect(requests).toBe(1));
+  expect(roster().queryByText("1 more")).toBeNull();
+  await act(async () => pending.reject(new TypeError("Network unavailable")));
+  expect(roster().getByText("1 more")).toBeTruthy();
+  fireEvent.click(roster().getByRole("button", { name: "Close" }));
+  fireEvent.keyDown(counter, { key: "F10", shiftKey: true });
+  expect(
+    await roster().findByRole("button", {
+      name: "thread-reactor @thread-reactor",
+    }),
+  ).toBeTruthy();
+  expect(roster().queryByText("1 more")).toBeNull();
+  expect(requests).toBe(2);
+});
+
 test("a visible archived counter opens the list without making a write", async () => {
   const account = mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
@@ -10875,7 +11512,7 @@ test("a visible archived counter opens the list without making a write", async (
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing archived message");
   expect(
-    within(row).getByRole("img", { name: /^Reaction heart, 2: You, 1 more/ }),
+    within(row).getByRole("img", { name: "Reaction heart, 2: You" }),
   ).toBeTruthy();
   expect(row.querySelector(".post-reaction-palette")).toBeNull();
   fireEvent.click(
@@ -10889,7 +11526,7 @@ test("a visible archived counter opens the list without making a write", async (
   );
   expect(people.getByText("You")).toBeTruthy();
   fireEvent.click(people.getByRole("tab", { name: ":wave: (1)" }));
-  expect(people.getByText("1 more")).toBeTruthy();
+  expect(await people.findByText("1 more")).toBeTruthy();
   expect(people.queryByText("You")).toBeNull();
   expect(account.readPostReactions).not.toHaveBeenCalled();
   expect(account.addOwnReaction).not.toHaveBeenCalled();
@@ -14409,7 +15046,7 @@ test.each([
     const thumbs = viewed.getByRole("button", { name: /^Reaction \+1,/ });
     const state = (count: number, pressed: boolean, busy: boolean) => {
       expect(eyes().getAttribute("aria-label")).toMatch(
-        new RegExp(`^Reaction eyes, ${count}:`),
+        new RegExp(`^Reaction eyes, ${count}\\b`),
       );
       expect(eyes().getAttribute("aria-pressed")).toBe(String(pressed));
       expect(eyes().getAttribute("aria-busy")).toBe(busy ? "true" : null);
@@ -14548,15 +15185,15 @@ test("an existing second badge queues a fresh preflight until the first REST ack
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing channel row");
   const view = within(row);
-  const eyes = view.getByRole("button", { name: /^Reaction eyes, 2:/ });
-  const thumbs = view.getByRole("button", { name: /^Reaction \+1, 1:/ });
+  const eyes = view.getByRole("button", { name: /^Reaction eyes, 2\b/ });
+  const thumbs = view.getByRole("button", { name: /^Reaction \+1, 1\b/ });
   fireEvent.click(eyes);
   fireEvent.click(thumbs);
   fireEvent.click(thumbs);
   expect(eyes.getAttribute("aria-pressed")).toBe("false");
   expect(thumbs.getAttribute("aria-pressed")).toBe("true");
   expect(thumbs.getAttribute("aria-busy")).toBe("true");
-  expect(thumbs.getAttribute("aria-label")).toMatch(/^Reaction \+1, 2:/);
+  expect(thumbs.getAttribute("aria-label")).toMatch(/^Reaction \+1, 2\b/);
   await waitFor(() => expect(account.removeOwnReaction).toHaveBeenCalledOnce());
   expect(account.readPostReactions).toHaveBeenCalledOnce();
   expect(account.addOwnReaction).not.toHaveBeenCalled();
@@ -14581,8 +15218,8 @@ test("an existing second badge queues a fresh preflight until the first REST ack
     "eyes",
     expect.any(AbortSignal),
   );
-  expect(thumbs.getAttribute("aria-label")).toMatch(/^Reaction \+1, 2:/);
-  expect(eyes.getAttribute("aria-label")).toMatch(/^Reaction eyes, 1:/);
+  expect(thumbs.getAttribute("aria-label")).toMatch(/^Reaction \+1, 2\b/);
+  expect(eyes.getAttribute("aria-label")).toMatch(/^Reaction eyes, 1\b/);
 });
 
 test("a lost first badge write pauses a queued name until an explicit read succeeds", async () => {
@@ -14613,19 +15250,19 @@ test("a lost first badge write pauses a queued name until an explicit read succe
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing channel row");
   const view = within(row);
-  fireEvent.click(view.getByRole("button", { name: /^Reaction eyes, 2:/ }));
-  fireEvent.click(view.getByRole("button", { name: /^Reaction \+1, 1:/ }));
+  fireEvent.click(view.getByRole("button", { name: /^Reaction eyes, 2\b/ }));
+  fireEvent.click(view.getByRole("button", { name: /^Reaction \+1, 1\b/ }));
   await waitFor(() => expect(account.removeOwnReaction).toHaveBeenCalledOnce());
   await act(async () => write.reject(new TypeError("lost response")));
   const check = await view.findByRole("button", { name: "Check" });
   expect(
     view
-      .getByRole("button", { name: /^Reaction eyes, 2:/ })
+      .getByRole("button", { name: /^Reaction eyes, 2\b/ })
       .getAttribute("aria-pressed"),
   ).toBe("true");
   expect(
     view
-      .getByRole("button", { name: /^Reaction \+1, 2:/ })
+      .getByRole("button", { name: /^Reaction \+1, 2\b/ })
       .getAttribute("aria-busy"),
   ).toBe("true");
   expect(account.readPostReactions).toHaveBeenCalledOnce();
@@ -14661,12 +15298,12 @@ test("a confirmed badge write survives a failed exact read until a later durable
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing message");
   const shown = within(row);
-  fireEvent.click(shown.getByRole("button", { name: /^Reaction eyes, 1:/ }));
+  fireEvent.click(shown.getByRole("button", { name: /^Reaction eyes, 1\b/ }));
   await waitFor(() =>
     expect(account.refreshAcknowledgedPostReactions).toHaveBeenCalledOnce(),
   );
   const saved = await shown.findByRole("button", {
-    name: /^Reaction eyes, 2:/,
+    name: /^Reaction eyes, 2\b/,
   });
   expect(saved.getAttribute("aria-busy")).toBeNull();
   expect(saved.getAttribute("aria-pressed")).toBe("true");
@@ -14680,7 +15317,7 @@ test("a confirmed badge write survives a failed exact read until a later durable
   // authoritative projection takes over instead of composing a stale intent.
   await act(async () => account.publishReaction(root.id, [peer]));
   await waitFor(() => expect(saved.getAttribute("aria-pressed")).toBe("false"));
-  expect(saved.getAttribute("aria-label")).toMatch(/^Reaction eyes, 1:/);
+  expect(saved.getAttribute("aria-label")).toMatch(/^Reaction eyes, 1\b/);
   expect(account.addOwnReaction).toHaveBeenCalledOnce();
   expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
 });
@@ -14699,8 +15336,8 @@ test("a lost badge receipt and its queued neighbor disappear after a signed perm
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing message");
   const shown = within(row);
-  fireEvent.click(shown.getByRole("button", { name: /^Reaction eyes, 2:/ }));
-  fireEvent.click(shown.getByRole("button", { name: /^Reaction \+1, 1:/ }));
+  fireEvent.click(shown.getByRole("button", { name: /^Reaction eyes, 2\b/ }));
+  fireEvent.click(shown.getByRole("button", { name: /^Reaction \+1, 1\b/ }));
   await waitFor(() => expect(account.removeOwnReaction).toHaveBeenCalledOnce());
   await act(async () => write.reject(new TypeError("lost response")));
   await shown.findByRole("button", { name: "Check" });
@@ -14710,9 +15347,9 @@ test("a lost badge receipt and its queued neighbor disappear after a signed perm
     definitions: [{ name: "writer", permissions: ["create_post"] }],
   });
   account.setOnline(false);
-  await shown.findByRole("img", { name: /^Reaction eyes, 2:/ });
+  await shown.findByRole("img", { name: /^Reaction eyes, 2\b/ });
   expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
-  expect(shown.getByRole("img", { name: /^Reaction \+1, 1:/ })).toBeTruthy();
+  expect(shown.getByRole("img", { name: /^Reaction \+1, 1\b/ })).toBeTruthy();
 
   account.readSavedTeamRoles.mockResolvedValue({
     systemRoles: "writer",
@@ -14724,7 +15361,7 @@ test("a lost badge receipt and its queued neighbor disappear after a signed perm
     ],
   });
   account.setOnline(true);
-  await shown.findByRole("button", { name: /^Reaction eyes, 2:/ });
+  await shown.findByRole("button", { name: /^Reaction eyes, 2\b/ });
   expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
   expect(account.readPostReactions).toHaveBeenCalledOnce();
   expect(account.addOwnReaction).not.toHaveBeenCalled();
@@ -14753,10 +15390,10 @@ test("checking a confirmed receipt reads only and keeps the selected chip active
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing message");
   const shown = within(row);
-  fireEvent.click(shown.getByRole("button", { name: /^Reaction eyes, 1:/ }));
+  fireEvent.click(shown.getByRole("button", { name: /^Reaction eyes, 1\b/ }));
   await shown.findByText("Reaction saved, but the list didn’t refresh.");
   const check = shown.getByRole("button", { name: "Check" });
-  const chip = shown.getByRole("button", { name: /^Reaction eyes, 2:/ });
+  const chip = shown.getByRole("button", { name: /^Reaction eyes, 2\b/ });
   check.focus();
   fireEvent.click(check);
   fireEvent.click(check);
@@ -14801,7 +15438,7 @@ test("an explicit same-name click supersedes a confirmed read failure without a 
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing message");
   const shown = within(row);
-  const chip = shown.getByRole("button", { name: /^Reaction eyes, 1:/ });
+  const chip = shown.getByRole("button", { name: /^Reaction eyes, 1\b/ });
   fireEvent.click(chip);
   await waitFor(() => expect(chip.getAttribute("aria-busy")).toBeNull());
   expect(chip.getAttribute("aria-pressed")).toBe("true");
@@ -14844,8 +15481,8 @@ test("one later signed reaction list clears every failed acknowledged read on th
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing message");
   const shown = within(row);
-  const eyes = shown.getByRole("button", { name: /^Reaction eyes, 1:/ });
-  const thumbs = shown.getByRole("button", { name: /^Reaction \+1, 1:/ });
+  const eyes = shown.getByRole("button", { name: /^Reaction eyes, 1\b/ });
+  const thumbs = shown.getByRole("button", { name: /^Reaction \+1, 1\b/ });
   fireEvent.click(eyes);
   await shown.findByText("Reaction saved, but the list didn’t refresh.");
   fireEvent.click(thumbs);
@@ -14859,8 +15496,8 @@ test("one later signed reaction list clears every failed acknowledged read on th
   await act(async () =>
     account.publishReaction(root.id, [peerEyes, peerThumb]),
   );
-  expect(eyes.getAttribute("aria-label")).toMatch(/^Reaction eyes, 1:/);
-  expect(thumbs.getAttribute("aria-label")).toMatch(/^Reaction \+1, 1:/);
+  expect(eyes.getAttribute("aria-label")).toMatch(/^Reaction eyes, 1\b/);
+  expect(thumbs.getAttribute("aria-label")).toMatch(/^Reaction \+1, 1\b/);
   expect(eyes.getAttribute("aria-pressed")).toBe("false");
   expect(thumbs.getAttribute("aria-pressed")).toBe("false");
   expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
@@ -14892,10 +15529,10 @@ test("a dated thread page ignores an older notification when a reaction is ackno
     await screen.findByRole("complementary", { name: "Thread" }),
   );
   fireEvent.click(
-    await pane.findByRole("button", { name: /^Reaction eyes, 1:/ }),
+    await pane.findByRole("button", { name: /^Reaction eyes, 1\b/ }),
   );
   await pane.findByText("Reaction saved, but the list didn’t refresh.");
-  const confirmed = pane.getByRole("button", { name: /^Reaction eyes, 2:/ });
+  const confirmed = pane.getByRole("button", { name: /^Reaction eyes, 2\b/ });
 
   await act(async () => account.deliverReaction(root.id, [peer], "18"));
   expect(confirmed.getAttribute("aria-pressed")).toBe("true");
@@ -15000,10 +15637,10 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
   );
 
   fireEvent.click(
-    await pane.findByRole("button", { name: /^Reaction eyes, 1:/ }),
+    await pane.findByRole("button", { name: /^Reaction eyes, 1\b/ }),
   );
   const accepted = await pane.findByRole("button", {
-    name: /^Reaction eyes, 2:/,
+    name: /^Reaction eyes, 2\b/,
     pressed: true,
   });
   await waitFor(() => expect(accepted.getAttribute("aria-busy")).toBeNull());
@@ -15022,7 +15659,7 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
   );
   await pane.findByText(earliest.message);
   expect(
-    pane.getByRole("button", { name: /^Reaction eyes, 2:/, pressed: true }),
+    pane.getByRole("button", { name: /^Reaction eyes, 2\b/, pressed: true }),
   ).toBe(accepted);
   expect(pane.queryByRole("button", { name: "Check" })).toBeNull();
   expect(pane.getAllByRole("article").map((row) => row.dataset.postId)).toEqual(

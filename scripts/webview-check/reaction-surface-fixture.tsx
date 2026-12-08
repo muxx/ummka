@@ -157,6 +157,7 @@ function Fixture() {
     useRef<ComponentProps<typeof ThreadPane>["eventReader"]["current"]>(null);
   const reactions = usePublishedReactions({
     account,
+    online: true,
     userId,
     language: "en",
     route: channelId,

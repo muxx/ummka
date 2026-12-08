@@ -4460,6 +4460,7 @@ export function ChannelsWorkspace({
   };
   const publishedReactions = usePublishedReactions({
     account: connection,
+    online,
     userId,
     language,
     route: presentationScope,

@@ -105,6 +105,18 @@ test("keyboard focus opens a tooltip immediately during the mouse hover delay", 
   expect(tip.textContent).toBe("Close");
 });
 
+test("an empty tooltip can gain text after the hover delay while its source stays active", async () => {
+  const trigger = button("Reaction");
+  trigger.dataset.tooltip = "";
+  pointer(trigger, "pointerover");
+  vi.advanceTimersByTime(500);
+  expect(tip.hidden).toBe(true);
+  trigger.dataset.tooltip = "Alyssa";
+  await Promise.resolve();
+  expect(tip.hidden).toBe(false);
+  expect(tip.textContent).toBe("Alyssa");
+});
+
 test("mouse scrolling a keyboard hint does not take a subsequent touch on a hybrid device", () => {
   stop();
   vi.stubGlobal("matchMedia", (query: string) => ({
