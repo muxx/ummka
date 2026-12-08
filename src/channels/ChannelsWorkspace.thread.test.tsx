@@ -14067,6 +14067,66 @@ test("moderation refreshes a flat reply count after live additions and deletions
   );
 });
 
+test("moderation holds flat deletion as soon as the reply notice arrives, before history refresh", async () => {
+  const slot: { current: OpenEventTarget | null } = { current: null };
+  const account = mount(false, true, {
+    rootAuthor: foreign,
+    directoryPermissions: ["delete_others_posts"],
+    eventSlot: slot,
+  });
+  const count = deferred<ReturnType<typeof flatModerationAnchor>>();
+  const history = deferred<{ kind: "applied" }>();
+  account.readPostAnchor
+    .mockResolvedValueOnce(flatModerationAnchor(1))
+    .mockReturnValueOnce(count.promise);
+  account.deletePublishedPost.mockResolvedValue(undefined);
+  await invokeOwnAction(root.message, "Delete");
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Delete message?" }),
+  );
+  await dialog.findByText(/1 reply in the thread will be deleted/);
+  const confirm = dialog.getByRole("button", { name: "Delete" });
+  const target = slot.current;
+  if (!target) throw Error("No current channel event consumer");
+  account.refreshChannelHistory.mockClear();
+  account.refreshChannelHistory.mockReturnValueOnce(history.promise);
+  let received: ReturnType<OpenEventTarget["apply"]> | undefined;
+  act(() => {
+    account.notifySourceChanged(general, {
+      kind: "created",
+      postId: liveReply.postId,
+      rootId: root.id,
+    });
+    received = target.apply(
+      { kind: "posts", changes: [liveReply] },
+      target.signal,
+    );
+    fireEvent.click(confirm);
+  });
+  await waitFor(() => expect(account.refreshChannelHistory).toHaveBeenCalled());
+  expect(confirm.getAttribute("aria-disabled")).toBe("true");
+  expect(account.deletePublishedPost).not.toHaveBeenCalled();
+  await act(async () => count.resolve(flatModerationAnchor(2)));
+  await dialog.findByText(/2 replies in the thread will be deleted/);
+  await act(async () => {
+    account.notifyChannelHistoryChanged(general, undefined, [
+      {
+        ...localRoot(),
+        kind: "save",
+        id: liveReply.postId,
+        rootId: root.id,
+        message: "The new reply is now in the timeline",
+        threadSummary: undefined,
+      },
+    ]);
+    history.resolve({ kind: "applied" });
+    await received;
+  });
+  expect(account.readPostAnchor).toHaveBeenCalledTimes(2);
+  fireEvent.click(confirm);
+  expect(account.deletePublishedPost).toHaveBeenCalledOnce();
+});
+
 test("moderation refreshes the flat warning after a reply arrives during a refused deletion", async () => {
   const account = mount(false, true, {
     rootAuthor: foreign,

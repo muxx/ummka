@@ -22,7 +22,11 @@ type PreviewObserver = {
 };
 type SourceChange =
   | { kind: "roster"; teams: ReadonlySet<string> }
-  | { kind: "deleted" | "edited"; postId: string; rootId?: string | null }
+  | {
+      kind: "created" | "deleted" | "edited";
+      postId: string;
+      rootId?: string | null;
+    }
   | { kind: "joined" | "left" | "reconcile" };
 type Subscription = {
   previews?: PreviewObserver;

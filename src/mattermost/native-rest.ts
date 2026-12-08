@@ -2055,7 +2055,7 @@ export async function openAccountRestConnection(
                 });
               } else if (notice.kind === "posts") {
                 for (const change of notice.changes) {
-                  if (change.kind === "deleted" || change.kind === "edited")
+                  if (change.kind !== "created" || change.rootId)
                     historyChanges.sourceChanged(change.channelId, {
                       kind: change.kind,
                       postId: change.postId,

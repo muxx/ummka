@@ -184,6 +184,7 @@ export function useOwnPublishedPost(settings: Settings) {
     mutation?: PostVerification;
   } | null>(null);
   const reading = useRef(new Map<string, AbortController>());
+  const countedReplyChanges = useRef(new Set<string>());
   const step = useRef(0);
   const writes = useRef(new Set<AbortController>());
   const [asOf, setAsOf] = useState(Date.now);
@@ -347,6 +348,7 @@ export function useOwnPublishedPost(settings: Settings) {
       },
     };
     focusReturnRequest.current = null;
+    countedReplyChanges.current.clear();
     draft.current = post.message;
     show(value);
     if (kind === "history") void readVersions(value);
@@ -765,15 +767,20 @@ export function useOwnPublishedPost(settings: Settings) {
     }
   }
   const invalidateDeletionCount = useEffectEvent(
-    (channelId: string, rootId: string) => {
+    (channelId: string, rootId: string, replyChanges: string[]) => {
       const live = foreground.current;
       if (
-        live &&
-        live.post.id === rootId &&
-        live.post.channelId === channelId &&
-        usesSignedDeletionCount(live)
+        !live ||
+        live.post.id !== rootId ||
+        live.post.channelId !== channelId ||
+        !usesSignedDeletionCount(live)
       )
-        revise(live, resetDeletionCount());
+        return;
+      // The signed notice can arrive before history publishes the same reply.
+      const seen = countedReplyChanges.current;
+      if (replyChanges.every((id) => seen.has(id))) return;
+      for (const id of replyChanges) seen.add(id);
+      revise(live, resetDeletionCount());
     },
   );
   const onHistory = useEffectEvent<
@@ -785,17 +792,17 @@ export function useOwnPublishedPost(settings: Settings) {
     )
       return;
     const root = foreground.current?.post;
-    if (
-      root &&
-      changes.some(
-        (change) =>
-          change.kind === "save" &&
-          !change.cachedProjection &&
-          change.channelId === root.channelId &&
-          change.rootId === root.id,
-      )
-    )
-      invalidateDeletionCount(root.channelId, root.id);
+    if (root) {
+      const replies = changes.flatMap((change) =>
+        change.kind === "save" &&
+        !change.cachedProjection &&
+        change.channelId === root.channelId &&
+        change.rootId === root.id
+          ? [change.id]
+          : [],
+      );
+      invalidateDeletionCount(root.channelId, root.id, replies);
+    }
     for (const change of changes) {
       const live =
         foreground.current?.post.id === change.id ? foreground.current : null;
@@ -922,8 +929,15 @@ export function useOwnPublishedPost(settings: Settings) {
         onHistory,
         undefined,
         (change) => {
-          if (change.kind === "deleted" && change.rootId)
-            invalidateDeletionCount(id, change.rootId);
+          if (
+            (change.kind === "created" || change.kind === "deleted") &&
+            change.rootId
+          )
+            invalidateDeletionCount(id, change.rootId, [
+              change.kind === "deleted"
+                ? `deleted:${change.postId}`
+                : change.postId,
+            ]);
         },
       ),
     );
