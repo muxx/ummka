@@ -211,6 +211,7 @@ test.each([
 
 test.each([
   () => Response.json({ ...channel, type: "O" }),
+  () => Response.json({ ...channel, delete_at: 20 }),
   () => Response.json({ ...channel, id: otherId }),
   () => {
     throw "network";

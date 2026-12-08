@@ -150,6 +150,7 @@ export function accountTeamChannelChanges(
         const { teamId, channelId } = target;
         checkTarget(teamId, channelId);
         try {
+          // Mattermost's privacy endpoint has no atomic archive precondition.
           const current = await readAddressedChannel(api, channelId, active);
           if (
             !activeTeamChannel(current, teamId) ||
