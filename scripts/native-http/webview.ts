@@ -5337,14 +5337,15 @@ export function webviewServers(
       console.log(
         `${platform} verified native return through search, the quick switcher and the thread with both composer drafts intact.`,
       );
+      // Both offline registry restarts can still reach the loopback fixture
+      // in WKWebView and in the Android emulator through ADB reverse.
+      const restoredDirectory = [
+        "directory-teams",
+        "my-team-members",
+        "sidebar-preferences",
+      ];
+      expected.push(...restoredDirectory, ...restoredDirectory);
       if (platform === "macos") {
-        // Both offline registry restarts keep loopback reachable in WKWebView.
-        const restoredDirectory = [
-          "directory-teams",
-          "my-team-members",
-          "sidebar-preferences",
-        ];
-        expected.push(...restoredDirectory, ...restoredDirectory);
         // The Dock reads both team directories on each full snapshot, independently of navigation.
         const snapshots = count(visits, releaseChannelsVisit);
         assert(
