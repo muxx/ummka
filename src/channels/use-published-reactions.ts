@@ -697,7 +697,11 @@ export function usePublishedReactions({
   );
 
   const loadParticipants = useCallback(
-    async (channelId: string, ids: readonly string[]) => {
+    (
+      channelId: string,
+      ids: readonly string[],
+      settled: (ids: readonly string[]) => void,
+    ) => {
       const active = owner.current;
       if (active?.account !== account || active.lifetime.signal.aborted) return;
       const { signal } = active.lifetime;
@@ -749,9 +753,16 @@ export function usePublishedReactions({
         });
         for (const id of batch) participantReads.set(id, pending);
       }
-      await Promise.all(
-        new Set(requested.map((id) => participantReads.get(id))),
-      );
+      const reads = new Map<Promise<void>, string[]>();
+      for (const id of requested) {
+        const pending = participantReads.get(id);
+        if (!pending) continue;
+        const covered = reads.get(pending);
+        if (covered) covered.push(id);
+        else reads.set(pending, [id]);
+      }
+      for (const [pending, covered] of reads)
+        void pending.then(() => settled(covered));
     },
     [account, sessionIssue],
   );

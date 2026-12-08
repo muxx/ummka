@@ -11039,6 +11039,89 @@ test("the roster keeps the anonymous row while checking a new reactor", async ()
   expect(roster.getByText("1 more")).toBeTruthy();
 });
 
+test("reopening an emoji tab keeps the known anonymous row during the retry", async () => {
+  const first = channelProfile({ id: foreign, username: "heart-reactor" });
+  const second = channelProfile({
+    id: "n".repeat(26),
+    username: "wave-reactor",
+  });
+  const retry = deferred<(typeof first)[]>();
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [
+      fixtureReaction(root.id, "heart", first.id),
+      fixtureReaction(root.id, "wave", second.id),
+    ],
+  });
+  let heartReads = 0;
+  account.refreshSavedProfiles.mockImplementation(({ ids }) => {
+    if (ids.includes(second.id)) return Promise.resolve([second]);
+    if (ids.includes(first.id) && ++heartReads === 2) return retry.promise;
+    return Promise.resolve([]);
+  });
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  fireEvent.contextMenu(counter);
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(await roster.findByText("1 more")).toBeTruthy();
+  fireEvent.click(roster.getByRole("tab", { name: ":wave: (1)" }));
+  expect(
+    await roster.findByRole("button", { name: "wave-reactor @wave-reactor" }),
+  ).toBeTruthy();
+  fireEvent.click(roster.getByRole("tab", { name: ":heart: (1)" }));
+  await waitFor(() => expect(heartReads).toBe(2));
+  expect(roster.getByText("1 more")).toBeTruthy();
+  await act(async () => retry.resolve([first]));
+  expect(roster.queryByText("1 more")).toBeNull();
+  expect(
+    roster.getByRole("button", { name: "heart-reactor @heart-reactor" }),
+  ).toBeTruthy();
+});
+
+test("the roster counts completed lookups while a different request is still pending", async () => {
+  const person = channelProfile({
+    id: "n".repeat(26),
+    username: "new-reactor",
+  });
+  const pending = deferred<(typeof person)[]>();
+  const heart = fixtureReaction(root.id, "heart", foreign);
+  const added = fixtureReaction(root.id, "heart", person.id);
+  const later = fixtureReaction(root.id, "heart", "l".repeat(26));
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [heart],
+  });
+  account.refreshSavedProfiles.mockImplementation(({ ids }) =>
+    ids.includes(person.id) ? pending.promise : Promise.resolve([]),
+  );
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  fireEvent.contextMenu(counter);
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(await roster.findByText("1 more")).toBeTruthy();
+  await act(async () => account.publishReaction(root.id, [heart, added]));
+  await act(async () =>
+    account.publishReaction(root.id, [heart, added, later]),
+  );
+  const laterReads = account.refreshSavedProfiles.mock.calls.filter(
+    ([{ ids }]) => ids.includes(later.userId),
+  );
+  expect(laterReads).toHaveLength(1);
+  expect(laterReads[0][0].ids).toEqual([later.userId]);
+  expect(await roster.findByText("2 more")).toBeTruthy();
+  await act(async () => pending.resolve([person]));
+  expect(
+    roster.getByRole("button", { name: "new-reactor @new-reactor" }),
+  ).toBeTruthy();
+  expect(roster.getByText("2 more")).toBeTruthy();
+});
+
 test("the open reaction hint retains its first names above the profile cache limit", async () => {
   const people = Array.from({ length: 420 }, (_, index) =>
     channelProfile({

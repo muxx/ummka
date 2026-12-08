@@ -77,7 +77,7 @@ function useReactionParticipants(
   }: { name: string | undefined; open: boolean; viewingProfile?: boolean },
 ) {
   const { account, loadParticipants, userId } = scope;
-  const { channelId, reactions } = post;
+  const { channelId, id: postId, reactions } = post;
   const online = scope.getAccess(channelId)?.online === true;
   const authors = authorsFor(account);
   const [pinOwner] = useState(() => ({}));
@@ -97,18 +97,34 @@ function useReactionParticipants(
   const select = useMemo(() => authors.select(lookupIds), [authors, lookupIds]);
   const profiles = useSyncExternalStore(authors.subscribe, select);
   const query = useMemo(
-    () => ({ account, channelId, name, online }),
-    [account, channelId, name, online],
+    () => ({ account, channelId, name, online, postId }),
+    [account, channelId, name, online, postId],
   );
   const [unresolved, setUnresolved] = useState<{
     account: typeof account;
-    channelId: string;
+    postId: string;
     ids: ReadonlySet<string>;
   }>();
   const unresolvedIds =
-    unresolved?.account === account && unresolved.channelId === channelId
+    unresolved?.account === account && unresolved.postId === postId
       ? unresolved.ids
       : undefined;
+  const rememberUnavailable = useEffectEvent((covered: readonly string[]) => {
+    const loaded = select();
+    const present = new Set((reactions ?? empty).map((row) => row.userId));
+    setUnresolved((current) => {
+      const ids = new Set(
+        current?.account === account && current.postId === postId
+          ? [...current.ids].filter((id) => present.has(id))
+          : [],
+      );
+      for (const id of covered) {
+        if (loaded.has(id)) ids.delete(id);
+        else ids.add(id);
+      }
+      return { account, postId, ids };
+    });
+  });
   useLayoutEffect(() => () => authors.pin(pinOwner, []), [authors, pinOwner]);
   useLayoutEffect(() => {
     authors.pin(pinOwner, open ? lookupIds : []);
@@ -117,14 +133,8 @@ function useReactionParticipants(
     const missing = lookupIds.filter((id) => id !== userId && !known.has(id));
     if (!missing.length) return;
     let active = true;
-    void loadParticipants(query.channelId, missing).then(() => {
-      if (!active) return;
-      const loaded = select();
-      setUnresolved({
-        account: query.account,
-        channelId: query.channelId,
-        ids: new Set(missing.filter((id) => !loaded.has(id))),
-      });
+    loadParticipants(query.channelId, missing, (covered) => {
+      if (active) rememberUnavailable(covered);
     });
     return () => {
       active = false;
