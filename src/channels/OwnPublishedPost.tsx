@@ -3,6 +3,7 @@ import {
   type Ref,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -850,12 +851,27 @@ function OwnPostDialog({
     ? ""
     : (publishedPostSummary(latest) ??
       attachmentExcerpt(latest.attachments, language));
-  const count = latest.threadSummary?.replyCount ?? 0;
+  const count = latest.threadSummary?.replyCount ?? form.deletionReplyCount;
+  const checkingCount =
+    root && allowDelete && !rights.own && count === undefined;
+  const [countFailed, setCountFailed] = useState(false);
+  const readCount = useEffectEvent((signal: AbortSignal) =>
+    actions.readDeletionReplyCount(form, signal),
+  );
+  useEffect(() => {
+    if (!checkingCount || !actions.online || countFailed) return;
+    const controller = new AbortController();
+    void readCount(controller.signal).then((success) => {
+      if (!success && !controller.signal.aborted) setCountFailed(true);
+    });
+    return () => controller.abort();
+  }, [checkingCount, actions.online, countFailed]);
   const note = unavailable
     ? ""
     : [
         excerpt?.slice(0, 160),
         root &&
+          count !== undefined &&
           count > 0 &&
           text.repliesWillGo(formatReplyCount(count, language)),
         root && (draft || hasDraftFiles(post)) && text.draftWillGo,
@@ -867,12 +883,8 @@ function OwnPostDialog({
     else actions.cancelDelete();
   }
   function remove() {
-    if (form.busy || held || !allowDelete) return;
-    if (
-      root &&
-      (actions.availablePost(post)?.threadSummary?.replyCount ?? 0) !== count
-    )
-      return;
+    if (form.busy || held || !allowDelete || checkingCount) return;
+    if (root && actions.currentDeletionReplyCount(form) !== count) return;
     void actions.submit(form);
   }
   const problems = {
@@ -995,6 +1007,20 @@ function OwnPostDialog({
                 {form.problem ? problems[form.problem] : text.deletePermission}
               </p>
             )}
+            {checkingCount && (
+              <div className="own-post-check">
+                <p id={description} role="status">
+                  {countFailed || !actions.online
+                    ? text.replyCountUnavailable
+                    : text.checkingReplyCount}
+                </p>
+                {countFailed && actions.online && (
+                  <button type="button" onClick={() => setCountFailed(false)}>
+                    {text.retry}
+                  </button>
+                )}
+              </div>
+            )}
             {held && (
               <PostVerificationLine
                 entry={held}
@@ -1022,8 +1048,10 @@ function OwnPostDialog({
               className="own-post-danger"
               ref={confirm}
               type="button"
-              aria-disabled={Boolean(form.busy || held) || undefined}
-              aria-describedby={held ? description : undefined}
+              aria-disabled={
+                Boolean(form.busy || held || checkingCount) || undefined
+              }
+              aria-describedby={held || checkingCount ? description : undefined}
               onClick={remove}
             >
               {form.busy ? text.deleting : text.remove}

@@ -67,6 +67,7 @@ export type PostForm = PostOpening & {
   fromEdit?: true;
   route: string;
   busy: boolean;
+  deletionReplyCount?: number;
   problem?: Problem;
   focus: { target: Focus; sequence: number };
   versions?: Awaited<ReturnType<WorkspaceConnection["readPostEditHistory"]>>;
@@ -370,6 +371,25 @@ export function useOwnPublishedPost(settings: Settings) {
     } finally {
       if (operation.current?.controller === controller)
         operation.current = null;
+    }
+  }
+  async function readDeletionReplyCount(value: PostForm, signal: AbortSignal) {
+    const { connection, sessionIssue } = current.current;
+    try {
+      const { replyCount } = checkedOwnPostAnchor(
+        await connection.readPostAnchor(value.post.id, signal),
+        value.post,
+      );
+      const live = still(value);
+      if (signal.aborted || !live || replyCount === undefined) return false;
+      revise(live, { deletionReplyCount: replyCount });
+      return true;
+    } catch (error) {
+      if (signal.aborted || !still(value)) return false;
+      const failure = workspaceFailure(error, "network");
+      if (failure === "session" || failure === "unauthorized")
+        sessionIssue(failure);
+      return false;
     }
   }
   async function submit(value: PostForm, desired?: PostContent) {
@@ -930,6 +950,10 @@ export function useOwnPublishedPost(settings: Settings) {
     submit,
     check,
     readVersions,
+    readDeletionReplyCount,
+    currentDeletionReplyCount: (value: PostForm) =>
+      availablePost(value.post)?.threadSummary?.replyCount ??
+      still(value)?.deletionReplyCount,
   };
 }
 

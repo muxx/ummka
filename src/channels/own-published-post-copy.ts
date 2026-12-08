@@ -52,6 +52,8 @@ const en = {
   deletePost: "Delete message?",
   deleteReply: "Delete reply?",
   draftWillGo: "The reply draft in this thread will also be deleted.",
+  checkingReplyCount: "Checking how many replies will be deleted…",
+  replyCountUnavailable: "Couldn’t confirm how many replies will be deleted.",
   repliesWillGo: (count: string) =>
     `${count} in the thread will be deleted with it.`,
   loadingHistory: "Loading edit history…",
@@ -109,6 +111,8 @@ const ru: typeof en = {
   deletePost: "Удалить сообщение?",
   deleteReply: "Удалить ответ?",
   draftWillGo: "Черновик ответа в этом треде тоже пропадёт.",
+  checkingReplyCount: "Проверяем, сколько ответов удалится…",
+  replyCountUnavailable: "Не удалось проверить, сколько ответов удалится.",
   repliesWillGo: (count) => `${count} в треде удалятся вместе с ним.`,
   loadingHistory: "Загружаем историю правок…",
   historyOffline: "История правок не загрузилась: нет связи.",

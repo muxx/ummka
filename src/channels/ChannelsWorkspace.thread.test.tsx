@@ -13952,6 +13952,66 @@ test.each([false, true])(
   },
 );
 
+test.each([1, 0])(
+  "moderation checks the signed reply count %s before deleting a root in the flat timeline",
+  async (replyCount) => {
+    const account = mount(false, true, {
+      rootAuthor: foreign,
+      directoryPermissions: ["delete_others_posts"],
+    });
+    const pending =
+      deferred<Awaited<ReturnType<Connection["readPostAnchor"]>>>();
+    if (replyCount)
+      account.readPostAnchor.mockRejectedValueOnce(new TypeError("Offline"));
+    account.readPostAnchor.mockReturnValueOnce(pending.promise);
+    account.deletePublishedPost.mockResolvedValue(undefined);
+    await screen.findByText(reply.message);
+    await invokeOwnAction(root.message, "Delete");
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Delete message?" }),
+    );
+    const confirm = dialog.getByRole("button", { name: "Delete" });
+    if (replyCount) {
+      await dialog.findByText(/Couldn’t confirm how many replies/);
+      fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+    }
+    await dialog.findByText(/Checking how many replies/);
+    expect(confirm.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(confirm);
+    expect(account.deletePublishedPost).not.toHaveBeenCalled();
+    await act(async () =>
+      pending.resolve({
+        postId: root.id,
+        channelId: general,
+        rootId: null,
+        replyCount,
+        post: {
+          ...localRoot(),
+          userId: foreign,
+          threadSummary: undefined,
+        },
+      }),
+    );
+    if (replyCount)
+      await dialog.findByText(/1 reply in the thread will be deleted/);
+    else
+      expect(
+        dialog.queryByText(/replies? in the thread will be deleted/),
+      ).toBeNull();
+    expect(confirm.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(confirm);
+    expect(account.deletePublishedPost).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: root.id, userId: foreign }),
+      expect.any(AbortSignal),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Delete message?" }),
+      ).toBeNull(),
+    );
+  },
+);
+
 test("moderation cannot turn an empty edit into a deletion without the separate right", async () => {
   const account = mount(true, true, {
     rootAuthor: foreign,
