@@ -335,6 +335,26 @@ test("invite completes people in and outside the channel without running a comma
   expect(field.selectionStart).toBe("/INVITE   @alice    @orpheus ".length);
 });
 
+test("invite keeps outside-channel matches returned for this search only", async () => {
+  const mentions = source();
+  const read = mentions.account.readMentionPeople;
+  read.mockResolvedValueOnce({ users: [], outOfChannel: [alice] });
+  const commands = {
+    teamId: id(2),
+    catalog: null,
+    read: vi.fn<ComposerCommandSource["read"]>().mockResolvedValue([]),
+  };
+  render(<Editor mentions={mentions} commands={commands} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "/invite   @LIC");
+  await screen.findByRole("option", { name: "@alice. Алиса" });
+  expect(read.mock.calls[0][2]).toBe("lic");
+  typeAt(field, "/invite   @bo");
+  expect(screen.queryByRole("option", { name: "@alice. Алиса" })).toBeNull();
+  await screen.findByRole("option", { name: "@bob. (Боб)" });
+});
+
 test("invite yields non-user arguments to command suggestions and ignores a late user search", async () => {
   const mentions = source();
   let resolve!: (value: {

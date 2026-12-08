@@ -38,6 +38,7 @@ export type ComposerMentionSource = {
 };
 
 type Scope = {
+  recipientQuery: string | null;
   teamId: string;
   channel: Place;
   team: Place | null;
@@ -60,7 +61,7 @@ const delay = 150;
 
 function useMentionScope(
   source: ComposerMentionSource | undefined,
-  peopleOnly: boolean,
+  recipientQuery: string | null,
 ) {
   const teamId = source?.teamId;
   const channelId = source?.channel.id;
@@ -70,12 +71,13 @@ function useMentionScope(
   const ldapGroups = source?.groups?.ldapGroups ?? false;
   const customGroups = source?.groups?.customGroups ?? false;
   const canMentionGroups =
-    !peopleOnly &&
+    recipientQuery === null &&
     source?.groupPermission === "allowed" &&
     (ldapGroups || customGroups);
   return useMemo<Scope | null>(() => {
     if (!teamId || !channelId) return null;
     return {
+      recipientQuery,
       teamId,
       channel: { id: channelId, groupConstrained: channelConstraint },
       team: parentId
@@ -84,6 +86,7 @@ function useMentionScope(
       policy: { canMentionGroups, ldapGroups, customGroups },
     };
   }, [
+    recipientQuery,
     teamId,
     channelId,
     channelConstraint,
@@ -117,7 +120,7 @@ export function useComposerMentionChoices({
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const account = source?.account;
-  const scope = useMentionScope(source, peopleOnly);
+  const scope = useMentionScope(source, peopleOnly ? term : null);
   const [attempt, setAttempt] = useState(0);
   const retry = () => setAttempt((n) => n + 1);
   const [people, setPeople] = useState<Reading<People> | null>(null);
@@ -182,7 +185,7 @@ export function useComposerMentionChoices({
         () => account.readMentionPeople(teamId, channel.id, prefix, signal),
         setPeople,
         { users: [], outOfChannel: [] },
-        mergeRefinedMembers,
+        scope.recipientQuery === null ? mergeRefinedMembers : undefined,
       );
       void read(
         () =>
@@ -218,6 +221,7 @@ export function useComposerMentionChoices({
   const choices = composerMentionChoices({
     term,
     people: currentPeople?.rows,
+    serverMatchedPeople: peopleOnly,
     groups: currentGroups?.rows,
     channelMentions: !peopleOnly && source.channelPermission === "allowed",
     edited,
