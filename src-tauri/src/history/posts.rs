@@ -946,8 +946,8 @@ impl AccountHistory {
                 if let PostChange::Save(post) = change {
                     // Moderation can also have an exact signed address without a saved row.
                     // Own writes retain their existing channel revision check before the first row.
-                    let moderated_point =
-                        prior.is_none() && target.user_id != self.owner.account.user_id();
+                    let moderated = target.user_id != self.owner.account.user_id();
+                    let moderated_point = prior.is_none() && moderated;
                     let removed = if prior.is_some() {
                         false
                     } else if moderated_point {
@@ -955,9 +955,21 @@ impl AccountHistory {
                     } else {
                         deletion_revision(tx, channel)? != load.history.revision
                     };
+                    if moderated
+                        && let Some(version) = super::read_access::known_version(tx, post)?
+                        && version > post.update_at
+                    {
+                        if let Some(prior) = prior
+                            && prior.update_at >= version
+                            && super::read_access::visible(tx, &target.id)?
+                        {
+                            return Ok(PublishedPostWrite::Current {
+                                post: Box::new(prior),
+                            });
+                        }
+                        return Ok(PublishedPostWrite::Unavailable);
+                    }
                     if removed
-                        || (moderated_point
-                            && super::read_access::uncached_version_is_newer(tx, post)?)
                         || !super::read_access::observe_edit(
                             tx,
                             post,

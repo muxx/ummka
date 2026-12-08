@@ -971,6 +971,52 @@ fn signed_root_allows_a_point_only_reply_edit_inside_the_history_limit() -> Resu
     Ok(())
 }
 
+#[test]
+fn a_delayed_moderation_receipt_preserves_newer_versions_of_a_cached_post()
+-> Result<(), HistoryError> {
+    use crate::history::{CachedPostRead, PublishedPostTarget, PublishedPostWrite};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut moderator = AccountHistory::open(root.path(), &account(URL, BOB))?;
+    let change = |version, message| {
+        let PostChange::Save(mut post) = save(ROOT, CHANNEL, None, version, message) else {
+            unreachable!()
+        };
+        post.create_at = 200;
+        PostChange::Save(post)
+    };
+    apply(&mut moderator, CHANNEL, &[change(201, "before editing")])?;
+    let target = || PublishedPostTarget {
+        id: ROOT.into(),
+        channel_id: CHANNEL.into(),
+        user_id: ALICE.into(),
+        root_id: None,
+    };
+    let delayed = moderator.begin_published_post_change(target())?;
+    let also_delayed = moderator.begin_published_post_change(target())?;
+    let point = moderator.begin_cached_post_observation(ROOT.into())?;
+    let current = serde_json::from_value(serde_json::json!({
+        "channelId": CHANNEL, "userId": ALICE, "createAt": 200, "updateAt": 203
+    }))
+    .unwrap();
+    assert!(matches!(
+        moderator.observe_cached_post(point, current)?,
+        CachedPostRead::Cached { .. }
+    ));
+    let receipt = change(202, "outdated receipt");
+    assert_eq!(
+        moderator.store_published_post_change(&delayed, &receipt)?,
+        PublishedPostWrite::Unavailable
+    );
+    apply(&mut moderator, CHANNEL, &[change(203, "newest edit")])?;
+    assert!(matches!(
+        moderator.store_published_post_change(&also_delayed, &receipt)?,
+        PublishedPostWrite::Current { post } if post.update_at == 203 && post.message == "newest edit"
+    ));
+    assert_eq!(moderator.read_post(ROOT)?.unwrap().message, "newest edit");
+    Ok(())
+}
+
 fn check_plans(view: &mut AccountHistory) -> Result<(), HistoryError> {
     view.write(|tx| {
         tx.execute("WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<2047)

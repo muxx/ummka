@@ -480,17 +480,15 @@ pub(super) fn observe_point(
     Ok(accepted)
 }
 
-pub(super) fn uncached_version_is_newer(
+pub(super) fn known_version(
     tx: &Transaction<'_>,
     post: &super::StoredPost,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<Option<i64>> {
     tx.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM history_body_access
-         WHERE post_id=?1 AND channel_id=?2 AND known_version>?3)",
+        "SELECT known_version FROM history_body_access WHERE post_id=?1 AND channel_id=?2",
     )?
-    .query_row(params![post.id, post.channel_id, post.update_at], |r| {
-        r.get(0)
-    })
+    .query_row(params![post.id, post.channel_id], |r| r.get(0))
+    .optional()
 }
 
 pub(super) fn signed_root_is_visible(
