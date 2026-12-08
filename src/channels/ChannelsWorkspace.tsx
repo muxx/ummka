@@ -573,12 +573,6 @@ export function ChannelsWorkspace({
     }));
   }, []);
   const settingsLabel = language === "ru" ? "Настройки" : "Settings";
-  const {
-    notice: feedback,
-    announcement: feedbackAnnouncement,
-    report: reportFeedback,
-    setActiveRoutes,
-  } = useWorkspaceFeedback(connection, team.id);
   const archivePolicy = policy.server.value?.search?.archivedChannels;
   const browser = workspace.messages.browser;
   const { closeSavedSurface } = workspace.messages;
@@ -812,6 +806,20 @@ export function ChannelsWorkspace({
   const position = requestedPosition?.choosingChannel
     ? null
     : requestedPosition;
+  const savedRevoked = position?.savedRevoked;
+  const [readRevocation, setReadRevocation] = useState<typeof savedRevoked>();
+  const revocationActive = savedRevoked && savedRevoked !== readRevocation;
+  const resultRevocation = browser.revocation;
+  const {
+    notice: feedback,
+    announcement: feedbackAnnouncement,
+    report: reportFeedback,
+    setActiveRoutes,
+  } = useWorkspaceFeedback(
+    connection,
+    team.id,
+    Boolean(revocationActive || resultRevocation),
+  );
   useLayoutEffect(() => {
     if (requestedPosition) setDraftSection(null);
   }, [requestedPosition]);
@@ -2474,7 +2482,6 @@ export function ChannelsWorkspace({
       ? collections.view
       : null;
   const savedSource = position?.saved;
-  const savedRevoked = position?.savedRevoked;
   const [savedReminder, setSavedReminder] = useState<{
     source: NonNullable<typeof savedSource>;
     sequence: number;
@@ -2486,8 +2493,6 @@ export function ChannelsWorkspace({
     const timer = window.setTimeout(() => setSavedReminder(undefined), 2600);
     return () => window.clearTimeout(timer);
   }, [savedReminder]);
-  const [readRevocation, setReadRevocation] = useState<typeof savedRevoked>();
-  const revocationActive = savedRevoked && savedRevoked !== readRevocation;
   useEffect(() => {
     if (!savedRevoked) return;
     const timeout = window.setTimeout(
@@ -3238,7 +3243,6 @@ export function ChannelsWorkspace({
     traversedPost,
     traversedMatches,
   ]);
-  const resultRevocation = browser.revocation;
   const focusRevokedResult = useEffectEvent(() =>
     visibleResult(focusRequest?.post.id)?.focus({ preventScroll: true }),
   );
@@ -6818,7 +6822,6 @@ export function ChannelsWorkspace({
       </span>
       {leaveCommand.dialog}
       <WorkspaceFeedback
-        hidden={Boolean(revocationActive || resultRevocation)}
         notice={feedback}
         announcement={feedbackAnnouncement}
       />

@@ -37,6 +37,7 @@ type Draft = {
   text: string;
   when: StatusDuration | "keep";
   exact: string;
+  exactAt?: number;
   keptUntil?: number;
 };
 
@@ -82,9 +83,11 @@ export function OwnCustomStatusEditor({
   const observed = model.current === undefined ? cached : model.current?.status;
   const [edits, setEdits] = useState<Partial<Draft>>();
   const [plainDate, setPlainDate] = useState(false);
-  const deadlines = [edits?.keptUntil, observed?.expiresAt].filter(
-    (at): at is number => typeof at === "number" && at > Date.now(),
-  );
+  const deadlines = [
+    edits?.keptUntil,
+    edits?.exactAt,
+    observed?.expiresAt,
+  ].filter((at): at is number => typeof at === "number" && at > Date.now());
   const now = useMinuteClock(
     true,
     deadlines.length ? Math.min(...deadlines) : null,
@@ -98,7 +101,14 @@ export function OwnCustomStatusEditor({
     text: observed?.text ?? "",
     when: observed?.expiresAt ? "keep" : observed ? "" : "today",
     keptUntil: observed?.expiresAt ?? undefined,
-    exact: "",
+    exact:
+      model.current?.duration === "date_and_time" && original?.expiresAt
+        ? customStatusDateInput(original.expiresAt, timeZone)
+        : "",
+    exactAt:
+      model.current?.duration === "date_and_time"
+        ? (original?.expiresAt ?? undefined)
+        : undefined,
     ...edits,
   };
   const expired =
@@ -114,6 +124,7 @@ export function OwnCustomStatusEditor({
           ...values,
           when: "date_and_time",
           exact: customStatusDateInput(values.keptUntil, timeZone),
+          exactAt: values.keptUntil,
         }
       : values;
   const [clipped, setClipped] = useState(false);
@@ -212,7 +223,7 @@ export function OwnCustomStatusEditor({
     draft.when === "keep"
       ? (original?.expiresAt ?? undefined)
       : draft.when === "date_and_time"
-        ? draft.keptUntil
+        ? draft.exactAt
         : customStatusExpiry(draft.when, now, timeZone, language, draft.exact);
   const dirty =
     has &&
@@ -269,7 +280,7 @@ export function OwnCustomStatusEditor({
   function chosenDate(exact: string, at = Date.now()) {
     return {
       exact,
-      keptUntil: customStatusExpiry(
+      exactAt: customStatusExpiry(
         "date_and_time",
         at,
         timeZone,
@@ -278,12 +289,12 @@ export function OwnCustomStatusEditor({
       ),
     };
   }
-  function futureExact(previous: string) {
+  function futureExact(previous?: Draft) {
     const at = Date.now();
-    const previousDate = chosenDate(previous, at);
-    return previousDate.keptUntil !== undefined && previousDate.keptUntil > at
-      ? previousDate
-      : chosenDate(nextCustomStatusDate(at, timeZone), at);
+    // A local time can identify two instants when the clock moves back.
+    if (previous?.exactAt !== undefined && previous.exactAt > at)
+      return { exact: previous.exact, exactAt: previous.exactAt };
+    return chosenDate(nextCustomStatusDate(at, timeZone), at);
   }
   const choose = (row: StatusSuggestion, keyboard: boolean) => {
     suggestionFocus.current = isMobile && !keyboard ? "save" : "text";
@@ -293,7 +304,8 @@ export function OwnCustomStatusEditor({
       when: row.duration,
       keptUntil: undefined,
       exact: "",
-      ...(row.duration === "date_and_time" && futureExact("")),
+      exactAt: undefined,
+      ...(row.duration === "date_and_time" && futureExact()),
     });
   };
   function group(title: string, rows: StatusSuggestion[]) {
@@ -417,7 +429,14 @@ export function OwnCustomStatusEditor({
                 aria-label={c.reset}
                 disabled={!editable}
                 onClick={() => {
-                  set({ emoji: "", text: "", when: "today", exact: "" });
+                  set({
+                    emoji: "",
+                    text: "",
+                    when: "today",
+                    exact: "",
+                    exactAt: undefined,
+                    keptUntil: undefined,
+                  });
                   input.current?.focus();
                 }}
               >
@@ -455,7 +474,7 @@ export function OwnCustomStatusEditor({
                       when === "keep"
                         ? (original?.expiresAt ?? undefined)
                         : undefined,
-                    ...(when === "date_and_time" && futureExact(draft.exact)),
+                    ...(when === "date_and_time" && futureExact(draft)),
                   })
                 }
               />

@@ -1372,6 +1372,70 @@ test("retains the chosen instant through the repeated hour on a system with a te
   }
 });
 
+test("selecting a saved custom expiry restores its instant in the second repeated hour", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-10-25T12:28:00Z"));
+    const at = "2026-11-01T06:45:00.000Z";
+    const f = fixture({
+      customStatuses: true,
+      cached: { ...identity, timeZone: "America/New_York" },
+    });
+    f.connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+      duration: "date_and_time",
+      status: { emoji: "apple", text: "Focus", expiresAt: Date.parse(at) },
+    });
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    f.connection.writeOwnCustomStatus = vi.fn().mockResolvedValue(undefined);
+    click("Account");
+    click("Set a custom status");
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
+    fireEvent.click(
+      screen.getByRole("option", { name: "Choose date and time" }),
+    );
+    expect(screen.getByLabelText<HTMLInputElement>("Date and time").value).toBe(
+      "2026-11-01T01:45",
+    );
+    fireEvent.change(textBox("Status"), { target: { value: "Focus again" } });
+    click("Save");
+    await act(async () => {});
+    expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ expiresAt: at }),
+    );
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("starts the account notice interval when workspace revocation feedback clears", () => {
+  vi.useFakeTimers();
+  try {
+    const account = { lifetime: new AbortController().signal };
+    const { result, rerender } = renderHook(
+      ({ hidden }) => useWorkspaceFeedback(account, "team", hidden),
+      { initialProps: { hidden: true } },
+    );
+    act(() =>
+      result.current.report("Status saved", {
+        tone: "success",
+        scope: "account",
+      }),
+    );
+    act(() => vi.advanceTimersByTime(workspaceFeedbackDuration + 20));
+    expect(result.current.notice).toBeNull();
+    rerender({ hidden: false });
+    act(() => vi.advanceTimersByTime(workspaceFeedbackDuration - 1));
+    expect(result.current.notice?.shown).toBe(true);
+    act(() => vi.advanceTimersByTime(1));
+    expect(result.current.notice?.shown).toBe(false);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
 test("the active team presents detached feedback from the same signed account", () => {
   const account = new AbortController();
   const connection = { lifetime: account.signal };

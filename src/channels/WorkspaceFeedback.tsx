@@ -107,6 +107,7 @@ function useExpiry(
 export function useWorkspaceFeedback(
   account: FeedbackOwner["account"],
   teamId: string,
+  hidden = false,
 ) {
   const owner = useMemo(() => ({ account, teamId }), [account, teamId]);
   const active = useRef<typeof owner | null>(null);
@@ -132,6 +133,7 @@ export function useWorkspaceFeedback(
   );
   const showAccount =
     accountNotice?.shown &&
+    !hidden &&
     !dialogOpen &&
     !(notice?.shown && notice.options.tone === "error");
   const visibleAccount = useRef<FeedbackMessage | null>(null);
@@ -212,12 +214,14 @@ export function useWorkspaceFeedback(
   }, []);
 
   return {
-    notice: showAccount
-      ? accountNotice
-      : dialogOpen && !notice?.shown
-        ? null
-        : (notice ?? accountNotice),
-    announcement,
+    notice: hidden
+      ? null
+      : showAccount
+        ? accountNotice
+        : dialogOpen && !notice?.shown
+          ? null
+          : (notice ?? accountNotice),
+    announcement: hidden ? null : announcement,
     report,
     setActiveRoutes,
   };
@@ -226,21 +230,19 @@ export function useWorkspaceFeedback(
 export function WorkspaceFeedback({
   notice,
   announcement,
-  hidden,
 }: {
   notice: FeedbackMessage | null;
   announcement: FeedbackMessage | null;
-  hidden: boolean;
 }) {
   return (
     <>
       <div role="status" aria-atomic="true" className="workspace-announcement">
-        {!hidden && announcement && (
+        {announcement && (
           <span key={announcement.sequence}>{announcement.message}</span>
         )}
       </div>
       <div role="status" aria-atomic="true">
-        {!hidden && notice && (
+        {notice && (
           <FeedbackNotice key={notice.sequence} shown={notice.shown}>
             {notice.options.check && (
               <svg
