@@ -254,15 +254,6 @@ import {
   writeOwnCustomStatus,
 } from "./own-custom-status.ts";
 import {
-  assertOwnPostTarget,
-  ConfirmedPostHistoryError,
-  type ConfirmedPostHistoryRetry,
-  deleteOwnPost,
-  type OwnPostEdit,
-  type OwnPostTarget,
-  prepareOwnPostEdit,
-} from "./own-post.ts";
-import {
   type OwnProfilePolicy,
   prepareOwnProfileEditability,
 } from "./own-profile-editability.ts";
@@ -277,6 +268,15 @@ import { readPostDestination } from "./post-destination.ts";
 import { readPostEditHistory } from "./post-edit-history.ts";
 import { readPrivateConversationRoster } from "./private-conversation-roster.ts";
 import { publishedCustomEmojiIds } from "./published-custom-emoji.ts";
+import {
+  assertPublishedPostTarget,
+  ConfirmedPostHistoryError,
+  type ConfirmedPostHistoryRetry,
+  deletePublishedPost,
+  type PublishedPostEdit,
+  type PublishedPostTarget,
+  preparePublishedPostEdit,
+} from "./published-post-mutation.ts";
 import { reconcileReadScopes } from "./read-reconciliation.ts";
 import { recentCustomStatuses } from "./recent-custom-statuses.ts";
 import { openRecentMentions } from "./recent-mentions.ts";
@@ -1293,7 +1293,7 @@ export async function openAccountRestConnection(
     ).catch(() => {});
   }
 
-  function retainedOwnPostCommit(
+  function retainedPublishedPostCommit(
     load: number,
     change: Extract<ReturnType<typeof channelPostChange>, { kind: "remove" }>,
   ): ConfirmedPostHistoryRetry {
@@ -1308,7 +1308,7 @@ export async function openAccountRestConnection(
                 | { kind: "removed" | "unavailable"; eventRoot?: string }
                 | { retry: number };
               try {
-                commit = await invoke("retry_own_post_history_change", {
+                commit = await invoke("retry_published_post_history_change", {
                   rid,
                   load,
                 });
@@ -1499,10 +1499,10 @@ export async function openAccountRestConnection(
     });
   }
 
-  async function changeOwnPostHistory(
-    target: OwnPostTarget,
+  async function changePublishedPostHistory(
+    target: PublishedPostTarget,
     submit: (
-      target: OwnPostTarget,
+      target: PublishedPostTarget,
       active: AbortSignal,
     ) => Promise<ReturnType<typeof channelPostChange>>,
     signal?: AbortSignal,
@@ -1511,8 +1511,8 @@ export async function openAccountRestConnection(
     const address = { id, userId: authorId, channelId, rootId };
     return withAccountLifetime(async (active) => {
       active.throwIfAborted();
-      assertOwnPostTarget(userId, address);
-      const load = await invoke<number>("begin_own_post_history_change", {
+      assertPublishedPostTarget(address);
+      const load = await invoke<number>("begin_published_post_history_change", {
         rid,
         target: address,
       });
@@ -1525,15 +1525,15 @@ export async function openAccountRestConnection(
         throw error;
       }
       return historyChanges.publishAfterCommit(async () => {
-        type OwnPostCommit =
+        type PublishedPostCommit =
           | { kind: "current"; post: LocalPost }
           | { kind: "removed" | "unavailable"; eventRoot?: string }
           | { retry: number };
-        let commit: OwnPostCommit;
+        let commit: PublishedPostCommit;
         try {
           active.throwIfAborted();
-          commit = await invoke<OwnPostCommit>(
-            "store_own_post_history_change",
+          commit = await invoke<PublishedPostCommit>(
+            "store_published_post_history_change",
             {
               rid,
               load,
@@ -1546,7 +1546,7 @@ export async function openAccountRestConnection(
           throw new ConfirmedPostHistoryError(error);
         }
         if ("retry" in commit && change.kind === "remove") {
-          const retry = retainedOwnPostCommit(commit.retry, change);
+          const retry = retainedPublishedPostCommit(commit.retry, change);
           if (active.aborted) {
             await retry.dispose().catch(() => {});
             active.throwIfAborted();
@@ -2385,26 +2385,47 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    async editOwnPostMessage(
-      target: OwnPostTarget,
-      edit: OwnPostEdit,
+    async editPublishedPostMessage(
+      target: PublishedPostTarget,
+      edit: PublishedPostEdit,
       signal?: AbortSignal,
     ) {
       signal?.throwIfAborted();
-      const change = await changeOwnPostHistory(
+      const submit = preparePublishedPostEdit(posts, userId, edit);
+      const change = await changePublishedPostHistory(
         target,
-        prepareOwnPostEdit(posts, userId, edit),
+        async (address, active) => {
+          if (
+            address.userId !== userId &&
+            address.rootId &&
+            !(await api.readSavedPost(address.channelId, address.id))
+          ) {
+            const root = await api.readPostAnchor(address.rootId, active);
+            if (
+              root.channelId !== address.channelId ||
+              root.post?.id !== address.rootId ||
+              root.post.rootId !== null
+            )
+              throw new TypeError(
+                "Mattermost did not confirm the thread root.",
+              );
+          }
+          return submit(address, active);
+        },
         signal,
       );
       if (change.kind !== "save")
         throw new ConfirmedPostHistoryError("invalid_history_result");
       return change;
     },
-    async deleteOwnPost(target: OwnPostTarget, signal?: AbortSignal) {
-      await changeOwnPostHistory(
+    async deletePublishedPost(
+      target: PublishedPostTarget,
+      signal?: AbortSignal,
+    ) {
+      await changePublishedPostHistory(
         target,
         async (address, active) => {
-          await deleteOwnPost(posts, userId, address, active);
+          await deletePublishedPost(posts, address, active);
           return {
             kind: "remove",
             channelId: address.channelId,
@@ -2414,7 +2435,7 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    readPostEditHistory(target: OwnPostTarget, signal?: AbortSignal) {
+    readPostEditHistory(target: PublishedPostTarget, signal?: AbortSignal) {
       return readWhileOpen(
         () => readPostEditHistory(posts, userId, target, signal),
         signal,
@@ -2676,6 +2697,7 @@ export async function openAccountRestConnection(
             observation: {
               channelId,
               createAt: post.createAt,
+              userId: post.userId,
               rootId: post.rootId,
               updateAt: post.updateAt,
               displayPriority: post.displayPriority,

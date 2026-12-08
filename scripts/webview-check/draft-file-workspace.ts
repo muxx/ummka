@@ -376,7 +376,7 @@ export async function checkPostEditFileOwnership(
     "two openings of the same reply remain independent",
   );
   await concurrent.close();
-  const confirmed = await account.editOwnPostMessage(left, {
+  const confirmed = await account.editPublishedPostMessage(left, {
     message: "Published reply with independently owned files",
     fileIds: desired,
   });

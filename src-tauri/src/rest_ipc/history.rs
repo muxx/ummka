@@ -2,8 +2,8 @@ use super::exchange::{ExchangeError, Session};
 use crate::{
     history::{
         AccountHistory, CachedPostObservation, CachedPostRead, ChannelHistoryPage, ChannelPostLoad,
-        HistoryError, OwnPostLoad, OwnPostTarget, OwnPostWrite, PageCommit, PostChange,
-        PostEventWrite, PostObservation, PostReaction, ReactionLoad, ReactionRead,
+        HistoryError, PageCommit, PostChange, PostEventWrite, PostObservation, PostReaction,
+        PublishedPostLoad, PublishedPostTarget, PublishedPostWrite, ReactionLoad, ReactionRead,
         ReactionSnapshot, StoredPost, WindowSlice,
     },
     realtime::PostReactionAddress,
@@ -258,7 +258,7 @@ impl Session {
 
 enum PendingLoad {
     Page(ChannelPostLoad),
-    Own(OwnPostLoad),
+    PublishedPost(PublishedPostLoad),
     Reaction(ReactionLoad),
 }
 impl Resource for PendingLoad {}
@@ -338,43 +338,45 @@ pub(crate) async fn begin_channel_history_load<R: Runtime>(
 }
 
 #[tauri::command]
-pub(crate) async fn begin_own_post_history_change<R: Runtime>(
+pub(crate) async fn begin_published_post_history_change<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
-    target: OwnPostTarget,
+    target: PublishedPostTarget,
 ) -> Result<ResourceId, ExchangeError> {
     let session = super::session(&webview, rid)?;
     let load = session
         .with_history(&webview.state::<AccountSessions>(), move |view| {
-            view.begin_own_post_change(target)
+            view.begin_published_post_change(target)
         })
         .await?;
-    Ok(session.open_resources()?.add(PendingLoad::Own(load)))
+    Ok(session
+        .open_resources()?
+        .add(PendingLoad::PublishedPost(load)))
 }
 
 // A failed local commit retains only this connection's exact confirmed change.
-struct ConfirmedOwnPost {
-    ticket: OwnPostLoad,
+struct ConfirmedPublishedPost {
+    ticket: PublishedPostLoad,
     change: PostChange,
 }
 
-struct PendingOwnPostRetry {
-    confirmation: Arc<ConfirmedOwnPost>,
+struct PendingPublishedPostRetry {
+    confirmation: Arc<ConfirmedPublishedPost>,
     applying: Mutex<()>,
     _release: DropGuard,
 }
-impl Resource for PendingOwnPostRetry {}
+impl Resource for PendingPublishedPostRetry {}
 
-impl ConfirmedOwnPost {
+impl ConfirmedPublishedPost {
     async fn write(
         self: &Arc<Self>,
         session: &Session,
         sessions: &AccountSessions,
-    ) -> Result<Option<OwnPostWrite>, ExchangeError> {
+    ) -> Result<Option<PublishedPostWrite>, ExchangeError> {
         let confirmed = self.clone();
         let result = session
             .with_history(sessions, move |view| {
-                Ok(view.store_own_post_change(&confirmed.ticket, &confirmed.change))
+                Ok(view.store_published_post_change(&confirmed.ticket, &confirmed.change))
             })
             .await;
         self.write_result(result)
@@ -382,8 +384,8 @@ impl ConfirmedOwnPost {
 
     fn write_result(
         &self,
-        result: Result<Result<OwnPostWrite, HistoryError>, ExchangeError>,
-    ) -> Result<Option<OwnPostWrite>, ExchangeError> {
+        result: Result<Result<PublishedPostWrite, HistoryError>, ExchangeError>,
+    ) -> Result<Option<PublishedPostWrite>, ExchangeError> {
         match result {
             Ok(Ok(written)) => Ok(Some(written)),
             Ok(Err(HistoryError::Storage))
@@ -400,25 +402,25 @@ impl ConfirmedOwnPost {
 
 #[derive(Serialize)]
 #[serde(untagged)]
-pub(crate) enum OwnPostCommit {
-    Written(OwnPostWrite),
+pub(crate) enum PublishedPostCommit {
+    Written(PublishedPostWrite),
     Retryable { retry: ResourceId },
 }
 
 #[tauri::command]
-pub(crate) async fn store_own_post_history_change<R: Runtime>(
+pub(crate) async fn store_published_post_history_change<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     load: ResourceId,
     change: serde_json::Value,
-) -> Result<OwnPostCommit, ExchangeError> {
+) -> Result<PublishedPostCommit, ExchangeError> {
     let session = super::session(&webview, rid)?;
-    let PendingLoad::Own(ticket) =
+    let PendingLoad::PublishedPost(ticket) =
         session.take_pending::<PendingLoad>(load, ExchangeError::UnknownHistoryLoad)?
     else {
         return Err(ExchangeError::UnknownHistoryLoad);
     };
-    let confirmed = Arc::new(ConfirmedOwnPost {
+    let confirmed = Arc::new(ConfirmedPublishedPost {
         ticket,
         change: serde_json::from_value(change).map_err(|_| ExchangeError::InvalidHistoryRequest)?,
     });
@@ -426,32 +428,32 @@ pub(crate) async fn store_own_post_history_change<R: Runtime>(
         .write(&session, &webview.state::<AccountSessions>())
         .await?
     {
-        Some(written) => Ok(OwnPostCommit::Written(written)),
+        Some(written) => Ok(PublishedPostCommit::Written(written)),
         None => {
             let released = CancellationToken::new();
             let retry = session.retain_until_retired(
-                PendingOwnPostRetry {
+                PendingPublishedPostRetry {
                     confirmation: confirmed,
                     applying: Mutex::new(()),
                     _release: released.clone().drop_guard(),
                 },
                 released,
             )?;
-            Ok(OwnPostCommit::Retryable { retry })
+            Ok(PublishedPostCommit::Retryable { retry })
         }
     }
 }
 
 #[tauri::command]
-pub(crate) async fn retry_own_post_history_change<R: Runtime>(
+pub(crate) async fn retry_published_post_history_change<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     load: ResourceId,
-) -> Result<OwnPostCommit, ExchangeError> {
+) -> Result<PublishedPostCommit, ExchangeError> {
     let session = super::session(&webview, rid)?;
     let pending = session
         .open_resources()?
-        .get::<PendingOwnPostRetry>(load)
+        .get::<PendingPublishedPostRetry>(load)
         .map_err(|_| ExchangeError::UnknownHistoryLoad)?;
     let _applying = pending
         .applying
@@ -464,15 +466,15 @@ pub(crate) async fn retry_own_post_history_change<R: Runtime>(
     if !matches!(written, Ok(None)) {
         let mut resources = session.open_resources()?;
         if resources
-            .get::<PendingOwnPostRetry>(load)
+            .get::<PendingPublishedPostRetry>(load)
             .is_ok_and(|entry| Arc::ptr_eq(&entry, &pending))
         {
-            let _ = resources.take::<PendingOwnPostRetry>(load);
+            let _ = resources.take::<PendingPublishedPostRetry>(load);
         }
     }
     Ok(match written? {
-        Some(written) => OwnPostCommit::Written(written),
-        None => OwnPostCommit::Retryable { retry: load },
+        Some(written) => PublishedPostCommit::Written(written),
+        None => PublishedPostCommit::Retryable { retry: load },
     })
 }
 
@@ -531,7 +533,7 @@ pub(crate) fn cancel_channel_history_load<R: Runtime>(
     let session = super::session(&webview, rid)?;
     let mut resources = session.open_resources()?;
     if resources.take::<PendingLoad>(load).is_ok()
-        || resources.take::<PendingOwnPostRetry>(load).is_ok()
+        || resources.take::<PendingPublishedPostRetry>(load).is_ok()
     {
         Ok(())
     } else {
@@ -791,9 +793,9 @@ mod tests {
                 .await
                 .unwrap(),
         );
-        let operation = Arc::new(ConfirmedOwnPost {
+        let operation = Arc::new(ConfirmedPublishedPost {
             ticket: history
-                .begin_own_post_change(OwnPostTarget {
+                .begin_published_post_change(PublishedPostTarget {
                     id: id.clone(),
                     user_id: user,
                     channel_id: channel.clone(),
@@ -809,11 +811,12 @@ mod tests {
         assert_eq!(operation.write(&session, &sessions).await, Ok(None));
         assert!(session.history.get().is_none());
         assert!(session.history.set(session.cache_history(history)).is_ok());
-        let failed_worker: Result<Result<OwnPostWrite, HistoryError>, ExchangeError> = session
-            .with_history(&sessions, |_: &mut AccountHistory| {
-                panic!("fixture worker failure")
-            })
-            .await;
+        let failed_worker: Result<Result<PublishedPostWrite, HistoryError>, ExchangeError> =
+            session
+                .with_history(&sessions, |_: &mut AccountHistory| {
+                    panic!("fixture worker failure")
+                })
+                .await;
         assert_eq!(
             failed_worker,
             Err(ExchangeError::Transport(
@@ -896,20 +899,20 @@ mod tests {
             |name, args| invoke(main, name, LOCAL, args).map(|r| r.deserialize::<Value>().unwrap());
         let confirmed_deletion = |post: &str| {
             let load = call(
-            "begin_own_post_history_change",
+            "begin_published_post_history_change",
             json!({"rid":rid,"target":{"id":post,"userId":user,"channelId":channel,"rootId":null}}),
         )
         .unwrap();
             assert!(load.is_u64());
             let change = json!({"kind":"remove","channelId":channel,"id":post});
             let result = call(
-                "store_own_post_history_change",
+                "store_published_post_history_change",
                 json!({"rid":rid,"load":load,"change":change}),
             )
             .unwrap();
             assert_eq!(
                 call(
-                    "store_own_post_history_change",
+                    "store_published_post_history_change",
                     json!({"rid":rid,"load":load,"change":change})
                 ),
                 Err(json!("unknown_history_load"))
@@ -925,7 +928,7 @@ mod tests {
         };
         let retry = |rid, load| {
             call(
-                "retry_own_post_history_change",
+                "retry_published_post_history_change",
                 json!({"rid":rid,"load":load}),
             )
         };
@@ -938,7 +941,7 @@ mod tests {
         let retained = session
             .open_resources()
             .unwrap()
-            .get::<PendingOwnPostRetry>(proof)
+            .get::<PendingPublishedPostRetry>(proof)
             .unwrap();
         {
             // Keep the existing attempt gate locked as it would be while SQLite is busy.
@@ -955,7 +958,7 @@ mod tests {
             &session
                 .open_resources()
                 .unwrap()
-                .get::<PendingOwnPostRetry>(retired)
+                .get::<PendingPublishedPostRetry>(retired)
                 .unwrap(),
         );
 

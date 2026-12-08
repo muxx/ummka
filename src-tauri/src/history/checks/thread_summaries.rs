@@ -113,15 +113,15 @@ fn check_removed_event_reply(
         channel_id: CHANNEL.into(),
     };
     if own_delete {
-        let ticket = store.begin_own_post_change(crate::history::OwnPostTarget {
+        let ticket = store.begin_published_post_change(crate::history::PublishedPostTarget {
             id: OTHER.into(),
             channel_id: CHANNEL.into(),
             root_id: Some(ROOT.into()),
             user_id: ALICE.into(),
         })?;
         assert_eq!(
-            store.store_own_post_change(&ticket, &removal)?,
-            crate::history::OwnPostWrite::Removed {
+            store.store_published_post_change(&ticket, &removal)?,
+            crate::history::PublishedPostWrite::Removed {
                 event_root: Some(ROOT.into())
             }
         );

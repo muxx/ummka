@@ -1,12 +1,15 @@
 import type { PostsApi } from "../../vendor/mattermost/index.js";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
-import { assertOwnPostTarget, type OwnPostTarget } from "./own-post.ts";
+import {
+  assertOwnPostTarget,
+  type PublishedPostTarget,
+} from "./published-post-mutation.ts";
 
 export async function readPostEditHistory(
   posts: PostsApi,
   accountId: string,
-  target: OwnPostTarget,
+  target: PublishedPostTarget,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();

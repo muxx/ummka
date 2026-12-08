@@ -14,7 +14,7 @@ import { mutationFailure } from "../mattermost/mutation-error.ts";
 import {
   ConfirmedPostHistoryError,
   type ConfirmedPostHistoryRetry,
-} from "../mattermost/own-post.ts";
+} from "../mattermost/published-post-mutation.ts";
 import type {
   ServerPolicy,
   SidebarPreferences,
@@ -429,7 +429,7 @@ export function useOwnPublishedPost(settings: Settings) {
           { ...desired, message: initial.message },
           initial,
         );
-        const saved = await connection.editOwnPostMessage(
+        const saved = await connection.editPublishedPostMessage(
           live.post,
           newFiles ? desired : desired.message,
           controller.signal,
@@ -449,7 +449,7 @@ export function useOwnPublishedPost(settings: Settings) {
         close({ ...next, busy: false }, "row");
         current.current.notify("edited");
       } else {
-        await connection.deleteOwnPost(live.post, controller.signal);
+        await connection.deletePublishedPost(live.post, controller.signal);
         const next = relevant();
         if (!next) return;
         close({ ...next, busy: false }, false);
