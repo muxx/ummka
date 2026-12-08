@@ -1789,9 +1789,8 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
         ".workspace-feedback[data-overlay]",
       );
       const composer = document.querySelector(".channels-panes .draft-wrap");
-      const toolbar = composer?.querySelector(".draft-send-row");
       const confirmation = result.closest(".workspace-feedback");
-      if (!notice || !composer || !toolbar || !confirmation)
+      if (!notice || !composer || !confirmation)
         throw Error("Missing the composer or its feedback");
       Object.defineProperty(notice, "scrollHeight", { value: 80 });
       Object.defineProperty(notice, "getBoundingClientRect", {
@@ -1800,9 +1799,6 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
       Object.defineProperty(composer, "getBoundingClientRect", {
         value: () => new DOMRect(12, 88, 366, 235),
       });
-      Object.defineProperty(toolbar, "getBoundingClientRect", {
-        value: () => new DOMRect(12, 265, 366, 58),
-      });
       Object.defineProperty(confirmation, "getBoundingClientRect", {
         value: () => new DOMRect(110, 288, 170, 31),
       });
@@ -1810,19 +1806,16 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
       fireEvent.scroll(
         screen.getByRole("region", { name: "Channel messages" }),
       );
-      expect(viewport.hasAttribute("data-separated-feedback")).toBe(true);
+      expect(viewport.hasAttribute("data-paired-feedback")).toBe(true);
       expect(
         viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
       ).toBe("0px");
       const bottom =
         335 -
         Number.parseFloat(
-          viewport.style.getPropertyValue("--separate-feedback-inset"),
+          viewport.style.getPropertyValue("--actionable-feedback-inset"),
         );
-      expect(bottom).toBeLessThan(toolbar.getBoundingClientRect().top);
-      expect(bottom - 31).toBeGreaterThan(
-        notice.getBoundingClientRect().bottom,
-      );
+      expect(bottom).toBeLessThan(composer.getBoundingClientRect().top);
       expect(
         screen.getByRole("button", { name: "Don’t open this link" }),
       ).toBeTruthy();
@@ -1838,7 +1831,7 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
     expect(
       viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
     ).toBe("");
-    expect(viewport.hasAttribute("data-separated-feedback")).toBe(false);
+    expect(viewport.hasAttribute("data-paired-feedback")).toBe(false);
     expect(screen.getByText("Message link copied.")).toBe(result);
   },
 );

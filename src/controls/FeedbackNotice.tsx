@@ -3,11 +3,12 @@ import "./feedback-notice.css";
 
 type VerticalSpan = { top: number; bottom: number };
 
-function feedbackGaps(
-  controls: Iterable<Element>,
-  viewportBottom: number,
-  clearance: number,
+function feedbackGap(
+  notice: HTMLElement,
+  controls: Set<Element>,
+  briefSpace: number,
 ) {
+  const viewportBottom = notice.ownerDocument.documentElement.clientHeight;
   const occupied: VerticalSpan[] = [];
   for (const control of controls) {
     const rect = control.getBoundingClientRect();
@@ -26,10 +27,7 @@ function feedbackGaps(
       bottom = Math.min(bottom, edge.bottom);
     }
     if (top < bottom)
-      occupied.push({
-        top: Math.max(8, top - clearance),
-        bottom: bottom + clearance,
-      });
+      occupied.push({ top: Math.max(8, top - 8), bottom: bottom + 8 });
   }
   occupied.sort((a, b) => b.bottom - a.bottom);
 
@@ -40,56 +38,16 @@ function feedbackGaps(
     bottom = Math.min(bottom, span.top);
   }
   gaps.push({ top: 8, bottom });
-  return gaps;
-}
 
-const height = ({ top, bottom }: VerticalSpan) => bottom - top;
-const largestGap = (gaps: VerticalSpan[]) =>
-  gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
-
-function feedbackGap(
-  notice: HTMLElement,
-  controls: Set<Element>,
-  briefSpace: number,
-) {
-  const viewportBottom = notice.ownerDocument.documentElement.clientHeight;
-  const gaps = feedbackGaps(controls, viewportBottom, 8);
   // Prefer the lowest gap that fits. The notice can scroll in a shorter gap.
+  const height = ({ top, bottom }: VerticalSpan) => bottom - top;
   const desired = Math.min(notice.scrollHeight, viewportBottom * 0.45);
-  const largest = largestGap(gaps);
+  const largest = gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
   const stack =
     gaps.find((gap) => height(gap) >= desired + briefSpace) ?? largest;
-  const shared =
+  const stacked =
     !briefSpace || height(stack) >= Math.min(desired, 44) + briefSpace;
-  const chosen = shared
-    ? stack
-    : (gaps.find((gap) => height(gap) >= desired) ?? largest);
-  return { inset: viewportBottom - chosen.bottom, top: chosen.top, shared };
-}
-
-function briefInset(
-  notice: HTMLElement,
-  controls: Set<Element>,
-  briefHeight: number,
-) {
-  const viewportBottom = notice.ownerDocument.documentElement.clientHeight;
-  const protectedElements: Element[] = [notice];
-  for (const control of controls) {
-    if (control.matches(".draft-command-popup")) {
-      protectedElements.push(control);
-      continue;
-    }
-    // The brief result may cover blank composer space. Keep the toolbars clear.
-    protectedElements.push(
-      ...control.querySelectorAll(
-        ".composer-format-row, .draft-send-row, .own-post-editor__tools, .own-post-editor__footer",
-      ),
-    );
-  }
-  const gaps = feedbackGaps(protectedElements, viewportBottom, 4);
-  const gap =
-    gaps.find((gap) => height(gap) >= briefHeight) ?? largestGap(gaps);
-  return viewportBottom - gap.bottom;
+  return { inset: viewportBottom - stack.bottom, top: stack.top, stacked };
 }
 
 export function FeedbackNotice({
@@ -168,8 +126,11 @@ function ActionableFeedback({
           ),
         );
         if (briefHeight) separation = 4;
-        const briefSpace = briefHeight ? briefHeight + separation : 0;
-        const { inset, top, shared } = feedbackGap(
+        // The side-by-side layout uses less padding than the stack.
+        const briefSpace = briefHeight
+          ? Math.max(34, briefHeight) + separation
+          : 0;
+        const { inset, top, stacked } = feedbackGap(
           element,
           protectedElements,
           briefSpace,
@@ -178,18 +139,10 @@ function ActionableFeedback({
         root.style.setProperty("--actionable-feedback-top", `${top}px`);
         root.style.setProperty(
           "--actionable-feedback-brief-space",
-          `${shared ? briefSpace : 0}px`,
+          `${stacked ? briefSpace : 0}px`,
         );
-        if (shared) {
-          root.removeAttribute("data-separated-feedback");
-          root.style.removeProperty("--separate-feedback-inset");
-        } else {
-          root.setAttribute("data-separated-feedback", "");
-          root.style.setProperty(
-            "--separate-feedback-inset",
-            `${briefInset(element, protectedElements, briefHeight)}px`,
-          );
-        }
+        if (stacked) root.removeAttribute("data-paired-feedback");
+        else root.setAttribute("data-paired-feedback", "");
       }
       const bounds = element.getBoundingClientRect();
       root.style.setProperty(
@@ -236,8 +189,7 @@ function ActionableFeedback({
         root.style.removeProperty("--actionable-feedback-inset");
         root.style.removeProperty("--actionable-feedback-top");
         root.style.removeProperty("--actionable-feedback-brief-space");
-        root.style.removeProperty("--separate-feedback-inset");
-        root.removeAttribute("data-separated-feedback");
+        root.removeAttribute("data-paired-feedback");
       }
     };
   }, [above, reserveSpace]);
