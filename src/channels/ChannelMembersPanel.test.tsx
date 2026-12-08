@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -20,6 +21,7 @@ const member = (username: string, guest = false) => ({
     username,
     firstName: username,
     lastName: "Example",
+    ...(guest && { roles: "system_guest" }),
   }),
   schemeGuest: guest,
   schemeAdmin: false,
@@ -341,4 +343,138 @@ test("keeps the failed candidates selected after a partial add", async () => {
     { channelId: props.channelId, userId: other.id },
     expect.any(AbortSignal),
   );
+});
+
+test("keeps keyboard focus on a demoted member after the roster reorders", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  const cat = { ...member("cat"), schemeAdmin: true };
+  read
+    .mockResolvedValueOnce({
+      members: [{ ...ada, schemeAdmin: true }, cat, lin],
+      nextPage: null,
+    })
+    .mockResolvedValueOnce({ members: [cat, ada, lin], nextPage: null });
+  members.mockResolvedValue({ kind: "applied" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("ada Example");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  const action = screen.getByRole("button", {
+    name: "Actions for ada Example",
+  });
+  action.focus();
+  fireEvent.click(action);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove channel admin role" }),
+  );
+  await waitFor(() =>
+    expect(screen.getAllByRole("listitem")[0].textContent).toContain(
+      "cat Example",
+    ),
+  );
+  expect(document.activeElement).toBe(action);
+});
+
+test.each([
+  [{ defaultChannel: true }, "lin", "build"],
+  [{ groupConstrained: true }, "build", "lin"],
+] as const)(
+  "removes only the permitted guest or bot in a restricted roster (%j)",
+  async (restriction, removable, protectedMember) => {
+    const { props, read } = setup();
+    const { api } = management();
+    const bot = member("build");
+    bot.profile.isBot = true;
+    read.mockResolvedValue({ members: [ada, lin, bot], nextPage: null });
+    render(
+      <ChannelMembersPanel
+        {...props}
+        management={{ ...api, roles: false, ...restriction }}
+      />,
+    );
+    await screen.findByText("ada Example");
+    expect(screen.getByRole("button", { name: "Add members" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+    expect(
+      screen.queryByRole("button", { name: "Actions for ada Example" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: `Actions for ${protectedMember} Example`,
+      }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: `Actions for ${removable} Example` }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Remove from channel" }),
+    ).toBeTruthy();
+  },
+);
+
+test("closing an unconfirmed removal refreshes the signed roster without another write", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  read
+    .mockResolvedValueOnce({ members: [ada, lin], nextPage: null })
+    .mockResolvedValueOnce({ members: [lin], nextPage: null });
+  members.mockResolvedValue({ kind: "unconfirmed" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("ada Example");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove from channel" }));
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "Remove from channel?" }),
+  );
+  fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
+  await confirmation.findByText(/The result is unconfirmed/);
+  fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByText("ada Example")).toBeNull());
+  expect(screen.getByText("lin Example")).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(members).toHaveBeenCalledTimes(1);
+});
+
+test("checks an uncertain add after the write grant is revoked and leaves unsent candidates selected", async () => {
+  const { props, read } = setup();
+  const { api, candidates, check, members } = management();
+  const eve = member("eve");
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates.mockResolvedValue({
+    profiles: [lin.profile, eve.profile],
+    nextPage: null,
+  });
+  members.mockResolvedValueOnce({ kind: "unconfirmed" });
+  check.mockResolvedValue({ kind: "member", admin: false });
+  const view = render(<ChannelMembersPanel {...props} management={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add members" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /lin Example/ }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /eve Example/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+  const verify = await screen.findByRole("button", { name: "Check" });
+  view.rerender(
+    <ChannelMembersPanel {...props} management={{ ...api, members: false }} />,
+  );
+  expect(verify.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(verify);
+  expect(check).toHaveBeenCalledExactlyOnceWith(
+    { channelId: props.channelId, userId: lin.profile.id },
+    expect.any(AbortSignal),
+  );
+  const add = await screen.findByRole("button", { name: /^Add$/ });
+  expect(add.getAttribute("aria-disabled")).toBe("true");
+  expect(members).toHaveBeenCalledTimes(1);
+  view.rerender(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("Added 1 of 2 members.");
+  expect(
+    (
+      await screen.findByRole<HTMLInputElement>("checkbox", {
+        name: /eve Example/,
+      })
+    ).checked,
+  ).toBe(true);
+  expect(add.getAttribute("aria-disabled")).toBeNull();
 });

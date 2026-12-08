@@ -101,7 +101,8 @@ async function changeChannelAdmin(
   signal?: AbortSignal,
 ) {
   const member = await readAddressedMember(channels, address, signal);
-  if (member.schemeGuest !== false || member.schemeUser !== true) return false;
+  if (member.schemeGuest !== false || member.schemeUser !== true)
+    return "ineligible" as const;
   const reply = await channels.updateChannelMemberSchemeRolesRaw(
     {
       ...address,
@@ -150,6 +151,7 @@ export async function changeChannelMember(
             signal,
           );
     signal?.throwIfAborted();
+    if (applied === "ineligible") return { kind: "ineligible" } as const;
     return applied
       ? ({ kind: "applied" } as const)
       : ({ kind: "unconfirmed" } as const);

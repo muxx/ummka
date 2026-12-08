@@ -68,6 +68,8 @@ type Management = {
   viewer: string;
   members: boolean;
   roles: boolean;
+  defaultChannel?: boolean;
+  groupConstrained?: boolean;
 };
 type Props = {
   account: Pick<WorkspaceConnection, "readChannelMemberDirectory">;
@@ -167,9 +169,10 @@ export function ChannelMembersPanel({
       preventScroll: true,
     });
   }, [picker, selection]);
-  function closePicker() {
+  function closePicker(refresh?: boolean) {
     focusAfterDialog.current = picker ?? null;
     setPicker(undefined);
+    if (refresh) reading.refresh();
   }
   function closeSelection(removed = false) {
     if (!selection) return;
@@ -184,6 +187,13 @@ export function ChannelMembersPanel({
   function changeRoster(message?: string) {
     reading.refresh();
     if (message) setNotice(message);
+  }
+  function canRemove(row: Member) {
+    return Boolean(
+      management?.members &&
+        (!management.defaultChannel || row.profile.isGuest) &&
+        (!management.groupConstrained || row.profile.isBot),
+    );
   }
   const canManage = Boolean(
     !denied && (management?.members || management?.roles),
@@ -231,10 +241,11 @@ export function ChannelMembersPanel({
         subtitle={name}
         status={controls.headerStatus}
         back={{
-          label:
-            channelPanelBack[language][
-              direct || !back ? "conversation" : "info"
-            ],
+          label: activeManagement
+            ? memberText.done
+            : channelPanelBack[language][
+                direct || !back ? "conversation" : "info"
+              ],
           run: activeManagement ? finishManaging : (back ?? close),
           compactOnly: direct || !back,
         }}
@@ -251,7 +262,10 @@ export function ChannelMembersPanel({
               <button
                 type="button"
                 disabled={!online}
-                onClick={(event) => setPicker(event.currentTarget)}
+                onClick={(event) => {
+                  setNotice("");
+                  setPicker(event.currentTarget);
+                }}
               >
                 {memberText.add}
               </button>
@@ -329,11 +343,14 @@ export function ChannelMembersPanel({
                     onManage={
                       activeManagement &&
                       row.profile.id !== management?.viewer &&
-                      (management?.members ||
+                      (canRemove(row) ||
                         (management?.roles &&
                           !row.schemeGuest &&
                           !row.profile.isGuest))
-                        ? (origin) => setSelection({ row, origin })
+                        ? (origin) => {
+                            setNotice("");
+                            setSelection({ row, origin });
+                          }
                         : undefined
                     }
                   />
@@ -372,15 +389,18 @@ export function ChannelMembersPanel({
             !selection.row.schemeGuest &&
             !selection.row.profile.isGuest
           }
-          canRemove={!denied && management.members}
+          canRemove={!denied && canRemove(selection.row)}
           online={online}
           language={language}
           origin={selection.origin}
           compact={compact}
-          close={() => closeSelection()}
-          changed={(removed) => {
+          close={(refresh) => {
+            closeSelection();
+            if (refresh) reading.refresh();
+          }}
+          changed={(removed, message = memberText.changed) => {
             closeSelection(removed);
-            changeRoster(memberText.changed);
+            changeRoster(message);
           }}
           sessionIssue={sessionIssue}
         />

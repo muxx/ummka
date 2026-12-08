@@ -41,8 +41,8 @@ export function ChannelMemberActionDialog({
   language: EntryLanguage;
   origin: HTMLButtonElement;
   compact: boolean;
-  close: () => void;
-  changed: (removed: boolean) => void;
+  close: (refresh?: boolean) => void;
+  changed: (removed: boolean, message?: string) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const title = useId();
@@ -66,7 +66,7 @@ export function ChannelMemberActionDialog({
   }, [confirmingRemoval]);
 
   function dismiss() {
-    if (!operation.current) close();
+    if (!operation.current) close(hold);
   }
   async function apply(target: ChannelMemberAction) {
     if (operation.current) return;
@@ -102,6 +102,7 @@ export function ChannelMemberActionDialog({
       const result = await account.changeChannelMember(address, target, signal);
       signal.throwIfAborted();
       if (result.kind === "applied") changed(target.kind === "remove");
+      else if (result.kind === "ineligible") changed(false, t.notApplied);
       else if (result.kind === "unconfirmed") {
         setHold(true);
         setStatus(t.unconfirmed);
@@ -200,7 +201,8 @@ export function ChannelMemberActionDialog({
         <button
           type="button"
           className={hold ? undefined : "own-post-danger"}
-          disabled={busy || !online || (!hold && !canRemove)}
+          aria-disabled={busy || !online || (!hold && !canRemove) || undefined}
+          aria-busy={busy || undefined}
           onClick={() => void apply(action)}
         >
           {busy ? t.working : hold ? t.check : t.confirmRemove}

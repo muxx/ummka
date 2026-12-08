@@ -47,7 +47,7 @@ export function ChannelMemberPicker({
   nameFormat: NameFormat;
   allowed: boolean;
   online: boolean;
-  close: () => void;
+  close: (refresh?: boolean) => void;
   changed: (message?: string) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -68,7 +68,7 @@ export function ChannelMemberPicker({
   const [added, setAdded] = useState(new Set<string>());
   const [unknown, setUnknown] = useState(new Set<string>());
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState({ message: "", retry: false });
   const cursors = useRef(new Map<number, string>());
   const term = query.trim();
   const reading = useChannelListPages({
@@ -96,11 +96,12 @@ export function ChannelMemberPicker({
     },
   });
   const held = unknown.size > 0;
+  const blocked = !online || (!held && !allowed) || !selected.size;
   function dismiss() {
-    if (!operation.current) close();
+    if (!operation.current) close(held);
   }
   async function submit() {
-    if (operation.current || !selected.size || !allowed || !online) return;
+    if (operation.current || blocked) return;
     const controller = new AbortController();
     const { signal } = controller;
     operation.current = controller;
@@ -111,7 +112,11 @@ export function ChannelMemberPicker({
     let stopped = "";
     try {
       for (const userId of targets) {
-        if (signal.aborted || !access.current.allowed || !access.current.online)
+        if (
+          signal.aborted ||
+          !access.current.online ||
+          (!held && !access.current.allowed)
+        )
           break;
         const address = { channelId, userId };
         if (held) {
@@ -135,7 +140,7 @@ export function ChannelMemberPicker({
           sessionIssue("unauthorized");
           stopped = t.permission;
           break;
-        } else if (result.refusal.status === 403) {
+        } else if (result.kind === "refused" && result.refusal.status === 403) {
           stopped = t.permission;
           break;
         } else stopped = t.failed;
@@ -151,7 +156,7 @@ export function ChannelMemberPicker({
       if (!signal.aborted) setBusy(false);
     }
     if (signal.aborted) return;
-    const result = t.added(confirmed.size, targets.length);
+    const result = t.added(confirmed.size, selected.size);
     if (confirmed.size)
       changed(confirmed.size === selected.size ? result : undefined);
     if (confirmed.size === selected.size) {
@@ -161,9 +166,12 @@ export function ChannelMemberPicker({
     setSelected(new Map([...selected].filter(([id]) => !confirmed.has(id))));
     setAdded(new Set([...added, ...confirmed]));
     setUnknown(unresolved);
-    setStatus(
-      confirmed.size ? [result, stopped].filter(Boolean).join(" ") : stopped,
-    );
+    setStatus({
+      message: confirmed.size
+        ? [result, stopped].filter(Boolean).join(" ")
+        : stopped,
+      retry: Boolean(stopped),
+    });
   }
   const visible = reading.rows.filter((profile) => !added.has(profile.id));
   return createPortal(
@@ -246,15 +254,24 @@ export function ChannelMemberPicker({
       </div>
       <footer className="recipient-picker__footer">
         <span role="status">
-          {!allowed ? t.permission : status || t.selected(selected.size)}
+          {!allowed && !held
+            ? t.permission
+            : status.message || t.selected(selected.size)}
         </span>
         <button
           type="button"
           className="recipient-picker__primary"
-          disabled={busy || !allowed || !online || !selected.size}
+          aria-disabled={busy || blocked || undefined}
+          aria-busy={busy || undefined}
           onClick={() => void submit()}
         >
-          {busy ? t.working : held ? t.check : status ? t.retry : t.addSelected}
+          {busy
+            ? t.working
+            : held
+              ? t.check
+              : status.retry
+                ? t.retry
+                : t.addSelected}
         </button>
       </footer>
     </WindowDialog>,

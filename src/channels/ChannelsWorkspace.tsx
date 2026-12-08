@@ -5754,6 +5754,8 @@ export function ChannelsWorkspace({
                 viewer: userId,
                 members: channelManagement.members === "allowed",
                 roles: channelManagement.memberRoles === "allowed",
+                defaultChannel: channel.name === "town-square",
+                groupConstrained: channel.groupConstrained,
               }}
               channelId={channel.id}
               name={

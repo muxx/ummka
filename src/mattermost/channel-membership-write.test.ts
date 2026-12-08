@@ -92,14 +92,14 @@ test("keeps the role write addressed to the member checked before selection chan
 });
 
 test.each([
-  { scheme_guest: true },
-  { scheme_guest: "true" },
-  { scheme_guest: undefined },
-  { scheme_user: false },
-  { user_id: actor },
+  [{ scheme_guest: true }, "ineligible"],
+  [{ scheme_guest: "true" }, "ineligible"],
+  [{ scheme_guest: undefined }, "ineligible"],
+  [{ scheme_user: false }, "ineligible"],
+  [{ user_id: actor }, "unconfirmed"],
 ])(
   "makes no role write when membership cannot identify a regular participant (%j)",
-  async (changes) => {
+  async (changes, result) => {
     const { channels, fetchApi } = setup();
     fetchApi.mockResolvedValueOnce(Response.json({ ...member, ...changes }));
     await expect(
@@ -107,7 +107,7 @@ test.each([
         kind: "role",
         admin: true,
       }),
-    ).resolves.toEqual({ kind: "unconfirmed" });
+    ).resolves.toEqual({ kind: result });
     expect(fetchApi).toHaveBeenCalledOnce();
   },
 );

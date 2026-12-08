@@ -115,11 +115,14 @@ export class ChannelListPosition extends Component<
     else if (anchor) restore(pane, anchor);
     this.suspended = undefined;
     if (
-      snapshot?.focused &&
-      !snapshot.focused.isConnected &&
+      snapshot?.focused instanceof HTMLElement &&
       document.activeElement === document.body
-    )
-      heading.current?.focus({ preventScroll: true });
+    ) {
+      const target = pane.contains(snapshot.focused)
+        ? snapshot.focused
+        : heading.current;
+      target?.focus({ preventScroll: true });
+    }
   }
 
   componentWillUnmount() {
