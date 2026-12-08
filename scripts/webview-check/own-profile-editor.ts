@@ -273,6 +273,18 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
     throw Error("Status emoji picker must stay inside the form");
   if (JSON.stringify(geometry()) !== before)
     throw Error("The floating palette moved the status form");
+  for (const action of [
+    form.getByRole("button", { name: /Clear after/ }),
+    form.getByRole("button", { name: "Save" }),
+  ]) {
+    const rect = action.getBoundingClientRect();
+    const hit = document.elementFromPoint(
+      rect.right - 22,
+      rect.top + rect.height / 2,
+    );
+    if (!action.contains(hit))
+      throw Error(`The picker covers ${action.textContent}`);
+  }
   if (isAndroid) await nativeInput(port, "custom-status-palette-back");
   else
     fireEvent.keyDown(within(palette).getByRole("combobox"), { key: "Escape" });

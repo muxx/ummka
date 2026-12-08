@@ -40,12 +40,23 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
   const bottom = top + height;
   const bounds = anchor.getBoundingClientRect();
   const above = bounds.top - top - margin - gap;
-  const below = bottom - bounds.bottom - margin - gap;
+  const form = allowSheet ? null : anchor.closest("form");
+  const footer = form?.querySelector("footer");
+  const lowerEdge = footer
+    ? Math.min(bottom, footer.getBoundingClientRect().top)
+    : bottom;
+  const below = lowerEdge - bounds.bottom - margin - gap;
   const maxHeight = Math.min(370, Math.max(0, height - 2 * margin));
   const up = above >= maxHeight || above >= below;
   const paneHeight = Math.max(0, Math.min(maxHeight, up ? above : below));
   modal.toggleAttribute("data-short", paneHeight < 160);
-  const paneWidth = Math.min(348, Math.max(0, width - 2 * margin));
+  // Keep the expiry chevron and its touch target exposed below the anchor.
+  const expiry = !up && form?.querySelector(".window-select__trigger");
+  const maxWidth = expiry
+    ? Math.min(right - margin, expiry.getBoundingClientRect().right - 44) -
+      Math.max(left + margin, bounds.left)
+    : width - 2 * margin;
+  const paneWidth = Math.min(348, Math.max(0, maxWidth));
   const rightAligned = bounds.left + bounds.width / 2 > left + width / 2;
   const x = rightAligned ? bounds.right - paneWidth : bounds.left;
   const y = up ? bounds.top - paneHeight - gap : bounds.bottom + gap;
