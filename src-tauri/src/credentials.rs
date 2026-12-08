@@ -154,4 +154,12 @@ pub trait CredentialStore {
         account: &Account,
         expected: &SessionToken,
     ) -> Result<Removal, CredentialError>;
+    /// A store that issued a local history generation can complete cleanup after bearer retirement.
+    fn remove_retired(
+        &self,
+        _account: &Account,
+        _generation: [u8; 16],
+    ) -> Result<Removal, CredentialError> {
+        Ok(Removal::Superseded)
+    }
 }

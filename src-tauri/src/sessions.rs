@@ -106,6 +106,7 @@ pub(crate) struct AccountSession {
     pub(crate) profile_writes: Arc<tokio::sync::Mutex<()>>,
     representation_transfers: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     account: Account,
+    history_generation: Option<[u8; 16]>,
     token: RwLock<Option<SessionToken>>,
     end: CancellationToken,
 }
@@ -208,6 +209,7 @@ impl AccountSession {
             account,
             profile_writes: Default::default(),
             representation_transfers: Mutex::default(),
+            history_generation: token.history_generation,
             token: RwLock::new(Some(token)),
             end: CancellationToken::new(),
         })
@@ -321,10 +323,14 @@ impl AccountSessions {
     ) -> Result<Removal, TransportError> {
         self.change(session.account.installation().to_owned(), move |state| {
             let account = &session.account;
-            if !state
-                .active(account)
-                .is_some_and(|current| Arc::ptr_eq(&current, &session))
+            let active = state.active(account);
+            if active.is_none()
+                && let Some(generation) = session.history_generation
             {
+                // A failed history open may already have cleared this connection's bearer token.
+                return Ok((state.open_store)()?.remove_retired(account, generation)?);
+            }
+            if !active.is_some_and(|current| Arc::ptr_eq(&current, &session)) {
                 return Ok(Removal::Superseded);
             }
             let result = {

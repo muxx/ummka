@@ -257,6 +257,14 @@ fn saved_session_process() {
                 .unwrap()
                 .delete()
                 .unwrap();
+            assert!(matches!(
+                resumed.open_history(&resumed_sessions).await,
+                Err(TransportError::SessionUnavailable)
+            ));
+            assert!(matches!(
+                former.open_history(&sessions).await,
+                Err(TransportError::SessionUnavailable)
+            ));
             assert_eq!(
                 former.sign_out_on_device(&sessions).await.unwrap(),
                 Removal::Superseded

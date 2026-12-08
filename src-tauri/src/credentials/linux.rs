@@ -16,6 +16,11 @@ pub(super) struct LinuxCredentialStore {
     root: PathBuf,
 }
 
+struct ExpectedLogin<'a> {
+    bearer: Option<&'a SessionToken>,
+    generation: [u8; 16],
+}
+
 impl LinuxCredentialStore {
     pub(super) fn for_user(application: &str) -> Result<Self, CredentialError> {
         if Path::new(application).file_name() != Some(std::ffi::OsStr::new(application)) {
@@ -46,23 +51,22 @@ impl LinuxCredentialStore {
     fn remove_entry(
         &self,
         account: &Account,
-        expected: Option<&SessionToken>,
+        expected: Option<ExpectedLogin<'_>>,
     ) -> Result<Removal, CredentialError> {
         let _writer = self.writer()?;
         let item = self.keyring.item(account)?;
         if let Some(expected) = expected {
             if let Some(current) = &item {
-                if expected.secret() != Keyring::token(current)?.secret() {
+                let Some(bearer) = expected.bearer else {
+                    return Ok(Removal::Superseded);
+                };
+                if bearer.secret() != Keyring::token(current)?.secret() {
                     return Ok(Removal::Superseded);
                 }
             } else if !self.account_ids(account.installation())?.is_empty() {
                 return Ok(Removal::Superseded);
             }
-            if !HistoryDatabase::can_remove_generation(
-                &self.root,
-                account,
-                expected.history_generation,
-            )? {
+            if !HistoryDatabase::can_remove_generation(&self.root, account, expected.generation)? {
                 return Ok(Removal::Superseded);
             }
         }
@@ -144,7 +148,30 @@ impl CredentialStore for LinuxCredentialStore {
         account: &Account,
         expected: &SessionToken,
     ) -> Result<Removal, CredentialError> {
-        self.remove_entry(account, Some(expected))
+        let Some(generation) = expected.history_generation else {
+            return Ok(Removal::Superseded);
+        };
+        self.remove_entry(
+            account,
+            Some(ExpectedLogin {
+                bearer: Some(expected),
+                generation,
+            }),
+        )
+    }
+
+    fn remove_retired(
+        &self,
+        account: &Account,
+        generation: [u8; 16],
+    ) -> Result<Removal, CredentialError> {
+        self.remove_entry(
+            account,
+            Some(ExpectedLogin {
+                bearer: None,
+                generation,
+            }),
+        )
     }
 }
 

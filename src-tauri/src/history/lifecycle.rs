@@ -100,7 +100,7 @@ impl HistoryDatabase {
     pub(crate) fn can_remove_generation(
         root: &Path,
         account: &Account,
-        expected: Option<[u8; 16]>,
+        expected: [u8; 16],
     ) -> Result<bool, HistoryError> {
         let Some(database) = Self::existing(root, account)? else {
             return Ok(true);
@@ -109,7 +109,7 @@ impl HistoryDatabase {
             stored_owner(&database.connection)?.is_none_or(|(installation, user, generation)| {
                 installation == account.installation()
                     && user == account.user_id()
-                    && Some(generation) == expected
+                    && generation == expected
             }),
         )
     }
