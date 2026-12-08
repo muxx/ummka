@@ -5,6 +5,7 @@ import type {
   CreateChannelRequest,
   PatchChannelRequest,
 } from "../../vendor/mattermost/index.js";
+import { readChannelIdentity } from "./channel-identity.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
 
@@ -141,6 +142,43 @@ export function accountTeamChannelChanges(
               : undefined,
           active,
         );
+      }, signal);
+    },
+    makeTeamChannelPrivate(target: TeamChannelTarget, signal?: AbortSignal) {
+      return whileOpen(async (active) => {
+        active.throwIfAborted();
+        const { teamId, channelId } = target;
+        checkTarget(teamId, channelId);
+        try {
+          const current = await readChannelIdentity(api, channelId, active);
+          if (
+            current.teamId !== teamId ||
+            current.deleteAt !== 0 ||
+            current.name === "town-square"
+          )
+            return { kind: "unconfirmed" } as const;
+          if (current.kind === "P")
+            return { kind: "applied", channelId } as const;
+          if (current.kind !== "O") return { kind: "unconfirmed" } as const;
+          return confirmChannelChange(
+            () =>
+              api.updateChannelPrivacyRaw(
+                { channelId, updateChannelPrivacyRequest: { privacy: "P" } },
+                { signal: active },
+              ),
+            200,
+            (channel) =>
+              activeTeamChannel(channel, teamId) &&
+              channel.id === channelId &&
+              channel.type === "P"
+                ? channelId
+                : undefined,
+            active,
+          );
+        } catch (error) {
+          active.throwIfAborted();
+          return mutationFailure(error);
+        }
       }, signal);
     },
     changeTeamChannelArchive(

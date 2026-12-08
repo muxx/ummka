@@ -161,6 +161,75 @@ test("patches only the changed fields, including clearing the header and purpose
   ]);
 });
 
+const openPrivacyChannel = {
+  ...channel,
+  type: "O",
+  display_name: "Release planning",
+  name: "release-planning",
+};
+
+test("converts the exact signed active channel with only a privacy field", async () => {
+  const writes = fixture(({ method }) =>
+    Response.json(method === "GET" ? openPrivacyChannel : channel),
+  );
+  const account = await openAccountRestConnection(server, user);
+  await expect(account.makeTeamChannelPrivate(target)).resolves.toEqual(
+    applied,
+  );
+  expect(
+    writes.map(({ connection, method, url, body }) => [
+      connection,
+      method,
+      url,
+      body,
+    ]),
+  ).toEqual([
+    [5, "GET", `${endpoint}/${channelId}`, undefined],
+    [5, "PUT", `${endpoint}/${channelId}/privacy`, '{"privacy":"P"}'],
+  ]);
+});
+
+test.each([
+  [{ type: "P" }, applied],
+  [{ delete_at: 20 }, { kind: "unconfirmed" }],
+  [{ name: "town-square" }, { kind: "unconfirmed" }],
+  [{ team_id: otherId }, { kind: "unconfirmed" }],
+  [{ id: otherId }, { kind: "unconfirmed" }],
+] as const)(
+  "reconciles an already private channel and does not write outside the confirmed target (%j)",
+  async (details, expected) => {
+    const writes = fixture(() =>
+      Response.json({ ...openPrivacyChannel, ...details }),
+    );
+    const account = await openAccountRestConnection(server, user);
+    await expect(account.makeTeamChannelPrivate(target)).resolves.toEqual(
+      expected,
+    );
+    expect(writes.map(({ method }) => method)).toEqual(["GET"]);
+  },
+);
+
+test.each([
+  () => Response.json({ ...channel, type: "O" }),
+  () => Response.json({ ...channel, id: otherId }),
+  () => Response.json({ ...channel, team_id: otherId }),
+  () => {
+    throw "network";
+  },
+])(
+  "does not confirm or repeat an uncertain privacy write",
+  async (response) => {
+    const writes = fixture(({ method }) =>
+      method === "GET" ? Response.json(openPrivacyChannel) : response(),
+    );
+    const account = await openAccountRestConnection(server, user);
+    await expect(account.makeTeamChannelPrivate(target)).resolves.toEqual({
+      kind: "unconfirmed",
+    });
+    expect(writes.map(({ method }) => method)).toEqual(["GET", "PUT"]);
+  },
+);
+
 test.each([
   ["wrong creation status", "create", () => Response.json(channel)],
   [
