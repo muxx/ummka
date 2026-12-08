@@ -254,6 +254,10 @@ function channelViewDelivery(
     start: drain,
     receive(notice: Notice) {
       if (stop.aborted) return;
+      if (notice.kind === "channelReadIntent") {
+        void apply(notice, stop).catch((error) => recover(error));
+        return;
+      }
       if (notice.kind === "followedThreadsChanged" && viewChannel) {
         threadActivity.set(
           notice.change === "following" ? notice.threadId : "",

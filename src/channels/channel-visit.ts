@@ -145,7 +145,7 @@ export function channelVisitQueue(account: View) {
       }
       if (reason === "newPost") {
         // A delivery can complete after navigation or a manual unread.
-        if (!channel || intended !== target) return;
+        if (!channel || (intended !== null && intended !== target)) return;
       } else if (intended === target && (channel !== null || active === null)) {
         return;
       }
@@ -261,6 +261,7 @@ export function useChannelVisit(
       held: false,
       pending: false,
       awaitingPost: null as string | null,
+      remoteUnreadAt: null as number | null,
     }),
     [channel, teamId, account],
   );
@@ -277,10 +278,6 @@ export function useChannelVisit(
     postId?: string;
     checkedAt?: number | null;
     attempted?: { id: string; createAt: number };
-  }>();
-  const [remoteUnread, setRemoteUnread] = useState<{
-    scope: typeof scope;
-    lastViewedAt: number;
   }>();
   const ownManual = manual?.scope === scope ? manual : undefined;
   const [failed, setFailed] = useState<{
@@ -301,7 +298,6 @@ export function useChannelVisit(
   );
   const selected =
     !scope.held &&
-    remoteUnread?.scope !== scope &&
     focused &&
     channel &&
     (ready || queue.intended === teamId + "/" + channel)
@@ -309,9 +305,14 @@ export function useChannelVisit(
       : null;
   useEffect(() => {
     connected.current = online;
-    queue.select(teamId, selected, online, receive);
+    queue.select(
+      teamId,
+      scope.remoteUnreadAt === null ? selected : null,
+      online,
+      receive,
+    );
     if (!selected) setFailed(null);
-  }, [queue, teamId, selected, online]);
+  }, [queue, teamId, selected, online, scope]);
   useEffect(
     () => () => queue.select(teamId, null, connected.current, () => {}),
     [queue, teamId],
@@ -430,7 +431,8 @@ export function useChannelVisit(
       !scope.held &&
       online &&
       foreground() &&
-      queue.intended === teamId + "/" + channelId
+      scope.remoteUnreadAt === null &&
+      (queue.intended === null || queue.intended === teamId + "/" + channelId)
     );
   }
   return {
@@ -438,19 +440,15 @@ export function useChannelVisit(
     remoteUnread(channelId: string, lastViewedAt: number) {
       if (current.current !== scope || channel !== channelId) return;
       scope.awaitingPost = null;
-      setRemoteUnread({ scope, lastViewedAt });
+      scope.remoteUnreadAt = lastViewedAt;
       if (queue.intended === teamId + "/" + channelId)
         queue.select(teamId, null, connected.current, receive);
     },
     remoteViews(times: Readonly<Record<string, number>>) {
       if (!channel || current.current !== scope) return;
       const viewed = times[channel];
-      if (viewed !== undefined)
-        setRemoteUnread((mark) =>
-          mark?.scope === scope && viewed > mark.lastViewedAt
-            ? undefined
-            : mark,
-        );
+      if (scope.remoteUnreadAt !== null && viewed > scope.remoteUnreadAt)
+        scope.remoteUnreadAt = null;
     },
     // viewChannel acknowledges the whole channel. One awaited ID is enough
     // to connect its newest delivery to a readable row, even on a later page.

@@ -3553,7 +3553,13 @@ export function ChannelsWorkspace({
     async (
       notice: Exclude<
         Parameters<OpenEventTarget["apply"]>[0],
-        { kind: "ownReadChange" | "followedThreadsChanged" | "postActivity" }
+        {
+          kind:
+            | "ownReadChange"
+            | "followedThreadsChanged"
+            | "postActivity"
+            | "channelReadIntent";
+        }
       >,
       signal: AbortSignal,
     ) => {
@@ -3737,11 +3743,13 @@ export function ChannelsWorkspace({
           inbox.refreshAfterActivity();
         return;
       }
-      if (notice.kind === "ownReadChange") {
+      if (notice.kind === "channelReadIntent") {
         if (notice.scope === "channelUnread")
           channelVisit.remoteUnread(notice.channelId, notice.lastViewedAt);
-        else if (notice.scope === "channelViews")
-          channelVisit.remoteViews(notice.channelTimes);
+        else channelVisit.remoteViews(notice.channelTimes);
+        return;
+      }
+      if (notice.kind === "ownReadChange") {
         if (
           notice.scope !== "channelViews" &&
           notice.scope !== "channelUnread"

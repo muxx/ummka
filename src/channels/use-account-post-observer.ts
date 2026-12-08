@@ -47,7 +47,13 @@ type WorkspaceNotice =
   | ChannelReactionNotice
   | Extract<
       ChannelEventNotice,
-      { kind: "ownReadChange" | "followedThreadsChanged" | "postActivity" }
+      {
+        kind:
+          | "ownReadChange"
+          | "followedThreadsChanged"
+          | "postActivity"
+          | "channelReadIntent";
+      }
     >;
 
 function changedChannels(notice: WorkspaceNotice) {
@@ -180,6 +186,12 @@ export function useAccountPostObserver(
           if (activity.deletedReply) await applyWorkspace(activity, delivery);
         }
         if (notice.kind === "posts") await applyWorkspace(notice, delivery);
+        return;
+      }
+      if (notice.kind === "channelReadIntent") {
+        const target = active.current;
+        if (target && !target.signal.aborted)
+          await target.apply(notice, delivery);
         return;
       }
       if (notice.kind === "profileStatus") {

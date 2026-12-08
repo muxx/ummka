@@ -71,6 +71,10 @@ pub(crate) enum Notice {
     rename_all_fields = "camelCase"
 )]
 pub(crate) enum WorkspaceActivity {
+    ChannelReadIntent {
+        #[serde(flatten)]
+        change: OwnReadChange,
+    },
     PostActivity {
         channel_ids: Vec<String>,
         deleted_reply: bool,
@@ -758,6 +762,16 @@ impl crate::realtime::EventConsumer for WindowSink {
             return Ok(None);
         }
         if let Some(change) = event.own_read_change(self.account.user_id())? {
+            // Both the pooled desktop reader and the direct mobile reader can
+            // have an earlier history receipt in flight when the user marks unread.
+            if matches!(
+                change,
+                OwnReadChange::ChannelUnread { .. } | OwnReadChange::ChannelViews { .. }
+            ) {
+                self.workspace_activity(WorkspaceActivity::ChannelReadIntent {
+                    change: change.clone(),
+                })?;
+            }
             return Ok(Some(Address::Read(change)));
         }
         if let Some(change) = event.own_draft_change(self.account.user_id())? {

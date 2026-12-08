@@ -17741,20 +17741,17 @@ test("a bot mention in the open channel renews its visit without navigating away
   expect(selected?.hasAttribute("data-unread")).toBe(false);
   await screen.findByText(message.message);
   account.refreshReadSidebars.mockResolvedValue(undefined);
-  await act(() =>
-    account.deliverAccountNotice({
-      kind: "ownReadChange",
-      scope: "channelUnread",
-      channelId: general,
-      postId: message.id,
-      lastViewedAt: message.createAt - 1,
-      msgCount: 10,
-      msgCountRoot: 10,
-      mentionCount: 1,
-      mentionCountRoot: 1,
-      urgentMentionCount: 0,
-    }),
-  );
+  const remoteMark = {
+    scope: "channelUnread" as const,
+    channelId: general,
+    postId: message.id,
+    lastViewedAt: message.createAt - 1,
+    msgCount: 10,
+    msgCountRoot: 10,
+    mentionCount: 1,
+    mentionCountRoot: 1,
+    urgentMentionCount: 0,
+  };
   account.recordChannelVisit.mockClear();
   const next = {
     ...message,
@@ -17763,7 +17760,11 @@ test("a bot mention in the open channel renews its visit without navigating away
     updateAt: 350,
     message: "After a remote unread",
   };
+  const entered = deferred<void>();
+  const release = deferred<void>();
   account.refreshChannelHistory.mockImplementation(async (_query, signal) => {
+    entered.resolve();
+    await release.promise;
     account.readChannelWindow.mockResolvedValue({
       ...page,
       posts: [next, message, ...page.posts],
@@ -17776,7 +17777,25 @@ test("a bot mention in the open channel renews its visit without navigating away
     );
     return { kind: "applied" };
   });
-  await publish([{ ...post, postId: next.id }]);
+  let receiving!: Promise<void>;
+  await act(async () => {
+    receiving = account.deliverAccountNotice({
+      kind: "posts",
+      changes: [{ ...post, postId: next.id }],
+    });
+    await entered.promise;
+  });
+  await act(() =>
+    account.deliverAccountNotice({ kind: "channelReadIntent", ...remoteMark }),
+  );
+  await act(async () => {
+    release.resolve();
+    await receiving;
+    await account.deliverAccountNotice({
+      kind: "ownReadChange",
+      ...remoteMark,
+    });
+  });
   await screen.findByText(next.message);
   expect(
     account.recordChannelVisit.mock.calls.filter(([, id]) => id === general),

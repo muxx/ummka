@@ -65,6 +65,10 @@ export type ChannelEventNotice =
       change: Extract<ChannelPostChange, { kind: "created" }>;
     }
   | ({ kind: "ownReadChange" } & OwnReadChange)
+  | ({ kind: "channelReadIntent" } & Extract<
+      OwnReadChange,
+      { scope: "channelViews" | "channelUnread" }
+    >)
   | ChannelHistoryNotice
   | ChannelReactionNotice
   | {
@@ -128,7 +132,9 @@ type Packet =
       generation: number;
       notice: Extract<
         ChannelEventNotice,
-        { kind: "postActivity" | "followedThreadsChanged" }
+        {
+          kind: "postActivity" | "followedThreadsChanged" | "channelReadIntent";
+        }
       >;
     }
   | { kind: "reader"; generation: number; active: boolean }
@@ -137,7 +143,10 @@ type Packet =
       receipt: string;
       generation: number;
       notice:
-        | Exclude<ChannelEventNotice, { kind: "typing" | "postActivity" }>
+        | Exclude<
+            ChannelEventNotice,
+            { kind: "typing" | "postActivity" | "channelReadIntent" }
+          >
         | (Extract<ChannelEventNotice, { kind: "typing" }> & {
             decodedOffsetMs: number;
           });

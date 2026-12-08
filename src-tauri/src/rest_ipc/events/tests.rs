@@ -597,3 +597,53 @@ async fn live_projection_keeps_history_and_follow_addresses_for_ordered_applicat
         ]
     );
 }
+
+#[tokio::test]
+async fn personal_channel_marks_reach_both_readers_before_ordered_reconciliation() {
+    let (mut sink, _, packets) = fixture().await;
+    let user = "u".repeat(26);
+    let channel = "c".repeat(26);
+    let post = "p".repeat(26);
+    for direct_mobile in [false, true] {
+        sink.live_activity = direct_mobile;
+        packets.lock().unwrap().clear();
+        let unread = |recipient: &str| {
+            frame(
+                "post_unread",
+                json!({"post_id":post,"last_viewed_at":100,"msg_count":5,"msg_count_root":5,"mention_count":1,"mention_count_root":1,"urgent_mention_count":0}),
+                json!({"user_id":recipient,"channel_id":channel}),
+            )
+        };
+        let views = frame(
+            "multiple_channels_viewed",
+            json!({"channel_times":{(channel.clone()):101}}),
+            json!({"user_id":user}),
+        );
+        let threads = frame(
+            "thread_read_changed",
+            json!({"timestamp":102}),
+            json!({"user_id":user,"channel_id":channel}),
+        );
+        let project = |event| {
+            sink.project(event, Continuity::Continuing, &test_cursor())
+                .unwrap()
+        };
+        assert!(project(unread(&"x".repeat(26))).is_none());
+        for event in [unread(&user), views] {
+            let Some(Address::Read(change)) = project(event) else {
+                panic!("missing ordered read")
+            };
+            let mut expected = serde_json::to_value(change).unwrap();
+            expected["kind"] = json!("channelReadIntent");
+            assert_eq!(
+                packets.lock().unwrap().last().unwrap(),
+                &json!({"kind":"activity","generation":1,"notice":expected})
+            );
+        }
+        assert!(matches!(
+            project(threads),
+            Some(Address::Read(OwnReadChange::ChannelThreads { .. }))
+        ));
+        assert_eq!(packets.lock().unwrap().len(), 2);
+    }
+}

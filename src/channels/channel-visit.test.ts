@@ -395,7 +395,7 @@ test("only a later confirmed view of the same channel releases its remote manual
     });
     expect(account.recordChannelVisit).not.toHaveBeenCalled();
     await act(async () => hook.result.current.remoteViews({ A: 150 }));
-    account.recordChannelVisit.mockClear();
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
     await act(async () => {
       hook.result.current.awaitPost("A", "post");
       hook.result.current.confirmPosts([{ id: "post" }], []);
