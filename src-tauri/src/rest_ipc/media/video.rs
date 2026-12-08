@@ -31,6 +31,21 @@ pub(super) struct Video {
     block: tokio::sync::Mutex<Option<VideoBlock>>,
 }
 
+async fn draft_block(doc: &Document, start: u64) -> Result<VideoBlock, Error> {
+    let mut file = doc.open_at(start).await.map_err(|_| Error::Unavailable)?;
+    let remaining = file.length.ok_or(Error::Unavailable)?;
+    let total = start.checked_add(remaining).ok_or(Error::Unavailable)?;
+    let mut bytes = vec![0; remaining.min(BLOCK) as usize];
+    file.read_exact(&mut bytes)
+        .await
+        .map_err(|_| Error::Unavailable)?;
+    Ok(VideoBlock {
+        start,
+        total,
+        bytes,
+    })
+}
+
 impl Video {
     async fn published(
         owner: &Session,
@@ -116,10 +131,7 @@ impl Video {
                 bytes
             }
             Source::Draft(document) => {
-                let mut file = document.open_at(start).await.map_err(|_| S::GONE)?;
-                let mut bytes = vec![0; size];
-                file.read_exact(&mut bytes).await.map_err(|_| S::GONE)?;
-                bytes
+                return draft_block(document, start).await.map_err(|_| S::GONE);
             }
         };
         Ok(VideoBlock {
@@ -259,14 +271,20 @@ pub(crate) async fn open_message_video<R: Runtime>(
         {
             return Err(Error::Unavailable);
         }
+        let first = tokio::select! {
+            biased;
+            _ = action.operation.cancel.cancelled() => return Err(Error::Cancelled),
+            _ = lifetime.cancelled() => return Err(Error::Cancelled),
+            block = draft_block(&source, 0) => block?,
+        };
         Video {
             key: Uuid::new_v4(),
             mime: file.mime,
-            size: info.size.ok_or(Error::Unavailable)?,
+            size: first.total,
             source: Source::Draft(source),
             access: None,
             lifetime,
-            block: Default::default(),
+            block: tokio::sync::Mutex::new(Some(first)),
         }
     } else {
         let accounts = webview.state::<AccountSessions>();

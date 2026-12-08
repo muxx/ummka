@@ -51,17 +51,27 @@ pub struct SelectedDocument {
 }
 impl SelectedDocument {
     pub async fn open(self: &Arc<Self>) -> Result<OpenedDocument, DocumentUnavailable> {
-        self.open_at(0).await
+        self.reader(None).await
     }
 
     pub(crate) async fn open_at(
         self: &Arc<Self>,
         start: u64,
     ) -> Result<OpenedDocument, DocumentUnavailable> {
+        self.reader(Some(start)).await
+    }
+
+    async fn reader(
+        self: &Arc<Self>,
+        start: Option<u64>,
+    ) -> Result<OpenedDocument, DocumentUnavailable> {
         match &self.location {
-            #[cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))]
+            #[cfg(target_os = "android")]
             Location::System(location) => location.open(self.clone(), start).await,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Location::System(location) => location.open(self.clone(), start.unwrap_or(0)).await,
             Location::Temporary(file) => {
+                let start = start.unwrap_or(0);
                 let mut file =
                     tokio::fs::File::from_std(file.reopen().map_err(|_| DocumentUnavailable)?);
                 if start > 0 {

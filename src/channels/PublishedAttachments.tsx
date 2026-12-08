@@ -968,7 +968,7 @@ export function AttachmentPreview({
                 fileId={displayed.id}
                 postId={resolvedPost}
                 mime={video}
-                online={online && !heldDescriptor}
+                online={workspace === undefined && online && !heldDescriptor}
                 workspace={workspace}
                 open={window.connection.openMessageVideo}
                 active={selection === window.selected}

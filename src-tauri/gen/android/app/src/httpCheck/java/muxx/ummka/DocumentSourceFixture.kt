@@ -108,11 +108,11 @@ class DocumentSourceFixture : ContentProvider() {
             cancel.throwIfCanceled()
             throw FileNotFoundException()
         }
-        if (uri.lastPathSegment == "range" || uri.lastPathSegment == "whole") {
+        if (uri.lastPathSegment in setOf("range", "unknown-range", "whole")) {
             val file = File(requireNotNull(context).cacheDir, "ummka-document-fixture.bin")
             file.writeBytes("PRIVATEhelloTRAILER".toByteArray())
             val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            return if (uri.lastPathSegment == "range") AssetFileDescriptor(fd, 7, 5)
+            return if (uri.lastPathSegment != "whole") AssetFileDescriptor(fd, 7, 5)
                 else AssetFileDescriptor(fd, 0, AssetFileDescriptor.UNKNOWN_LENGTH)
         }
         val pipe = ParcelFileDescriptor.createReliablePipe()
