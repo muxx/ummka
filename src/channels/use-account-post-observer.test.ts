@@ -124,7 +124,7 @@ test("an addressed privacy notice refreshes the known team and publishes its sig
   const [receive, delivery] = observe.mock.calls[0];
   await receive({ kind: "channelPrivacyChanged", teamId, channelId }, delivery);
   expect(check).toHaveBeenCalledWith(
-    `team/${teamId}`,
+    `team/${teamId}/privacy/${channelId}`,
     expect.any(Function),
     expect.any(AbortSignal),
     expect.any(Function),

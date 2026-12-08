@@ -20,6 +20,7 @@ import { ChannelMembershipChanged } from "../mattermost/own-channel-membership.t
 import "../empty-link-inbox.test-utils.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
+import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import {
   design,
   fixture,
@@ -2705,6 +2706,54 @@ test("retrying the list after marking a category read preserves later unreads", 
     expect.any(Function),
   );
   expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2);
+});
+
+test("a signed privacy change replaces the selected channel icon and preserves the conversation", async () => {
+  const { account } = start();
+  const composer = await draft();
+  fireEvent.change(composer, { target: { value: "An open draft" } });
+  const row = () =>
+    within(screen.getByRole("region", { name: "Studio" })).getByRole("button", {
+      name: "Home",
+    });
+  const icon = () =>
+    row()
+      .querySelector(".sidebar-conversation-row__icon path")
+      ?.getAttribute("d");
+  expect(icon()).toBe(channelKindIconPaths.hash);
+  expect(row().getAttribute("aria-current")).toBe("page");
+  const readSidebar = account.readTeamSidebar.getMockImplementation();
+  let confirmed = false;
+  account.refreshTeamSidebar.mockImplementationOnce(async (team) => {
+    expect(team).toBe(winter);
+    confirmed = true;
+    return true;
+  });
+  account.readTeamSidebar.mockImplementation(async (team) => {
+    const stored = await readSidebar?.(team);
+    if (!stored || team !== winter || !confirmed) return stored ?? null;
+    return {
+      ...stored,
+      data: {
+        ...stored.data,
+        channels: stored.data.channels.map((channel) =>
+          channel.id === home ? { ...channel, kind: "P" as const } : channel,
+        ),
+      },
+    };
+  });
+  const [receive, delivery] = account.observeChannelEvents.mock.calls[0];
+  await act(async () => {
+    await receive(
+      { kind: "channelPrivacyChanged", teamId: winter, channelId: home },
+      delivery,
+    );
+  });
+  await waitFor(() => expect(icon()).toBe(channelKindIconPaths.lock));
+  expect(row().getAttribute("aria-description")).toBe("Private channel");
+  expect(row().getAttribute("aria-current")).toBe("page");
+  expect(await draft()).toBe(composer);
+  expect(composer.value).toBe("An open draft");
 });
 
 test("a channel privacy refresh completes in its original team after switching teams", async () => {

@@ -213,18 +213,8 @@ export function useAccountPostObserver(
       if (notice.kind === "channelPrivacyChanged") {
         const state = readSettings();
         if (!state) return;
-        await withAbortSignals([owner.signal, delivery], async (signal) => {
-          const sidebar = await current.readTeamSidebar(notice.teamId);
-          signal.throwIfAborted();
-          if (
-            !sidebar?.data.channels.some(
-              (channel) =>
-                channel.id === notice.channelId &&
-                (channel.kind === "O" || channel.kind === "P"),
-            )
-          )
-            return;
-          await reconcileTeamCatalog(
+        await withAbortSignals([owner.signal, delivery], (signal) =>
+          reconcileTeamCatalog(
             current,
             notice.teamId,
             signal,
@@ -232,8 +222,9 @@ export function useAccountPostObserver(
               state.check(scope, read, delivery, denied, "afterChannelWrites"),
             visits.publishMany,
             catalogView,
-          );
-        });
+            notice.channelId,
+          ),
+        );
         return;
       }
       if (notice.kind === "profileStatus") {
