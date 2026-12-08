@@ -3,7 +3,10 @@ import type {
   PublishedInline,
 } from "./published-post-document.ts";
 
-type InlineToken = Extract<PublishedInline, { kind: "emoji" | "mention" }>;
+type InlineToken = Extract<
+  PublishedInline,
+  { kind: "emoji" | "mention" | "hashtag" }
+>;
 type Style = "code" | "emphasis" | "strong" | "strike";
 type Run = {
   text: string;
@@ -68,6 +71,7 @@ export function compactPostText(
         case "imageDescription":
           write(node.text, styles);
           break;
+        case "hashtag":
         case "emoji":
           write(node.text, styles, node);
           break;
@@ -182,7 +186,10 @@ export function* compactTextRange(
     yield {
       ...run,
       text,
-      token: text.length === run.text.length ? run.token : undefined,
+      token:
+        run.token?.kind === "hashtag" || text.length === run.text.length
+          ? run.token
+          : undefined,
     };
   }
 }

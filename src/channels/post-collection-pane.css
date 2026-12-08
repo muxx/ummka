@@ -235,7 +235,7 @@
   font-size: 0.7rem;
   font-weight: 680;
 }
-.collection-avatar:empty {
+.collection-avatar[data-empty] {
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--strong-divider);
 }

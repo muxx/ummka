@@ -366,6 +366,7 @@ export function fixture({
     readWorkspaceSettings: vi.fn().mockResolvedValue({
       server: workspaceServerPolicy(
         {
+          MinimumHashtagLength: "3",
           CollapsedThreads: collapsed ? "always_on" : "disabled",
           EnableCrossTeamSearch: "true",
           EnableFileSearch: fileSearch ? "true" : "false",

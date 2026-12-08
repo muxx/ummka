@@ -232,6 +232,9 @@ export class UsersApi extends runtime.BaseAPI {
         if (requestParameters['teamRoles'] != null) {
             queryParameters['team_roles'] = requestParameters['teamRoles'];
         }
+        if (requestParameters['cursorId'] != null) {
+            queryParameters['cursor_id'] = requestParameters['cursorId'];
+        }
         const headerParameters = {};
         if (this.configuration && this.configuration.accessToken) {
             const token = this.configuration.accessToken;

@@ -80,6 +80,26 @@
   },
   {
     "file": "teams.yaml",
+    "method": "GET",
+    "path": "/api/v4/teams/{team_id}/members/{user_id}",
+    "id": "GetTeamMember"
+  },
+  {
+    "file": "teams.yaml",
+    "method": "POST",
+    "path": "/api/v4/teams/{team_id}/members/ids",
+    "id": "GetTeamMembersByIds",
+    "body": "json"
+  },
+  {
+    "file": "teams.yaml",
+    "method": "PUT",
+    "path": "/api/v4/teams/{team_id}/members/{user_id}/schemeRoles",
+    "id": "UpdateTeamMemberSchemeRoles",
+    "body": "json"
+  },
+  {
+    "file": "teams.yaml",
     "method": "DELETE",
     "path": "/api/v4/teams/{team_id}/members/{user_id}",
     "id": "RemoveTeamMember"
@@ -96,6 +116,13 @@
     "method": "PUT",
     "path": "/api/v4/channels/{channel_id}/patch",
     "id": "PatchChannel",
+    "body": "json"
+  },
+  {
+    "file": "channels.yaml",
+    "method": "PUT",
+    "path": "/api/v4/channels/{channel_id}/privacy",
+    "id": "UpdateChannelPrivacy",
     "body": "json"
   },
   {
@@ -185,7 +212,16 @@
     "file": "channels.yaml",
     "method": "GET",
     "path": "/api/v4/channels/{channel_id}/members/{user_id}",
-    "id": "GetChannelMember"
+    "id": "GetChannelMember",
+    "errorBody": "confirmMutationRefusal"
+  },
+  {
+    "file": "channels.yaml",
+    "method": "PUT",
+    "path": "/api/v4/channels/{channel_id}/members/{user_id}/schemeRoles",
+    "id": "UpdateChannelMemberSchemeRoles",
+    "body": "json",
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "channels.yaml",
@@ -200,13 +236,15 @@
     "method": "POST",
     "path": "/api/v4/channels/{channel_id}/members",
     "id": "AddChannelMember",
-    "body": "json"
+    "body": "json",
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "channels.yaml",
     "method": "DELETE",
     "path": "/api/v4/channels/{channel_id}/members/{user_id}",
-    "id": "RemoveUserFromChannel"
+    "id": "RemoveUserFromChannel",
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "channels.yaml",

@@ -8,6 +8,8 @@ import { readManagedChannelCategories } from "../../../src/mattermost/account-ma
 import { readChannelBookmarks } from "../../../src/mattermost/channel-bookmarks.ts";
 import { channelHistoryPage } from "../../../src/mattermost/channel-history-page.ts";
 import { readChannelIdentity } from "../../../src/mattermost/channel-identity.ts";
+import { readChannelMemberCandidates } from "../../../src/mattermost/channel-member-directory.ts";
+import { readChannelMemberState } from "../../../src/mattermost/channel-membership-write.ts";
 import { channelPostChanges } from "../../../src/mattermost/channel-post-records.ts";
 import {
   channelProfile,
@@ -63,6 +65,7 @@ import {
   checkChannelNotifications,
   checkPersonalNotificationUpdate,
 } from "./channel-notifications.ts";
+import { checkChannelPrivacy } from "./channel-privacy.ts";
 import { checkChannelUploadPolicy } from "./channel-upload-policy.ts";
 import { checkCollectionActions } from "./collection-actions.ts";
 import { checkCommands } from "./commands.ts";
@@ -143,6 +146,7 @@ import { checkSyncedDrafts } from "./synced-drafts.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 import { checkTeamChannelSearch } from "./team-channel-search.ts";
 import { checkTeamIcon } from "./team-icon.ts";
+import { checkTeamMemberRoles } from "./team-member-roles.ts";
 import { checkThreadFollow } from "./thread-follow.ts";
 import { checkThreadList } from "./thread-list.ts";
 import { checkThreadObservation } from "./thread-observation.ts";
@@ -2273,6 +2277,39 @@ await checkChannelMembershipEvents(
   version,
 );
 
+await checkChannelPrivacy(
+  base,
+  team.id,
+  channelId,
+  session,
+  { id: reader.id, token: readerToken },
+  observerToken,
+  version,
+);
+
+const rolesFixtureTeam = await (
+  await create(
+    "teams",
+    {
+      name: "team-roles-contract",
+      display_name: "Team roles contract",
+      type: "I",
+    },
+    token,
+  )
+).json();
+assert.ok(rolesFixtureTeam.id);
+await checkTeamMemberRoles(
+  session,
+  new Configuration({ basePath: base, accessToken: readerToken }),
+  rolesFixtureTeam.id,
+  reader.id,
+  token,
+  user.id,
+  observer.id,
+  version,
+);
+
 // Two ordinary users share a previously empty team and a new DM. Existing
 // thread subscriptions in the main fixture cannot change these page boundaries.
 await create(
@@ -2616,6 +2653,32 @@ await checkRecipientDirectory(
   reader,
   { id: outsideDirectoryUserId, username: "conversation-peer-3" },
   async () => {
+    const teamJoin = await create(
+      `teams/${team.id}/members`,
+      { team_id: team.id, user_id: outsideDirectoryUserId },
+      token,
+    );
+    assert.equal(teamJoin.status, 201);
+    const candidateChannel = await new ChannelsApi(session).createChannel({
+      createChannelRequest: {
+        teamId: team.id,
+        type: "O",
+        name: "inactive-member-candidate",
+        displayName: "Inactive member candidate",
+      },
+    });
+    assert.ok(candidateChannel.id);
+    const address = candidateChannel.id;
+    const candidates = () =>
+      readChannelMemberCandidates(session, team.id, address, {
+        kind: "page",
+        page: 0,
+      });
+    assert.ok(
+      (await candidates()).profiles.some(
+        ({ id }) => id === outsideDirectoryUserId,
+      ),
+    );
     const result = await fetch(
       `${base}/api/v4/users/${outsideDirectoryUserId}/active`,
       {
@@ -2625,6 +2688,19 @@ await checkRecipientDirectory(
       },
     );
     assert.equal(result.status, 200);
+    assert.ok(
+      !(await candidates()).profiles.some(
+        ({ id }) => id === outsideDirectoryUserId,
+      ),
+    );
+    const signedMissing = await readChannelMemberState(
+      new ChannelsApi(session),
+      {
+        channelId: address,
+        userId: outsideDirectoryUserId,
+      },
+    );
+    assert.deepEqual(signedMissing, { kind: "absent" });
   },
   version,
 );

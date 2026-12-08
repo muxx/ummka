@@ -417,7 +417,9 @@ test.skipIf(!isAndroid)(
       const result = await results.findByRole("button", {
         name: /@Aria North confirmed/,
       });
-      expect(result.querySelector("mark")?.textContent).toBe("@Aria North");
+      expect(result.closest("li")?.querySelector("mark")?.textContent).toBe(
+        "@Aria North",
+      );
       fireEvent.click(result);
       const opener = await screen.findByRole("button", {
         name: /^Open table:/u,
@@ -6376,8 +6378,9 @@ test("removing a saved row keeps the next whole row in place through the replace
     await waitFor(() => expect(showBoundary).toBeTypeOf("function"));
     await act(async () => showBoundary?.());
     expect(firstSignal?.aborted).toBe(false);
-    if (!remove.parentElement) throw new Error("Missing Saved row");
-    const unsave = within(remove.parentElement).getByRole("button", {
+    const item = remove.closest("li");
+    if (!item) throw new Error("Missing Saved row");
+    const unsave = within(item).getByRole("button", {
       name: "Remove from saved",
     });
     unsave.focus();
@@ -6862,3 +6865,189 @@ test.each(["Escape", "Collapse"])(
     expect(account.readPostSearchPage).toHaveBeenCalledOnce();
   },
 );
+
+test("opens an exact current-team message search from a channel's Markdown topic and purpose", async () => {
+  resizeWorkspace(1180);
+  const { account } = fixture({
+    homeHeader: "Тема #test@example.com и #ab",
+    homePurpose: "План #Этап-2",
+  });
+  const tag = await screen.findByRole("link", { name: "#test@example.com" });
+  expect(screen.queryByRole("link", { name: "#ab" })).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: /About this channel · Тема/ }),
+  );
+  const about = within(
+    await screen.findByRole("complementary", { name: "About this channel" }),
+  );
+  fireEvent.click(about.getByRole("link", { name: "#Этап-2" }));
+  const results = within(
+    await screen.findByRole("complementary", { name: "Search results" }),
+  );
+  await results.findByRole("button", { name: "Search root snippet" });
+  expect(
+    screen.queryByRole("complementary", { name: "About this channel" }),
+  ).toBeNull();
+  fireEvent.click(results.getByRole("button", { name: "Files" }));
+  await results.findByRole("button", {
+    name: "Show message with file first.pdf",
+  });
+  fireEvent.click(await results.findByRole("button", { name: /^Search in / }));
+  fireEvent.click(
+    within(screen.getByRole("listbox", { name: "Search in" })).getByRole(
+      "option",
+      { name: "Summer" },
+    ),
+  );
+  await waitFor(() =>
+    expect(account.readFileSearchPage.mock.calls.at(-1)?.[0].teamId).toBe(
+      summer,
+    ),
+  );
+  account.readFileSearchPage.mockClear();
+  fireEvent.click(tag);
+  await waitFor(() =>
+    expect(
+      account.readPostSearchPage.mock.calls.map(([q]) => [
+        q.teamId,
+        q.terms,
+        q.page,
+      ]),
+    ).toEqual([
+      [winter, "#Этап-2", 0],
+      [winter, "#test@example.com", 0],
+    ]),
+  );
+  expect(account.readFileSearchPage).not.toHaveBeenCalled();
+});
+
+test.each(["Mentions", "Saved messages"] as const)(
+  "a hashtag and its message in %s have independent actions",
+  async (name) => {
+    resizeWorkspace(1180);
+    const { account } = fixture();
+    const post = {
+      id: root.id,
+      channelId: root.channelId,
+      userId: root.userId,
+      message: "Published #roadmap and `#roadmap`",
+      cards: [],
+    };
+    const page = { items: [post], firstInaccessiblePostTime: 0 };
+    account.readSavedPosts.mockResolvedValue(page);
+    account.openRecentMentions.mockResolvedValue({
+      filterKey: "mentions",
+      readPage: vi.fn().mockResolvedValue({ ...page, nextPage: null }),
+    });
+    const trigger = await screen.findByRole("button", { name });
+    await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(trigger);
+    const list = within(await screen.findByRole("complementary", { name }));
+    const row = await list.findByRole("button", { name: /Published #roadmap/ });
+    const tag = list.getByRole("link", { name: "#roadmap" });
+    expect(row.contains(tag)).toBe(false);
+    fireEvent.click(tag);
+    await waitFor(() =>
+      expect(account.readPostSearchPage.mock.calls.at(-1)?.[0]).toMatchObject({
+        teamId: winter,
+        terms: "#roadmap",
+      }),
+    );
+    const found = within(
+      await screen.findByRole("complementary", { name: "Search results" }),
+    );
+    await found.findByRole("button", { name: "Search root snippet" });
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    fireEvent.click(
+      await within(
+        await screen.findByRole("complementary", { name }),
+      ).findByRole("button", { name: /Published #roadmap/ }),
+    );
+    await waitFor(() =>
+      expect(account.readPostAnchor).toHaveBeenCalledWith(
+        root.id,
+        expect.any(AbortSignal),
+      ),
+    );
+  },
+);
+
+test("cached Markdown waits for the signed hashtag length on warm startup", async () => {
+  resizeWorkspace(1180);
+  const { account } = fixture({
+    homeHeader: "Тема #four и #длинный-тег-команды-релиза и #test@example.com",
+  });
+  const settings = await account.readWorkspaceSettings();
+  const server = settings.server;
+  let finish!: (value: boolean) => void;
+  account.readWorkspaceSettings.mockResolvedValue({
+    ...settings,
+    server: { ...server, minimumHashtagLength: undefined },
+  });
+  account.refreshWorkspaceServerPolicy.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await screen.findByRole("button", { name: /About this channel · Тема/ });
+  expect(screen.queryByRole("link", { name: /^#/ })).toBeNull();
+  const mail = () =>
+    screen.getByRole("link", { name: "test@example.com" }).getAttribute("href");
+  expect(mail()).toBe("mailto:test@example.com");
+  account.readWorkspaceSettings.mockResolvedValue({
+    ...settings,
+    server: { ...server, minimumHashtagLength: 20 },
+  });
+  await act(async () => finish(true));
+  await screen.findByRole("link", { name: "#длинный-тег-команды-релиза" });
+  expect(screen.queryByRole("link", { name: "#four" })).toBeNull();
+  expect(mail()).toBe("mailto:test@example.com");
+  expect(account.readPostSearchPage).not.toHaveBeenCalled();
+});
+
+test("an authored hashtag stays one link when only part of it matches the previous search", async () => {
+  const { account } = fixture();
+  account.readPostSearchPage.mockResolvedValue({
+    items: [
+      {
+        id: root.id,
+        channelId: design,
+        cards: [],
+        message: "Release #MoonRoadmap and `#MoonRoadmap`",
+      },
+    ],
+    matches: null,
+    isEnd: true,
+    firstInaccessiblePostTime: 0,
+  });
+  const pane = await search(false, "road");
+  const tag = await pane.findByRole("link", { name: "#MoonRoadmap" });
+  expect(tag.closest("mark")?.textContent).toBe("#MoonRoadmap");
+  expect(tag.closest("button")).toBeNull();
+  fireEvent.click(tag);
+  await waitFor(() =>
+    expect(account.readPostSearchPage.mock.calls.at(-1)?.[0]).toMatchObject({
+      teamId: winter,
+      terms: "#MoonRoadmap",
+      page: 0,
+    }),
+  );
+  const results = within(
+    await screen.findByRole("complementary", { name: /Search results/i }),
+  );
+  const same = await results.findByRole("link", { name: "#MoonRoadmap" });
+  same.focus();
+  expect(document.activeElement).toBe(same);
+  const requests = account.readPostSearchPage.mock.calls.length;
+  fireEvent.click(same);
+  await waitFor(() =>
+    expect(account.readPostSearchPage).toHaveBeenCalledTimes(requests + 1),
+  );
+  await results.findByRole("link", { name: "#MoonRoadmap" });
+  expect(document.activeElement).toBe(
+    results.getByRole("heading", { name: /Search results/i }),
+  );
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+});

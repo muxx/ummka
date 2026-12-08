@@ -3,6 +3,7 @@ import {
   type Configuration,
   TeamsApi,
 } from "../../vendor/mattermost/index.js";
+import { confirmedChannelMembership } from "./channel-membership-write.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
 
@@ -29,26 +30,21 @@ export async function changeOwnMembership(
   const id = target.id;
   let confirmed: boolean;
   try {
-    if (change === "leave") {
-      const reply =
-        target.kind === "team"
-          ? await new TeamsApi(config).removeTeamMemberRaw(
-              {
-                teamId: id,
-                userId,
-              },
-              init,
-            )
-          : await new ChannelsApi(config).removeUserFromChannelRaw(
-              {
-                channelId: id,
-                userId,
-              },
-              init,
-            );
+    if (target.kind === "channel") {
+      confirmed = await confirmedChannelMembership(
+        new ChannelsApi(config),
+        { channelId: id, userId },
+        change === "join",
+        signal,
+      );
+    } else if (change === "leave") {
+      const reply = await new TeamsApi(config).removeTeamMemberRaw(
+        { teamId: id, userId },
+        init,
+      );
       const body = await reply.value();
       confirmed = reply.raw.status === 200 && body?.status === "OK";
-    } else if (target.kind === "team") {
+    } else {
       const reply = await new TeamsApi(config).addTeamMemberRaw(
         {
           teamId: id,
@@ -62,19 +58,6 @@ export async function changeOwnMembership(
         member?.teamId === id &&
         member.userId === userId &&
         member.deleteAt === 0;
-    } else {
-      const reply = await new ChannelsApi(config).addChannelMemberRaw(
-        {
-          channelId: id,
-          addChannelMemberRequest: { userId },
-        },
-        init,
-      );
-      const member = await reply.value();
-      confirmed =
-        reply.raw.status === 201 &&
-        member?.channelId === id &&
-        member.userId === userId;
     }
     return confirmed
       ? ({ kind: "applied" } as const)

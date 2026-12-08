@@ -1,16 +1,12 @@
 #!/bin/sh
 set -eu
 
-case "${1-}" in
-    10.10.1) digest=714be7be92339433c4f9c5ff9de6ebe6540247c6e2154889503a734f9bc9a100 ;;
-    12.1.0) digest=35927b9c535a9eb74f0e45385d3fe5d8308b16e0464031f157a834da8af3ee73 ;;
-    *) echo 'Expected a supported Mattermost fixture version.' >&2; exit 1 ;;
-esac
 project="ummka-history-$(openssl rand -hex 8)"
 UMMKA_FIXTURE_DB_PASSWORD=$(openssl rand -hex 24)
 UMMKA_FIXTURE_GITLAB_SECRET=$(openssl rand -hex 24)
 export UMMKA_FIXTURE_DB_PASSWORD UMMKA_FIXTURE_GITLAB_SECRET
-export UMMKA_FIXTURE_SERVER_IMAGE="mattermost/mattermost-team-edition@sha256:$digest"
+UMMKA_FIXTURE_SERVER_IMAGE=$(sh scripts/contract/mattermost-image.sh "${1-}")
+export UMMKA_FIXTURE_SERVER_IMAGE
 compose() {
     docker compose -p "$project" -f scripts/contract/compatibility/compose.yaml "$@"
 }
@@ -25,4 +21,9 @@ trap 'exit 1' HUP INT TERM
 COPYFILE_DISABLE=1 tar -cf "$sources" package.json src vendor scripts/contract/compatibility/*.ts \
     node_modules/marked node_modules/entities
 compose up -d --wait --wait-timeout 180 database images gitlab mattermost
+# An inert custom role lets the probe verify that changing scheme roles keeps explicit roles.
+compose exec -T database psql -U ummka -d mattermost -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO roles (id, name, displayname, description, createat, updateat, deleteat, permissions, schememanaged, builtin)
+VALUES (repeat('f', 26), 'fixture_channel_member', 'Fixture channel member', '', 1, 1, 0, '', false, false);
+SQL
 compose run --rm --no-deps -T probe sh -ec "tar -xf - && exec node scripts/contract/compatibility/history.ts '$1'" <"$sources"

@@ -19,6 +19,7 @@ import {
   correctChannelStatsQuery,
 } from "./channel-audience-corrections.ts";
 import { singleChannelMember } from "./channel-member-correction.ts";
+import { correctChannelPrivacy } from "./channel-privacy-correction.ts";
 import {
   autocompleteCommand,
   checkAutocompleteSuggestion,
@@ -122,7 +123,11 @@ import {
   correctTeamIcon,
   correctTeamIconVersion,
 } from "./team-icon-correction.ts";
-import { correctTeamMemberRequest } from "./team-member-correction.ts";
+import {
+  correctTeamMemberBatch,
+  correctTeamMemberRequest,
+  correctTeamMemberSchemeRolesRequest,
+} from "./team-member-correction.ts";
 import {
   correctThreadListModel,
   correctThreadListQuery,
@@ -548,7 +553,32 @@ export function buildSpecification(
     paths[path] ??= Object.fromEntries(
       Object.entries(sourcePath).filter(([key]) => !methods.has(key)),
     );
-    if (id === "GetPostsForChannel")
+    if (id === "GetUsers") {
+      // Both pinned handlers use a cursor for policy-enforced channel candidates.
+      // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/user.go#L837-L849
+      // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/user.go#L1024-L1061
+      const newerPath = object(read("users-12.1.0.yaml")[path], path);
+      for (const source of [operation, object(newerPath[method], id)]) {
+        const parameters = source.parameters;
+        if (
+          source.operationId !== id ||
+          !Array.isArray(parameters) ||
+          parameters.some(
+            (parameter) => object(parameter, id).name === "cursor_id",
+          )
+        )
+          throw Error(
+            "Review GetUsers cursor pagination against the pinned sources",
+          );
+      }
+      paths[path][method] = {
+        ...operation,
+        parameters: [
+          ...(operation.parameters as unknown[]),
+          { name: "cursor_id", in: "query", schema: { type: "string" } },
+        ],
+      };
+    } else if (id === "GetPostsForChannel")
       paths[path][method] = correctHistoryQuery(
         operation,
         read("posts-12.1.0.yaml"),
@@ -605,6 +635,21 @@ export function buildSpecification(
       );
     else if (id === "AddTeamMember")
       paths[path][method] = correctTeamMemberRequest(
+        operation,
+        read("teams-12.1.0.yaml"),
+      );
+    else if (id === "UpdateChannelPrivacy")
+      paths[path][method] = correctChannelPrivacy(
+        operation,
+        read("channels-12.1.0.yaml"),
+      );
+    else if (id === "GetTeamMembersByIds")
+      paths[path][method] = correctTeamMemberBatch(
+        operation,
+        read("teams-12.1.0.yaml"),
+      );
+    else if (id === "UpdateTeamMemberSchemeRoles")
+      paths[path][method] = correctTeamMemberSchemeRolesRequest(
         operation,
         read("teams-12.1.0.yaml"),
       );

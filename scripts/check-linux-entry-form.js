@@ -1,6 +1,6 @@
 // Run with GJS on the disposable desktop used for the installed package check.
 imports.gi.versions.Atspi = "2.0";
-const { Atspi, GLib } = imports.gi;
+const { Atspi, Gio, GLib } = imports.gi;
 
 function find(node, matches) {
   if (matches(node)) return node;
@@ -35,47 +35,122 @@ function hasServerForm(frame) {
 Atspi.init();
 const pid = Number(ARGV[0]);
 const desktop = Atspi.get_desktop(0);
-const deadline = GLib.get_monotonic_time() + 30_000_000;
 const context = GLib.MainContext.default();
-// A WebKit subtree can change during any synchronous AT-SPI call. libatspi
-// reports both removed applications and D-Bus failures for removed objects
-// in the same error domain. Start each observation at the desktop again.
 const atspiError = GLib.quark_from_string("atspi_error");
-let lastReadError;
 
-function hasPackagedForm() {
-  for (let index = 0; index < desktop.get_child_count(); index++) {
-    const app = desktop.get_child_at_index(index);
-    if (!app || app.get_process_id() !== pid) continue;
-    const match = find(
-      app,
-      (frame) =>
-        frame.get_role() === Atspi.Role.FRAME &&
-        frame.get_process_id() === pid &&
-        frame.get_name() === "Ummka" &&
-        hasServerForm(frame),
+function waitFor(matches, description) {
+  const deadline = GLib.get_monotonic_time() + 40_000_000;
+  let lastReadError;
+  while (GLib.get_monotonic_time() < deadline) {
+    while (context.pending() && GLib.get_monotonic_time() < deadline) {
+      context.iteration(false);
+    }
+    try {
+      for (let index = 0; index < desktop.get_child_count(); index++) {
+        const app = desktop.get_child_at_index(index);
+        if (!app || app.get_process_id() !== pid) continue;
+        const match = find(app, matches);
+        if (match) return match;
+      }
+    } catch (error) {
+      // WebKit can replace the accessibility tree during a synchronous call.
+      if (!(error instanceof GLib.Error && error.domain === atspiError))
+        throw error;
+      lastReadError = error;
+    }
+    GLib.usleep(100_000);
+  }
+  throw new Error(`The installed package did not display ${description}`, {
+    cause: lastReadError,
+  });
+}
+
+function control(role, name) {
+  return waitFor(
+    (node) =>
+      node.get_role() === role &&
+      node.get_name() === name &&
+      node.get_state_set().contains(Atspi.StateType.SHOWING),
+    name,
+  );
+}
+
+function enter(role, name, value) {
+  if (!control(role, name).grab_focus())
+    throw new Error(`Cannot focus ${name}`);
+  const type = Gio.Subprocess.new(
+    ["xdotool", "type", "--clearmodifiers", "--file", "-"],
+    Gio.SubprocessFlags.STDIN_PIPE,
+  );
+  type.communicate_utf8(value, null);
+  if (!type.get_successful()) throw new Error(`Cannot type into ${name}`);
+  Gio.Subprocess.new(
+    ["xdotool", "key", "Return"],
+    Gio.SubprocessFlags.NONE,
+  ).wait_check(null);
+}
+
+switch (ARGV[1]) {
+  case undefined:
+    waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.FRAME &&
+        node.get_process_id() === pid &&
+        node.get_name() === "Ummka" &&
+        hasServerForm(node),
+      "the server connection form",
     );
-    if (match) return true;
+    console.log("The packaged server connection form is ready.");
+    break;
+  case "sign-in": {
+    enter(Atspi.Role.ENTRY, "Server address", "https://lan:8065");
+    const method = control(Atspi.Role.PUSH_BUTTON, "Email or username");
+    if (!method.do_action(0)) throw new Error("Cannot open the password form");
+    enter(Atspi.Role.TEXT, "Email or username", "preview");
+    enter(
+      Atspi.Role.PASSWORD_TEXT,
+      "Password",
+      GLib.getenv("PREVIEW_PASSWORD"),
+    );
+    if (Gio.NetworkMonitor.get_default().get_network_available())
+      throw new Error("The LAN fixture still has a default route");
+    const retry = control(Atspi.Role.PUSH_BUTTON, "Retry");
+    if (!retry.get_state_set().contains(Atspi.StateType.FOCUSED))
+      throw new Error("The empty directory did not focus Retry");
+    const [, attempts] = GLib.file_get_contents("/gate/teams.log");
+    if (!new TextDecoder().decode(attempts).split("\n").includes("444"))
+      throw new Error(
+        "The installed account never attempted its first directory read",
+      );
+    if (GLib.unlink("/gate/closed") !== 0 || !retry.do_action(0))
+      throw new Error(
+        "Cannot reopen the directory endpoint and activate Retry",
+      );
+    control(Atspi.Role.PUSH_BUTTON, "Preview");
+    control(Atspi.Role.PUSH_BUTTON, "Local team");
+    break;
   }
-  return false;
+  case "saved-teams":
+    control(Atspi.Role.PUSH_BUTTON, "Preview");
+    control(Atspi.Role.PUSH_BUTTON, "Local team");
+    waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.STATUS_BAR &&
+        node.get_state_set().contains(Atspi.StateType.SHOWING) &&
+        node.get_text_iface() &&
+        Atspi.Text.prototype.get_text.call(node, 0, -1) ===
+          "You’re offline. Showing saved teams.",
+      "the offline notice for the saved team list",
+    );
+    break;
+  case "choose-team":
+    if (!control(Atspi.Role.PUSH_BUTTON, "Preview").do_action(0))
+      throw new Error("Cannot choose the preview team");
+    control(Atspi.Role.LANDMARK, "Town Square");
+    break;
+  case "restore":
+    control(Atspi.Role.LANDMARK, "Town Square");
+    break;
+  default:
+    throw new Error("Unknown installed-package check");
 }
-
-while (true) {
-  while (context.pending() && GLib.get_monotonic_time() < deadline) {
-    context.iteration(false);
-  }
-  try {
-    if (hasPackagedForm()) break;
-  } catch (error) {
-    if (!(error instanceof GLib.Error && error.domain === atspiError))
-      throw error;
-    lastReadError = error;
-  }
-  if (GLib.get_monotonic_time() >= deadline) {
-    throw new Error("Missing server connection form in the packaged window", {
-      cause: lastReadError,
-    });
-  }
-  GLib.usleep(200_000);
-}
-console.log("The packaged server connection form is ready.");

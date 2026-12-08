@@ -169,6 +169,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signed_channel_membership_projects_only_confirmed_errors() {
+        let sessions = crate::sessions::AccountSessions::default();
+        let base = "https://chat.example.test/team";
+        let user = "u".repeat(26);
+        let channel = "c".repeat(26);
+        sessions
+            .activate(base, &user, "synthetic-account")
+            .await
+            .unwrap();
+        let account = sessions.restore(base, &user).await.unwrap();
+        let token = SessionToken::new("synthetic-account").unwrap();
+        let connection = crate::rest::RestConnection::new(base).unwrap();
+        let members = format!("{base}/api/v4/channels/{channel}/members");
+        let member = format!("{members}/{user}");
+        for (method, url, json, status, id) in [
+            (
+                reqwest::Method::GET,
+                member.clone(),
+                None,
+                404,
+                "app.channel.get_member.missing.app_error",
+            ),
+            (
+                reqwest::Method::POST,
+                members,
+                Some(serde_json::json!({"user_id": user})),
+                403,
+                "api.context.permissions.app_error",
+            ),
+            (
+                reqwest::Method::DELETE,
+                member.clone(),
+                None,
+                403,
+                "api.context.permissions.app_error",
+            ),
+            (
+                reqwest::Method::PUT,
+                format!("{member}/schemeRoles"),
+                Some(serde_json::json!({"scheme_user": true, "scheme_admin": false})),
+                403,
+                "api.context.permissions.app_error",
+            ),
+        ] {
+            let mut request = reqwest::Request::new(method, reqwest::Url::parse(&url).unwrap());
+            if let Some(json) = json {
+                request.headers_mut().insert(
+                    reqwest::header::CONTENT_TYPE,
+                    "application/json".parse().unwrap(),
+                );
+                *request.body_mut() = Some(json.to_string().into());
+            }
+            let policy = connection.check_request(&request).unwrap();
+            for (code, expected) in [(None, false), (Some(400), false), (Some(status), true)] {
+                let mut upstream = serde_json::json!({"id": id});
+                if let Some(code) = code {
+                    upstream["status_code"] = code.into();
+                }
+                let response = Response::from(
+                    tauri::http::Response::builder()
+                        .status(status)
+                        .header("Content-Type", "application/json")
+                        .body(upstream.to_string())
+                        .unwrap(),
+                );
+                let (head, mut body) = split(response, Some((&account, &token)), policy);
+                let projected: serde_json::Value =
+                    serde_json::from_slice(&body.next().await.unwrap()).unwrap();
+                assert_eq!(head.status, status);
+                assert_eq!(projected["status_code"], status);
+                assert_eq!(projected["id"].as_str(), expected.then_some(id), "{url}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn forwards_only_the_exact_retention_marker_on_a_signed_forbidden_response() {
         let sessions = crate::sessions::AccountSessions::default();
         let base = "https://chat.example.test";

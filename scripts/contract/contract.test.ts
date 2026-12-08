@@ -32,6 +32,7 @@ import {
   correctChannelStatsQuery,
 } from "./channel-audience-corrections.ts";
 import { singleChannelMember } from "./channel-member-correction.ts";
+import { correctChannelPrivacy } from "./channel-privacy-correction.ts";
 import {
   autocompleteCommand,
   correctAutocomplete,
@@ -123,7 +124,11 @@ import {
   correctTeamIcon,
   correctTeamIconVersion,
 } from "./team-icon-correction.ts";
-import { correctTeamMemberRequest } from "./team-member-correction.ts";
+import {
+  correctTeamMemberBatch,
+  correctTeamMemberRequest,
+  correctTeamMemberSchemeRolesRequest,
+} from "./team-member-correction.ts";
 import {
   correctThreadListModel,
   correctThreadListQuery,
@@ -1361,6 +1366,14 @@ test("retains the catalog operations, security and transitive models", () => {
       );
     }
     const source = object(at(read(file), key), path);
+    if (source.operationId === "GetUsers") {
+      assert.ok(Array.isArray(actual.parameters));
+      assert.deepEqual(actual.parameters.pop(), {
+        name: "cursor_id",
+        in: "query",
+        schema: { type: "string" },
+      });
+    }
     let expected = source;
     if (source.operationId === "ListChannelBookmarksForChannel")
       expected = object(at(read("bookmarks-12.1.0.yaml"), key), path);
@@ -1420,6 +1433,39 @@ test("retains the catalog operations, security and transitive models", () => {
       );
     if (source.operationId === "AddTeamMember")
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
+    if (source.operationId === "UpdateChannelPrivacy") {
+      expected = correctChannelPrivacy(source, read("channels-12.1.0.yaml"));
+      assert.deepEqual(
+        at(actual, [
+          "requestBody",
+          "content",
+          "application/json",
+          "schema",
+          "properties",
+          "privacy",
+          "enum",
+        ]),
+        ["O", "P"],
+      );
+    }
+    if (source.operationId === "GetTeamMembersByIds") {
+      expected = correctTeamMemberBatch(source, read("teams-12.1.0.yaml"));
+      assert.equal(
+        at(actual, [
+          "requestBody",
+          "content",
+          "application/json",
+          "schema",
+          "minItems",
+        ]),
+        1,
+      );
+    }
+    if (source.operationId === "UpdateTeamMemberSchemeRoles")
+      expected = correctTeamMemberSchemeRolesRequest(
+        source,
+        read("teams-12.1.0.yaml"),
+      );
     if (source.operationId === "AddChannelMember")
       expected = singleChannelMember(source, read("channels-12.1.0.yaml"));
     if (source.operationId === "SaveReaction")
@@ -2687,7 +2733,54 @@ const {
   TeamToJSON,
   TeamMemberFromJSON,
   TeamMemberToJSON,
+  UsersApi,
 } = await import(pathToFileURL(resolve(work, "compiled/index.js")).href);
+test("the signed candidate client sends the last profile and offset on the continuation", async () => {
+  const first = "a".repeat(26);
+  const second = "b".repeat(26);
+  const team = "t".repeat(26);
+  const channel = "c".repeat(26);
+  const requests: URL[] = [];
+  const users = new UsersApi(
+    new Configuration({
+      basePath: "https://chat.example.test/team",
+      accessToken: "test-session",
+      fetchApi: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input));
+        assert.equal(url.pathname, "/team/api/v4/users");
+        assert.equal(
+          new Headers(init?.headers).get("Authorization"),
+          "Bearer test-session",
+        );
+        requests.push(url);
+        const id = url.searchParams.get("cursor_id") === first ? second : first;
+        return Response.json([{ id, username: "candidate" }]);
+      },
+    }),
+  );
+  const query = { inTeam: team, notInChannel: channel, perPage: 1 };
+  const page = await users.getUsers({ ...query, page: 0 });
+  const next = await users.getUsers({
+    ...query,
+    page: 1,
+    cursorId: page[0].id,
+  });
+  assert.equal(next[0].id, second);
+  assert.deepEqual(
+    requests.map(({ searchParams }) => Object.fromEntries(searchParams)),
+    [
+      { page: "0", per_page: "1", in_team: team, not_in_channel: channel },
+      {
+        page: "1",
+        per_page: "1",
+        in_team: team,
+        not_in_channel: channel,
+        cursor_id: first,
+      },
+    ],
+  );
+});
+
 test("generated GetGroups sends membership filtering with an explicit zero page size", async () => {
   const memberId = "r".repeat(26);
   const rows = [
@@ -4235,13 +4328,33 @@ test("channel archive and restore use only their channel ID and an empty body", 
   }
 });
 
-test("scopes special error handling to own status mutations and an empty join request", () => {
+test("scopes special error handling to membership readback, own status mutations and an empty join request", () => {
   const marked = catalog.filter(
     (operation) => operation.errorBody !== undefined,
   );
   assert.deepEqual(
     marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
     [
+      [
+        "GET",
+        "/api/v4/channels/{channel_id}/members/{user_id}",
+        "confirmMutationRefusal",
+      ],
+      [
+        "PUT",
+        "/api/v4/channels/{channel_id}/members/{user_id}/schemeRoles",
+        "confirmMutationRefusal",
+      ],
+      [
+        "POST",
+        "/api/v4/channels/{channel_id}/members",
+        "confirmMutationRefusal",
+      ],
+      [
+        "DELETE",
+        "/api/v4/channels/{channel_id}/members/{user_id}",
+        "confirmMutationRefusal",
+      ],
       [
         "PUT",
         "/api/v4/users/{user_id}/status/custom",

@@ -1,8 +1,12 @@
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Configuration } from "../../vendor/mattermost/index.js";
+import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+import { accountPresence } from "../mattermost/account-presence.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { TimelinePost } from "./TimelinePost.tsx";
 import { timelinePostPresentation } from "./use-own-published-post.ts";
 
@@ -32,7 +36,95 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+test("only shows confirmed human author presence and keeps it through a temporary error", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        queueMicrotask(() =>
+          this.callback(
+            [{ target, intersectionRatio: 1 } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      unobserve() {}
+    },
+  );
+  const peer = "s".repeat(26);
+  const userId = "f".repeat(26);
+  const fetchApi = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json([
+        {
+          user_id: peer,
+          status: "online",
+          manual: false,
+          last_activity_at: 0,
+          dnd_end_time: 0,
+        },
+      ]),
+    )
+    .mockResolvedValueOnce(Response.json({}, { status: 500 }))
+    .mockResolvedValueOnce(Response.json([]));
+  const presence = accountPresence(new Configuration({ fetchApi }), userId);
+  const workspace = {
+    online: true,
+    userId,
+    connection: { presence },
+    policy: { server: { value: { userStatusesEnabled: true } } },
+  } as TeamWorkspace;
+  const time = new Intl.DateTimeFormat("en", { timeZone: "UTC" });
+  const view = (fromWebhook?: boolean) => (
+    <ProfileCardSettings.Provider value={{ workspace }}>
+      <TimelinePost
+        post={{ ...reply, userId: peer, fromWebhook }}
+        author={() => ({
+          name: "Vera",
+          profile: { id: peer, lastPictureUpdate: null },
+        })}
+        inThread
+        locale="en"
+        time={time}
+        titleDate={time}
+      />
+    </ProfileCardSettings.Provider>
+  );
+  presence.setActive(true);
+  const ui = render(view());
+  const badge = () =>
+    ui.container
+      .querySelector(".timeline-avatar")
+      ?.getAttribute("data-presence");
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(badge()).toBeNull();
+    expect(fetchApi).not.toHaveBeenCalled();
+    ui.rerender(view(true));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(badge()).toBeNull();
+    expect(fetchApi).not.toHaveBeenCalled();
+    ui.rerender(view(false));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(fetchApi).toHaveBeenCalledTimes(1);
+    expect(badge()).toBe("online");
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(fetchApi).toHaveBeenCalledTimes(2);
+    expect(badge()).toBe("online");
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(fetchApi).toHaveBeenCalledTimes(3);
+    expect(badge()).toBeNull();
+  } finally {
+    ui.unmount();
+    presence.close();
+  }
 });
 
 test.each([false, true])(

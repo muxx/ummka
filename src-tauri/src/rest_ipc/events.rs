@@ -40,6 +40,12 @@ pub(crate) enum Notice {
         #[serde(rename = "channelId")]
         channel_id: String,
     },
+    ChannelPrivacyChanged {
+        #[serde(rename = "teamId")]
+        team_id: String,
+        #[serde(rename = "channelId")]
+        channel_id: String,
+    },
     ThreadModeChanged,
     CollapsePreference {
         collapsed: bool,
@@ -551,6 +557,7 @@ enum Address {
     TeamDeparture(String),
     FollowedThreadsChanged(FollowedThreadChange),
     ChannelStateChanged { channel_id: String, archived: bool },
+    ChannelPrivacyChanged { team_id: String, channel_id: String },
     ThreadModeChanged,
     CollapsePreference(bool),
     Read(OwnReadChange),
@@ -736,6 +743,15 @@ impl crate::realtime::EventConsumer for WindowSink {
                 )?;
             }
             return Ok(Some(Address::FollowedThreadsChanged(change)));
+        }
+        if let Some((team_id, channel_id)) = event
+            .converted_channel()
+            .map_err(EventConnectionError::Protocol)?
+        {
+            return Ok(Some(Address::ChannelPrivacyChanged {
+                team_id: team_id.to_owned(),
+                channel_id: channel_id.to_owned(),
+            }));
         }
         if let Some(channel) = event
             .archived_channel(self.account.user_id())
@@ -968,6 +984,13 @@ impl crate::realtime::EventConsumer for WindowSink {
                 } => Notice::ChannelStateChanged {
                     channel_id,
                     archived,
+                },
+                Address::ChannelPrivacyChanged {
+                    team_id,
+                    channel_id,
+                } => Notice::ChannelPrivacyChanged {
+                    team_id,
+                    channel_id,
                 },
                 Address::ThreadModeChanged => Notice::ThreadModeChanged,
                 Address::CollapsePreference(collapsed) => Notice::CollapsePreference { collapsed },

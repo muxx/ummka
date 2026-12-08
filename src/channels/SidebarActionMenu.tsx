@@ -8,6 +8,7 @@ import {
 } from "react";
 import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
@@ -196,6 +197,8 @@ export function SidebarActionMenu({
         cancel();
       }}
       onKeyDown={(event) => {
+        if (event.target instanceof HTMLButtonElement)
+          guardButtonActivation(event);
         if (event.target instanceof HTMLInputElement || busy) return;
         if (event.key === "ArrowLeft" && back) {
           event.preventDefault();

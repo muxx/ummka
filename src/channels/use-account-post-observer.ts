@@ -21,7 +21,10 @@ import { postActivity } from "../mattermost/channel-post-event.ts";
 import { customUserStatus } from "../mattermost/custom-user-status.ts";
 import type { ReadStateCheck } from "../mattermost/native-rest.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
-import type { ReadCatalogView } from "../mattermost/reconcile-team-catalog.ts";
+import {
+  type ReadCatalogView,
+  reconcileTeamCatalog,
+} from "../mattermost/reconcile-team-catalog.ts";
 import type { ChannelMemberObservation } from "../mattermost/team-sidebar.ts";
 import { channelVisitsFor } from "./channel-visit.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
@@ -113,6 +116,11 @@ export function useAccountPostObserver(
       | { controller: AbortController; signal: AbortSignal }
       | undefined;
 
+    function catalogView(id: string) {
+      const target = catalog.current;
+      return target?.teamId === id ? target.view : undefined;
+    }
+
     function readCatalogs(
       ids: readonly string[] | null,
       signal: AbortSignal,
@@ -130,10 +138,7 @@ export function useAccountPostObserver(
           visits.publishMany,
           (key, read, delivery, denied) =>
             state.check(key, read, delivery, denied, completion),
-          (id) => {
-            const target = catalog.current;
-            return target?.teamId === id ? target.view : undefined;
-          },
+          catalogView,
           active.current?.beginMemberRead?.(),
         );
       };
@@ -203,6 +208,23 @@ export function useAccountPostObserver(
         const target = active.current;
         if (target && !target.signal.aborted)
           await target.apply(notice, delivery);
+        return;
+      }
+      if (notice.kind === "channelPrivacyChanged") {
+        const state = readSettings();
+        if (!state) return;
+        await withAbortSignals([owner.signal, delivery], (signal) =>
+          reconcileTeamCatalog(
+            current,
+            notice.teamId,
+            signal,
+            (scope, read, delivery, denied) =>
+              state.check(scope, read, delivery, denied, "afterChannelWrites"),
+            visits.publishMany,
+            catalogView,
+            notice.channelId,
+          ),
+        );
         return;
       }
       if (notice.kind === "profileStatus") {

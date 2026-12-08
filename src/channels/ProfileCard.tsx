@@ -12,7 +12,7 @@ import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import { CopyMark } from "./CopyMark.tsx";
 import { CustomStatusDetail } from "./CustomUserStatus.tsx";
 import { useAccountHourCycle } from "./display-preferences.ts";
-import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { AvatarPortrait, ProfileAvatar } from "./ProfileAvatar.tsx";
 import { copyToClipboard, useClipboardGrant } from "./post-action-scope.ts";
 import { firstGrapheme } from "./profile-initials.ts";
 import { profileLocalClock, profileTimeCopy } from "./profile-local-time.ts";
@@ -106,7 +106,7 @@ export function ProfileCard({
       ref={body}
     >
       <div className="profile-card-identity">
-        <span className="profile-card-portrait" data-presence={presence}>
+        <AvatarPortrait className="profile-card-portrait" presence={presence}>
           {presence && (
             <span className="profile-card-clock-description">
               {workspaceCopy[language].presence[presence]}
@@ -121,7 +121,7 @@ export function ProfileCard({
               {name && firstGrapheme(name)}
             </ProfileAvatar>
           </span>
-        </span>
+        </AvatarPortrait>
         <div>
           <h3 ref={heading} tabIndex={-1} title={title}>
             {title}

@@ -22,6 +22,7 @@ import {
   checkAccountNotifications,
   checkCustomStatusEditor,
   checkOwnProfileEditor,
+  checkPostPresenceSetting,
 } from "./own-profile-editor.ts";
 import { checkDesktopEditPaste } from "./own-published-post.ts";
 import {
@@ -478,13 +479,15 @@ export async function verifyWorkspaceBack(
       await press("video-preview");
       if (!mac) {
         await waitFor(() => {
+          if (!viewer.isConnected || !player.isConnected)
+            throw Error("Back closed the video instead of leaving full screen");
+          if (viewer.hasAttribute("data-video-fullscreen"))
+            throw Error("Back did not exit video full screen");
           if (
-            !viewer.isConnected ||
-            viewer.hasAttribute("data-video-fullscreen") ||
             player.playbackRate !== 1.5 ||
             Math.abs(player.currentTime - 2) > 0.1
           )
-            throw Error("Back did not return to the same video and position");
+            throw Error("Back changed the video position or playback speed");
         });
       }
       if (!mac)
@@ -1124,6 +1127,9 @@ export async function checkDesktopBack(port: string, server: string) {
   );
   await fixtureStep("browser-account-notifications", () =>
     checkAccountNotifications(host, channel, port),
+  );
+  await fixtureStep("browser-post-presence-setting", () =>
+    checkPostPresenceSetting(host),
   );
   const opener = within(town).getByRole("button", { name: "Message actions" });
   await fixtureStep("open-desktop-thread", () =>

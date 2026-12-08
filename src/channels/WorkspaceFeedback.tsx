@@ -7,7 +7,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
+import {
+  FeedbackNotice,
+  useFeedbackDeferral,
+} from "../controls/FeedbackNotice.tsx";
+import { watchDialogs } from "../controls/open-dialog.ts";
 
 export const workspaceFeedbackDuration = 2600;
 
@@ -77,16 +81,6 @@ function noticeFor(account: FeedbackOwner["account"]) {
 }
 let nextSequence = 0;
 
-function watchDialogs(update: () => void) {
-  const observer = new MutationObserver(update);
-  observer.observe(document.body, {
-    subtree: true,
-    childList: true,
-    attributeFilter: ["open"],
-  });
-  return () => observer.disconnect();
-}
-
 const ignoreDialogs = () => () => {};
 const hasDialog = () => Boolean(document.querySelector("dialog[open]"));
 
@@ -140,9 +134,10 @@ export function useWorkspaceFeedback(
   useLayoutEffect(() => {
     visibleAccount.current = showAccount ? accountNotice : null;
   }, [showAccount, accountNotice]);
-  useExpiry(notice, expire);
+  const deferred = useFeedbackDeferral();
+  useExpiry(deferred ? null : notice, expire);
   useExpiry(announcement, expire);
-  useExpiry(showAccount ? accountNotice : null, shared.expire);
+  useExpiry(!deferred && showAccount ? accountNotice : null, shared.expire);
   useLayoutEffect(() => {
     active.current = owner;
     const clear = () => setState(emptyFeedback);
@@ -222,6 +217,7 @@ export function useWorkspaceFeedback(
           ? null
           : (notice ?? accountNotice),
     announcement: hidden ? null : announcement,
+    deferred,
     report,
     setActiveRoutes,
   };
@@ -243,7 +239,11 @@ export function WorkspaceFeedback({
       </div>
       <div role="status" aria-atomic="true">
         {notice && (
-          <FeedbackNotice key={notice.sequence} shown={notice.shown}>
+          <FeedbackNotice
+            key={notice.sequence}
+            shown={notice.shown}
+            tone={notice.options.tone}
+          >
             {notice.options.check && (
               <svg
                 className="workspace-feedback-check"

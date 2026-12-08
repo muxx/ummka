@@ -15,6 +15,7 @@ import "./media-viewer.css";
 export const MediaDownloads = createContext(true);
 
 type Icon =
+  | "alert"
   | "download"
   | "close"
   | "next"
@@ -28,6 +29,7 @@ export function MediaMark({ icon }: { icon: Icon }) {
       "M20 3H4a1 1 0 0 0-1 1v15l4-3h13a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1ZM7 8h10M7 12h6",
     expand: "M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",
     contract: "M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5",
+    alert: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 7v5m0 4h.01",
     download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
     close: "m6 6 12 12M18 6 6 18",
     next: "m9 5 7 7-7 7",
@@ -66,6 +68,7 @@ function useMediaAction(identity?: string) {
 }
 
 type MediaSaveProps = {
+  actionText?: string;
   save?: (signal: AbortSignal) => Promise<unknown>;
   language: EntryLanguage;
   name: string;
@@ -85,12 +88,14 @@ function MediaSaveButton({
   name,
   tile,
   confirmation,
+  actionText,
 }: MediaSaveProps) {
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState("");
   const start = useMediaAction(name);
   const label =
+    actionText ??
     confirmation?.label ??
     (language === "ru" ? "Скачать " : "Download ") + name;
   async function activate() {
@@ -127,9 +132,11 @@ function MediaSaveButton({
       {tile?.(activate, busy)}
       <button
         className={
-          confirmation?.retry
-            ? "media-action media-action--text"
-            : "media-action"
+          actionText
+            ? "media-video-recovery"
+            : confirmation?.retry
+              ? "media-action media-action--text"
+              : "media-action"
         }
         type="button"
         aria-label={label}
@@ -139,6 +146,7 @@ function MediaSaveButton({
         onClick={activate}
       >
         {confirmation?.retry ? label : <MediaMark icon="download" />}
+        {actionText}
       </button>
       {error && (
         <small className="media-save-error" role="alert">

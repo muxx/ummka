@@ -18,7 +18,7 @@ import {
   type SignInLink,
   SignInMethods,
 } from "./SignInMethods";
-import { sessionText } from "./session-text";
+import { deviceStorageIssue, sessionText } from "./session-text";
 import type { EntryLinkResult } from "./use-system-permalink";
 import "./connect.css";
 
@@ -27,7 +27,8 @@ type Issue =
   | InstallationAddressError["issue"]
   | "missing"
   | "network"
-  | "storage";
+  | "storage"
+  | "keyring";
 type Picker = {
   name: "servers";
   profile: Profile;
@@ -146,7 +147,7 @@ export function ServerSignIn({
       } catch (error) {
         if (request.signal.aborted) return;
         const issue = readingDevice
-          ? "storage"
+          ? deviceStorageIssue(error)
           : error instanceof InstallationAddressError
             ? error.issue
             : error instanceof ResponseError && error.response.status === 404
@@ -279,6 +280,7 @@ export function ServerSignIn({
     const savedInstallations = step.picker?.installations ?? installations;
     return (
       <SignInMethods
+        key={step.profile.serverUrl}
         profile={step.profile}
         language={language}
         link={profileLink}
@@ -316,7 +318,11 @@ export function ServerSignIn({
   const busy = step.name === "checking";
   const issue = step.name === "address" ? step.issue : undefined;
   const fieldIssue =
-    issue && issue !== "network" && issue !== "missing" && issue !== "storage";
+    issue &&
+    issue !== "network" &&
+    issue !== "missing" &&
+    issue !== "storage" &&
+    issue !== "keyring";
   return (
     <EntryWindow
       notice={
@@ -380,8 +386,8 @@ export function ServerSignIn({
           </p>
           {issue && (
             <p id="entry-error" className="entry-error" role="alert">
-              {issue === "storage"
-                ? sessionText[language].storage
+              {issue === "storage" || issue === "keyring"
+                ? sessionText[language][issue]
                 : text[issue]}
             </p>
           )}

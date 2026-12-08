@@ -12,7 +12,8 @@ export function formattingPreferencesFixture() {
   const progress = { writes: 0, ownerReads: 0, peerReads: 0, probes: 0 };
   const account = "/api/v4/users/me";
   const preferences = `${account}/preferences`;
-  let phase: "idle" | "online" | "offline" | "complete" = "idle";
+  let phase: "idle" | "online" | "offline" | "cold" | "complete" = "idle";
+  let coldDirectoryPreferences = false;
 
   return async function respond(
     request: IncomingMessage,
@@ -26,6 +27,7 @@ export function formattingPreferencesFixture() {
       [
         "formatting-begin",
         "formatting-offline",
+        "formatting-cold-start",
         "formatting-verified",
       ].includes(step)
     ) {
@@ -44,12 +46,16 @@ export function formattingPreferencesFixture() {
           probes: 0,
         });
         phase = "offline";
-      } else {
+      } else if (step === "formatting-cold-start") {
         assert.equal(phase, "offline");
+        assert.equal(progress.probes, 2);
+        phase = "cold";
+      } else {
+        assert.equal(phase, "cold");
         assert.equal(progress.probes, 4);
         phase = "complete";
         console.log(
-          "Desktop formatting fixture received exactly three signed writes and four disconnected probes, with no offline preference requests.",
+          "Desktop formatting fixture received exactly three signed writes and four disconnected probes, with no offline preference writes.",
         );
       }
       response.writeHead(204).end();
@@ -71,8 +77,7 @@ export function formattingPreferencesFixture() {
       );
       assert.equal(request.headers.cookie, undefined);
     };
-    if (phase === "offline") {
-      // Only the fixture's signed reachability probes may attempt the account endpoints.
+    if (phase === "offline" || phase === "cold") {
       if (
         path === account &&
         request.headers["x-test-case"] === "formatting-offline"
@@ -81,6 +86,18 @@ export function formattingPreferencesFixture() {
         checkCredential();
         assert.equal(owner, progress.probes % 2 === 0);
         progress.probes++;
+      } else if (phase === "cold" && path === preferences) {
+        // Cold account startup reads preferences along with its team list.
+        checkCredential();
+        assert(owner);
+        assert.equal(request.method, "GET");
+        assert.equal(url.search, "");
+        assert.equal(
+          coldDirectoryPreferences,
+          false,
+          "Unexpected extra offline preference read",
+        );
+        coldDirectoryPreferences = true;
       } else {
         assert.notEqual(
           path,

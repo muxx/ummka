@@ -123,9 +123,15 @@ import {
 import { channelIdentity, readChannelIdentity } from "./channel-identity.ts";
 import {
   type ChannelMemberQuery,
+  readChannelMemberCandidates,
   readChannelMemberDirectory,
 } from "./channel-member-directory.ts";
 import { createChannelMembershipChanges } from "./channel-membership-changes.ts";
+import {
+  type ChannelMemberAction,
+  changeChannelMember,
+  readChannelMemberState,
+} from "./channel-membership-write.ts";
 import {
   type EmailInterval,
   type OwnNotificationChange,
@@ -313,6 +319,10 @@ import { storedConversationVisibility } from "./stored-conversation-visibility.t
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
+  readTeamMemberDirectory,
+  type TeamMemberQuery,
+} from "./team-member-directory.ts";
+import {
   type ChannelMemberObservation,
   type ChannelVisitReceipt,
   channelReadReceipt,
@@ -369,6 +379,8 @@ export async function forgetLocalAccount(
 export function openNativeRestConnection(serverUrl: string) {
   return openConnection(serverUrl);
 }
+
+export type VideoFailure = "wholeFile" | "network" | "unknown";
 
 export type SavedProfiles = {
   ownershipRevision?: string;
@@ -526,6 +538,16 @@ export async function openAccountRestConnection(
   ) {
     const active = accountSignal(signal);
     return readWhileOpen(() => read(active), active);
+  }
+  function runAccountRequest<T>(
+    run: (active: AbortSignal) => Promise<T>,
+    signal?: AbortSignal,
+  ) {
+    if (!signal) return withAccountLifetime(run);
+    return readWhileOpen(
+      () => withAbortSignals([signal, accountLifetime.signal], run),
+      signal,
+    );
   }
   function readSearchSuggestions<T>(
     teamId: string,
@@ -1273,6 +1295,7 @@ export async function openAccountRestConnection(
     | "fileUpload"
     | "mobileFileDownload"
     | "lastActiveTimeEnabled"
+    | "minimumHashtagLength"
     | "linkPreviewsEnabled"
     | "emojiPickerEnabled"
     | "notificationDelivery"
@@ -1601,19 +1624,26 @@ export async function openAccountRestConnection(
       const result = await read(confirm);
       confirm(people(result));
       if (requiresGrant.size) {
-        const active = accountSignal(signal);
-        try {
-          await reconcileReadScopes(
-            active,
-            [...requiresGrant].map((id) =>
-              readAccountRecipient({ kind: "user-id", id }, active),
-            ),
-          );
-          active.throwIfAborted();
-        } catch (error) {
-          active.throwIfAborted();
-          if (typeof directoryProblem(error) === "string") throw error;
-        }
+        const reconciliation = new AbortController();
+        const owners = [accountLifetime.signal, reconciliation.signal];
+        if (signal) owners.push(signal);
+        await withAbortSignals(owners, async (active) => {
+          try {
+            await reconcileReadScopes(
+              active,
+              [...requiresGrant].map((id) =>
+                readSignedRecipient({ kind: "user-id", id }, active),
+              ),
+            );
+            active.throwIfAborted();
+          } catch (error) {
+            active.throwIfAborted();
+            if (typeof directoryProblem(error) === "string") throw error;
+          } finally {
+            // Session loss can finish reconciliation before sibling reads.
+            reconciliation.abort();
+          }
+        });
       }
       return result;
     } finally {
@@ -1792,35 +1822,41 @@ export async function openAccountRestConnection(
     }
   }
 
+  function readSignedRecipient(
+    target: ConversationRecipientTarget,
+    active: AbortSignal,
+    includeCardDetails = false,
+  ) {
+    return readConversationRecipient(
+      new UsersApi(config),
+      target,
+      readSavedProfiles,
+      active,
+      async (id, read): Promise<ChannelProfile | null> => {
+        await refreshAccountProfiles({ exactId: id }, active, async () => {
+          const profile = await read();
+          return profile ? [profile] : [];
+        });
+        // Another signed read may have changed visibility while the
+        // committed result was in flight through the native bridge.
+        const authors = accountProfilesFor(accountLifetime.signal);
+        const profile = authors.confirmed(id);
+        if (!profile && !authors.refused(id))
+          throw TypeError(
+            "The exact profile read did not confirm a recipient.",
+          );
+        return profile;
+      },
+      includeCardDetails,
+    );
+  }
   function readAccountRecipient(
     target: ConversationRecipientTarget,
     signal?: AbortSignal,
     includeCardDetails = false,
   ) {
-    return withAccountLifetime(
-      (active) =>
-        readConversationRecipient(
-          new UsersApi(config),
-          target,
-          readSavedProfiles,
-          active,
-          async (id, read): Promise<ChannelProfile | null> => {
-            await refreshAccountProfiles({ exactId: id }, active, async () => {
-              const profile = await read();
-              return profile ? [profile] : [];
-            });
-            // Another signed read may have changed visibility while the
-            // committed result was in flight through the native bridge.
-            const authors = accountProfilesFor(accountLifetime.signal);
-            const profile = authors.confirmed(id);
-            if (!profile && !authors.refused(id))
-              throw TypeError(
-                "The exact profile read did not confirm a recipient.",
-              );
-            return profile;
-          },
-          includeCardDetails,
-        ),
+    return runAccountRequest(
+      (active) => readSignedRecipient(target, active, includeCardDetails),
       signal,
     );
   }
@@ -2127,20 +2163,44 @@ export async function openAccountRestConnection(
       online: boolean,
       signal: AbortSignal,
       workspace?: number,
-    ) {
+      expires = Date.now() + MEDIA_OPEN_TIMEOUT_MS,
+    ): Promise<{
+      url: string;
+      local: boolean;
+      failure?: (expired?: boolean) => Promise<VideoFailure | null>;
+    }> {
       const deadline = new AbortController();
       const active = AbortSignal.any([accountSignal(signal), deadline.signal]);
-      const timer = setTimeout(() => deadline.abort(), MEDIA_OPEN_TIMEOUT_MS);
-      let close: (() => Promise<void>) | undefined;
+      const remaining = () => Math.max(0, expires - Date.now());
+      const arm = () => setTimeout(() => deadline.abort(), remaining());
+      let timer = arm();
+      let close: (() => Promise<unknown>) | undefined;
       try {
         const lease = await prepareMessageMedia(rid, active);
         close = lease.close;
         const grant = await withAttachmentDescriptor(
-          () =>
-            invoke<{ path: string; local: boolean }>("open_message_video", {
-              ...lease.owner,
-              file: { postId, fileId, mime, online, workspace },
-            }),
+          async () => {
+            active.throwIfAborted();
+            clearTimeout(timer);
+            try {
+              return await invoke<{ path: string; local: boolean }>(
+                "open_message_video",
+                {
+                  ...lease.owner,
+                  file: {
+                    postId,
+                    fileId,
+                    mime,
+                    online,
+                    workspace,
+                    timeoutMs: remaining(),
+                  },
+                },
+              );
+            } finally {
+              timer = arm();
+            }
+          },
           postId,
           fileId,
           online,
@@ -2153,6 +2213,13 @@ export async function openAccountRestConnection(
               ? "http://ummka-video.localhost/"
               : "ummka-video://localhost/") + grant.path,
           local: grant.local,
+          failure: async (expired = false) => {
+            const status = await lease.close();
+            return (
+              status?.failure ??
+              (expired && status?.readingRange ? "network" : null)
+            );
+          },
         };
       } catch (error) {
         await close?.();
@@ -2795,17 +2862,40 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    readChannelMemberCandidates(
+      teamId: string,
+      channelId: string,
+      query: ChannelMemberQuery,
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) =>
+          readStatusPeople(
+            () =>
+              readChannelMemberCandidates(
+                config,
+                teamId,
+                channelId,
+                query,
+                active,
+              ),
+            ({ profiles }) => profiles,
+            active,
+          ),
+        signal,
+      );
+    },
     readChannelMemberDirectory(
       channelId: string,
       query: ChannelMemberQuery,
       signal?: AbortSignal,
     ) {
-      return readWhileOpen(
-        () =>
+      return runAccountRequest(
+        (active) =>
           readStatusPeople(
-            () => readChannelMemberDirectory(config, channelId, query, signal),
+            () => readChannelMemberDirectory(config, channelId, query, active),
             ({ members }) => members.map(({ profile }) => profile),
-            signal,
+            active,
           ),
         signal,
       );
@@ -3001,6 +3091,21 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    readTeamMemberDirectory(
+      teamId: string,
+      query: TeamMemberQuery,
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) =>
+          readStatusPeople(
+            () => readTeamMemberDirectory(config, teamId, query, active),
+            ({ members }) => members.map(({ profile }) => profile),
+            active,
+          ),
+        signal,
+      );
+    },
     readTeamImage(team: TeamImageIdentity, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) => readTeamImage(config, team, active),
@@ -3101,6 +3206,26 @@ export async function openAccountRestConnection(
             active,
             historyChanges.sourceChanged,
           ),
+        signal,
+      );
+    },
+    readChannelMemberState(
+      address: { channelId: string; userId: string },
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) => readChannelMemberState(channels, address, active),
+        signal,
+      );
+    },
+    changeChannelMember(
+      address: { channelId: string; userId: string },
+      action: ChannelMemberAction,
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) =>
+          changeChannelMember(channels, userId, address, action, active),
         signal,
       );
     },
@@ -3537,6 +3662,7 @@ export async function openAccountRestConnection(
                   notificationDelivery,
                   emojiPickerEnabled,
                   linkPreviewsEnabled,
+                  minimumHashtagLength,
                   ...server
                 },
                 syncedDraftsAllowed,
@@ -3559,6 +3685,7 @@ export async function openAccountRestConnection(
                 route && {
                   route,
                   liveSettings: {
+                    minimumHashtagLength: minimumHashtagLength ?? 3,
                     ...(maxPostSize && { maxPostSize }),
                     ...(delayChannelAutocomplete && {
                       delayChannelAutocomplete,

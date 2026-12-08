@@ -26,6 +26,7 @@ import {
 import { CommandResponseFromJSON } from "../../vendor/mattermost/models/CommandResponse.js";
 import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -1047,6 +1048,56 @@ test("keeps the Saved reminder while the return bar moves to the thread", async 
   expect(within(thread).getByRole("button", back)).not.toBe(initial);
   expect(initial.isConnected).toBe(false);
   expect(screen.getByText(copy)).toBe(reminder);
+
+  const panes = thread.closest(".channels-panes");
+  const draft = thread.querySelector(".draft-wrap");
+  if (!panes || !draft) throw Error("Missing thread composer");
+  const suggestions = document.createElement("div");
+  suggestions.className = "draft-command-popup";
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+    275,
+  );
+  vi.spyOn(suggestions, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 79, 390, 127),
+  );
+  vi.spyOn(draft, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 206, 390, 69),
+  );
+  panes.append(suggestions);
+  const replyBox = within(thread).getByRole("textbox");
+  replyBox.focus();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.keyDown(window, {
+      code: "KeyG",
+      metaKey: usesMacOSOverlay,
+      ctrlKey: !usesMacOSOverlay,
+    });
+    measureFeedbackSafeArea(24);
+    const deferredReminder = screen.getByText(copy);
+    vi.spyOn(deferredReminder, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 140, 124),
+    );
+    await act(async () => fireEvent.scroll(draft));
+    expect(
+      document.documentElement.hasAttribute("data-feedback-obscured"),
+    ).toBe(true);
+    expect(document.activeElement).toBe(replyBox);
+    await act(async () => vi.advanceTimersByTime(2700));
+    expect(screen.getByText(copy)).toBe(deferredReminder);
+
+    await act(async () => suggestions.remove());
+    expect(
+      document.documentElement.hasAttribute("data-feedback-obscured"),
+    ).toBe(false);
+    await act(async () => vi.advanceTimersByTime(2599));
+    expect(screen.getByText(copy)).toBe(deferredReminder);
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(screen.queryByText(copy)).toBeNull();
+  } finally {
+    suggestions.remove();
+    vi.useRealTimers();
+  }
   account.setPosition(position);
   expect(screen.queryByText(copy)).toBeNull();
 });
@@ -1901,7 +1952,14 @@ test.each([true, false])(
       .getByText(reply.message)
       .closest<HTMLElement>(".thread-feed");
     if (!feed) throw Error("Missing reopened thread feed");
+    let top = 0;
     Object.defineProperties(feed, {
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, feed.scrollHeight - feed.clientHeight);
+        },
+      },
       clientHeight: { get: () => 300 },
       scrollHeight: {
         get: () => (reopened.queryByText(incoming.message) ? 1175 : 900),
@@ -1926,7 +1984,9 @@ test.each([true, false])(
           ?.querySelector("[data-post-id]")
           ?.getAttribute("data-post-id"),
       ).toBe(incoming.id);
-      expect(feed.scrollTop).toBe(600);
+      expect(feed.scrollTop).toBe(
+        buildPlatform.targetPlatform === "darwin" ? 875 : 600,
+      );
     } finally {
       visibility.mockRestore();
     }
@@ -4661,8 +4721,10 @@ test("the search result keeps one action with the confirmed display name, and hi
   const result = await within(panel).findByRole("button", {
     name: /@Vera Visible, @unknown: winter release/,
   });
-  expect(result.querySelector("button, a, [tabindex]")).toBeNull();
-  expect(result.querySelector("mark")?.textContent).toBe("@Vera Visible");
+  const row = result.closest("li");
+  if (!row) throw Error("Missing message result row");
+  expect([...row.querySelectorAll("button, a, [tabindex]")]).toEqual([result]);
+  expect(row.querySelector("mark")?.textContent).toBe("@Vera Visible");
   expect(
     account.refreshSavedProfiles.mock.calls
       .map(([query]) => query.usernames)
@@ -5850,6 +5912,229 @@ function inboxRow(
   });
   return source;
 }
+
+test("the Threads row and header menus copy the same root permalink", async () => {
+  const write = fixtureClipboard();
+  const account = mount(true);
+  const source = unreadInbox(account);
+  const url = `https://chat.example.test/team/chat/winter/pl/${source.id}`;
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const entry = await screen.findByRole("button", {
+    name: /Review this build/,
+  });
+  const row = entry.closest("li");
+  if (!row) throw Error("Missing discussion row");
+  const rowActions = within(row).getByRole("button", {
+    name: "Discussion actions",
+  });
+  const copyFrom = async (opener: HTMLElement, result: string) => {
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog", { name: "Discussion actions" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Copy link" }));
+    await screen.findByText(result);
+    expect(dialog.isConnected).toBe(false);
+    expect(document.activeElement).toBe(opener);
+  };
+  await copyFrom(rowActions, "Thread link copied.");
+  expect(write).toHaveBeenCalledExactlyOnceWith(url);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+
+  fireEvent.click(entry);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText("Unread proof");
+  const draft = pane.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(draft, { target: { value: "Keep the reply draft" } });
+  const headerActions = pane.getByRole("button", {
+    name: "Discussion actions",
+  });
+  write.mockRejectedValueOnce(Error("Clipboard denied"));
+  await copyFrom(headerActions, "Couldn’t copy the link.");
+  await copyFrom(headerActions, "Thread link copied.");
+  expect(write.mock.calls).toEqual([[url], [url], [url]]);
+  expect(draft.value).toBe("Keep the reply draft");
+});
+
+test("a thread opened from a flat channel copies the root link from its header", async () => {
+  const write = fixtureClipboard();
+  const account = mount(false);
+  const row = (await screen.findByText(reply.message)).closest("article");
+  if (!row) throw Error("Missing reply row");
+  fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const opener = await pane.findByRole("button", {
+    name: "Discussion actions",
+  });
+  const menuName = { name: "Discussion actions" };
+  opener.focus();
+  await userEvent.keyboard("{Enter>2/}");
+  expect(write).not.toHaveBeenCalled();
+  const dialog = within(screen.getByRole("dialog", menuName));
+  const copy = dialog.getByRole("button", { name: "Copy link" });
+  expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+  expect(document.activeElement).toBe(copy);
+  await userEvent.keyboard("{Enter>3/}");
+  await screen.findByText("Thread link copied.");
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    `https://chat.example.test/team/chat/winter/pl/${root.id}`,
+  );
+  expect(account.readFollowedThreadState).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", menuName)).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
+
+test("the thread header copies the root link while a read mark is pending or unavailable", async () => {
+  const write = fixtureClipboard();
+  const account = mount(true);
+  const mark =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValue(mark.promise);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(root.message);
+  const actions = await pane.findByRole("button", {
+    name: "Discussion actions",
+  });
+  await waitFor(() =>
+    expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+  );
+  const copy = async () => {
+    fireEvent.click(actions);
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Discussion actions" }),
+    );
+    expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Copy link" }));
+    await screen.findByText("Thread link copied.");
+    await waitFor(() => expect(document.activeElement).toBe(actions));
+  };
+  await copy();
+  await act(async () => mark.reject(new TypeError("No response")));
+  await copy();
+  const url = `https://chat.example.test/team/chat/winter/pl/${root.id}`;
+  expect(write.mock.calls).toEqual([[url], [url]]);
+});
+
+test.runIf(isAndroid)(
+  "restoring clipboard permission leaves a copy-only discussion menu closed",
+  async () => {
+    let report!: (allowed: boolean) => void;
+    vi.mocked(clipboardPolicy.observeClipboardAllowed).mockImplementation(
+      (changed) => {
+        report = changed;
+        changed(true);
+        return () => {};
+      },
+    );
+    mount(true, false);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const options = { name: "Discussion actions" };
+    fireEvent.click(await pane.findByRole("button", options));
+    const dialog = within(screen.getByRole("dialog", options));
+    expect(dialog.getByRole("button", { name: "Copy link" })).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+    act(() => report(false));
+    expect(pane.queryByRole("button", options)).toBeNull();
+    expect(screen.queryByRole("dialog", options)).toBeNull();
+    act(() => report(true));
+    const restored = pane.getByRole("button", options);
+    expect(restored.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("dialog", options)).toBeNull();
+    fireEvent.click(restored);
+    expect(
+      within(screen.getByRole("dialog", options)).getByRole("button", {
+        name: "Copy link",
+      }),
+    ).toBeTruthy();
+  },
+);
+
+test.runIf(isAndroid)(
+  "the Threads row honors Android clipboard policy",
+  async () => {
+    const write = fixtureClipboard();
+    const allow = holdClipboardRead();
+    const account = mount(true);
+    inboxRow(account);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const opener = await screen.findByRole("button", {
+      name: "Discussion actions",
+    });
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    await act(async () => allow(false));
+    await screen.findByText("Couldn’t copy the link.");
+    expect(write).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(opener);
+  },
+);
+
+test
+  .runIf(isAndroid)
+  .each(["reopening the menu", "restoring clipboard access"])(
+  "%s lets the thread menu copy while an earlier policy read is pending",
+  async (change) => {
+    let report!: (allowed: boolean) => void;
+    vi.mocked(clipboardPolicy.observeClipboardAllowed).mockImplementation(
+      (changed) => {
+        report = changed;
+        changed(true);
+        return () => {};
+      },
+    );
+    const write = fixtureClipboard();
+    const releaseFirst = holdClipboardRead();
+    const releaseSecond = holdClipboardRead();
+    const account = mount(true);
+    inboxRow(account);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const options = { name: "Discussion actions" };
+    const opener = await screen.findByRole("button", options);
+    const copy = { name: "Copy link" };
+    fireEvent.click(opener);
+    const first = within(screen.getByRole("dialog", options));
+    fireEvent.click(first.getByRole("button", copy));
+    if (change === "reopening the menu") {
+      fireEvent.click(first.getByRole("button", { name: "Close" }));
+      fireEvent.click(opener);
+    } else {
+      act(() => report(false));
+      expect(first.queryByRole("button", copy)).toBeNull();
+      act(() => report(true));
+    }
+    const second = within(screen.getByRole("dialog", options));
+    const command = second.getByRole("button", copy);
+    fireEvent.click(command);
+    expect(clipboardPolicy.readClipboardAllowed).toHaveBeenCalledTimes(2);
+
+    await act(async () => releaseFirst(true));
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.click(command);
+    expect(clipboardPolicy.readClipboardAllowed).toHaveBeenCalledTimes(2);
+
+    await act(async () => releaseSecond(true));
+    await screen.findByText("Thread link copied.");
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      `https://chat.example.test/team/chat/winter/pl/${secondRoot.id}`,
+    );
+    expect(document.activeElement).toBe(opener);
+  },
+);
 
 test("the thread heading opens its channel from Channels and Threads", async () => {
   const account = mount(true);
@@ -8079,7 +8364,7 @@ test.each(["rendered empty page", "no saved page"] as const)(
 );
 
 test.each(["channel", "thread"] as const)(
-  "a hidden workspace preserves its reading row and unread state in the %s",
+  "a hidden workspace restores its reading position and unread divider in the %s",
   async (surface) => {
     const visibility = vi.spyOn(document, "visibilityState", "get");
     visibility.mockReturnValue("visible");
@@ -8160,8 +8445,9 @@ test.each(["channel", "thread"] as const)(
       expect(room.getByText(earlier.textContent ?? "").closest("article")).toBe(
         row,
       );
-      expect(pane.scrollTop).toBe(600);
-      expect(row.getBoundingClientRect().top).toBe(30);
+      const follows = thread && buildPlatform.targetPlatform === "darwin";
+      expect(pane.scrollTop).toBe(follows ? 880 : 600);
+      if (!follows) expect(row.getBoundingClientRect().top).toBe(30);
       expect(room.getByRole("separator", { name: separator })).toBe(divider);
       expect(draft.value).toBe("Keep the reading draft");
     } finally {
@@ -8295,12 +8581,22 @@ test.each([
   },
 );
 
-test("a reopened inbox thread follows only its mounted end after resuming", async () => {
+test.each([0, 10, 40])(
+  "a reopened inbox thread resumes from %i px above its mounted end",
+  checkResumedThread,
+);
+
+async function checkResumedThread(distance: number) {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const visibility = vi.spyOn(document, "visibilityState", "get");
   visibility.mockReturnValue("visible");
   const { account, deliver } = liveWorkspace();
   const first = inboxRow(account);
-  const other = { ...first, id: "y".repeat(26), message: "Another inbox row" };
+  const other = {
+    ...first,
+    id: "y".repeat(26),
+    message: "Another inbox row",
+  };
   const fixture = (
     await account.readFollowedThreads({ teamId: team.id, unread: false })
   ).items[0];
@@ -8432,6 +8728,14 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
     const feed = reopened.getByRole("region", { name: "Replies" });
     measure(feed, row);
     await act(async () => undefined);
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
+    );
+    feed.scrollTop = 600 - distance;
+    fireEvent.scroll(feed);
+    focus.mockReturnValue(false);
+    fireEvent(window, new Event("blur"));
+    account.markFollowedThreadRead.mockClear();
     visibility.mockReturnValue("hidden");
     fireEvent(document, new Event("visibilitychange"));
     received = [start, hidden];
@@ -8448,10 +8752,12 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
         .item(feed.querySelectorAll(".thread-reply [data-post-id]").length - 1)
         ?.getAttribute("data-post-id"),
     ).toBe(pending.pendingId);
-    expect(feed.scrollTop).toBe(600);
+    expect(feed.scrollTop).toBe(600 - distance);
     visibility.mockReturnValue("visible");
     fireEvent(document, new Event("visibilitychange"));
-    expect(feed.scrollTop).toBe(600);
+    const follows = buildPlatform.targetPlatform === "darwin" && distance <= 10;
+    expect(feed.scrollTop).toBe(follows ? 875 : 600 - distance);
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     received = [...received, restored];
     await deliver({
       ...liveReply,
@@ -8460,12 +8766,12 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
       postId: restored.id,
     });
     await reopened.findByText(restored.message);
-    expect(feed.scrollTop).toBe(600);
-    expect(row.getBoundingClientRect().top).toBe(30);
+    expect(feed.scrollTop).toBe(follows ? 1150 : 600 - distance);
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    if (!follows) expect(row.getBoundingClientRect().top).toBe(30 + distance);
+    focus.mockReturnValue(true);
+    fireEvent(window, new Event("focus"));
     // A later pending row remains last while the new signed reply is inserted before it.
-    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
-      (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
-    );
     feed.scrollTop = feed.scrollHeight - feed.clientHeight - 9;
     fireEvent.scroll(feed);
     received = [...received, following];
@@ -8479,8 +8785,9 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
     expect(feed.scrollTop).toBe(1425);
   } finally {
     visibility.mockRestore();
+    focus.mockRestore();
   }
-});
+}
 
 test("a tall latest channel retains its signed tail during and after minimization", async () => {
   const visibility = vi.spyOn(document, "visibilityState", "get");
@@ -10095,7 +10402,168 @@ test("a reconciled reply omitted from the next covered range cannot announce its
   expect(thread.queryByText("New reply below.")).toBeNull();
 });
 
-test("a first confirmed reply count preserves the visible reply at the top of the thread", async () => {
+test.each(["accepted", "refused"] as const)(
+  "the first outgoing reply and its count appear together before it is %s",
+  async (outcome) => {
+    const { account, openThread, target } = liveWorkspace();
+    const empty = {
+      ...page,
+      root: { ...root, replyCount: 0, lastReplyAt: 0 },
+      replies: [],
+    };
+    account.readThreadPage.mockResolvedValue(empty);
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const thread = within(await openThread());
+    const feed = thread.getByRole("region", { name: "Replies" });
+    const replies = within(feed);
+    const count = () => feed.querySelector(".thread-count")?.textContent;
+    await thread.findByText("No replies yet.");
+    expect(count()).toBeUndefined();
+
+    const answer = { ...reply, message: "First outgoing answer" };
+    const pending: PendingPost = {
+      pendingId: "local-first-thread-reply",
+      channelId: general,
+      rootId: root.id,
+      sequence: 1,
+      createdAt: answer.createAt,
+      previousLogin: false,
+      attempt: 1,
+      refusal: null,
+      confirmedPostId: null,
+      files: [],
+      message: answer.message,
+    };
+    const refusal = { status: 403, code: "fixture", message: "Not allowed" };
+    const completion = deferred<
+      | { kind: "accepted"; post: typeof answer; matched: boolean }
+      | { kind: "refused"; refusal: typeof refusal }
+    >();
+    const attempt = {
+      startedAt: performance.now(),
+      finished: new AbortController().signal,
+    };
+    vi.spyOn(
+      account.accountConnection,
+      "getOutgoingPostState",
+    ).mockImplementation((post) => outgoingRowState(post, attempt, true));
+    account.submitDraft.mockImplementation(async () => {
+      account.readPendingPosts.mockResolvedValue([pending]);
+      return {
+        kind: "sending",
+        post: pending,
+        draft: { message: "", revision: "sent", clearedBySubmission: true },
+        completion: completion.promise,
+      };
+    });
+    const editor = thread.getByRole("textbox", { name: "Reply in thread…" });
+    const send = thread.getByRole("button", { name: "Send message" });
+    fireEvent.change(editor, { target: { value: answer.message } });
+    fireEvent.click(send);
+    await waitFor(() => expect(account.submitDraft).toHaveBeenCalledOnce());
+    fireEvent.focus(window);
+    const row = (await replies.findByText(answer.message)).closest("article");
+    expect(row?.getAttribute("data-outgoing")).toBe("sending");
+    expect(count()).toBe("1 reply");
+
+    account.readPendingPosts.mockResolvedValue([
+      outcome === "accepted"
+        ? { ...pending, confirmedPostId: answer.id }
+        : { ...pending, refusal },
+    ]);
+    await act(async () => {
+      completion.resolve(
+        outcome === "accepted"
+          ? { kind: "accepted", post: answer, matched: true }
+          : { kind: "refused", refusal },
+      );
+      fireEvent.focus(window);
+    });
+    expect(replies.getByText(answer.message).closest("article")).toBe(row);
+    expect(row?.getAttribute("data-outgoing")).toBe(
+      outcome === "accepted" ? "delivered" : "refused",
+    );
+    expect(count()).toBe(outcome === "accepted" ? "1 reply" : undefined);
+
+    if (outcome === "accepted") {
+      const firstReceipt = { ...pending, confirmedPostId: answer.id };
+      const second = {
+        ...answer,
+        id: "j".repeat(26),
+        message: "Second outgoing answer",
+        createAt: answer.createAt + 1,
+      };
+      const nextPending = {
+        ...pending,
+        pendingId: "local-second-thread-reply",
+        sequence: 2,
+        createdAt: second.createAt,
+        message: second.message,
+      };
+      const nextCompletion = deferred<{
+        kind: "accepted";
+        post: typeof second;
+        matched: boolean;
+      }>();
+      account.submitDraft.mockImplementationOnce(async () => {
+        account.readPendingPosts.mockResolvedValue([nextPending, firstReceipt]);
+        return {
+          kind: "sending",
+          post: nextPending,
+          draft: {
+            message: "",
+            revision: "sent-again",
+            clearedBySubmission: true,
+          },
+          completion: nextCompletion.promise,
+        };
+      });
+      fireEvent.change(editor, { target: { value: second.message } });
+      fireEvent.click(send);
+      await waitFor(() => expect(account.submitDraft).toHaveBeenCalledTimes(2));
+      fireEvent.focus(window);
+      const secondRow = (await replies.findByText(second.message)).closest(
+        "article",
+      );
+      expect(secondRow?.getAttribute("data-outgoing")).toBe("sending");
+      expect(count()).toBe("2 replies");
+
+      account.readPendingPosts.mockResolvedValue([
+        { ...nextPending, confirmedPostId: second.id },
+        firstReceipt,
+      ]);
+      await act(async () => {
+        nextCompletion.resolve({
+          kind: "accepted",
+          post: second,
+          matched: true,
+        });
+        fireEvent.focus(window);
+      });
+      expect(secondRow?.getAttribute("data-outgoing")).toBe("delivered");
+      expect(count()).toBe("2 replies");
+
+      account.readThreadPage.mockResolvedValue({
+        ...empty,
+        root: { ...empty.root, replyCount: 1, lastReplyAt: answer.createAt },
+        replies: [second, answer],
+      });
+      const current = target();
+      await act(async () =>
+        current.apply({ kind: "reconcile" }, current.signal),
+      );
+      expect(replies.getByText(answer.message).closest("article")).toBe(row);
+      expect(row?.hasAttribute("data-outgoing")).toBe(false);
+      expect(replies.getByText(second.message).closest("article")).toBe(
+        secondRow,
+      );
+      expect(secondRow?.hasAttribute("data-outgoing")).toBe(false);
+      expect(count()).toBe("2 replies");
+    }
+  },
+);
+
+test("an updated server reply count preserves the visible reply at the top of the thread", async () => {
   const { account, target } = liveWorkspace();
   const source = inboxRow(account);
   const fixture = (
@@ -10131,6 +10599,7 @@ test("a first confirmed reply count preserves the visible reply at the top of th
   const pane = thread.getByRole("region", { name: "Replies" });
   const row = (await thread.findByText(answer.message)).closest("article");
   if (!row) throw Error("Missing reply row");
+  expect(pane.querySelector(".thread-count")?.textContent).toBe("1 reply");
   Object.defineProperties(pane, {
     clientHeight: { value: 200 },
     scrollHeight: { value: 700 },
@@ -10142,7 +10611,11 @@ test("a first confirmed reply count preserves the visible reply at the top of th
     () =>
       new DOMRect(
         0,
-        90 + (pane.querySelector(".thread-count") ? 26 : 0) - pane.scrollTop,
+        90 +
+          (pane.querySelector(".thread-count")?.textContent === "2 replies"
+            ? 26
+            : 0) -
+          pane.scrollTop,
         390,
         40,
       ),
@@ -12118,6 +12591,7 @@ test.each(["received", "disconnected", "absent", "cancelled"])(
 );
 
 test("offline reactions retain the stored count without issuing a request", async () => {
+  fixtureClipboard();
   const account = mount(true, false, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [fixtureReaction(root.id, "heart")],
@@ -12125,10 +12599,22 @@ test("offline reactions retain the stored count without issuing a request", asyn
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing offline message");
   const heart = within(row).getByRole("button", { name: /^Reaction heart, 1/ });
+  const warning = "Offline. The reaction won’t change.";
   fireEvent.click(heart);
-  expect(
-    await screen.findByText("Offline. The reaction won’t change."),
-  ).toBeTruthy();
+  const first = await screen.findByText(warning);
+  expect(first.hasAttribute("data-feedback-covered")).toBe(false);
+  fireEvent.click(await rowActions(root.message));
+  fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+  await screen.findByText("Message link copied.");
+  await waitFor(() =>
+    expect(first.hasAttribute("data-feedback-covered")).toBe(true),
+  );
+  fireEvent.click(heart);
+  await waitFor(() =>
+    expect(
+      screen.getByText(warning).hasAttribute("data-feedback-covered"),
+    ).toBe(false),
+  );
   expect(heart.getAttribute("aria-pressed")).toBe("true");
   expect(account.readPostReactions).not.toHaveBeenCalled();
   expect(account.removeOwnReaction).not.toHaveBeenCalled();
@@ -20518,6 +21004,24 @@ test.skipIf(!usesMacOSOverlay)(
         })
       ).value,
     ).toBe("A parked reply draft");
+  },
+);
+
+test.skipIf(buildPlatform.targetPlatform !== "linux")(
+  "Linux opens Channels with decorative desktop and compact marks before search",
+  async () => {
+    mount(true);
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    const bar = document.querySelector(".channels-bar");
+    const logo = bar?.querySelector(".channels-linux-lockup");
+    expect(logo?.getAttribute("src")).toContain("lockup-small.svg");
+    expect(logo?.getAttribute("alt")).toBe("");
+    expect(logo?.nextElementSibling?.getAttribute("src")).toContain(
+      "ummka-small.svg",
+    );
+    expect(logo?.nextElementSibling?.getAttribute("alt")).toBe("");
+    expect(logo?.closest("button, a, [tabindex]")).toBeNull();
+    expect(bar?.hasAttribute("data-tauri-drag-region")).toBe(false);
   },
 );
 

@@ -574,3 +574,102 @@ test("distinguishes escaped and structural pipes in a long row without changing 
     paragraph(text("After")),
   ]);
 });
+
+test("projects authored Mattermost hashtags without swallowing punctuation or other Markdown", () => {
+  const tag = (text: string) => ({ kind: "hashtag", text });
+  expect(doc("(#Релиз_2.я-3!)/#東京. word#hidden #123 #a")).toEqual([
+    paragraph(
+      text("("),
+      tag("#Релиз_2.я-3"),
+      text("!)/"),
+      tag("#東京"),
+      text(". word#hidden #123 #a"),
+    ),
+  ]);
+  expect(
+    doc("**#Tag** \\#escaped `#code` [#label](https://example.test/#fragment)"),
+  ).toEqual([
+    paragraph(
+      { kind: "strong", children: [tag("#Tag")] },
+      text(" #escaped "),
+      { kind: "code", text: "#code" },
+      text(" "),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.test/#fragment" },
+        children: [text("#label")],
+      },
+    ),
+  ]);
+  expect(publishedHeadingDocument("План #Релиз.")).toEqual([
+    text("План "),
+    tag("#Релиз"),
+    text("."),
+  ]);
+});
+
+test("a bare email prefixed with a hash is one search term in published text", () => {
+  for (const address of [
+    "test@example.com",
+    "first+last@example.com",
+    "почта@домен.рф",
+  ]) {
+    const tag = "#" + address;
+    expect(doc("See " + tag + ".")).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "hashtag",
+          text: tag,
+          ...(address.includes("example.com") ? { mail: address } : {}),
+        },
+        text("."),
+      ),
+    ]);
+    expect(publishedHeadingDocument("See " + tag + ".")).toEqual([
+      text("See "),
+      { kind: "hashtag", text: tag },
+      text("."),
+    ]);
+  }
+  for (const source of [
+    "\\#test@example.com",
+    "word#test@example.com",
+    "#<test@example.com>",
+    "`#test@example.com`",
+    "[#test@example.com](https://example.test)",
+  ]) {
+    expect(JSON.stringify(doc(source))).not.toContain('"kind":"hashtag"');
+  }
+});
+
+test("links only whole authored hashtags at visible text boundaries", () => {
+  for (const source of [
+    "#road\\@example.org",
+    "#road&#64;example.org",
+    "#road\\+foo@example.org",
+    "#road&#64;example&#46;org",
+  ]) {
+    expect(JSON.stringify(doc(source))).not.toContain('"kind":"hashtag"');
+  }
+  for (const prefix of ["&#65;", "\\_"]) {
+    const address = "test@example.com";
+    const nodes = doc(prefix + "#" + address);
+    expect(nodes).toEqual([
+      paragraph(text((prefix === "&#65;" ? "A" : "_") + "#"), {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:" + address },
+        children: [text(address)],
+      }),
+    ]);
+  }
+  expect(doc("#road\\-map #road\\_map &#65;#hidden &#x41;#hidden")).toEqual([
+    paragraph(text("#road-map #road_map A#hidden A#hidden")),
+  ]);
+  expect(doc("#road-&#109;ap #road._&#x4d;ap")).toEqual([
+    paragraph(text("#road-map #road._Map")),
+  ]);
+  expect(doc("&#40;#road:next")).toEqual([
+    paragraph(text("("), { kind: "hashtag", text: "#road" }, text(":next")),
+  ]);
+});

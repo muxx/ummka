@@ -1349,6 +1349,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: POINT_TARGET_OBJECTS,
     },
+    // Format 87 adds the post avatar status preference to strict settings JSON.
+    Migration {
+        statements: &[],
+        objects: POINT_TARGET_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");

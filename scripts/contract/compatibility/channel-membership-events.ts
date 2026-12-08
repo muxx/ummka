@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { readChannelMemberCandidates } from "../../../src/mattermost/channel-member-directory.ts";
+import { changeChannelMember } from "../../../src/mattermost/channel-membership-write.ts";
 import { readOwnChannelMembership } from "../../../src/mattermost/own-channel-membership.ts";
 import {
   ChannelsApi,
   Configuration,
   PostsApi,
   ResponseError,
+  UsersApi,
 } from "../../../vendor/mattermost/index.js";
 import { type FixtureFrame, resumeUntil, subscribe } from "./event-stream.ts";
 
@@ -48,10 +51,117 @@ export async function checkChannelMembershipEvents(
       accessToken: user.token,
     });
   const api = (user: Member) => new ChannelsApi(config(user));
+  const directory = new UsersApi(config(observer));
+  const candidates = { inTeam: teamId, notInChannel: open, perPage: 1 };
+  const firstPage = await directory.getUsers({ ...candidates, page: 0 });
+  assert.ok(firstPage[0]?.id);
+  const nextPage = await directory.getUsers({
+    ...candidates,
+    page: 1,
+    cursorId: firstPage[0].id,
+  });
+  assert.ok(nextPage[0]?.id);
+  assert.notEqual(nextPage[0].id, firstPage[0].id);
+  assert.deepEqual(
+    nextPage,
+    await directory.getUsers({ ...candidates, page: 1 }),
+  );
+  console.log(
+    `Mattermost ${version} verified candidate offset paging with the signed cursor parameter.`,
+  );
+
   await api(subject).addChannelMember({
     channelId: control,
     addChannelMemberRequest: { userId: subject.id },
   });
+  const address = { channelId: control, userId: subject.id };
+  const membership = () => api(observer).getChannelMember(address);
+  const explicitRole = "fixture_channel_member";
+  const setupRoles = await fetch(
+    `${base}/api/v4/channels/${control}/members/${subject.id}/roles`,
+    {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${observer.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ roles: `channel_user ${explicitRole}` }),
+    },
+  );
+  assert.equal(setupRoles.status, 200);
+  assert.equal((await setupRoles.json()).status, "OK");
+  const initial = await membership();
+  assert.equal(initial.schemeUser, true);
+  assert.equal(initial.schemeAdmin, false);
+  assert.equal(initial.explicitRoles, explicitRole);
+  const roles = (schemeAdmin: boolean) => ({
+    ...address,
+    updateChannelMemberSchemeRolesRequest: { schemeUser: true, schemeAdmin },
+  });
+  await assert.rejects(
+    api(subject).updateChannelMemberSchemeRoles(roles(true)),
+    (error) => error instanceof ResponseError && error.response.status === 403,
+  );
+  const denied = await membership();
+  assert.equal(denied.schemeUser, initial.schemeUser);
+  assert.equal(denied.schemeGuest, initial.schemeGuest);
+  assert.equal(denied.schemeAdmin, initial.schemeAdmin);
+  assert.equal(denied.explicitRoles, initial.explicitRoles);
+  for (const schemeAdmin of [true, false]) {
+    const confirmation = await api(observer).updateChannelMemberSchemeRolesRaw(
+      roles(schemeAdmin),
+    );
+    assert.equal(confirmation.raw.status, 200);
+    assert.equal((await confirmation.value()).status, "OK");
+    const updated = await membership();
+    assert.equal(updated.schemeUser, true);
+    assert.equal(updated.schemeAdmin, schemeAdmin);
+    assert.equal(updated.explicitRoles, initial.explicitRoles);
+  }
+  console.log(
+    `Mattermost ${version} verified promotion, demotion and refusal to change channel roles without permission.`,
+  );
+  const query = { kind: "page" as const, page: 0 };
+  const membershipCandidates = () =>
+    readChannelMemberCandidates(config(observer), teamId, open, query);
+  const target = { channelId: open, userId: subject.id };
+  assert.ok(
+    (await membershipCandidates()).profiles.some(({ id }) => id === subject.id),
+  );
+  assert.deepEqual(
+    await changeChannelMember(api(observer), observer.id, target, {
+      kind: "add",
+    }),
+    { kind: "applied" },
+  );
+  assert.ok(
+    !(await membershipCandidates()).profiles.some(
+      ({ id }) => id === subject.id,
+    ),
+  );
+  assert.deepEqual(
+    await changeChannelMember(api(observer), observer.id, target, {
+      kind: "role",
+      admin: true,
+    }),
+    { kind: "applied" },
+  );
+  assert.equal(
+    (await api(observer).getChannelMember(target)).schemeAdmin,
+    true,
+  );
+  assert.deepEqual(
+    await changeChannelMember(api(observer), observer.id, target, {
+      kind: "remove",
+    }),
+    { kind: "applied" },
+  );
+  assert.ok(
+    (await membershipCandidates()).profiles.some(({ id }) => id === subject.id),
+  );
+  console.log(
+    `Mattermost ${version} verified signed candidate scope and channel member writes.`,
+  );
   const streams = [subject, observer].map((user) =>
     subscribe(base, user.token, "", 0),
   );

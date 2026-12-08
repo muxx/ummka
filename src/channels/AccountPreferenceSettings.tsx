@@ -15,6 +15,7 @@ export const accountPreferenceNames = {
   ru: {
     clock: "Время",
     nameFormat: "Имена людей",
+    postPresence: "Статус на аватарах",
     send: "Отправка",
     collapsePreviews: "Изображения",
     linkPreviews: "Предпросмотр ссылок",
@@ -23,6 +24,7 @@ export const accountPreferenceNames = {
   en: {
     clock: "Time",
     nameFormat: "Teammate names",
+    postPresence: "Show online availability on profile images",
     send: "Send messages",
     collapsePreviews: "Images",
     linkPreviews: "Link previews",
@@ -102,11 +104,13 @@ export function AccountPreferenceSettings({
     });
   }
   function toggle(
-    kind: "quickReactions" | "linkPreviews",
+    kind: "quickReactions" | "linkPreviews" | "postPresence",
     title: string,
     checked: boolean,
+    help?: string,
   ) {
     const unavailable = disabled(kind);
+    const helpId = help ? `${offlineId}-${kind}` : undefined;
     return (
       <label
         className="settings-check"
@@ -116,13 +120,19 @@ export function AccountPreferenceSettings({
           type="checkbox"
           checked={checked}
           aria-disabled={unavailable || undefined}
-          aria-describedby={reason && offlineId}
+          aria-label={title}
+          aria-describedby={
+            [helpId, reason && offlineId].filter(Boolean).join(" ") || undefined
+          }
           onChange={(event) => {
             if (!unavailable)
               save({ kind, value: event.target.checked }, title);
           }}
         />
-        {title}
+        <span>
+          <span>{title}</span>
+          {help && <small id={helpId}>{help}</small>}
+        </span>
       </label>
     );
   }
@@ -255,6 +265,12 @@ export function AccountPreferenceSettings({
               "Set by your server administrator",
             )
           : undefined,
+      )}
+      {toggle(
+        "postPresence",
+        names.postPresence,
+        display.showPostPresence !== false,
+        label("В сети, отошёл, не беспокоить", "Online, away, do not disturb"),
       )}
       {select(
         "clock",

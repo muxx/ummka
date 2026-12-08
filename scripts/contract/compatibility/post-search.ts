@@ -28,8 +28,8 @@ export async function checkPostSearch(
     owner.createPost({
       createPostRequest: { channelId: id, message: terms + " " + text },
     });
-  const first = await write(channelId, "first"),
-    second = await write(other.id, "second");
+  const first = await write(channelId, "first #ummkarelease"),
+    second = await write(other.id, "second ummkarelease");
   assert.ok(first.id && second.id);
   const params = {
     terms,
@@ -80,6 +80,15 @@ export async function checkPostSearch(
     includeDeletedChannels: false,
     timeZoneOffsetSeconds: 0,
   };
+  const tagged = await account.readPostSearchPage({
+    ...query,
+    teamId,
+    terms: "#ummkarelease",
+  });
+  assert.deepEqual(
+    tagged.items.map((item) => item.id),
+    [first.id],
+  );
   const visible = await account.readPostSearchPage(query);
   assert.deepEqual(
     visible.items.map((item) => item.id),

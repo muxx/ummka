@@ -15,6 +15,8 @@ import { SidebarCategoryWithChannelsFromJSON, SidebarCategoryWithChannelsToJSON,
 import { StatusOKFromJSON, } from '../models/StatusOK.js';
 import { SubmitChannelJoinRequestRequestToJSON, } from '../models/SubmitChannelJoinRequestRequest.js';
 import { SubmitChannelJoinRequestResultFromJSON, } from '../models/SubmitChannelJoinRequestResult.js';
+import { UpdateChannelMemberSchemeRolesRequestToJSON, } from '../models/UpdateChannelMemberSchemeRolesRequest.js';
+import { UpdateChannelPrivacyRequestToJSON, } from '../models/UpdateChannelPrivacyRequest.js';
 import { ViewChannel200ResponseFromJSON, } from '../models/ViewChannel200Response.js';
 import { ViewChannelRequestToJSON, } from '../models/ViewChannelRequest.js';
 export class ChannelsApi extends runtime.BaseAPI {
@@ -1062,6 +1064,46 @@ export class ChannelsApi extends runtime.BaseAPI {
         const response = await this.submitChannelJoinRequestRaw(requestParameters, initOverrides);
         return await response.value();
     }
+    async updateChannelMemberSchemeRolesRequestOpts(requestParameters) {
+        if (requestParameters['channelId'] == null) {
+            throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling updateChannelMemberSchemeRoles().');
+        }
+        if (requestParameters['userId'] == null) {
+            throw new runtime.RequiredError('userId', 'Required parameter "userId" was null or undefined when calling updateChannelMemberSchemeRoles().');
+        }
+        if (requestParameters['updateChannelMemberSchemeRolesRequest'] == null) {
+            throw new runtime.RequiredError('updateChannelMemberSchemeRolesRequest', 'Required parameter "updateChannelMemberSchemeRolesRequest" was null or undefined when calling updateChannelMemberSchemeRoles().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/channels/{channel_id}/members/{user_id}/schemeRoles`;
+        urlPath = urlPath.replace('{channel_id}', encodeURIComponent(String(requestParameters['channelId'])));
+        urlPath = urlPath.replace('{user_id}', encodeURIComponent(String(requestParameters['userId'])));
+        return {
+            path: urlPath,
+            method: 'PUT',
+            headers: headerParameters,
+            query: queryParameters,
+            body: UpdateChannelMemberSchemeRolesRequestToJSON(requestParameters['updateChannelMemberSchemeRolesRequest']),
+        };
+    }
+    async updateChannelMemberSchemeRolesRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.updateChannelMemberSchemeRolesRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => StatusOKFromJSON(jsonValue));
+    }
+    async updateChannelMemberSchemeRoles(requestParameters, initOverrides) {
+        const response = await this.updateChannelMemberSchemeRolesRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async updateChannelNotifyPropsRequestOpts(requestParameters) {
         if (requestParameters['channelId'] == null) {
             throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling updateChannelNotifyProps().');
@@ -1100,6 +1142,42 @@ export class ChannelsApi extends runtime.BaseAPI {
     }
     async updateChannelNotifyProps(requestParameters, initOverrides) {
         const response = await this.updateChannelNotifyPropsRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async updateChannelPrivacyRequestOpts(requestParameters) {
+        if (requestParameters['channelId'] == null) {
+            throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling updateChannelPrivacy().');
+        }
+        if (requestParameters['updateChannelPrivacyRequest'] == null) {
+            throw new runtime.RequiredError('updateChannelPrivacyRequest', 'Required parameter "updateChannelPrivacyRequest" was null or undefined when calling updateChannelPrivacy().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/channels/{channel_id}/privacy`;
+        urlPath = urlPath.replace('{channel_id}', encodeURIComponent(String(requestParameters['channelId'])));
+        return {
+            path: urlPath,
+            method: 'PUT',
+            headers: headerParameters,
+            query: queryParameters,
+            body: UpdateChannelPrivacyRequestToJSON(requestParameters['updateChannelPrivacyRequest']),
+        };
+    }
+    async updateChannelPrivacyRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.updateChannelPrivacyRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => ChannelFromJSON(jsonValue));
+    }
+    async updateChannelPrivacy(requestParameters, initOverrides) {
+        const response = await this.updateChannelPrivacyRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async updateSidebarCategoriesForTeamForUserRequestOpts(requestParameters) {

@@ -273,6 +273,7 @@ export function useWorkspaceSearch(
   });
   const trigger = useRef<HTMLButtonElement>(null);
   const returnButton = useRef<HTMLButtonElement>(null);
+  const drawerHeading = useRef<HTMLHeadingElement>(null);
   const drawerEdit = useRef<HTMLButtonElement>(null);
   const drawerPlace = useRef<(() => RestoredSearchRow | null) | null>(null);
   const focusReturn = useRef(false);
@@ -594,6 +595,21 @@ export function useWorkspaceSearch(
         terms: `in:${searchChannelValue(room)} `,
       });
     },
+    fromHashtag(terms: string) {
+      // The same query keeps its mounted panel while its rows are replaced.
+      if (
+        entry?.query.terms === terms &&
+        entry.query.scope?.id === team.id &&
+        entry.query.kind === "posts"
+      )
+        drawerHeading.current?.focus({ preventScroll: true });
+      setCollapsed(false);
+      navigation.showResults?.();
+      void run(
+        { terms, scope: team, kind: "posts" },
+        { owner: "results", removed: [] },
+      );
+    },
     async fromCommand(
       terms: string,
       origin: AbortSignal,
@@ -679,6 +695,7 @@ export function useWorkspaceSearch(
           fold={() => fold(true)}
           place={drawerPlace}
           editButton={drawerEdit}
+          heading={drawerHeading}
           kind={entry.query.kind}
           pending={pending === "results"}
           issue={issues.results ?? null}

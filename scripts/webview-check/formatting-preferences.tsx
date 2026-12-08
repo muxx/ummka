@@ -181,6 +181,7 @@ export async function checkDesktopFormattingPreferences(
             registry.selected === ownerUrl,
             "Cold launch selected the wrong installation",
           );
+          await barrier("cold-start");
         } else {
           check(
             !registry.installations.includes(ownerUrl),

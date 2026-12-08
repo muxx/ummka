@@ -56,6 +56,8 @@ struct DisplayPreferences {
     collapse_previews: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     link_previews: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    show_post_presence: Option<bool>,
     use_military_time: bool,
     one_click_reactions_enabled: bool,
 }

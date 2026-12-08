@@ -39,10 +39,42 @@ export async function checkRowPermalink(
   deny = false,
   language: "en" | "ru" = "en",
 ) {
+  const { title, option, copied, denied } = labels[language];
+  const origin = within(row).getByRole("button", {
+    name: new RegExp(`^${title}(?: · .+)?$`),
+  });
+  await checkPermalink(
+    origin,
+    expected,
+    title,
+    option,
+    deny ? denied : copied,
+    deny,
+  );
+}
+
+export function checkThreadPermalink(origin: HTMLElement, expected: string) {
+  return checkPermalink(
+    origin,
+    expected,
+    "Discussion actions",
+    "Copy link",
+    "Thread link copied.",
+    false,
+  );
+}
+
+async function checkPermalink(
+  origin: HTMLElement,
+  expected: string,
+  title: string,
+  option: string,
+  feedback: string,
+  deny: boolean,
+) {
   // Intercept writes only inside this disposable document. Never access the system clipboard.
   if (typeof navigator.clipboard?.writeText !== "function")
     throw Error("The application WebView does not expose clipboard writes");
-  const { title, option, copied, denied } = labels[language];
   const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   const writes: string[] = [];
   Object.defineProperty(navigator, "clipboard", {
@@ -55,9 +87,6 @@ export async function checkRowPermalink(
     },
   });
   try {
-    const origin = within(row).getByRole("button", {
-      name: new RegExp(`^${title}(?: · .+)?$`),
-    });
     flushSync(() => fireEvent.click(origin));
     const menu = await within(document.body).findByRole("dialog", {
       name: title,
@@ -65,11 +94,13 @@ export async function checkRowPermalink(
     const action = within(menu).getByRole("button", { name: option });
     if (
       document.activeElement !==
-      menu.querySelector(".post-actions-options button")
+      menu.querySelector(
+        ".post-actions-options button, [data-sidebar-menu-option]",
+      )
     )
-      throw Error("The message menu did not focus its first action");
+      throw Error("The action menu did not focus its first action");
     flushSync(() => fireEvent.click(action));
-    await within(document.body).findByText(deny ? denied : copied);
+    await within(document.body).findByText(feedback);
     await waitFor(() => {
       if (
         writes.length !== 1 ||

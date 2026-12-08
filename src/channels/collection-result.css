@@ -1,17 +1,54 @@
-.collection-result {
+.post-excerpt-row {
+  box-sizing: border-box;
+  position: relative;
+}
+.post-excerpt-action {
   --focus-offset: -2px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.post-excerpt-label {
+  display: contents;
+}
+.post-excerpt-label :is(a, [data-tooltip], [data-post-timestamp]) {
+  position: relative;
+}
+.post-excerpt-label a {
+  color: var(--message-link);
 }
 
+:root[data-keyboard-navigation]
+  .collection-result
+  .collection-excerpt:focus-within,
+:root[data-keyboard-navigation]
+  .post-excerpt-row
+  .search-result-excerpt:focus-within,
+:root[data-keyboard-navigation]
+  .collection-result
+  .mention-result-copy
+  > small:focus-within {
+  display: block;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: break-word;
+}
 @media (hover: hover) {
-  .collection-result:not([aria-current="true"], [aria-disabled="true"]):hover {
+  .collection-result:not([data-current]):not([data-disabled]):hover {
     background-color: var(--row-hover);
   }
 }
 
-.collection-result[aria-current="true"] {
+.collection-result[data-current] {
   background-color: var(--row-selected);
 }
 
-.collection-result[aria-current="true"] .collection-result__heading {
+.collection-result[data-current] .collection-result__heading {
   font-weight: 710;
 }

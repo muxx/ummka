@@ -11,7 +11,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../vendor/mattermost/index.js";
 import { App } from "./App";
-import { isAndroid, isMobile } from "./build-platform";
+import { isAndroid, isMobile, targetPlatform } from "./build-platform";
 import { emptyNavigationDrafts } from "./channels/navigation-drafts.test-utils.ts";
 import * as privateSystem from "./channels/PrivateSystemMessages.tsx";
 import { workspaceCommandModifier } from "./channels/workspace-dom.test-utils.ts";
@@ -356,6 +356,30 @@ test.each([true, false])(
     expect(signInWithBrowser).not.toHaveBeenCalled();
   },
 );
+test.skipIf(targetPlatform !== "linux")(
+  "Linux retries a saved server after unlocking the keyring",
+  async () => {
+    launch
+      .mockImplementationOnce(async (selected) => {
+        selected?.(origin, [origin]);
+        throw "credential_storage_unavailable";
+      })
+      .mockResolvedValue({
+        status: "sign_in_required",
+        serverUrl: origin,
+        installations: [origin],
+      });
+    inspect.mockResolvedValue(profile);
+    render(<App language="en" />);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "keyring is running and unlocked",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("button", { name: /GitLab/ });
+    expect(launch).toHaveBeenCalledTimes(2);
+  },
+);
+
 test("retries a failed protected-store read before offering an empty address", async () => {
   launch
     .mockRejectedValueOnce("credential_storage_unavailable")
@@ -765,7 +789,7 @@ function offlineWorkspace() {
     selectJoinedTeam: vi.fn().mockResolvedValue(true),
     refreshCommandCatalog: vi.fn().mockResolvedValue(true),
     readStoredCommandCatalog: vi.fn().mockResolvedValue(null),
-    refreshJoinedTeams: vi.fn(),
+    refreshJoinedTeams: vi.fn().mockRejectedValue("network"),
     subscribeToWorkspacePreferences: vi.fn((_changed: () => void) => () => {}),
     readSavedComposerPreferences: async () => ({
       formattingBarHidden: { post: null, comment: null, edit: null },
@@ -1344,7 +1368,7 @@ test("a late profile read from the previous team does not replace the current qu
   expect(connection.selectSidebarChannel).not.toHaveBeenCalled();
 });
 
-test("restores the selected team, channel, messages and account actions without a network request", async () => {
+test("restores the selected team, channel, messages and account actions when the directory is unreachable", async () => {
   const fixture = offlineWorkspace();
   const { team, channelId, otherId, rooms, connection } = fixture;
   const view = render(<App language="en" />);
@@ -1420,7 +1444,7 @@ test("restores the selected team, channel, messages and account actions without 
   expect(fixture.selected).toBe(otherId);
   view.unmount();
   expect(connection.close).toHaveBeenCalledTimes(2);
-  expect(connection.refreshJoinedTeams).not.toHaveBeenCalled();
+  expect(connection.refreshJoinedTeams).toHaveBeenCalledTimes(2);
   expect(inspect).not.toHaveBeenCalled();
 });
 test("a failed explicit selection keeps the typed address available for retry", async () => {

@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../vendor/mattermost/index.js";
-import { isMobile } from "./build-platform";
+import { isMobile, targetPlatform } from "./build-platform";
 import { entryLanguage } from "./entry/language";
 import { ServerSignIn } from "./entry/ServerSignIn";
 import { getDeviceLaunchContext } from "./mattermost/device-launch";
@@ -63,6 +63,28 @@ function enter(address: string) {
   fireEvent.submit(form);
   return { field, form };
 }
+
+test.skipIf(targetPlatform !== "linux")(
+  "Linux explains how to unlock the desktop keyring",
+  async () => {
+    inspect.mockResolvedValue(profile);
+    vi.mocked(getDeviceLaunchContext).mockRejectedValueOnce(
+      "credential_storage_unavailable",
+    );
+    render(
+      <ServerSignIn
+        connect={connectInstallation}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    const { field } = enter("chat.example.org/Team");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("keyring is running and unlocked");
+    expect(alert.textContent).toContain("gnome-keyring");
+    expect(field.value).toBe("chat.example.org/Team");
+  },
+);
 
 test("opens offline in the preferred supported language", () => {
   expect(entryLanguage(["de", "ru-RU", "en"])).toBe("ru");
@@ -197,13 +219,16 @@ test.each([
         .map((item) => item.getAttribute("aria-label") ?? item.textContent),
     ).toEqual([
       "Change server address",
+      ...(targetPlatform === "linux" ? ["AD/LDAP username"] : []),
       "Office 365",
       "OpenID Connect",
       "SAML",
       "Google",
       "Cancel",
     ]);
-    expect(screen.getAllByText("Unavailable in Ummka")).toHaveLength(2);
+    expect(screen.getAllByText("Unavailable in Ummka")).toHaveLength(
+      targetPlatform === "linux" ? 1 : 2,
+    );
   },
 );
 

@@ -381,6 +381,155 @@ async function checkCompactSettings(host: HTMLElement, gear: HTMLElement) {
   }
 }
 
+export async function checkPostPresenceSetting(host: HTMLElement) {
+  const ui = within(host);
+  const authorAvatar = () => {
+    const post = ui.getByText("Town fixture message").closest("article");
+    const portrait = post?.querySelector(".message-author-avatar");
+    if (!post || !(portrait instanceof HTMLDivElement))
+      throw Error("Missing block-level message author avatar");
+    const bounds = () => {
+      const { x, y, width, height } = portrait.getBoundingClientRect();
+      const frame = post.getBoundingClientRect();
+      return [x - frame.x, y - frame.y, width, height] as const;
+    };
+    return { portrait, bounds };
+  };
+  const { portrait, bounds } = authorAvatar();
+  portrait.scrollIntoView({ block: "nearest" });
+  const click = (node: HTMLElement) => flushSync(() => fireEvent.click(node));
+  const checkSearch = async (enabled: boolean) => {
+    click(ui.getByRole("button", { name: /^Search$/u }));
+    const form = within(
+      await ui.findByRole("dialog", { name: "What are you looking for?" }),
+    );
+    flushSync(() =>
+      fireEvent.input(form.getByRole("combobox"), {
+        target: { value: "author availability fixture" },
+      }),
+    );
+    const submit = form.getByRole<HTMLButtonElement>("button", {
+      name: "Search",
+    });
+    await waitFor(() => {
+      if (submit.disabled)
+        throw Error("The presence fixture search is not ready");
+    });
+    click(submit);
+    const results = await ui.findByRole("complementary", {
+      name: "Search results",
+    });
+    const result = within(results);
+    const post = (
+      await result.findByRole("button", {
+        name: "Presence fixture peer message",
+      })
+    ).closest("li");
+    if (!post) throw Error("The presence fixture result is outside its list");
+    await within(post).findByText("fixture-presence-peer");
+    await waitFor(() => {
+      const peer = post.querySelector(".message-author-avatar");
+      if (
+        !peer ||
+        peer.getAttribute("data-presence") !== (enabled ? "online" : null)
+      )
+        throw Error("The peer badge disagrees with the account preference");
+      if (
+        results.closest(".search-drawer-layer")?.getAttribute("data-layout") ===
+          "screen" &&
+        portrait.hasAttribute("data-presence")
+      )
+        throw Error(
+          "Full-screen search kept the covered timeline badge active",
+        );
+    });
+    click(result.getByRole("button", { name: "Close search" }));
+    await waitFor(() => {
+      if (results.isConnected)
+        throw Error("The presence fixture search did not close");
+    });
+  };
+  const account = await ui.findByRole("button", { name: "Account" });
+  await waitFor(() => {
+    if (!portrait.hasAttribute("data-presence"))
+      throw Error("Waiting for the signed message author presence");
+  });
+  const badge = account.querySelector(".channels-account-glyph");
+  const old = badge?.getAttribute("data-presence");
+  if (!old) throw Error("Missing signed account badge");
+  const originalBounds = bounds();
+  await checkSearch(true);
+  const gear = ui.getByRole("button", { name: "Settings" });
+  click(gear);
+  const opened = await ui.findByRole("dialog", { name: "Settings" });
+  if (opened.getAttribute("data-presentation") === "screen") {
+    await waitFor(() => {
+      if (authorAvatar().portrait.hasAttribute("data-presence"))
+        throw Error("Full-screen Settings kept the covered author active");
+    });
+    click(within(opened).getByRole("button", { name: "Close" }));
+    await waitFor(() => {
+      if (!authorAvatar().portrait.hasAttribute("data-presence"))
+        throw Error("Author presence did not resume after closing Settings");
+    });
+    click(gear);
+  }
+  const settings = within(await ui.findByRole("dialog", { name: "Settings" }));
+  click(
+    settings.queryByRole("tab", { name: "Display" }) ??
+      settings.getByRole("button", { name: "Display" }),
+  );
+  const label = "Show online availability on profile images";
+  const toggle = await settings.findByRole<HTMLInputElement>("checkbox", {
+    name: label,
+  });
+  const title = settings.getByText(label);
+  const description = settings.getByText("Online, away, do not disturb");
+  const copy = title.parentElement;
+  if (!copy) throw Error("Missing status setting label wrapper");
+  const checkDescription = () => {
+    if (
+      description.getBoundingClientRect().top <
+      title.getBoundingClientRect().bottom
+    )
+      throw Error("The status setting description overlaps its title");
+  };
+  checkDescription();
+  // Android 7's initial WebView does not apply the label wrapper's grid.
+  copy.style.display = "block";
+  try {
+    checkDescription();
+  } finally {
+    copy.style.removeProperty("display");
+  }
+  if (!toggle.checked)
+    throw Error("Message author badges should be enabled by default");
+  click(toggle);
+  await settings.findByText(`Saved “${label}”.`);
+  if (toggle.checked) throw Error("Message author presence was not saved");
+  click(settings.getByRole("button", { name: "Close" }));
+  await waitFor(() => {
+    const current = authorAvatar();
+    if (current.portrait.hasAttribute("data-presence"))
+      throw Error("The message author badge is still visible");
+    const accountBadge = ui
+      .getByRole("button", { name: "Account" })
+      .querySelector(".channels-account-glyph");
+    if (accountBadge?.getAttribute("data-presence") !== old)
+      throw Error("Hiding message author presence changed the account badge");
+    const currentBounds = current.bounds();
+    if (
+      currentBounds.some(
+        (value, index) => Math.abs(value - originalBounds[index]) > 0.01,
+      )
+    )
+      throw Error(
+        `The author portrait moved from [${originalBounds}] to [${currentBounds}]`,
+      );
+  });
+  await checkSearch(false);
+}
+
 export async function checkAccountNotifications(
   host: HTMLElement,
   draft: HTMLTextAreaElement,

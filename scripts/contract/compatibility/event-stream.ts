@@ -30,6 +30,7 @@ export type FixtureFrame = {
     draft?: string;
     user_id?: string;
     channel_id?: string;
+    channel_type?: string;
     parent_id?: string;
     text?: string;
   };

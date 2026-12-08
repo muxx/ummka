@@ -856,14 +856,17 @@ async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() 
         let playback = read(&playback_range);
         tokio::pin!(playback);
         let path = format!("files/{FILE}");
-        let (stalled, request) = tokio::select! {
+        let (mut stalled, request) = tokio::select! {
             result = &mut playback => panic!("read completed without a server response: {result:?}"),
             incoming = server.request_headers(&path) => incoming,
         };
         assert!(request.to_ascii_lowercase().contains(&format!("range: bytes={BLOCK}-")));
+        assert!(stream.status().reading_range);
+        assert_eq!(stream.status().failure, None);
         let (tail, ()) = tokio::join!(read("bytes=-12"), serve(5 * BLOCK, b'Z'));
-        drop(stalled);
-        // The player abandoned the earlier range without consuming its body.
+        respond(&mut stalled, "whole response").await;
+        assert_eq!(playback.await.unwrap_err(), StatusCode::BAD_GATEWAY);
+        // A prefetch for a different block completed while the failed seek was in flight.
         let tail = tail.unwrap();
         assert_eq!(
             tail.headers()[header::CONTENT_RANGE],
@@ -880,11 +883,51 @@ async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() 
             Ok(())
         }).await.unwrap();
         assert_eq!(read("bytes=-12").await.unwrap().body(), tail.body());
+        assert_eq!(stream.status().failure, Some(video::VideoFailure::WholeFile));
+
         f.observe_post(2, false).await;
         assert_eq!(read("bytes=-12").await.unwrap_err(), StatusCode::FORBIDDEN);
+        let closed = close_message_media(f.view(), f.rid, operation).unwrap().unwrap();
+        assert_eq!(closed.failure, Some(video::VideoFailure::WholeFile));
+        assert!(!closed.reading_range);
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn whole_video_response_reports_range_failure_without_reading_the_body() {
+    let (f, server) = network_fixture().await;
+    f.store_post(
+        1,
+        Some(ROOT),
+        json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"screen.mp4","mimeType":"video/mp4"}]}),
+    )
+    .await;
+    let file = serde_json::from_value(
+        json!({"postId":POST,"fileId":FILE,"mime":"video/mp4","online":true}),
+    )
+    .unwrap();
+    let (result, _open_socket) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            video::open_video(f.view(), f.rid, f.operation(), file, false),
+            async {
+                let mut socket = server.request(&format!("files/{FILE}")).await;
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6467404\r\n\r\n")
+                    .await
+                    .unwrap();
+                socket.flush().await.unwrap();
+                socket
+            }
+        )
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        result,
+        Err(Error::Video(video::VideoFailure::WholeFile))
+    ));
 }
 
 #[tokio::test]
@@ -931,5 +974,12 @@ async fn check_stalled_video_open(stall_policy: bool) {
         })
         .await
         .expect("video preparation must time out while the server is still connected");
-    assert!(matches!(opened, Err(Error::Unavailable)));
+    if stall_policy {
+        assert!(matches!(opened, Err(Error::Unavailable)));
+    } else {
+        assert!(matches!(
+            opened,
+            Err(Error::Video(video::VideoFailure::Network))
+        ));
+    }
 }
