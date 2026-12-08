@@ -11545,9 +11545,56 @@ test("an add followed by a remove keeps Check when a read from before the writes
     name: /^Reaction \+1, 1\b/,
   });
   expect(badge.getAttribute("aria-pressed")).toBe("false");
-  expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
+  await waitFor(() =>
+    expect(shown.queryByRole("button", { name: "Check" })).toBeNull(),
+  );
   expect(account.addOwnReaction).toHaveBeenCalledOnce();
   expect(account.removeOwnReaction).toHaveBeenCalledOnce();
+});
+
+test("a later signed thread page reconciles a quick reaction after its exact refresh failed", async () => {
+  const mine = fixtureReaction(root.id, "+1");
+  const peer = fixtureReaction(root.id, "wave", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [],
+  });
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.addOwnReaction.mockResolvedValue(mine);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Add reaction :+1:" }),
+  );
+  await shown.findByRole("button", { name: "Check" });
+  expect(
+    shown.getByRole("button", { name: "Remove reaction :+1:" }),
+  ).toBeTruthy();
+
+  account.readThreadPage.mockImplementation(async () => ({
+    ...page,
+    root: {
+      ...root,
+      reactions: [peer],
+      reactionObservation: "1020",
+      reactionReadStartedAt: performance.now(),
+    },
+  }));
+  fireEvent.click(shown.getByRole("button", { name: /Open thread/ }));
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await thread.findByRole("button", { name: /^Reaction wave, 1\b/ });
+  await waitFor(() => {
+    expect(thread.queryByRole("button", { name: "Check" })).toBeNull();
+    expect(thread.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+  });
+  expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
 });
 
 test("a cold standard catalog cannot offer an Add shortcut for an owned alias", async () => {

@@ -334,7 +334,7 @@ export function ThreadPane(props: Props) {
     eventReader.current = { reader, following };
     const unsubscribe = connection.subscribeToChannelHistory(
       post.channelId,
-      (_source, changes, _order, _dispatch, reaction, access) => {
+      (_source, changes, _order, signedReadStartedAt, reaction, access) => {
         if (connection.lifetime.aborted) return;
         for (const restriction of access ?? [])
           reader.restrictHistory(restriction);
@@ -358,7 +358,8 @@ export function ThreadPane(props: Props) {
           });
         }
         if (changes) reader.confirmBodies(changes);
-        if (reaction) reader.applyReactionSnapshot(reaction);
+        if (reaction)
+          reader.applyReactionSnapshot(reaction, signedReadStartedAt);
       },
     );
     const unregister = registerWindow?.(rootId, () => {

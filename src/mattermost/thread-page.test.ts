@@ -306,13 +306,19 @@ test("the signed thread stores complete and unknown reactions through the histor
     root: {
       reactions: [],
       reactionObservation: "26",
+      reactionReadStartedAt: undefined,
       acknowledgements: { kind: "requested", participants: [] },
     },
     replies: [
-      { reactions: undefined, acknowledgements: undefined },
+      {
+        reactions: undefined,
+        reactionReadStartedAt: undefined,
+        acknowledgements: undefined,
+      },
       {
         reactions: [],
         reactionObservation: "25",
+        reactionReadStartedAt: expect.any(Number),
         acknowledgements: { kind: "notRequested" },
       },
     ],

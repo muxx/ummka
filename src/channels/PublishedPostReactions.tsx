@@ -49,7 +49,13 @@ import "./published-post-reactions.css";
 type Reactions = NonNullable<ContextType<typeof PublishedReactions>>;
 type Post = Pick<
   LocalPost,
-  "id" | "channelId" | "rootId" | "type" | "reactions" | "reactionObservation"
+  | "id"
+  | "channelId"
+  | "rootId"
+  | "type"
+  | "reactions"
+  | "reactionObservation"
+  | "reactionReadStartedAt"
 >;
 type Source = { post: Post; surface: PostSurface };
 const empty: NonNullable<Post["reactions"]> = [];
@@ -692,12 +698,14 @@ function ReactionDetails({
   )?.acknowledged?.recovery;
   const acceptAcknowledgements = useEffectEvent(
     (
-      reaction: ReactionPublication,
       signedReadStartedAt: number | undefined,
+      reaction?: ReactionPublication,
     ) => {
       if (
         signedReadStartedAt === undefined ||
-        BigInt(reaction.observation) <= BigInt(post.reactionObservation ?? "0")
+        (reaction &&
+          BigInt(reaction.observation) <=
+            BigInt(post.reactionObservation ?? "0"))
       )
         return;
       for (const { acknowledged } of changes) {
@@ -708,14 +716,21 @@ function ReactionDetails({
   );
   useLayoutEffect(() => {
     if (!hasConfirmation) return;
+    acceptAcknowledgements(post.reactionReadStartedAt);
     return scope.account.subscribeToChannelHistory(
       post.channelId,
       (_source, _posts, _order, signedReadStartedAt, reaction) => {
         if (reaction?.postId === post.id)
-          acceptAcknowledgements(reaction, signedReadStartedAt);
+          acceptAcknowledgements(signedReadStartedAt, reaction);
       },
     );
-  }, [hasConfirmation, post.channelId, post.id, scope.account]);
+  }, [
+    hasConfirmation,
+    post.reactionReadStartedAt,
+    post.channelId,
+    post.id,
+    scope.account,
+  ]);
   const visibleBadges = [
     ...new Set([...badges.keys(), ...(activities?.keys() ?? [])]),
   ].flatMap((name) => {

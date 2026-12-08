@@ -1184,6 +1184,22 @@ export async function openAccountRestConnection(
     },
   };
   const postReactions = accountPostReactions(config, userId, readWhileOpen);
+  function reactionReadTime(
+    snapshot: ReactionSnapshot,
+    received: ReactionSnapshot["reactions"] | undefined,
+    signedReadStartedAt: number,
+  ) {
+    // A superseding snapshot only covers this read if it lists the same participants.
+    if (
+      received?.length === snapshot.reactions.length &&
+      snapshot.reactions.every(
+        ({ userId, emojiName }, index) =>
+          received[index].userId === userId &&
+          received[index].emojiName === emojiName,
+      )
+    )
+      return signedReadStartedAt;
+  }
   async function readAndPublishPostReactions(
     address: PostReactionAddress,
     signal: AbortSignal,
@@ -1233,21 +1249,12 @@ export async function openAccountRestConnection(
         "store_live_reactions",
         { rid, load, rows },
       );
-      if (snapshot && !signal.aborted) {
-        // A superseding snapshot only covers this read if it lists the same participants.
-        const sameParticipants =
-          snapshot.reactions.length === rows.length &&
-          snapshot.reactions.every(
-            ({ userId, emojiName }, index) =>
-              rows[index].userId === userId &&
-              rows[index].emojiName === emojiName,
-          );
+      if (snapshot && !signal.aborted)
         historyChanges.notifyReaction(
           signal,
           { ...address, ...snapshot },
-          sameParticipants ? signedReadStartedAt : undefined,
+          reactionReadTime(snapshot, rows, signedReadStartedAt),
         );
-      }
       return snapshot;
     });
   }
@@ -2613,10 +2620,12 @@ export async function openAccountRestConnection(
             cards?: readonly IntegrationCard[];
             cardRevision?: CardRevision;
             reactionObservation?: string;
+            reactionReadStartedAt?: number;
             acknowledgements?: PostAcknowledgements;
           } & Partial<StoredPostReminder & StoredChannelMentions> => {
             const snapshot = stored.cards[index];
             const reactions = stored.reactions[index];
+            const received = changes[index];
             const winner = stored.newerBodies?.[post.id];
             const current = winner
               ? {
@@ -2633,6 +2642,14 @@ export async function openAccountRestConnection(
               pendingPostId: stored.pendingPostIds?.[post.id],
               reactions: reactions?.reactions,
               reactionObservation: reactions?.observation,
+              reactionReadStartedAt:
+                reactions && received.kind === "save"
+                  ? reactionReadTime(
+                      reactions,
+                      received.reactions,
+                      signedReadStartedAt,
+                    )
+                  : undefined,
               acknowledgements: stored.acknowledgements[index] ?? undefined,
               ...stored.channelMentionSnapshots?.[post.id],
               ...(current.type === "reminder" && stored.reminders?.[index]),

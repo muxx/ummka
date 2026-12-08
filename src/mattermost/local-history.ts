@@ -35,6 +35,7 @@ export type LocalPost = Omit<Saved, "kind"> & {
   hasSavedEventReply?: true;
   channelMentionsObservation?: string;
   reactionObservation?: string;
+  reactionReadStartedAt?: number;
   reminderObservation?: string;
   reminderUpdateAt?: number;
 };
