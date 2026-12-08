@@ -104,6 +104,7 @@ export function loadWorkspaceConfiguration(
               : undefined,
           policy: {
             ...policy,
+            Version: data.Version,
             ScheduledPosts: data.ScheduledPosts,
             FeatureFlagRecurringScheduledPosts:
               data.FeatureFlagRecurringScheduledPosts,

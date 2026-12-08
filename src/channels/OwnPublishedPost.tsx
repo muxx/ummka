@@ -753,12 +753,10 @@ function RetainedFile({
 export function OwnPostDialogs({
   language,
   connection,
-  authorName,
   hasDraftFiles,
 }: {
   language: EntryLanguage;
   connection: Pick<WorkspaceConnection, "readDraft">;
-  authorName: (id: string) => string | undefined;
   hasDraftFiles: (post: LocalPost) => boolean;
 }) {
   const actions = useContext(OwnPublishedPost);
@@ -772,11 +770,6 @@ export function OwnPostDialogs({
         form={form}
         language={language}
         connection={connection}
-        subjectAuthor={
-          actions.controls(form.post).own
-            ? undefined
-            : authorName(form.post.userId)
-        }
         hasDraftFiles={hasDraftFiles}
       />
     </PublishedMentionChannel>
@@ -788,14 +781,12 @@ function OwnPostDialog({
   form,
   language,
   connection,
-  subjectAuthor,
   hasDraftFiles,
 }: {
   actions: Actions;
   form: PostForm;
   language: EntryLanguage;
   connection: Pick<WorkspaceConnection, "readDraft">;
-  subjectAuthor?: string;
   hasDraftFiles: (post: LocalPost) => boolean;
 }) {
   const text = ownPublishedPostCopy[language];
@@ -815,8 +806,10 @@ function OwnPostDialog({
   const remote = actions.readings.get(post.id);
   const unavailable =
     form.problem === "unavailable" || form.problem === "deleted";
-  const allowDelete =
-    !versions && !unavailable && actions.controls(post).remove;
+  const rights = actions.controls(post);
+  const allowDelete = !versions && !unavailable && rights.remove;
+  const subjectAuthor =
+    unavailable || rights.own ? undefined : form.subjectAuthor;
   useLayoutEffect(() => {
     const target = modal.current;
     target?.showModal();
@@ -983,14 +976,10 @@ function OwnPostDialog({
           </>
         ) : (
           <>
-            {note && (
+            {(note || subjectAuthor) && (
               <p className="own-post-dialog__note" dir="auto">
-                {subjectAuthor && (
-                  <>
-                    <bdi>{subjectAuthor}</bdi>
-                    {" · "}
-                  </>
-                )}
+                {subjectAuthor && <bdi>{subjectAuthor}</bdi>}
+                {subjectAuthor && note && " · "}
                 {note}
               </p>
             )}

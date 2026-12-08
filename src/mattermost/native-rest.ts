@@ -1300,6 +1300,7 @@ export async function openAccountRestConnection(
     | "emojiPickerEnabled"
     | "notificationDelivery"
     | "customUserStatusesEnabled"
+    | "postEditWithoutPosting"
   > = {};
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
@@ -3663,6 +3664,7 @@ export async function openAccountRestConnection(
                   emojiPickerEnabled,
                   linkPreviewsEnabled,
                   minimumHashtagLength,
+                  postEditWithoutPosting,
                   ...server
                 },
                 syncedDraftsAllowed,
@@ -3703,6 +3705,7 @@ export async function openAccountRestConnection(
                     ...(customUserStatusesEnabled && {
                       customUserStatusesEnabled,
                     }),
+                    ...(postEditWithoutPosting && { postEditWithoutPosting }),
                   },
                   syncedDraftsAllowed,
                   typing,

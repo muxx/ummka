@@ -11,12 +11,13 @@ import {
 } from "./workspace-server.ts";
 
 const basePath = "https://chat.example.test/teams/north";
-test("projects display and mention policy from the old config and license endpoints", async () => {
+test("projects workspace policy from the old config and license endpoints", async () => {
   const fetchApi = vi.fn<typeof fetch>(async (input) => {
     const url = new URL(String(input));
     expect(url.search).toBe("?format=old");
     const data = url.pathname.endsWith("/config/client")
       ? {
+          Version: "10.10.1",
           CollapsedThreads: "always_on",
           EnableUserStatuses: "false",
           HideGuestTags: "false",
@@ -67,6 +68,7 @@ test("projects display and mention policy from the old config and license endpoi
     fileUpload: { kind: "enabled", maxFileBytes: "9007199254740993" },
     uniqueReactionLimit: "-2",
     postEditLimitSeconds: "9007199254740993",
+    postEditWithoutPosting: true,
     mentions: {
       confirmNotifications: false,
       maxNotificationsPerChannel: "6",

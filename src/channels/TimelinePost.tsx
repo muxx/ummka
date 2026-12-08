@@ -658,6 +658,7 @@ export function TimelinePost({
                   post={post}
                   reactionPost={stored.outgoing ? undefined : stored}
                   author={name}
+                  knownAuthor={person?.name}
                   avatar={avatar}
                   language={locale}
                   surface={surface}

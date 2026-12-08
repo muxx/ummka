@@ -48,6 +48,7 @@ type PublishedActions = {
   post: LocalPost;
   reactionPost?: LocalPost;
   author: string;
+  knownAuthor?: string;
   avatar: ReactNode;
   language: EntryLanguage;
   surface?: PostSurface;
@@ -61,6 +62,7 @@ export function PublishedPostActions({
   post,
   reactionPost = post,
   author,
+  knownAuthor,
   avatar,
   language,
   surface = "channel",
@@ -132,6 +134,7 @@ export function PublishedPostActions({
           <ActionDialog
             anchor={anchor}
             author={author}
+            knownAuthor={knownAuthor}
             avatar={avatar}
             post={post}
             reactionPost={reactionPost}
@@ -256,6 +259,7 @@ function continuePostMenuHover(
 function ActionDialog({
   anchor,
   author,
+  knownAuthor,
   avatar,
   post,
   reactionPost,
@@ -270,6 +274,7 @@ function ActionDialog({
 }: {
   anchor: HTMLButtonElement;
   author: string;
+  knownAuthor?: string;
   avatar: ReactNode;
   post: LocalPost;
   reactionPost: LocalPost;
@@ -289,7 +294,12 @@ function ActionDialog({
   function ownAction(kind: "edit" | "delete" | "history") {
     if (!own || dismissed.current || !scope.isCurrent(anchor)) return;
     dismiss();
-    own.start(kind, { post, origin: anchor, surface });
+    own.start(kind, {
+      post,
+      origin: anchor,
+      surface,
+      subjectAuthor: knownAuthor,
+    });
   }
   const dialog = useRef<HTMLDialogElement>(null);
   const action = useRef<HTMLButtonElement>(null);

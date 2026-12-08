@@ -256,6 +256,7 @@ function mount(
     quickReactions?: boolean | null;
     emojiPickerEnabled?: boolean;
     editWindowSeconds?: string;
+    serverVersion?: string;
     eventSlot?: { current: OpenEventTarget | null };
     typing?: boolean;
     incomingTyping?: Connection["incomingTyping"];
@@ -816,6 +817,7 @@ function mount(
             CollapsedThreads: collapsed ? "always_on" : "disabled",
             UniqueEmojiReactionLimitPerPost: options.reactionLimit ?? "8",
             PostEditTimeLimit: options.editWindowSeconds,
+            Version: options.serverVersion,
             TeammateNameDisplay: options.directProfile
               ? "full_name"
               : undefined,
@@ -13661,7 +13663,7 @@ function localRoot(): LocalPost {
   };
 }
 
-test("a profile opened from an edit history mention can edit the signed-in user", async () => {
+test("a profile opened from own edit history works without the posting permission", async () => {
   const own = channelProfile({
     id: userId,
     username: "reader",
@@ -13678,6 +13680,8 @@ test("a profile opened from an edit history mention can edit the signed-in user"
     directoryPermissions: ownPostRights,
     additionalProfiles: [own],
     additionalPosts: [edited],
+    serverVersion: "12.1.0",
+    writable: false,
   });
   account.refreshVisiblePerson.mockResolvedValue(own);
   account.readOwnProfileEditability.mockReturnValue(
@@ -13723,6 +13727,7 @@ test("moderation edits only the text of a foreign post and keeps its files and a
     contents: original,
     directoryPermissions: ["edit_others_posts", "upload_file"],
     fileActions: { openEdit: upload },
+    serverVersion: "10.10.1",
     writable: false,
   });
   const result = {
@@ -13764,6 +13769,61 @@ test("moderation edits only the text of a foreign post and keeps its files and a
   expect(menu.queryByRole("button", { name: "Edit history" })).toBeNull();
 });
 
+test.each([
+  { channel: "public", privateChannel: false, publicPost: false, edit: false },
+  { channel: "public", privateChannel: false, publicPost: true, edit: true },
+  { channel: "private", privateChannel: true, publicPost: true, edit: false },
+])(
+  "moderation on Mattermost 12.1.0 in a $channel channel with public posting $publicPost offers editing $edit",
+  async ({ privateChannel, publicPost, edit }) => {
+    const account = mount(true, true, {
+      rootAuthor: foreign,
+      directoryPermissions: [
+        "edit_others_posts",
+        "delete_others_posts",
+        ...(publicPost ? ["create_post_public"] : []),
+      ],
+      privateChannel,
+      serverVersion: "12.1.0",
+      writable: false,
+    });
+    const row = (await screen.findByText(root.message)).closest("article");
+    if (!row) throw Error("Missing published post");
+    fireEvent.click(
+      within(row).getByRole("button", { name: /Message actions/ }),
+    );
+    const menu = within(
+      await screen.findByRole("dialog", { name: "Message actions" }),
+    );
+    expect(menu.getByRole("button", { name: "Delete" })).toBeTruthy();
+    const editAction = menu.queryByRole("button", { name: "Edit" });
+    expect(Boolean(editAction)).toBe(edit);
+    if (!editAction) return;
+    const message = "Moderated using the team's public posting permission";
+    account.editPublishedPostMessage.mockResolvedValue({
+      ...localRoot(),
+      kind: "save",
+      userId: foreign,
+      message,
+      updateAt: 300,
+      editAt: 300,
+    });
+    fireEvent.click(editAction);
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    if (!field.form) throw Error("Missing inline editor");
+    fireEvent.change(field, { target: { value: message } });
+    fireEvent.submit(field.form);
+    expect(account.editPublishedPostMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: root.id, userId: foreign }),
+      message,
+      expect.any(AbortSignal),
+    );
+    await waitFor(() => expect(field.isConnected).toBe(false));
+  },
+);
+
 test("moderation cannot turn an empty edit into a deletion without the separate right", async () => {
   const account = mount(true, true, {
     rootAuthor: foreign,
@@ -13784,32 +13844,70 @@ test("moderation cannot turn an empty edit into a deletion without the separate 
   expect(document.activeElement).toBe(field);
 });
 
-test("moderation can delete a foreign thread reply with only the delete right", async () => {
-  const account = mount(true, true, {
-    directoryPermissions: ["delete_others_posts"],
-  });
-  account.readThreadPage.mockResolvedValue({
-    ...page,
-    replies: [{ ...reply, userId: foreign }],
-  });
-  account.deletePublishedPost.mockResolvedValue(undefined);
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
-  );
-  const thread = within(
-    await screen.findByRole("complementary", { name: "Thread" }),
-  );
-  await invokeOwnAction(reply.message, "Delete", thread);
-  const dialog = within(
-    await screen.findByRole("dialog", { name: "Delete reply?" }),
-  );
-  fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
-  expect(account.deletePublishedPost).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ id: reply.id, rootId: root.id, userId: foreign }),
-    expect.any(AbortSignal),
-  );
-  await waitFor(() => expect(thread.queryByText(reply.message)).toBeNull());
-});
+test.each([reply.message, ""])(
+  "moderation can delete a thread-only author's reply with text %j and only the delete right",
+  async (message) => {
+    const account = mount(true, true, {
+      directoryPermissions: ["delete_others_posts"],
+    });
+    const person = channelProfile({
+      id: foreign,
+      username: "moderation-author",
+    });
+    account.readSavedProfiles.mockImplementation(async ({ ids }) => ({
+      profiles: ids.includes(foreign) ? { [foreign]: person } : {},
+      usernames: {},
+    }));
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      replies: [
+        {
+          ...reply,
+          userId: foreign,
+          message,
+          ...(!message && {
+            fileIds: [],
+            metadata: { files: [], redactedFileCount: 1 },
+          }),
+        },
+      ],
+    });
+    account.deletePublishedPost.mockResolvedValue(undefined);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const author = await thread.findByRole("button", { name: person.username });
+    const row = author.closest("article");
+    if (!row) throw Error("Missing published reply");
+    fireEvent.click(
+      within(row).getByRole("button", { name: /Message actions/ }),
+    );
+    const menu = within(
+      await screen.findByRole("dialog", { name: "Message actions" }),
+    );
+    expect(menu.queryByRole("button", { name: "Edit" })).toBeNull();
+    fireEvent.click(menu.getByRole("button", { name: "Delete" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Delete reply?" }),
+    );
+    expect(dialog.getByText(person.username).parentElement?.textContent).toBe(
+      message ? `${person.username} · ${message}` : person.username,
+    );
+    fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+    expect(account.deletePublishedPost).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        id: reply.id,
+        rootId: root.id,
+        userId: foreign,
+      }),
+      expect.any(AbortSignal),
+    );
+    await waitFor(() => expect(row.isConnected).toBe(false));
+  },
+);
 
 test("own post mutation follows its menu, accepts a single save and opens signed edit history", async () => {
   vi.stubGlobal(

@@ -9,6 +9,7 @@ import {
 
 export type PublishedPostChannel = {
   archived: boolean;
+  canPost: boolean;
   edit: ChannelPermission;
   remove: ChannelPermission;
   editOthers: ChannelPermission;
@@ -30,17 +31,20 @@ export function publishedPostActions(
     isMattermostId(post.channelId) &&
     !post.type.startsWith("system_") &&
     post.type !== "burn_on_read";
-  const edit =
+  const editWindow =
     available && (own ? room.edit : room.editOthers) === "allowed"
       ? postEditWindow(server, post.createAt, now)
       : "unknown";
   return {
     own,
-    edit,
+    edit:
+      room?.canPost || server?.postEditWithoutPosting
+        ? editWindow
+        : ("unknown" as const),
     remove: Boolean(
       available && (own ? room.remove : room.removeOthers) === "allowed",
     ),
-    history: own && edit === "open" && post.editAt > 0,
+    history: own && editWindow === "open" && post.editAt > 0,
   };
 }
 

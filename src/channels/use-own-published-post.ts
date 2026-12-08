@@ -41,6 +41,7 @@ import { workspaceFailure } from "./workspace-data.ts";
 export type PostSurface = "channel" | "thread";
 export type PostOpening = {
   post: LocalPost;
+  subjectAuthor?: string;
   surface: PostSurface;
   origin: HTMLElement;
   field?: HTMLTextAreaElement;
