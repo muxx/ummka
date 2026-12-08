@@ -6,3 +6,19 @@ export function openDialog() {
   const dialogs = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
   return dialogs.item(dialogs.length - 1);
 }
+
+export function watchDialogs(update: () => void) {
+  const observer = new MutationObserver(update);
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ["open", "data-presentation"],
+  });
+  return () => observer.disconnect();
+}
+
+export function hasOpenScreenDialog() {
+  return Boolean(
+    document.querySelector('dialog[open][data-presentation="screen"]'),
+  );
+}

@@ -49,7 +49,7 @@ test("only shows confirmed human author presence and keeps it through a temporar
       observe(target: Element) {
         queueMicrotask(() =>
           this.callback(
-            [{ target, isIntersecting: true } as IntersectionObserverEntry],
+            [{ target, intersectionRatio: 1 } as IntersectionObserverEntry],
             this as unknown as IntersectionObserver,
           ),
         );

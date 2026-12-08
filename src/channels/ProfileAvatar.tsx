@@ -72,7 +72,9 @@ export function observeAvatarVisibility(
 ) {
   imageVisibility ??= new IntersectionObserver((entries) => {
     for (const entry of entries)
-      visibleTargets.get(entry.target)?.(entry.isIntersecting);
+      visibleTargets.get(entry.target)?.(
+        entry.isIntersecting ?? entry.intersectionRatio > 0,
+      );
   });
   const observer = imageVisibility;
   visibleTargets.set(element, onVisibility);

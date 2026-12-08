@@ -11,6 +11,7 @@ import {
   FeedbackNotice,
   useFeedbackDeferral,
 } from "../controls/FeedbackNotice.tsx";
+import { watchDialogs } from "../controls/open-dialog.ts";
 
 export const workspaceFeedbackDuration = 2600;
 
@@ -79,16 +80,6 @@ function noticeFor(account: FeedbackOwner["account"]) {
   return notice;
 }
 let nextSequence = 0;
-
-function watchDialogs(update: () => void) {
-  const observer = new MutationObserver(update);
-  observer.observe(document.body, {
-    subtree: true,
-    childList: true,
-    attributeFilter: ["open"],
-  });
-  return () => observer.disconnect();
-}
 
 const ignoreDialogs = () => () => {};
 const hasDialog = () => Boolean(document.querySelector("dialog[open]"));

@@ -21,6 +21,7 @@ import {
   targetPlatform,
   usesMacOSOverlay,
 } from "../build-platform.ts";
+import { hasOpenScreenDialog, watchDialogs } from "../controls/open-dialog.ts";
 import { useDeviceSpelling } from "../device/spelling";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -107,7 +108,6 @@ type FrameProps = {
     content: ReactNode;
     collapse: () => void;
   };
-  readingObscured?: boolean;
   sidePanel?: ReactNode;
   standalonePanel?: boolean;
   language?: EntryLanguage;
@@ -230,7 +230,6 @@ export function ChannelsFrame({
   channelHeading,
   sidePanel,
   searchDrawer,
-  readingObscured = false,
   standalonePanel,
   language = "en",
   sidePanelHidden,
@@ -276,6 +275,10 @@ export function ChannelsFrame({
   );
   const searchOpen = Boolean(searchDrawer);
   const covered = searchOpen && screenSearch;
+  const readingObscured = useSyncExternalStore(
+    watchDialogs,
+    hasOpenScreenDialog,
+  );
   const authorPresenceVisible = !readingObscured && !covered;
   const [searchCoveredAreas, setSearchCoveredAreas] = useState<
     readonly HTMLElement[]

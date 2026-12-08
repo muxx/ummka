@@ -4,21 +4,40 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useContext, useLayoutEffect, useRef } from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
+import * as platform from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice";
+import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { ChannelsFrame, ConversationPaneVisible } from "./ChannelsFrame";
-import { MessagePresenceScope } from "./MessageAuthorAvatar.tsx";
+import {
+  MessageAuthorAvatar,
+  MessagePresenceScope,
+} from "./MessageAuthorAvatar.tsx";
+import { CodePreview, PublishedCodeReader } from "./PublishedCodeReader.tsx";
 import {
   type MentionProfiles,
   PublishedMentionProfiles,
   PublishedMentionText,
 } from "./PublishedMention.tsx";
+import {
+  PublishedReaderWindow,
+  usePublishedReaderWindow,
+} from "./PublishedReaderWindow.tsx";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -80,7 +99,7 @@ function PresenceProbe({ label }: { label: string }) {
   return <span ref={target}>{label}</span>;
 }
 
-test("scopes author presence to reading areas that are visible", () => {
+test("scopes author presence to reading areas that are visible", async () => {
   vi.stubGlobal("innerWidth", 1180);
   vi.stubGlobal("innerHeight", 840);
   let width = 700;
@@ -100,6 +119,8 @@ test("scopes author presence to reading areas that are visible", () => {
     content: <PresenceProbe label="Results" />,
     collapse() {},
   };
+  const modal = document.createElement("dialog");
+  modal.dataset.presentation = "task";
   try {
     const view = render(
       <ChannelsFrame {...props} searchDrawer={searchDrawer} />,
@@ -109,12 +130,20 @@ test("scopes author presence to reading areas that are visible", () => {
     width = 920;
     fireEvent(window, new Event("resize"));
     expect(view.getByText("Conversation").dataset.covered).toBe("false");
-    view.rerender(
-      <ChannelsFrame {...props} searchDrawer={searchDrawer} readingObscured />,
-    );
+    await act(async () => {
+      modal.open = true;
+      document.body.append(modal);
+    });
+    expect(view.getByText("Conversation").dataset.covered).toBe("false");
+    expect(view.getByText("Results").dataset.covered).toBe("false");
+    await act(async () => {
+      modal.dataset.presentation = "screen";
+    });
     expect(view.getByText("Conversation").dataset.covered).toBe("true");
     expect(view.getByText("Results").dataset.covered).toBe("true");
-    view.rerender(<ChannelsFrame {...props} searchDrawer={searchDrawer} />);
+    await act(async () => {
+      modal.open = false;
+    });
     expect(view.getByText("Conversation").dataset.covered).toBe("false");
     expect(view.getByText("Results").dataset.covered).toBe("false");
     width = 700;
@@ -123,8 +152,95 @@ test("scopes author presence to reading areas that are visible", () => {
     view.rerender(<ChannelsFrame {...props} />);
     expect(view.getByText("Conversation").dataset.covered).toBe("false");
   } finally {
+    modal.remove();
     bounds.mockRestore();
   }
+});
+
+function CodeReaderWithPeer({
+  workspace,
+  peer,
+}: {
+  workspace: TeamWorkspace;
+  peer: string;
+}) {
+  const reader = usePublishedReaderWindow("general", "General");
+  return (
+    <ProfileCardSettings value={{ workspace }}>
+      <PublishedReaderWindow value={reader.value}>
+        <ChannelsFrame {...frame()} compact>
+          <MessageAuthorAvatar
+            post={{}}
+            profile={{ id: peer, lastPictureUpdate: null }}
+            language="en"
+            className="timeline-avatar"
+          >
+            P
+          </MessageAuthorAvatar>
+          <CodePreview
+            origin={{ authorName: "Peer" }}
+            source={{ language: null, text: "A code example" }}
+            locale="en"
+          />
+        </ChannelsFrame>
+        <PublishedCodeReader reader={reader} />
+      </PublishedReaderWindow>
+    </ProfileCardSettings>
+  );
+}
+
+test("releases a peer author watch while the published code reader covers the messages", async () => {
+  const mobile = vi.spyOn(platform, "isMobile", "get").mockReturnValue(true);
+  const nativeDialog = HTMLDialogElement.prototype;
+  nativeDialog.showModal = function () {
+    this.open = true;
+  };
+  nativeDialog.close = function () {
+    this.open = false;
+  };
+  onTestFinished(() => {
+    mobile.mockRestore();
+    Reflect.deleteProperty(nativeDialog, "showModal");
+    Reflect.deleteProperty(nativeDialog, "close");
+  });
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        queueMicrotask(() =>
+          this.callback(
+            [{ target, isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      unobserve() {}
+    },
+  );
+  const peer = "p".repeat(26);
+  const userId = "a".repeat(26);
+  const presence = accountPresence(new Configuration(), userId);
+  const stop = vi.fn();
+  const watch = vi.spyOn(presence, "watch").mockReturnValue(stop);
+  const workspace = {
+    online: true,
+    userId,
+    connection: { presence },
+    policy: { server: { value: { userStatusesEnabled: true } } },
+  } as TeamWorkspace;
+  const view = render(<CodeReaderWithPeer workspace={workspace} peer={peer} />);
+  await waitFor(() =>
+    expect(watch).toHaveBeenCalledExactlyOnceWith([peer], expect.any(Function)),
+  );
+  fireEvent.click(view.getByRole("button", { name: /Open code/ }));
+  const reader = view.getByRole("dialog", { name: "Code" });
+  expect(reader.dataset.presentation).toBe("screen");
+  await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+  expect(watch).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(reader).getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(watch).toHaveBeenCalledTimes(2));
+  expect(view.queryByRole("dialog", { name: "Code" })).toBeNull();
 });
 
 test("anchors reopened results within a standalone reading pane", () => {
