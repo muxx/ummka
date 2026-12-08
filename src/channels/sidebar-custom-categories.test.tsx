@@ -31,6 +31,7 @@ import {
   user,
   winter,
 } from "./navigation-app.test-utils.tsx";
+import { workspaceFeedbackDuration } from "./WorkspaceFeedback.tsx";
 
 vi.mock("@tauri-apps/api/app", () => ({
   onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
@@ -2070,8 +2071,8 @@ test("the heading keeps mute and leave unavailable offline", async () => {
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
 });
 
-test("the header and sidebar share a pending mute and the confirmed setting", async () => {
-  const { account } = start();
+function startMute(width = 1180) {
+  const { account } = start({ width });
   const held = deferred();
   let muted = false;
   const baseRead = account.readTeamSidebar.getMockImplementation();
@@ -2096,6 +2097,11 @@ test("the header and sidebar share a pending mute and the confirmed setting", as
       muted = changes.markUnread === "mention";
     },
   );
+  return { account, held };
+}
+
+test("the header and sidebar share a pending mute and the confirmed setting", async () => {
+  const { account, held } = startMute();
   await draft();
   const opener = screen.getByRole("button", { name: "Channel menu, Home" });
   fireEvent.click(opener);
@@ -2131,6 +2137,63 @@ test("the header and sidebar share a pending mute and the confirmed setting", as
     (await menu("Home")).getByRole("button", { name: "Mute" }),
   ).toBeTruthy();
 });
+
+test.runIf(isMobile)(
+  "a lost mute reply with an unchanged sidebar never confirms the setting",
+  async () => {
+    const { account } = startMute(390);
+    account.updateChannelNotifications.mockRejectedValueOnce(
+      new TypeError("Network request failed"),
+    );
+    await draft();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const opener = screen.getByRole("button", { name: "Channel menu, Home" });
+    fireEvent.click(opener);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
+    });
+    expect(screen.getByText("Could not confirm the change.")).toBeTruthy();
+    expect(screen.queryByText("Channel muted")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(workspaceFeedbackDuration + 1);
+    });
+    expect(screen.queryByText("Channel muted")).toBeNull();
+    fireEvent.click(opener);
+    const mute = screen.getByRole("menuitem", { name: "Mute" });
+    expect(mute.getAttribute("aria-disabled")).toBeNull();
+    expect(account.updateChannelNotifications).toHaveBeenCalledOnce();
+  },
+);
+
+test.runIf(isMobile)(
+  "the confirmed mute notice waits for the reopened heading sheet",
+  async () => {
+    const { held } = startMute(390);
+    await draft();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const opener = screen.getByRole("button", { name: "Channel menu, Home" });
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
+    fireEvent.click(opener);
+    await act(async () => held.release());
+    expect(screen.queryByText("Channel muted")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(workspaceFeedbackDuration + 1);
+    });
+    expect(screen.getByRole("menuitem", { name: "Unmute" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await act(async () => {});
+    expect(
+      screen.getByText("Channel muted").closest("[data-shown='true']"),
+    ).toBeTruthy();
+  },
+);
 
 test.each(["acknowledged", "dialog", "sidebar", "reopened"] as const)(
   "joining from Available opens the channel after leave verification failed, recovery via %s",

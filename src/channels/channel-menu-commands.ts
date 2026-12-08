@@ -1,7 +1,7 @@
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { channelLeaveAction } from "./channel-leave-action.ts";
 import type { SidebarCommandContext } from "./SidebarCommands.tsx";
-import { previewChannel } from "./use-sidebar-actions.ts";
+import { previewChannel, verifyChannelMute } from "./use-sidebar-actions.ts";
 
 export function channelMenuCommands(
   { actions, connection, team, online, sessionIssue }: SidebarCommandContext,
@@ -31,6 +31,7 @@ export function channelMenuCommands(
               { markUnread: muted ? "all" : "mention" },
               signal,
             ),
+          verify: teamChannel ? verifyChannelMute(id, !muted) : undefined,
           onVerified,
         }),
     },

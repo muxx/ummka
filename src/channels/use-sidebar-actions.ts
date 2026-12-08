@@ -139,7 +139,21 @@ export function previewRead(
   });
 }
 
-const preferenceMismatch = Symbol("signed preference differs");
+const writeMismatch = Symbol("signed sidebar value differs");
+
+export function verifyChannelMute(
+  id: string,
+  muted: boolean,
+): NonNullable<Action["verify"]> {
+  return async (signal, { catalog }) => {
+    const sidebar = await catalog.refresh(signal);
+    if (!sidebar) return false;
+    return (
+      sidebar.data.channels.find((row) => row.id === id)?.muted === muted ||
+      writeMismatch
+    );
+  };
+}
 
 export function verifyPreference(
   connection: Pick<WorkspaceConnection, "refreshJoinedTeams">,
@@ -152,7 +166,7 @@ export function verifyPreference(
       ? matches(snapshot.preferences)
       : undefined;
     if (match === undefined) return false;
-    return match || preferenceMismatch;
+    return match || writeMismatch;
   };
 }
 
@@ -228,7 +242,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
         await check(op);
         return;
       }
-      if (result === preferenceMismatch) {
+      if (result === writeMismatch) {
         finish(op);
         reportWriteFailure(op);
         return;

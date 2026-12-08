@@ -5582,7 +5582,7 @@ export function ChannelsWorkspace({
                                 muted
                                   ? notificationCopy[language].muted
                                   : notificationCopy[language].unmuted,
-                                { tone: "success" },
+                                { tone: "success", scope: "account" },
                               )
                           : undefined
                       }
