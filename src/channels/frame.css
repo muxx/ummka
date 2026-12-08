@@ -89,6 +89,22 @@
     transition-duration: 0s;
   }
 }
+.channels-linux-brand {
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.channels-linux-brand img {
+  display: block;
+  transform: translateY(-5px);
+}
+@media (width < 400px) {
+  .channels-linux-brand img {
+    width: 24px;
+    height: 24px;
+    transform: none;
+  }
+}
 .channels-brand-mark {
   display: block;
   width: 24px;
