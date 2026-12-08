@@ -235,127 +235,138 @@ test("validates the query before requesting the root", async () => {
     ).rejects.toThrow();
   expect(api.getPostThread).not.toHaveBeenCalled();
 });
-test("the signed thread stores complete and unknown reactions through the history ticket", async () => {
-  const reactor = "u".repeat(26);
-  const baseRow = {
-    userId: reactor,
-    updateAt: 1002,
-    editAt: 0,
-    type: "",
-    hashtags: "",
-    isPinned: false,
-  };
-  const reaction = {
-    userId: reactor,
-    postId: rootId,
-    channelId,
-    emojiName: "thumbsup_tone3",
-    createAt: 1001,
-    updateAt: 1001,
-    deleteAt: 0,
-    remoteId: null,
-  };
-  vi.spyOn(PostsApi.prototype, "getPostThread").mockResolvedValue({
-    ...page([rootId, idA, idB]),
-    posts: {
-      [rootId]: {
-        ...root,
-        ...baseRow,
-        metadata: {
-          reactions: [reaction],
-          priority: { requestedAck: true },
-          acknowledgements: [
-            {
-              userId: reactor,
-              channelId,
-              postId: rootId,
-              acknowledgedAt: 1002,
-            },
-          ],
+test.each([false, true])(
+  "the signed thread stores complete and unknown reactions (cancelled during commit: %s)",
+  async (cancelled) => {
+    const reactor = "u".repeat(26);
+    const baseRow = {
+      userId: reactor,
+      updateAt: 1002,
+      editAt: 0,
+      type: "",
+      hashtags: "",
+      isPinned: false,
+    };
+    const reaction = {
+      userId: reactor,
+      postId: rootId,
+      channelId,
+      emojiName: "thumbsup_tone3",
+      createAt: 1001,
+      updateAt: 1001,
+      deleteAt: 0,
+      remoteId: null,
+    };
+    vi.spyOn(PostsApi.prototype, "getPostThread").mockResolvedValue({
+      ...page([rootId, idA, idB]),
+      posts: {
+        [rootId]: {
+          ...root,
+          ...baseRow,
+          metadata: {
+            reactions: [reaction],
+            priority: { requestedAck: true },
+            acknowledgements: [
+              {
+                userId: reactor,
+                channelId,
+                postId: rootId,
+                acknowledgedAt: 1002,
+              },
+            ],
+          },
         },
+        [idA]: { ...first, ...baseRow, hasReactions: true },
+        [idB]: { ...last, ...baseRow },
       },
-      [idA]: { ...first, ...baseRow, hasReactions: true },
-      [idB]: { ...last, ...baseRow },
-    },
-  });
-  vi.mocked(invoke)
-    .mockResolvedValueOnce(21)
-    .mockResolvedValueOnce(22)
-    .mockResolvedValueOnce({
-      kind: "thread",
-      confirmed: [rootId, idA, idB],
-      cards: [null, null, null],
-      reactions: [
-        { reactions: [], observation: "26" },
-        null,
-        { reactions: [], observation: "25" },
-      ],
-      acknowledgements: [
-        { kind: "requested", participants: [] },
-        null,
-        { kind: "notRequested" },
-      ],
     });
-  const account = await openAccountRestConnection(
-    "https://fixture.test",
-    reactor,
-  );
-  const notify = vi.fn();
-  account.subscribeToChannelHistory(channelId, notify);
-  const committed = await account.readThreadPage(request);
-  expect(committed).toMatchObject({
-    kind: "page",
-    root: {
-      reactions: [],
-      reactionObservation: "26",
-      acknowledgements: { kind: "requested", participants: [] },
-    },
-    replies: [
-      {
-        reactions: undefined,
-        acknowledgements: undefined,
-      },
-      {
-        reactions: [],
-        reactionObservation: "25",
-        acknowledgements: { kind: "notRequested" },
-      },
-    ],
-  });
-  expect(notify.mock.calls.filter((call) => call[4])).toEqual([
-    [
-      expect.objectContaining({ aborted: false }),
-      undefined,
-      undefined,
-      expect.any(Number),
-      { channelId, postId: idB, reactions: [], observation: "25" },
-    ],
-  ]);
-  expect(invoke).toHaveBeenNthCalledWith(2, "begin_channel_history_load", {
-    rid: 21,
-    channelId,
-  });
-  expect(invoke).toHaveBeenNthCalledWith(
-    3,
-    "store_channel_history_page",
-    expect.objectContaining({
-      rid: 21,
-      load: 22,
-      page: expect.objectContaining({
-        source: { kind: "thread", rootId },
-        changes: [
-          expect.objectContaining({ id: rootId, reactions: [reaction] }),
-          expect.objectContaining({ id: idA }),
-          expect.objectContaining({ id: idB, reactions: [] }),
+    const controller = new AbortController();
+    const reason = new Error("left thread");
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(21)
+      .mockResolvedValueOnce(22)
+      .mockImplementationOnce(async () => {
+        if (cancelled) controller.abort(reason);
+        return {
+          kind: "thread",
+          confirmed: [rootId, idA, idB],
+          cards: [null, null, null],
+          reactions: [
+            { reactions: [], observation: "26" },
+            null,
+            { reactions: [], observation: "25" },
+          ],
+          acknowledgements: [
+            { kind: "requested", participants: [] },
+            null,
+            { kind: "notRequested" },
+          ],
+        };
+      });
+    const account = await openAccountRestConnection(
+      "https://fixture.test",
+      reactor,
+    );
+    const notify = vi.fn();
+    account.subscribeToChannelHistory(channelId, notify);
+    const committed = account.readThreadPage(request, controller.signal);
+    if (cancelled) await expect(committed).rejects.toBe(reason);
+    else
+      await expect(committed).resolves.toMatchObject({
+        kind: "page",
+        root: {
+          reactions: [],
+          reactionObservation: "26",
+          acknowledgements: { kind: "requested", participants: [] },
+        },
+        replies: [
+          {
+            reactions: undefined,
+            acknowledgements: undefined,
+          },
+          {
+            reactions: [],
+            reactionObservation: "25",
+            acknowledgements: { kind: "notRequested" },
+          },
         ],
+      });
+    expect(notify.mock.calls.filter((call) => call[4])).toEqual([
+      [
+        account.lifetime,
+        undefined,
+        undefined,
+        expect.any(Number),
+        { channelId, postId: idB, reactions: [], observation: "25" },
+      ],
+    ]);
+    expect(invoke).toHaveBeenNthCalledWith(2, "begin_channel_history_load", {
+      rid: 21,
+      channelId,
+    });
+    expect(invoke).toHaveBeenNthCalledWith(
+      3,
+      "store_channel_history_page",
+      expect.objectContaining({
+        rid: 21,
+        load: 22,
+        page: expect.objectContaining({
+          source: { kind: "thread", rootId },
+          changes: [
+            expect.objectContaining({ id: rootId, reactions: [reaction] }),
+            expect.objectContaining({ id: idA }),
+            expect.objectContaining({ id: idB, reactions: [] }),
+          ],
+        }),
       }),
-    }),
-  );
-  const write = vi.mocked(invoke).mock.calls[2]?.[1] as {
-    page: { changes: { reactions?: unknown }[] };
-  };
-  expect(write.page.changes[1]).not.toHaveProperty("reactions");
-});
+    );
+    const write = vi.mocked(invoke).mock.calls[2]?.[1] as {
+      page: { changes: { reactions?: unknown }[] };
+    };
+    expect(write.page.changes[1]).not.toHaveProperty("reactions");
+    await account.close();
+  },
+);
 
 test("a delayed thread page keeps its cursor and uses only visible committed versions", async () => {
   const author = "u".repeat(26);

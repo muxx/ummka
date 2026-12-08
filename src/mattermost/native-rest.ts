@@ -2636,14 +2636,13 @@ export async function openAccountRestConnection(
                     signedReadStartedAt,
                   )
                 : undefined;
-            const source = signal ?? accountLifetime.signal;
             if (
               reactions &&
               reactionReadStartedAt !== undefined &&
-              !source.aborted
+              !accountLifetime.signal.aborted
             )
               historyChanges.notifyReaction(
-                source,
+                accountLifetime.signal,
                 { channelId, postId: post.id, ...reactions },
                 reactionReadStartedAt,
               );
@@ -3952,11 +3951,11 @@ export async function openAccountRestConnection(
         },
         publishedEmoji.observePosts,
         (reactions) => {
-          const source = signal ?? accountLifetime.signal;
-          if (accountLifetime.signal.aborted || source.aborted) return;
+          // A submitted commit can finish after the view that started it closes.
+          if (accountLifetime.signal.aborted) return;
           for (const reaction of reactions)
             historyChanges.notifyReaction(
-              source,
+              accountLifetime.signal,
               reaction,
               signedReadStartedAt,
             );

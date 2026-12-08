@@ -257,7 +257,7 @@ export async function refreshChannelHistory(
     ) {
       committed?.([]);
     }
-    if (reactionUpdates && publishReactions && !signal?.aborted) {
+    if (reactionUpdates && publishReactions) {
       const { postIds, observation } = reactionUpdates;
       const updated = new Set(postIds);
       publishReactions(
