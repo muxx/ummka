@@ -49,7 +49,8 @@
   pointer-events: none;
 }
 .avatar-portrait[data-presence="away"]::after {
-  background: conic-gradient(
+  background-color: var(--presence-away, #ddac42);
+  background-image: conic-gradient(
     var(--presence-edge, var(--topbar)) 0 25%,
     var(--presence-away, #ddac42) 25% 100%
   );
@@ -58,11 +59,9 @@
   background: #d35768;
   border-radius: 2px;
 }
-.avatar-portrait:is(
-  [data-presence="offline"],
-  [data-presence="invisible"],
-  [data-presence="ooo"]
-)::after {
+.avatar-portrait[data-presence="offline"]::after,
+.avatar-portrait[data-presence="invisible"]::after,
+.avatar-portrait[data-presence="ooo"]::after {
   background: var(--presence-edge, var(--topbar));
   border-color: var(--presence-outline, var(--on-topbar));
 }
@@ -91,7 +90,8 @@
 .composer-mention__avatar {
   --avatar-presence-size: 6px;
 }
-.composer-mention__avatar:is([data-presence="offline"], [data-presence="ooo"]) {
+.composer-mention__avatar[data-presence="offline"],
+.composer-mention__avatar[data-presence="ooo"] {
   --avatar-presence-size: 4px;
   --avatar-presence-offset: -1px;
   --avatar-presence-stroke: 1.5px;
