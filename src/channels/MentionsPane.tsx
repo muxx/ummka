@@ -11,6 +11,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import { CollectionPageBoundary } from "./CollectionPageBoundary.tsx";
+import { CollectionPostAction } from "./CollectionPostAction.tsx";
 import {
   CollectionReadNotice,
   useCollectionRefreshVisibility,
@@ -82,7 +83,7 @@ const MentionExcerpt = memo(function MentionExcerpt({
   const body = publishedPostPreview({ message, cards });
   return (
     <small>
-      {body && <PublishedCompactText content={body} resolveMentions />}
+      {body && <PublishedCompactText content={body} hashtagLinks />}
     </small>
   );
 });
@@ -240,21 +241,15 @@ export function MentionsPane({
           const author = post.userId ? authorName(post.userId) : undefined;
           const name = author ?? common.member;
           return (
-            <button
-              type="button"
-              className="collection-result mention-result"
+            <CollectionPostAction
               key={post.id}
-              aria-disabled={!online || undefined}
-              data-collection-post={post.id}
-              aria-current={restore?.id === post.id || undefined}
-              onClick={(e) => {
-                if (online)
-                  openRow(
-                    post.id,
-                    e.currentTarget,
-                    list.current?.scrollTop ?? 0,
-                  );
-              }}
+              postId={post.id}
+              className="mention-result"
+              current={restore?.id === post.id}
+              disabled={!online}
+              open={(button) =>
+                openRow(post.id, button, list.current?.scrollTop ?? 0)
+              }
             >
               <span className="mention-avatar" aria-hidden="true">
                 <ProfileAvatar
@@ -290,7 +285,7 @@ export function MentionsPane({
                   {date.format(post.createAt)}
                 </time>
               )}
-            </button>
+            </CollectionPostAction>
           );
         })}
         {state.hasResponse &&

@@ -7034,7 +7034,7 @@ export function ChannelsWorkspace({
   return (
     <HashtagSearch
       value={{
-        minimumLength: policy.server.value?.minimumHashtagLength ?? 3,
+        minimumLength: policy.server.value?.minimumHashtagLength,
         open: search.fromHashtag,
       }}
     >

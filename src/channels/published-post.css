@@ -1,6 +1,7 @@
 :root {
   --published-body-size: 0.925rem;
   --published-code-scale: 0.865;
+  --published-code-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 .thread-feed,
 .post-code-reader[data-reader-thread] {
@@ -94,10 +95,7 @@
   white-space: break-spaces;
   font:
     calc(var(--published-body-size) * var(--published-code-scale)) / 1.5
-    ui-monospace,
-    SFMono-Regular,
-    Consolas,
-    monospace;
+    var(--published-code-family);
   padding: 0.04em 0.26em;
   border: 1px solid var(--divider);
   border-radius: 4px;

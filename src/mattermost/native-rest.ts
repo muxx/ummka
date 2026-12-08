@@ -3539,7 +3539,7 @@ export async function openAccountRestConnection(
                 route && {
                   route,
                   liveSettings: {
-                    ...(minimumHashtagLength && { minimumHashtagLength }),
+                    minimumHashtagLength: minimumHashtagLength ?? 3,
                     ...(maxPostSize && { maxPostSize }),
                     ...(delayChannelAutocomplete && {
                       delayChannelAutocomplete,

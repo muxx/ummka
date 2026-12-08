@@ -6376,8 +6376,9 @@ test("removing a saved row keeps the next whole row in place through the replace
     await waitFor(() => expect(showBoundary).toBeTypeOf("function"));
     await act(async () => showBoundary?.());
     expect(firstSignal?.aborted).toBe(false);
-    if (!remove.parentElement) throw new Error("Missing Saved row");
-    const unsave = within(remove.parentElement).getByRole("button", {
+    const item = remove.closest("li");
+    if (!item) throw new Error("Missing Saved row");
+    const unsave = within(item).getByRole("button", {
       name: "Remove from saved",
     });
     unsave.focus();
@@ -6916,4 +6917,84 @@ test("opens an exact current-team message search from a channel's Markdown topic
     ]),
   );
   expect(account.readFileSearchPage).not.toHaveBeenCalled();
+});
+
+test.each(["Mentions", "Saved messages"] as const)(
+  "a hashtag and its message in %s have independent actions",
+  async (name) => {
+    resizeWorkspace(1180);
+    const { account } = fixture();
+    const post = {
+      id: root.id,
+      channelId: root.channelId,
+      userId: root.userId,
+      message: "Published #roadmap and `#roadmap`",
+      cards: [],
+    };
+    const page = { items: [post], firstInaccessiblePostTime: 0 };
+    account.readSavedPosts.mockResolvedValue(page);
+    account.openRecentMentions.mockResolvedValue({
+      filterKey: "mentions",
+      readPage: vi.fn().mockResolvedValue({ ...page, nextPage: null }),
+    });
+    const trigger = await screen.findByRole("button", { name });
+    await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(trigger);
+    const list = within(await screen.findByRole("complementary", { name }));
+    const row = await list.findByRole("button", { name: /Published #roadmap/ });
+    const tag = list.getByRole("link", { name: "#roadmap" });
+    expect(row.contains(tag)).toBe(false);
+    fireEvent.click(tag);
+    await waitFor(() =>
+      expect(account.readPostSearchPage.mock.calls.at(-1)?.[0]).toMatchObject({
+        teamId: winter,
+        terms: "#roadmap",
+      }),
+    );
+    const found = within(
+      await screen.findByRole("complementary", { name: "Search results" }),
+    );
+    await found.findByRole("button", { name: "Search root snippet" });
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    fireEvent.click(
+      await within(
+        await screen.findByRole("complementary", { name }),
+      ).findByRole("button", { name: /Published #roadmap/ }),
+    );
+    await waitFor(() =>
+      expect(account.readPostAnchor).toHaveBeenCalledWith(
+        root.id,
+        expect.any(AbortSignal),
+      ),
+    );
+  },
+);
+
+test("cached Markdown waits for the signed hashtag length on warm startup", async () => {
+  resizeWorkspace(1180);
+  const { account } = fixture({ homeHeader: "Тема #four и #longer" });
+  const settings = await account.readWorkspaceSettings();
+  const server = settings.server;
+  let finish!: (value: boolean) => void;
+  account.readWorkspaceSettings.mockResolvedValue({
+    ...settings,
+    server: { ...server, minimumHashtagLength: undefined },
+  });
+  account.refreshWorkspaceServerPolicy.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await screen.findByRole("button", { name: /About this channel · Тема/ });
+  expect(screen.queryByRole("link", { name: /#four|#longer/ })).toBeNull();
+  account.readWorkspaceSettings.mockResolvedValue({
+    ...settings,
+    server: { ...server, minimumHashtagLength: 5 },
+  });
+  await act(async () => finish(true));
+  await screen.findByRole("link", { name: "#longer" });
+  expect(screen.queryByRole("link", { name: "#four" })).toBeNull();
+  expect(account.readPostSearchPage).not.toHaveBeenCalled();
 });

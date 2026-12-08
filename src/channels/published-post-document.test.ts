@@ -607,3 +607,12 @@ test("projects authored Mattermost hashtags without swallowing punctuation or ot
     text("."),
   ]);
 });
+
+test("links only whole authored hashtags at visible text boundaries", () => {
+  expect(doc("#road\\-map #road\\_map &#65;#hidden &#x41;#hidden")).toEqual([
+    paragraph(text("#road-map #road_map A#hidden A#hidden")),
+  ]);
+  expect(doc("&#40;#road:next")).toEqual([
+    paragraph(text("("), { kind: "hashtag", text: "#road" }, text(":next")),
+  ]);
+});

@@ -98,24 +98,28 @@ function continuesMention(
   end: number,
   tokens: readonly MarkedToken[],
   next: number,
+  hashtag = false,
 ) {
   const suffix = source.slice(end);
   let visible = suffix.startsWith("&") ? decodeHTMLStrict(suffix) : suffix;
-  while (/^[.:_-]*$/u.test(visible)) {
+  const punctuation = hashtag ? /^[._-]*$/u : /^[.:_-]*$/u;
+  while (punctuation.test(visible)) {
     const token = tokens[next++];
     if (token?.type === "escape") visible = token.text;
     else if (token?.type === "text")
       visible = token.escaped ? token.raw : decodeHTMLStrict(token.raw);
     else return false;
   }
-  return /^[.:_-]*[\p{L}\p{N}\p{M}]/u.test(visible);
+  return hashtag
+    ? /^[._-]*[\p{L}\d]/u.test(visible)
+    : /^[.:_-]*[\p{L}\p{N}\p{M}]/u.test(visible);
 }
 
 function appendAuthoredText(
   nodes: PublishedInline[],
   source: string,
   insideLink: boolean,
-  continues: (end: number) => boolean,
+  continues: (end: number, hashtag?: boolean) => boolean,
   inQuotedEmail: (start: number) => boolean,
   authoredPrefix: string,
   channelMentions?: PostChannelMentions,
@@ -146,8 +150,14 @@ function appendAuthoredText(
     const previous = nodes.at(-1);
     const prefix = previous?.kind === "text" ? previous.text : "";
     if (hashtag) {
-      const before = source[index - 1] ?? authoredPrefix.at(-1) ?? "";
-      if (!insideLink && !/\w/u.test(before) && !inQuotedEmail(index))
+      const before =
+        prefix.at(-1) ?? source[index - 1] ?? authoredPrefix.at(-1) ?? "";
+      if (
+        !insideLink &&
+        !/\w/u.test(before) &&
+        !inQuotedEmail(index) &&
+        !continues(start, true)
+      )
         nodes.push({ kind: "hashtag", text });
       else append(text);
       continue;
@@ -319,7 +329,8 @@ function inline(
           nodes,
           token.raw,
           linked,
-          (end) => continuesMention(token.raw, end, inlines, index + 1),
+          (end, hashtag) =>
+            continuesMention(token.raw, end, inlines, index + 1, hashtag),
           (index) => inQuotedEmail?.(token, index) ?? false,
           previous?.type === "text"
             ? previous.raw

@@ -6,7 +6,7 @@ import {
 } from "./PublishedPostLink.tsx";
 
 export const HashtagSearch = createContext<{
-  minimumLength: number;
+  minimumLength: number | undefined;
   open: (tag: string) => void;
 } | null>(null);
 
@@ -19,7 +19,11 @@ export function PublishedHashtag({
 }) {
   const links = useContext(PublishedLinkNavigation);
   const search = useContext(HashtagSearch);
-  if (!links || !search || tag.length - 1 < search.minimumLength)
+  if (
+    !links ||
+    search?.minimumLength === undefined ||
+    tag.length - 1 < search.minimumLength
+  )
     return children;
   function activate(anchor: HTMLAnchorElement) {
     const modal = anchor.closest<HTMLDialogElement>("dialog[open]");
