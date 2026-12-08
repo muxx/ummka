@@ -636,6 +636,25 @@ test("a bare email prefixed with a hash is one search term in published text", (
 });
 
 test("links only whole authored hashtags at visible text boundaries", () => {
+  for (const source of [
+    "#road\\@example.org",
+    "#road&#64;example.org",
+    "#road\\+foo@example.org",
+    "#road&#64;example&#46;org",
+  ]) {
+    expect(JSON.stringify(doc(source))).not.toContain('"kind":"hashtag"');
+  }
+  for (const prefix of ["&#65;", "\\_"]) {
+    const address = "test@example.com";
+    const nodes = doc(prefix + "#" + address);
+    expect(nodes).toEqual([
+      paragraph(text((prefix === "&#65;" ? "A" : "_") + "#"), {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:" + address },
+        children: [text(address)],
+      }),
+    ]);
+  }
   expect(doc("#road\\-map #road\\_map &#65;#hidden &#x41;#hidden")).toEqual([
     paragraph(text("#road-map #road_map A#hidden A#hidden")),
   ]);
