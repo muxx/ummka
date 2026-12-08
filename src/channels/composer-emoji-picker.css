@@ -411,6 +411,7 @@
 }
 .composer-emoji-tones {
   display: flex;
+  flex-wrap: wrap;
   inline-size: 100%;
   align-items: center;
   justify-content: space-between;
