@@ -789,7 +789,7 @@ function offlineWorkspace() {
     selectJoinedTeam: vi.fn().mockResolvedValue(true),
     refreshCommandCatalog: vi.fn().mockResolvedValue(true),
     readStoredCommandCatalog: vi.fn().mockResolvedValue(null),
-    refreshJoinedTeams: vi.fn(),
+    refreshJoinedTeams: vi.fn().mockRejectedValue("network"),
     subscribeToWorkspacePreferences: vi.fn((_changed: () => void) => () => {}),
     readSavedComposerPreferences: async () => ({
       formattingBarHidden: { post: null, comment: null, edit: null },
@@ -1368,7 +1368,7 @@ test("a late profile read from the previous team does not replace the current qu
   expect(connection.selectSidebarChannel).not.toHaveBeenCalled();
 });
 
-test("restores the selected team, channel, messages and account actions without a network request", async () => {
+test("restores the selected team, channel, messages and account actions when the directory is unreachable", async () => {
   const fixture = offlineWorkspace();
   const { team, channelId, otherId, rooms, connection } = fixture;
   const view = render(<App language="en" />);
@@ -1444,7 +1444,7 @@ test("restores the selected team, channel, messages and account actions without 
   expect(fixture.selected).toBe(otherId);
   view.unmount();
   expect(connection.close).toHaveBeenCalledTimes(2);
-  expect(connection.refreshJoinedTeams).not.toHaveBeenCalled();
+  expect(connection.refreshJoinedTeams).toHaveBeenCalledTimes(2);
   expect(inspect).not.toHaveBeenCalled();
 });
 test("a failed explicit selection keeps the typed address available for retry", async () => {

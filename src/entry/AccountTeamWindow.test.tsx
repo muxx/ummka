@@ -270,26 +270,79 @@ test("live configuration changes share the account policy reader and supersede a
   expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(3);
 });
 
-test("explains an offline cold cache and retries the same account", async () => {
+test("retries the server with an empty cache while the device reports offline", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   const connection = fixture(null);
+  connection.refreshJoinedTeams.mockRejectedValueOnce("network");
   render(view());
   expect((await screen.findByRole("alert")).textContent).toContain(
     "пока нет списка команд",
   );
-  expect(connection.refreshJoinedTeams).not.toHaveBeenCalled();
-  connection.readJoinedTeams.mockResolvedValue({
-    teams: [],
+  expect(connection.refreshJoinedTeams).toHaveBeenCalledOnce();
+  const retry = screen.getByRole("button", { name: "Повторить" });
+  if (!isMobile) expect(document.activeElement).toBe(retry);
+  connection.readJoinedTeams.mockResolvedValueOnce(null).mockResolvedValue({
+    teams: [first, second],
     selectedTeam: null,
   });
-  fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
-  expect(
-    await screen.findByRole("heading", { name: "Команд пока нет" }),
-  ).toBeTruthy();
+  fireEvent.click(retry);
+  expect(await screen.findByRole("button", { name: "Бета" })).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(connection.refreshJoinedTeams).toHaveBeenCalledTimes(2);
   expect(open).toHaveBeenCalledTimes(2);
 });
 
+test("cancels a stalled directory read and offers an explicit offline retry", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const connection = fixture(null);
+  const ended = vi.fn();
+  const stalled = deferred<boolean>();
+  connection.refreshJoinedTeams.mockReturnValueOnce(stalled.promise);
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      render(view(ended));
+    });
+    const signal = connection.refreshJoinedTeams.mock.calls[0]?.[0];
+    expect(signal?.aborted).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(signal?.aborted).toBe(true);
+    const retry = screen.getByRole("button", { name: "Повторить" });
+    if (!isMobile) expect(document.activeElement).toBe(retry);
+    connection.readJoinedTeams.mockResolvedValueOnce(null).mockResolvedValue({
+      teams: [first, second],
+      selectedTeam: null,
+    });
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(screen.getByRole("button", { name: "Бета" })).toBeTruthy();
+    await act(async () => stalled.reject("cancelled"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(ended).not.toHaveBeenCalled();
+    expect(connection.refreshJoinedTeams).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("keeps the saved team visible while checking a server without a default route", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const connection = fixture({ teams: [first], selectedTeam: first.id });
+  const pending = deferred<boolean>();
+  connection.refreshJoinedTeams.mockReturnValueOnce(pending.promise);
+  render(view());
+  const workspace = await screen.findByRole("button", {
+    name: "Открыта Альфа",
+  });
+  expect(connection.refreshJoinedTeams).toHaveBeenCalledOnce();
+  expect(workspace.getAttribute("data-notice")).toBe("");
+  await act(async () => pending.reject("network"));
+  expect(workspace.getAttribute("data-notice")).toBe("offline");
+});
+
 test("withdraws the old workspace on a server-confirmed 401 and retires only that connection", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   const ended = vi.fn();
   const connection = fixture({ teams: [first], selectedTeam: first.id });
   const pending = deferred<boolean>();

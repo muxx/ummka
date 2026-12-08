@@ -5323,6 +5323,13 @@ export function webviewServers(
         `${platform} verified native return through search, the quick switcher and the thread with both composer drafts intact.`,
       );
       if (platform === "macos") {
+        // Both offline registry restarts keep loopback reachable in WKWebView.
+        const restoredDirectory = [
+          "directory-teams",
+          "my-team-members",
+          "sidebar-preferences",
+        ];
+        expected.push(...restoredDirectory, ...restoredDirectory);
         // The Dock reads both team directories on each full snapshot, independently of navigation.
         const snapshots = count(visits, releaseChannelsVisit);
         assert(
