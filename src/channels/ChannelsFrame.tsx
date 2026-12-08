@@ -652,10 +652,13 @@ export function ChannelsFrame({
           data-tauri-drag-region={overlay || undefined}
         >
           {targetPlatform === "linux" && (
-            <picture className="channels-linux-brand">
-              <source media="(width < 400px)" srcSet={smallMark} />
-              <img src={compactLockup} alt="" width="74" height="22" />
-            </picture>
+            <img
+              className="channels-linux-lockup"
+              src={compactLockup}
+              alt=""
+              width="74"
+              height="22"
+            />
           )}
           {isAndroid && (
             <button
@@ -673,11 +676,11 @@ export function ChannelsFrame({
               }}
             />
           )}
-          {isMobile && (
+          {(isMobile || targetPlatform === "linux") && (
             <img
               className="channels-brand-mark"
               src={smallMark}
-              alt="Ummka"
+              alt={isMobile ? "Ummka" : ""}
               width="24"
               height="24"
             />
