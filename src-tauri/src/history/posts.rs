@@ -788,6 +788,19 @@ impl PublishedPostTarget {
     }
 }
 
+fn moderation_target_visible(
+    tx: &Transaction<'_>,
+    target: &PublishedPostTarget,
+    membership: Option<i64>,
+) -> rusqlite::Result<bool> {
+    Ok(!channel_post_revoked(
+        tx,
+        &target.channel_id,
+        &target.id,
+        target.root_id.as_deref(),
+    )? && super::read_access::can_moderate_target(tx, target, membership)?)
+}
+
 fn membership_revision(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<Option<i64>> {
     tx.prepare_cached("SELECT observation FROM channel_membership_revision WHERE channel_id=?1")?
         .query_row([channel], |row| row.get(0))
@@ -876,22 +889,14 @@ impl AccountHistory {
                 if super::departure::is_departed(tx, &target.channel_id)? {
                     return Err(HistoryError::InvalidPost);
                 }
+                let membership = membership_revision(tx, &target.channel_id)?;
                 if target.user_id != owner.account.user_id()
-                    && (channel_post_revoked(
-                        tx,
-                        &target.channel_id,
-                        &target.id,
-                        target.root_id.as_deref(),
-                    )? || !super::read_access::can_moderate_target(
-                        tx,
-                        &target,
-                        membership_revision(tx, &target.channel_id)?,
-                    )?)
+                    && !moderation_target_visible(tx, &target, membership)?
                 {
                     return Err(HistoryError::InvalidPost);
                 }
                 Ok(PublishedPostLoad {
-                    membership_revision: membership_revision(tx, &target.channel_id)?,
+                    membership_revision: membership,
                     history: ChannelPostLoad::begin(tx, owner.clone(), target.channel_id.clone())?,
                     target,
                 })
@@ -928,9 +933,16 @@ impl AccountHistory {
                     return Err(HistoryError::InvalidPost);
                 }
                 if let PostChange::Save(post) = change {
-                    // A later deletion might have removed this post or its root.
-                    // A different post's deletion does not invalidate an existing row.
-                    if (prior.is_none() && deletion_revision(tx, channel)? != load.history.revision)
+                    // Moderation can also have an exact signed address without a saved row.
+                    // Own writes retain their existing channel revision check before the first row.
+                    let removed = if prior.is_some() {
+                        false
+                    } else if target.user_id != self.owner.account.user_id() {
+                        !moderation_target_visible(tx, target, load.membership_revision)?
+                    } else {
+                        deletion_revision(tx, channel)? != load.history.revision
+                    };
+                    if removed
                         || !super::read_access::observe_edit(
                             tx,
                             post,
