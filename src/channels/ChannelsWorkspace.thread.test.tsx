@@ -13711,7 +13711,11 @@ test("moderation edits only the text of a foreign post and keeps its files and a
   const original = {
     ...localRoot(),
     userId: foreign,
-    attachments: { fileIds: [attachmentId], redactedFileCount: 0 },
+    attachments: {
+      fileIds: [attachmentId],
+      files: [{ id: attachmentId, name: "review.txt", size: 1480 }],
+      redactedFileCount: 0,
+    },
   };
   const upload = vi.fn<DraftFileOwner["openEdit"]>();
   const account = mount(true, true, {
@@ -13734,8 +13738,15 @@ test("moderation edits only the text of a foreign post and keeps its files and a
     name: "Edit message",
   });
   expect(upload).not.toHaveBeenCalled();
-  fireEvent.change(field, { target: { value: result.message } });
   if (!field.form) throw Error("Missing inline editor");
+  const editor = within(field.form);
+  expect(
+    editor.getByRole("button", { name: "review.txt", description: "1 KB" }),
+  ).toBeTruthy();
+  expect(
+    editor.queryByRole("button", { name: "Remove review.txt" }),
+  ).toBeNull();
+  fireEvent.change(field, { target: { value: result.message } });
   fireEvent.submit(field.form);
   expect(account.editPublishedPostMessage).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ id: original.id, userId: foreign }),

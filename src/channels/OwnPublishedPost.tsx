@@ -688,27 +688,28 @@ function RetainedFile({
   useLayoutEffect(() => () => close?.(row), [close, row]);
   const selected = pane?.selected?.row === row ? pane.selected : undefined;
   const name = file?.name ?? ownPublishedPostCopy[language].file;
+  const size =
+    file?.size === undefined
+      ? undefined
+      : draftFileSize(String(file.size), language);
+  const description = size ? `${row}-size` : undefined;
   return (
     <li
       className="draft-attachment draft-attachment--ready"
       data-retained-file={id}
     >
-      <span className="draft-attachment__icon">
-        <DraftFileIcon
-          name={file?.mimeType?.startsWith("image/") ? "image" : "document"}
-        />
-      </span>
       <button
         type="button"
         className="draft-attachment__name"
         disabled={!pane?.canOpenFile(file ?? { id })}
+        aria-describedby={description}
         dir="auto"
         onClick={(e) => pane?.open(row, id, e.currentTarget)}
       >
+        <DraftFileIcon
+          name={file?.mimeType?.startsWith("image/") ? "image" : "document"}
+        />
         <span>{name}</span>
-        {file?.size !== undefined && (
-          <small>{draftFileSize(String(file.size), language)}</small>
-        )}
       </button>
       {selected && pane && (
         <AttachmentPreview
@@ -739,6 +740,11 @@ function RetainedFile({
         >
           <DraftFileIcon name="close" />
         </button>
+      )}
+      {size && (
+        <small id={description} className="draft-attachment__status">
+          {size}
+        </small>
       )}
     </li>
   );
