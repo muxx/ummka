@@ -64,7 +64,7 @@ type Props = {
   query?: string;
   hidden?: boolean;
   focusNeighborAfterRemoval?: boolean;
-  replacingRows?: boolean;
+  focusLastReplacement?: boolean;
   revealFocusedRow?: string;
   start?: RowPlace;
   remember: (place: RowPlace) => void;
@@ -83,7 +83,6 @@ export class ChannelListPosition extends Component<
   Snapshot | null
 > {
   private suspended?: RowPlace;
-  private neighborPending = false;
 
   componentDidMount() {
     const { scroll, start } = this.props;
@@ -121,7 +120,7 @@ export class ChannelListPosition extends Component<
       query,
       heading,
       focusNeighborAfterRemoval,
-      replacingRows,
+      focusLastReplacement,
       revealFocusedRow,
     } = this.props;
     const pane = scroll.current;
@@ -134,18 +133,6 @@ export class ChannelListPosition extends Component<
     if (previous.query !== query) pane.scrollTop = 0;
     else if (anchor) restore(pane, anchor);
     this.suspended = undefined;
-    if (this.neighborPending) {
-      if (
-        document.activeElement !== heading.current ||
-        previous.query !== query
-      )
-        this.neighborPending = false;
-      else {
-        const row = pane.querySelector<HTMLElement>(rowSelector);
-        row?.focus({ preventScroll: true });
-        this.neighborPending = !row && Boolean(replacingRows);
-      }
-    }
     if (
       snapshot?.focused instanceof HTMLElement &&
       document.activeElement === document.body
@@ -153,17 +140,22 @@ export class ChannelListPosition extends Component<
       const { ids } = snapshot.place;
       const index =
         snapshot.focusedId === undefined ? -1 : ids.indexOf(snapshot.focusedId);
-      const target = pane.contains(snapshot.focused)
-        ? snapshot.focused
-        : ((focusNeighborAfterRemoval && index >= 0
+      if (pane.contains(snapshot.focused)) {
+        snapshot.focused.focus({ preventScroll: true });
+      } else {
+        const neighbor =
+          focusNeighborAfterRemoval && index >= 0
             ? nearestRow(pane, ids, index)
-            : undefined) ?? heading.current);
-      this.neighborPending = Boolean(
-        focusNeighborAfterRemoval &&
-          replacingRows &&
-          target === heading.current,
-      );
-      target?.focus({ preventScroll: true });
+            : undefined;
+        const replacement =
+          !neighbor && focusLastReplacement
+            ? Array.from(pane.querySelectorAll<HTMLElement>(rowSelector)).at(-1)
+            : undefined;
+        if (replacement) pane.scrollTop = pane.scrollHeight;
+        (neighbor ?? replacement ?? heading.current)?.focus({
+          preventScroll: true,
+        });
+      }
     }
     if (
       revealFocusedRow &&

@@ -798,7 +798,7 @@ test("closing an unconfirmed removal refreshes the signed roster without another
   expect(members).toHaveBeenCalledTimes(1);
 });
 
-test("restores member focus when a removed row was alone in a deep window", async () => {
+test("focuses the last row of the previous page when a removal empties a deep window", async () => {
   const { props, read } = setup();
   const { api, members } = management();
   vi.stubGlobal(
@@ -818,14 +818,14 @@ test("restores member focus when a removed row was alone in a deep window", asyn
       },
     ],
   ]);
-  let firstPage: ((page: Page) => void) | undefined;
+  let previousPage: ((page: Page) => void) | undefined;
   read
     .mockResolvedValueOnce({ members: [ada], nextPage: null })
     .mockResolvedValueOnce({ members: [], nextPage: null })
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          firstPage = resolve;
+          previousPage = resolve;
         }),
     );
   members.mockResolvedValue({ kind: "unconfirmed" });
@@ -843,14 +843,25 @@ test("restores member focus when a removed row was alone in a deep window", asyn
   fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
   await confirmation.findByText(/The result is unconfirmed/);
   fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(firstPage).toBeDefined());
+  await waitFor(() => expect(previousPage).toBeDefined());
   expect(document.activeElement).toBe(
-    screen.getByRole("heading", { name: "Members" }),
+    screen.getByRole("button", { name: "Actions for ada Example" }),
   );
-  await act(async () => firstPage?.({ members: [lin], nextPage: null }));
+  const eve = member("eve");
+  await act(async () => previousPage?.({ members: [lin, eve], nextPage: 2 }));
   expect(document.activeElement).toBe(
-    (await screen.findByText("@lin")).closest("li"),
+    (await screen.findByText("@eve")).closest("li"),
   );
+  expect(read.mock.calls.map(([, query]) => query)).toEqual([
+    { kind: "page", page: 2 },
+    { kind: "page", page: 2 },
+    { kind: "page", page: 1 },
+  ]);
+  const earlier = screen.getByRole("button", { name: "Show more members" });
+  expect(
+    earlier.compareDocumentPosition(screen.getByText("@eve")) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   expect(members).toHaveBeenCalledTimes(1);
 });
 

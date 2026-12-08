@@ -18,16 +18,17 @@ import { workspaceFailure } from "./workspace-data.ts";
 
 type Status = "loading" | "ready" | "failed" | "denied";
 type PageTarget = { id: string; direction: "earlier" | "later" };
+type RefreshPosition = { follow?: PageTarget; recoverPrevious?: boolean };
 type Read = {
   kind: "first" | "refresh" | "edge";
   pages: readonly number[];
   retry?: boolean;
-  follow?: PageTarget;
-};
+} & RefreshPosition;
 type State<Row> = {
   status: Status;
   pages: readonly ListPage<Row>[];
   request: Read;
+  recoveredPrevious?: boolean;
 };
 
 function initial<Row>(previous?: PageReading<Row>): State<Row> {
@@ -122,11 +123,27 @@ export function useChannelListPages<Row>({
     async function run(attempt: Read) {
       try {
         const received: ListPage<Row>[] = [];
+        let recoveredPrevious = false;
         for (const page of attempt.pages) {
           const next = await read(page, signal);
           signal.throwIfAborted();
           received.push(next);
           if (next.next === null) break;
+        }
+        if (
+          attempt.recoverPrevious &&
+          received.at(-1)?.next === null &&
+          received.every(({ rows }) => !rows.length)
+        ) {
+          for (let page = received[0].page - 1; page >= 0; page--) {
+            const previous = await read(page, signal);
+            signal.throwIfAborted();
+            if (previous.rows.length || page === 0) {
+              received.splice(0, received.length, { ...previous, next: null });
+              recoveredPrevious = true;
+              break;
+            }
+          }
         }
         const follow = attempt.follow;
         if (
@@ -179,7 +196,7 @@ export function useChannelListPages<Row>({
             pages.every(({ rows }) => rows.length === 0)
           )
             return initial();
-          return { ...old, status: "ready", pages };
+          return { ...old, status: "ready", pages, recoveredPrevious };
         });
       } catch (cause) {
         if (signal.aborted) return;
@@ -231,14 +248,14 @@ export function useChannelListPages<Row>({
         : old,
     );
   }
-  function refresh(follow?: PageTarget) {
+  function refresh(position?: RefreshPosition) {
     setState((old) => ({
       ...old,
       status: "loading",
       request: {
         kind: "refresh",
         pages: old.pages.length ? old.pages.map(({ page }) => page) : [0],
-        follow,
+        ...position,
       },
     }));
   }

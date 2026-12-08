@@ -112,7 +112,9 @@ test("starts at the administrator prefix when a promoted member leaves a deep ro
     .mockResolvedValueOnce({ page: 8, rows: ["fresh-8"], next: 9 })
     .mockResolvedValueOnce({ page: 9, rows: ["fresh-9"], next: 10 })
     .mockResolvedValueOnce({ page: 0, rows: ["row-9"], next: 1 });
-  act(() => result.current.refresh({ id: "row-9", direction: "earlier" }));
+  act(() =>
+    result.current.refresh({ follow: { id: "row-9", direction: "earlier" } }),
+  );
   await ready();
   expect(result.current.rows).toEqual(["row-9"]);
   expect(result.current.before).toBeNull();

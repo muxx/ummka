@@ -191,33 +191,34 @@ export function ChannelMembersPanel({
       : selection.origin;
     setSelection(undefined);
   }
-  function changeRoster(
-    message?: string,
-    admin?: boolean,
-    tone: "success" | "info" = "success",
-  ) {
-    reading.refresh(
-      !term && selection && admin !== undefined
-        ? {
-            id: selection.row.profile.id,
-            direction: admin ? "earlier" : "later",
-          }
-        : undefined,
-    );
-    if (message) management?.report(message, { tone });
+  function changeRoster(message?: string) {
+    reading.refresh();
+    if (message) management?.report(message, { tone: "success" });
   }
-  function refreshSelection(
-    removed: boolean,
-    message?: string,
-    admin?: boolean,
-    tone?: "success" | "info",
-  ) {
+  function refreshSelection({
+    removal,
+    message,
+    admin,
+    tone = "success",
+  }: {
+    removal?: "confirmed" | "unconfirmed";
+    message?: string;
+    admin?: boolean;
+    tone?: "success" | "info";
+  }) {
     if (!selection) return;
     const id = selection.row.profile.id;
     history?.delete(channelId);
     setReconciling((current) => new Set([...current, id]));
-    closeSelection(removed);
-    changeRoster(message, admin, tone);
+    closeSelection(removal === "confirmed");
+    reading.refresh({
+      recoverPrevious: removal !== undefined,
+      follow:
+        !term && admin !== undefined
+          ? { id, direction: admin ? "earlier" : "later" }
+          : undefined,
+    });
+    if (message) management?.report(message, { tone });
   }
   function canRemove(row: Member) {
     return Boolean(
@@ -354,7 +355,9 @@ export function ChannelMembersPanel({
           rows={rows}
           query={term}
           focusNeighborAfterRemoval
-          replacingRows={state.status === "loading"}
+          focusLastReplacement={
+            state.status === "ready" && state.recoveredPrevious
+          }
           revealFocusedRow={
             state.status === "ready" ? state.request.follow?.id : undefined
           }
@@ -432,21 +435,28 @@ export function ChannelMembersPanel({
           compact={compact}
           close={(refresh) => {
             if (refresh)
-              refreshSelection(
-                false,
-                undefined,
-                refresh.kind === "role" ? refresh.admin : undefined,
-              );
+              refreshSelection({
+                removal: refresh.kind === "remove" ? "unconfirmed" : undefined,
+                admin: refresh.kind === "role" ? refresh.admin : undefined,
+              });
             else closeSelection();
           }}
           changed={(removed, admin) => {
-            refreshSelection(removed, memberText.changed, admin);
+            refreshSelection({
+              removal: removed ? "confirmed" : undefined,
+              message: memberText.changed,
+              admin,
+            });
           }}
           ineligible={() => {
-            refreshSelection(false, memberText.notApplied, undefined, "info");
+            refreshSelection({ message: memberText.notApplied, tone: "info" });
           }}
           departed={() => {
-            refreshSelection(true, memberText.departed, undefined, "info");
+            refreshSelection({
+              removal: "confirmed",
+              message: memberText.departed,
+              tone: "info",
+            });
           }}
           sessionIssue={sessionIssue}
         />
