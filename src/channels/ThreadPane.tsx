@@ -989,6 +989,19 @@ function ThreadContent({
     (post.rootId ? (savedRoot ?? preparedRoot) : published)?.threadSummary
       ?.replyCount ??
     inboxWindow?.replyCount;
+  const visibleReplyCount = collapsedThreads
+    ? messages.filter(({ id, outgoing }) => {
+        if (outgoing)
+          return (
+            outgoing.state.kind === "sending" ||
+            outgoing.state.kind === "delivered"
+          );
+        const reading = own?.readings.get(id);
+        return reading?.kind !== "deleted" && reading?.kind !== "unavailable";
+      }).length
+    : 0;
+  // The summary covers unloaded replies and can lag behind visible replies.
+  const shownReplyCount = Math.max(replyCount ?? 0, visibleReplyCount);
   const waitingForReplies =
     !deletedRoot &&
     online &&
@@ -1069,7 +1082,7 @@ function ThreadContent({
           placeOpeningAtEnd={reader.opensAtEnd && reader.hasReadPage()}
           liveUnread={liveUnread}
           retainedPlace={post.rootId ? undefined : retained?.place}
-          replyCount={replyCount}
+          replyCount={collapsedThreads ? shownReplyCount : replyCount}
           messages={messages}
           state={state}
           label={text.replies}
@@ -1122,14 +1135,11 @@ function ThreadContent({
               {localFailure === "storage" ? workspace.storage : text.noRoot}
             </p>
           )}
-          {!deletedRoot &&
-            collapsedThreads &&
-            replyCount !== undefined &&
-            replyCount > 0 && (
-              <p className="thread-count">
-                {formatReplyCount(replyCount, locale)}
-              </p>
-            )}
+          {!deletedRoot && collapsedThreads && shownReplyCount > 0 && (
+            <p className="thread-count">
+              {formatReplyCount(shownReplyCount, locale)}
+            </p>
+          )}
           {!deletedRoot && online && waitingForMark && retryObservation ? (
             <PanelState
               variant="error"
