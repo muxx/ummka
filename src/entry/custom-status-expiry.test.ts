@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   customStatusDateInput,
   customStatusExpiry,
@@ -44,4 +44,39 @@ test("seeds the account's next half hour in quarter-hour zones and across clock 
       "America/New_York",
     ),
   ).toBe("2026-03-08T03:00");
+});
+
+test("seeds, restores and describes an expiry with the WebView floor's Intl options", () => {
+  const format = Intl.DateTimeFormat;
+  const guard = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(
+    new Proxy(format, {
+      construct(target, args) {
+        if (args[1]?.timeZoneName === "longOffset")
+          throw new RangeError("Unsupported time zone name");
+        return Reflect.construct(target, args);
+      },
+    }),
+  );
+  const parts = vi
+    .spyOn(format.prototype, "formatToParts")
+    .mockImplementation(() => {
+      throw Error("Unsupported formatToParts");
+    });
+  try {
+    const now = Date.parse("2026-12-08T06:35:12.345Z");
+    const zone = "Asia/Kathmandu";
+    const field = nextCustomStatusDate(now, zone);
+    expect(field).toBe("2026-12-08T12:30");
+    const at = Date.parse("2026-12-08T06:45:00Z");
+    expect(customStatusExpiry("date_and_time", now, zone, "en", field)).toBe(
+      at,
+    );
+    expect(customStatusDateInput(at, zone)).toBe(field);
+    expect(customStatusExpiry("today", now, zone, "en", "")).toBe(
+      Date.parse("2026-12-08T18:15:00Z"),
+    );
+  } finally {
+    parts.mockRestore();
+    guard.mockRestore();
+  }
 });

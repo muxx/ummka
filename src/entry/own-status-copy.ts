@@ -35,6 +35,7 @@ export const ownStatusCopy = {
     limit: "Не больше 100 символов",
     expired: "Срок статуса истёк. Выберите новый срок, чтобы вернуть статус.",
     until: "Статус виден",
+    noStatus: "Статуса нет.",
     noDeadline: "Статус виден, пока вы его не очистите",
     brief: {
       "": "без срока",
@@ -102,6 +103,7 @@ export const ownStatusCopy = {
     limit: "Up to 100 characters",
     expired: "Your status expired. Choose a new expiry to set it again.",
     until: "Visible",
+    noStatus: "No custom status is set.",
     noDeadline: "Your status stays until you clear it",
     brief: {
       "": "No expiry",

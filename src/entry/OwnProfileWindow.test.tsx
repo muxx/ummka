@@ -14,6 +14,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import "../channels/workspace-dom.test-utils.ts";
 import { isMobile } from "../build-platform.ts";
+import { statusExpiryLabel } from "../channels/CustomUserStatus.tsx";
 import { ProfileCardSettings } from "../channels/profile-card-settings.ts";
 import {
   useAccountPolicy,
@@ -905,48 +906,63 @@ test("verifies a detached lost response when the device reconnects, without a se
   }
 });
 
-test("keeps the original exact expiry after a conflicting read, including seconds and milliseconds", async () => {
-  const f = fixture({ customStatuses: true });
-  const expiresAt = Math.floor((Date.now() + 7200000) / 60000) * 60000 + 59999;
-  const before = {
-    duration: "one_hour",
-    status: { emoji: "eyes", text: "Focus", expiresAt },
-  };
-  const other = {
-    duration: "",
-    status: { emoji: "wave", text: "Elsewhere", expiresAt: null },
-  };
-  f.connection.readOwnCustomStatus = vi
-    .fn<Connection["readOwnCustomStatus"]>()
-    .mockResolvedValueOnce(before)
-    .mockResolvedValueOnce(other)
-    .mockResolvedValue({
-      ...before,
-      status: { ...before.status, text: "Edited" },
+test.each(["no expiry", "later expiry"])(
+  "shows the server’s %s and keeps the original exact draft after a conflicting read",
+  async (kind) => {
+    const f = fixture({
+      customStatuses: true,
+      cached: { ...identity, timeZone: "UTC" },
     });
-  f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
-  const write = vi
-    .fn<Connection["writeOwnCustomStatus"]>()
-    .mockRejectedValueOnce(
-      new ResponseError(new Response("timeout", { status: 408 }), "timeout"),
-    )
-    .mockResolvedValue();
-  f.connection.writeOwnCustomStatus = write;
-  click("Account");
-  click("Set a custom status");
-  await waitFor(() => expect(textBox("Status").value).toBe("Focus"));
-  fireEvent.change(textBox("Status"), { target: { value: "Edited" } });
-  click("Save");
-  await screen.findByRole("button", { name: "Check" });
-  click("Check");
-  await screen.findByText(/Elsewhere/);
-  click("Save");
-  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
-  expect(write.mock.calls.map(([value]) => value?.expiresAt)).toEqual([
-    new Date(expiresAt).toISOString(),
-    new Date(expiresAt).toISOString(),
-  ]);
-});
+    const expiresAt =
+      Math.floor((Date.now() + 7200000) / 60000) * 60000 + 59999;
+    const before = {
+      duration: "one_hour",
+      status: { emoji: "eyes", text: "Focus", expiresAt },
+    };
+    const serverEnd = kind === "no expiry" ? null : expiresAt + 7200000;
+    const other = {
+      duration: serverEnd === null ? "" : "date_and_time",
+      status: { emoji: "eyes", text: "Focus", expiresAt: serverEnd },
+    };
+    f.connection.readOwnCustomStatus = vi
+      .fn<Connection["readOwnCustomStatus"]>()
+      .mockResolvedValueOnce(before)
+      .mockResolvedValueOnce(other)
+      .mockResolvedValue({
+        ...before,
+        status: { ...before.status, text: "Edited" },
+      });
+    f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    const write = vi
+      .fn<Connection["writeOwnCustomStatus"]>()
+      .mockRejectedValueOnce(
+        new ResponseError(new Response("timeout", { status: 408 }), "timeout"),
+      )
+      .mockResolvedValue();
+    f.connection.writeOwnCustomStatus = write;
+    click("Account");
+    click("Set a custom status");
+    await waitFor(() => expect(textBox("Status").value).toBe("Focus"));
+    fireEvent.change(textBox("Status"), { target: { value: "Edited" } });
+    click("Save");
+    await screen.findByRole("button", { name: "Check" });
+    click("Check");
+    const alert = await screen.findByRole("alert");
+    await waitFor(() =>
+      expect(alert.textContent).toContain(
+        serverEnd === null
+          ? "No expiry"
+          : statusExpiryLabel(serverEnd, Date.now(), "en", "UTC"),
+      ),
+    );
+    click("Save");
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    expect(write.mock.calls.map(([value]) => value?.expiresAt)).toEqual([
+      new Date(expiresAt).toISOString(),
+      new Date(expiresAt).toISOString(),
+    ]);
+  },
+);
 
 test("a confirmed disable hides the custom status actions in the account menu and own profile", async () => {
   const f = fixture({ customStatuses: true });

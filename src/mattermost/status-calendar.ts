@@ -1,6 +1,8 @@
+import { timezoneOffsetReader } from "./search-timezone.ts";
+
 const dayMillis = 86_400_000;
 export type Calendar = {
-  formatter: Intl.DateTimeFormat;
+  offsetAt: ReturnType<typeof timezoneOffsetReader>;
   day?: { startedAt: number; endsAt: number; checkedAt: number };
 };
 const calendars = new Map<string | undefined, Calendar>();
@@ -9,12 +11,7 @@ export function statusCalendar(timeZone: string | undefined) {
   let calendar = calendars.get(timeZone);
   if (!calendar) {
     calendar = {
-      formatter: new Intl.DateTimeFormat("en-US", {
-        year: "numeric",
-        month: "numeric",
-        day: "numeric",
-        timeZone,
-      }),
+      offsetAt: timezoneOffsetReader(timeZone),
     };
     calendars.set(timeZone, calendar);
   }
@@ -22,12 +19,9 @@ export function statusCalendar(timeZone: string | undefined) {
 }
 
 export function dayStart(calendar: Calendar, at: number) {
-  const { year, month, day } = Object.fromEntries(
-    calendar.formatter
-      .formatToParts(at)
-      .map(({ type, value }) => [type, Number(value)]),
+  return (
+    Math.floor((at + calendar.offsetAt(at) * 1000) / dayMillis) * dayMillis
   );
-  return Date.UTC(year, month - 1, day);
 }
 
 export function statusDay(calendar: Calendar, now: number) {

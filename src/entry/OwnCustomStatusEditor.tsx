@@ -248,6 +248,16 @@ export function OwnCustomStatusEditor({
     end === undefined
       ? undefined
       : statusExpiryLabel(end, now, language, timeZone, hourCycle);
+  const serverStatus = model.issue === "changed" ? model.current?.status : null;
+  const serverExpiry = serverStatus?.expiresAt
+    ? statusExpiryLabel(
+        serverStatus.expiresAt,
+        now,
+        language,
+        timeZone,
+        hourCycle,
+      )
+    : c.brief[""];
   function save() {
     rememberAction(primary.current, model.attempt?.value === null);
     if (model.attempt) {
@@ -569,8 +579,15 @@ export function OwnCustomStatusEditor({
             <p role="alert" className="create-channel-error">
               {c.errors[model.issue]}{" "}
               {model.issue === "changed" &&
-                model.current &&
-                `:${model.current.status.emoji}: ${model.current.status.text}`}{" "}
+                (serverStatus
+                  ? [
+                      serverStatus.emoji && `:${serverStatus.emoji}:`,
+                      serverStatus.text,
+                      serverExpiry,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : c.noStatus)}{" "}
               {model.issue === "load" && (
                 <button type="button" onClick={model.retry}>
                   {c.retry}
