@@ -1,5 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelMemberAction } from "../mattermost/channel-membership-write.ts";
@@ -177,6 +178,13 @@ export function ChannelMemberActionDialog({
       presentation="alert"
       className="own-post-dialog"
       aria-labelledby={title}
+      onKeyDown={(event) => {
+        if (event.target instanceof HTMLButtonElement)
+          guardButtonActivation(
+            event,
+            event.target.getAttribute("aria-disabled") === "true",
+          );
+      }}
       onCancel={(event) => {
         event.preventDefault();
         dismiss();

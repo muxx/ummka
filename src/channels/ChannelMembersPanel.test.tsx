@@ -415,27 +415,97 @@ test.each([
 test("closing an unconfirmed removal refreshes the signed roster without another write", async () => {
   const { props, read } = setup();
   const { api, members } = management();
+  let finishRefresh: ((page: Page) => void) | undefined;
   read
     .mockResolvedValueOnce({ members: [ada, lin], nextPage: null })
-    .mockResolvedValueOnce({ members: [lin], nextPage: null });
+    .mockImplementationOnce(
+      () =>
+        new Promise<Page>((resolve) => {
+          finishRefresh = resolve;
+        }),
+    );
   members.mockResolvedValue({ kind: "unconfirmed" });
   render(<ChannelMembersPanel {...props} management={api} />);
   await screen.findByText("ada Example");
   fireEvent.click(screen.getByRole("button", { name: "Manage" }));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Actions for ada Example" }),
-  );
+  const action = screen.getByRole("button", {
+    name: "Actions for ada Example",
+  });
+  fireEvent.click(action);
   fireEvent.click(screen.getByRole("button", { name: "Remove from channel" }));
   const confirmation = within(
     screen.getByRole("dialog", { name: "Remove from channel?" }),
   );
   fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
   await confirmation.findByText(/The result is unconfirmed/);
+  expect(
+    fireEvent.keyDown(confirmation.getByRole("button", { name: "Check" }), {
+      key: "Enter",
+      repeat: true,
+    }),
+  ).toBe(false);
   fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(action);
+  expect(fireEvent.keyDown(action, { key: "Enter", repeat: true })).toBe(false);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await act(async () => finishRefresh?.({ members: [lin], nextPage: null }));
   await waitFor(() => expect(screen.queryByText("ada Example")).toBeNull());
   expect(screen.getByText("lin Example")).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("listitem"));
   expect(read).toHaveBeenCalledTimes(2);
   expect(members).toHaveBeenCalledTimes(1);
+});
+
+test("keeps a federated member visible without offering roster actions", async () => {
+  const { props, read } = setup();
+  const { api } = management();
+  const remote = {
+    ...member("remote"),
+    profile: channelProfile({
+      id: "f".repeat(26),
+      username: "remote",
+      firstName: "Remote",
+      remoteId: "r".repeat(26),
+    }),
+  };
+  read.mockResolvedValue({ members: [remote, ada], nextPage: null });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("@remote");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  expect(
+    screen.queryByRole("button", { name: "Actions for Remote" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  ).toBeTruthy();
+});
+
+test("a held Enter cannot retry a refused add or reopen the picker", async () => {
+  const { props, read } = setup();
+  const { api, members, candidates } = management();
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates.mockResolvedValue({ profiles: [lin.profile], nextPage: null });
+  members.mockResolvedValue({
+    kind: "refused",
+    refusal: { status: 403, code: "fixture_refusal", message: "Forbidden" },
+  });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  const opener = await screen.findByRole("button", { name: "Add members" });
+  fireEvent.click(opener);
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Add members" }),
+  );
+  fireEvent.click(await picker.findByRole("checkbox", { name: /lin Example/ }));
+  const add = picker.getByRole("button", { name: /^Add$/ });
+  add.focus();
+  fireEvent.click(add);
+  const retry = await picker.findByRole("button", { name: "Try again" });
+  expect(document.activeElement).toBe(retry);
+  expect(fireEvent.keyDown(retry, { key: "Enter", repeat: true })).toBe(false);
+  expect(members).toHaveBeenCalledOnce();
+  fireEvent.click(picker.getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(opener);
+  expect(fireEvent.keyDown(opener, { key: "Enter", repeat: true })).toBe(false);
 });
 
 test("checks an uncertain add after the write grant is revoked and leaves unsent candidates selected", async () => {

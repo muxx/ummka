@@ -31,18 +31,21 @@ function capture(pane: HTMLElement): RowPlace {
   };
 }
 
-function restore(pane: HTMLElement, place: RowPlace) {
+function nearestRow(pane: HTMLElement, ids: readonly string[], index: number) {
   const rows = new Map(
     Array.from(pane.querySelectorAll<HTMLElement>(rowSelector), (row) => [
       row.dataset.channelListRow,
       row,
     ]),
   );
-  let target = rows.get(place.ids[place.index]);
-  for (let delta = 1; !target && delta < place.ids.length; delta++)
-    target =
-      rows.get(place.ids[place.index + delta]) ??
-      rows.get(place.ids[place.index - delta]);
+  let target = rows.get(ids[index]);
+  for (let delta = 1; !target && delta < ids.length; delta++)
+    target = rows.get(ids[index + delta]) ?? rows.get(ids[index - delta]);
+  return target;
+}
+
+function restore(pane: HTMLElement, place: RowPlace) {
+  const target = nearestRow(pane, place.ids, place.index);
   if (!target) {
     pane.scrollTop = 0;
     return;
@@ -60,12 +63,17 @@ type Props = {
   leadingControl?: boolean;
   query?: string;
   hidden?: boolean;
+  focusNeighborAfterRemoval?: boolean;
   start?: RowPlace;
   remember: (place: RowPlace) => void;
   children: ReactNode;
 };
 
-type Snapshot = { place: RowPlace; focused: Element | null };
+type Snapshot = {
+  place: RowPlace;
+  focused: Element | null;
+  focusedId?: string;
+};
 
 export class ChannelListPosition extends Component<
   Props,
@@ -91,10 +99,11 @@ export class ChannelListPosition extends Component<
     )
       return null;
     const active = document.activeElement;
+    const row = active?.closest<HTMLElement>(rowSelector);
     return {
       place: capture(pane),
-      focused:
-        active?.closest(rowSelector) && pane.contains(active) ? active : null,
+      focused: row && pane.contains(active) ? active : null,
+      focusedId: row?.dataset.channelListRow,
     };
   }
 
@@ -103,7 +112,8 @@ export class ChannelListPosition extends Component<
     _state: unknown,
     snapshot: Snapshot | null,
   ) {
-    const { hidden, scroll, query, heading } = this.props;
+    const { hidden, scroll, query, heading, focusNeighborAfterRemoval } =
+      this.props;
     const pane = scroll.current;
     if (!pane) return;
     if (hidden) {
@@ -118,9 +128,14 @@ export class ChannelListPosition extends Component<
       snapshot?.focused instanceof HTMLElement &&
       document.activeElement === document.body
     ) {
+      const { ids } = snapshot.place;
+      const index =
+        snapshot.focusedId === undefined ? -1 : ids.indexOf(snapshot.focusedId);
       const target = pane.contains(snapshot.focused)
         ? snapshot.focused
-        : heading.current;
+        : ((focusNeighborAfterRemoval && index >= 0
+            ? nearestRow(pane, ids, index)
+            : undefined) ?? heading.current);
       target?.focus({ preventScroll: true });
     }
   }

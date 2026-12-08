@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import {
   useDialogViewport,
   useModalDialog,
@@ -263,6 +264,7 @@ export function ChannelMemberPicker({
           className="recipient-picker__primary"
           aria-disabled={busy || blocked || undefined}
           aria-busy={busy || undefined}
+          onKeyDown={(event) => guardButtonActivation(event, busy || blocked)}
           onClick={() => void submit()}
         >
           {busy

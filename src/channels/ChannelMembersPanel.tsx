@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   type NameFormat,
@@ -262,6 +263,7 @@ export function ChannelMembersPanel({
               <button
                 type="button"
                 disabled={!online}
+                onKeyDown={(event) => guardButtonActivation(event)}
                 onClick={(event) => {
                   setNotice("");
                   setPicker(event.currentTarget);
@@ -274,6 +276,7 @@ export function ChannelMembersPanel({
               type="button"
               ref={manageButton}
               aria-pressed={activeManagement}
+              onKeyDown={(event) => guardButtonActivation(event)}
               onClick={() => setManaging(!activeManagement)}
             >
               {activeManagement ? memberText.done : memberText.manage}
@@ -323,6 +326,7 @@ export function ChannelMembersPanel({
           heading={heading}
           rows={rows}
           query={term}
+          focusNeighborAfterRemoval
           remember={reading.remember}
           start={reading.start}
         >
@@ -343,6 +347,7 @@ export function ChannelMembersPanel({
                     onManage={
                       activeManagement &&
                       row.profile.id !== management?.viewer &&
+                      !row.profile.isRemote &&
                       (canRemove(row) ||
                         (management?.roles &&
                           !row.schemeGuest &&
@@ -478,6 +483,7 @@ function MemberRow({
           className="channels-icon-action channel-member-action"
           aria-haspopup="dialog"
           aria-label={channelMemberManagementCopy[language].actions(name)}
+          onKeyDown={(event) => guardButtonActivation(event)}
           onClick={(event) => onManage(event.currentTarget)}
         >
           <svg
