@@ -1,6 +1,6 @@
 /* Settings window. Desktop: sections on the left, the section on the right, and a
    window height that stays fixed between sections. Phone and narrow windows: the
-   section list and each section are full-screen pages. A row keeps its label and
+   section list and section open one at a time. Phones use the full screen. A row keeps its label and
    help on the left and the design-system control on the right; a narrow section
    stacks them. Metrics follow the accepted settings-window prototype. */
 
@@ -28,9 +28,12 @@
 .workspace-settings__body[data-compact] {
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+.workspace-settings[data-presentation="screen"]
+  .workspace-settings__body[data-compact] {
   height: auto;
   flex: 1;
-  overflow: hidden;
 }
 
 /* Section tabs; on a phone, the section list */
