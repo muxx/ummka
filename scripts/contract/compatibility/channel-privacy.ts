@@ -12,12 +12,14 @@ export async function checkChannelPrivacy(
   defaultId: string,
   admin: Configuration,
   member: { id: string; token: string },
+  nonmember: Configuration,
   version: string,
 ) {
   const channels = new ChannelsApi(admin);
   const ordinary = new ChannelsApi(
     new Configuration({ basePath: base, accessToken: member.token }),
   );
+  const publicViewer = new ChannelsApi(nonmember);
   const room = await channels.createChannel({
     createChannelRequest: {
       teamId,
@@ -47,6 +49,7 @@ export async function checkChannelPrivacy(
     (error) => error instanceof ResponseError && error.response.status === 400,
   );
   assert.equal((await ordinary.getChannel({ channelId })).type, "O");
+  assert.equal((await publicViewer.getChannel({ channelId })).type, "O");
 
   const stream = subscribe(base, member.token, "", 0);
   try {
@@ -72,6 +75,17 @@ export async function checkChannelPrivacy(
     assert.equal((await ordinary.getChannel({ channelId })).type, "P");
     assert.equal((await ordinary.getChannelMember(address)).userId, member.id);
 
+    await assert.rejects(
+      ordinary.updateChannelPrivacy(privacyChange(channelId, "O")),
+      (error) =>
+        error instanceof ResponseError && error.response.status === 403,
+    );
+    assert.equal((await ordinary.getChannel({ channelId })).type, "P");
+    await assert.rejects(
+      publicViewer.getChannel({ channelId }),
+      (error) =>
+        error instanceof ResponseError && error.response.status === 403,
+    );
     const opened = await channels.updateChannelPrivacy(
       privacyChange(channelId, "O"),
     );
