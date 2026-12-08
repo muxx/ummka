@@ -11478,6 +11478,60 @@ test("a counter can queue an opposite action after a live update while the quick
   expect(account.removeOwnReaction).toHaveBeenCalledOnce();
 });
 
+test("an add followed by a remove keeps Check even when the cached reactions were empty", async () => {
+  const mine = fixtureReaction(root.id, "+1");
+  const peer = fixtureReaction(root.id, "+1", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [],
+  });
+  const addProjection = deferred<boolean>();
+  const removeProjection = deferred<boolean>();
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.addOwnReaction.mockResolvedValue(mine);
+  account.removeOwnReaction.mockResolvedValue();
+  account.refreshAcknowledgedPostReactions
+    .mockImplementationOnce(
+      (_, done) =>
+        void addProjection.promise.then((published) => done?.(published)),
+    )
+    .mockImplementationOnce(
+      (_, done) =>
+        void removeProjection.promise.then((published) => done?.(published)),
+    );
+
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  await act(async () => account.deliverReaction(root.id, [], "1000"));
+  const shown = within(row);
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Add reaction :+1:" }),
+  );
+  const remove = await shown.findByRole("button", {
+    name: "Remove reaction :+1:",
+  });
+  account.readPostReactions.mockResolvedValue([mine]);
+  fireEvent.click(remove);
+  await shown.findByRole("button", { name: "Add reaction :+1:" });
+  await act(async () => {
+    addProjection.resolve(false);
+    removeProjection.resolve(false);
+  });
+  const check = await shown.findByRole("button", { name: "Check" });
+  account.verifySelectedPostReactions.mockImplementationOnce(async () => {
+    account.publishReaction(root.id, [peer]);
+    return [peer];
+  });
+  fireEvent.click(check);
+  const badge = await shown.findByRole("button", {
+    name: /^Reaction \+1, 1\b/,
+  });
+  expect(badge.getAttribute("aria-pressed")).toBe("false");
+  expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  expect(account.removeOwnReaction).toHaveBeenCalledOnce();
+});
+
 test("a cold standard catalog cannot offer an Add shortcut for an owned alias", async () => {
   const lookup = vi
     .spyOn(standardEmojiLookup, "useStandardEmojiLookup")

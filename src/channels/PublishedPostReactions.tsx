@@ -692,12 +692,14 @@ function ReactionDetails({
   const [acknowledged] = recoveries;
   const acceptAcknowledgements = useEffectEvent(
     (rows: Post["reactions"], reaction?: ReactionPublication) => {
-      if (
-        reaction &&
-        BigInt(reaction.observation) <= BigInt(post.reactionObservation ?? "0")
-      )
+      const observation = BigInt(
+        reaction?.observation ?? post.reactionObservation ?? "0",
+      );
+      if (reaction && observation <= BigInt(post.reactionObservation ?? "0"))
         return;
       for (const intent of recoveries) {
+        // The list visible at the click cannot verify a later write, even if ownership matches.
+        if (observation <= BigInt(intent.previousObservation ?? "0")) continue;
         const own = rows?.some(
           (row) => row.userId === scope.userId && row.emojiName === intent.name,
         );
@@ -716,7 +718,14 @@ function ReactionDetails({
           acceptAcknowledgements(undefined, reaction);
       },
     );
-  }, [acknowledged, post.reactions, post.channelId, post.id, scope.account]);
+  }, [
+    acknowledged,
+    post.reactions,
+    post.reactionObservation,
+    post.channelId,
+    post.id,
+    scope.account,
+  ]);
   const visibleBadges = [
     ...new Set([...badges.keys(), ...(activities?.keys() ?? [])]),
   ].flatMap((name) => {
