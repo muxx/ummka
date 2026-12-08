@@ -531,7 +531,7 @@ test("a local draft video keeps the same playback position, speed and grant when
       _mime: string,
       _online: boolean,
       _signal: AbortSignal,
-    ) => "ummka-video://localhost/draft",
+    ) => ({ url: "ummka-video://localhost/draft", local: true }),
   );
   const connection = {
     readPostFiles: vi.fn(),

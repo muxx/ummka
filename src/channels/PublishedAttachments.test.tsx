@@ -2034,7 +2034,7 @@ test("a video opens on demand, keeps player arrow keys, and stops when the galle
       _mime: string,
       _online: boolean,
       _signal: AbortSignal,
-    ) => "ummka-video://localhost/test-clip",
+    ) => ({ url: "ummka-video://localhost/test-clip", local: false }),
   );
   try {
     setup([post], "en", true, {
@@ -2085,6 +2085,49 @@ test("a video opens on demand, keeps player arrow keys, and stops when the galle
   }
 });
 
+test("a cached published video preserves its lease, position and speed offline and on reconnect", async () => {
+  const post = message({
+    files: [{ id: a, name: "clip.mp4", mimeType: "video/mp4" }],
+  });
+  const open = vi.fn(
+    async (
+      _post: string | null,
+      _id: string,
+      _mime: string,
+      _online: boolean,
+      _signal: AbortSignal,
+    ) => ({ url: "ummka-video://localhost/cached", local: true }),
+  );
+  const pause = vi
+    .spyOn(HTMLMediaElement.prototype, "pause")
+    .mockImplementation(() => {});
+  const { change } = setup([post], "en", true, {
+    openMessageVideo: open,
+    canDecodeAttachments: true,
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Open attachment clip.mp4" }),
+  );
+  const dialog = screen.getByRole("dialog", { name: "clip.mp4" });
+  const player =
+    await within(dialog).findByLabelText<HTMLVideoElement>("clip.mp4");
+  player.currentTime = 2;
+  fireEvent.change(within(dialog).getByLabelText("Playback speed"), {
+    target: { value: "1.5" },
+  });
+  for (const connected of [false, true]) {
+    change([post], connected);
+    expect(within(dialog).getByLabelText("clip.mp4")).toBe(player);
+    expect(player.currentTime).toBe(2);
+    expect(player.playbackRate).toBe(1.5);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][4].aborted).toBe(false);
+    expect(pause).not.toHaveBeenCalled();
+  }
+});
+
 test("stepping to a pending file revokes the playing video and disables its controls", async () => {
   const pause = vi
     .spyOn(HTMLMediaElement.prototype, "pause")
@@ -2097,7 +2140,7 @@ test("stepping to a pending file revokes the playing video and disables its cont
         _mime: string,
         _online: boolean,
         _signal: AbortSignal,
-      ) => "ummka-video://localhost/clip",
+      ) => ({ url: "ummka-video://localhost/clip", local: false }),
     );
     const connection = {
       openMessageVideo: open,
@@ -2161,7 +2204,10 @@ test.each([false, true])(
             new Promise<never>(() => {}),
         ),
       };
-      const open = vi.fn(async () => "ummka-video://localhost/cached");
+      const open = vi.fn(async () => ({
+        url: "ummka-video://localhost/cached",
+        local: true,
+      }));
       const connection = {
         openMessageVideo: open,
         readPostFiles: vi.fn(),

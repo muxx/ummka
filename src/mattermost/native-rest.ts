@@ -2108,9 +2108,9 @@ export async function openAccountRestConnection(
       const active = accountSignal(signal);
       const lease = await prepareMessageMedia(rid, active);
       try {
-        const path = await withAttachmentDescriptor(
+        const grant = await withAttachmentDescriptor(
           () =>
-            invoke<string>("open_message_video", {
+            invoke<{ path: string; local: boolean }>("open_message_video", {
               ...lease.owner,
               file: { postId, fileId, mime, online, workspace },
             }),
@@ -2120,11 +2120,13 @@ export async function openAccountRestConnection(
           active,
         );
         active.throwIfAborted();
-        return (
-          (isAndroid
-            ? "http://ummka-video.localhost/"
-            : "ummka-video://localhost/") + path
-        );
+        return {
+          url:
+            (isAndroid
+              ? "http://ummka-video.localhost/"
+              : "ummka-video://localhost/") + grant.path,
+          local: grant.local,
+        };
       } catch (error) {
         await lease.close();
         throw error;

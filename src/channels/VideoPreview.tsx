@@ -42,21 +42,37 @@ function VideoPlayer({
   close,
   active,
 }: VideoProps & { retry: () => void }) {
-  const [source, setSource] = useState<string>();
+  const [source, setSource] = useState<{
+    url: string;
+    localOpenedOnline?: boolean;
+  }>();
   const [failed, setFailed] = useState(false);
   const [rate, setRate] = useState(1);
   const player = useRef<HTMLVideoElement>(null);
   const backdropPress = useRef<{ id: number; released: boolean } | null>(null);
   const text = attachmentCopy[language];
+  // A local original keeps its lease and playhead through connectivity changes.
+  const grantOnline = source?.localOpenedOnline ?? online;
   useEffect(() => {
     if (!active) return;
     const request = new AbortController();
     setSource(undefined);
     setFailed(false);
     setRate(1);
-    void open(postId, fileId, mime, online, request.signal, workspace).then(
-      (url) => {
-        if (!request.signal.aborted) setSource(url);
+    void open(
+      postId,
+      fileId,
+      mime,
+      grantOnline,
+      request.signal,
+      workspace,
+    ).then(
+      ({ url, local }) => {
+        if (!request.signal.aborted)
+          setSource({
+            url,
+            localOpenedOnline: local ? grantOnline : undefined,
+          });
       },
       () => {
         if (!request.signal.aborted) {
@@ -66,7 +82,7 @@ function VideoPlayer({
       },
     );
     return () => request.abort();
-  }, [active, open, postId, fileId, mime, workspace, online, onPresent]);
+  }, [active, open, postId, fileId, mime, workspace, grantOnline, onPresent]);
 
   useEffect(() => {
     const video = player.current;
@@ -119,7 +135,7 @@ function VideoPlayer({
           {/* biome-ignore lint/a11y/useMediaCaption: An uploaded video has no application-provided caption track. */}
           <video
             ref={player}
-            src={source}
+            src={source.url}
             controls={active}
             playsInline
             preload="metadata"

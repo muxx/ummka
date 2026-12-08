@@ -245,13 +245,19 @@ pub(crate) struct VideoFile {
     workspace: Option<ResourceId>,
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct VideoGrant {
+    path: String,
+    local: bool,
+}
+
 #[tauri::command]
 pub(crate) async fn open_message_video<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     operation: ResourceId,
     file: VideoFile,
-) -> Result<String, Error> {
+) -> Result<VideoGrant, Error> {
     if webview.label() != "main" {
         return Err(Error::Unavailable);
     }
@@ -290,9 +296,12 @@ pub(crate) async fn open_message_video<R: Runtime>(
         let accounts = webview.state::<AccountSessions>();
         tokio::select! {biased; _=action.operation.cancel.cancelled()=>return Err(Error::Cancelled), result=Video::published(&owner,&accounts,file.post_id,file.file_id,file.mime,file.online,&action.operation)=>result?}
     };
-    let path = format!("{rid}/{operation}/{}", video.key);
+    let grant = VideoGrant {
+        path: format!("{rid}/{operation}/{}", video.key),
+        local: !matches!(video.source, Source::Remote(_)),
+    };
     action.video.set(video).map_err(|_| Error::Unavailable)?;
-    Ok(path)
+    Ok(grant)
 }
 
 fn fail(status: S) -> Response<Vec<u8>> {
