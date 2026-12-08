@@ -13880,6 +13880,78 @@ test.each(["D", "G"] as const)(
   },
 );
 
+test.each([false, true])(
+  "moderation updates the foreign root deletion warning when its reply count changes (content change: %s)",
+  async (contentChanged) => {
+    const account = mount(true, true, {
+      rootAuthor: foreign,
+      directoryPermissions: ["delete_others_posts"],
+    });
+    account.deletePublishedPost.mockResolvedValue(undefined);
+    await invokeOwnAction(root.message, "Delete");
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Delete message?" }),
+    );
+    expect(
+      dialog.getByText(/1 reply in the thread will be deleted/),
+    ).toBeTruthy();
+    const change = {
+      ...localRoot(),
+      kind: "save" as const,
+      userId: foreign,
+      ...(contentChanged
+        ? { message: "Updated root", editAt: 300, updateAt: 300 }
+        : {}),
+      threadSummary: { replyCount: 2, lastReplyAt: 400, participantIds: null },
+    };
+    const confirm = dialog.getByRole("button", { name: "Delete" });
+    act(() => {
+      account.notifyChannelHistoryChanged(
+        general,
+        new AbortController().signal,
+        [change],
+      );
+      fireEvent.click(confirm);
+    });
+    expect(account.deletePublishedPost).not.toHaveBeenCalled();
+    await dialog.findByText(/2 replies in the thread will be deleted/);
+    expect(
+      dialog.queryByText(/1 reply in the thread will be deleted/),
+    ).toBeNull();
+    if (contentChanged) {
+      expect(dialog.getByText(/Updated root/)).toBeTruthy();
+      act(() =>
+        account.notifyChannelHistoryChanged(
+          general,
+          new AbortController().signal,
+          [
+            {
+              ...change,
+              message: "Updated again without a thread summary",
+              editAt: 500,
+              updateAt: 500,
+              threadSummary: undefined,
+            },
+          ],
+        ),
+      );
+      expect(
+        dialog.getByText(/Updated again without a thread summary.*2 replies/),
+      ).toBeTruthy();
+    }
+    fireEvent.click(confirm);
+    expect(account.deletePublishedPost).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: root.id, userId: foreign }),
+      expect.any(AbortSignal),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Delete message?" }),
+      ).toBeNull(),
+    );
+  },
+);
+
 test("moderation cannot turn an empty edit into a deletion without the separate right", async () => {
   const account = mount(true, true, {
     rootAuthor: foreign,

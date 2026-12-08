@@ -845,11 +845,12 @@ function OwnPostDialog({
       active = false;
     };
   }, [connection, post.channelId, post.id, root, versions]);
+  const latest = remote?.kind === "post" ? remote.post : post;
   const excerpt = unavailable
     ? ""
-    : (publishedPostSummary(remote?.kind === "post" ? remote.post : post) ??
-      attachmentExcerpt(post.attachments, language));
-  const count = post.threadSummary?.replyCount ?? 0;
+    : (publishedPostSummary(latest) ??
+      attachmentExcerpt(latest.attachments, language));
+  const count = latest.threadSummary?.replyCount ?? 0;
   const note = unavailable
     ? ""
     : [
@@ -866,7 +867,13 @@ function OwnPostDialog({
     else actions.cancelDelete();
   }
   function remove() {
-    if (!form.busy && !held && allowDelete) void actions.submit(form);
+    if (form.busy || held || !allowDelete) return;
+    if (
+      root &&
+      (actions.availablePost(post)?.threadSummary?.replyCount ?? 0) !== count
+    )
+      return;
+    void actions.submit(form);
   }
   const problems = {
     refused: text.deleteRefused,

@@ -720,7 +720,12 @@ export function useOwnPublishedPost(settings: Settings) {
         continue;
       if (observedPost?.kind === "deleted" || observedPost?.kind === "removed")
         continue;
-      const { kind: _kind, ...post } = change;
+      const prior = previous ?? initial;
+      const { kind: _kind, ...saved } = change;
+      const post =
+        !saved.threadSummary && prior.threadSummary
+          ? { ...saved, threadSummary: prior.threadSummary }
+          : saved;
       if (observedPost?.kind === "unavailable") {
         // A signed read begun after our denial is evidence that this post is readable again.
         if (
@@ -731,16 +736,19 @@ export function useOwnPublishedPost(settings: Settings) {
           observe(post.id, { kind: "post", post });
         continue;
       }
-      const prior = previous ?? initial;
+      const sameContent =
+        change.editAt <= prior.editAt &&
+        (change.attachments?.redactedFileCount ?? 0) ===
+          (prior.attachments?.redactedFileCount ?? 0) &&
+        samePostContent(postContent(prior), postContent(change));
       if (
         change.updateAt < prior.updateAt ||
-        (change.editAt <= prior.editAt &&
-          (change.attachments?.redactedFileCount ?? 0) ===
-            (prior.attachments?.redactedFileCount ?? 0) &&
-          samePostContent(postContent(prior), postContent(change)))
+        (sameContent &&
+          post.threadSummary?.replyCount === prior.threadSummary?.replyCount)
       )
         continue;
       present(post.id, { kind: "post", post });
+      if (sameContent) continue;
       if (live && live.kind !== "history") {
         if (live.busy) {
           const mutation =
