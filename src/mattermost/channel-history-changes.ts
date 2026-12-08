@@ -149,12 +149,16 @@ export function createChannelHistoryChanges(account?: string) {
         [access],
       ]);
     },
-    notifyReaction(source: AbortSignal, reaction: ReactionPublication) {
+    notifyReaction(
+      source: AbortSignal,
+      reaction: ReactionPublication,
+      signedReadStartedAt?: number,
+    ) {
       emit(reaction.channelId, [
         source,
         undefined,
         undefined,
-        undefined,
+        signedReadStartedAt,
         reaction,
       ]);
     },

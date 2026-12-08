@@ -904,23 +904,28 @@ function mount(
       postId: string,
       reactions: Reaction[],
       observation: string,
+      signedReadStartedAt = performance.now(),
+      channelId = general,
     ) {
-      changes.notifyReaction(new AbortController().signal, {
-        channelId: general,
-        postId,
-        reactions,
-        observation,
-      });
+      changes.notifyReaction(
+        new AbortController().signal,
+        { channelId, postId, reactions, observation },
+        signedReadStartedAt,
+      );
     },
     publishReaction(postId: string, reactions: Reaction[]) {
       const row = rows.find((row) => row.id === postId);
       if (row) rows[rows.indexOf(row)] = { ...row, reactions };
-      changes.notifyReaction(new AbortController().signal, {
-        channelId: general,
-        postId,
-        reactions,
-        observation: String(++reactionObservation),
-      });
+      changes.notifyReaction(
+        new AbortController().signal,
+        {
+          channelId: general,
+          postId,
+          reactions,
+          observation: String(++reactionObservation),
+        },
+        performance.now(),
+      );
     },
     closeConnection: workspace.threadReads.close,
     replaceRid(rid: number) {
@@ -11238,6 +11243,581 @@ test.each([
     expect(account.addOwnReaction).not.toHaveBeenCalled();
   },
 );
+
+test.each(["notification", "Threads"] as const)(
+  "a quick reaction on a reply opened from %s shows after the write, ahead of the list",
+  async (entry) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const previous =
+      entry === "Threads" ? [fixtureReaction(reply.id, "wave", foreign)] : [];
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactionLimit: String(previous.length + 1),
+    });
+    const post = localRoot();
+    const target = {
+      ...reply,
+      createAt: 202,
+      updateAt: 202,
+      userId: foreign,
+      reactions: previous,
+    };
+    const mine = fixtureReaction(target.id, "+1");
+    account.readRecentEmoji.mockResolvedValue([
+      { kind: "standard", name: "+1" },
+    ]);
+    account.readPostReactions.mockResolvedValue(previous);
+    account.addOwnReaction.mockResolvedValue(mine);
+    account.readThreadPage.mockImplementation(async (request) => ({
+      ...page,
+      replies:
+        request.direction === "up" && request.fromCreateAt ? [] : [target],
+    }));
+    const settled = deferred<boolean>();
+    account.refreshAcknowledgedPostReactions.mockImplementation((_, done) => {
+      void settled.promise.then((published) => done?.(published));
+    });
+
+    if (entry === "notification") {
+      account.setPosition({
+        request: {
+          kind: "focus",
+          requestId: 1,
+          rid: account.rid,
+          teamId: team.id,
+          post: { ...target, messageSource: null },
+        },
+        membership: "",
+        system: {
+          deliveryId: "quick-reaction-notification",
+          target: {
+            kind: "permalink",
+            team: null,
+            postId: target.id,
+            serverUrl: "https://example.test",
+          },
+          signal: new AbortController().signal,
+          matchesUser: () => true,
+          conversationScope: {},
+          confirmedMembership: [],
+          rememberMembership: vi.fn(),
+          positioned: vi.fn(),
+          shown: vi.fn(),
+          showPendingActions: vi.fn(),
+          dismiss: vi.fn(),
+          stop: vi.fn(),
+        },
+      });
+    } else {
+      account.readFollowedThreads.mockResolvedValue({
+        items: [inboxItem(post)],
+        nextBefore: null,
+      });
+      account.readPostDestination.mockResolvedValue({
+        postId: post.id,
+        channel: {
+          id: general,
+          displayName: "General",
+          kind: "O",
+          joined: true,
+        },
+        team: {
+          id: team.id,
+          displayName: team.displayName,
+          kind: "O",
+          joined: true,
+        },
+      });
+      account.readPostAnchor.mockResolvedValue({
+        postId: post.id,
+        channelId: general,
+        rootId: null,
+        post,
+      });
+      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Original question/ }),
+      );
+    }
+
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const row = (await pane.findByText(target.message)).closest("article");
+    if (!row) throw Error("Missing thread reply");
+    const shown = within(row);
+    const quick = await shown.findByRole("button", {
+      name: "Add reaction :+1:",
+    });
+    fireEvent.click(quick);
+    await waitFor(() =>
+      expect(account.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
+        target.id,
+        "+1",
+        expect.any(AbortSignal),
+      ),
+    );
+    const badge = await shown.findByRole("button", {
+      name: /^Reaction \+1, 1\b/,
+    });
+    expect(badge.getAttribute("aria-pressed")).toBe("true");
+    expect(quick.getAttribute("aria-pressed")).toBe("true");
+    const opener = row.querySelector<HTMLButtonElement>(
+      ".post-reaction-palette",
+    );
+    if (!opener) throw Error("Missing reaction palette action");
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Add reaction" });
+    const palette = within(dialog);
+    const search = palette.getByRole("combobox");
+    fireEvent.change(search, { target: { value: "+1" } });
+    const selected = await palette.findByRole("gridcell", { name: "+1" });
+    expect(selected.getAttribute("aria-description")).toBe("Yours");
+    fireEvent.change(search, { target: { value: "eyes" } });
+    const other = await palette.findByRole("gridcell", { name: "eyes" });
+    expect(other.getAttribute("aria-disabled")).toBe("true");
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+    if (entry === "notification") fireEvent.contextMenu(badge);
+    else fireEvent.keyDown(badge, { key: "F10", shiftKey: true });
+    const participants = await screen.findByRole("dialog", {
+      name: "Reaction participants",
+    });
+    const roster = within(participants);
+    expect(
+      roster.getByRole("tab", { name: ":+1: (1)", selected: true }),
+    ).toBeTruthy();
+    expect(roster.getByRole("button", { name: "You" })).toBeTruthy();
+    fireEvent.click(roster.getByRole("button", { name: "Close" }));
+
+    await act(async () => settled.resolve(false));
+    const check = await shown.findByRole("button", { name: "Check" });
+    expect(badge.getAttribute("aria-pressed")).toBe("true");
+    account.verifySelectedPostReactions.mockImplementationOnce(async () => {
+      const current = [...previous, mine];
+      account.publishReaction(target.id, current);
+      return current;
+    });
+    fireEvent.click(check);
+    await waitFor(() =>
+      expect(shown.queryByRole("button", { name: "Check" })).toBeNull(),
+    );
+    expect(badge.getAttribute("aria-pressed")).toBe("true");
+    expect(account.verifySelectedPostReactions).toHaveBeenCalledExactlyOnceWith(
+      { channelId: general, postId: target.id },
+      expect.any(AbortSignal),
+    );
+    expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  },
+);
+
+test("a queued counter click shares the acknowledged removal and retains Check", async () => {
+  const mine = fixtureReaction(root.id, "+1");
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [mine],
+  });
+  const removal = deferred<void>();
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.readPostReactions.mockResolvedValue([mine]);
+  account.removeOwnReaction.mockReturnValue(removal.promise);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  const quick = await shown.findByRole("button", {
+    name: "Remove reaction :+1:",
+  });
+  const badge = shown.getByRole("button", { name: /^Reaction \+1, 1\b/ });
+  fireEvent.click(quick);
+  await waitFor(() => expect(account.removeOwnReaction).toHaveBeenCalledOnce());
+  fireEvent.click(badge);
+
+  account.readPostReactions.mockResolvedValue([]);
+  await act(async () => removal.resolve());
+  await shown.findByRole("button", { name: "Check" });
+  expect(
+    shown.queryByRole("button", { name: /^Reaction \+1, 1\b/ }),
+  ).toBeNull();
+  expect(quick.getAttribute("aria-pressed")).toBe("false");
+  expect(account.readPostReactions).toHaveBeenCalledOnce();
+  expect(account.removeOwnReaction).toHaveBeenCalledOnce();
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+});
+
+test("a counter can queue an opposite action after a live update while the quick removal is still pending", async () => {
+  const mine = fixtureReaction(root.id, "+1");
+  const peer = fixtureReaction(root.id, "+1", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [mine, peer],
+  });
+  const removal = deferred<void>();
+  const firstProjection = deferred<boolean>();
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.readPostReactions.mockResolvedValue([mine, peer]);
+  account.removeOwnReaction.mockReturnValue(removal.promise);
+  account.addOwnReaction.mockResolvedValue(mine);
+  account.refreshAcknowledgedPostReactions
+    .mockImplementationOnce(
+      (_, done) =>
+        void firstProjection.promise.then((published) => done?.(published)),
+    )
+    .mockImplementationOnce((_, done) => done?.(false));
+
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Remove reaction :+1:" }),
+  );
+  await waitFor(() => expect(account.removeOwnReaction).toHaveBeenCalledOnce());
+  await act(async () => account.publishReaction(root.id, [peer]));
+  fireEvent.click(
+    await shown.findByRole("button", { name: /^Reaction \+1, 1\b/ }),
+  );
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+
+  account.readPostReactions.mockResolvedValue([peer]);
+  await act(async () => removal.resolve());
+  await shown.findByRole("button", { name: "Check" });
+  await act(async () => firstProjection.resolve(false));
+  expect(
+    shown
+      .getByRole("button", { name: /^Reaction \+1, 2\b/ })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  expect(account.removeOwnReaction).toHaveBeenCalledOnce();
+});
+
+test("an add followed by a remove keeps Check when a read from before the writes publishes an empty list", async () => {
+  const mine = fixtureReaction(root.id, "+1");
+  const peer = fixtureReaction(root.id, "+1", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [],
+  });
+  const addProjection = deferred<boolean>();
+  const removeProjection = deferred<boolean>();
+  const removal = deferred<void>();
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.addOwnReaction.mockResolvedValue(mine);
+  account.removeOwnReaction.mockReturnValue(removal.promise);
+  account.refreshAcknowledgedPostReactions
+    .mockImplementationOnce(
+      (_, done) =>
+        void addProjection.promise.then((published) => done?.(published)),
+    )
+    .mockImplementationOnce(
+      (_, done) =>
+        void removeProjection.promise.then((published) => done?.(published)),
+    );
+
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const startedBeforeWrite = performance.now();
+  await act(async () =>
+    account.deliverReaction(root.id, [], "20", startedBeforeWrite),
+  );
+  const shown = within(row);
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Add reaction :+1:" }),
+  );
+  const remove = await shown.findByRole("button", {
+    name: "Remove reaction :+1:",
+  });
+  account.readPostReactions.mockResolvedValue([mine]);
+  fireEvent.click(remove);
+  await waitFor(() => expect(account.removeOwnReaction).toHaveBeenCalledOnce());
+  // This read has a higher observation than the cached list but started before either write.
+  await act(async () =>
+    account.deliverReaction(root.id, [], "21", startedBeforeWrite),
+  );
+  await act(async () => removal.resolve());
+  await shown.findByRole("button", { name: "Add reaction :+1:" });
+  await act(async () => {
+    addProjection.resolve(false);
+    removeProjection.resolve(false);
+  });
+  const check = await shown.findByRole("button", { name: "Check" });
+  await act(async () =>
+    account.deliverReaction(root.id, [], "22", startedBeforeWrite),
+  );
+  expect(shown.getByRole("button", { name: "Check" })).toBe(check);
+  account.verifySelectedPostReactions.mockImplementationOnce(async () => {
+    account.publishReaction(root.id, [peer]);
+    return [peer];
+  });
+  fireEvent.click(check);
+  const badge = await shown.findByRole("button", {
+    name: /^Reaction \+1, 1\b/,
+  });
+  expect(badge.getAttribute("aria-pressed")).toBe("false");
+  await waitFor(() =>
+    expect(shown.queryByRole("button", { name: "Check" })).toBeNull(),
+  );
+  expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  expect(account.removeOwnReaction).toHaveBeenCalledOnce();
+});
+
+test("a later signed thread page reconciles a quick reaction after its exact refresh failed", async () => {
+  const mine = fixtureReaction(root.id, "+1");
+  const peer = fixtureReaction(root.id, "wave", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [mine],
+  });
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.readPostReactions.mockResolvedValue([mine]);
+  account.removeOwnReaction.mockResolvedValue();
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Remove reaction :+1:" }),
+  );
+  await shown.findByRole("button", { name: "Check" });
+  expect(shown.getByRole("button", { name: "Add reaction :+1:" })).toBeTruthy();
+
+  account.readThreadPage.mockImplementation(async () => {
+    const signedReadStartedAt = performance.now();
+    account.deliverReaction(root.id, [peer], "1020", signedReadStartedAt);
+    return {
+      ...page,
+      root: {
+        ...root,
+        reactions: [peer],
+        reactionObservation: "1020",
+      },
+    };
+  });
+  fireEvent.click(shown.getByRole("button", { name: /Open thread/ }));
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await thread.findByRole("button", { name: /^Reaction wave, 1\b/ });
+  await waitFor(() => {
+    expect(thread.queryByRole("button", { name: "Check" })).toBeNull();
+    expect(thread.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+    expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
+    expect(shown.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+    expect(
+      shown.getByRole("button", { name: /^Reaction wave, 1\b/ }),
+    ).toBeTruthy();
+  });
+  expect(account.removeOwnReaction).toHaveBeenCalledOnce();
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+});
+
+test("a signed reaction list still reconciles the receipt when an overlapping Check fails", async () => {
+  const mine = fixtureReaction(root.id, "+1");
+  const peer = fixtureReaction(root.id, "wave", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [],
+  });
+  const checking = deferred<Reaction[]>();
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.addOwnReaction.mockResolvedValue(mine);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  account.verifySelectedPostReactions.mockReturnValue(checking.promise);
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Add reaction :+1:" }),
+  );
+  const check = await shown.findByRole("button", { name: "Check" });
+  fireEvent.click(check);
+  expect(check.getAttribute("aria-busy")).toBe("true");
+  await act(async () => account.publishReaction(root.id, [peer]));
+  await shown.findByRole("button", { name: /^Reaction wave, 1\b/ });
+
+  await act(async () => checking.reject(new TypeError("lost read")));
+  await waitFor(() =>
+    expect(shown.queryByRole("button", { name: "Check" })).toBeNull(),
+  );
+  expect(shown.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+  expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  expect(account.verifySelectedPostReactions).toHaveBeenCalledOnce();
+});
+
+test("a signed reaction list reconciles the receipt while its channel row is unmounted", async () => {
+  const mine = fixtureReaction(root.id, "+1");
+  const peer = fixtureReaction(root.id, "wave", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [],
+  });
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.addOwnReaction.mockResolvedValue(mine);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Add reaction :+1:" }),
+  );
+  await shown.findByRole("button", { name: "Check" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("main", { name: "Design" });
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  await act(async () => account.publishReaction(root.id, [peer]));
+
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  const reopened = (await screen.findByText(root.message)).closest("article");
+  if (!reopened) throw Error("Missing reopened message");
+  const current = within(reopened);
+  await current.findByRole("button", { name: /^Reaction wave, 1\b/ });
+  expect(current.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+  expect(current.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+});
+
+test("the retained channel uses the signed reaction list before its background read returns", async () => {
+  const mine = fixtureReaction(root.id, "+1");
+  const peer = fixtureReaction(root.id, "wave", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [mine],
+  });
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.readPostReactions.mockResolvedValue([mine]);
+  account.removeOwnReaction.mockResolvedValue();
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const row = (await screen.findByText(root.message)).closest("article");
+  const viewport = row?.closest(".timeline-scroll");
+  if (!row || !viewport) throw Error("Missing channel timeline");
+  Object.defineProperty(viewport, "clientHeight", { value: 480 });
+  const shown = within(row);
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Remove reaction :+1:" }),
+  );
+  await shown.findByRole("button", { name: "Check" });
+  expect(shown.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("main", { name: "Design" });
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  await act(async () => {
+    account.deliverReaction(root.id, [peer], "32");
+    account.deliverReaction(root.id, [mine], "31");
+  });
+
+  const held = deferred<Awaited<ReturnType<Connection["readChannelWindow"]>>>();
+  account.readChannelWindow.mockClear().mockReturnValue(held.promise);
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  const reopened = (await screen.findByText(root.message)).closest("article");
+  if (!reopened) throw Error("Missing retained message");
+  const current = within(reopened);
+  expect(
+    current.getByRole("button", { name: /^Reaction wave, 1\b/ }),
+  ).toBeTruthy();
+  expect(current.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+  expect(current.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.removeOwnReaction).toHaveBeenCalledOnce();
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(account.readChannelWindow.mock.lastCall?.[0].channelId).toBe(
+      general,
+    ),
+  );
+});
+
+test("a signed reaction list replaces the old reply reactions in a parked Threads pane", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+  });
+  const source = inboxRow(account);
+  const mine = { ...fixtureReaction(reply.id, "+1"), channelId: design };
+  const peer = {
+    ...fixtureReaction(reply.id, "wave", foreign),
+    channelId: design,
+  };
+  const answer = {
+    ...reply,
+    channelId: design,
+    rootId: source.id,
+    reactions: [mine],
+    reactionObservation: "30",
+  };
+  const threadPage = {
+    kind: "page" as const,
+    root: { ...source, rootId: "", messageSource: undefined },
+    replies: [answer],
+    next: null,
+  };
+  account.readThreadPage.mockImplementation(async ({ cursor }) =>
+    cursor ? { ...threadPage, replies: [] } : threadPage,
+  );
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.readPostReactions.mockResolvedValue([mine]);
+  account.removeOwnReaction.mockResolvedValue();
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  async function openReply() {
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    const pane = await screen.findByRole("complementary", { name: "Thread" });
+    const row = (await within(pane).findByText(answer.message)).closest(
+      "article",
+    );
+    if (!row) throw Error("Missing thread reply");
+    return { pane, shown: within(row) };
+  }
+  const { pane, shown } = await openReply();
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Remove reaction :+1:" }),
+  );
+  await shown.findByRole("button", { name: "Check" });
+  expect(shown.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+  fireEvent.click(within(pane).getByRole("button", { name: "Close thread" }));
+  await waitFor(() => expect(pane.isConnected).toBe(false));
+
+  await act(async () => {
+    account.deliverReaction(reply.id, [peer], "32", performance.now(), design);
+    account.notifyChannelHistoryChanged(design, undefined, [
+      channelPostChange(design, answer.id, {
+        ...answer,
+        updateAt: answer.updateAt + 1,
+      }),
+    ]);
+    account.deliverReaction(reply.id, [mine], "31", performance.now(), design);
+  });
+  const reopened = (await openReply()).shown;
+  await reopened.findByRole("button", { name: /^Reaction wave, 1\b/ });
+  expect(reopened.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+  expect(reopened.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.removeOwnReaction).toHaveBeenCalledOnce();
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(account.readThreadPage.mock.lastCall?.[0]).toMatchObject({
+      cursor: { id: reply.id, createAt: reply.createAt },
+      direction: "down",
+    }),
+  );
+});
 
 test("a cold standard catalog cannot offer an Add shortcut for an owned alias", async () => {
   const lookup = vi

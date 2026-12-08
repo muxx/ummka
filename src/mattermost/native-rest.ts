@@ -116,8 +116,10 @@ import {
   createChannelHistoryChanges,
 } from "./channel-history-changes.ts";
 import {
+  type ChannelReactionUpdates,
   type ChannelRefreshRequest,
   type ChannelRefreshResult,
+  committedPageReactions,
   refreshChannelHistory,
 } from "./channel-history-refresh.ts";
 import { channelIdentity, readChannelIdentity } from "./channel-identity.ts";
@@ -204,6 +206,7 @@ import {
 import {
   type PostReactionAddress,
   queueLiveReactionReads,
+  type ReactionPublication,
   type ReactionSnapshot,
 } from "./live-post-reactions.ts";
 import type {
@@ -1174,6 +1177,7 @@ export async function openAccountRestConnection(
           previewAccess?: CheckedThreadPreviews;
         } & Result & {
             confirmed: string[];
+            reactionUpdates?: ChannelReactionUpdates;
             withheld?: string[];
             channelMentionSnapshots?: ChannelMentionSnapshots;
           }
@@ -1185,6 +1189,7 @@ export async function openAccountRestConnection(
       if (previewAccess) historyChanges.publishPreviews(previewAccess);
       return result as Result & {
         confirmed: string[];
+        reactionUpdates?: ChannelReactionUpdates;
         withheld?: string[];
         channelMentionSnapshots?: ChannelMentionSnapshots;
       };
@@ -1200,6 +1205,22 @@ export async function openAccountRestConnection(
     },
   };
   const postReactions = accountPostReactions(config, userId, readWhileOpen);
+  function reactionReadTime(
+    snapshot: ReactionSnapshot,
+    received: ReactionSnapshot["reactions"] | undefined,
+    signedReadStartedAt: number,
+  ) {
+    // A superseding snapshot only covers this read if it lists the same participants.
+    if (
+      received?.length === snapshot.reactions.length &&
+      snapshot.reactions.every(
+        ({ userId, emojiName }, index) =>
+          received[index].userId === userId &&
+          received[index].emojiName === emojiName,
+      )
+    )
+      return signedReadStartedAt;
+  }
   async function readAndPublishPostReactions(
     address: PostReactionAddress,
     signal: AbortSignal,
@@ -1226,6 +1247,7 @@ export async function openAccountRestConnection(
     let rows:
       | Awaited<ReturnType<typeof postReactions.readPostReactions>>
       | undefined;
+    const signedReadStartedAt = performance.now();
     try {
       signal.throwIfAborted();
       if (navigator.onLine)
@@ -1249,7 +1271,11 @@ export async function openAccountRestConnection(
         { rid, load, rows },
       );
       if (snapshot && !signal.aborted)
-        historyChanges.notifyReaction(signal, { ...address, ...snapshot });
+        historyChanges.notifyReaction(
+          signal,
+          { ...address, ...snapshot },
+          reactionReadTime(snapshot, rows, signedReadStartedAt),
+        );
       return snapshot;
     });
   }
@@ -1257,6 +1283,19 @@ export async function openAccountRestConnection(
     readAndPublishPostReactions,
     accountLifetime.signal,
   );
+  function publishPageReactions(
+    reactions: readonly ReactionPublication[],
+    signedReadStartedAt: number,
+  ) {
+    // A submitted commit can finish after the view that started it closes.
+    if (accountLifetime.signal.aborted) return;
+    for (const reaction of reactions)
+      historyChanges.notifyReaction(
+        accountLifetime.signal,
+        reaction,
+        signedReadStartedAt,
+      );
+  }
   function historyChangesForNotice(changes: readonly CommittedPostChange[]) {
     // Readers get the committed SQLite observations even if REST responses crossed.
     return changes.map((change) => {
@@ -2593,33 +2632,37 @@ export async function openAccountRestConnection(
                 stored.channelMentionSnapshots,
               ),
             );
-          if (
+          const superseded =
             stored.kind === "superseded" ||
-            (!accepted.has(rootId) && !stored.newerBodies?.[rootId])
-          ) {
-            if (confirmed.length)
-              historyChanges.notify(
-                channelId,
-                signal,
-                historyChangesForNotice(confirmed),
-                undefined,
-                signedReadStartedAt,
-              );
-            throw new PostObservationSuperseded();
-          }
+            (!accepted.has(rootId) && !stored.newerBodies?.[rootId]);
           if (
-            stored.cards.length !== changes.length ||
-            stored.reactions.length !== changes.length ||
-            stored.acknowledgements.length !== changes.length ||
-            (stored.reminders && stored.reminders.length !== changes.length)
+            !superseded &&
+            (stored.cards.length !== changes.length ||
+              stored.reactions.length !== changes.length ||
+              stored.acknowledgements.length !== changes.length ||
+              (stored.reminders && stored.reminders.length !== changes.length))
           )
             throw new TypeError("Incomplete cached thread observations.");
-          if (!signal?.aborted)
+          if (!superseded && !signal?.aborted)
             publishedEmoji.observePosts(
               [page.root, ...page.replies].filter((post) =>
                 accepted.has(post.id),
               ),
             );
+          if (!superseded || confirmed.length)
+            historyChanges.notify(
+              channelId,
+              signal,
+              historyChangesForNotice(confirmed),
+              undefined,
+              signedReadStartedAt,
+            );
+          if (stored.reactionUpdates)
+            publishPageReactions(
+              committedPageReactions(confirmed, stored.reactionUpdates),
+              signedReadStartedAt,
+            );
+          if (superseded) throw new PostObservationSuperseded();
           const attachObservations = (
             post: typeof page.root,
             index: number,
@@ -2660,13 +2703,6 @@ export async function openAccountRestConnection(
                 : undefined,
             };
           };
-          historyChanges.notify(
-            channelId,
-            signal,
-            historyChangesForNotice(confirmed),
-            undefined,
-            signedReadStartedAt,
-          );
           return {
             ...page,
             root: attachObservations(page.root, 0),
@@ -3975,6 +4011,7 @@ export async function openAccountRestConnection(
           );
         },
         publishedEmoji.observePosts,
+        (reactions) => publishPageReactions(reactions, signedReadStartedAt),
       );
     },
     close() {
