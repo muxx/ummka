@@ -6,7 +6,7 @@
     "category": "SocialNetworking",
     "shortDescription": "Desktop client for Mattermost",
     "linux": {
-      "deb": { "section": "net" }
+      "deb": { "section": "net", "depends": ["ca-certificates", "librsvg2-common"] }
     }
   }
 }

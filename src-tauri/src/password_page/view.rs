@@ -114,14 +114,11 @@ impl Page {
         ART.get_or_init(|| gtk::gio::resources_register_include!("entry.gresource"))
             .as_ref()
             .map_err(|_| OpenError::Unavailable)?;
-        let mark = gtk::gdk_pixbuf::Pixbuf::from_resource_at_scale(
-            "/ummka/entry/lockup-small.svg",
-            81,
-            24,
-            true,
-        )
-        .map_err(|_| OpenError::Unavailable)?;
-        bar.add(&gtk::Image::from_pixbuf(Some(&mark)));
+        let mark = gtk::Image::new();
+        mark.set_size_request(81, 24);
+        mark.set_valign(Align::Center);
+        mark.style_context().add_class("password-brand");
+        bar.add(&mark);
         body.pack_start(&bar, false, false, 0);
 
         let scroll = gtk::ScrolledWindow::builder()
@@ -190,7 +187,13 @@ impl Page {
             .password-card entry, .password-card button, .password-card check { border-color: mix(@theme_bg_color, @theme_fg_color, 0.65); }
             .password-card entry:focus, .password-card button:focus { box-shadow: inset 0 0 0 2px @theme_fg_color; }
             .password-card checkbutton:focus { outline: 2px solid @theme_fg_color; outline-offset: -2px; }
-            .password-back { color: white; }
+            .password-brand { background: url('resource:///ummka/entry/lockup-small.svg') center / contain no-repeat; }
+            .password-back { color: white; transition: none; -gtk-icon-effect: none; }
+            .password-back:hover, .password-back:active, .password-back:focus {
+                background: @theme_bg_color; color: @theme_fg_color;
+            }
+            .password-back:active { background-color: mix(@theme_bg_color, @theme_fg_color, 0.15); }
+            .password-back:focus { box-shadow: inset 0 0 0 2px @theme_fg_color; }
             .password-scroll { background: transparent; }
         "#).map_err(|_| OpenError::Unavailable)?;
         let viewport = scroll.child().ok_or(OpenError::Unavailable)?;
@@ -198,6 +201,7 @@ impl Page {
             root.upcast_ref::<gtk::Widget>(),
             card.upcast_ref(),
             back.upcast_ref(),
+            mark.upcast_ref(),
             scroll.upcast_ref(),
             &viewport,
         ] {
@@ -561,10 +565,14 @@ impl Page {
                         field.select_region(0, -1);
                         return;
                     }
-                    (401, Some("api.user.login.not_verified.app_error")) => lang.text(
-                        "Verify your email address using the link in your email, then sign in again.",
-                        "Подтвердите адрес почты по ссылке из письма, затем войдите снова.",
-                    ),
+                    (401, Some("api.user.login.not_verified.app_error")) => {
+                        self.show_error(&self.login, &self.error, lang.text(
+                            "Verify your email address using the link in your email, then sign in again.",
+                            "Подтвердите адрес почты по ссылке из письма, затем войдите снова.",
+                        ));
+                        self.login.set_position(-1);
+                        return;
+                    }
                     _ => {
                         if let Some(message) = error.message.filter(|s| !s.trim().is_empty()) {
                             return self.show_error(field, &self.error, &message);

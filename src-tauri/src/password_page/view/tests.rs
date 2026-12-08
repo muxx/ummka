@@ -57,6 +57,27 @@ fn painted_column(style: &gtk::StyleContext, state: gtk::StateFlags, card: &gdk:
 
 fn check_controls(page: &Page, entry: &Entry, card: &gdk::RGBA) {
     assert!(entry.is_focus());
+    let back = page.back.style_context();
+    for state in [
+        gtk::StateFlags::PRELIGHT,
+        gtk::StateFlags::ACTIVE,
+        gtk::StateFlags::FOCUSED,
+    ] {
+        let artwork = gdk::RGBA::new(0.20, 0.44, 0.47, 1.);
+        let fill = painted_column(&back, state, &artwork);
+        assert!(
+            contrast(luminance(&back.color(state)), fill[20]) >= 3.,
+            "Back icon has insufficient contrast in {state:?}"
+        );
+        if state == gtk::StateFlags::FOCUSED {
+            assert!(
+                fill[..5]
+                    .windows(2)
+                    .any(|line| line.iter().all(|pixel| contrast(*pixel, fill[20]) >= 3.)),
+                "Back has no two-pixel keyboard focus ring"
+            );
+        }
+    }
     for widget in [
         entry.upcast_ref::<gtk::Widget>(),
         page.password.upcast_ref(),
@@ -170,6 +191,10 @@ fn maps_password_and_code_at_full_width_without_resizing() {
             )
             .ok()
             .unwrap();
+            // The preview package supplies the SVG decoder used by the GTK artwork.
+            assert!(
+                gtk::gdk_pixbuf::Pixbuf::from_resource("/ummka/entry/lockup-small.svg").is_ok()
+            );
             window.add(&page.root);
             let presented = context.spawn_local({
                 let page = page.clone();
@@ -247,6 +272,17 @@ fn maps_password_and_code_at_full_width_without_resizing() {
                 false,
             );
             assert!(page.error.text().starts_with("Verify your email"));
+            assert!(page.login.is_focus());
+            assert!(page.login.selection_bounds().is_none());
+            let relations = page.login.accessible().unwrap().ref_relation_set().unwrap();
+            let description = relations
+                .relation_by_type(atk::RelationType::DescribedBy)
+                .unwrap();
+            assert!(
+                description
+                    .target()
+                    .contains(&page.error.accessible().unwrap())
+            );
             page.failed(
                 rejection(
                     "api.user.check_user_login_attempts.too_many.app_error",

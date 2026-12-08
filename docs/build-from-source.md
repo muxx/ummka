@@ -17,7 +17,7 @@ make check-linux
 
 Saving a file uses a GTK dialog on Linux, including on KDE. CI exercises the dialog on isolated X11 and Wayland displays. Session restoration uses the desktop Secret Service. CI checks it against a disposable keyring on a private D-Bus. A separate XDG data profile has separate sessions and cached originals.
 
-**Linux preview package.** On Debian or Ubuntu, run `make package-linux-preview` after installing the Linux build dependencies above. The Linux targets use the Rust host triple for both Cargo and Tauri. The package under `artifacts/` contains the checked development binary, embedded web assets and a desktop launcher. Linux CI installs it on Ubuntu 24.04 amd64 and opens it through the launcher before uploading the artifact for seven days. The preview opens the server address screen. Browser sign-in on Linux is still under development.
+**Linux preview package.** On Debian or Ubuntu, run `make package-linux-preview` after installing the Linux build dependencies above. The Linux targets use the Rust host triple for both Cargo and Tauri. The package under `artifacts/` contains the checked development binary, embedded web assets and a desktop launcher. Linux CI installs it on Ubuntu 24.04 amd64 and opens it through the launcher before uploading the artifact for seven days. The Debian package requires the system CA certificates for HTTPS and the GTK SVG loader for its sign-in artwork. CI also opens the native password and authenticator forms on Ubuntu installed without recommended packages. Browser sign-in on Linux is still under development.
 
 **macOS on Apple Silicon.** Install Xcode with the macOS SDK. CI uses Xcode 26.6. Run the checks and open the release bundle.
 
