@@ -229,6 +229,23 @@ test.each([
   },
 );
 
+test.each(["O", "P"])(
+  "matches privacy on a channel without a display name (%s)",
+  async (type) => {
+    const unnamed = { ...openPrivacyChannel, display_name: "", type };
+    const writes = fixture(({ method }) =>
+      Response.json(method === "GET" ? unnamed : { ...unnamed, type: "P" }),
+    );
+    const account = await openAccountRestConnection(server, user);
+    await expect(account.makeTeamChannelPrivate(target)).resolves.toEqual(
+      applied,
+    );
+    expect(writes.map(({ method }) => method)).toEqual(
+      type === "P" ? ["GET"] : ["GET", "PUT"],
+    );
+  },
+);
+
 test("reports a signed conversion after the same channel moved to another team", async () => {
   const writes = fixture(({ method }) =>
     Response.json(

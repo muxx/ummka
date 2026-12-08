@@ -5,7 +5,7 @@ import type {
   CreateChannelRequest,
   PatchChannelRequest,
 } from "../../vendor/mattermost/index.js";
-import { readChannelIdentity } from "./channel-identity.ts";
+import { readAddressedChannel } from "./channel-identity.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
 
@@ -150,16 +150,15 @@ export function accountTeamChannelChanges(
         const { teamId, channelId } = target;
         checkTarget(teamId, channelId);
         try {
-          const current = await readChannelIdentity(api, channelId, active);
+          const current = await readAddressedChannel(api, channelId, active);
           if (
-            current.teamId !== teamId ||
-            current.deleteAt !== 0 ||
+            !activeTeamChannel(current, teamId) ||
+            !current.name?.trim() ||
             current.name === "town-square"
           )
             return { kind: "unconfirmed" } as const;
-          if (current.kind === "P")
+          if (current.type === "P")
             return { kind: "applied", channelId } as const;
-          if (current.kind !== "O") return { kind: "unconfirmed" } as const;
           let confirmedTeam = teamId;
           const receipt = await confirmChannelChange(
             () =>
