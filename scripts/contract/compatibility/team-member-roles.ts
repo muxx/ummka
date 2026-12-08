@@ -108,6 +108,29 @@ export async function checkTeamMemberRoles(
     (error) => error instanceof ResponseError && error.response.status === 403,
   );
   assert.deepEqual(await teams.getTeamMember(address), initial);
+  for (const rejectedFlags of [
+    { scheme_user: false },
+    { scheme_guest: true },
+  ]) {
+    const reply = await fetch(
+      `${admin.basePath}/api/v4/teams/${teamId}/members/${userId}/schemeRoles`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          scheme_user: true,
+          scheme_admin: true,
+          ...rejectedFlags,
+        }),
+      },
+    );
+    assert.equal(reply.status, 400, JSON.stringify(rejectedFlags));
+    await reply.body?.cancel();
+    assert.deepEqual(await teams.getTeamMember(address), initial);
+  }
   for (const adminFlag of [true, false]) {
     const reply = await teams.updateTeamMemberSchemeRolesRaw(target(adminFlag));
     assert.equal(reply.raw.status, 200);
