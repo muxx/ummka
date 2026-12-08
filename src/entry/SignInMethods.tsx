@@ -97,6 +97,8 @@ export function SignInMethods({
   const loginLabel = formatList(
     language,
     profile.passwordIdentifiers.map((id, index) => {
+      if (id === "ldap" && profile.ldapLoginFieldName)
+        return profile.ldapLoginFieldName;
       const label = text.loginIdentifiers[id];
       return index && id !== "ldap" ? label.toLocaleLowerCase(language) : label;
     }),

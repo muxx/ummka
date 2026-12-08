@@ -225,6 +225,38 @@ linux(
 );
 
 linux(
+  "Linux keeps the server's LDAP field name in the method and native form",
+  async () => {
+    const present = vi
+      .mocked(presentPasswordSignIn)
+      .mockResolvedValue({ status: "back" });
+    render(
+      <SignInMethods
+        profile={{
+          ...profile,
+          passwordIdentifiers: ["username", "ldap"],
+          ldapLoginFieldName: "Employee number",
+        }}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Username or Employee number" }),
+    );
+    await waitFor(() =>
+      expect(present).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          loginLabel: "Username or Employee number",
+          ldapOnly: false,
+        }),
+        expect.any(Function),
+      ),
+    );
+  },
+);
+
+linux(
   "Linux password form honors the desktop contrast preference",
   async () => {
     document.documentElement.dataset.appearancePreference = "dark";

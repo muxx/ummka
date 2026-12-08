@@ -34,7 +34,11 @@ export const entryText = {
     cancel: "Cancel",
     browserCancelled: (provider: string) => `Sign-in with ${provider} canceled`,
     password: "Password",
-    loginIdentifiers: { email: "Email", username: "Username", ldap: "AD/LDAP" },
+    loginIdentifiers: {
+      email: "Email",
+      username: "Username",
+      ldap: "AD/LDAP username",
+    },
     passwordMethod: "Enter your password in this window",
     passwordCancelled: "Password sign-in canceled",
     passwordUnavailable: "Couldn’t open password sign-in. Try again.",
@@ -87,7 +91,7 @@ export const entryText = {
     loginIdentifiers: {
       email: "Почта",
       username: "Имя пользователя",
-      ldap: "AD/LDAP",
+      ldap: "Имя пользователя AD/LDAP",
     },
     passwordMethod: "Пароль вводится в этом окне",
     passwordCancelled: "Вход по паролю отменён",

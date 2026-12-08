@@ -11,6 +11,7 @@ const configFields = [
   "EnableSignInWithEmail",
   "EnableSignInWithUsername",
   "EnableLdap",
+  "LdapLoginFieldName",
   "EnableSignUpWithGitLab",
   "EnableSignUpWithGoogle",
   "EnableSignUpWithOffice365",
@@ -96,16 +97,17 @@ export async function loadInstallationProfile(
     ]);
     signal?.throwIfAborted();
     const licensed = license.IsLicensed === "true";
+    const ldapEnabled =
+      licensed && license.LDAP === "true" && config.EnableLdap === "true";
+    const ldapLabel = config.LdapLoginFieldName?.trim();
     return {
       version: config.Version,
       siteName: config.SiteName ?? "",
+      ...(ldapEnabled && ldapLabel && { ldapLoginFieldName: ldapLabel }),
       passwordIdentifiers: enabled([
         ["email", config.EnableSignInWithEmail === "true"],
         ["username", config.EnableSignInWithUsername === "true"],
-        [
-          "ldap",
-          licensed && license.LDAP === "true" && config.EnableLdap === "true",
-        ],
+        ["ldap", ldapEnabled],
       ]),
       ssoProviders: enabled([
         ["gitlab", config.EnableSignUpWithGitLab === "true"],
