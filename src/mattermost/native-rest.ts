@@ -123,9 +123,14 @@ import {
 import { channelIdentity, readChannelIdentity } from "./channel-identity.ts";
 import {
   type ChannelMemberQuery,
+  readChannelMemberCandidates,
   readChannelMemberDirectory,
 } from "./channel-member-directory.ts";
 import { createChannelMembershipChanges } from "./channel-membership-changes.ts";
+import {
+  type ChannelMemberAction,
+  changeChannelMember,
+} from "./channel-membership-write.ts";
 import {
   type EmailInterval,
   type OwnNotificationChange,
@@ -2773,6 +2778,29 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    readChannelMemberCandidates(
+      teamId: string,
+      channelId: string,
+      query: ChannelMemberQuery,
+      signal?: AbortSignal,
+    ) {
+      return readWhileOpen(
+        () =>
+          readStatusPeople(
+            () =>
+              readChannelMemberCandidates(
+                config,
+                teamId,
+                channelId,
+                query,
+                signal,
+              ),
+            ({ profiles }) => profiles,
+            signal,
+          ),
+        signal,
+      );
+    },
     readChannelMemberDirectory(
       channelId: string,
       query: ChannelMemberQuery,
@@ -3079,6 +3107,17 @@ export async function openAccountRestConnection(
             active,
             historyChanges.sourceChanged,
           ),
+        signal,
+      );
+    },
+    changeChannelMember(
+      address: { channelId: string; userId: string },
+      action: ChannelMemberAction,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) =>
+          changeChannelMember(channels, userId, address, action, active),
         signal,
       );
     },

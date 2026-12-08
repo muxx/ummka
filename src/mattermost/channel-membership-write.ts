@@ -1,0 +1,105 @@
+import type { ChannelsApi } from "../../vendor/mattermost/index.js";
+import { isMattermostId } from "./model-fields.ts";
+import { mutationFailure } from "./mutation-error.ts";
+
+type Address = { channelId: string; userId: string };
+export type ChannelMemberAction =
+  | { kind: "add" | "remove" }
+  | { kind: "role"; admin: boolean };
+
+export async function confirmedChannelMembership(
+  channels: ChannelsApi,
+  address: Address,
+  adding: boolean,
+  signal?: AbortSignal,
+) {
+  if (adding) {
+    const reply = await channels.addChannelMemberRaw(
+      {
+        channelId: address.channelId,
+        addChannelMemberRequest: { userId: address.userId },
+      },
+      { signal },
+    );
+    const member = await reply.value();
+    return (
+      reply.raw.status === 201 &&
+      member?.channelId === address.channelId &&
+      member.userId === address.userId
+    );
+  }
+  const reply = await channels.removeUserFromChannelRaw(address, { signal });
+  const result = await reply.value();
+  return reply.raw.status === 200 && result?.status === "OK";
+}
+
+async function changeChannelAdmin(
+  channels: ChannelsApi,
+  address: Address,
+  admin: boolean,
+  signal?: AbortSignal,
+) {
+  const member = await channels.getChannelMember(address, { signal });
+  signal?.throwIfAborted();
+  if (
+    member?.channelId !== address.channelId ||
+    member.userId !== address.userId
+  ) {
+    throw new TypeError("Mattermost returned a different channel member.");
+  }
+  if (member.schemeGuest === true || member.schemeUser !== true) return false;
+  const reply = await channels.updateChannelMemberSchemeRolesRaw(
+    {
+      ...address,
+      updateChannelMemberSchemeRolesRequest: {
+        schemeUser: member.schemeUser,
+        schemeAdmin: admin,
+      },
+    },
+    { signal },
+  );
+  const status = await reply.value();
+  signal?.throwIfAborted();
+  return reply.raw.status === 200 && status?.status === "OK";
+}
+
+export async function changeChannelMember(
+  channels: ChannelsApi,
+  accountId: string,
+  address: Address,
+  action: ChannelMemberAction,
+  signal?: AbortSignal,
+) {
+  if (
+    !isMattermostId(accountId) ||
+    !isMattermostId(address.channelId) ||
+    !isMattermostId(address.userId) ||
+    address.userId === accountId ||
+    !(
+      action.kind === "add" ||
+      action.kind === "remove" ||
+      (action.kind === "role" && typeof action.admin === "boolean")
+    )
+  ) {
+    throw new TypeError("Invalid Mattermost channel member change.");
+  }
+  signal?.throwIfAborted();
+  try {
+    const applied =
+      action.kind === "role"
+        ? await changeChannelAdmin(channels, address, action.admin, signal)
+        : await confirmedChannelMembership(
+            channels,
+            address,
+            action.kind === "add",
+            signal,
+          );
+    signal?.throwIfAborted();
+    return applied
+      ? ({ kind: "applied" } as const)
+      : ({ kind: "unconfirmed" } as const);
+  } catch (error) {
+    signal?.throwIfAborted();
+    return mutationFailure(error);
+  }
+}

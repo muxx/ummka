@@ -12,17 +12,18 @@ export type ChannelMemberQuery =
   | { kind: "page"; page: number }
   | { kind: "search"; term: string };
 
-export async function readChannelMemberDirectory(
+async function readChannelProfiles(
   config: Configuration,
   channelId: string,
   query: ChannelMemberQuery,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  candidateTeamId?: string,
 ) {
   signal?.throwIfAborted();
   if (!isMattermostId(channelId))
     throw TypeError("Invalid Mattermost channel ID.");
   const users = new UsersApi(config);
-  let profiles: User[];
+  let rows: User[];
   if (query.kind === "page") {
     if (
       !Number.isSafeInteger(query.page) ||
@@ -30,42 +31,84 @@ export async function readChannelMemberDirectory(
       query.page >= Number.MAX_SAFE_INTEGER
     )
       throw RangeError("Invalid channel member page.");
-    profiles = await users.getUsers(
+    rows = await users.getUsers(
       {
-        inChannel: channelId,
+        ...(candidateTeamId
+          ? { inTeam: candidateTeamId, notInChannel: channelId, active: true }
+          : { inChannel: channelId, sort: "admin" }),
         page: query.page,
         perPage: pageSize,
-        sort: "admin",
       },
       { signal },
     );
   } else {
     const term = query.term.trim();
     if (!term) throw TypeError("Missing channel member search term.");
-    profiles = await users.searchUsers(
-      { searchUsersRequest: { term, inChannelId: channelId } },
+    rows = await users.searchUsers(
+      {
+        searchUsersRequest: {
+          ...(candidateTeamId
+            ? {
+                teamId: candidateTeamId,
+                notInChannelId: channelId,
+                allowInactive: false,
+              }
+            : { inChannelId: channelId }),
+          term,
+        },
+      },
       { signal },
     );
   }
   signal?.throwIfAborted();
-  if (
-    !Array.isArray(profiles) ||
-    (query.kind === "page" && profiles.length > pageSize)
-  )
+  if (!Array.isArray(rows) || (query.kind === "page" && rows.length > pageSize))
     throw TypeError("Invalid Mattermost channel profile list.");
-  const ordered = profiles.map(channelProfile);
-  const ids = new Set(ordered.map((profile) => profile.id));
-  if (ids.size !== ordered.length)
+  const profiles = rows.map(channelProfile);
+  const ids = new Set(profiles.map((profile) => profile.id));
+  if (ids.size !== profiles.length)
     throw TypeError("Duplicate channel member profile.");
   const nextPage =
-    query.kind === "page" && ordered.length === pageSize
+    query.kind === "page" && profiles.length === pageSize
       ? query.page + 1
       : null;
+  return { profiles, ids, nextPage };
+}
+
+export async function readChannelMemberCandidates(
+  config: Configuration,
+  teamId: string,
+  channelId: string,
+  query: ChannelMemberQuery,
+  signal?: AbortSignal,
+) {
+  if (!isMattermostId(teamId)) throw TypeError("Invalid Mattermost team ID.");
+  const { profiles, nextPage } = await readChannelProfiles(
+    config,
+    channelId,
+    query,
+    signal,
+    teamId,
+  );
+  return { profiles, nextPage };
+}
+
+export async function readChannelMemberDirectory(
+  config: Configuration,
+  channelId: string,
+  query: ChannelMemberQuery,
+  signal?: AbortSignal,
+) {
+  const { profiles, ids, nextPage } = await readChannelProfiles(
+    config,
+    channelId,
+    query,
+    signal,
+  );
   const roles = new Map<
     string,
     { roles: string; schemeAdmin: boolean; schemeGuest: boolean }
   >();
-  if (ordered.length) {
+  if (profiles.length) {
     const members = await new ChannelsApi(config).getChannelMembersByIds(
       { channelId, requestBody: [...ids] },
       { signal },
@@ -94,7 +137,7 @@ export async function readChannelMemberDirectory(
     }
   }
   // An account can leave after the profile query. Only return confirmed members.
-  const members = ordered.flatMap((profile) => {
+  const members = profiles.flatMap((profile) => {
     const membership = roles.get(profile.id);
     return membership ? [{ profile, ...membership }] : [];
   });

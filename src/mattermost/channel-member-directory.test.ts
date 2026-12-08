@@ -1,6 +1,9 @@
 import { expect, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
-import { readChannelMemberDirectory } from "./channel-member-directory.ts";
+import {
+  readChannelMemberCandidates,
+  readChannelMemberDirectory,
+} from "./channel-member-directory.ts";
 
 const channel = "c".repeat(26);
 const id = (n: number) => String(n).padStart(26, "u");
@@ -90,4 +93,33 @@ test("propagates a cancelled read before fetching memberships", async () => {
     ),
   ).rejects.toHaveProperty("name", "AbortError");
   expect(fetchApi).toHaveBeenCalledOnce();
+});
+
+test("reads only active candidate profiles from the channel's team", async () => {
+  const { api, fetchApi } = config([profile(1)], []);
+  const team = id(4);
+  const result = await readChannelMemberCandidates(api, team, channel, {
+    kind: "page",
+    page: 0,
+  });
+  expect(result.profiles.map(({ id }) => id)).toEqual([id(1)]);
+  expect(fetchApi).toHaveBeenCalledOnce();
+  const url = new URL(String(fetchApi.mock.calls[0][0]));
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    page: "0",
+    per_page: "100",
+    in_team: team,
+    not_in_channel: channel,
+    active: "true",
+  });
+  await readChannelMemberCandidates(api, team, channel, {
+    kind: "search",
+    term: " person ",
+  });
+  expect(JSON.parse(String(fetchApi.mock.calls[1][1]?.body))).toEqual({
+    team_id: team,
+    not_in_channel_id: channel,
+    allow_inactive: false,
+    term: "person",
+  });
 });

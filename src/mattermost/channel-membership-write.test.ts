@@ -1,0 +1,79 @@
+import { expect, test, vi } from "vitest";
+import { ChannelsApi, Configuration } from "../../vendor/mattermost/index.js";
+import { changeChannelMember } from "./channel-membership-write.ts";
+
+const address = { channelId: "c".repeat(26), userId: "p".repeat(26) };
+const actor = "a".repeat(26);
+const member = {
+  channel_id: address.channelId,
+  user_id: address.userId,
+  scheme_user: true,
+  scheme_guest: false,
+};
+function setup() {
+  const fetchApi = vi.fn<typeof fetch>();
+  const channels = new ChannelsApi(
+    new Configuration({ basePath: "https://fixture.test/team", fetchApi }),
+  );
+  return { channels, fetchApi };
+}
+
+test("confirms another user's add and removal with the existing endpoints", async () => {
+  const { channels, fetchApi } = setup();
+  fetchApi
+    .mockResolvedValueOnce(Response.json(member, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ status: "OK" }));
+  await expect(
+    changeChannelMember(channels, actor, address, { kind: "add" }),
+  ).resolves.toEqual({ kind: "applied" });
+  await expect(
+    changeChannelMember(channels, actor, address, { kind: "remove" }),
+  ).resolves.toEqual({ kind: "applied" });
+  expect(
+    fetchApi.mock.calls.map(([url, init]) => [String(url), init?.method]),
+  ).toEqual([
+    [
+      `https://fixture.test/team/api/v4/channels/${address.channelId}/members`,
+      "POST",
+    ],
+    [
+      `https://fixture.test/team/api/v4/channels/${address.channelId}/members/${address.userId}`,
+      "DELETE",
+    ],
+  ]);
+});
+
+test("changes the admin flag after reading the addressed channel member", async () => {
+  const { channels, fetchApi } = setup();
+  fetchApi
+    .mockResolvedValueOnce(Response.json(member))
+    .mockResolvedValueOnce(Response.json({ status: "OK" }));
+  await expect(
+    changeChannelMember(channels, actor, address, {
+      kind: "role",
+      admin: true,
+    }),
+  ).resolves.toEqual({ kind: "applied" });
+  expect(fetchApi).toHaveBeenLastCalledWith(
+    `https://fixture.test/team/api/v4/channels/${address.channelId}/members/${address.userId}/schemeRoles`,
+    expect.objectContaining({
+      method: "PUT",
+      body: '{"scheme_admin":true,"scheme_user":true}',
+    }),
+  );
+});
+
+test.each([{ scheme_guest: true }, { scheme_user: false }, { user_id: actor }])(
+  "makes no role write when membership cannot identify a regular participant (%j)",
+  async (changes) => {
+    const { channels, fetchApi } = setup();
+    fetchApi.mockResolvedValueOnce(Response.json({ ...member, ...changes }));
+    await expect(
+      changeChannelMember(channels, actor, address, {
+        kind: "role",
+        admin: true,
+      }),
+    ).resolves.toEqual({ kind: "unconfirmed" });
+    expect(fetchApi).toHaveBeenCalledOnce();
+  },
+);
