@@ -190,6 +190,13 @@
   {
     "file": "channels.yaml",
     "method": "PUT",
+    "path": "/api/v4/channels/{channel_id}/members/{user_id}/schemeRoles",
+    "id": "UpdateChannelMemberSchemeRoles",
+    "body": "json"
+  },
+  {
+    "file": "channels.yaml",
+    "method": "PUT",
     "path": "/api/v4/channels/{channel_id}/members/{user_id}/notify_props",
     "id": "UpdateChannelNotifyProps",
     "body": "json",

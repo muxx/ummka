@@ -71,6 +71,7 @@ export * from './TeamMember.js';
 export * from './Timezone.js';
 export * from './UpdateChannelBookmarkRequest.js';
 export * from './UpdateChannelBookmarkResponse.js';
+export * from './UpdateChannelMemberSchemeRolesRequest.js';
 export * from './UpdateScheduledPostRequest.js';
 export * from './UpdateUserCustomStatusRequest.js';
 export * from './UpdateUserStatusRequest.js';

@@ -52,6 +52,53 @@ export async function checkChannelMembershipEvents(
     channelId: control,
     addChannelMemberRequest: { userId: subject.id },
   });
+  const address = { channelId: control, userId: subject.id };
+  const membership = () => api(observer).getChannelMember(address);
+  const explicitRole = "fixture_channel_member";
+  const setupRoles = await fetch(
+    `${base}/api/v4/channels/${control}/members/${subject.id}/roles`,
+    {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${observer.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ roles: `channel_user ${explicitRole}` }),
+    },
+  );
+  assert.equal(setupRoles.status, 200);
+  assert.equal((await setupRoles.json()).status, "OK");
+  const initial = await membership();
+  assert.equal(initial.schemeUser, true);
+  assert.equal(initial.schemeAdmin, false);
+  assert.equal(initial.explicitRoles, explicitRole);
+  const roles = (schemeAdmin: boolean) => ({
+    ...address,
+    updateChannelMemberSchemeRolesRequest: { schemeUser: true, schemeAdmin },
+  });
+  await assert.rejects(
+    api(subject).updateChannelMemberSchemeRoles(roles(true)),
+    (error) => error instanceof ResponseError && error.response.status === 403,
+  );
+  const denied = await membership();
+  assert.equal(denied.schemeUser, initial.schemeUser);
+  assert.equal(denied.schemeGuest, initial.schemeGuest);
+  assert.equal(denied.schemeAdmin, initial.schemeAdmin);
+  assert.equal(denied.explicitRoles, initial.explicitRoles);
+  for (const schemeAdmin of [true, false]) {
+    const confirmation = await api(observer).updateChannelMemberSchemeRolesRaw(
+      roles(schemeAdmin),
+    );
+    assert.equal(confirmation.raw.status, 200);
+    assert.equal((await confirmation.value()).status, "OK");
+    const updated = await membership();
+    assert.equal(updated.schemeUser, true);
+    assert.equal(updated.schemeAdmin, schemeAdmin);
+    assert.equal(updated.explicitRoles, initial.explicitRoles);
+  }
+  console.log(
+    `Mattermost ${version} verified promotion, demotion and refusal to change channel roles without permission.`,
+  );
   const streams = [subject, observer].map((user) =>
     subscribe(base, user.token, "", 0),
   );
