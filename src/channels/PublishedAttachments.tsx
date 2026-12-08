@@ -24,6 +24,7 @@ import { FileOpenError } from "./FileOpenError.tsx";
 import { MediaDocument } from "./MediaDocument.tsx";
 import {
   type GalleryStep,
+  GallerySteps,
   ImageStage,
   MediaDownloads,
   MediaHeader,
@@ -49,9 +50,11 @@ import {
   isPicture,
   isReadablePdf,
   type PublishedFile,
+  videoMime,
 } from "./post-attachment-cards.ts";
 import { ResultIcon } from "./ResultIcon.tsx";
 import { useImageAddress } from "./use-image-address.ts";
+import { VideoPreview } from "./VideoPreview.tsx";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./published-attachments.css";
 import "./pdf-reader.css";
@@ -68,6 +71,7 @@ type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
         | "imageSources"
         | "lifetime"
         | "openDraftPreview"
+        | "openMessageVideo"
         | "readMessageDocument"
         | "saveMessageFile"
         | "readChannelFile"
@@ -423,7 +427,7 @@ function handlePreviewArrow(event: KeyboardEvent<HTMLDialogElement>) {
     event.shiftKey ||
     !(target instanceof Element) ||
     target.closest("dialog") !== dialog ||
-    target.closest("input, textarea, select, [role=slider]") ||
+    target.closest("video, input, textarea, select, [role=slider]") ||
     (target instanceof HTMLElement && target.isContentEditable)
   )
     return;
@@ -580,6 +584,7 @@ export function AttachmentPreview({
   const kind = displayed && filePreview(displayed, window.connection);
   const pdf = kind === "pdf";
   const picture = kind === "picture";
+  const video = kind === "video" && displayed && videoMime(displayed);
   const format = kind === "md" || kind === "csv" ? kind : undefined;
   const readDocument = window.connection.readMessageDocument;
   const [raw, setRaw] = useState(false);
@@ -914,13 +919,13 @@ export function AttachmentPreview({
   return createPortal(
     <WindowDialog
       presentation="screen"
-      data-preparing={(!showViewer && pdf) || undefined}
+      data-preparing={(!showViewer && (pdf || video)) || undefined}
       inert={!showViewer || undefined}
       ref={dialog}
       className={
         pdf
           ? "pdf-reader media-viewer"
-          : picture
+          : picture || video
             ? "media-viewer media-gallery"
             : "media-viewer"
       }
@@ -932,7 +937,7 @@ export function AttachmentPreview({
         window.close(selection.row);
       }}
     >
-      {picture ? (
+      {picture || video ? (
         <>
           <MediaHeader
             actions={headerActions}
@@ -949,23 +954,43 @@ export function AttachmentPreview({
               </small>
             )}
           </MediaHeader>
-          <ImageStage
-            step={step}
-            language={language}
-            close={() => window.close(selection.row)}
-          >
-            {refreshFailure ?? (
-              <FileImage
+          {video && window.connection.openMessageVideo ? (
+            <>
+              <VideoPreview
                 key={displayed.id}
-                file={displayed}
-                variant="preview"
-                language={language}
+                name={name}
+                fileId={displayed.id}
+                postId={resolvedPost}
+                mime={video}
+                online={online && !heldDescriptor}
                 workspace={workspace}
+                open={window.connection.openMessageVideo}
+                active={selection === window.selected}
                 onPresent={onPresent}
-                authorized={!heldDescriptor}
+                language={language}
+                close={() => window.close(selection.row)}
               />
-            )}
-          </ImageStage>
+              <GallerySteps step={step} language={language} />
+            </>
+          ) : (
+            <ImageStage
+              step={step}
+              language={language}
+              close={() => window.close(selection.row)}
+            >
+              {refreshFailure ?? (
+                <FileImage
+                  key={displayed.id}
+                  file={displayed}
+                  variant="preview"
+                  language={language}
+                  workspace={workspace}
+                  onPresent={onPresent}
+                  authorized={!heldDescriptor}
+                />
+              )}
+            </ImageStage>
+          )}
         </>
       ) : format && readDocument ? (
         <>
@@ -1090,19 +1115,24 @@ export function PublishedAttachments({
     if (addressed >= visible.length)
       visible[visible.length - 1] = files[addressed];
   }
-  const index = file ? pictures.indexOf(file) : -1;
+  const media = files.filter((entry) => {
+    const kind = filePreview(entry, window.connection);
+    return kind === "picture" || kind === "video";
+  });
+  const index = file ? media.indexOf(file) : -1;
   const step =
-    selected && index >= 0 && pictures.length > 1
+    selected && index >= 0 && media.length > 1
       ? {
           index,
-          count: pictures.length,
+          mixedMedia: media.length > pictures.length,
+          count: media.length,
           previous:
             index > 0
-              ? () => window.open(row, pictures[index - 1].id, selected.button)
+              ? () => window.open(row, media[index - 1].id, selected.button)
               : undefined,
           next:
-            index < pictures.length - 1
-              ? () => window.open(row, pictures[index + 1].id, selected.button)
+            index < media.length - 1
+              ? () => window.open(row, media[index + 1].id, selected.button)
               : undefined,
         }
       : undefined;

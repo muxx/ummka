@@ -189,6 +189,7 @@ export function MediaHeader({
 }
 
 export type GalleryStep = {
+  mixedMedia?: boolean;
   previous?: () => void;
   next?: () => void;
   index: number;
@@ -365,32 +366,50 @@ export function ImageStage({
       <div className="media-stage" ref={stage}>
         {children}
       </div>
-      {step &&
-        (["previous", "next"] as const).map(
-          (icon) =>
-            step[icon] && (
-              <button
-                className={`media-action media-step ${icon}`}
-                aria-keyshortcuts={
-                  icon === "previous" ? "ArrowLeft" : "ArrowRight"
-                }
-                key={icon}
-                type="button"
-                aria-label={
-                  language === "ru"
-                    ? icon === "next"
-                      ? "Следующее изображение"
-                      : "Предыдущее изображение"
-                    : icon === "next"
-                      ? "Next image"
-                      : "Previous image"
-                }
-                onClick={step[icon]}
-              >
-                <MediaMark icon={icon} />
-              </button>
-            ),
-        )}
+      <GallerySteps step={step} language={language} />
     </>
+  );
+}
+
+export function GallerySteps({
+  step,
+  language,
+}: {
+  step?: GalleryStep;
+  language: EntryLanguage;
+}) {
+  return (
+    step &&
+    (["previous", "next"] as const).map(
+      (icon) =>
+        step[icon] && (
+          <button
+            className={`media-action media-step ${icon}`}
+            aria-keyshortcuts={icon === "previous" ? "ArrowLeft" : "ArrowRight"}
+            key={icon}
+            type="button"
+            aria-label={
+              step.mixedMedia
+                ? language === "ru"
+                  ? icon === "next"
+                    ? "Следующий файл"
+                    : "Предыдущий файл"
+                  : icon === "next"
+                    ? "Next file"
+                    : "Previous file"
+                : language === "ru"
+                  ? icon === "next"
+                    ? "Следующее изображение"
+                    : "Предыдущее изображение"
+                  : icon === "next"
+                    ? "Next image"
+                    : "Previous image"
+            }
+            onClick={step[icon]}
+          >
+            <MediaMark icon={icon} />
+          </button>
+        ),
+    )
   );
 }

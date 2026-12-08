@@ -2016,3 +2016,65 @@ test("explicit PDF downloads retry a previous reader failure once per click", as
   expect(r.acquire).toHaveBeenCalledTimes(3);
   expect(save).toHaveBeenCalledTimes(1);
 });
+
+test("a video opens on demand, keeps player arrow keys, and stops when the gallery advances", async () => {
+  const post = message({
+    files: [
+      { id: a, name: "clip.mp4", mimeType: "video/mp4" },
+      { id: b, name: "frame.png", mimeType: "image/png" },
+    ],
+  });
+  const pause = vi
+    .spyOn(HTMLMediaElement.prototype, "pause")
+    .mockImplementation(() => {});
+  const open = vi.fn(
+    async (
+      _post: string | null,
+      _id: string,
+      _mime: string,
+      _online: boolean,
+      _signal: AbortSignal,
+    ) => "ummka-video://localhost/test-clip",
+  );
+  try {
+    setup([post], "en", true, {
+      openMessageVideo: open,
+      canDecodeAttachments: true,
+      observeOriginal: vi.fn(),
+      openCachedPdf: vi.fn(),
+    });
+    const tile = screen.getByRole("button", {
+      name: "Open attachment clip.mp4",
+    });
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(tile);
+    const dialog = screen.getByRole("dialog", { name: "clip.mp4" });
+    const player =
+      await within(dialog).findByLabelText<HTMLVideoElement>("clip.mp4");
+    expect(player.getAttribute("src")).toBe(
+      "ummka-video://localhost/test-clip",
+    );
+    expect(player.controls).toBe(true);
+    expect(player.autoplay).toBe(false);
+    expect(open.mock.calls[0].slice(0, 4)).toEqual([
+      post.id,
+      a,
+      "video/mp4",
+      true,
+    ]);
+    fireEvent.change(within(dialog).getByLabelText("Playback speed"), {
+      target: { value: "1.5" },
+    });
+    expect(player.playbackRate).toBe(1.5);
+    fireEvent.keyDown(player, { key: "ArrowRight" });
+    expect(screen.getByRole("dialog", { name: "clip.mp4" })).toBe(dialog);
+    fireEvent.keyDown(dialog, { key: "ArrowRight" });
+    const photo = screen.getByRole("dialog", { name: "frame.png" });
+    expect(open.mock.calls[0][4].aborted).toBe(true);
+    expect(pause).toHaveBeenCalled();
+    fireEvent.click(within(photo).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(document.activeElement).toBe(tile));
+  } finally {
+    pause.mockRestore();
+  }
+});

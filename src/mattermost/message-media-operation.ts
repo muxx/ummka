@@ -16,20 +16,29 @@ export async function withMessageMediaOperation<T>(
   signal: AbortSignal,
   run: (owner: { rid: number; operation: number }) => Promise<T>,
 ): Promise<T> {
+  const lease = await prepareMessageMedia(rid, signal);
+  try {
+    signal.throwIfAborted();
+    return await run(lease.owner);
+  } finally {
+    await lease.close();
+  }
+}
+
+export async function prepareMessageMedia(rid: number, signal: AbortSignal) {
   signal.throwIfAborted();
   const operation = await invoke<number>("prepare_message_media", { rid });
   const owner = { rid, operation };
   let release: Promise<void> | undefined;
   const close = () => {
-    release ??= invoke<void>("close_message_media", owner).catch(() => {});
-  };
-  signal.addEventListener("abort", close, { once: true });
-  try {
-    signal.throwIfAborted();
-    return await run(owner);
-  } finally {
     signal.removeEventListener("abort", close);
-    close();
-    await release;
+    release ??= invoke<void>("close_message_media", owner).catch(() => {});
+    return release;
+  };
+  if (signal.aborted) {
+    await close();
+    signal.throwIfAborted();
   }
+  signal.addEventListener("abort", close, { once: true });
+  return { owner, close };
 }

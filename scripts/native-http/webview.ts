@@ -5260,8 +5260,10 @@ export function webviewServers(
         "composer-emoji-catalog",
         "composer-emoji-search",
       );
-      // Opening the PDF from its message checks the Android export policy.
-      if (platform === "android") expected.push("live-config/client");
+      // Each uncached original checks the Android export policy.
+      if (platform === "android")
+        expected.push("live-config/client", "live-config/client");
+      expected.push("published-reply-video");
       const rasters = visits.filter(
         (step) => step === "published-reply-raster",
       );

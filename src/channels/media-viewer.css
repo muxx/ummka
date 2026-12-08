@@ -528,3 +528,37 @@
   visibility: hidden;
   pointer-events: none;
 }
+
+.media-video-stage {
+  touch-action: auto;
+}
+.media-video-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: end;
+  gap: 4px;
+  min-height: 0;
+  max-height: 100%;
+  max-width: 100%;
+}
+.media-video-frame video {
+  display: block;
+  min-height: 0;
+  max-width: 100%;
+  object-fit: contain;
+  background: #101318;
+  border-radius: 6px;
+}
+.media-video-rate {
+  color-scheme: dark;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  min-height: 36px;
+  border-radius: 6px;
+  padding-inline: 8px;
+}
+@media (pointer: coarse) {
+  .media-video-rate {
+    min-height: 44px;
+  }
+}

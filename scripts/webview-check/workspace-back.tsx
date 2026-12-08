@@ -427,6 +427,49 @@ export async function verifyWorkspaceBack(
         press("attachment-reply"),
       ),
     );
+    await fixtureStep("seek-private-reply-video", async () => {
+      const tile = within(replyRow).getByRole("button", {
+        name: /Open attachment clip\.mp4/,
+      });
+      flushSync(() => fireEvent.click(tile));
+      const viewer = await within(document.body).findByRole("dialog", {
+        name: "clip.mp4",
+      });
+      const player =
+        await within(viewer).findByLabelText<HTMLVideoElement>("clip.mp4");
+      await waitFor(
+        () => {
+          if (player.videoWidth !== 64 || player.duration < 2)
+            throw Error("Waiting for private video metadata");
+        },
+        { timeout: 8000 },
+      );
+      if (!player.paused || !player.controls)
+        throw Error("Video must open paused with controls");
+      fireEvent.change(within(viewer).getByLabelText("Playback speed"), {
+        target: { value: "1.5" },
+      });
+      player.currentTime = 2;
+      await waitFor(
+        () => {
+          if (
+            player.seeking ||
+            player.readyState < 2 ||
+            Math.abs(player.currentTime - 2) > 0.1 ||
+            player.playbackRate !== 1.5
+          )
+            throw Error("Waiting for selected video frame and playback speed");
+        },
+        { timeout: 8000 },
+      );
+      flushSync(() =>
+        fireEvent.click(within(viewer).getByRole("button", { name: "Close" })),
+      );
+      await waitFor(() => {
+        if (viewer.isConnected || document.activeElement !== tile)
+          throw Error("Video did not restore file focus");
+      });
+    });
     if (
       !reply.isConnected ||
       reply.value !== threadText ||

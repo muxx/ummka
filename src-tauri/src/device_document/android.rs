@@ -31,11 +31,22 @@ impl SystemLocation {
     pub(super) async fn open(
         &self,
         source: Arc<SelectedDocument>,
+        start: u64,
     ) -> Result<OpenedDocument, DocumentUnavailable> {
         let (file, offset, declared, asset) = bridge::open(&self.0).await?;
         tokio::task::spawn_blocking(move || {
-            let (reader, length) = open_region(file, offset, declared, source.info.size)
-                .map_err(|_| DocumentUnavailable)?;
+            let remaining = |size: Option<u64>| {
+                size.map(|n| n.checked_sub(start).ok_or(DocumentUnavailable))
+                    .transpose()
+            };
+            let offset = offset.checked_add(start).ok_or(DocumentUnavailable)?;
+            let (reader, length) = open_region(
+                file,
+                offset,
+                remaining(declared)?,
+                remaining(source.info.size)?,
+            )
+            .map_err(|_| DocumentUnavailable)?;
             let reader = CheckedReader {
                 reader,
                 asset,

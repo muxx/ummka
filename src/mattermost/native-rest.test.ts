@@ -2013,6 +2013,7 @@ test("opens a native account by installation and user ID", async () => {
     "openCardImageView",
     "openDraftFileWorkspace",
     "openDraftPreview",
+    "openMessageVideo",
     ...(process.env.TAURI_ENV_PLATFORM === "android"
       ? ["openOriginalInViewer"]
       : []),

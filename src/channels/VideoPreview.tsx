@@ -1,0 +1,134 @@
+import { useEffect, useRef, useState } from "react";
+import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+import type { EntryLanguage } from "../entry/language.ts";
+import { attachmentCopy } from "./post-attachment-cards.ts";
+
+type VideoProps = {
+  name: string;
+  postId: string | null;
+  fileId: string;
+  mime: string;
+  workspace?: number;
+  online: boolean;
+  open: TeamWorkspace["connection"]["openMessageVideo"];
+  language: EntryLanguage;
+  onPresent?: (failed?: boolean) => void;
+  close: () => void;
+  active: boolean;
+};
+
+export function VideoPreview(props: VideoProps) {
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <VideoPlayer
+      key={attempt}
+      {...props}
+      retry={() => setAttempt((n) => n + 1)}
+    />
+  );
+}
+
+function VideoPlayer({
+  retry,
+  name,
+  postId,
+  fileId,
+  mime,
+  workspace,
+  online,
+  open,
+  language,
+  onPresent,
+  close,
+  active,
+}: VideoProps & { retry: () => void }) {
+  const [source, setSource] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const [rate, setRate] = useState(1);
+  const player = useRef<HTMLVideoElement>(null);
+  const text = attachmentCopy[language];
+  useEffect(() => {
+    const request = new AbortController();
+    setSource(undefined);
+    setFailed(false);
+    setRate(1);
+    void open(postId, fileId, mime, online, request.signal, workspace).then(
+      (url) => {
+        if (!request.signal.aborted) setSource(url);
+      },
+      () => {
+        if (!request.signal.aborted) {
+          setFailed(true);
+          onPresent?.(true);
+        }
+      },
+    );
+    return () => request.abort();
+  }, [open, postId, fileId, mime, workspace, online, onPresent]);
+
+  useEffect(() => {
+    const video = player.current;
+    if (!source || !video) return;
+    if (!active) video.pause();
+    return () => video.pause();
+  }, [source, active]);
+
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: The header provides the keyboard-accessible close action.
+    <div
+      className="media-stage media-video-stage"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+      role="presentation"
+    >
+      {failed ? (
+        <div className="attachment-status" role="status">
+          {language === "ru"
+            ? "Не удалось воспроизвести видео."
+            : "Couldn’t play the video."}
+          <button type="button" onClick={retry}>
+            {text.retry}
+          </button>
+        </div>
+      ) : source ? (
+        <div className="media-video-frame">
+          {/* biome-ignore lint/a11y/useMediaCaption: An uploaded video has no application-provided caption track. */}
+          <video
+            ref={player}
+            src={source}
+            controls
+            playsInline
+            preload="metadata"
+            controlsList="nodownload noplaybackrate"
+            disablePictureInPicture
+            aria-label={name}
+            onLoadedMetadata={() => onPresent?.()}
+            onError={() => {
+              setFailed(true);
+              onPresent?.(true);
+            }}
+            onRateChange={(e) => setRate(e.currentTarget.playbackRate)}
+          />
+          <select
+            className="media-video-rate"
+            aria-label={
+              language === "ru" ? "Скорость воспроизведения" : "Playback speed"
+            }
+            value={rate}
+            onChange={(event) => {
+              if (player.current)
+                player.current.playbackRate = Number(event.currentTarget.value);
+            }}
+          >
+            {[0.5, 1, 1.25, 1.5, 2].map((value) => (
+              <option key={value} value={value}>
+                {value.toLocaleString(language)}×
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+    </div>
+  );
+}
