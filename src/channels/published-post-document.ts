@@ -19,6 +19,7 @@ type Destination = ReturnType<typeof publishedLinkTarget>;
 export type PublishedInline =
   | { kind: "text" | "code"; text: string }
   | { kind: "emoji"; name: string; text: string }
+  | { kind: "hashtag"; text: string; mail?: string }
   | { kind: "mention"; handle: string; text: string }
   | { kind: "imageDescription"; text: string; target: Destination }
   | { kind: "linkLabel"; children: PublishedInline[]; target: Destination }
@@ -59,8 +60,14 @@ const channelMentionEnd = new RegExp(
   `(?<![A-Za-z0-9_])~(${channelNameCharacter}+)$`,
   "u",
 );
+// The WebApp treats a bare email address starting with # as one search term.
+const hashtagEmail =
+  /(?<![\p{L}\p{Nd}.!#$%&'*+/=?^_`{|}~-])#(?:[\p{L}\p{Nd}!#$%&'*+/=?^_`{|}~-]|\.(?!\.|@))*@[\p{L}\d.-]+\.\p{L}{2,5}(?!\p{L})/u;
+const endsInHashtagEmail = new RegExp(`${hashtagEmail.source}$`, "u");
+const hashtagPattern = `${hashtagEmail.source}|#\\p{L}[\\p{L}\\d._-]*[\\p{L}\\d]`;
+const visibleHashtag = new RegExp(`^(?:${hashtagPattern})`, "u");
 const authoredPattern = new RegExp(
-  `${emojiShortcodePattern.source}|${authoredMention.source}|~(${channelNameCharacter}+)`,
+  `${emojiShortcodePattern.source}|${authoredMention.source}|~(${channelNameCharacter}+)|(${hashtagPattern})`,
   "gu",
 );
 
@@ -92,6 +99,40 @@ function adjacentToWord(text: string) {
   return /[\p{L}\p{N}\p{M}@]$/u.test(text.slice(Math.max(0, end - 2), end));
 }
 
+function bareEmailText(token: MarkedToken | undefined) {
+  return token?.type === "link" &&
+    token.autolink &&
+    token.href === `mailto:${token.raw}`
+    ? token.raw
+    : "";
+}
+
+function continuesHashtag(
+  tag: string,
+  suffix: string,
+  tokens: readonly MarkedToken[],
+  next: number,
+) {
+  // Compare the entire visible word to the authored tag. Markdown escapes and
+  // entities can extend either a normal hashtag or an email-shaped one.
+  if (/^\s/u.test(suffix)) return false;
+  let word = tag;
+  for (;;) {
+    const part = /^\S*/u.exec(suffix)?.[0] ?? "";
+    word += decodeHTMLStrict(part);
+    if (part.length < suffix.length) break;
+    const token = tokens[next++];
+    suffix =
+      token?.type === "text"
+        ? token.raw
+        : token?.type === "escape"
+          ? token.text
+          : bareEmailText(token);
+    if (!suffix) break;
+  }
+  return visibleHashtag.exec(word)?.[0] !== tag;
+}
+
 function continuesMention(
   source: string,
   end: number,
@@ -99,7 +140,7 @@ function continuesMention(
   next: number,
 ) {
   const suffix = source.slice(end);
-  let visible = suffix.startsWith("&") ? decodeHTMLStrict(suffix) : suffix;
+  let visible = /^[.:_-]*&/u.test(suffix) ? decodeHTMLStrict(suffix) : suffix;
   while (/^[.:_-]*$/u.test(visible)) {
     const token = tokens[next++];
     if (token?.type === "escape") visible = token.text;
@@ -114,10 +155,11 @@ function appendAuthoredText(
   nodes: PublishedInline[],
   source: string,
   insideLink: boolean,
-  continues: (end: number) => boolean,
+  continues: (end: number, hashtag?: string) => boolean,
   inQuotedEmail: (start: number) => boolean,
   authoredPrefix: string,
   channelMentions?: PostChannelMentions,
+  emailSuffix = "",
 ) {
   const append = (text: string) => {
     for (const [index, line] of decodeHTMLStrict(text).split("\n").entries()) {
@@ -131,12 +173,37 @@ function appendAuthoredText(
     1: emoji,
     2: handle,
     3: channel,
+    4: hashtag,
     index,
-  } of source.matchAll(authoredPattern)) {
+  } of (source + emailSuffix).matchAll(authoredPattern)) {
+    if (index >= source.length) break;
+    if (
+      hashtag &&
+      source[index - 1] === "&" &&
+      /^#x[0-9a-f]+;/iu.test(source.slice(index))
+    )
+      continue;
     append(source.slice(start, index));
     start = index + text.length;
     const previous = nodes.at(-1);
     const prefix = previous?.kind === "text" ? previous.text : "";
+    if (hashtag) {
+      const before =
+        prefix.at(-1) ?? source[index - 1] ?? authoredPrefix.at(-1) ?? "";
+      if (
+        !insideLink &&
+        !/\w/u.test(before) &&
+        !inQuotedEmail(index) &&
+        !continues(start, text)
+      ) {
+        if (start > source.length) {
+          nodes.push({ kind: "hashtag", text, mail: emailSuffix });
+          return true;
+        }
+        nodes.push({ kind: "hashtag", text });
+      } else append(source.slice(index, start));
+      continue;
+    }
     if (channel) {
       const link =
         channelMentions &&
@@ -171,6 +238,7 @@ function appendAuthoredText(
     );
   }
   append(source.slice(start));
+  return false;
 }
 
 // Match the complete visible channel name even when Marked tokenizes its punctuation separately.
@@ -292,19 +360,36 @@ function inline(
   const nodes: PublishedInline[] = [];
   const inlines = tokens as MarkedToken[];
   let rawLink = false;
-  for (const [index, token] of inlines.entries()) {
+  for (let index = 0; index < inlines.length; index++) {
+    const token = inlines[index];
     const linked = insideLink || rawLink;
     const previous = inlines[index - 1];
     // Escapes can split visible words across lexer tokens. Only plain text
     // supplies those boundaries, and only authored text supplies mentions.
     if (token.type === "text") {
       if (token.escaped) appendText(nodes, token.raw);
-      else
-        appendAuthoredText(
+      else {
+        const nextEmail =
+          !linked && token.raw.includes("#")
+            ? bareEmailText(inlines[index + 1])
+            : "";
+        const email =
+          nextEmail && endsInHashtagEmail.test(token.raw + nextEmail)
+            ? nextEmail
+            : "";
+        const consumedEmail = appendAuthoredText(
           nodes,
           token.raw,
           linked,
-          (end) => continuesMention(token.raw, end, inlines, index + 1),
+          (end, hashtag) =>
+            hashtag
+              ? continuesHashtag(
+                  hashtag,
+                  (token.raw + email).slice(end),
+                  inlines,
+                  index + (email ? 2 : 1),
+                )
+              : continuesMention(token.raw, end, inlines, index + 1),
           (index) => inQuotedEmail?.(token, index) ?? false,
           previous?.type === "text"
             ? previous.raw
@@ -312,7 +397,10 @@ function inline(
               ? previous.text
               : "",
           channelMentions,
+          email,
         );
+        if (consumedEmail) index++;
+      }
       continue;
     }
     if (token.type === "escape") {
@@ -505,7 +593,11 @@ export function publishedHeadingDocument(message: string): PublishedInline[] {
             { kind: "text", text: text(publishedInlineText(node.children)) },
           ],
         });
-      } else if (node.kind === "mention" || node.kind === "emoji")
+      } else if (
+        node.kind === "mention" ||
+        node.kind === "emoji" ||
+        node.kind === "hashtag"
+      )
         heading.push(node);
       else if ("children" in node) readInlines(node.children);
       else

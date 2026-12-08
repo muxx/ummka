@@ -27,6 +27,7 @@ import { useAccountHourCycle } from "./display-preferences.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
+import { PostExcerptAction } from "./PostExcerptAction.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
@@ -60,7 +61,7 @@ function CollectionExcerpt({
   return (
     <span className="collection-excerpt">
       {body?.text ? (
-        <PublishedCompactText content={body} resolveMentions />
+        <PublishedCompactText content={body} hashtagLinks />
       ) : (
         files || emptyLabel
       )}
@@ -496,21 +497,19 @@ export function PostCollectionPane({
                     kind === "all" ? "collection-saved-row" : undefined
                   }
                 >
-                  <button
-                    type="button"
+                  <PostExcerptAction
+                    postId={row.id}
                     className="collection-result collection-open"
-                    data-collection-post={row.id}
-                    aria-current={restore?.id === row.id || undefined}
-                    aria-disabled={!canRead}
-                    onClick={(event) => {
-                      if (!canRead) return;
+                    current={restore?.id === row.id}
+                    disabled={!canRead}
+                    open={(button) => {
                       const pane = list.current;
                       openRow(
                         row.id,
-                        event.currentTarget,
+                        button,
                         pane?.scrollTop ?? 0,
                         pane
-                          ? event.currentTarget.getBoundingClientRect().top -
+                          ? button.getBoundingClientRect().top -
                               pane.getBoundingClientRect().top
                           : undefined,
                       );
@@ -568,7 +567,7 @@ export function PostCollectionPane({
                         {dates.short.format(stamp)}
                       </time>
                     )}
-                  </button>
+                  </PostExcerptAction>
                   {showRemoval && (
                     <button
                       type="button"

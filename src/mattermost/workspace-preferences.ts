@@ -25,6 +25,7 @@ type Settings = {
   HideGuestTags?: string;
   RestrictDirectMessage?: string;
   EnableCrossTeamSearch?: string;
+  MinimumHashtagLength?: string;
   EnableFileAttachments?: string;
   EnableFileSearch?: string;
   EnableMobileFileUpload?: unknown;
@@ -204,13 +205,17 @@ function configFlag(value: string | undefined, field: string) {
   throw TypeError(`Invalid Mattermost ${field} flag.`);
 }
 
-export function channelNotificationLimit(limit: string | undefined) {
+function positiveLimit(limit: string | undefined, field: string) {
   if (
     limit !== undefined &&
     (!/^[1-9][0-9]{0,18}$/.test(limit) || BigInt(limit) > 9223372036854775807n)
   )
-    throw TypeError("Invalid Mattermost channel notification limit.");
+    throw TypeError(`Invalid Mattermost ${field} limit.`);
   return limit;
+}
+
+export function channelNotificationLimit(limit: string | undefined) {
+  return positiveLimit(limit, "channel notification");
 }
 
 function mentionSettings(
@@ -309,6 +314,7 @@ export type ServerPolicy = {
   sharedChannelDMs?: boolean;
   delayChannelAutocomplete?: true;
   maxPostSize?: number;
+  minimumHashtagLength?: number;
   search?: { allTeams: boolean; files: boolean; archivedChannels: boolean };
   fileUpload?: FileUploadSettings;
   mobileFileDownload?: boolean;
@@ -396,6 +402,11 @@ export function workspaceServerPolicy(
     separateUnreads: config.ExperimentalGroupUnreadChannels === "default_on",
     nameFormat: normalizedNameFormat(config.TeammateNameDisplay),
     lockNameFormat: locksTeammateName(config, license),
+    ...(config.MinimumHashtagLength !== undefined && {
+      minimumHashtagLength: Number(
+        positiveLimit(config.MinimumHashtagLength, "hashtag length"),
+      ),
+    }),
     search: {
       allTeams: config.EnableCrossTeamSearch === "true",
       files:

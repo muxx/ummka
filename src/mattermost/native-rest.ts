@@ -1273,6 +1273,7 @@ export async function openAccountRestConnection(
     | "fileUpload"
     | "mobileFileDownload"
     | "lastActiveTimeEnabled"
+    | "minimumHashtagLength"
     | "linkPreviewsEnabled"
     | "emojiPickerEnabled"
     | "notificationDelivery"
@@ -3537,6 +3538,7 @@ export async function openAccountRestConnection(
                   notificationDelivery,
                   emojiPickerEnabled,
                   linkPreviewsEnabled,
+                  minimumHashtagLength,
                   ...server
                 },
                 syncedDraftsAllowed,
@@ -3559,6 +3561,7 @@ export async function openAccountRestConnection(
                 route && {
                   route,
                   liveSettings: {
+                    minimumHashtagLength: minimumHashtagLength ?? 3,
                     ...(maxPostSize && { maxPostSize }),
                     ...(delayChannelAutocomplete && {
                       delayChannelAutocomplete,

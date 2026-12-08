@@ -269,7 +269,8 @@ export function ChannelsFrame({
     watchSearchLayout,
     fullScreenSearch,
   );
-  const covered = Boolean(searchDrawer && screenSearch);
+  const searchOpen = Boolean(searchDrawer);
+  const covered = searchOpen && screenSearch;
   const workspaceLock = covered
     ? { ...interactionLock, inert: true, "aria-hidden": true as const }
     : interactionLock;
@@ -494,7 +495,8 @@ export function ChannelsFrame({
       showingPanel,
       inboxSingle,
     };
-    if (showingPanel && !drawerOpen) return;
+    // The results heading owns focus when search replaces a collection or channel details.
+    if (searchOpen || (showingPanel && !drawerOpen)) return;
     function focusNavigation() {
       const current = sidebar.current?.querySelector<HTMLElement>(
         '[aria-current="page"]',
@@ -610,6 +612,7 @@ export function ChannelsFrame({
     focusChannelChange,
     focusChannelHeading,
     replyRef,
+    searchOpen,
     showingPanel,
     retainOpener,
     inboxSingle,

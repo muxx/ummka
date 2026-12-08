@@ -247,3 +247,16 @@ test("projects the server's positive post length limit", () => {
     ).toBeUndefined();
   }
 });
+
+test("reads the server's minimum hashtag length as a positive integer", () => {
+  expect(workspaceServerPolicy({}, {}).minimumHashtagLength).toBeUndefined();
+  expect(
+    workspaceServerPolicy({ MinimumHashtagLength: "2" }, {})
+      .minimumHashtagLength,
+  ).toBe(2);
+  for (const raw of ["0", "-1", "3.5", "9223372036854775808"]) {
+    expect(() =>
+      workspaceServerPolicy({ MinimumHashtagLength: raw }, {}),
+    ).toThrow(/hashtag length/);
+  }
+});

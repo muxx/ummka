@@ -4670,8 +4670,10 @@ test("the search result keeps one action with the confirmed display name, and hi
   const result = await within(panel).findByRole("button", {
     name: /@Vera Visible, @unknown: winter release/,
   });
-  expect(result.querySelector("button, a, [tabindex]")).toBeNull();
-  expect(result.querySelector("mark")?.textContent).toBe("@Vera Visible");
+  const row = result.closest("li");
+  if (!row) throw Error("Missing message result row");
+  expect([...row.querySelectorAll("button, a, [tabindex]")]).toEqual([result]);
+  expect(row.querySelector("mark")?.textContent).toBe("@Vera Visible");
   expect(
     account.refreshSavedProfiles.mock.calls
       .map(([query]) => query.usernames)
