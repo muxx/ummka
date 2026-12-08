@@ -93,6 +93,60 @@ test("releases a denied signed channel membership read before returning its stat
   });
 });
 
+test.each(["scope", "page", "search"] as const)(
+  "releases the native candidate response after a denied %s request",
+  async (stage) => {
+    const channelId = "c".repeat(26);
+    const teamId = "t".repeat(26);
+    let exchange = 26;
+    let sentIdentity = false;
+    ipc.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 9;
+        case "prepare_rest_request":
+          return ++exchange;
+        case "send_rest_request":
+          if (
+            (args as { exchange: number }).exchange === 27 &&
+            stage !== "scope"
+          )
+            return { status: 200, headers: [], hasBody: true };
+          return { status: 403, headers: [], hasBody: true };
+        case "read_rest_body": {
+          if (sentIdentity) return new ArrayBuffer(0);
+          sentIdentity = true;
+          return Response.json({
+            id: channelId,
+            team_id: teamId,
+            type: "O",
+            delete_at: 0,
+          }).arrayBuffer();
+        }
+        case "cancel_rest_request":
+          return;
+        default:
+          throw Error(command);
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/team",
+      "a".repeat(26),
+    );
+    const query =
+      stage === "search"
+        ? ({ kind: "search", term: "person" } as const)
+        : ({ kind: "page", page: 0 } as const);
+    await expect(
+      account.readChannelMemberCandidates(teamId, channelId, query),
+    ).rejects.toMatchObject({ response: { status: 403 } });
+    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+      connection: 9,
+      exchange: stage === "scope" ? 27 : 28,
+    });
+  },
+);
+
 const localQuery = {
   kind: "latest",
   channelId: "c".repeat(26),

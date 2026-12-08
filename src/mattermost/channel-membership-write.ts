@@ -42,7 +42,12 @@ async function readAddressedMember(
   address: Address,
   signal?: AbortSignal,
 ) {
-  const member = await channels.getChannelMember(address, { signal });
+  const reply = await channels.getChannelMemberRaw(address, { signal });
+  if (reply.raw.status !== 200) {
+    await reply.raw.body?.cancel();
+    throw TypeError("Mattermost did not confirm the requested channel member.");
+  }
+  const member = await reply.value();
   signal?.throwIfAborted();
   if (
     member?.channelId !== address.channelId ||
@@ -88,7 +93,7 @@ async function changeChannelAdmin(
   signal?: AbortSignal,
 ) {
   const member = await readAddressedMember(channels, address, signal);
-  if (member.schemeGuest === true || member.schemeUser !== true) return false;
+  if (member.schemeGuest !== false || member.schemeUser !== true) return false;
   const reply = await channels.updateChannelMemberSchemeRolesRaw(
     {
       ...address,

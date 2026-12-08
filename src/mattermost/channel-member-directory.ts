@@ -1,9 +1,11 @@
 import {
   ChannelsApi,
   type Configuration,
+  ResponseError,
   type User,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
+import { releaseErrorBody } from "./account-directory-error.ts";
 import { channelProfile } from "./channel-profiles.ts";
 import { isMattermostId } from "./model-fields.ts";
 
@@ -99,26 +101,36 @@ export async function readChannelMemberCandidates(
   signal?.throwIfAborted();
   if (!isMattermostId(teamId) || !isMattermostId(channelId))
     throw TypeError("Invalid Mattermost candidate scope.");
-  const channel = await new ChannelsApi(config).getChannel(
-    { channelId },
-    { signal },
-  );
-  signal?.throwIfAborted();
-  if (
-    channel?.id !== channelId ||
-    channel.teamId !== teamId ||
-    channel.deleteAt !== 0 ||
-    (channel.type !== "O" && channel.type !== "P")
-  )
-    throw TypeError("Mattermost candidate scope does not match the channel.");
-  const { profiles, nextPage, nextCursor } = await readChannelProfiles(
-    config,
-    channelId,
-    query,
-    signal,
-    { teamId, groupConstrained: channel.groupConstrained ?? undefined },
-  );
-  return { profiles, nextPage, ...(nextCursor && { nextCursor }) };
+  try {
+    const reply = await new ChannelsApi(config).getChannelRaw(
+      { channelId },
+      { signal },
+    );
+    if (reply.raw.status !== 200) {
+      await reply.raw.body?.cancel();
+      throw TypeError("Mattermost did not confirm the candidate channel.");
+    }
+    const channel = await reply.value();
+    signal?.throwIfAborted();
+    if (
+      channel?.id !== channelId ||
+      channel.teamId !== teamId ||
+      channel.deleteAt !== 0 ||
+      (channel.type !== "O" && channel.type !== "P")
+    )
+      throw TypeError("Mattermost candidate scope does not match the channel.");
+    const { profiles, nextPage, nextCursor } = await readChannelProfiles(
+      config,
+      channelId,
+      query,
+      signal,
+      { teamId, groupConstrained: channel.groupConstrained ?? undefined },
+    );
+    return { profiles, nextPage, ...(nextCursor && { nextCursor }) };
+  } catch (error) {
+    if (error instanceof ResponseError) await releaseErrorBody(error);
+    throw error;
+  }
 }
 
 export async function readChannelMemberDirectory(

@@ -66,7 +66,13 @@ test("changes the admin flag after reading the addressed channel member", async 
   );
 });
 
-test.each([{ scheme_guest: true }, { scheme_user: false }, { user_id: actor }])(
+test.each([
+  { scheme_guest: true },
+  { scheme_guest: "true" },
+  { scheme_guest: undefined },
+  { scheme_user: false },
+  { user_id: actor },
+])(
   "makes no role write when membership cannot identify a regular participant (%j)",
   async (changes) => {
     const { channels, fetchApi } = setup();
@@ -135,4 +141,32 @@ test("keeps a confirmed false role distinct from missing or malformed role field
     await expect(readChannelMemberState(channels, address)).rejects.toThrow(
       "did not confirm",
     );
+});
+
+test("does not interpret HTTP 202 as a confirmed channel membership", async () => {
+  const { channels, fetchApi } = setup();
+  fetchApi.mockImplementation(() =>
+    Promise.resolve(
+      Response.json(
+        {
+          ...member,
+          scheme_admin: false,
+        },
+        { status: 202 },
+      ),
+    ),
+  );
+  await expect(readChannelMemberState(channels, address)).rejects.toThrow(
+    "did not confirm",
+  );
+  await expect(
+    changeChannelMember(channels, actor, address, {
+      kind: "role",
+      admin: true,
+    }),
+  ).resolves.toEqual({ kind: "unconfirmed" });
+  expect(fetchApi.mock.calls.map(([, options]) => options?.method)).toEqual([
+    "GET",
+    "GET",
+  ]);
 });
