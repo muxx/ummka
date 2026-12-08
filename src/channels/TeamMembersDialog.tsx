@@ -11,10 +11,10 @@ import {
 } from "../mattermost/channel-profiles.ts";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
-import { initials } from "./profile-initials.ts";
 import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
+import { initials } from "./profile-initials.ts";
 import { SearchMark } from "./SearchMark.tsx";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";

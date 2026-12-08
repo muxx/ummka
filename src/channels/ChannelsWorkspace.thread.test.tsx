@@ -3553,9 +3553,12 @@ test("thread-only mentions resolve when the channel author batch fails", async (
   expect(queries).toContainEqual({ ids: [], usernames: ["visible-user"] });
 });
 
-test("the team menu opens a signed roster and a profile returns to its row", async () => {
+test("the team menu gives a guest only the signed roster and returns from a profile to its row", async () => {
   const member = channelProfile({ id: "v".repeat(26), username: "vera" });
-  const account = mount(true, true, { additionalProfiles: [member] });
+  const account = mount(true, true, {
+    additionalProfiles: [member],
+    leaveRule: "guest",
+  });
   account.readTeamMemberDirectory.mockResolvedValue({
     members: [{ profile: member, role: { kind: "hidden" } }],
     nextPage: null,

@@ -211,7 +211,7 @@ import {
   type DirectoryFocus,
   TeamChannelDirectory,
 } from "./TeamChannelDirectory.tsx";
-import { teamMembersCopy, TeamMembersDialog } from "./TeamMembersDialog.tsx";
+import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
@@ -2768,16 +2768,15 @@ export function ChannelsWorkspace({
     )
       ? channelMenuCommands(sidebarContext, sidebarChannel)
       : undefined;
-  const teamGuest = Boolean(
-    roles.state.value?.systemRoles.split(" ").includes("system_guest") ||
-      team.roles?.split(" ").includes("team_guest"),
-  );
   const leaveCommand = useComposerLeave(
     workspace,
     language,
     snapshot?.data.channels,
     openedDraft?.personalChannel,
-    teamGuest,
+    Boolean(
+      roles.state.value?.systemRoles.split(" ").includes("system_guest") ||
+        team.roles?.split(" ").includes("team_guest"),
+    ),
     online && !directoryDenied,
     sidebarActions,
     closing,
@@ -6835,7 +6834,7 @@ export function ChannelsWorkspace({
               showDirectory(keyboard ? "previous" : null);
             }}
           />
-          {!teamGuest && !directoryDenied && (
+          {!directoryDenied && (
             <SidebarMenuItem
               icon="teams"
               label={teamMembersCopy[language].title}
