@@ -254,7 +254,10 @@ function channelViewDelivery(
     start: drain,
     receive(notice: Notice) {
       if (stop.aborted) return;
-      if (notice.kind === "channelReadIntent") {
+      if (
+        notice.kind === "channelReadIntent" ||
+        notice.kind === "postActivity"
+      ) {
         void apply(notice, stop).catch((error) => recover(error));
         return;
       }

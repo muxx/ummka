@@ -78,11 +78,21 @@ pub(crate) enum WorkspaceActivity {
     PostActivity {
         channel_ids: Vec<String>,
         deleted_reply: bool,
+        post: ActivityPost,
     },
     FollowedThreadsChanged {
         #[serde(flatten)]
         change: FollowedThreadChange,
     },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ActivityPost {
+    kind: crate::realtime::PostChangeKind,
+    channel_id: String,
+    post_id: String,
+    root_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -812,19 +822,26 @@ impl crate::realtime::EventConsumer for WindowSink {
                 format!("{}:{}", cursor.connection_id(), cursor.next_sequence()),
             )));
         }
-        if self.live_activity {
-            use crate::realtime::PostChangeKind;
-            let deleted_reply = change.kind == PostChangeKind::Deleted && change.root_id.is_some();
-            if change.kind == PostChangeKind::Created || deleted_reply {
-                self.workspace_activity(WorkspaceActivity::PostActivity {
-                    channel_ids: if deleted_reply {
-                        Vec::new()
-                    } else {
-                        vec![change.channel_id.clone()]
-                    },
-                    deleted_reply,
-                })?;
-            }
+        use crate::realtime::PostChangeKind;
+        if change.kind != PostChangeKind::Edited {
+            // The desktop pool derives sidebar activity from its ordered post batch.
+            // Both readers report the address immediately to the open channel.
+            self.workspace_activity(WorkspaceActivity::PostActivity {
+                channel_ids: if self.live_activity && change.kind == PostChangeKind::Created {
+                    vec![change.channel_id.clone()]
+                } else {
+                    Vec::new()
+                },
+                deleted_reply: self.live_activity
+                    && change.kind == PostChangeKind::Deleted
+                    && change.root_id.is_some(),
+                post: ActivityPost {
+                    kind: change.kind,
+                    channel_id: change.channel_id.clone(),
+                    post_id: change.post_id.clone(),
+                    root_id: change.root_id.clone(),
+                },
+            })?;
         }
         Ok(Some(Address::Post(change)))
     }

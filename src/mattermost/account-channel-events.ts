@@ -85,7 +85,11 @@ export type ChannelEventNotice =
       threadId: string;
       following: boolean;
     }
-  | ReturnType<typeof postActivity>
+  | (ReturnType<typeof postActivity> & {
+      post?: Pick<ChannelPostChange, "postId" | "rootId" | "channelId"> & {
+        kind: "created" | "deleted";
+      };
+    })
   | { kind: "channelStateChanged"; channelId: string; archived: boolean }
   | { kind: "threadModeChanged" }
   | { kind: "collapsePreference"; collapsed: boolean }

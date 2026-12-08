@@ -455,11 +455,31 @@ export function useChannelVisit(
     awaitPost(channelId: string, postId: string) {
       if (canViewPost(channelId)) scope.awaitingPost = postId;
     },
-    confirmPosts(rows: readonly { id: string }[], removed: readonly string[]) {
+    cancelPost(channelId: string, postId: string) {
+      if (
+        current.current === scope &&
+        channel === channelId &&
+        scope.awaitingPost === postId
+      )
+        scope.awaitingPost = null;
+    },
+    confirmPosts(
+      rows: readonly {
+        id: string;
+        kind: "save" | "remove";
+        cachedProjection?: true;
+      }[],
+    ) {
       const expected = scope.awaitingPost;
       if (!expected) return;
-      if (removed.includes(expected)) scope.awaitingPost = null;
-      else if (rows.some((row) => row.id === expected)) {
+      if (rows.some((row) => row.id === expected && row.kind === "remove"))
+        scope.awaitingPost = null;
+      else if (
+        rows.some(
+          (row) =>
+            row.id === expected && row.kind === "save" && !row.cachedProjection,
+        )
+      ) {
         scope.awaitingPost = null;
         if (channel && canViewPost(channel))
           queue.select(teamId, channel, true, receive, "newPost");

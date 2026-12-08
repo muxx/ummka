@@ -183,7 +183,14 @@ export function useAccountPostObserver(
           const activity =
             notice.kind === "posts" ? postActivity(notice.changes) : notice;
           refreshPostChannels(activity.channelIds);
-          if (activity.deletedReply) await applyWorkspace(activity, delivery);
+          if (
+            notice.kind === "postActivity" &&
+            notice.post &&
+            active.current?.channelId === notice.post.channelId
+          )
+            await active.current.apply(notice, delivery);
+          else if (activity.deletedReply)
+            await applyWorkspace(activity, delivery);
         }
         if (notice.kind === "posts") await applyWorkspace(notice, delivery);
         return;

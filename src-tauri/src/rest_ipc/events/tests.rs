@@ -470,6 +470,8 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
             .unwrap()
     })
     .collect();
+    let activity = packets.lock().unwrap().pop().unwrap();
+    assert_eq!(activity["notice"]["post"], json!({"kind":"created","postId":post,"rootId":first_root,"channelId":channel}));
     let mut applying = std::pin::pin!(sink.apply(addresses));
     for (index, mut notice) in [
         json!({"kind":"typing","channelId":channel,"userId":user,"rootId":null}),
@@ -591,8 +593,8 @@ async fn live_projection_keeps_history_and_follow_addresses_for_ordered_applicat
     assert_eq!(
         *packets.lock().unwrap(),
         vec![
-            json!({"kind":"activity","generation":1,"notice":{"kind":"postActivity","channelIds":[channel],"deletedReply":false}}),
-            json!({"kind":"activity","generation":1,"notice":{"kind":"postActivity","channelIds":[],"deletedReply":true}}),
+            json!({"kind":"activity","generation":1,"notice":{"kind":"postActivity","channelIds":[channel],"deletedReply":false,"post":{"kind":"created","channelId":channel,"postId":post,"rootId":root}}}),
+            json!({"kind":"activity","generation":1,"notice":{"kind":"postActivity","channelIds":[],"deletedReply":true,"post":{"kind":"deleted","channelId":channel,"postId":post,"rootId":root}}}),
             json!({"kind":"activity","generation":1,"notice":{"kind":"followedThreadsChanged","change":"following","threadId":root,"following":false}}),
         ]
     );
@@ -645,5 +647,13 @@ async fn personal_channel_marks_reach_both_readers_before_ordered_reconciliation
             Some(Address::Read(OwnReadChange::ChannelThreads { .. }))
         ));
         assert_eq!(packets.lock().unwrap().len(), 2);
+        let deletion = frame(
+            "post_deleted",
+            json!({"post":json!({"id":post,"channel_id":channel,"root_id":""}).to_string()}),
+            json!({"channel_id":channel}),
+        );
+        assert!(matches!(project(deletion), Some(Address::Post(_))));
+        let events = packets.lock().unwrap();
+        assert_eq!(events[2]["notice"], json!({"kind":"postActivity","channelIds":[],"deletedReply":false,"post":{"kind":"deleted","channelId":channel,"postId":post,"rootId":null}}));
     }
 }

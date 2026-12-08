@@ -3362,11 +3362,11 @@ export function ChannelsWorkspace({
   );
   const reserveSignedChannelPage = useEffectEvent(
     (rows: readonly ChannelPostChange[], order?: readonly string[]) => {
+      channelVisit.confirmPosts(rows);
       const before = timeline.getSnapshot().page;
       if (!before) return;
       const { removed, forward } = signedChannelPage(rows, order);
       if (order === undefined && !removed.length) return;
-      channelVisit.confirmPosts(forward, removed);
       channelUnread.record(
         { kind: "signed-page", removed },
         forward,
@@ -3649,7 +3649,6 @@ export function ChannelsWorkspace({
             firstVisibleReply,
             thread: activeReader,
             threadOnly: inbox.visible,
-            onChannelPost: (id) => channelVisit.awaitPost(eventChannel, id),
             onThreadPage(before, received, extendsKnownTail, removed) {
               threadPageCommitted = true;
               threadUnread.record(
@@ -3739,6 +3738,18 @@ export function ChannelsWorkspace({
             notice.threadId,
             notice.following,
           );
+        if (
+          notice.kind === "postActivity" &&
+          notice.post &&
+          !inbox.visible &&
+          settings
+        ) {
+          const post = notice.post;
+          if (post.kind === "deleted")
+            channelVisit.cancelPost(post.channelId, post.postId);
+          else if (!settings.collapsedThreads || !post.rootId)
+            channelVisit.awaitPost(post.channelId, post.postId);
+        }
         if (notice.kind === "followedThreadsChanged" || notice.deletedReply)
           inbox.refreshAfterActivity();
         return;

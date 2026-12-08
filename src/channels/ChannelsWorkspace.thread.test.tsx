@@ -17640,8 +17640,25 @@ test("a bot mention in the open channel renews its visit without navigating away
   account.recordChannelVisit.mockClear();
   account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
   const post = { ...liveRoot, audience: { mentioned: true, following: false } };
+  const address = (row: ChannelPostChange) => {
+    if (row.kind === "edited") return;
+    return account.deliverAccountNotice({
+      kind: "postActivity",
+      channelIds: [],
+      deletedReply: false,
+      post: {
+        kind: row.kind,
+        postId: row.postId,
+        channelId: row.channelId,
+        rootId: row.rootId,
+      },
+    });
+  };
   const publish = (changes: ChannelPostChange[]) =>
-    act(() => account.deliverAccountNotice({ kind: "posts", changes }));
+    act(async () => {
+      for (const change of changes) await address(change);
+      await account.deliverAccountNotice({ kind: "posts", changes });
+    });
   await publish([{ ...post, channelId: design }, liveReply]);
   expect(account.recordChannelVisit).not.toHaveBeenCalled();
   // The socket has the address, but the replica still serves the previous page.
@@ -17714,12 +17731,9 @@ test("a bot mention in the open channel renews its visit without navigating away
       ...page,
       posts: [message, ...page.posts],
     });
-    account.notifyChannelHistoryChanged(
-      general,
-      signal,
-      [{ kind: "save", ...message }],
-      [message.id],
-    );
+    account.notifyChannelHistoryChanged(general, signal, [
+      { kind: "save", ...message },
+    ]);
     return { kind: "applied" };
   });
   // The missing body now arrives on an independent signed refresh with no new posted event.
@@ -17753,50 +17767,73 @@ test("a bot mention in the open channel renews its visit without navigating away
     urgentMentionCount: 0,
   };
   account.recordChannelVisit.mockClear();
-  const next = {
-    ...message,
-    id: "n".repeat(26),
-    createAt: 350,
-    updateAt: 350,
-    message: "After a remote unread",
-  };
-  const entered = deferred<void>();
-  const release = deferred<void>();
-  account.refreshChannelHistory.mockImplementation(async (_query, signal) => {
-    entered.resolve();
-    await release.promise;
-    account.readChannelWindow.mockResolvedValue({
-      ...page,
-      posts: [next, message, ...page.posts],
+  const savedPage = page;
+  async function checkHeldPost(
+    id: string,
+    text: string,
+    duringRead: () => Promise<void>,
+  ) {
+    const next = {
+      ...message,
+      id,
+      message: text,
+      createAt: 350,
+      updateAt: 350,
+    };
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    account.refreshChannelHistory.mockImplementation(async (_query, signal) => {
+      entered.resolve();
+      await release.promise;
+      account.readChannelWindow.mockResolvedValue({
+        ...savedPage,
+        posts: [next, message, ...savedPage.posts],
+      });
+      account.notifyChannelHistoryChanged(
+        general,
+        signal,
+        [{ kind: "save", ...next }],
+        [id],
+      );
+      return { kind: "applied" };
     });
-    account.notifyChannelHistoryChanged(
-      general,
-      signal,
-      [{ kind: "save", ...next }],
-      [next.id],
-    );
-    return { kind: "applied" };
-  });
-  let receiving!: Promise<void>;
-  await act(async () => {
-    receiving = account.deliverAccountNotice({
-      kind: "posts",
-      changes: [{ ...post, postId: next.id }],
+    let receiving!: Promise<void>;
+    await act(async () => {
+      const arriving = { ...post, postId: id };
+      await address(arriving);
+      receiving = account.deliverAccountNotice({
+        kind: "posts",
+        changes: [arriving],
+      });
+      await entered.promise;
     });
-    await entered.promise;
+    await act(async () => {
+      await duringRead();
+      release.resolve();
+      await receiving;
+    });
+    expect(
+      account.recordChannelVisit.mock.calls.filter(
+        ([, channel]) => channel === general,
+      ),
+    ).toHaveLength(0);
+  }
+  const removed = "n".repeat(26);
+  await checkHeldPost(removed, "Deleted during history read", async () => {
+    await address({
+      kind: "deleted",
+      channelId: general,
+      postId: removed,
+      rootId: null,
+    });
   });
-  await act(() =>
+  await checkHeldPost("o".repeat(26), "After a remote unread", () =>
     account.deliverAccountNotice({ kind: "channelReadIntent", ...remoteMark }),
   );
-  await act(async () => {
-    release.resolve();
-    await receiving;
-    await account.deliverAccountNotice({
-      kind: "ownReadChange",
-      ...remoteMark,
-    });
-  });
-  await screen.findByText(next.message);
+  await act(() =>
+    account.deliverAccountNotice({ kind: "ownReadChange", ...remoteMark }),
+  );
+  await screen.findByText("After a remote unread");
   expect(
     account.recordChannelVisit.mock.calls.filter(([, id]) => id === general),
   ).toHaveLength(0);

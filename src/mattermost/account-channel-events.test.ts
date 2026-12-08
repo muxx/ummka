@@ -129,6 +129,17 @@ test("decoded Android activity reaches the workspace while history keeps its nat
       channelIds: [],
       deletedReply: true,
     };
+    const removed = {
+      kind: "postActivity",
+      channelIds: [],
+      deletedReply: false,
+      post: {
+        kind: "deleted",
+        channelId: "general",
+        rootId: null,
+        postId: "pending",
+      },
+    };
     const unfollow = {
       kind: "followedThreadsChanged",
       change: "following",
@@ -140,7 +151,7 @@ test("decoded Android activity reaches the workspace while history keeps its nat
       channelTimes: { general: 120 },
     } as const;
     const intent = { kind: "channelReadIntent", ...personal } as const;
-    for (const notice of [neighboring, deletion, unfollow, intent])
+    for (const notice of [neighboring, deletion, removed, unfollow, intent])
       send({ kind: "activity", generation: 0, notice });
     await vi.waitFor(() => {
       expect(refreshReadSidebars.mock.calls.map((call) => call[1])).toEqual([
@@ -149,6 +160,7 @@ test("decoded Android activity reaches the workspace while history keeps its nat
       expect(apply.mock.calls.map(([n]) => n)).toEqual([
         { ...created, activityDelivered: true },
         deletion,
+        removed,
         unfollow,
         intent,
       ]);
@@ -163,15 +175,15 @@ test("decoded Android activity reaches the workspace while history keeps its nat
       notice: unfollow,
     });
     await vi.waitFor(() => expect(receipts).toEqual(["history", "follow"]));
-    expect(apply).toHaveBeenCalledTimes(4);
+    expect(apply).toHaveBeenCalledTimes(5);
     send({ kind: "activity", generation: 1, notice: intent });
     expect(refreshReadSidebars).toHaveBeenCalledOnce();
-    expect(apply).toHaveBeenCalledTimes(4);
+    expect(apply).toHaveBeenCalledTimes(5);
     owner.abort();
     hook.unmount();
     send({ kind: "activity", generation: 0, notice: neighboring });
     expect(refreshReadSidebars).toHaveBeenCalledOnce();
-    expect(apply).toHaveBeenCalledTimes(4);
+    expect(apply).toHaveBeenCalledTimes(5);
   } finally {
     held.resolve();
     owner.abort();

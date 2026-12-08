@@ -887,6 +887,19 @@ test.each([false, true])(
         expect(apply).toHaveBeenCalledWith(membership, expect.any(AbortSignal)),
       );
       expect(apply).toHaveBeenCalledWith(reply, expect.any(AbortSignal));
+      const removed = {
+        kind: "postActivity",
+        channelIds: [],
+        deletedReply: false,
+        post: {
+          kind: "deleted",
+          channelId: "open",
+          rootId: null,
+          postId: "shown",
+        },
+      } as const;
+      await receive({ ...removed, channelIds: [] }, owner.signal);
+      expect(apply).toHaveBeenCalledWith(removed, expect.any(AbortSignal));
       const personal = {
         scope: "channelViews",
         channelTimes: { open: 120 },

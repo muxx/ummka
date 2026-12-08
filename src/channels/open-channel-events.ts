@@ -26,7 +26,6 @@ type Scope = {
   threadOnly?: boolean;
   firstVisibleReply?: string;
   onHistoryAccess?: (access: LiveHistoryAccess) => void;
-  onChannelPost?: (postId: string) => void;
   onThreadDeleted?: (rootId: string) => void;
   onThreadPage?: ReplyPageObserver;
 };
@@ -184,15 +183,12 @@ export async function applyOpenChannelEvents(
     (!scope.threadOnly || thread?.getSnapshot().unavailable === "deleted");
   const publishedInChannel =
     !scope.threadOnly &&
-    addresses
-      .filter(
-        (row) =>
-          row.kind === "created" &&
-          changes.get(row.postId)?.kind !== "deleted" &&
-          (!collapsedThreads || !row.rootId),
-      )
-      .at(-1);
-  if (publishedInChannel) scope.onChannelPost?.(publishedInChannel.postId);
+    addresses.some(
+      (row) =>
+        row.kind === "created" &&
+        changes.get(row.postId)?.kind !== "deleted" &&
+        (!collapsedThreads || !row.rootId),
+    );
   if (reconcileChannel || publishedInChannel) {
     if (!(await readLatest())) return "forbidden";
   }
