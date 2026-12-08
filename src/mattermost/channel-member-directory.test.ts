@@ -104,11 +104,17 @@ test("propagates a cancelled read before fetching memberships", async () => {
   expect(fetchApi).toHaveBeenCalledOnce();
 });
 
-test("filters deactivated profiles and applies the exact channel's group constraint", async () => {
-  const full = Array.from({ length: 100 }, (_, i) => ({
+test("filters profiles without active status and applies the exact channel's group constraint", async () => {
+  const active = Array.from({ length: 97 }, (_, i) => ({
     ...profile(i),
-    delete_at: i === 99 ? 1 : 0,
+    delete_at: 0,
   }));
+  const full = [
+    ...active,
+    { ...profile(97), delete_at: 1 },
+    { ...profile(98), delete_at: null },
+    profile(99),
+  ];
   const { api, fetchApi } = config(full, []);
   const team = id(4);
   const result = await readChannelMemberCandidates(api, team, channel, {
@@ -116,7 +122,7 @@ test("filters deactivated profiles and applies the exact channel's group constra
     page: 0,
   });
   expect(result.profiles.map(({ id }) => id)).toEqual(
-    full.slice(0, -1).map(({ id }) => id),
+    active.map(({ id }) => id),
   );
   expect(result.nextPage).toBe(1);
   expect(result.nextCursor).toBe(id(99));
@@ -130,7 +136,7 @@ test("filters deactivated profiles and applies the exact channel's group constra
         group_constrained: true,
       }),
     )
-    .mockResolvedValueOnce(Response.json([profile(101)]));
+    .mockResolvedValueOnce(Response.json([{ ...profile(101), delete_at: 0 }]));
   const continuation = await readChannelMemberCandidates(api, team, channel, {
     kind: "page",
     page: 1,
@@ -148,10 +154,15 @@ test("filters deactivated profiles and applies the exact channel's group constra
     active: "true",
     cursor_id: id(99),
   });
-  await readChannelMemberCandidates(api, team, channel, {
+  const search = await readChannelMemberCandidates(api, team, channel, {
     kind: "search",
     term: " person ",
   });
+  expect(search.profiles.map(({ id }) => id)).toEqual(
+    active.map(({ id }) => id),
+  );
+  expect(search.nextPage).toBeNull();
+  expect(search.nextCursor).toBeUndefined();
   expect(JSON.parse(String(fetchApi.mock.calls[5][1]?.body))).toEqual({
     team_id: team,
     not_in_channel_id: channel,

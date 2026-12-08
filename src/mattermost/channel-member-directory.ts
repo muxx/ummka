@@ -83,7 +83,7 @@ async function readChannelProfiles(
       : null;
   return {
     profiles: candidate
-      ? profiles.filter(({ deleteAt }) => !deleteAt)
+      ? profiles.filter(({ deleteAt }) => deleteAt === 0)
       : profiles,
     ids,
     nextPage,
