@@ -20,6 +20,9 @@ test("entry link feedback leaves the visible sign-in card clear", async () => {
   vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(400);
   const { unmount } = render(
     <>
+      <header className="entry-bar" data-testid="entry-bar">
+        <button type="button">Back</button>
+      </header>
       <div className="entry-card" data-testid="sign-in-card">
         <button type="button">Sign in</button>
       </div>
@@ -32,6 +35,10 @@ test("entry link feedback leaves the visible sign-in card clear", async () => {
     </>,
   );
   measureFeedbackSafeArea();
+  const bar = screen.getByTestId("entry-bar");
+  vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 400, 44),
+  );
   const card = screen.getByTestId("sign-in-card");
   vi.spyOn(card, "getBoundingClientRect").mockReturnValue(
     new DOMRect(8, 58, 280, 318),
@@ -43,9 +50,10 @@ test("entry link feedback leaves the visible sign-in card clear", async () => {
   signIn.focus();
   fireEvent.scroll(card);
   await waitFor(() =>
-    expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("350px"),
+    expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("356px"),
   );
   expect(document.activeElement).toBe(signIn);
+  expect(viewport.style.getPropertyValue("--feedback-entry-top")).toBe("44px");
   expect(retry).toBeTruthy();
   expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
   unmount();

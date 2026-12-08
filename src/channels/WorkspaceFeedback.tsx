@@ -7,7 +7,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
+import {
+  FeedbackNotice,
+  useFeedbackDeferral,
+} from "../controls/FeedbackNotice.tsx";
 
 export const workspaceFeedbackDuration = 2600;
 
@@ -140,9 +143,10 @@ export function useWorkspaceFeedback(
   useLayoutEffect(() => {
     visibleAccount.current = showAccount ? accountNotice : null;
   }, [showAccount, accountNotice]);
-  useExpiry(notice, expire);
+  const deferred = useFeedbackDeferral();
+  useExpiry(deferred ? null : notice, expire);
   useExpiry(announcement, expire);
-  useExpiry(showAccount ? accountNotice : null, shared.expire);
+  useExpiry(!deferred && showAccount ? accountNotice : null, shared.expire);
   useLayoutEffect(() => {
     active.current = owner;
     const clear = () => setState(emptyFeedback);

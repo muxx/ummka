@@ -10,11 +10,15 @@
 }
 .workspace-feedback {
   --feedback-screen-height: var(--app-viewport-height, 100vh);
+  --feedback-limit-top: max(
+    var(--feedback-safe-top),
+    var(--feedback-entry-top, 0px)
+  );
   --feedback-available-height: max(
     0px,
     calc(
       var(--feedback-screen-height) -
-      var(--feedback-safe-top) -
+      var(--feedback-limit-top) -
       var(--feedback-bottom)
     )
   );
@@ -34,7 +38,7 @@
     var(--feedback-inset, 0px),
     calc(
       var(--feedback-screen-height) -
-      var(--feedback-safe-top) -
+      var(--feedback-limit-top) -
       var(--feedback-min-height)
     )
   );
@@ -43,7 +47,7 @@
     calc(
       var(--feedback-screen-height) -
       var(--feedback-stack-bottom) -
-      max(var(--feedback-top, 8px), var(--feedback-safe-top))
+      max(var(--feedback-top, 8px), var(--feedback-limit-top))
     )
   );
   position: fixed;
@@ -105,7 +109,9 @@
   transition: none;
 }
 :root[data-feedback-obscured] .workspace-feedback {
-  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
 }
 .workspace-feedback[data-actionable] {
   z-index: 4;
@@ -152,6 +158,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
+}
+:root[data-feedback-obscured] .workspace-feedback__actions {
+  visibility: hidden;
 }
 .workspace-feedback__actions button {
   min-height: 44px;

@@ -1,9 +1,24 @@
-import { type ReactNode, useCallback } from "react";
+import { type ReactNode, useCallback, useSyncExternalStore } from "react";
 import "./feedback-notice.css";
 
 type VerticalSpan = { top: number; bottom: number };
 const clearOf =
-  ".entry-card, .channels-panes .draft-wrap, .channels-panes .own-post-editor, .channels-panes .draft-command-popup";
+  ".entry-bar, .entry-card, .channels-panes .draft-wrap, .channels-panes .own-post-editor, .channels-panes .draft-command-popup";
+const deferredAttribute = "data-feedback-obscured";
+
+function watchFeedbackDeferral(update: () => void) {
+  const observer = new MutationObserver(update);
+  observer.observe(document.documentElement, {
+    attributeFilter: [deferredAttribute],
+  });
+  return () => observer.disconnect();
+}
+
+export function useFeedbackDeferral() {
+  return useSyncExternalStore(watchFeedbackDeferral, () =>
+    document.documentElement.hasAttribute(deferredAttribute),
+  );
+}
 
 function feedbackGap(
   controls: Set<Element>,
@@ -98,7 +113,7 @@ function windowFeedback(document: Document) {
     const brief = error ?? latest;
     root.toggleAttribute("data-feedback-coexisting", Boolean(action && brief));
     if (!action && !brief) {
-      root.removeAttribute("data-feedback-obscured");
+      root.removeAttribute(deferredAttribute);
       return;
     }
     for (const notice of notices) {
@@ -114,6 +129,13 @@ function windowFeedback(document: Document) {
       }
     }
     const viewport = root.clientHeight;
+    const safeBounds = safeArea.getBoundingClientRect();
+    // The pinned entry bar stays reachable even when the form fills the rest of the window.
+    const entryBar = document
+      .querySelector(".entry-bar")
+      ?.getBoundingClientRect();
+    const entryTop = entryBar?.height ? entryBar.bottom : 0;
+    root.style.setProperty("--feedback-entry-top", `${entryTop}px`);
     const briefHeight = brief?.getBoundingClientRect().height ?? 0;
     const target = Math.max(
       0,
@@ -124,7 +146,7 @@ function windowFeedback(document: Document) {
     );
     const { gap, paired, briefSpace, obscured } = feedbackGap(
       controls,
-      safeArea.getBoundingClientRect(),
+      { top: Math.max(safeBounds.top, entryTop), bottom: safeBounds.bottom },
       viewport,
       action?.scrollHeight ?? 0,
       target,
@@ -133,7 +155,7 @@ function windowFeedback(document: Document) {
     root.style.setProperty("--feedback-brief-height", `${briefHeight}px`);
     root.style.setProperty("--feedback-inset", `${viewport - gap.bottom}px`);
     root.style.setProperty("--feedback-top", `${gap.top}px`);
-    root.toggleAttribute("data-feedback-obscured", obscured);
+    root.toggleAttribute(deferredAttribute, obscured);
     if (paired) root.setAttribute("data-paired-feedback", "");
     else root.removeAttribute("data-paired-feedback");
     if (action) {
@@ -216,12 +238,13 @@ function windowFeedback(document: Document) {
       root.style.removeProperty("--actionable-feedback-offset");
       root.style.removeProperty("--feedback-action-target");
       root.style.removeProperty("--feedback-brief-height");
+      root.style.removeProperty("--feedback-entry-top");
       root.style.removeProperty("--feedback-inset");
       root.style.removeProperty("--feedback-top");
       root.style.removeProperty("--actionable-feedback-brief-space");
       root.removeAttribute("data-paired-feedback");
       root.removeAttribute("data-feedback-coexisting");
-      root.removeAttribute("data-feedback-obscured");
+      root.removeAttribute(deferredAttribute);
       layouts.delete(document);
     };
   };
