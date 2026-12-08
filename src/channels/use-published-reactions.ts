@@ -63,15 +63,18 @@ type Operation =
   | { kind: "pending" }
   | (CheckOperation & { kind: "unconfirmed" });
 
-type BadgeIntent = {
+type BadgeChange = {
   name: string;
   channelId: string;
   action: "add" | "remove";
-  phase: "queued" | "sending" | "acknowledged";
   revoked?: boolean;
   recovery?: CheckOperation;
+};
+type PendingBadge = BadgeChange & {
+  phase: "queued" | "sending";
   run(): Promise<void>;
 };
+type BadgeIntent = PendingBadge | (BadgeChange & { phase: "acknowledged" });
 
 function permitsBadge(
   access: PostReactionAccess | undefined,
@@ -381,7 +384,7 @@ export function usePublishedReactions({
       }
       intent.phase = "sending";
       void intent.run().finally(() => {
-        if (intent.phase !== "acknowledged")
+        if (ownsBadge(active, postId, intent))
           removeIntent(active, postId, intent.name);
         dispatchBadge(active, postId);
       });
@@ -413,7 +416,7 @@ export function usePublishedReactions({
     const intents = new Map(active.badges.get(post.id));
     const previous = intents.get(name);
     if (previous && previous.phase !== "acknowledged") return;
-    const intent: BadgeIntent = {
+    const intent: PendingBadge = {
       name,
       channelId: post.channelId,
       action,
@@ -468,7 +471,7 @@ export function usePublishedReactions({
     emoji: RecentEmoji | string,
     palette?: object,
     action: "add" | "remove" | "toggle" = "toggle",
-    badge?: BadgeIntent,
+    badge?: PendingBadge,
   ) {
     const active = owner.current;
     const { post, anchor } = source;
@@ -497,12 +500,10 @@ export function usePublishedReactions({
       }, 1000);
     let recovery: Extract<Operation, { kind: "unconfirmed" }> | undefined;
     try {
-      let onReconciled: ((published: boolean) => void) | undefined;
-      const projection = badge
-        ? new Promise<boolean>((resolve) => {
-            onReconciled = resolve;
-          })
-        : undefined;
+      let onReconciled!: (published: boolean) => void;
+      const projection = new Promise<boolean>((resolve) => {
+        onReconciled = resolve;
+      });
       const result = await submitSelectedPostReaction(
         { account, channelId: post.channelId, userId },
         {
@@ -527,35 +528,50 @@ export function usePublishedReactions({
       }
       if (result.kind === "applied") {
         if (palette) dismiss(palette);
-        if (badge && projection) {
-          badge.phase = "acknowledged";
+        if (deniesBadge(accessFor.current(post.channelId), result.action))
+          return;
+        const name =
+          result.action === "add"
+            ? result.reaction.emojiName
+            : result.emojiName;
+        const intents = new Map(active.badges.get(post.id));
+        const previous = intents.get(name);
+        if (previous && previous !== badge && previous.phase !== "acknowledged")
+          return;
+        const confirmed: BadgeIntent = {
+          name,
+          channelId: post.channelId,
+          action: result.action,
+          phase: "acknowledged",
+        };
+        intents.set(name, confirmed);
+        active.badges.set(post.id, intents);
+        setBadges(new Map(active.badges));
+        void projection.then((published) => {
+          if (!ownsBadge(active, post.id, confirmed)) return;
+          if (published) {
+            removeIntent(active, post.id, name);
+            return;
+          }
+          confirmed.recovery = {
+            kind: "acknowledged",
+            surface: source.surface,
+            receipt: {
+              action: result.action,
+              emojiName: name,
+              target: result.target,
+              check: (signal) =>
+                checkSelectedReaction(
+                  { account, userId },
+                  result.target,
+                  name,
+                  signal,
+                ),
+            },
+          };
           setBadges(new Map(active.badges));
-          void projection.then((published) => {
-            if (!ownsBadge(active, post.id, badge)) return;
-            if (published) {
-              removeIntent(active, post.id, badge.name);
-              return;
-            }
-            badge.recovery = {
-              kind: "acknowledged",
-              surface: source.surface,
-              receipt: {
-                action: result.action,
-                emojiName: badge.name,
-                target: result.target,
-                check: (signal) =>
-                  checkSelectedReaction(
-                    { account, userId },
-                    result.target,
-                    badge.name,
-                    signal,
-                  ),
-              },
-            };
-            setBadges(new Map(active.badges));
-            say(text.savedWithoutList);
-          });
-        }
+          say(text.savedWithoutList);
+        });
         return;
       }
       if (result.kind === "unauthorized") {

@@ -11225,6 +11225,140 @@ test.each([
   },
 );
 
+test.each(["notification", "Threads"] as const)(
+  "a quick reaction on a reply opened from %s shows after the write, ahead of the list",
+  async (entry) => {
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+    });
+    const post = localRoot();
+    const target = {
+      ...reply,
+      createAt: 202,
+      updateAt: 202,
+      userId: foreign,
+    };
+    const mine = fixtureReaction(target.id, "+1");
+    account.readRecentEmoji.mockResolvedValue([
+      { kind: "standard", name: "+1" },
+    ]);
+    account.readPostReactions.mockResolvedValue([]);
+    account.addOwnReaction.mockResolvedValue(mine);
+    account.readThreadPage.mockImplementation(async (request) => ({
+      ...page,
+      replies:
+        request.direction === "up" && request.fromCreateAt ? [] : [target],
+    }));
+    const settled = deferred<boolean>();
+    account.refreshAcknowledgedPostReactions.mockImplementation((_, done) => {
+      void settled.promise.then((published) => done?.(published));
+    });
+
+    if (entry === "notification") {
+      account.setPosition({
+        request: {
+          kind: "focus",
+          requestId: 1,
+          rid: account.rid,
+          teamId: team.id,
+          post: { ...target, messageSource: null },
+        },
+        membership: "",
+        system: {
+          deliveryId: "quick-reaction-notification",
+          target: {
+            kind: "permalink",
+            team: null,
+            postId: target.id,
+            serverUrl: "https://example.test",
+          },
+          signal: new AbortController().signal,
+          matchesUser: () => true,
+          conversationScope: {},
+          confirmedMembership: [],
+          rememberMembership: vi.fn(),
+          positioned: vi.fn(),
+          shown: vi.fn(),
+          showPendingActions: vi.fn(),
+          dismiss: vi.fn(),
+          stop: vi.fn(),
+        },
+      });
+    } else {
+      account.readFollowedThreads.mockResolvedValue({
+        items: [inboxItem(post)],
+        nextBefore: null,
+      });
+      account.readPostDestination.mockResolvedValue({
+        postId: post.id,
+        channel: {
+          id: general,
+          displayName: "General",
+          kind: "O",
+          joined: true,
+        },
+        team: {
+          id: team.id,
+          displayName: team.displayName,
+          kind: "O",
+          joined: true,
+        },
+      });
+      account.readPostAnchor.mockResolvedValue({
+        postId: post.id,
+        channelId: general,
+        rootId: null,
+        post,
+      });
+      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Original question/ }),
+      );
+    }
+
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const row = (await pane.findByText(target.message)).closest("article");
+    if (!row) throw Error("Missing thread reply");
+    const shown = within(row);
+    const quick = await shown.findByRole("button", {
+      name: "Add reaction :+1:",
+    });
+    fireEvent.click(quick);
+    await waitFor(() =>
+      expect(account.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
+        target.id,
+        "+1",
+        expect.any(AbortSignal),
+      ),
+    );
+    const badge = await shown.findByRole("button", {
+      name: /^Reaction \+1, 1\b/,
+    });
+    expect(badge.getAttribute("aria-pressed")).toBe("true");
+    expect(quick.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => settled.resolve(false));
+    const check = await shown.findByRole("button", { name: "Check" });
+    expect(badge.getAttribute("aria-pressed")).toBe("true");
+    account.verifySelectedPostReactions.mockImplementationOnce(async () => {
+      account.publishReaction(target.id, [mine]);
+      return [mine];
+    });
+    fireEvent.click(check);
+    await waitFor(() =>
+      expect(shown.queryByRole("button", { name: "Check" })).toBeNull(),
+    );
+    expect(badge.getAttribute("aria-pressed")).toBe("true");
+    expect(account.verifySelectedPostReactions).toHaveBeenCalledExactlyOnceWith(
+      { channelId: general, postId: target.id },
+      expect.any(AbortSignal),
+    );
+    expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  },
+);
+
 test("a cold standard catalog cannot offer an Add shortcut for an owned alias", async () => {
   const lookup = vi
     .spyOn(standardEmojiLookup, "useStandardEmojiLookup")

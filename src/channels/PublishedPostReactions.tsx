@@ -67,6 +67,15 @@ function useReactionScope(post: Post) {
     : scope;
 }
 
+function reactionCount(
+  confirmed: { count: number; own: boolean } | undefined,
+  action?: "add" | "remove",
+) {
+  const wasOwn = confirmed?.own ?? false;
+  const own = action ? action === "add" : wasOwn;
+  return { own, count: (confirmed?.count ?? 0) - Number(wasOwn) + Number(own) };
+}
+
 function useReactionParticipants(
   scope: Reactions,
   post: Post,
@@ -324,11 +333,6 @@ function ReactionToolbar({
     useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
   const access = scope.getAccess(post.channelId);
   const blocked = scope.operation(post.id);
-  const badges = postReactionBadges(
-    post.id,
-    scope.userId,
-    post.reactions ?? empty,
-  );
   if (
     !access ||
     access.archived ||
@@ -336,6 +340,17 @@ function ReactionToolbar({
   )
     return null;
   const allowPalette = access.add === "allowed";
+  const badges = new Map(
+    postReactionBadges(post.id, scope.userId, post.reactions ?? empty),
+  );
+  const intents = scope.badges(post.id);
+  for (const intent of intents?.values() ?? []) {
+    if (intent.phase !== "acknowledged" || access[intent.action] !== "allowed")
+      continue;
+    const projected = reactionCount(badges.get(intent.name), intent.action);
+    if (projected.count) badges.set(intent.name, projected);
+    else badges.delete(intent.name);
+  }
   const quick = showQuick
     ? recent.slice(0, 3).flatMap((entry) => {
         const target =
@@ -343,7 +358,15 @@ function ReactionToolbar({
             ? resolveStandardReaction(badges, entry.name, standard)?.wire
             : entry.name;
         return target
-          ? [{ entry, mine: Boolean(badges.get(target)?.own) }]
+          ? [
+              {
+                entry,
+                mine: Boolean(badges.get(target)?.own),
+                known:
+                  post.reactions !== undefined ||
+                  intents?.get(target)?.phase === "acknowledged",
+              },
+            ]
           : [];
       })
     : [];
@@ -364,7 +387,7 @@ function ReactionToolbar({
         menuAnchor ? "post-reaction-menu-tools" : "post-reaction-toolbar"
       }
     >
-      {quick.map(({ entry, mine }) => {
+      {quick.map(({ entry, mine, known }) => {
         const name = entry.name;
         const action = mine ? "remove" : "add";
         const unavailable = Boolean(blocked) || access[action] !== "allowed";
@@ -386,7 +409,7 @@ function ReactionToolbar({
                 { post, surface, anchor },
                 entry,
                 undefined,
-                post.reactions === undefined ? "toggle" : action,
+                known ? action : "toggle",
               );
             }}
           >
@@ -688,9 +711,7 @@ function ReactionDetails({
       access[candidate.action] === "allowed"
         ? candidate
         : undefined;
-    const wasOwn = confirmed?.own ?? false;
-    const own = intent ? intent.action === "add" : wasOwn;
-    const count = (confirmed?.count ?? 0) - Number(wasOwn) + Number(own);
+    const { count, own } = reactionCount(confirmed, intent?.action);
     const action =
       intent && intent.phase !== "acknowledged"
         ? intent.action
