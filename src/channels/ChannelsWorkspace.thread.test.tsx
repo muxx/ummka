@@ -5915,21 +5915,25 @@ test("a thread opened from a flat channel copies the root link from its header",
   const pane = within(
     await screen.findByRole("complementary", { name: "Thread" }),
   );
-  fireEvent.click(
-    await pane.findByRole("button", { name: "Discussion actions" }),
-  );
-  const dialog = within(
-    screen.getByRole("dialog", { name: "Discussion actions" }),
-  );
+  const opener = await pane.findByRole("button", {
+    name: "Discussion actions",
+  });
+  const menuName = { name: "Discussion actions" };
+  opener.focus();
+  await userEvent.keyboard("{Enter>2/}");
+  expect(write).not.toHaveBeenCalled();
+  const dialog = within(screen.getByRole("dialog", menuName));
   const copy = dialog.getByRole("button", { name: "Copy link" });
   expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
   expect(document.activeElement).toBe(copy);
-  fireEvent.click(copy);
+  await userEvent.keyboard("{Enter>3/}");
   await screen.findByText("Thread link copied.");
   expect(write).toHaveBeenCalledExactlyOnceWith(
     `https://chat.example.test/team/chat/winter/pl/${root.id}`,
   );
   expect(account.readFollowedThreadState).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", menuName)).toBeNull();
+  expect(document.activeElement).toBe(opener);
 });
 
 test("the thread header copies the root link while a read mark is pending or unavailable", async () => {

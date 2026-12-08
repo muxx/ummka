@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
@@ -288,6 +289,7 @@ export function ThreadActions({
         aria-haspopup="dialog"
         aria-expanded={menu}
         aria-controls={menu ? id : undefined}
+        onKeyDown={guardButtonActivation}
         onClick={() => setMenu(true)}
       >
         <svg

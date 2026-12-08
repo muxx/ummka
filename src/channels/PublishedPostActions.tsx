@@ -1,6 +1,5 @@
 import {
   type ContextType,
-  type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
   type Ref,
@@ -17,6 +16,7 @@ import { createPortal, flushSync } from "react-dom";
 import { isMobile } from "../build-platform.ts";
 import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -56,18 +56,6 @@ type PublishedActions = {
   postTime?: PostTime;
   editedLabel?: string;
 };
-
-function guardButtonActivation(
-  event: KeyboardEvent<HTMLElement>,
-  disabled = false,
-) {
-  // Held Enter can follow focus between the dialog and its opener.
-  if (
-    (event.repeat || disabled) &&
-    (event.key === "Enter" || event.key === " ")
-  )
-    event.preventDefault();
-}
 
 export function PublishedPostActions({
   post,
