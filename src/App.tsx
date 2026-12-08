@@ -7,7 +7,7 @@ import { EntryWindow } from "./entry/EntryWindow";
 import { type EntryLanguage, entryText } from "./entry/language";
 import { ServerSignIn } from "./entry/ServerSignIn";
 import type { SignedInPresentation } from "./entry/SignInMethods";
-import { sessionText } from "./entry/session-text";
+import { deviceStorageIssue, sessionText } from "./entry/session-text";
 import { useSystemPermalink } from "./entry/use-system-permalink";
 import { accountEventConnections } from "./mattermost/account-event-connections";
 import {
@@ -137,7 +137,7 @@ function EntryRoute({
   const [requestAtStart] = useState(inbox.request);
   const [preparingServer, setPreparingServer] = useState<string | null>();
   const [prepared, setPrepared] = useState<{
-    launch: Launch | "failed";
+    launch: Launch | ReturnType<typeof deviceStorageIssue>;
     routed: boolean;
   }>();
   useEffect(() => {
@@ -163,9 +163,9 @@ function EntryRoute({
           });
         } else setPrepared({ launch: result, routed: false });
       },
-      () => {
+      (error) => {
         if (active) {
-          setPrepared({ launch: "failed", routed: false });
+          setPrepared({ launch: deviceStorageIssue(error), routed: false });
         }
       },
     );
@@ -181,7 +181,7 @@ function EntryRoute({
     // A preparation begun after this request already read the current selection.
     if (link && link !== requestAtStart) {
       const selected =
-        launch === undefined || launch === "failed"
+        launch === undefined || typeof launch === "string"
           ? preparingServer
           : "serverUrl" in launch
             ? launch.serverUrl
@@ -191,9 +191,13 @@ function EntryRoute({
       const differentSavedUser =
         link.expectedUserId !== undefined &&
         launch !== undefined &&
-        launch !== "failed" &&
+        typeof launch !== "string" &&
         (launch.status !== "ready" || launch.userId !== link.expectedUserId);
-      if (launch === "failed" || anotherInstallation || differentSavedUser) {
+      if (
+        typeof launch === "string" ||
+        anotherInstallation ||
+        differentSavedUser
+      ) {
         recheckPrepared();
         return;
       }
@@ -265,10 +269,10 @@ function EntryRoute({
           <p role="status">{text.opening}</p>
         </EntryWindow>
       );
-    if (launch === "failed")
+    if (typeof launch === "string")
       return (
         <EntryWindow>
-          <p role="alert">{text.storage}</p>
+          <p role="alert">{text[launch]}</p>
           <button
             className="entry-primary"
             type="button"

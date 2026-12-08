@@ -1,3 +1,12 @@
+import { targetPlatform } from "../build-platform";
+
+export function deviceStorageIssue(error: unknown) {
+  return targetPlatform === "linux" &&
+    error === "credential_storage_unavailable"
+    ? "keyring"
+    : "storage";
+}
+
 export const sessionText = {
   en: {
     opening: "Opening Ummka…",

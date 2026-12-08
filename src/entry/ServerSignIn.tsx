@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { isMobile, targetPlatform } from "../build-platform";
+import { isMobile } from "../build-platform";
 import { useWorkspaceBack } from "../channels/use-workspace-back";
 import { getDeviceLaunchContext } from "../mattermost/device-launch";
 import {
@@ -18,7 +18,7 @@ import {
   type SignInLink,
   SignInMethods,
 } from "./SignInMethods";
-import { sessionText } from "./session-text";
+import { deviceStorageIssue, sessionText } from "./session-text";
 import type { EntryLinkResult } from "./use-system-permalink";
 import "./connect.css";
 
@@ -147,10 +147,7 @@ export function ServerSignIn({
       } catch (error) {
         if (request.signal.aborted) return;
         const issue = readingDevice
-          ? targetPlatform === "linux" &&
-            error === "credential_storage_unavailable"
-            ? "keyring"
-            : "storage"
+          ? deviceStorageIssue(error)
           : error instanceof InstallationAddressError
             ? error.issue
             : error instanceof ResponseError && error.response.status === 404

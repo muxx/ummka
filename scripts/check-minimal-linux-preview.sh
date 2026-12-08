@@ -50,10 +50,10 @@ mmctl team users add preview preview
 
 docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tmp/ummka.deb:ro" \
     -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
-    -v "$PWD/scripts/check-installed-linux-session.py:/tmp/session.py:ro" ubuntu:24.04 sleep infinity >/dev/null
+    -v "$PWD/scripts/check-linux-entry-form.js:/tmp/check-entry.js:ro" ubuntu:24.04 sleep infinity >/dev/null
 docker exec "$desktop" sh -ec '
     apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb xvfb xauth xdotool dbus-x11 python3-pyatspi at-spi2-core gnome-keyring
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
     update-ca-certificates
 '
 docker network connect "${project}_default" "$desktop"
@@ -62,7 +62,22 @@ docker exec --user ubuntu "$desktop" sh -ec '
     GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- /tmp/gtk-test password_page::view::tests::maps_password_and_code_at_full_width_without_resizing --exact --ignored > /tmp/gtk.log || { cat /tmp/gtk.log; exit 1; }
     grep -F "1 passed; 0 failed" /tmp/gtk.log
 '
-docker exec --user ubuntu -e PREVIEW_PASSWORD="$password" "$desktop" sh -ec '
+docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" "$desktop" sh -ec '
     export XDG_RUNTIME_DIR=$(mktemp -d) GTK_MODULES=gail:atk-bridge GDK_BACKEND=x11 LANG=C.UTF-8
-    xvfb-run -a dbus-run-session -- python3 /tmp/session.py
-'
+    exec xvfb-run -a dbus-run-session -- sh -es
+' <<'SESSION'
+dbus-update-activation-environment DISPLAY XAUTHORITY XDG_RUNTIME_DIR
+mkdir -m 700 "$XDG_RUNTIME_DIR/keyring"
+printf %s preview-keyring | gnome-keyring-daemon --unlock --control-directory="$XDG_RUNTIME_DIR/keyring"
+gnome-keyring-daemon --start --components=secrets --control-directory="$XDG_RUNTIME_DIR/keyring"
+for stage in sign-in restore; do
+    /usr/bin/ummka &
+    pid=$!
+    trap 'kill "$pid" 2>/dev/null || true' EXIT
+    timeout 240 gjs /tmp/check-entry.js "$pid" "$stage"
+    kill "$pid"
+    wait "$pid" || test "$?" -eq 143
+    trap - EXIT
+done
+echo 'The installed package signed in and restored Town Square after restart.'
+SESSION
