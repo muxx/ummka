@@ -343,6 +343,44 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
   await nativeInput(port, "custom-status-finish");
 }
 
+async function checkCompactSettings(host: HTMLElement, gear: HTMLElement) {
+  const workspace = gear.closest<HTMLElement>(".workspace-window");
+  if (!workspace) throw Error("Missing workspace around Settings");
+  const width = workspace.style.maxWidth;
+  workspace.style.maxWidth = "638px";
+  try {
+    flushSync(() => fireEvent.click(gear));
+    const dialog = await within(host).findByRole("dialog", {
+      name: "Settings",
+    });
+    const panel = within(dialog);
+    const section = await panel.findByRole("button", { name: "Appearance" });
+    const body = dialog.querySelector<HTMLElement>(".workspace-settings__body");
+    if (!body || body.clientHeight < 44 || !section.clientHeight)
+      throw Error("Compact Settings collapsed its section list");
+    const height = dialog.getBoundingClientRect().height;
+    if (
+      isAndroid &&
+      Math.abs(height - (window.visualViewport?.height ?? innerHeight)) > 1
+    )
+      throw Error("Phone Settings did not fill the viewport");
+    flushSync(() => fireEvent.click(section));
+    await panel.findByRole("heading", { name: "Appearance" });
+    if (
+      body.clientHeight < 44 ||
+      Math.abs(dialog.getBoundingClientRect().height - height) > 1
+    )
+      throw Error(
+        "Opening compact Appearance changed the Settings card height",
+      );
+    flushSync(() =>
+      fireEvent.click(panel.getByRole("button", { name: "Close" })),
+    );
+  } finally {
+    workspace.style.maxWidth = width;
+  }
+}
+
 export async function checkAccountNotifications(
   host: HTMLElement,
   draft: HTMLTextAreaElement,
@@ -359,6 +397,7 @@ export async function checkAccountNotifications(
     if (section) click(section);
     return panel;
   };
+  await checkCompactSettings(host, gear);
   await nativeInput(port, "account-notifications-start");
   const panel = await open();
   click(await panel.findByRole("button", { name: "Sound Bing" }));

@@ -30,7 +30,8 @@
   flex-direction: column;
   overflow: hidden;
 }
-.workspace-settings[data-presentation="screen"] .workspace-settings__body[data-compact] {
+.workspace-settings[data-presentation="screen"]
+  .workspace-settings__body[data-compact] {
   height: auto;
   flex: 1;
 }
