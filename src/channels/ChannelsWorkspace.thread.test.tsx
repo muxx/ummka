@@ -10998,6 +10998,79 @@ test.each(["mouse", "keyboard"] as const)(
   },
 );
 
+test("the open reaction hint retains its first names above the profile cache limit", async () => {
+  const people = Array.from({ length: 420 }, (_, index) =>
+    channelProfile({
+      id: `reactor${index}`.padEnd(26, "a"),
+      username: `reactor-${index}`,
+    }),
+  );
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: people.map(({ id }) => fixtureReaction(root.id, "heart", id)),
+  });
+  account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+    people.filter(({ id }) => ids.includes(id)),
+  );
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 420",
+  });
+  openReactionHint(counter);
+  const tooltip = document.querySelector<HTMLElement>(".text-tooltip");
+  await waitFor(() => {
+    expect(tooltip?.hidden).toBe(false);
+    expect(tooltip?.textContent).toMatch(/^reactor-0, reactor-1, /);
+    expect(tooltip?.textContent).toMatch(/reactor-31 and 388 more$/);
+  });
+  const names = people.map(({ username }) => username).join(", ");
+  expect(counter.getAttribute("aria-label")).toBe(
+    `Reaction heart, 420: ${names}`,
+  );
+  const cached = accountProfilesFor(account.lifetime).select(
+    people.map(({ id }) => id),
+  );
+  expect(cached().size).toBe(420);
+  fireEvent.keyDown(counter, { key: "Escape" });
+  expect(cached().size).toBeLessThan(420);
+});
+
+test("an offline reaction keeps its anonymous count while the saved profile is read", async () => {
+  const person = channelProfile({ id: foreign, username: "saved-reactor" });
+  const pending =
+    deferred<Awaited<ReturnType<Connection["readSavedProfiles"]>>>();
+  const account = mount(true, false, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "heart", foreign)],
+  });
+  account.readSavedProfiles.mockImplementation(({ ids }) =>
+    ids.includes(foreign)
+      ? pending.promise
+      : Promise.resolve({ profiles: {}, usernames: {} }),
+  );
+  const counter = await screen.findByLabelText("Reaction heart, 1: 1 more");
+  openReactionHint(counter);
+  const tooltip = document.querySelector<HTMLElement>(".text-tooltip");
+  await waitFor(() => {
+    expect(tooltip?.hidden).toBe(false);
+    expect(tooltip?.textContent).toBe("Participants: 1");
+  });
+  fireEvent.contextMenu(counter);
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(roster.getByText("1 more")).toBeTruthy();
+  await act(async () =>
+    pending.resolve({
+      profiles: { [foreign]: person },
+      usernames: { [person.username]: foreign },
+    }),
+  );
+  expect(
+    roster.getByRole("button", { name: "saved-reactor @saved-reactor" }),
+  ).toBeTruthy();
+  expect(account.refreshSavedProfiles).not.toHaveBeenCalled();
+});
+
 test("switching reaction tabs retries a failed lookup for the same participant", async () => {
   const person = channelProfile({ id: foreign, username: "reactor" });
   const account = mount(true, true, {

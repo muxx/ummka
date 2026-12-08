@@ -67,11 +67,20 @@ function useReactionScope(post: Post) {
     : scope;
 }
 
-function useReactionParticipants(scope: Reactions, post: Post, name?: string) {
+function useReactionParticipants(
+  scope: Reactions,
+  post: Post,
+  {
+    name,
+    open,
+    viewingProfile = false,
+  }: { name: string | undefined; open: boolean; viewingProfile?: boolean },
+) {
   const { account, loadParticipants, userId } = scope;
   const { channelId, reactions } = post;
   const online = scope.getAccess(channelId)?.online === true;
   const authors = authorsFor(account);
+  const [pinOwner] = useState(() => ({}));
   const ids = useMemo(
     () => [
       ...new Set(
@@ -95,7 +104,10 @@ function useReactionParticipants(scope: Reactions, post: Post, name?: string) {
     query: typeof query;
     done: boolean;
   }>();
-  const load = useCallback(() => {
+  useLayoutEffect(() => () => authors.pin(pinOwner, []), [authors, pinOwner]);
+  useLayoutEffect(() => {
+    authors.pin(pinOwner, open ? lookupIds : []);
+    if (!open || viewingProfile) return;
     const known = select();
     const missing = lookupIds.filter((id) => id !== userId && !known.has(id));
     if (!missing.length) return;
@@ -106,12 +118,22 @@ function useReactionParticipants(scope: Reactions, post: Post, name?: string) {
         current === pending ? { query, done: true } : current,
       );
     });
-  }, [channelId, lookupIds, loadParticipants, query, select, userId]);
+  }, [
+    authors,
+    channelId,
+    loadParticipants,
+    lookupIds,
+    open,
+    pinOwner,
+    query,
+    select,
+    userId,
+    viewingProfile,
+  ]);
 
   return {
     ids,
-    load,
-    showUnknown: attempt?.query === query ? attempt.done : !online,
+    showUnknown: !online || (attempt?.query === query && attempt.done),
     person(id: string) {
       const observed = profiles.get(id);
       return observed === null ? null : scope.participant(id, observed);
@@ -387,24 +409,22 @@ function Badge({
   const touch = useRef<{ x: number; y: number; timer: number }>(undefined);
   const consumed = useRef(false);
   const node = useRef<HTMLElement>(null);
-  const [hintSource, setHintSource] = useState<HTMLElement | null>(null);
+  const [hintOpen, setHintOpen] = useState(false);
   const registerHint = useCallback((element: HTMLElement | null) => {
     if (!element) return;
     node.current = element;
-    const stop = observeTextTooltipActivity(element, (active) => {
-      setHintSource(active ? element : null);
-    });
+    const stop = observeTextTooltipActivity(element, setHintOpen);
     return () => {
       stop();
       node.current = null;
+      setHintOpen(false);
     };
   }, []);
   const current = useRef(scope.isCurrent);
-  const participants = useReactionParticipants(scope, post, name);
-  const { load } = participants;
-  useLayoutEffect(() => {
-    if (hintSource && hintSource === node.current) load();
-  }, [hintSource, load]);
+  const participants = useReactionParticipants(scope, post, {
+    name,
+    open: hintOpen,
+  });
   const names = own ? [scope.text.you] : [];
   let otherCount = 0;
   for (const id of participants.ids) {
@@ -890,11 +910,11 @@ function ReactionPeople({
   const names = [...badges.keys()];
   const name = selected && badges.has(selected) ? selected : names[0];
   const authors = authorsFor(scope.account);
-  const { ids, load, person, showUnknown } = useReactionParticipants(
-    scope,
-    post,
+  const { ids, person, showUnknown } = useReactionParticipants(scope, post, {
     name,
-  );
+    open: true,
+    viewingProfile: Boolean(profile),
+  });
   const participants = ids
     .map((id) => ({ id, person: person(id) }))
     .filter(({ person }) => person !== undefined)
@@ -904,14 +924,6 @@ function ReactionPeople({
   const { anchor } = overlay;
   const { account, dismiss } = scope;
   const unknown = showUnknown ? ids.length - participants.length : 0;
-  useLayoutEffect(() => {
-    const roster = {};
-    authors.pin(roster, ids);
-    return () => authors.pin(roster, []);
-  }, [authors, ids]);
-  useLayoutEffect(() => {
-    if (!profile) load();
-  }, [load, profile]);
   function findSource() {
     const article = sourcePane.current?.querySelector<HTMLElement>(
       `article[data-post-id="${CSS.escape(post.id)}"]`,
