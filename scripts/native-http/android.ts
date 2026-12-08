@@ -339,9 +339,17 @@ export async function checkAndroid(
       "Android HTTP check build fingerprint:",
       (await adb("shell", "getprop", "ro.build.fingerprint")).trim(),
     );
+    const settings = ["shell", "settings", "--user", "0"];
+    // SystemUI's first-use immersive prompt can take focus from the app.
+    const immersive = ["secure", "immersive_mode_confirmations"];
+    await adb(...settings, "put", ...immersive, "confirmed");
+    assert.equal(
+      (await adb(...settings, "get", ...immersive)).trim(),
+      "confirmed",
+      "The disposable emulator must have acknowledged the immersive tutorial",
+    );
     // Keep hardware key injection and explicitly enable the software keyboard
     // in this disposable AVD. A visible IME window can otherwise contain no keys.
-    const settings = ["shell", "settings", "--user", "0"];
     const imeSetting = ["secure", "show_ime_with_hard_keyboard"];
     await adb(...settings, "put", ...imeSetting, "1");
     assert.equal(
