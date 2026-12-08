@@ -20458,6 +20458,24 @@ test.skipIf(!usesMacOSOverlay)(
   },
 );
 
+test.skipIf(buildPlatform.targetPlatform !== "linux")(
+  "Linux opens Channels with decorative desktop and compact marks before search",
+  async () => {
+    mount(true);
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    const bar = document.querySelector(".channels-bar");
+    const logo = bar?.querySelector(".channels-linux-lockup");
+    expect(logo?.getAttribute("src")).toContain("lockup-small.svg");
+    expect(logo?.getAttribute("alt")).toBe("");
+    expect(logo?.nextElementSibling?.getAttribute("src")).toContain(
+      "ummka-small.svg",
+    );
+    expect(logo?.nextElementSibling?.getAttribute("alt")).toBe("");
+    expect(logo?.closest("button, a, [tabindex]")).toBeNull();
+    expect(bar?.hasAttribute("data-tauri-drag-region")).toBe(false);
+  },
+);
+
 test("the desktop Find shortcut focuses the scoped query and preserves its draft", async () => {
   const command = buildPlatform.targetPlatform === "darwin";
   vi.spyOn(buildPlatform, "usesMacOSOverlay", "get").mockReturnValue(!command);

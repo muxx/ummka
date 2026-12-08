@@ -89,11 +89,18 @@
     transition-duration: 0s;
   }
 }
+.channels-linux-lockup {
+  transform: translateY(-5px);
+  pointer-events: none;
+}
 .channels-brand-mark {
   display: block;
   width: 24px;
   height: 24px;
   pointer-events: none;
+}
+.channels-linux-lockup + .channels-brand-mark {
+  display: none;
 }
 .channels-bar-tools {
   display: flex;
@@ -524,6 +531,12 @@
   }
 }
 @container (width <= 740px) {
+  .channels-linux-lockup {
+    display: none;
+  }
+  .channels-linux-lockup + .channels-brand-mark {
+    display: block;
+  }
   .channels-fullscreen-brand {
     visibility: hidden;
   }

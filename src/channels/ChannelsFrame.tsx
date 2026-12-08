@@ -14,7 +14,12 @@ import {
   animateAndroidScreen,
   visibleAndroidPane,
 } from "../appearance/android-screen-motion.ts";
-import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  targetPlatform,
+  usesMacOSOverlay,
+} from "../build-platform.ts";
 import { useDeviceSpelling } from "../device/spelling";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -646,6 +651,15 @@ export function ChannelsFrame({
           className="channels-bar-brand"
           data-tauri-drag-region={overlay || undefined}
         >
+          {targetPlatform === "linux" && (
+            <img
+              className="channels-linux-lockup"
+              src={compactLockup}
+              alt=""
+              width="74"
+              height="22"
+            />
+          )}
           {isAndroid && (
             <button
               ref={bearRef}
@@ -662,11 +676,11 @@ export function ChannelsFrame({
               }}
             />
           )}
-          {isMobile && (
+          {(isMobile || targetPlatform === "linux") && (
             <img
               className="channels-brand-mark"
               src={smallMark}
-              alt="Ummka"
+              alt={isMobile ? "Ummka" : ""}
               width="24"
               height="24"
             />
