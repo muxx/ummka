@@ -549,7 +549,32 @@ export function buildSpecification(
     paths[path] ??= Object.fromEntries(
       Object.entries(sourcePath).filter(([key]) => !methods.has(key)),
     );
-    if (id === "GetPostsForChannel")
+    if (id === "GetUsers") {
+      // Both pinned handlers use a cursor for policy-enforced channel candidates.
+      // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/user.go#L837-L849
+      // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/user.go#L1024-L1061
+      const newerPath = object(read("users-12.1.0.yaml")[path], path);
+      for (const source of [operation, object(newerPath[method], id)]) {
+        const parameters = source.parameters;
+        if (
+          source.operationId !== id ||
+          !Array.isArray(parameters) ||
+          parameters.some(
+            (parameter) => object(parameter, id).name === "cursor_id",
+          )
+        )
+          throw Error(
+            "Review GetUsers cursor pagination against the pinned sources",
+          );
+      }
+      paths[path][method] = {
+        ...operation,
+        parameters: [
+          ...(operation.parameters as unknown[]),
+          { name: "cursor_id", in: "query", schema: { type: "string" } },
+        ],
+      };
+    } else if (id === "GetPostsForChannel")
       paths[path][method] = correctHistoryQuery(
         operation,
         read("posts-12.1.0.yaml"),
