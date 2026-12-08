@@ -362,22 +362,22 @@ pub struct ChannelPostLoad {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct OwnPostTarget {
+pub(crate) struct PublishedPostTarget {
     pub(crate) id: String,
     pub(crate) user_id: String,
     pub(crate) channel_id: String,
     pub(crate) root_id: Option<String>,
 }
 
-pub(crate) struct OwnPostLoad {
+pub(crate) struct PublishedPostLoad {
     history: ChannelPostLoad,
-    target: OwnPostTarget,
+    target: PublishedPostTarget,
     membership_revision: Option<i64>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-pub(crate) enum OwnPostWrite {
+pub(crate) enum PublishedPostWrite {
     Current {
         post: Box<StoredPost>,
     },
@@ -778,7 +778,7 @@ impl ChannelPostLoad {
     }
 }
 
-impl OwnPostTarget {
+impl PublishedPostTarget {
     fn matches(&self, post: &StoredPost) -> bool {
         self.id == post.id
             && self.channel_id == post.channel_id
@@ -851,11 +851,11 @@ impl AccountHistory {
         })
     }
 
-    pub(crate) fn begin_own_post_change(
+    pub(crate) fn begin_published_post_change(
         &mut self,
-        target: OwnPostTarget,
-    ) -> Result<OwnPostLoad, HistoryError> {
-        if target.user_id != self.owner.account.user_id()
+        target: PublishedPostTarget,
+    ) -> Result<PublishedPostLoad, HistoryError> {
+        if !is_mattermost_id(&target.user_id)
             || !is_mattermost_id(&target.id)
             || !is_mattermost_id(&target.channel_id)
             || target
@@ -871,7 +871,7 @@ impl AccountHistory {
                 if super::departure::is_departed(tx, &target.channel_id)? {
                     return Err(HistoryError::InvalidPost);
                 }
-                Ok(OwnPostLoad {
+                Ok(PublishedPostLoad {
                     membership_revision: membership_revision(tx, &target.channel_id)?,
                     history: ChannelPostLoad::begin(tx, owner.clone(), target.channel_id.clone())?,
                     target,
@@ -879,11 +879,11 @@ impl AccountHistory {
             })
     }
 
-    pub(crate) fn store_own_post_change(
+    pub(crate) fn store_published_post_change(
         &mut self,
-        load: &OwnPostLoad,
+        load: &PublishedPostLoad,
         change: &PostChange,
-    ) -> Result<OwnPostWrite, HistoryError> {
+    ) -> Result<PublishedPostWrite, HistoryError> {
         if load.history.owner != self.owner {
             return Err(HistoryError::StaleOwner);
         }
@@ -899,7 +899,7 @@ impl AccountHistory {
                 if super::departure::is_departed(tx, channel)?
                     || membership_revision(tx, channel)? != load.membership_revision
                 {
-                    return Ok(OwnPostWrite::Unavailable);
+                    return Ok(PublishedPostWrite::Unavailable);
                 }
                 let mut read = tx.prepare_cached(READ)?;
                 let prior = read
@@ -919,7 +919,7 @@ impl AccountHistory {
                         )?
                         || !confirmed_edit_is_visible(tx, post, prior.as_ref())?
                     {
-                        return Ok(OwnPostWrite::Unavailable);
+                        return Ok(PublishedPostWrite::Unavailable);
                     }
                 }
                 write_changes(tx, &load.history, std::slice::from_ref(change), false)?;
@@ -931,9 +931,9 @@ impl AccountHistory {
                             load.history.observation_order,
                         )?;
                         if !super::read_access::visible(tx, &target.id)? {
-                            return Ok(OwnPostWrite::Unavailable);
+                            return Ok(PublishedPostWrite::Unavailable);
                         }
-                        Ok(OwnPostWrite::Current {
+                        Ok(PublishedPostWrite::Current {
                             post: Box::new(read.query_row([&target.id], StoredPost::from_row)?),
                         })
                     }
@@ -954,7 +954,7 @@ impl AccountHistory {
                             )?;
                             None
                         };
-                        Ok(OwnPostWrite::Removed { event_root })
+                        Ok(PublishedPostWrite::Removed { event_root })
                     }
                 }
             })

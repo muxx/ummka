@@ -4,7 +4,7 @@ import { PostsApi, ResponseError } from "../../vendor/mattermost/index.js";
 import { channelPostChange } from "./channel-post-records.ts";
 import type { LocalPost } from "./local-history.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
-import { ConfirmedPostHistoryError } from "./own-post.ts";
+import { ConfirmedPostHistoryError } from "./published-post-mutation.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
@@ -72,7 +72,7 @@ async function fixture(
     switch (command) {
       case "open_rest_connection":
         return 17;
-      case "begin_own_post_history_change":
+      case "begin_published_post_history_change":
         await beforeOwnWrite?.();
         return 21;
       case "begin_channel_history_load":
@@ -100,7 +100,7 @@ async function fixture(
           changes: saved ? [{ ...saved, kind: "save" }] : [],
         };
       }
-      case "store_own_post_history_change": {
+      case "store_published_post_history_change": {
         if (failCommit) throw "history_storage_unavailable";
         const row = (args as { change: ReturnType<typeof channelPostChange> })
           .change;
@@ -198,7 +198,7 @@ test.each(["edited", "deleted"] as const)(
     vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue(
       post("other client", 3),
     );
-    const pending = account.editOwnPostMessage(target, "first client");
+    const pending = account.editPublishedPostMessage(target, "first client");
     await committed.promise;
     await expect(
       account.readSavedPost(channelId, target.id),
@@ -265,7 +265,7 @@ test.each([true, false])(
     if (!ordinary) throw new Error("Missing history fixture");
     const rootId = "r".repeat(26);
     ipc.mockImplementation(async (command, args, options) => {
-      if (command === "store_own_post_history_change")
+      if (command === "store_published_post_history_change")
         return { kind: "removed", eventRoot: rootId };
       if (command === "begin_cached_post_observation") return 35;
       if (command === "finish_cached_post_observation")
@@ -284,7 +284,7 @@ test.each([true, false])(
         replyCount: 1,
       });
     else get.mockRejectedValue(new Error("offline"));
-    await account.deleteOwnPost({ ...target, rootId });
+    await account.deletePublishedPost({ ...target, rootId });
     await vi.waitFor(() =>
       expect(ipc).toHaveBeenCalledWith(
         "finish_cached_post_observation",
@@ -308,13 +308,13 @@ test("an edit and a deletion are stored before observers reread without any WebS
   const remove = vi
     .spyOn(PostsApi.prototype, "deletePostRaw")
     .mockResolvedValue(confirm({ status: "OK" }));
-  await account.editOwnPostMessage(target, "confirmed");
+  await account.editPublishedPostMessage(target, "confirmed");
   expect(updates).toHaveLength(1);
   await expect(updates[0].saved).resolves.toMatchObject({
     message: "confirmed",
     updateAt: 2,
   });
-  await account.deleteOwnPost(target);
+  await account.deletePublishedPost(target);
   expect(updates).toHaveLength(2);
   await expect(updates[1].saved).resolves.toBeNull();
   expect(put).toHaveBeenCalledOnce();
@@ -331,7 +331,7 @@ test.each([1, 2])(
     vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue(
       post("stale event body", updateAt),
     );
-    await account.editOwnPostMessage(target, "first client");
+    await account.editPublishedPostMessage(target, "first client");
     const result = await account.applyChannelPostEvents(
       channelId,
       [{ kind: "edited", channelId, postId: target.id, rootId: null }],
@@ -361,16 +361,16 @@ test("only the typed address goes to native when a full LocalPost is supplied", 
   const write = vi
     .spyOn(PostsApi.prototype, "patchPostRaw")
     .mockResolvedValue(confirm(post("confirmed", 2)));
-  await account.editOwnPostMessage(local("cached", 1), "confirmed");
-  expect(ipc).toHaveBeenCalledWith("begin_own_post_history_change", {
+  await account.editPublishedPostMessage(local("cached", 1), "confirmed");
+  expect(ipc).toHaveBeenCalledWith("begin_published_post_history_change", {
     rid: 17,
     target,
   });
   await expect(
-    account.editOwnPostMessage({ ...target, rootId: "" }, "invalid root"),
+    account.editPublishedPostMessage({ ...target, rootId: "" }, "invalid root"),
   ).rejects.toThrow(TypeError);
   await expect(
-    account.editOwnPostMessage(
+    account.editPublishedPostMessage(
       { ...target, rootId: target.id },
       "invalid root",
     ),
@@ -378,7 +378,7 @@ test("only the typed address goes to native when a full LocalPost is supplied", 
   expect(write).toHaveBeenCalledOnce();
   expect(
     ipc.mock.calls.filter(
-      ([method]) => method === "begin_own_post_history_change",
+      ([method]) => method === "begin_published_post_history_change",
     ),
   ).toHaveLength(1);
 });
@@ -399,7 +399,7 @@ test.each(["newer", "equal", "deleted"] as const)(
     vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue(
       post("other client", observed === "equal" ? 2 : 3, [winnerFile]),
     );
-    const pending = account.editOwnPostMessage(target, {
+    const pending = account.editPublishedPostMessage(target, {
       message: "first client",
       fileIds: [requestedFile],
     });
@@ -453,7 +453,7 @@ test("the account holds the chosen IDs across its ticket and publishes the confi
     .spyOn(PostsApi.prototype, "patchPostRaw")
     .mockResolvedValue(confirm(post("confirmed", 2, [acceptedFile])));
   const fileIds = [requestedFile, acceptedFile];
-  const pending = account.editOwnPostMessage(target, {
+  const pending = account.editPublishedPostMessage(target, {
     message: "chosen",
     fileIds,
   });
@@ -486,20 +486,20 @@ test("a confirmed edit that cannot be saved can be distinguished from loss of th
     .mockResolvedValueOnce(confirm(post("confirmed", 2)))
     .mockRejectedValueOnce(interrupted);
   await expect(
-    account.editOwnPostMessage(target, "confirmed"),
+    account.editPublishedPostMessage(target, "confirmed"),
   ).rejects.toMatchObject({
     name: "ConfirmedPostHistoryError",
     cause: "history_storage_unavailable",
   });
   expect(write).toHaveBeenCalledTimes(1);
   expect(updates).toEqual([]);
-  await expect(account.editOwnPostMessage(target, "another edit")).rejects.toBe(
-    interrupted,
-  );
+  await expect(
+    account.editPublishedPostMessage(target, "another edit"),
+  ).rejects.toBe(interrupted);
   expect(write).toHaveBeenCalledTimes(2);
   expect(
     ipc.mock.calls.filter(
-      ([method]) => method === "store_own_post_history_change",
+      ([method]) => method === "store_published_post_history_change",
     ),
   ).toHaveLength(1);
   expect(
@@ -517,10 +517,10 @@ test("after a confirmed deletion, local storage can be retried without another D
   const transport = ipc.getMockImplementation();
   let stillFailing = true;
   ipc.mockImplementation(async (command, args) => {
-    if (command === "store_own_post_history_change") return { retry: 32 };
-    if (command === "retry_own_post_history_change") {
+    if (command === "store_published_post_history_change") return { retry: 32 };
+    if (command === "retry_published_post_history_change") {
       if (stillFailing) return { retry: 32 };
-      return transport?.("store_own_post_history_change", {
+      return transport?.("store_published_post_history_change", {
         change: { kind: "remove", channelId, id: target.id },
       });
     }
@@ -529,7 +529,9 @@ test("after a confirmed deletion, local storage can be retried without another D
   const remove = vi
     .spyOn(PostsApi.prototype, "deletePostRaw")
     .mockResolvedValue(confirm({ status: "OK" }));
-  const failed = await account.deleteOwnPost(target).catch((error) => error);
+  const failed = await account
+    .deletePublishedPost(target)
+    .catch((error) => error);
   expect(failed).toBeInstanceOf(ConfirmedPostHistoryError);
   const retry = (failed as ConfirmedPostHistoryError).retry;
   expect(retry).toBeDefined();
@@ -553,11 +555,11 @@ test("after a confirmed deletion, local storage can be retried without another D
   expect(remove).toHaveBeenCalledOnce();
   expect(
     ipc.mock.calls.filter(
-      ([command]) => command === "retry_own_post_history_change",
+      ([command]) => command === "retry_published_post_history_change",
     ),
   ).toEqual([
-    ["retry_own_post_history_change", { rid: 17, load: 32 }],
-    ["retry_own_post_history_change", { rid: 17, load: 32 }],
+    ["retry_published_post_history_change", { rid: 17, load: 32 }],
+    ["retry_published_post_history_change", { rid: 17, load: 32 }],
   ]);
 });
 
@@ -568,13 +570,14 @@ test.each(["discarded", "superseded", "terminal storage"] as const)(
     const transport = ipc.getMockImplementation();
     let active = true;
     ipc.mockImplementation(async (command, args) => {
-      if (command === "store_own_post_history_change") return { retry: 32 };
+      if (command === "store_published_post_history_change")
+        return { retry: 32 };
       if (command === "cancel_channel_history_load") {
         expect(args).toEqual({ rid: 17, load: 32 });
         active = false;
         return undefined;
       }
-      if (command === "retry_own_post_history_change") {
+      if (command === "retry_published_post_history_change") {
         if (!active) throw "unknown_history_load";
         active = false;
         if (state === "terminal storage") throw "history_storage_unavailable";
@@ -585,7 +588,9 @@ test.each(["discarded", "superseded", "terminal storage"] as const)(
     const remove = vi
       .spyOn(PostsApi.prototype, "deletePostRaw")
       .mockResolvedValue(confirm({ status: "OK" }));
-    const failed = await account.deleteOwnPost(target).catch((error) => error);
+    const failed = await account
+      .deletePublishedPost(target)
+      .catch((error) => error);
     const retry = (failed as ConfirmedPostHistoryError).retry;
     expect(retry).toBeDefined();
     if (state === "discarded") await retry?.dispose();
@@ -610,9 +615,9 @@ test.each(["forbidden", "not found", "response lost"])(
     const remove = vi
       .spyOn(PostsApi.prototype, "deletePostRaw")
       .mockRejectedValue(failed);
-    await expect(account.deleteOwnPost(target)).rejects.toBe(failed);
+    await expect(account.deletePublishedPost(target)).rejects.toBe(failed);
     expect(ipc.mock.calls.map(([method]) => method)).not.toContain(
-      "store_own_post_history_change",
+      "store_published_post_history_change",
     );
     expect(remove).toHaveBeenCalledOnce();
   },
@@ -624,10 +629,10 @@ test("a response with a different address never reaches SQLite", async () => {
     confirm({ ...post("wrong thread", 2), rootId: "r".repeat(26) }),
   );
   await expect(
-    account.editOwnPostMessage(target, { message: "reply", fileIds: [] }),
+    account.editPublishedPostMessage(target, { message: "reply", fileIds: [] }),
   ).rejects.toThrow("different published post");
   expect(ipc.mock.calls.map(([method]) => method)).not.toContain(
-    "store_own_post_history_change",
+    "store_published_post_history_change",
   );
   expect(updates).toEqual([]);
 });
@@ -650,14 +655,18 @@ test("a committed own post publishes its caller signal and the same caller can c
         return answer.promise;
       });
     const origin = new AbortController();
-    await account.editOwnPostMessage(target, "from the caller", origin.signal);
+    await account.editPublishedPostMessage(
+      target,
+      "from the caller",
+      origin.signal,
+    );
     expect(observed).toHaveBeenCalledExactlyOnceWith(
       origin.signal,
       [expect.objectContaining({ message: "from the caller" })],
       undefined,
     );
     const cancelled = new AbortController();
-    const pending = account.editOwnPostMessage(
+    const pending = account.editPublishedPostMessage(
       target,
       "cancelled request",
       cancelled.signal,
@@ -687,7 +696,11 @@ test("an edit committed before its caller leaves still updates the other readers
     confirm(post("edited", 3)),
   );
   const caller = new AbortController();
-  const editing = account.editOwnPostMessage(target, "edited", caller.signal);
+  const editing = account.editPublishedPostMessage(
+    target,
+    "edited",
+    caller.signal,
+  );
   await stored.promise;
   caller.abort("left the pane");
   receipt.resolve();

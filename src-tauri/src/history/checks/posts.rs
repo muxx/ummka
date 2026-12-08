@@ -122,8 +122,8 @@ fn apply(
 }
 
 #[cfg(test)]
-fn own_target(id: &str, root: Option<&str>) -> crate::history::OwnPostTarget {
-    crate::history::OwnPostTarget {
+fn own_target(id: &str, root: Option<&str>) -> crate::history::PublishedPostTarget {
+    crate::history::PublishedPostTarget {
         id: id.into(),
         user_id: ALICE.into(),
         channel_id: CHANNEL.into(),
@@ -134,7 +134,7 @@ fn own_target(id: &str, root: Option<&str>) -> crate::history::OwnPostTarget {
 #[test]
 fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
 -> Result<(), HistoryError> {
-    use crate::history::OwnPostWrite;
+    use crate::history::PublishedPostWrite;
 
     let root = tempfile::tempdir().unwrap();
     let alice = account(URL, ALICE);
@@ -148,9 +148,9 @@ fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
             save(OTHER, CHANNEL, Some(ROOT), 50, "neighbor"),
         ],
     )?;
-    let edit = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
-    let OwnPostWrite::Current { post } =
-        writer.store_own_post_change(&edit, &save(REPLY, CHANNEL, Some(ROOT), 52, "edited"))?
+    let edit = writer.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
+    let PublishedPostWrite::Current { post } = writer
+        .store_published_post_change(&edit, &save(REPLY, CHANNEL, Some(ROOT), 52, "edited"))?
     else {
         panic!("Expected the edited reply");
     };
@@ -158,10 +158,10 @@ fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
     let mut reader = AccountHistory::open(root.path(), &alice)?;
     assert_eq!(reader.read_post(REPLY)?, Some(*post));
 
-    let edit = writer.begin_own_post_change(own_target(UNSEEN, None))?;
+    let edit = writer.begin_published_post_change(own_target(UNSEEN, None))?;
     assert!(matches!(
-        writer.store_own_post_change(&edit, &save(UNSEEN, CHANNEL, None, 54, "link-only"))?,
-        OwnPostWrite::Current { .. }
+        writer.store_published_post_change(&edit, &save(UNSEEN, CHANNEL, None, 54, "link-only"))?,
+        PublishedPostWrite::Current { .. }
     ));
     assert!(reader.read_post(UNSEEN)?.is_some());
     assert!(
@@ -170,18 +170,18 @@ fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
             .is_none()
     );
 
-    let remove_reply = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let remove_reply = writer.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
     assert_eq!(
-        writer.store_own_post_change(&remove_reply, &remove(REPLY))?,
-        OwnPostWrite::Removed { event_root: None }
+        writer.store_published_post_change(&remove_reply, &remove(REPLY))?,
+        PublishedPostWrite::Removed { event_root: None }
     );
     assert!(reader.read_post(REPLY)?.is_none());
     assert!(reader.read_post(ROOT)?.is_some());
     assert!(reader.read_post(OTHER)?.is_some());
-    let remove_thread = writer.begin_own_post_change(own_target(ROOT, None))?;
+    let remove_thread = writer.begin_published_post_change(own_target(ROOT, None))?;
     assert_eq!(
-        writer.store_own_post_change(&remove_thread, &remove(ROOT))?,
-        OwnPostWrite::Removed { event_root: None }
+        writer.store_published_post_change(&remove_thread, &remove(ROOT))?,
+        PublishedPostWrite::Removed { event_root: None }
     );
     drop(writer);
     let mut reopened = AccountHistory::open(root.path(), &alice)?;
@@ -191,8 +191,50 @@ fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
 }
 
 #[test]
+fn confirmed_moderation_keeps_the_original_author_in_the_moderators_history()
+-> Result<(), HistoryError> {
+    use crate::history::PublishedPostWrite;
+
+    let root = tempfile::tempdir().unwrap();
+    let bob = account(URL, BOB);
+    let mut history = AccountHistory::open(root.path(), &bob)?;
+    apply(
+        &mut history,
+        CHANNEL,
+        &[save(ROOT, CHANNEL, None, 50, "original")],
+    )?;
+
+    let ticket = history.begin_published_post_change(own_target(ROOT, None))?;
+    let edited = save(ROOT, CHANNEL, None, 51, "moderated");
+    let PostChange::Save(mut wrong_author) = save(ROOT, CHANNEL, None, 51, "moderated") else {
+        unreachable!();
+    };
+    wrong_author.user_id = BOB.into();
+    assert_eq!(
+        history.store_published_post_change(&ticket, &PostChange::Save(wrong_author)),
+        Err(HistoryError::InvalidPost),
+    );
+    let PublishedPostWrite::Current { post } =
+        history.store_published_post_change(&ticket, &edited)?
+    else {
+        panic!("Expected the confirmed change");
+    };
+    assert_eq!(
+        (post.user_id.as_str(), post.message.as_str()),
+        (ALICE, "moderated")
+    );
+    let ticket = history.begin_published_post_change(own_target(ROOT, None))?;
+    assert!(matches!(
+        history.store_published_post_change(&ticket, &remove(ROOT))?,
+        PublishedPostWrite::Removed { .. }
+    ));
+    assert!(history.read_post(ROOT)?.is_none());
+    Ok(())
+}
+
+#[test]
 fn own_root_deletion_clears_only_its_draft_even_after_an_event() -> Result<(), HistoryError> {
-    use crate::history::{DraftSave, OwnPostWrite, PostEventWrite, StagePost};
+    use crate::history::{DraftSave, PostEventWrite, PublishedPostWrite, StagePost};
 
     let directory = tempfile::tempdir().unwrap();
     let alice = account(URL, ALICE);
@@ -236,13 +278,13 @@ fn own_root_deletion_clears_only_its_draft_even_after_an_event() -> Result<(), H
     writer.save_draft(CHANNEL, None, None, "channel draft")?;
     writer.save_draft(CHANNEL, Some(PEER), None, "other thread draft")?;
 
-    let reply = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let reply = writer.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
     assert_eq!(
-        writer.store_own_post_change(&reply, &remove(REPLY))?,
-        OwnPostWrite::Removed { event_root: None }
+        writer.store_published_post_change(&reply, &remove(REPLY))?,
+        PublishedPostWrite::Removed { event_root: None }
     );
     assert_eq!(observer.read_draft(CHANNEL, Some(ROOT))?, unsent);
-    let own = writer.begin_own_post_change(own_target(ROOT, None))?;
+    let own = writer.begin_published_post_change(own_target(ROOT, None))?;
     let event = observer.begin_channel_load(CHANNEL)?;
     assert!(matches!(
         observer.apply_channel_events(event, vec![remove(ROOT)], vec![], &[])?,
@@ -252,8 +294,8 @@ fn own_root_deletion_clears_only_its_draft_even_after_an_event() -> Result<(), H
     assert_eq!(observer.read_draft(CHANNEL, Some(ROOT))?, unsent);
 
     assert_eq!(
-        writer.store_own_post_change(&own, &remove(ROOT))?,
-        OwnPostWrite::Removed { event_root: None }
+        writer.store_published_post_change(&own, &remove(ROOT))?,
+        PublishedPostWrite::Removed { event_root: None }
     );
     let DraftSave::Conflict(cleared) =
         observer.save_draft(CHANNEL, Some(ROOT), unsent.revision.as_deref(), "late edit")?
@@ -284,7 +326,7 @@ fn own_root_deletion_clears_only_its_draft_even_after_an_event() -> Result<(), H
 #[test]
 fn own_root_deletion_invalidates_an_editor_opened_before_its_first_save() -> Result<(), HistoryError>
 {
-    use crate::history::{DraftSave, OwnPostWrite};
+    use crate::history::{DraftSave, PublishedPostWrite};
 
     let directory = tempfile::tempdir().unwrap();
     let alice = account(URL, ALICE);
@@ -297,10 +339,10 @@ fn own_root_deletion_invalidates_an_editor_opened_before_its_first_save() -> Res
     let mut editor = AccountHistory::open(directory.path(), &alice)?;
     let empty = editor.read_draft(CHANNEL, Some(ROOT))?;
     assert!(empty.revision.is_none());
-    let owned = writer.begin_own_post_change(own_target(ROOT, None))?;
+    let owned = writer.begin_published_post_change(own_target(ROOT, None))?;
     assert_eq!(
-        writer.store_own_post_change(&owned, &remove(ROOT))?,
-        OwnPostWrite::Removed { event_root: None }
+        writer.store_published_post_change(&owned, &remove(ROOT))?,
+        PublishedPostWrite::Removed { event_root: None }
     );
     let DraftSave::Conflict(cleared) = editor.save_draft(
         CHANNEL,
@@ -318,7 +360,7 @@ fn own_root_deletion_invalidates_an_editor_opened_before_its_first_save() -> Res
 
 #[test]
 fn own_root_deletion_rolls_back_posts_if_clearing_the_draft_fails() -> Result<(), HistoryError> {
-    use crate::history::{DraftSave, OwnPostWrite};
+    use crate::history::{DraftSave, PublishedPostWrite};
 
     let directory = tempfile::tempdir().unwrap();
     let alice = account(URL, ALICE);
@@ -343,9 +385,9 @@ fn own_root_deletion_rolls_back_posts_if_clearing_the_draft_fails() -> Result<()
              WHEN NEW.message = '' BEGIN SELECT RAISE(ABORT, 'fixture'); END",
         )
     })?;
-    let removal = writer.begin_own_post_change(own_target(ROOT, None))?;
+    let removal = writer.begin_published_post_change(own_target(ROOT, None))?;
     assert_eq!(
-        writer.store_own_post_change(&removal, &remove(ROOT)),
+        writer.store_published_post_change(&removal, &remove(ROOT)),
         Err(HistoryError::Storage)
     );
     assert!(observer.read_post(ROOT)?.is_some());
@@ -356,8 +398,8 @@ fn own_root_deletion_rolls_back_posts_if_clearing_the_draft_fails() -> Result<()
     drop(writer);
     let mut reopened = AccountHistory::open(directory.path(), &alice)?;
     assert_eq!(
-        reopened.store_own_post_change(&removal, &remove(ROOT))?,
-        OwnPostWrite::Removed { event_root: None }
+        reopened.store_published_post_change(&removal, &remove(ROOT))?,
+        PublishedPostWrite::Removed { event_root: None }
     );
     assert!(reopened.read_post(ROOT)?.is_none());
     assert!(reopened.read_post(REPLY)?.is_none());
@@ -368,7 +410,7 @@ fn own_root_deletion_rolls_back_posts_if_clearing_the_draft_fails() -> Result<()
 #[test]
 fn confirmed_own_file_edits_reopen_and_do_not_replace_later_observations()
 -> Result<(), HistoryError> {
-    use crate::history::{DraftSave, OwnPostWrite};
+    use crate::history::{DraftSave, PublishedPostWrite};
     use serde_json::json;
 
     let path = tempfile::tempdir().unwrap();
@@ -405,9 +447,9 @@ fn confirmed_own_file_edits_reopen_and_do_not_replace_later_observations()
         ],
     )?;
     for (version, files) in [(51, vec![third.as_str()]), (52, vec![])] {
-        let edit = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
-        let OwnPostWrite::Current { post } =
-            view.store_own_post_change(&edit, &file_edit(version, "confirmed", &files))?
+        let edit = view.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
+        let PublishedPostWrite::Current { post } =
+            view.store_published_post_change(&edit, &file_edit(version, "confirmed", &files))?
         else {
             panic!("Expected the confirmed edit");
         };
@@ -419,29 +461,29 @@ fn confirmed_own_file_edits_reopen_and_do_not_replace_later_observations()
         assert_eq!(view.read_draft(CHANNEL, Some(ROOT))?, draft);
     }
 
-    let held = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let held = view.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
     let mut observer = AccountHistory::open(path.path(), &alice)?;
     apply(
         &mut observer,
         CHANNEL,
         &[file_edit(54, "newer", &[&second])],
     )?;
-    let OwnPostWrite::Current { post } =
-        view.store_own_post_change(&held, &file_edit(53, "older", &[&first]))?
+    let PublishedPostWrite::Current { post } =
+        view.store_published_post_change(&held, &file_edit(53, "older", &[&first]))?
     else {
         panic!("Expected the stored winner");
     };
     assert_eq!(post.message, "newer");
     assert_eq!(attachment_ids(&post), json!({ "fileIds": [&second] }));
 
-    let held = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let held = view.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
     apply(
         &mut observer,
         CHANNEL,
         &[file_edit(55, "observed", &[&first])],
     )?;
-    let OwnPostWrite::Current { post } =
-        view.store_own_post_change(&held, &file_edit(55, "confirmation", &[&third]))?
+    let PublishedPostWrite::Current { post } =
+        view.store_published_post_change(&held, &file_edit(55, "confirmation", &[&third]))?
     else {
         panic!("Expected the overlapping edit");
     };
@@ -453,8 +495,8 @@ fn confirmed_own_file_edits_reopen_and_do_not_replace_later_observations()
         CHANNEL,
         &[file_edit(56, "known files", &[&second])],
     )?;
-    let held = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
-    let OwnPostWrite::Current { post } = view.store_own_post_change(
+    let held = view.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
+    let PublishedPostWrite::Current { post } = view.store_published_post_change(
         &held,
         &save(REPLY, CHANNEL, Some(ROOT), 57, "omitted attachment data"),
     )?
@@ -467,11 +509,11 @@ fn confirmed_own_file_edits_reopen_and_do_not_replace_later_observations()
     view = AccountHistory::open(path.path(), &alice)?;
     assert!(view.read_post(REPLY)?.unwrap().attachments.is_none());
 
-    let held = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let held = view.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
     apply(&mut observer, CHANNEL, &[remove(REPLY)])?;
     assert_eq!(
-        view.store_own_post_change(&held, &file_edit(58, "late", &[&third]))?,
-        OwnPostWrite::Unavailable
+        view.store_published_post_change(&held, &file_edit(58, "late", &[&third]))?,
+        PublishedPostWrite::Unavailable
     );
     assert!(view.read_post(REPLY)?.is_none());
     assert_eq!(view.read_draft(CHANNEL, Some(ROOT))?, draft);
@@ -480,7 +522,7 @@ fn confirmed_own_file_edits_reopen_and_do_not_replace_later_observations()
 
 #[test]
 fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result<(), HistoryError> {
-    use crate::history::{OwnPostWrite, PostEventWrite};
+    use crate::history::{PostEventWrite, PublishedPostWrite};
 
     let root = tempfile::tempdir().unwrap();
     let alice = account(URL, ALICE);
@@ -497,7 +539,7 @@ fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result
     )?;
     let mut version = 51;
     for equal in [false, true] {
-        let edit = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+        let edit = writer.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
         for _ in 0..2 {
             apply(
                 &mut events,
@@ -505,7 +547,7 @@ fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result
                 &[save(REPLY, CHANNEL, Some(ROOT), version, "other client")],
             )?;
         }
-        let OwnPostWrite::Current { post } = writer.store_own_post_change(
+        let PublishedPostWrite::Current { post } = writer.store_published_post_change(
             &edit,
             &save(
                 REPLY,
@@ -523,10 +565,10 @@ fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result
         version += 1;
     }
 
-    let edit = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let edit = writer.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
     apply(&mut events, CHANNEL, &[remove(OTHER)])?;
     assert!(
-        matches!(writer.store_own_post_change(&edit, &save(REPLY, CHANNEL, Some(ROOT), version, "valid after unrelated removal"))?, OwnPostWrite::Current { post } if post.message == "valid after unrelated removal")
+        matches!(writer.store_published_post_change(&edit, &save(REPLY, CHANNEL, Some(ROOT), version, "valid after unrelated removal"))?, PublishedPostWrite::Current { post } if post.message == "valid after unrelated removal")
     );
     for update_at in [version - 1, version] {
         let event = events.begin_channel_load(CHANNEL)?;
@@ -550,14 +592,14 @@ fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result
         events.read_post(REPLY)?.unwrap().message,
         "valid after unrelated removal"
     );
-    let edit = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let edit = writer.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
     apply(&mut events, CHANNEL, &[remove(ROOT)])?;
     assert_eq!(
-        writer.store_own_post_change(
+        writer.store_published_post_change(
             &edit,
             &save(REPLY, CHANNEL, Some(ROOT), version + 1, "must not return")
         )?,
-        OwnPostWrite::Unavailable
+        PublishedPostWrite::Unavailable
     );
     assert!(events.read_post(REPLY)?.is_none());
     Ok(())
@@ -565,7 +607,7 @@ fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result
 
 #[test]
 fn known_cutoff_requires_a_visible_root_or_a_confirmed_flat_reply() -> Result<(), HistoryError> {
-    use crate::history::{ChannelHistoryPage, OwnPostWrite, WindowSource};
+    use crate::history::{ChannelHistoryPage, PublishedPostWrite, WindowSource};
 
     let root = tempfile::tempdir().unwrap();
     let mut view = AccountHistory::open(root.path(), &account(URL, ALICE))?;
@@ -588,19 +630,19 @@ fn known_cutoff_requires_a_visible_root_or_a_confirmed_flat_reply() -> Result<()
         reply.create_at = 80;
         PostChange::Save(reply)
     };
-    let edit = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let edit = view.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
     assert_eq!(
-        view.store_own_post_change(&edit, &reply_at(81, "unverified reply"))?,
-        OwnPostWrite::Unavailable
+        view.store_published_post_change(&edit, &reply_at(81, "unverified reply"))?,
+        PublishedPostWrite::Unavailable
     );
     assert!(view.read_post(REPLY)?.is_none());
     page.order.push(REPLY.into());
     page.changes.push(reply_at(81, "flat reply"));
     let flat = view.begin_channel_load(CHANNEL)?;
     view.apply_channel_window(flat, &page)?;
-    let edit = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let edit = view.begin_published_post_change(own_target(REPLY, Some(ROOT)))?;
     assert!(
-        matches!(view.store_own_post_change(&edit, &reply_at(82, "confirmed flat edit"))?, OwnPostWrite::Current { post } if post.message == "confirmed flat edit")
+        matches!(view.store_published_post_change(&edit, &reply_at(82, "confirmed flat edit"))?, PublishedPostWrite::Current { post } if post.message == "confirmed flat edit")
     );
     assert!(view.read_post(ROOT)?.is_none());
     Ok(())
@@ -608,7 +650,7 @@ fn known_cutoff_requires_a_visible_root_or_a_confirmed_flat_reply() -> Result<()
 
 #[test]
 fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), HistoryError> {
-    use crate::history::{ChannelHistoryPage, OwnPostWrite, WindowSource};
+    use crate::history::{ChannelHistoryPage, PublishedPostWrite, WindowSource};
 
     let root = tempfile::tempdir().unwrap();
     let alice = account(URL, ALICE);
@@ -637,7 +679,7 @@ fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), H
         Ok(())
     })?;
 
-    let edit = writer.begin_own_post_change(own_target(ROOT, None))?;
+    let edit = writer.begin_published_post_change(own_target(ROOT, None))?;
     let cutoff = observer.begin_channel_load(CHANNEL)?;
     observer.apply_channel_window(
         cutoff,
@@ -653,8 +695,9 @@ fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), H
         },
     )?;
     assert_eq!(
-        writer.store_own_post_change(&edit, &save(ROOT, CHANNEL, None, 51, "outside cutoff"))?,
-        OwnPostWrite::Unavailable
+        writer
+            .store_published_post_change(&edit, &save(ROOT, CHANNEL, None, 51, "outside cutoff"))?,
+        PublishedPostWrite::Unavailable
     );
     assert!(observer.read_post(ROOT)?.is_none());
     observer.read(|tx| {
@@ -673,7 +716,7 @@ fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), H
             params![CHANNEL, team],
         )
     })?;
-    let edit = writer.begin_own_post_change(own_target(ROOT, None))?;
+    let edit = writer.begin_published_post_change(own_target(ROOT, None))?;
     let departure = observer
         .begin_channel_membership_update(&team, CHANNEL)?
         .unwrap();
@@ -683,12 +726,13 @@ fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), H
         .unwrap();
     assert!(observer.finish_channel_membership_update(&return_to_channel, true)?);
     assert_eq!(
-        writer.store_own_post_change(&edit, &save(ROOT, CHANNEL, None, 52, "retired access"))?,
-        OwnPostWrite::Unavailable
+        writer
+            .store_published_post_change(&edit, &save(ROOT, CHANNEL, None, 52, "retired access"))?,
+        PublishedPostWrite::Unavailable
     );
     assert!(observer.read_post(ROOT)?.is_none());
 
-    let empty = writer.begin_own_post_change(own_target(UNSEEN, None))?;
+    let empty = writer.begin_published_post_change(own_target(UNSEEN, None))?;
     let departure = observer
         .begin_channel_membership_update(&team, CHANNEL)?
         .unwrap();
@@ -698,28 +742,28 @@ fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), H
         .unwrap();
     assert!(observer.finish_channel_membership_update(&rejoin, true)?);
     assert_eq!(
-        writer.store_own_post_change(
+        writer.store_published_post_change(
             &empty,
             &save(UNSEEN, CHANNEL, None, 53, "during empty history")
         )?,
-        OwnPostWrite::Unavailable
+        PublishedPostWrite::Unavailable
     );
     assert!(observer.read_post(UNSEEN)?.is_none());
 
-    let edit = writer.begin_own_post_change(own_target(ROOT, None))?;
+    let edit = writer.begin_published_post_change(own_target(ROOT, None))?;
     let mut database = HistoryDatabase::open(root.path(), URL)?;
     database.new_login(&alice)?;
     let mut current = AccountHistory::open(root.path(), &alice)?;
     let replacement = save(ROOT, CHANNEL, None, 53, "other entrance");
     assert_eq!(
-        writer.store_own_post_change(&edit, &replacement),
+        writer.store_published_post_change(&edit, &replacement),
         Err(HistoryError::StaleOwner)
     );
     assert!(current.read_post(ROOT)?.is_none());
     let mut foreign = own_target(ROOT, None);
     foreign.user_id = BOB.into();
     assert!(matches!(
-        current.begin_own_post_change(foreign),
+        current.begin_published_post_change(foreign),
         Err(HistoryError::InvalidPost)
     ));
     Ok(())

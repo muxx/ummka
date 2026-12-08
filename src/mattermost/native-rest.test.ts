@@ -714,11 +714,11 @@ test.each(["edit", "delete"])(
       });
     const run = () =>
       action === "edit"
-        ? account.editOwnPostMessage(target, {
+        ? account.editPublishedPostMessage(target, {
             message: "changed",
             fileIds: ["f".repeat(26)],
           })
-        : account.deleteOwnPost(target);
+        : account.deletePublishedPost(target);
     try {
       const operation = run();
       await started;
@@ -729,7 +729,7 @@ test.each(["edit", "delete"])(
       await expect(run()).rejects.toBe("unknown_connection");
       expect(request).toHaveBeenCalledTimes(1);
       expect(ipc.mock.calls.map(([command]) => command)).not.toContain(
-        "store_own_post_history_change",
+        "store_published_post_history_change",
       );
     } finally {
       request.mockRestore();
@@ -1611,8 +1611,8 @@ test("passes the canonical installation and closes the exact native handle", asy
   expect("readPostEditHistory" in connection).toBe(false);
   expect("readConversationRecipient" in connection).toBe(false);
   expect("refreshVisiblePerson" in connection).toBe(false);
-  expect("editOwnPostMessage" in connection).toBe(false);
-  expect("deleteOwnPost" in connection).toBe(false);
+  expect("editPublishedPostMessage" in connection).toBe(false);
+  expect("deletePublishedPost" in connection).toBe(false);
   expect("setThreadFollowing" in connection).toBe(false);
   expect("readPostReactions" in connection).toBe(false);
   expect("markFollowedThreadRead" in connection).toBe(false);
@@ -2047,12 +2047,12 @@ test("opens a native account by installation and user ID", async () => {
     "createScheduledPost",
     "createTeamChannel",
     "deleteChannelBookmark",
-    "deleteOwnPost",
+    "deletePublishedPost",
     "deleteScheduledPost",
     "deleteSyncedDraft",
     "discardChannelHistory",
     "dismissPendingPost",
-    "editOwnPostMessage",
+    "editPublishedPostMessage",
     "executeServerCommand",
     "fetchApi",
     "forgetTeamSearch",

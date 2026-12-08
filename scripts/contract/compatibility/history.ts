@@ -2514,7 +2514,7 @@ await checkPostEditHistory(
   channelId,
   version,
   await Promise.all(
-    ["before", "keep", "added"].map((name) =>
+    ["before", "keep", "added", "moderation"].map((name) =>
       uploadFixtureFile(
         base,
         { Authorization: `Bearer ${readerToken}` },
@@ -2524,6 +2524,7 @@ await checkPostEditHistory(
       ),
     ),
   ),
+  { moderator: posts, moderatorId: user.id, peerId: otherSaver.id },
 );
 // Both participants act under their ordinary user sessions in a shared direct channel.
 const collectionPost = await (

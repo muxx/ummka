@@ -422,7 +422,7 @@ test.each(["edit", "delete"] as const)(
   "releases the exchange when %s gets HTTP 202",
   async (action) => {
     setup({
-      begin_own_post_history_change: () => 7,
+      begin_published_post_history_change: () => 7,
       cancel_channel_history_load: () => undefined,
       send_rest_request: () => ({ ...head, status: 202 }),
     });
@@ -439,8 +439,8 @@ test.each(["edit", "delete"] as const)(
     );
     const result =
       action === "edit"
-        ? account.editOwnPostMessage(target, "Revised text")
-        : account.deleteOwnPost(target);
+        ? account.editPublishedPostMessage(target, "Revised text")
+        : account.deletePublishedPost(target);
     await expect(result).rejects.toThrow(TypeError);
     expect(calls("cancel_rest_request")).toEqual([
       ["cancel_rest_request", ids],
@@ -450,6 +450,6 @@ test.each(["edit", "delete"] as const)(
     expect(calls("cancel_channel_history_load")).toEqual([
       ["cancel_channel_history_load", { rid: ids.connection, load: 7 }],
     ]);
-    expect(calls("store_own_post_history_change")).toHaveLength(0);
+    expect(calls("store_published_post_history_change")).toHaveLength(0);
   },
 );

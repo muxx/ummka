@@ -51,8 +51,8 @@ import type {
 } from "../mattermost/native-rest.ts";
 import * as accountRest from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
-import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
+import { ConfirmedPostHistoryError } from "../mattermost/published-post-mutation.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
 import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
@@ -483,8 +483,8 @@ function mount(
       .mockResolvedValue({ items: [], nextBefore: null }),
     readPostDestination: vi.fn<Connection["readPostDestination"]>(),
     readPostAnchor: vi.fn<Connection["readPostAnchor"]>(),
-    editOwnPostMessage: vi.fn<Connection["editOwnPostMessage"]>(),
-    deleteOwnPost: vi.fn<Connection["deleteOwnPost"]>(),
+    editPublishedPostMessage: vi.fn<Connection["editPublishedPostMessage"]>(),
+    deletePublishedPost: vi.fn<Connection["deletePublishedPost"]>(),
     readPostEditHistory: vi.fn<Connection["readPostEditHistory"]>(),
     readFollowedThreadState: vi
       .fn<Connection["readFollowedThreadState"]>()
@@ -12914,7 +12914,7 @@ test.skipIf(!isAndroid)(
     expect(document.activeElement).toBe(bear);
     expect(screen.getByRole("textbox", { name: "Edit message" })).toBe(field);
     expect(field.value).toBe("Still editing this message");
-    expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+    expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
   },
 );
 
@@ -13237,8 +13237,8 @@ test("own post mutation follows its menu, accepts a single save and opens signed
   );
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const hold =
-    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
-  account.editOwnPostMessage.mockReturnValue(hold.promise);
+    deferred<Awaited<ReturnType<Connection["editPublishedPostMessage"]>>>();
+  account.editPublishedPostMessage.mockReturnValue(hold.promise);
   const draft = await screen.findByRole("textbox", {
     name: "Message #General…",
   });
@@ -13254,7 +13254,7 @@ test("own post mutation follows its menu, accepts a single save and opens signed
   if (!form) throw Error("Missing inline editor");
   fireEvent.submit(form);
   fireEvent.submit(form);
-  expect(account.editOwnPostMessage).toHaveBeenCalledExactlyOnceWith(
+  expect(account.editPublishedPostMessage).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ id: root.id, rootId: null }),
     "Updated in this window",
     expect.any(AbortSignal),
@@ -13388,7 +13388,7 @@ test.skipIf(!isAndroid).each(["channel", "thread"])(
       expect(screen.getByRole("textbox", { name: "Edit message" })).toBe(edit);
       expect(edit.value).toBe("A newer unsaved edit");
       expect(composer.isConnected).toBe(true);
-      expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+      expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
       // A new explicit choice from the already-open editor can still leave this channel.
       fireEvent.keyDown(document, { code: "KeyK", key: "k", ctrlKey: true });
       const next = within(
@@ -13581,14 +13581,14 @@ test("own post mutation ArrowUp respects the active input before opening the lat
   expect(edit.value).toBe(reply.message);
   fireEvent.keyDown(edit, { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(draft));
-  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
 });
 
 test("own post mutation relays a newer external revision and ignores a late response", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const hold =
-    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
-  account.editOwnPostMessage.mockReturnValue(hold.promise);
+    deferred<Awaited<ReturnType<Connection["editPublishedPostMessage"]>>>();
+  account.editPublishedPostMessage.mockReturnValue(hold.promise);
   await invokeOwnAction(root.message, "Edit");
   const edit = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Edit message",
@@ -13625,7 +13625,7 @@ test("own post mutation relays a newer external revision and ignores a late resp
   fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
   expect(await screen.findByText("Newer external edit")).toBeTruthy();
   expect(screen.queryByText("Late confirmation")).toBeNull();
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
 
 test("own post mutation checks a lost response once and hides published material after 403", async () => {
@@ -13640,7 +13640,9 @@ test("own post mutation checks a lost response once and hides published material
       },
     },
   });
-  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  account.editPublishedPostMessage.mockRejectedValue(
+    new TypeError("response lost"),
+  );
   account.readPostAnchor.mockRejectedValue(
     new ResponseError(new Response(null, { status: 403 })),
   );
@@ -13670,7 +13672,7 @@ test("own post mutation checks a lost response once and hides published material
   expect(screen.queryByText(root.message)).toBeNull();
   expect(screen.queryByText("Private file")).toBeNull();
   expect(screen.queryByRole("button", { name: "Message actions" })).toBeNull();
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
   expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
     root.id,
     expect.any(AbortSignal),
@@ -13685,7 +13687,7 @@ test.each([404, 403] as const)(
       apply: vi.fn(async () => "applied" as const),
       dispose: vi.fn(async () => {}),
     };
-    account.deleteOwnPost.mockRejectedValue(
+    account.deletePublishedPost.mockRejectedValue(
       new ConfirmedPostHistoryError("sqlite", retry),
     );
     account.readPostAnchor.mockRejectedValue(
@@ -13709,7 +13711,7 @@ test.each([404, 403] as const)(
       expect.any(AbortSignal),
     );
     expect(retry.apply).toHaveBeenCalledTimes(status === 404 ? 1 : 0);
-    expect(account.deleteOwnPost).toHaveBeenCalledTimes(1);
+    expect(account.deletePublishedPost).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -13730,7 +13732,7 @@ test("own post mutation enforces the signed edit cutoff at the instant of saving
   fireEvent.submit(form);
   expect(await screen.findByText(/The edit window has expired/)).toBeTruthy();
   expect(input.value).toBe("Just over the limit");
-  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
   const row = form.closest("article");
   if (!row) throw Error("Missing post row");
   fireEvent.click(within(row).getByRole("button", { name: /Message actions/ }));
@@ -13760,7 +13762,9 @@ test("own post mutation rechecks once on reconnect and distinguishes the same te
       },
     },
   });
-  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  account.editPublishedPostMessage.mockRejectedValue(
+    new TypeError("response lost"),
+  );
   account.readPostAnchor.mockRejectedValueOnce(
     new TypeError("temporary read failure"),
   );
@@ -13799,7 +13803,7 @@ test("own post mutation rechecks once on reconnect and distinguishes the same te
     within(form).getByRole("button", { name: "Save my text" }),
   );
   expect(account.readPostAnchor).toHaveBeenCalledTimes(2);
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
 
 async function denyOwnEditCheck(
@@ -13807,7 +13811,9 @@ async function denyOwnEditCheck(
   original: string,
   pane: Pick<typeof screen, "findByText" | "findByRole"> = screen,
 ) {
-  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  account.editPublishedPostMessage.mockRejectedValue(
+    new TypeError("response lost"),
+  );
   account.readPostAnchor.mockRejectedValue(
     new ResponseError(new Response(null, { status: 403 })),
   );
@@ -13889,7 +13895,7 @@ test("own post mutation restores the row after an ordinary signed history refres
   const present = await screen.findByText(restored.message);
   expect(present.closest("article")?.dataset.postId).toBe(root.id);
   expect(screen.queryByText(/Message unavailable/)).toBeNull();
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
   expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
 });
 
@@ -13966,14 +13972,16 @@ test.each(["Edit", "Delete"] as const)(
   async (action) => {
     const account = mount(true, true, { directoryPermissions: ownPostRights });
     const edit =
-      deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
+      deferred<Awaited<ReturnType<Connection["editPublishedPostMessage"]>>>();
     const remove = deferred<void>();
-    account.editOwnPostMessage.mockReturnValue(edit.promise);
-    account.deleteOwnPost.mockReturnValue(remove.promise);
+    account.editPublishedPostMessage.mockReturnValue(edit.promise);
+    account.deletePublishedPost.mockReturnValue(remove.promise);
     const opener = await invokeOwnAction(root.message, action);
     let save: () => void;
     const write =
-      action === "Edit" ? account.editOwnPostMessage : account.deleteOwnPost;
+      action === "Edit"
+        ? account.editPublishedPostMessage
+        : account.deletePublishedPost;
     if (action === "Edit") {
       const field = await screen.findByRole("textbox", {
         name: "Edit message",
@@ -14051,7 +14059,7 @@ test.skipIf(isMobile)(
   async () => {
     const account = mount(true, true, { directoryPermissions: ownPostRights });
     const saved = "Saved from the keyboard";
-    account.editOwnPostMessage.mockResolvedValue({
+    account.editPublishedPostMessage.mockResolvedValue({
       ...localRoot(),
       kind: "save",
       message: saved,
@@ -14075,7 +14083,9 @@ test.skipIf(isMobile)(
 
 test("own post mutation announces an unknown root outcome once across both panes", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
-  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  account.editPublishedPostMessage.mockRejectedValue(
+    new TypeError("response lost"),
+  );
   fireEvent.click(
     await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
   );
@@ -14104,15 +14114,15 @@ test("own post mutation announces an unknown root outcome once across both panes
 test("own post mutation keeps the pending write proof when leaving after a competing edit", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const edit =
-    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
-  account.editOwnPostMessage.mockReturnValue(edit.promise);
+    deferred<Awaited<ReturnType<Connection["editPublishedPostMessage"]>>>();
+  account.editPublishedPostMessage.mockReturnValue(edit.promise);
   await invokeOwnAction(root.message, "Edit");
   const field = await screen.findByRole("textbox", { name: "Edit message" });
   const form = field.closest("form");
   if (!form) throw Error("Missing inline editor");
   fireEvent.change(field, { target: { value: "Typed before leaving" } });
   fireEvent.submit(form);
-  const signal = account.editOwnPostMessage.mock.calls[0]?.[2];
+  const signal = account.editPublishedPostMessage.mock.calls[0]?.[2];
   const observation = {
     ...localRoot(),
     kind: "save" as const,
@@ -14140,7 +14150,7 @@ test("own post mutation keeps the pending write proof when leaving after a compe
   fireEvent.click(screen.getByRole("button", { name: "General" }));
   expect(await screen.findByText(observation.message)).toBeTruthy();
   expect(await screen.findByRole("button", { name: "Check" })).toBeTruthy();
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
 
 test("channel, reply and published edit share only accepted emoji insertions", async () => {
@@ -14288,7 +14298,7 @@ test("channel, reply and published edit share only accepted emoji insertions", a
   await within(picker).findByText("No emoji found.");
   fireEvent.keyDown(search, { key: "Enter" });
   expect(picker.isConnected).toBe(true);
-  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
   fireEvent.change(search, { target: { value: "clap" } });
   const option = await within(picker).findByRole("gridcell", {
     name: "clap_dark_skin_tone",
@@ -14313,7 +14323,7 @@ test("channel, reply and published edit share only accepted emoji insertions", a
     { kind: "standard", name: "clap_dark_skin_tone" },
     standard,
   ]);
-  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
   expect(account.submitDraft).not.toHaveBeenCalled();
 });
 
@@ -14343,15 +14353,15 @@ test("closing an escalated delete after external removal keeps the post unavaila
   expect(screen.queryByRole("dialog", { name: "Delete message?" })).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
   expect(screen.queryByText(root.message)).toBeNull();
-  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
-  expect(account.deleteOwnPost).not.toHaveBeenCalled();
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
+  expect(account.deletePublishedPost).not.toHaveBeenCalled();
 });
 
 test("a matching signed WebSocket edit keeps one submission in progress until its HTTP confirmation", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const hold =
-    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
-  account.editOwnPostMessage.mockReturnValue(hold.promise);
+    deferred<Awaited<ReturnType<Connection["editPublishedPostMessage"]>>>();
+  account.editPublishedPostMessage.mockReturnValue(hold.promise);
   await invokeOwnAction(root.message, "Edit");
   const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Edit message",
@@ -14368,7 +14378,9 @@ test("a matching signed WebSocket edit keeps one submission in progress until it
   fireEvent.change(field, { target: { value: saved.message } });
   fireEvent.submit(form);
   const eventSource = new AbortController().signal;
-  expect(eventSource).not.toBe(account.editOwnPostMessage.mock.lastCall?.[2]);
+  expect(eventSource).not.toBe(
+    account.editPublishedPostMessage.mock.lastCall?.[2],
+  );
   act(() => account.notifyChannelHistoryChanged(general, eventSource, [saved]));
   expect(form.closest("article")?.querySelector(".timeline-edited")).toBeNull();
   expect(field.readOnly).toBe(true);
@@ -14376,14 +14388,14 @@ test("a matching signed WebSocket edit keeps one submission in progress until it
     screen.queryByText(/The message was edited in another window/),
   ).toBeNull();
   fireEvent.submit(form);
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
   await act(async () => hold.resolve(saved));
   expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
   expect(await screen.findByText(saved.message)).toBeTruthy();
   expect(
     screen.queryByText(/The message was edited in another window/),
   ).toBeNull();
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
 
 function presenceFixture(initial: string, enabled = true, owner = userId) {
@@ -15833,7 +15845,7 @@ test.skipIf(buildPlatform.targetPlatform !== "linux")(
       fileActions: { openEdit },
     });
     account.readPostFiles.mockResolvedValue(files);
-    account.editOwnPostMessage.mockResolvedValue({
+    account.editPublishedPostMessage.mockResolvedValue({
       ...localRoot(),
       kind: "save",
       message: root.message,
@@ -15868,7 +15880,7 @@ test.skipIf(buildPlatform.targetPlatform !== "linux")(
     expect(document.activeElement).toBe(field);
     fireEvent.click(form.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(account.editOwnPostMessage).toHaveBeenCalledExactlyOnceWith(
+      expect(account.editPublishedPostMessage).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ id: root.id }),
         { message: root.message, fileIds: ["a".repeat(26)] },
         expect.any(AbortSignal),
@@ -20711,7 +20723,7 @@ test.each(["channel", "thread"])(
       edit,
     );
     expect(edit.value).toBe("Keep my unsaved edit");
-    expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+    expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
   },
 );
 

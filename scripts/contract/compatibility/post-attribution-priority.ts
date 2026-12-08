@@ -7,7 +7,7 @@ import {
   readFocusedNeighbors,
 } from "../../../src/mattermost/focused-history.ts";
 import { readPostAnchor } from "../../../src/mattermost/message-anchors.ts";
-import { editOwnPostMessage } from "../../../src/mattermost/own-post.ts";
+import { editPublishedPostMessage } from "../../../src/mattermost/published-post-mutation.ts";
 import { readThreadPage } from "../../../src/mattermost/thread-page.ts";
 import type { PostsApi } from "../../../vendor/mattermost/index.js";
 
@@ -67,7 +67,7 @@ export async function checkPostAttributionPriority(
   assert.deepEqual(sentReply.aiAttribution, ai);
   assert.equal(sentImportant.displayPriority, "important");
 
-  const edited = await editOwnPostMessage(
+  const edited = await editPublishedPostMessage(
     posts,
     userId,
     {
