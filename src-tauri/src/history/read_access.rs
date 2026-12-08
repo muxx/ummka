@@ -453,7 +453,7 @@ pub(super) fn observe_point(
     remember_version(tx, &post.channel_id, id, post.update_at)?;
     let mut scopes = HashMap::new();
     confirm_post(&mut scopes, id, post.root_id.as_deref(), post.create_at);
-    apply(
+    let accepted = apply(
         tx,
         &post.channel_id,
         observation,
@@ -462,7 +462,72 @@ pub(super) fn observe_point(
             id,
             created: post.create_at,
         },
-    )
+    )?;
+    if accepted && let Some(author) = &post.user_id {
+        tx.prepare_cached(
+            "UPDATE history_body_access SET point_user_id=?2, point_root_id=?3,
+                point_created=?4, point_at=?5
+             WHERE post_id=?1 AND (point_at IS NULL OR point_at<?5)",
+        )?
+        .execute(params![
+            id,
+            author,
+            post.root_id,
+            post.create_at,
+            observation
+        ])?;
+    }
+    Ok(accepted)
+}
+
+// A native point read can establish the exact address without adding a timeline row.
+pub(super) fn can_moderate_target(
+    tx: &Transaction<'_>,
+    target: &super::PublishedPostTarget,
+    invalidation: Option<i64>,
+) -> rusqlite::Result<bool> {
+    let cached = tx
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM history_visible_post
+          WHERE id=?1 AND channel_id=?2 AND user_id=?3 AND root_id IS ?4)",
+        )?
+        .query_row(
+            params![target.id, target.channel_id, target.user_id, target.root_id],
+            |r| r.get::<_, bool>(0),
+        )?;
+    if cached {
+        return Ok(true);
+    }
+    let point = tx
+        .prepare_cached(
+            "SELECT point_created,point_at FROM history_body_access
+         WHERE post_id=?1 AND channel_id=?2 AND point_user_id=?3 AND point_root_id IS ?4
+           AND point_at>coalesce(denied_at,0) AND point_at>coalesce(?5,0)
+           AND NOT EXISTS (SELECT 1 FROM history_post p WHERE p.id=?1
+               AND (p.channel_id<>?2 OR p.user_id<>?3 OR p.root_id IS NOT ?4))",
+        )?
+        .query_row(
+            params![
+                target.id,
+                target.channel_id,
+                target.user_id,
+                target.root_id,
+                invalidation
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    match point {
+        Some((created, order)) => Ok(!document_cutoff(
+            tx,
+            &target.channel_id,
+            &target.id,
+            target.root_id.as_deref(),
+            created,
+            order,
+        )?),
+        None => Ok(false),
+    }
 }
 
 // A superseded edit for an uncached ID does not by itself establish a refusal.

@@ -275,6 +275,7 @@ fn cached_point_observations_share_page_order_and_respect_owner_and_removal()
         event_reply_count: None,
         channel_event: None,
         create_at: VERSION,
+        user_id: None,
         root_id: None,
         channel_id: CHANNEL.into(),
         update_at: VERSION,

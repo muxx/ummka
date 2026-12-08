@@ -2679,6 +2679,7 @@ export async function openAccountRestConnection(
             observation: {
               channelId,
               createAt: post.createAt,
+              userId: post.userId,
               rootId: post.rootId,
               updateAt: post.updateAt,
               displayPriority: post.displayPriority,

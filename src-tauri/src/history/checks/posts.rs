@@ -769,6 +769,110 @@ fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), H
     Ok(())
 }
 
+#[test]
+fn moderator_uses_the_exact_signed_link_target_without_a_cached_page() -> Result<(), HistoryError> {
+    use crate::history::{CachedPostRead, PublishedPostTarget, PublishedPostWrite};
+
+    let root = tempfile::tempdir().unwrap();
+    let bob = account(URL, BOB);
+    // Exercise the additive migration with real cached history.
+    let mut previous =
+        HistoryDatabase::open_with(root.path(), URL, &crate::history::schema::MIGRATIONS[..85])?;
+    let owner = previous.restore(&bob)?;
+    previous.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned)
+             VALUES(?1,?2,?3,50,51,0,'','Kept during upgrade','',0)",
+            [OTHER, CHANNEL, ALICE],
+        )?;
+        Ok(())
+    })?;
+    let mut moderator = AccountHistory::open(root.path(), &bob)?;
+    assert_eq!(
+        moderator.read_post(OTHER)?.unwrap().message,
+        "Kept during upgrade"
+    );
+    assert_eq!(
+        previous.read(&owner, |_| Ok(())),
+        Err(HistoryError::UnsupportedSchema)
+    );
+
+    for (id, parent) in [(ROOT, None), (REPLY, Some(ROOT)), (UNSEEN, None)] {
+        let target = || PublishedPostTarget {
+            id: id.into(),
+            channel_id: CHANNEL.into(),
+            user_id: ALICE.into(),
+            root_id: parent.map(str::to_owned),
+        };
+        assert!(matches!(
+            moderator.begin_published_post_change(target()),
+            Err(HistoryError::InvalidPost)
+        ));
+        let ticket = moderator.begin_cached_post_observation(id.into())?;
+        let point = serde_json::from_value(serde_json::json!({
+            "channelId": CHANNEL, "userId": ALICE, "rootId": parent,
+            "createAt": 50, "updateAt": 51
+        }))
+        .unwrap();
+        assert_eq!(
+            moderator.observe_cached_post(ticket, point)?,
+            CachedPostRead::Uncached
+        );
+        assert!(moderator.read_post(id)?.is_none());
+        for wrong in [
+            PublishedPostTarget {
+                user_id: PEER.into(),
+                ..target()
+            },
+            PublishedPostTarget {
+                root_id: Some(OTHER.into()),
+                ..target()
+            },
+            PublishedPostTarget {
+                channel_id: PEER.into(),
+                ..target()
+            },
+        ] {
+            assert!(matches!(
+                moderator.begin_published_post_change(wrong),
+                Err(HistoryError::InvalidPost)
+            ));
+        }
+        match id {
+            ROOT => {
+                let edit = moderator.begin_published_post_change(target())?;
+                assert!(matches!(
+                    moderator.store_published_post_change(&edit, &save(id, CHANNEL, parent, 52, "link edit"))?,
+                    PublishedPostWrite::Current { post } if post.user_id == ALICE && post.message == "link edit"
+                ));
+            }
+            REPLY => {
+                let deletion = moderator.begin_published_post_change(target())?;
+                assert!(matches!(
+                    moderator.store_published_post_change(&deletion, &remove(id))?,
+                    PublishedPostWrite::Removed { .. }
+                ));
+                assert!(matches!(
+                    moderator.begin_published_post_change(target()),
+                    Err(HistoryError::InvalidPost)
+                ));
+            }
+            _ => {
+                let denial = moderator.begin_cached_post_observation(id.into())?;
+                assert!(matches!(
+                    moderator.archive_cached_post(denial)?,
+                    CachedPostRead::Archived { .. }
+                ));
+                assert!(matches!(
+                    moderator.begin_published_post_change(target()),
+                    Err(HistoryError::InvalidPost)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_plans(view: &mut AccountHistory) -> Result<(), HistoryError> {
     view.write(|tx| {
         tx.execute("WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<2047)

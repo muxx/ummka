@@ -403,6 +403,7 @@ pub(crate) struct PostObservation {
     pub channel_event: Option<Box<ChannelEventDetails>>,
     pub(super) channel_mentions: Option<ChannelMentions>,
     pub create_at: i64,
+    pub user_id: Option<String>,
     pub root_id: Option<String>,
     pub channel_id: String,
     pub update_at: i64,
@@ -871,20 +872,19 @@ impl AccountHistory {
                 if super::departure::is_departed(tx, &target.channel_id)? {
                     return Err(HistoryError::InvalidPost);
                 }
-                // A moderation request can target only a post already observed by this account.
-                if target.user_id != owner.account.user_id() {
-                    let known: bool = tx
-                        .prepare_cached(
-                            "SELECT EXISTS(SELECT 1 FROM history_post
-                         WHERE id=?1 AND channel_id=?2 AND user_id=?3 AND root_id IS ?4)",
-                        )?
-                        .query_row(
-                            params![target.id, target.channel_id, target.user_id, target.root_id],
-                            |row| row.get(0),
-                        )?;
-                    if !known {
-                        return Err(HistoryError::InvalidPost);
-                    }
+                if target.user_id != owner.account.user_id()
+                    && (channel_post_revoked(
+                        tx,
+                        &target.channel_id,
+                        &target.id,
+                        target.root_id.as_deref(),
+                    )? || !super::read_access::can_moderate_target(
+                        tx,
+                        &target,
+                        last_channel_invalidation(tx, &target.channel_id)?,
+                    )?)
+                {
+                    return Err(HistoryError::InvalidPost);
                 }
                 Ok(PublishedPostLoad {
                     membership_revision: membership_revision(tx, &target.channel_id)?,
@@ -1069,6 +1069,10 @@ impl AccountHistory {
             || observation
                 .event_reply_count
                 .is_some_and(|count| count < 0 || observation.root_id.is_some())
+            || observation
+                .user_id
+                .as_deref()
+                .is_some_and(|id| !is_mattermost_id(id))
             || observation.create_at <= 0
             || observation
                 .root_id
