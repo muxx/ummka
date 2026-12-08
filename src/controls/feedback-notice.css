@@ -12,12 +12,15 @@
       var(--feedback-bottom)
     )
   );
-  /* The measured gap can be shorter than a button. Keep it scrollable inside the safe area. */
+  /* Keep brief text and a full action visible inside the safe area. */
   --feedback-min-height: min(
     var(--feedback-available-height),
-    calc(
-      var(--feedback-action-target, 0px) +
-      var(--actionable-feedback-brief-space, 0px)
+    max(
+      var(--feedback-brief-height, 0px),
+      calc(
+        var(--feedback-action-target, 0px) +
+        var(--actionable-feedback-brief-space, 0px)
+      )
     )
   );
   --feedback-stack-bottom: clamp(
@@ -86,11 +89,6 @@
 }
 /* Keep a short result above the persistent actions while both are present. */
 .workspace-feedback:not([data-actionable]) {
-  max-height: calc(
-    var(--feedback-gap-height) -
-    var(--actionable-feedback-offset, 0px)
-  );
-  overflow: hidden;
   bottom: calc(
     var(--feedback-stack-bottom) +
     var(--actionable-feedback-offset, 0px)
@@ -111,7 +109,6 @@
   right: var(--feedback-side);
   bottom: var(--feedback-stack-bottom);
   left: auto;
-  max-height: var(--feedback-gap-height);
   padding-top: 3px;
   padding-bottom: 3px;
 }

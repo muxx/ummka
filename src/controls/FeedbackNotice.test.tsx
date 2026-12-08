@@ -147,3 +147,28 @@ test("a later confirmation leaves an error visible until its timer expires", asy
     expect(result.hasAttribute("data-feedback-covered")).toBe(false),
   );
 });
+
+test("an older result stays retired after a newer confirmation expires", async () => {
+  const notices = (shown: boolean, text = "This is the last result.") => (
+    <>
+      <FeedbackNotice>{text}</FeedbackNotice>
+      <FeedbackNotice shown={shown}>Message link copied.</FeedbackNotice>
+    </>
+  );
+  const { rerender } = render(notices(true));
+  const boundary = screen.getByText("This is the last result.");
+  expect(boundary.hasAttribute("data-feedback-covered")).toBe(true);
+  rerender(notices(false));
+  await waitFor(() =>
+    expect(
+      screen.getByText("Message link copied.").getAttribute("aria-hidden"),
+    ).toBe("true"),
+  );
+  expect(boundary.hasAttribute("data-feedback-covered")).toBe(true);
+
+  rerender(notices(false, "This is the first result."));
+  expect(screen.getByText("This is the first result.")).toBe(boundary);
+  await waitFor(() =>
+    expect(boundary.hasAttribute("data-feedback-covered")).toBe(false),
+  );
+});

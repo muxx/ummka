@@ -61,39 +61,42 @@ const layouts = new WeakMap<Document, ReturnType<typeof windowFeedback>>();
 function windowFeedback(document: Document) {
   const root = document.documentElement;
   const notices = new Set<HTMLElement>();
+  const retired = new WeakSet<HTMLElement>();
   let controls = new Set<Element>();
   function update() {
     let action: HTMLElement | undefined;
-    let brief: HTMLElement | undefined;
+    let error: HTMLElement | undefined;
+    let latest: HTMLElement | undefined;
     for (const notice of notices) {
       if (notice.hasAttribute("data-actionable")) action = notice;
-      else if (
-        notice.dataset.shown !== "false" &&
-        (notice.hasAttribute("data-feedback-error") ||
-          !brief?.hasAttribute("data-feedback-error"))
-      )
-        brief = notice;
+      else if (notice.dataset.shown !== "false" && !retired.has(notice)) {
+        latest = notice;
+        if (notice.hasAttribute("data-feedback-error")) error = notice;
+      }
     }
+    const brief = error ?? latest;
     if (!action && !brief) return;
     for (const notice of notices) {
       const hidden =
         notice !== action &&
         notice !== brief &&
         notice.dataset.shown !== "false";
+      // Keep the latest result waiting while an error is still on screen.
+      if (hidden && notice !== latest) retired.add(notice);
       if (notice.hasAttribute("data-feedback-covered") !== hidden) {
         if (hidden) notice.setAttribute("data-feedback-covered", "");
         else notice.removeAttribute("data-feedback-covered");
       }
     }
     const viewport = root.clientHeight;
+    const briefHeight = brief?.getBoundingClientRect().height ?? 0;
     const { gap, paired, briefSpace } = feedbackGap(
       controls,
       viewport,
       action?.scrollHeight ?? 0,
-      brief
-        ? Math.max(brief.scrollHeight, brief.getBoundingClientRect().height)
-        : 0,
+      briefHeight,
     );
+    root.style.setProperty("--feedback-brief-height", `${briefHeight}px`);
     root.style.setProperty("--feedback-inset", `${viewport - gap.bottom}px`);
     root.style.setProperty("--feedback-top", `${gap.top}px`);
     if (paired) root.setAttribute("data-paired-feedback", "");
@@ -123,7 +126,11 @@ function windowFeedback(document: Document) {
   }
   const sizes = new ResizeObserver(update);
   function watchControls() {
-    if (Array.from(notices).every((notice) => notice.dataset.shown === "false"))
+    if (
+      Array.from(notices).every(
+        (notice) => notice.dataset.shown === "false" || retired.has(notice),
+      )
+    )
       return;
     const next = new Set(document.querySelectorAll(clearOf));
     for (const control of controls)
@@ -145,6 +152,7 @@ function windowFeedback(document: Document) {
         ".workspace-feedback:not([data-actionable])",
       );
       if (brief && notices.has(brief) && brief.dataset.shown !== "false") {
+        retired.delete(brief);
         notices.delete(brief);
         notices.add(brief);
       }
@@ -177,6 +185,7 @@ function windowFeedback(document: Document) {
       document.removeEventListener("load", update, true);
       root.style.removeProperty("--actionable-feedback-offset");
       root.style.removeProperty("--feedback-action-target");
+      root.style.removeProperty("--feedback-brief-height");
       root.style.removeProperty("--feedback-inset");
       root.style.removeProperty("--feedback-top");
       root.style.removeProperty("--actionable-feedback-brief-space");
