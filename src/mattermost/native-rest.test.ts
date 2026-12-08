@@ -2120,6 +2120,7 @@ test("passes the canonical installation and closes the exact native handle", asy
   for (const write of [
     "createChannelBookmark",
     "changeTeamChannelArchive",
+    "changeTeamMember",
     "createTeamChannel",
     "patchTeamChannel",
     "updateChannelBookmark",
@@ -2556,6 +2557,7 @@ test("opens a native account by installation and user ID", async () => {
     "changeChannelMember",
     "changeOwnMembership",
     "changeTeamChannelArchive",
+    "changeTeamMember",
     "checkChannelMember",
     "clearWorkingServerDraft",
     "close",
@@ -2696,6 +2698,7 @@ test("opens a native account by installation and user ID", async () => {
     "readTeamDirectory",
     "readTeamImage",
     "readTeamMemberDirectory",
+    "readTeamMemberState",
     "readTeamSidebar",
     "readThreadPage",
     "readVisibleProfiles",

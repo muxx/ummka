@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { readTeamMemberDirectory } from "../../../src/mattermost/team-member-directory.ts";
 import {
+  changeTeamMember,
+  readTeamMemberState,
+} from "../../../src/mattermost/team-membership-write.ts";
+import {
   type Configuration,
   ResponseError,
   TeamsApi,
@@ -178,7 +182,50 @@ export async function checkTeamMemberRoles(
       [fresh],
     );
   }
+  const other = { teamId, userId: outsideId };
+  assert.deepEqual(await readTeamMemberState(teams, other), { kind: "absent" });
+  await teams.addTeamMember({ teamId, addTeamMemberRequest: other });
+  for (const action of [
+    { kind: "role", admin: true },
+    { kind: "remove" },
+  ] as const) {
+    const refused = await changeTeamMember(ordinary, userId, other, action);
+    assert.equal(refused.kind, "refused");
+    if (refused.kind === "refused") assert.equal(refused.refusal.status, 403);
+    assert.deepEqual(await readTeamMemberState(teams, other), {
+      kind: "member",
+      admin: false,
+      guest: false,
+    });
+  }
+  await teams.updateTeamMemberSchemeRoles(target(true));
+  assert.deepEqual(await readTeamMemberState(ordinary, other), {
+    kind: "member",
+    admin: false,
+    guest: false,
+  });
+  for (const admin of [true, false]) {
+    assert.deepEqual(
+      await changeTeamMember(ordinary, userId, other, { kind: "role", admin }),
+      { kind: "applied" },
+    );
+    assert.deepEqual(await readTeamMemberState(ordinary, other), {
+      kind: "member",
+      admin,
+      guest: false,
+    });
+  }
+  assert.deepEqual(
+    await changeTeamMember(ordinary, userId, other, { kind: "remove" }),
+    {
+      kind: "applied",
+    },
+  );
+  assert.deepEqual(await readTeamMemberState(ordinary, other), {
+    kind: "absent",
+  });
+  await teams.updateTeamMemberSchemeRoles(target(false));
   console.log(
-    `Mattermost ${version} verified exact and batch team membership reads, scoped roster and search with version-specific role visibility, permitted promotion and demotion, and denial without a role change.`,
+    `Mattermost ${version} verified exact and batch team membership reads, scoped roster and search with version-specific role visibility, and signed promotion, demotion, and removal as a team admin.`,
   );
 }

@@ -82,7 +82,8 @@
     "file": "teams.yaml",
     "method": "GET",
     "path": "/api/v4/teams/{team_id}/members/{user_id}",
-    "id": "GetTeamMember"
+    "id": "GetTeamMember",
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "teams.yaml",
@@ -96,13 +97,15 @@
     "method": "PUT",
     "path": "/api/v4/teams/{team_id}/members/{user_id}/schemeRoles",
     "id": "UpdateTeamMemberSchemeRoles",
-    "body": "json"
+    "body": "json",
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "teams.yaml",
     "method": "DELETE",
     "path": "/api/v4/teams/{team_id}/members/{user_id}",
-    "id": "RemoveTeamMember"
+    "id": "RemoveTeamMember",
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "channels.yaml",

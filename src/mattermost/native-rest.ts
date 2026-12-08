@@ -9,6 +9,7 @@ import {
   type Post,
   PostsApi,
   ResponseError,
+  TeamsApi,
   type UpdateUserCustomStatusRequest,
   UserNotifyPropsFromJSON,
   UsersApi,
@@ -326,6 +327,11 @@ import {
   type TeamMemberQuery,
 } from "./team-member-directory.ts";
 import {
+  changeTeamMember,
+  readTeamMemberState,
+  type TeamMemberAction,
+} from "./team-membership-write.ts";
+import {
   type ChannelMemberObservation,
   type ChannelVisitReceipt,
   channelReadReceipt,
@@ -429,6 +435,7 @@ export async function openAccountRestConnection(
   const config = new Configuration(connection);
   const posts = new PostsApi(config);
   const channels = new ChannelsApi(config);
+  const teamsApi = new TeamsApi(config);
   const files = new FilesApi(config);
   const activity = createPostActivity();
   const presence = accountPresence(config, userId);
@@ -3156,6 +3163,25 @@ export async function openAccountRestConnection(
           { recheckDenied: true },
         );
       }, signal);
+    },
+    readTeamMemberState(
+      address: { teamId: string; userId: string },
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) => readTeamMemberState(teamsApi, address, active),
+        signal,
+      );
+    },
+    changeTeamMember(
+      address: { teamId: string; userId: string },
+      action: TeamMemberAction,
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) => changeTeamMember(teamsApi, userId, address, action, active),
+        signal,
+      );
     },
     readTeamImage(team: TeamImageIdentity, signal?: AbortSignal) {
       return withAccountLifetime(
