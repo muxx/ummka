@@ -200,6 +200,12 @@ export function SignInMethods({
               document.documentElement.dataset.appearance === "dark"
                 ? "dark"
                 : "light",
+            systemTheme:
+              document.documentElement.dataset.appearancePreference ===
+                "system" ||
+              window.matchMedia(
+                "(forced-colors: active), (prefers-contrast: more)",
+              ).matches,
             ldapOnly:
               profile.passwordIdentifiers.length === 1 &&
               profile.passwordIdentifiers[0] === "ldap",

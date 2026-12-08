@@ -52,13 +52,16 @@ function mount() {
   );
 }
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
   signIn.mockReset();
   cancel.mockReset().mockResolvedValue(true);
   changed.mockReset();
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   cleanup();
   delete document.documentElement.dataset.appearance;
+  delete document.documentElement.dataset.appearancePreference;
 });
 test("renders sign-in methods on WebViews without Intl.ListFormat", () => {
   const descriptor = Object.getOwnPropertyDescriptor(Intl, "ListFormat")!;
@@ -180,6 +183,7 @@ linux(
   "Linux password method starts one native form and opens its saved account",
   async () => {
     document.documentElement.dataset.appearance = "dark";
+    document.documentElement.dataset.appearancePreference = "dark";
     const present = vi.mocked(presentPasswordSignIn);
     let finish!: (value: { status: "signed_in"; user_id: string }) => void;
     present.mockReset().mockImplementation(
@@ -204,6 +208,7 @@ linux(
         siteName: profile.siteName,
         loginLabel: "Email or username",
         appearance: "dark",
+        systemTheme: false,
         language: "en",
         ldapOnly: false,
       },
@@ -218,6 +223,33 @@ linux(
       serverUrl: profile.serverUrl,
       siteName: profile.siteName,
     });
+  },
+);
+
+linux(
+  "Linux password form honors the desktop contrast preference",
+  async () => {
+    document.documentElement.dataset.appearancePreference = "dark";
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("(prefers-contrast: more)"),
+    }));
+    const present = vi
+      .mocked(presentPasswordSignIn)
+      .mockResolvedValue({ status: "back" });
+    render(
+      <SignInMethods
+        profile={passwordProfile}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email or username" }));
+    await waitFor(() =>
+      expect(present).toHaveBeenLastCalledWith(
+        expect.objectContaining({ systemTheme: true }),
+        expect.any(Function),
+      ),
+    );
   },
 );
 

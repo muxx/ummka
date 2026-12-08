@@ -159,12 +159,16 @@ impl Page {
             Appearance::Dark => ("aurora-night.svg", Some("dark")),
             Appearance::Light => ("aurora.svg", None),
         };
+        let text_styles = if p.system_theme {
+            ""
+        } else {
+            ".dim-label { opacity: 0.75; } .error { color: mix(@theme_fg_color, @error_color, 0.6); }"
+        };
         let styles = format!(
             r#"
             #ummka-password-page {{ background: #336f78 url('resource:///ummka/entry/{background}') center / cover; }}
             .password-card {{ background-color: @theme_bg_color; color: @theme_fg_color; border-radius: 16px; }}
-            .dim-label {{ opacity: 0.75; }}
-            .error {{ color: mix(@theme_fg_color, @error_color, 0.6); }}
+            {text_styles}
             .password-back {{ color: white; }}
             .password-scroll {{ background: transparent; }}
         "#
@@ -269,12 +273,12 @@ impl Page {
         row.add(&cancel);
         row.add(&submit);
         panel.add(&row);
-        let theme_name = window
-            .settings()
-            .and_then(|settings| settings.gtk_theme_name())
-            .ok_or(OpenError::Unavailable)?;
-        let theme = gtk::CssProvider::named(&theme_name, variant).ok_or(OpenError::Unavailable)?;
-        apply_widget_theme(root.upcast_ref(), &theme);
+        if !p.system_theme {
+            // GTK ships both Adwaita variants. Desktop themes may ship just one.
+            let theme =
+                gtk::CssProvider::named("Adwaita", variant).ok_or(OpenError::Unavailable)?;
+            apply_widget_theme(root.upcast_ref(), &theme);
+        }
         Ok(Rc::new(Self {
             root,
             language: lang,

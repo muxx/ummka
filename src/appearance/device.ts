@@ -105,6 +105,8 @@ export function startAppearance(target: Window) {
       mode,
       resolvePalette(mode, settings.palettes[mode]),
     );
+    target.document.documentElement.dataset.appearancePreference =
+      settings.appearance;
     snapshot = { mode, settings };
     for (const listener of listeners) listener();
   }

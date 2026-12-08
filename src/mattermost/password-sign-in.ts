@@ -8,6 +8,7 @@ type Presentation = {
   loginLabel: string;
   ldapOnly: boolean;
   appearance: PaletteMode;
+  systemTheme: boolean;
   language: EntryLanguage;
 };
 

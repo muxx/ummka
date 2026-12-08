@@ -20,6 +20,10 @@ async fn until(condition: impl Fn() -> bool) {
 #[ignore = "owns the GTK main context; run by make check-linux in a disposable display"]
 fn maps_password_and_code_at_full_width_without_resizing() {
     gtk::init().unwrap();
+    // A light desktop theme with no dark variant must still allow explicit dark mode.
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_theme_name(Some("Raleigh"));
     let app = gtk::Application::builder()
         .application_id("app.ummka.PasswordPageCheck")
         .build();
@@ -46,6 +50,7 @@ fn maps_password_and_code_at_full_width_without_resizing() {
                 language: Language::En,
                 ldap_only: false,
                 appearance: Appearance::Dark,
+                system_theme: false,
             },
             form,
             &window,
