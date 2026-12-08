@@ -6031,6 +6031,42 @@ test.runIf(isAndroid)(
   },
 );
 
+test.runIf(isAndroid)(
+  "a reopened thread menu can copy while its earlier policy read is pending",
+  async () => {
+    const write = fixtureClipboard();
+    const releaseFirst = holdClipboardRead();
+    const releaseSecond = holdClipboardRead();
+    const account = mount(true);
+    inboxRow(account);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const options = { name: "Discussion actions" };
+    const opener = await screen.findByRole("button", options);
+    const copy = { name: "Copy link" };
+    fireEvent.click(opener);
+    const first = within(screen.getByRole("dialog", options));
+    fireEvent.click(first.getByRole("button", copy));
+    fireEvent.click(first.getByRole("button", { name: "Close" }));
+    fireEvent.click(opener);
+    const second = within(screen.getByRole("dialog", options));
+    const command = second.getByRole("button", copy);
+    fireEvent.click(command);
+    expect(clipboardPolicy.readClipboardAllowed).toHaveBeenCalledTimes(2);
+
+    await act(async () => releaseFirst(true));
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.click(command);
+    expect(clipboardPolicy.readClipboardAllowed).toHaveBeenCalledTimes(2);
+
+    await act(async () => releaseSecond(true));
+    await screen.findByText("Thread link copied.");
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      `https://chat.example.test/team/chat/winter/pl/${secondRoot.id}`,
+    );
+    expect(document.activeElement).toBe(opener);
+  },
+);
+
 test("the thread heading opens its channel from Channels and Threads", async () => {
   const account = mount(true);
   inboxRow(account);
