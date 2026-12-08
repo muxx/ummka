@@ -573,6 +573,7 @@ export function TimelinePost({
         </>
       ) : (
         <MessageAuthorAvatar
+          as="div"
           className="timeline-avatar"
           post={post.outgoing ? undefined : post}
           profile={person?.profile}

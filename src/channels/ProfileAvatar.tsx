@@ -1,7 +1,8 @@
 import {
-  type ComponentPropsWithRef,
+  type ComponentPropsWithoutRef,
   createContext,
   type ReactNode,
+  type RefCallback,
   useCallback,
   useContext,
   useLayoutEffect,
@@ -18,17 +19,20 @@ import type { OwnPresence } from "./use-own-presence.ts";
 import "./profile-avatar.css";
 
 export function AvatarPortrait({
+  as: Element = "span",
   className,
   presence,
   clip,
   children,
   ...props
-}: ComponentPropsWithRef<"span"> & {
+}: ComponentPropsWithoutRef<"span"> & {
+  as?: "span" | "div";
+  ref?: RefCallback<HTMLElement>;
   presence?: OwnPresence;
   clip?: boolean;
 }) {
   return (
-    <span
+    <Element
       {...props}
       className={className ? `avatar-portrait ${className}` : "avatar-portrait"}
       data-presence={presence}
@@ -39,7 +43,7 @@ export function AvatarPortrait({
       ) : (
         children
       )}
-    </span>
+    </Element>
   );
 }
 

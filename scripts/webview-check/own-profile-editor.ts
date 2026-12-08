@@ -386,11 +386,12 @@ export async function checkPostPresenceSetting(host: HTMLElement) {
   const authorAvatar = () => {
     const post = ui.getByText("Town fixture message").closest("article");
     const portrait = post?.querySelector(".message-author-avatar");
-    if (!post || !portrait) throw Error("Missing message author avatar");
+    if (!post || !(portrait instanceof HTMLDivElement))
+      throw Error("Missing block-level message author avatar");
     const bounds = () => {
       const { x, y, width, height } = portrait.getBoundingClientRect();
       const frame = post.getBoundingClientRect();
-      return JSON.stringify([x - frame.x, y - frame.y, width, height]);
+      return [x - frame.x, y - frame.y, width, height] as const;
     };
     return { portrait, bounds };
   };
@@ -484,9 +485,13 @@ export async function checkPostPresenceSetting(host: HTMLElement) {
     if (accountBadge?.getAttribute("data-presence") !== old)
       throw Error("Hiding message author presence changed the account badge");
     const currentBounds = current.bounds();
-    if (currentBounds !== originalBounds)
+    if (
+      currentBounds.some(
+        (value, index) => Math.abs(value - originalBounds[index]) > 0.01,
+      )
+    )
       throw Error(
-        `The author portrait moved from ${originalBounds} to ${currentBounds}`,
+        `The author portrait moved from [${originalBounds}] to [${currentBounds}]`,
       );
   });
   await checkSearch(false);

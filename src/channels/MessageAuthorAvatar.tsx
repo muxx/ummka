@@ -1,6 +1,7 @@
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useLayoutEffect,
   useRef,
@@ -26,6 +27,7 @@ type MessageAuthor = {
 };
 
 export function MessageAuthorAvatar({
+  as,
   post,
   profile,
   language,
@@ -34,6 +36,7 @@ export function MessageAuthorAvatar({
   empty,
   children,
 }: {
+  as?: "div";
   post?: MessageAuthor;
   profile?: ProfileAvatarIdentity;
   language: EntryLanguage;
@@ -45,7 +48,10 @@ export function MessageAuthorAvatar({
   const { workspace } = useContext(ProfileCardSettings);
   const preference = useContext(DisplayPreferences)?.showPostPresence;
   const scope = useContext(MessagePresenceScope);
-  const target = useRef<HTMLSpanElement>(null);
+  const target = useRef<HTMLElement>(null);
+  const setTarget = useCallback((element: HTMLElement | null) => {
+    target.current = element;
+  }, []);
   const observer = workspace?.connection.presence;
   const self = workspace?.userId === profile?.id;
   const sessionIssue = workspace?.sessionIssue;
@@ -113,9 +119,10 @@ export function MessageAuthorAvatar({
       : undefined;
   return (
     <AvatarPortrait
+      as={as}
       className={`${className} message-author-avatar`}
       clip
-      ref={target}
+      ref={setTarget}
       presence={badge}
       role="img"
       data-known={known || undefined}
