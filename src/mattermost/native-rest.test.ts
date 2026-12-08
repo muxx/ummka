@@ -2173,6 +2173,7 @@ test("opens a native account by installation and user ID", async () => {
     "readSyncedDrafts",
     "readTeamDirectory",
     "readTeamImage",
+    "readTeamMemberDirectory",
     "readTeamSidebar",
     "readThreadPage",
     "readVisibleProfiles",
@@ -5440,6 +5441,75 @@ test("a signed channel link cannot finish in a replacement account", async () =>
   } finally {
     finish();
     read.mockRestore();
+  }
+});
+
+test("a signed team directory read stays scoped and discards membership after account close", async () => {
+  const userId = "u".repeat(26);
+  const teamId = "t".repeat(26);
+  const profile = { id: userId, username: "person" };
+  const member = {
+    teamId,
+    userId,
+    roles: "team_user",
+    deleteAt: 0,
+    explicitRoles: "",
+    schemeAdmin: false,
+    schemeGuest: false,
+    schemeUser: true,
+  };
+  const page = { kind: "page", page: 0 } as const;
+  const caller = new AbortController();
+  ipc.mockResolvedValueOnce(45);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  const profiles = vi
+    .spyOn(UsersApi.prototype, "getUsers")
+    .mockResolvedValue([profile]);
+  const members = vi.spyOn(TeamsApi.prototype, "getTeamMembersByIds");
+  let finish!: (rows: (typeof member)[]) => void;
+  const held = new Promise<(typeof member)[]>((resolve) => {
+    finish = resolve;
+  });
+  members.mockResolvedValueOnce([member]).mockReturnValueOnce(held);
+  try {
+    await expect(
+      account.readTeamMemberDirectory(teamId, page),
+    ).resolves.toMatchObject({
+      members: [{ profile, role: { kind: "known", schemeAdmin: false } }],
+      nextPage: null,
+    });
+    const pending = account.readTeamMemberDirectory(
+      teamId,
+      page,
+      caller.signal,
+    );
+    await vi.waitFor(() => expect(members).toHaveBeenCalledTimes(2));
+    expect(profiles).toHaveBeenNthCalledWith(
+      2,
+      { inTeam: teamId, active: true, page: 0, perPage: 100 },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(members).toHaveBeenNthCalledWith(
+      2,
+      { teamId, requestBody: [userId] },
+      profiles.mock.calls[1][1],
+    );
+    await account.close();
+    expect(members.mock.calls[1][1]).toMatchObject({
+      signal: { aborted: true },
+    });
+    finish([member]);
+    await expect(pending).rejects.toBe("cancelled");
+    await expect(account.readTeamMemberDirectory(teamId, page)).rejects.toBe(
+      "unknown_connection",
+    );
+  } finally {
+    finish([member]);
+    profiles.mockRestore();
+    members.mockRestore();
   }
 });
 
