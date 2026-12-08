@@ -9,7 +9,7 @@ import { isMattermostId } from "./model-fields.ts";
 
 const pageSize = 100;
 export type ChannelMemberQuery =
-  | { kind: "page"; page: number }
+  | { kind: "page"; page: number; cursor?: string }
   | { kind: "search"; term: string };
 
 async function readChannelProfiles(
@@ -17,7 +17,7 @@ async function readChannelProfiles(
   channelId: string,
   query: ChannelMemberQuery,
   signal: AbortSignal | undefined,
-  candidateTeamId?: string,
+  candidate?: { teamId: string; groupConstrained?: boolean },
 ) {
   signal?.throwIfAborted();
   if (!isMattermostId(channelId))
@@ -28,13 +28,20 @@ async function readChannelProfiles(
     if (
       !Number.isSafeInteger(query.page) ||
       query.page < 0 ||
-      query.page >= Number.MAX_SAFE_INTEGER
+      query.page >= Number.MAX_SAFE_INTEGER ||
+      (query.cursor !== undefined && !isMattermostId(query.cursor))
     )
       throw RangeError("Invalid channel member page.");
     rows = await users.getUsers(
       {
-        ...(candidateTeamId
-          ? { inTeam: candidateTeamId, notInChannel: channelId, active: true }
+        ...(candidate
+          ? {
+              inTeam: candidate.teamId,
+              notInChannel: channelId,
+              groupConstrained: candidate.groupConstrained,
+              cursorId: query.cursor,
+              active: true,
+            }
           : { inChannel: channelId, sort: "admin" }),
         page: query.page,
         perPage: pageSize,
@@ -47,10 +54,11 @@ async function readChannelProfiles(
     rows = await users.searchUsers(
       {
         searchUsersRequest: {
-          ...(candidateTeamId
+          ...(candidate
             ? {
-                teamId: candidateTeamId,
+                teamId: candidate.teamId,
                 notInChannelId: channelId,
+                groupConstrained: candidate.groupConstrained,
                 allowInactive: false,
               }
             : { inChannelId: channelId }),
@@ -71,7 +79,14 @@ async function readChannelProfiles(
     query.kind === "page" && profiles.length === pageSize
       ? query.page + 1
       : null;
-  return { profiles, ids, nextPage };
+  return {
+    profiles: candidate
+      ? profiles.filter(({ deleteAt }) => !deleteAt)
+      : profiles,
+    ids,
+    nextPage,
+    nextCursor: nextPage !== null ? profiles.at(-1)?.id : undefined,
+  };
 }
 
 export async function readChannelMemberCandidates(
@@ -81,15 +96,29 @@ export async function readChannelMemberCandidates(
   query: ChannelMemberQuery,
   signal?: AbortSignal,
 ) {
-  if (!isMattermostId(teamId)) throw TypeError("Invalid Mattermost team ID.");
-  const { profiles, nextPage } = await readChannelProfiles(
+  signal?.throwIfAborted();
+  if (!isMattermostId(teamId) || !isMattermostId(channelId))
+    throw TypeError("Invalid Mattermost candidate scope.");
+  const channel = await new ChannelsApi(config).getChannel(
+    { channelId },
+    { signal },
+  );
+  signal?.throwIfAborted();
+  if (
+    channel?.id !== channelId ||
+    channel.teamId !== teamId ||
+    channel.deleteAt !== 0 ||
+    (channel.type !== "O" && channel.type !== "P")
+  )
+    throw TypeError("Mattermost candidate scope does not match the channel.");
+  const { profiles, nextPage, nextCursor } = await readChannelProfiles(
     config,
     channelId,
     query,
     signal,
-    teamId,
+    { teamId, groupConstrained: channel.groupConstrained ?? undefined },
   );
-  return { profiles, nextPage };
+  return { profiles, nextPage, ...(nextCursor && { nextCursor }) };
 }
 
 export async function readChannelMemberDirectory(

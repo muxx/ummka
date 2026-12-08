@@ -3,7 +3,7 @@ import {
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 import { isMattermostId } from "./model-fields.ts";
-import { mutationFailure } from "./mutation-error.ts";
+import { mutationFailure, readMutationRefusal } from "./mutation-error.ts";
 
 type Address = { channelId: string; userId: string };
 export type ChannelMemberAction =
@@ -67,7 +67,10 @@ export async function readChannelMemberState(
     signal?.throwIfAborted();
     if (!(error instanceof ResponseError) || error.response.status !== 404)
       throw error;
-    await error.response.body?.cancel();
+    const refusal = await readMutationRefusal(error.response);
+    signal?.throwIfAborted();
+    if (refusal?.code !== "app.channel.get_member.missing.app_error")
+      throw error;
     return { kind: "absent" } as const;
   }
 }

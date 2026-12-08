@@ -8,13 +8,22 @@ import {
 const channel = "c".repeat(26);
 const id = (n: number) => String(n).padStart(26, "u");
 function config(profiles: unknown, members: unknown) {
-  const fetchApi = vi.fn<typeof fetch>(async (_url, init) =>
-    Response.json(
-      init?.method === "POST" && String(_url).endsWith("/members/ids")
+  const fetchApi = vi.fn<typeof fetch>(async (url, init) => {
+    if (new URL(String(url)).pathname.endsWith(`/channels/${channel}`)) {
+      return Response.json({
+        id: channel,
+        team_id: id(4),
+        type: "P",
+        delete_at: 0,
+        group_constrained: true,
+      });
+    }
+    return Response.json(
+      init?.method === "POST" && String(url).endsWith("/members/ids")
         ? members
         : profiles,
-    ),
-  );
+    );
+  });
   return {
     api: new Configuration({
       basePath: "https://fixture.test/api-base",
@@ -95,31 +104,77 @@ test("propagates a cancelled read before fetching memberships", async () => {
   expect(fetchApi).toHaveBeenCalledOnce();
 });
 
-test("reads only active candidate profiles from the channel's team", async () => {
-  const { api, fetchApi } = config([profile(1)], []);
+test("filters deactivated profiles and applies the exact channel's group constraint", async () => {
+  const full = Array.from({ length: 100 }, (_, i) => ({
+    ...profile(i),
+    delete_at: i === 99 ? 1 : 0,
+  }));
+  const { api, fetchApi } = config(full, []);
   const team = id(4);
   const result = await readChannelMemberCandidates(api, team, channel, {
     kind: "page",
     page: 0,
   });
-  expect(result.profiles.map(({ id }) => id)).toEqual([id(1)]);
-  expect(fetchApi).toHaveBeenCalledOnce();
-  const url = new URL(String(fetchApi.mock.calls[0][0]));
+  expect(result.profiles.map(({ id }) => id)).toEqual(
+    full.slice(0, -1).map(({ id }) => id),
+  );
+  expect(result.nextPage).toBe(1);
+  expect(result.nextCursor).toBe(id(99));
+  fetchApi
+    .mockResolvedValueOnce(
+      Response.json({
+        id: channel,
+        team_id: team,
+        type: "P",
+        delete_at: 0,
+        group_constrained: true,
+      }),
+    )
+    .mockResolvedValueOnce(Response.json([profile(101)]));
+  const continuation = await readChannelMemberCandidates(api, team, channel, {
+    kind: "page",
+    page: 1,
+    cursor: result.nextCursor,
+  });
+  expect(continuation.profiles.map(({ id }) => id)).toEqual([id(101)]);
+  expect(continuation.nextPage).toBeNull();
+  const url = new URL(String(fetchApi.mock.calls[3][0]));
   expect(Object.fromEntries(url.searchParams)).toEqual({
-    page: "0",
+    page: "1",
     per_page: "100",
     in_team: team,
     not_in_channel: channel,
+    group_constrained: "true",
     active: "true",
+    cursor_id: id(99),
   });
   await readChannelMemberCandidates(api, team, channel, {
     kind: "search",
     term: " person ",
   });
-  expect(JSON.parse(String(fetchApi.mock.calls[1][1]?.body))).toEqual({
+  expect(JSON.parse(String(fetchApi.mock.calls[5][1]?.body))).toEqual({
     team_id: team,
     not_in_channel_id: channel,
+    group_constrained: true,
     allow_inactive: false,
     term: "person",
   });
+});
+
+test("rejects a stale team ID before browsing or searching candidates", async () => {
+  const { api, fetchApi } = config([], []);
+  for (const query of [
+    { kind: "page", page: 0 },
+    { kind: "search", term: "person" },
+  ] as const) {
+    await expect(
+      readChannelMemberCandidates(api, id(5), channel, query),
+    ).rejects.toThrow("candidate scope does not match");
+  }
+  expect(
+    fetchApi.mock.calls.map(([url]) => new URL(String(url)).pathname),
+  ).toEqual([
+    `/api-base/api/v4/channels/${channel}`,
+    `/api-base/api/v4/channels/${channel}`,
+  ]);
 });

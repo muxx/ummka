@@ -85,7 +85,18 @@ test("checks exact membership after a lost response and distinguishes denial fro
   const { channels, fetchApi } = setup();
   fetchApi
     .mockResolvedValueOnce(Response.json({ ...member, scheme_admin: true }))
-    .mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          id: "app.channel.get_member.missing.app_error",
+          status_code: 404,
+        },
+        { status: 404 },
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response("<html>Not found</html>", { status: 404 }),
+    )
     .mockResolvedValueOnce(Response.json({}, { status: 403 }))
     .mockResolvedValueOnce(Response.json({ ...member, user_id: actor }));
   await expect(readChannelMemberState(channels, address)).resolves.toEqual({
@@ -95,6 +106,11 @@ test("checks exact membership after a lost response and distinguishes denial fro
   await expect(readChannelMemberState(channels, address)).resolves.toEqual({
     kind: "absent",
   });
+  await expect(readChannelMemberState(channels, address)).rejects.toMatchObject(
+    {
+      response: { status: 404 },
+    },
+  );
   await expect(readChannelMemberState(channels, address)).rejects.toMatchObject(
     {
       response: { status: 403 },
