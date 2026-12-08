@@ -7,11 +7,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { isMobile } from "../build-platform.ts";
 import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { isTextTooltipWithin } from "../controls/text-tooltip.ts";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { StatusPerson } from "../mattermost/custom-user-status.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
@@ -266,7 +265,7 @@ export function CollectionChannelMenu({
   if (leaving && !confirmingLeave) setLeaving(undefined);
   const menuOpen = confirmingLeave ? null : open;
   const quick = open === "quick";
-  const titleSheet = isMobile && compact;
+  const titleSheet = prefersActionSheet(compact);
   const showDialog = titleSheet || quick;
   const menuTrigger = quick ? quickTrigger : trigger;
   const labels = channelMenuCopy[language];
@@ -316,7 +315,9 @@ export function CollectionChannelMenu({
         ? () => {
             if (
               commands.mute.activate(
-                onMuteResult && (() => onMuteResult(!commands.mute.muted)),
+                titleSheet && onMuteResult
+                  ? () => onMuteResult(!commands.mute.muted)
+                  : undefined,
               )
             )
               dismissMenu();
@@ -425,7 +426,7 @@ export function CollectionChannelMenu({
       role="menu"
       aria-label={text.menu}
       className={
-        compact && showDialog
+        titleSheet
           ? "collection-sheet-actions"
           : "collection-channel-actions anchored-menu__actions"
       }

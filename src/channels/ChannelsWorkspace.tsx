@@ -5575,16 +5575,13 @@ export function ChannelsWorkspace({
                           : undefined
                       }
                       commands={headingCommands}
-                      onMuteResult={
-                        isMobile && compact
-                          ? (muted) =>
-                              reportFeedback(
-                                muted
-                                  ? notificationCopy[language].muted
-                                  : notificationCopy[language].unmuted,
-                                { tone: "success", scope: "account" },
-                              )
-                          : undefined
+                      onMuteResult={(muted) =>
+                        reportFeedback(
+                          muted
+                            ? notificationCopy[language].muted
+                            : notificationCopy[language].unmuted,
+                          { tone: "success", scope: "account" },
+                        )
                       }
                       onEdit={
                         editableChannel

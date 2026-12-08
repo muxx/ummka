@@ -2169,12 +2169,33 @@ test.runIf(isMobile)(
 );
 
 test.runIf(isMobile).each([
-  { applied: true, message: "Channel muted", option: "Unmute" },
-  { applied: false, message: "Could not confirm the change.", option: "Mute" },
+  {
+    width: 390,
+    height: 720,
+    applied: true,
+    message: "Channel muted",
+    option: "Unmute",
+  },
+  {
+    width: 390,
+    height: 720,
+    applied: false,
+    message: "Could not confirm the change.",
+    option: "Mute",
+  },
+  {
+    width: 844,
+    height: 390,
+    applied: true,
+    message: "Channel muted",
+    option: "Unmute",
+  },
 ])(
-  "mute feedback waits for the reopened heading sheet, applied=$applied",
-  async ({ applied, message, option }) => {
-    const { held } = startMute(390, applied);
+  "mute feedback waits for the reopened sheet at $width × $height, applied=$applied",
+  async ({ width, height, applied, message, option }) => {
+    vi.stubGlobal("innerWidth", width);
+    vi.stubGlobal("innerHeight", height);
+    const { held } = startMute(width, applied);
     await draft();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => {
@@ -2184,6 +2205,8 @@ test.runIf(isMobile).each([
     fireEvent.click(opener);
     fireEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
     fireEvent.click(opener);
+    const reopened = screen.getByRole("dialog", { name: "Home" });
+    expect(reopened.getAttribute("data-presentation")).toBe("actions");
     await act(async () => held.release());
     expect(screen.queryByText(message)).toBeNull();
     await act(async () => {
