@@ -6290,10 +6290,7 @@ export function ChannelsWorkspace({
                   selection || panePost?.rootId || isMobile
                     ? undefined
                     : replyField,
-                controlsRef:
-                  settings.collapsedThreads && panePost
-                    ? setThreadControls
-                    : undefined,
+                controlsRef: panePost ? setThreadControls : undefined,
                 content: panePost ? (
                   <ThreadPane
                     key={JSON.stringify([

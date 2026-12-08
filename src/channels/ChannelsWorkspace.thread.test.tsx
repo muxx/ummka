@@ -5906,6 +5906,107 @@ test("the Threads row and header menus copy the same root permalink", async () =
   expect(draft.value).toBe("Keep the reply draft");
 });
 
+test("a thread opened from a flat channel copies the root link from its header", async () => {
+  const write = fixtureClipboard();
+  const account = mount(false);
+  const row = (await screen.findByText(reply.message)).closest("article");
+  if (!row) throw Error("Missing reply row");
+  fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  fireEvent.click(
+    await pane.findByRole("button", { name: "Discussion actions" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Discussion actions" }),
+  );
+  const copy = dialog.getByRole("button", { name: "Copy link" });
+  expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+  expect(document.activeElement).toBe(copy);
+  fireEvent.click(copy);
+  await screen.findByText("Thread link copied.");
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    `https://chat.example.test/team/chat/winter/pl/${root.id}`,
+  );
+  expect(account.readFollowedThreadState).not.toHaveBeenCalled();
+});
+
+test("the thread header copies the root link while a read mark is pending or unavailable", async () => {
+  const write = fixtureClipboard();
+  const account = mount(true);
+  const mark =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValue(mark.promise);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(root.message);
+  const actions = await pane.findByRole("button", {
+    name: "Discussion actions",
+  });
+  await waitFor(() =>
+    expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+  );
+  const copy = async () => {
+    fireEvent.click(actions);
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Discussion actions" }),
+    );
+    expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Copy link" }));
+    await screen.findByText("Thread link copied.");
+    await waitFor(() => expect(document.activeElement).toBe(actions));
+  };
+  await copy();
+  await act(async () => mark.reject(new TypeError("No response")));
+  await copy();
+  const url = `https://chat.example.test/team/chat/winter/pl/${root.id}`;
+  expect(write.mock.calls).toEqual([[url], [url]]);
+});
+
+test.runIf(isAndroid)(
+  "restoring clipboard permission leaves a copy-only discussion menu closed",
+  async () => {
+    let report!: (allowed: boolean) => void;
+    vi.mocked(clipboardPolicy.observeClipboardAllowed).mockImplementation(
+      (changed) => {
+        report = changed;
+        changed(true);
+        return () => {};
+      },
+    );
+    mount(true, false);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const options = { name: "Discussion actions" };
+    fireEvent.click(await pane.findByRole("button", options));
+    const dialog = within(screen.getByRole("dialog", options));
+    expect(dialog.getByRole("button", { name: "Copy link" })).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+    act(() => report(false));
+    expect(pane.queryByRole("button", options)).toBeNull();
+    expect(screen.queryByRole("dialog", options)).toBeNull();
+    act(() => report(true));
+    const restored = pane.getByRole("button", options);
+    expect(restored.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("dialog", options)).toBeNull();
+    fireEvent.click(restored);
+    expect(
+      within(screen.getByRole("dialog", options)).getByRole("button", {
+        name: "Copy link",
+      }),
+    ).toBeTruthy();
+  },
+);
+
 test.runIf(isAndroid)(
   "the Threads row honors Android clipboard policy",
   async () => {

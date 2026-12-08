@@ -66,7 +66,7 @@ export function ThreadActions({
   lastReplyAt?: number;
   action?: "read" | "unread";
   currentLastReply?: () => ThreadMarkPost | undefined;
-  model: ThreadInboxModel;
+  model: ThreadInboxModel | null;
   online: boolean;
   compact: boolean;
   locale: EntryLanguage;
@@ -85,6 +85,7 @@ export function ThreadActions({
     root.rootId === null &&
     canUsePublishedPostActions(root, scope.userId);
   const [menu, setMenu] = useState(false);
+  const markAction = model ? action : undefined;
   const [working, setWorking] = useState(false);
   const state = useThreadActionState(reads, rootId);
   const needsCheck = state === "check";
@@ -119,11 +120,11 @@ export function ThreadActions({
         });
     } else setFeedback({ value, transient: kind === "success" });
   }
-  const unread = action === "read";
+  const unread = markAction === "read";
   const empty = !unread && replyCount === 0;
   const available = () =>
-    !account.lifetime.aborted && !model.isRootUnavailable(rootId);
-  async function lastReply(signal: AbortSignal) {
+    !account.lifetime.aborted && !model?.isRootUnavailable(rootId);
+  async function lastReply(model: ThreadInboxModel, signal: AbortSignal) {
     const saved =
       currentLastReply?.() ??
       (lastReplyAt === undefined
@@ -185,6 +186,7 @@ export function ThreadActions({
   }
   async function run() {
     if (
+      !model ||
       busy ||
       reads.actionState(rootId) === "pending" ||
       (empty && !needsCheck)
@@ -221,7 +223,12 @@ export function ThreadActions({
         let refreshed: Promise<void> | undefined;
         try {
           const result = await command.manual(
-            unread ? { kind: "read" } : { kind: "unread", lastPost: lastReply },
+            unread
+              ? { kind: "read" }
+              : {
+                  kind: "unread",
+                  lastPost: (signal) => lastReply(model, signal),
+                },
             unknown,
           );
           if (!available()) return;
@@ -263,7 +270,10 @@ export function ThreadActions({
       setWorking(false);
     }
   }
-  if (!action && !canCopy) return null;
+  if (!markAction && !canCopy) {
+    if (menu) setMenu(false);
+    return null;
+  }
   return (
     <>
       <button
@@ -303,7 +313,7 @@ export function ThreadActions({
           dialogRef={dialog}
           dismiss={() => setMenu(false)}
         >
-          {action && (
+          {markAction && (
             <button
               type="button"
               className="collection-channel-action"
@@ -323,7 +333,7 @@ export function ThreadActions({
                   : text.markUnread}
             </button>
           )}
-          {action && empty && !needsCheck && (
+          {markAction && empty && !needsCheck && (
             <small id={`${id}-empty`}>{text.noReplies}</small>
           )}
           {canCopy && (

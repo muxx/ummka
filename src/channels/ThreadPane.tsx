@@ -752,7 +752,8 @@ function ThreadContent({
     [reader, observeReplyPage],
   );
   const confirmedRoot = inboxWindow?.confirmedRoot;
-  const mayOpen = !waitingForMark && (!inboxWindow || Boolean(confirmedRoot));
+  const hasAvailableRoot = !inboxWindow || Boolean(confirmedRoot);
+  const mayOpen = !waitingForMark && hasAvailableRoot;
   useEffect(() => {
     let active = true;
     if (online && mayOpen) {
@@ -1234,13 +1235,13 @@ function ThreadContent({
           </div>
         )}
         {canReply &&
-          mayOpen &&
+          hasAvailableRoot &&
           controlsHost &&
-          reading?.inbox &&
+          reading &&
           createPortal(
             <ThreadActions
               placement="header"
-              action={commandAction}
+              action={mayOpen ? commandAction : undefined}
               commands={{
                 account: connection,
                 reads: reading.account,
