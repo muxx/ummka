@@ -118,7 +118,11 @@ impl MacCredentialStore {
 }
 
 impl CredentialStore for MacCredentialStore {
-    fn save(&self, account: &Account, token: &SessionToken) -> Result<(), CredentialError> {
+    fn save(
+        &self,
+        account: &Account,
+        token: &SessionToken,
+    ) -> Result<Option<[u8; 16]>, CredentialError> {
         let _guard = super::desktop_write_guard(&self.writer)?;
         let ids = self.account_ids(account.installation())?;
         super::allow_account(account, &ids)?;
@@ -138,7 +142,8 @@ impl CredentialStore for MacCredentialStore {
                     .map_err(|_| CredentialError::StorageUnavailable)
             }
             Err(_) => Err(CredentialError::StorageUnavailable),
-        }
+        }?;
+        Ok(None)
     }
 
     fn open_history(

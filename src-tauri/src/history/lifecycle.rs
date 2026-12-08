@@ -11,6 +11,11 @@ pub struct AccountHistory {
 }
 
 impl AccountHistory {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn generation(&self) -> [u8; 16] {
+        self.owner.generation
+    }
+
     #[cfg(any(
         test,
         feature = "webview-check",
@@ -78,6 +83,35 @@ impl HistoryDatabase {
         }
         self.new_login(account)?;
         Ok(true)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn restore_generation(
+        root: &Path,
+        account: &Account,
+    ) -> Result<[u8; 16], HistoryError> {
+        Ok(Self::open(root, account.installation())?
+            .restore(account)?
+            .generation)
+    }
+
+    // The credential writer is held across this check and the purge. A completed purge can be retried.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn can_remove_generation(
+        root: &Path,
+        account: &Account,
+        expected: Option<[u8; 16]>,
+    ) -> Result<bool, HistoryError> {
+        let Some(database) = Self::existing(root, account)? else {
+            return Ok(true);
+        };
+        Ok(
+            stored_owner(&database.connection)?.is_none_or(|(installation, user, generation)| {
+                installation == account.installation()
+                    && user == account.user_id()
+                    && Some(generation) == expected
+            }),
+        )
     }
 
     pub(crate) fn purge_account(root: &Path, account: &Account) -> Result<(), HistoryError> {

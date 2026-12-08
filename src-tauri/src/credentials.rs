@@ -135,8 +135,12 @@ pub enum Removal {
 
 /// Native, per-account credential storage. Call these blocking operations off the UI thread.
 pub trait CredentialStore {
-    /// Atomically refuse a different user at the same installation, or persist this login.
-    fn save(&self, account: &Account, token: &SessionToken) -> Result<(), CredentialError>;
+    /// Atomically refuse a different user at the same installation, or persist this login. Return the local history generation when bound.
+    fn save(
+        &self,
+        account: &Account,
+        token: &SessionToken,
+    ) -> Result<Option<[u8; 16]>, CredentialError>;
     fn open_history(
         &self,
         account: &Account,

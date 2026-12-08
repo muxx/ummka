@@ -421,7 +421,7 @@ fn racing_writer(store: &MacCredentialStore, keyfile: &Path, phase: &str) {
     }
     let account = Account::new(RACE, id).unwrap();
     let result = match store.save(&account, &SessionToken::new(phase).unwrap()) {
-        Ok(()) => "saved",
+        Ok(_) => "saved",
         Err(CredentialError::InstallationAccountConflict) => "conflict",
         Err(error) => panic!("unexpected writer failure: {error}"),
     };

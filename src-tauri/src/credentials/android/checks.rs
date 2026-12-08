@@ -298,7 +298,7 @@ fn racing_writers(store: &AndroidCredentialStore) -> Result<(), Box<dyn Error>> 
         (first.join().unwrap(), second)
     });
     let conflict = Err(CredentialError::InstallationAccountConflict);
-    assert!(matches!((&first, &second), (Ok(()), e) | (e, Ok(())) if e == &conflict));
+    assert!(matches!((&first, &second), (Ok(None), e) | (e, Ok(None)) if e == &conflict));
     let winner = if first.is_ok() { FIRST } else { SECOND };
     assert_eq!(store.account_ids(RACE)?, [winner]);
     Ok(())

@@ -154,7 +154,7 @@ fn saved_session_process() {
             assert!(store.read(&account).unwrap().unwrap().secret() == b"recovered");
             assert_eq!(
                 store
-                    .remove_matching(&account, &token("recovered"))
+                    .remove_matching(&account, &store.read(&account).unwrap().unwrap())
                     .unwrap(),
                 Removal::Removed
             );
@@ -212,6 +212,102 @@ fn saved_session_process() {
             let fresh = sessions.restore(BASE, OTHER).await.unwrap();
             let mut history = sessions.open_history(fresh).await.unwrap();
             assert!(history.read_draft(USER, None).unwrap().message.is_empty());
+        }),
+        "conditional-without-item" => tauri::async_runtime::block_on(async {
+            use crate::history::originals::OriginalStart;
+            use crate::rest::RestConnection;
+            use std::os::unix::fs::MetadataExt;
+
+            sessions.activate(BASE, USER, "former").await.unwrap();
+            let former = RestConnection::new(BASE)
+                .unwrap()
+                .for_account(&sessions, USER)
+                .await
+                .unwrap();
+            let current_sessions = AccountSessions::for_application(APP.to_owned());
+            current_sessions
+                .activate(BASE, USER, "current")
+                .await
+                .unwrap();
+            let signed_in = RestConnection::new(BASE)
+                .unwrap()
+                .for_account(&current_sessions, USER)
+                .await
+                .unwrap();
+            let resumed_sessions = AccountSessions::for_application(APP.to_owned());
+            let resumed = RestConnection::new(BASE)
+                .unwrap()
+                .for_account(&resumed_sessions, USER)
+                .await
+                .unwrap();
+            let mut history = resumed.open_history(&resumed_sessions).await.unwrap();
+            history
+                .save_draft(USER, None, None, "draft for latest login")
+                .unwrap();
+            let OriginalStart::Write(attempt, file) = history.start_original(USER).unwrap() else {
+                panic!("expected a new original")
+            };
+            drop(file);
+            history.publish_original(attempt, || Ok(())).unwrap();
+            let original = history.open_original(USER).unwrap().unwrap();
+            store()
+                .keyring
+                .item(&account)
+                .unwrap()
+                .unwrap()
+                .delete()
+                .unwrap();
+            assert_eq!(
+                former.sign_out_on_device(&sessions).await.unwrap(),
+                Removal::Superseded
+            );
+            assert_eq!(
+                history.read_draft(USER, None).unwrap().message,
+                "draft for latest login"
+            );
+            assert_eq!(original.metadata().unwrap().nlink(), 1);
+            assert_eq!(
+                resumed.sign_out_on_device(&resumed_sessions).await.unwrap(),
+                Removal::Removed
+            );
+            assert_eq!(original.metadata().unwrap().nlink(), 0);
+            assert!(matches!(
+                history.read_draft(USER, None),
+                Err(crate::history::HistoryError::StaleOwner)
+            ));
+            assert_eq!(
+                signed_in
+                    .sign_out_on_device(&current_sessions)
+                    .await
+                    .unwrap(),
+                Removal::Removed
+            );
+
+            current_sessions
+                .activate(BASE, USER, "last-login")
+                .await
+                .unwrap();
+            let current = RestConnection::new(BASE)
+                .unwrap()
+                .for_account(&current_sessions, USER)
+                .await
+                .unwrap();
+            store()
+                .keyring
+                .item(&account)
+                .unwrap()
+                .unwrap()
+                .delete()
+                .unwrap();
+            assert_eq!(
+                current.sign_out_on_device(&current_sessions).await.unwrap(),
+                Removal::Removed
+            );
+            current_sessions
+                .activate(BASE, OTHER, "other-owner")
+                .await
+                .unwrap();
+            current_sessions.forget(BASE, OTHER).await.unwrap();
         }),
         _ => panic!("unknown test phase"),
     }

@@ -155,7 +155,11 @@ fn associated_data(account: &Account) -> Vec<u8> {
 }
 
 impl CredentialStore for AndroidCredentialStore {
-    fn save(&self, account: &Account, token: &SessionToken) -> Result<(), CredentialError> {
+    fn save(
+        &self,
+        account: &Account,
+        token: &SessionToken,
+    ) -> Result<Option<[u8; 16]>, CredentialError> {
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let ids = Self::stored_ids(&tx, account.installation())?;
@@ -171,7 +175,7 @@ impl CredentialStore for AndroidCredentialStore {
             params![account.installation(), account.user_id(), sealed],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(None)
     }
 
     fn open_history(

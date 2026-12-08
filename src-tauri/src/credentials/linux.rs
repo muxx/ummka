@@ -4,7 +4,7 @@ use super::{
     CredentialError, CredentialStore, Removal, allow_account, bind_history, desktop_write_guard,
     files,
 };
-use crate::history::AccountHistory;
+use crate::history::{AccountHistory, HistoryDatabase};
 use crate::sessions::{Account, SessionToken};
 use keyring::Keyring;
 use sha2::{Digest, Sha256};
@@ -51,14 +51,18 @@ impl LinuxCredentialStore {
         let _writer = self.writer()?;
         let item = self.keyring.item(account)?;
         if let Some(expected) = expected {
-            let Some(current) = &item else {
-                return Ok(if self.account_ids(account.installation())?.is_empty() {
-                    Removal::Removed
-                } else {
-                    Removal::Superseded
-                });
-            };
-            if expected.secret() != Keyring::token(current)?.secret() {
+            if let Some(current) = &item {
+                if expected.secret() != Keyring::token(current)?.secret() {
+                    return Ok(Removal::Superseded);
+                }
+            } else if !self.account_ids(account.installation())?.is_empty() {
+                return Ok(Removal::Superseded);
+            }
+            if !HistoryDatabase::can_remove_generation(
+                &self.root,
+                account,
+                expected.history_generation,
+            )? {
                 return Ok(Removal::Superseded);
             }
         }
@@ -71,13 +75,25 @@ impl LinuxCredentialStore {
 }
 
 impl CredentialStore for LinuxCredentialStore {
-    fn save(&self, account: &Account, token: &SessionToken) -> Result<(), CredentialError> {
+    fn save(
+        &self,
+        account: &Account,
+        token: &SessionToken,
+    ) -> Result<Option<[u8; 16]>, CredentialError> {
         let _writer = self.writer()?;
         let ids = self.account_ids(account.installation())?;
         allow_account(account, &ids)?;
         let destination = self.keyring.destination(account)?;
-        files::prepare_login(&self.root, &self.root, account, !ids.is_empty())?;
-        self.keyring.save(destination, account, token)
+        let had_owner = files::prepare_login(&self.root, &self.root, account, !ids.is_empty())?;
+        let generation = HistoryDatabase::restore_generation(&self.root, account)?;
+        if let Err(error) = self.keyring.save(destination, account, token) {
+            // A failed first login has no account data to retain and cannot claim this installation.
+            if !had_owner {
+                HistoryDatabase::purge_account(&self.root, account)?;
+            }
+            return Err(error);
+        }
+        Ok(Some(generation))
     }
 
     fn open_history(
@@ -87,13 +103,21 @@ impl CredentialStore for LinuxCredentialStore {
     ) -> Result<AccountHistory, CredentialError> {
         let _writer = self.writer()?;
         allow_account(account, &self.account_ids(account.installation())?)?;
-        bind_history(
+        let history = bind_history(
             &self.root,
             &self.root,
             account,
             expected,
-            self.read(account)?,
-        )
+            self.keyring
+                .item(account)?
+                .as_ref()
+                .map(Keyring::token)
+                .transpose()?,
+        )?;
+        if Some(history.generation()) != expected.history_generation {
+            return Err(CredentialError::SessionUnavailable);
+        }
+        Ok(history)
     }
 
     fn account_ids(&self, installation: &str) -> Result<Vec<String>, CredentialError> {
@@ -101,11 +125,14 @@ impl CredentialStore for LinuxCredentialStore {
     }
 
     fn read(&self, account: &Account) -> Result<Option<SessionToken>, CredentialError> {
-        self.keyring
-            .item(account)?
-            .as_ref()
-            .map(Keyring::token)
-            .transpose()
+        let _writer = self.writer()?;
+        let Some(item) = self.keyring.item(account)? else {
+            return Ok(None);
+        };
+        allow_account(account, &self.account_ids(account.installation())?)?;
+        let mut token = Keyring::token(&item)?;
+        token.history_generation = Some(HistoryDatabase::restore_generation(&self.root, account)?);
+        Ok(Some(token))
     }
 
     fn remove(&self, account: &Account) -> Result<(), CredentialError> {

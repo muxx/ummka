@@ -63,7 +63,10 @@ pub(crate) fn validate_installation(base: &str) -> Result<(), TransportError> {
 }
 
 #[derive(Clone)]
-pub struct SessionToken(HeaderValue);
+pub struct SessionToken {
+    authorization: HeaderValue,
+    pub(crate) history_generation: Option<[u8; 16]>,
+}
 
 impl SessionToken {
     pub fn new(raw: &str) -> Result<Self, TransportError> {
@@ -78,13 +81,16 @@ impl SessionToken {
         let mut header = HeaderValue::from_str(&format!("Bearer {raw}"))
             .map_err(|_| TransportError::InvalidSession)?;
         header.set_sensitive(true);
-        Ok(Self(header))
+        Ok(Self {
+            authorization: header,
+            history_generation: None,
+        })
     }
 
     pub(crate) fn authorize(&self, request: &mut reqwest::Request) {
         request
             .headers_mut()
-            .insert(reqwest::header::AUTHORIZATION, self.0.clone());
+            .insert(reqwest::header::AUTHORIZATION, self.authorization.clone());
     }
 
     pub(crate) fn appears_in(&self, bytes: &[u8]) -> bool {
@@ -92,7 +98,7 @@ impl SessionToken {
     }
 
     pub(crate) fn secret(&self) -> &[u8] {
-        &self.0.as_bytes()[b"Bearer ".len()..]
+        &self.authorization.as_bytes()[b"Bearer ".len()..]
     }
 }
 
@@ -258,9 +264,10 @@ impl AccountSessions {
         account: Account,
         token: SessionToken,
     ) -> Result<(), TransportError> {
-        let next = AccountSession::new(account.clone(), token.clone());
         self.change(account.installation().to_owned(), move |state| {
-            (state.open_store)()?.save(&account, &token)?;
+            let mut token = token;
+            token.history_generation = (state.open_store)()?.save(&account, &token)?;
+            let next = AccountSession::new(account.clone(), token);
             state.replace(account, Some(next));
             Ok(())
         })
