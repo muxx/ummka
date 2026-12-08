@@ -19,6 +19,8 @@ mod installation_url;
 mod ipc_test;
 pub mod models;
 mod native_http;
+#[cfg(target_os = "linux")]
+mod password_page;
 mod pdf;
 mod post_reminder_target;
 pub mod realtime;
@@ -304,6 +306,10 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::send_rest_request,
             rest_ipc::read_rest_body,
             rest_ipc::cancel_rest_request,
+            #[cfg(target_os = "linux")]
+            password_page::present_password_sign_in,
+            #[cfg(target_os = "linux")]
+            password_page::dismiss_password_sign_in,
             browser_ipc::sign_in_with_browser,
             browser_ipc::cancel_browser_sign_in,
             registry_ipc::list_installations,

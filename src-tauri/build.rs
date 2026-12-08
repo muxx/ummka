@@ -24,7 +24,30 @@ fn prepare_android_proguard() {
     }
 }
 
+fn prepare_linux_entry_art() {
+    let source = "../src/entry/brand";
+    let manifest = "src/password_page/brand.gresource.xml";
+    let output =
+        std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("entry.gresource");
+    for name in ["aurora.svg", "aurora-night.svg", "lockup-small.svg"] {
+        println!("cargo:rerun-if-changed={source}/{name}");
+    }
+    println!("cargo:rerun-if-changed={manifest}");
+    let status = std::process::Command::new("glib-compile-resources")
+        .arg("--sourcedir")
+        .arg(source)
+        .arg("--target")
+        .arg(output)
+        .arg(manifest)
+        .status()
+        .expect("compile GTK entry artwork");
+    assert!(status.success(), "GTK entry artwork failed to compile");
+}
+
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        prepare_linux_entry_art();
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         prepare_android_proguard();
     }
@@ -247,6 +270,8 @@ fn main() {
         "send_rest_request",
         "read_rest_body",
         "cancel_rest_request",
+        "present_password_sign_in",
+        "dismiss_password_sign_in",
         "sign_in_with_browser",
         "cancel_browser_sign_in",
         "list_installations",

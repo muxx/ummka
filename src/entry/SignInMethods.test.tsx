@@ -7,16 +7,25 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { targetPlatform } from "../build-platform";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import {
   cancelBrowserSignIn,
   signInWithBrowser,
 } from "../mattermost/browser-sign-in";
+import {
+  dismissPasswordSignIn,
+  presentPasswordSignIn,
+} from "../mattermost/password-sign-in";
 import { SignInMethods } from "./SignInMethods";
 
 vi.mock("../mattermost/browser-sign-in", () => ({
   cancelBrowserSignIn: vi.fn(),
   signInWithBrowser: vi.fn(),
+}));
+vi.mock("../mattermost/password-sign-in", () => ({
+  presentPasswordSignIn: vi.fn(),
+  dismissPasswordSignIn: vi.fn(),
 }));
 const signIn = vi.mocked(signInWithBrowser);
 const cancel = vi.mocked(cancelBrowserSignIn);
@@ -144,3 +153,110 @@ test("closing the window before the native reservation cancels only the old dial
   expect(cancel.mock.calls).toEqual([["old-request"]]);
   expect(changed).not.toHaveBeenCalled();
 });
+
+const linux = test.skipIf(targetPlatform !== "linux");
+const passwordProfile = {
+  ...profile,
+  passwordIdentifiers: ["email", "username"] as ("email" | "username")[],
+};
+
+linux(
+  "Linux password method starts one native form and opens its saved account",
+  async () => {
+    const present = vi.mocked(presentPasswordSignIn);
+    let finish!: (value: { status: "signed_in"; user_id: string }) => void;
+    present.mockReset().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <SignInMethods
+        profile={passwordProfile}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Email or username" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(present).toHaveBeenCalledExactlyOnceWith(
+      {
+        serverUrl: profile.serverUrl,
+        siteName: profile.siteName,
+        loginLabel: "Email or username",
+        language: "en",
+        ldapOnly: false,
+      },
+      expect.any(Function),
+    );
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await act(async () =>
+      finish({ status: "signed_in", user_id: "signed-user" }),
+    );
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      userId: "signed-user",
+      serverUrl: profile.serverUrl,
+      siteName: profile.siteName,
+    });
+  },
+);
+
+linux(
+  "Linux password Back restores the method and Cancel respects the entry context",
+  async () => {
+    const present = vi.mocked(presentPasswordSignIn);
+    const back = vi.fn(),
+      dismiss = vi.fn();
+    const common = {
+      profile: passwordProfile,
+      language: "en" as const,
+      onAccountChanged: changed,
+      onBack: back,
+    };
+    const page = render(<SignInMethods {...common} />);
+    const button = screen.getByRole("button", { name: "Email or username" });
+    present
+      .mockReset()
+      .mockResolvedValueOnce({ status: "back" })
+      .mockResolvedValue({ status: "cancelled" });
+    fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    expect(back).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(back).toHaveBeenCalledOnce());
+    page.rerender(<SignInMethods {...common} restored />);
+    fireEvent.click(button);
+    await screen.findByText("Password sign-in canceled");
+    page.rerender(
+      <SignInMethods {...common} link={{ deliveryId: "incoming", dismiss }} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email or username" }));
+    await screen.findByText("The message will still open when you sign in.");
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(back).toHaveBeenCalledOnce();
+  },
+);
+
+linux(
+  "Linux password presentation closes if its owner left before reservation",
+  async () => {
+    const present = vi.mocked(presentPasswordSignIn);
+    const dismiss = vi.mocked(dismissPasswordSignIn);
+    dismiss.mockReset().mockResolvedValue(true);
+    present.mockReset().mockImplementation(() => new Promise(() => {}));
+    const page = render(
+      <SignInMethods
+        profile={passwordProfile}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email or username" }));
+    page.unmount();
+    present.mock.calls[0][1]("old-native-request");
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith("old-native-request");
+    expect(changed).not.toHaveBeenCalled();
+  },
+);

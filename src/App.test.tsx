@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../vendor/mattermost/index.js";
-import { isMobile } from "./build-platform";
+import { isMobile, targetPlatform } from "./build-platform";
 import { entryLanguage } from "./entry/language";
 import { ServerSignIn } from "./entry/ServerSignIn";
 import { getDeviceLaunchContext } from "./mattermost/device-launch";
@@ -197,13 +197,16 @@ test.each([
         .map((item) => item.getAttribute("aria-label") ?? item.textContent),
     ).toEqual([
       "Change server address",
+      ...(targetPlatform === "linux" ? ["AD/LDAP"] : []),
       "Office 365",
       "OpenID Connect",
       "SAML",
       "Google",
       "Cancel",
     ]);
-    expect(screen.getAllByText("Unavailable in Ummka")).toHaveLength(2);
+    expect(screen.getAllByText("Unavailable in Ummka")).toHaveLength(
+      targetPlatform === "linux" ? 1 : 2,
+    );
   },
 );
 

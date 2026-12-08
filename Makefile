@@ -9,7 +9,7 @@ check-js:
 	node --test scripts/release-app-links.test.ts
 	npm test
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx -t "macOS update menu keeps the workspace draft"
-	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/App.routing.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts src/channels/DraftAttachmentList.test.tsx src/channels/PublishedAttachments.test.tsx -t "cancels a slow saved server|Linux |the desktop Find shortcut|the conversation shortcut leaves Quick Switch|opens a native account by installation|opens and reads a native draft document|a draft Markdown attachment|a bare file ID resolved to Markdown"
+	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/entry/SignInMethods.test.tsx src/App.routing.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts src/channels/DraftAttachmentList.test.tsx src/channels/PublishedAttachments.test.tsx -t "cancels a slow saved server|Linux |the desktop Find shortcut|the conversation shortcut leaves Quick Switch|opens a native account by installation|opens and reads a native draft document|a draft Markdown attachment|a bare file ID resolved to Markdown"
 
 build-linux check-linux package-linux-preview: override export CARGO_BUILD_TARGET = $(shell rustc --print host-tuple)
 
@@ -19,6 +19,7 @@ build-linux:
 
 check-linux: check-scripts build-linux
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+	xvfb-run -a dbus-run-session -- cargo test --manifest-path src-tauri/Cargo.toml --locked --lib password_page::view::tests::maps_password_and_code_at_full_width_without_resizing -- --exact --ignored
 	sh scripts/check-linux-export.sh
 	sh scripts/check-linux-keyring.sh
 	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D clippy::all

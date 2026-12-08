@@ -43,7 +43,7 @@ fn challenge_ids_mean_request_on_the_first_step_and_rejection_on_the_second() {
         assert_eq!(state.stage(), PasswordStage::SecondFactor);
         assert_eq!(
             state.complete(LoginRequest::new(), true, Err(server_error(id, 401))),
-            Err(PasswordFormError::InvalidCode)
+            Err(PasswordFormError::RejectedCode)
         );
         assert_eq!(state.stage(), PasswordStage::SecondFactor);
     }
@@ -56,7 +56,7 @@ fn challenge_ids_mean_request_on_the_first_step_and_rejection_on_the_second() {
                 401
             ))
         ),
-        Err(PasswordFormError::InvalidCode)
+        Err(PasswordFormError::RejectedCode)
     );
     assert_eq!(state.stage(), PasswordStage::SecondFactor);
 }

@@ -1,11 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { isMobile } from "../build-platform";
+import { isMobile, targetPlatform } from "../build-platform";
 import { useWorkspaceBack } from "../channels/use-workspace-back";
 import {
   cancelBrowserSignIn,
   signInWithBrowser,
 } from "../mattermost/browser-sign-in";
 import type { inspectInstallation } from "../mattermost/inspect-installation";
+import {
+  dismissPasswordSignIn,
+  presentPasswordSignIn,
+} from "../mattermost/password-sign-in";
 import { EntryLinkOutcome } from "./EntryLinkOutcome";
 import { EntryWindow } from "./EntryWindow";
 import { type EntryLanguage, entryText } from "./language";
@@ -15,7 +19,12 @@ import type { EntryLinkResult } from "./use-system-permalink";
 
 type Profile = Awaited<ReturnType<typeof inspectInstallation>>;
 type Provider = Profile["ssoProviders"][number];
-type Attempt = { id?: string; cancelling: boolean };
+type Method = Provider | "password";
+type Attempt = {
+  id?: string;
+  cancelling: boolean;
+  dismiss: typeof cancelBrowserSignIn;
+};
 export type SignInLink = { deliveryId: string; dismiss: () => void };
 export type SignedInPresentation = {
   serverUrl: string;
@@ -23,9 +32,13 @@ export type SignedInPresentation = {
   siteName: string;
 };
 type Text = (typeof sessionText)[EntryLanguage];
-function explain(error: unknown, text: Text): string {
+function explain(
+  error: unknown,
+  text: Text,
+  unavailable: string = text.exchange,
+): string {
   if (!error || typeof error !== "object" || !("kind" in error))
-    return text.exchange;
+    return unavailable;
   if (error.kind === "browser" && "cause" in error) {
     if (error.cause === "unsupported") return text.unsupported;
     if (error.cause === "busy") return text.busy;
@@ -47,7 +60,8 @@ function explain(error: unknown, text: Text): string {
     error.error.message.trim()
   )
     return error.error.message;
-  return text.exchange;
+  if (error.kind === "busy") return text.busy;
+  return unavailable;
 }
 
 export function SignInMethods({
@@ -80,18 +94,27 @@ export function SignInMethods({
     profile.ssoProviders[0] === "gitlab" &&
     !profile.passwordIdentifiers.length &&
     !profile.guestMagicLink;
+  const loginLabel = new Intl.ListFormat(language, {
+    type: "disjunction",
+  }).format(
+    profile.passwordIdentifiers.map((id, index) => {
+      const label = text.loginIdentifiers[id];
+      return index && id !== "ldap" ? label.toLocaleLowerCase(language) : label;
+    }),
+  );
+  const passwordButton = useRef<HTMLButtonElement>(null);
   const operation = useRef<Attempt | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const buttons = useRef<HTMLUListElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const otherServer = useRef<HTMLButtonElement>(null);
   const restoreOtherServer = useRef(returnFromPicker);
-  const returnTo = useRef<Provider | null>(null);
+  const returnTo = useRef<Method | null>(null);
   const [waiting, setWaiting] = useState<Provider | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [message, setMessage] = useState("");
   const [cancelled, setCancelled] = useState<{
-    provider: Provider;
+    provider: Method;
     delivery?: string;
   }>();
   const delivery = link?.deliveryId;
@@ -125,7 +148,7 @@ export function SignInMethods({
       const request = operation.current;
       operation.current = null;
       if (request?.id && !request.cancelling)
-        void cancelBrowserSignIn(request.id).catch(() => {});
+        void request.dismiss(request.id).catch(() => {});
     },
     [],
   );
@@ -135,7 +158,7 @@ export function SignInMethods({
     setCancelling(true);
     if (!request.id) return;
     try {
-      await cancelBrowserSignIn(request.id);
+      await request.dismiss(request.id);
     } catch {
       if (operation.current === request) {
         request.cancelling = false;
@@ -144,23 +167,57 @@ export function SignInMethods({
       }
     }
   }
-  async function start(provider: Provider) {
+  async function start(provider: Method) {
     if (operation.current) return;
-    const request: Attempt = { cancelling: false };
+    const request: Attempt = {
+      cancelling: false,
+      dismiss:
+        provider === "password" ? dismissPasswordSignIn : cancelBrowserSignIn,
+    };
     operation.current = request;
     returnTo.current = provider;
     setMessage("");
     setCancelled(undefined);
     setCancelling(false);
-    setWaiting(provider);
+    if (provider !== "password") setWaiting(provider);
     let userId: string;
     try {
-      userId = await signInWithBrowser(profile.serverUrl, provider, (id) => {
+      const started = (id: string) => {
         request.id = id;
         if (operation.current !== request)
-          void cancelBrowserSignIn(id).catch(() => {});
+          void request.dismiss(id).catch(() => {});
         else if (request.cancelling) void cancel(request);
-      });
+      };
+      if (provider === "password") {
+        const outcome = await presentPasswordSignIn(
+          {
+            serverUrl: profile.serverUrl,
+            siteName: profile.siteName,
+            language,
+            loginLabel,
+            ldapOnly:
+              profile.passwordIdentifiers.length === 1 &&
+              profile.passwordIdentifiers[0] === "ldap",
+          },
+          started,
+        );
+        if (operation.current !== request) return;
+        if (outcome.status !== "signed_in") {
+          operation.current = null;
+          if (outcome.status === "cancelled") {
+            if (!previousDelivery.current && !restored && onBack) {
+              onBack();
+              return;
+            }
+            setCancelled({ provider, delivery: previousDelivery.current });
+          }
+          passwordButton.current?.focus();
+          return;
+        }
+        userId = outcome.user_id;
+      } else {
+        userId = await signInWithBrowser(profile.serverUrl, provider, started);
+      }
     } catch (error) {
       if (operation.current !== request) return;
       operation.current = null;
@@ -172,7 +229,12 @@ export function SignInMethods({
       ) {
         onAccountChanged();
       } else {
-        const detail = explain(error, labels);
+        const detail = explain(
+          error,
+          labels,
+          provider === "password" ? text.passwordUnavailable : labels.exchange,
+        );
+        if (provider === "password") passwordButton.current?.focus();
         setMessage(detail);
         if (!detail)
           setCancelled({ provider, delivery: previousDelivery.current });
@@ -295,7 +357,9 @@ export function SignInMethods({
             <>
               {cancelled && cancelled.delivery === undefined && (
                 <p className="entry-ordinary-cancelled" role="status">
-                  {text.browserCancelled(providerNames[cancelled.provider])}
+                  {cancelled.provider === "password"
+                    ? text.passwordCancelled
+                    : text.browserCancelled(providerNames[cancelled.provider])}
                 </p>
               )}
               <h1 className="entry-ordinary-title" ref={heading} tabIndex={-1}>
@@ -315,7 +379,24 @@ export function SignInMethods({
             >
               {profile.passwordIdentifiers.length > 0 && (
                 <li>
-                  {link ? (
+                  {targetPlatform === "linux" ? (
+                    <button
+                      className="entry-link-provider"
+                      type="button"
+                      ref={passwordButton}
+                      data-provider="password"
+                      aria-label={loginLabel}
+                      aria-describedby={`${providerDescription}password`}
+                      onClick={() => void start("password")}
+                    >
+                      <span className="entry-link-method">
+                        <strong>{loginLabel}</strong>
+                        <small id={`${providerDescription}password`}>
+                          {text.passwordMethod}
+                        </small>
+                      </span>
+                    </button>
+                  ) : link ? (
                     text.password
                   ) : (
                     <span className="entry-link-method entry-ordinary-unavailable">

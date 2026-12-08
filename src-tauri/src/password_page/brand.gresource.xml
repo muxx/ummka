@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/ummka/entry">
+    <file>aurora.svg</file>
+    <file>aurora-night.svg</file>
+    <file>lockup-small.svg</file>
+  </gresource>
+</gresources>

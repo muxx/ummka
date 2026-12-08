@@ -33,7 +33,7 @@ pub(super) async fn check(client: &NativeAuthentication) -> CheckResult {
     );
     assert_eq!(
         form.submit_code("000-000").await,
-        Err(PasswordFormError::InvalidCode)
+        Err(PasswordFormError::RejectedCode)
     );
     assert_eq!(form.stage(), PasswordStage::SecondFactor);
 

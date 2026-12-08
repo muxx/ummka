@@ -279,6 +279,7 @@ export function ServerSignIn({
     const savedInstallations = step.picker?.installations ?? installations;
     return (
       <SignInMethods
+        key={step.profile.serverUrl}
         profile={step.profile}
         language={language}
         link={profileLink}
