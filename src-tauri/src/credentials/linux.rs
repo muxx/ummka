@@ -4,7 +4,7 @@ use super::{
     CredentialError, CredentialStore, Removal, allow_account, bind_history, desktop_write_guard,
     files,
 };
-use crate::history::{AccountHistory, HistoryDatabase, HistoryError};
+use crate::history::{AccountHistory, HistoryDatabase, HistoryError, originals::OriginalLocations};
 use crate::sessions::{Account, SessionToken};
 use keyring::Keyring;
 use sha2::{Digest, Sha256};
@@ -64,15 +64,15 @@ impl LinuxCredentialStore {
         let mut published = None;
         let result =
             HistoryDatabase::publish_login(&self.root, account, |generation, had_owner| {
-                // Purge unowned bytes before granting access. Retire active writers only after renewal succeeds.
-                let preserve_ready = had_owner || !ids.is_empty();
-                if !preserve_ready {
+                if !had_owner {
                     files::prepare_originals(&self.root, &self.root, account, false)?;
                 }
                 write(destination, generation)?;
                 published = Some(generation);
-                if preserve_ready {
-                    files::prepare_originals(&self.root, &self.root, account, true)?;
+                if had_owner {
+                    OriginalLocations::new(&self.root, &self.root, account)
+                        .retire_abandoned()
+                        .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
                 }
                 Ok(())
             });
@@ -100,7 +100,10 @@ impl LinuxCredentialStore {
         }
         let generation = match stored {
             Some(generation) => generation,
-            None => HistoryDatabase::restore_generation(&self.root, account)?,
+            None => {
+                files::prepare_originals(&self.root, &self.root, account, false)?;
+                HistoryDatabase::restore_generation(&self.root, account)?
+            }
         };
         self.keyring.save(
             keyring::Destination::Existing(item),

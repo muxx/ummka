@@ -43,6 +43,34 @@ impl OriginalLocations {
         remove_directory(&self.locks)
     }
 
+    // The SQLite writer excludes new reservations throughout this scan. Drop removes the
+    // partial before its lock. Preserve live transfers until the new generation commits.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn retire_abandoned(&self) -> io::Result<()> {
+        for directory in [self.cache.join("pending"), self.locks.clone()] {
+            let entries = match fs::read_dir(&directory) {
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                result => result?,
+            };
+            for entry in entries {
+                let entry = entry?;
+                let reservation = self.locks.join(entry.file_name());
+                match File::open(reservation) {
+                    Ok(file) if !try_exclusive(&file)? => continue,
+                    Ok(_) => {}
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+                if let Err(error) = fs::remove_file(entry.path())
+                    && error.kind() != ErrorKind::NotFound
+                {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn purge(&self) -> io::Result<()> {
         remove_directory(&self.cache)?;
         remove_directory(&self.locks)

@@ -189,18 +189,28 @@ fn saved_session_process() {
             let store = store();
             let old = store.read(&account).unwrap().unwrap();
             let mut history = store.open_history(&account, &old).unwrap();
-            let originals = store.root.join("originals");
-            let saved = store.root.join("fixture-originals");
-            let existed = originals.try_exists().unwrap();
-            if existed {
-                std::fs::rename(&originals, &saved).unwrap();
-            }
-            std::fs::write(&originals, []).unwrap();
+            use crate::history::originals::OriginalStart;
+            use std::io::{Read as _, Write as _};
+            let OriginalStart::Write(attempt, mut file) = history.start_original(USER).unwrap()
+            else {
+                panic!("expected active download");
+            };
+            file.write_all(b"still downloading").unwrap();
+            let locks = std::fs::read_dir(store.root.join("original-writers"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|dir| std::fs::read_dir(dir).unwrap().next().is_some())
+                .unwrap();
+            // The pending scan completes before retirement encounters this invalid reservation.
+            let broken = locks.join("invalid-reservation");
+            std::fs::create_dir(&broken).unwrap();
             let result = sessions.activate(BASE, USER, "failed-cleanup").await;
-            std::fs::remove_file(&originals).unwrap();
-            if existed {
-                std::fs::rename(&saved, &originals).unwrap();
-            }
+            std::fs::remove_dir(&broken).unwrap();
+            file.write_all(b" after failure").unwrap();
+            let mut original = history.publish_original(attempt, || Ok(())).unwrap();
+            let mut bytes = Vec::new();
+            original.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, b"still downloading after failure");
             assert!(matches!(
                 result,
                 Err(TransportError::HistoryStorageUnavailable)
@@ -212,6 +222,35 @@ fn saved_session_process() {
                 history.read_draft(USER, None).unwrap().message,
                 "draft before keyring removal"
             );
+        }),
+        "signout-owner-cleared" => tauri::async_runtime::block_on(async {
+            use crate::history::originals::OriginalStart;
+            let base = "https://chat.example.test/interrupted-signout";
+            let account = Account::new(base, USER).unwrap();
+            sessions
+                .activate(base, USER, "before-signout")
+                .await
+                .unwrap();
+            let session = sessions.restore(base, USER).await.unwrap();
+            let mut history = sessions.open_history(session).await.unwrap();
+            let OriginalStart::Write(attempt, file) = history.start_original(USER).unwrap() else {
+                panic!("expected new original");
+            };
+            drop(file);
+            history.publish_original(attempt, || Ok(())).unwrap();
+            // Persist precisely the sign-out boundary between SQLite purge and file removal.
+            HistoryDatabase::purge_account(&store().root, &account).unwrap();
+        }),
+        "signin-after-cleared-owner" => tauri::async_runtime::block_on(async {
+            let base = "https://chat.example.test/interrupted-signout";
+            assert_eq!(sessions.current_account_id(base).await.unwrap(), None);
+            sessions
+                .activate(base, USER, "after-signout")
+                .await
+                .unwrap();
+            let session = sessions.restore(base, USER).await.unwrap();
+            let mut history = sessions.open_history(session).await.unwrap();
+            assert!(!history.has_cached_original(USER).unwrap());
         }),
         "separate-profile" => tauri::async_runtime::block_on(async {
             assert_eq!(sessions.current_account_id(BASE).await.unwrap(), None);
