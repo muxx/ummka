@@ -66,6 +66,31 @@ test("changes the admin flag after reading the addressed channel member", async 
   );
 });
 
+test("keeps the role write addressed to the member checked before selection changes", async () => {
+  const { channels, fetchApi } = setup();
+  const selected = { ...address };
+  const { promise: check, resolve } = Promise.withResolvers<Response>();
+  fetchApi
+    .mockReturnValueOnce(check)
+    .mockResolvedValueOnce(Response.json({ status: "OK" }));
+  const write = changeChannelMember(channels, actor, selected, {
+    kind: "role",
+    admin: true,
+  });
+  await vi.waitFor(() => expect(fetchApi).toHaveBeenCalledOnce());
+  selected.userId = "q".repeat(26);
+  selected.channelId = "d".repeat(26);
+  resolve(Response.json(member));
+  await expect(write).resolves.toEqual({ kind: "applied" });
+  const memberUrl = `https://fixture.test/team/api/v4/channels/${address.channelId}/members/${address.userId}`;
+  expect(
+    fetchApi.mock.calls.map(([url, init]) => [String(url), init?.method]),
+  ).toEqual([
+    [memberUrl, "GET"],
+    [`${memberUrl}/schemeRoles`, "PUT"],
+  ]);
+});
+
 test.each([
   { scheme_guest: true },
   { scheme_guest: "true" },

@@ -13,26 +13,29 @@ export type ChannelMemberAction =
 
 export async function confirmedChannelMembership(
   channels: ChannelsApi,
-  address: Address,
+  { channelId, userId }: Address,
   adding: boolean,
   signal?: AbortSignal,
 ) {
   if (adding) {
     const reply = await channels.addChannelMemberRaw(
       {
-        channelId: address.channelId,
-        addChannelMemberRequest: { userId: address.userId },
+        channelId,
+        addChannelMemberRequest: { userId },
       },
       { signal },
     );
     const member = await reply.value();
     return (
       reply.raw.status === 201 &&
-      member?.channelId === address.channelId &&
-      member.userId === address.userId
+      member?.channelId === channelId &&
+      member.userId === userId
     );
   }
-  const reply = await channels.removeUserFromChannelRaw(address, { signal });
+  const reply = await channels.removeUserFromChannelRaw(
+    { channelId, userId },
+    { signal },
+  );
   const result = await reply.value();
   return reply.raw.status === 200 && result?.status === "OK";
 }
@@ -60,14 +63,18 @@ async function readAddressedMember(
 
 export async function readChannelMemberState(
   channels: ChannelsApi,
-  address: Address,
+  { channelId, userId }: Address,
   signal?: AbortSignal,
 ) {
-  if (!isMattermostId(address.channelId) || !isMattermostId(address.userId))
+  if (!isMattermostId(channelId) || !isMattermostId(userId))
     throw new TypeError("Invalid Mattermost channel member address.");
   signal?.throwIfAborted();
   try {
-    const member = await readAddressedMember(channels, address, signal);
+    const member = await readAddressedMember(
+      channels,
+      { channelId, userId },
+      signal,
+    );
     if (typeof member.schemeAdmin !== "boolean")
       throw TypeError("Mattermost did not confirm the channel member's role.");
     return { kind: "member", admin: member.schemeAdmin } as const;
@@ -112,15 +119,15 @@ async function changeChannelAdmin(
 export async function changeChannelMember(
   channels: ChannelsApi,
   accountId: string,
-  address: Address,
+  { channelId, userId }: Address,
   action: ChannelMemberAction,
   signal?: AbortSignal,
 ) {
   if (
     !isMattermostId(accountId) ||
-    !isMattermostId(address.channelId) ||
-    !isMattermostId(address.userId) ||
-    address.userId === accountId ||
+    !isMattermostId(channelId) ||
+    !isMattermostId(userId) ||
+    userId === accountId ||
     !(
       action.kind === "add" ||
       action.kind === "remove" ||
@@ -130,6 +137,7 @@ export async function changeChannelMember(
     throw new TypeError("Invalid Mattermost channel member change.");
   }
   signal?.throwIfAborted();
+  const address = { channelId, userId };
   try {
     const applied =
       action.kind === "role"
