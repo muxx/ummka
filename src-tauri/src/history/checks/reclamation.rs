@@ -1,4 +1,4 @@
-use super::{ALICE, account};
+use super::{ALICE, BOB, account};
 use crate::history::{
     HistoryDatabase, HistoryError, HistoryOwner, filename,
     schema::{CREATE_OWNER, Migration},
@@ -52,11 +52,11 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     let alice = account(URL, ALICE);
     let mut existing = database(&root, URL)?;
     assert_eq!(
-        existing.retire(&alice, false),
+        existing.retire(&account(URL, BOB)),
         Err(HistoryError::OwnerConflict)
     );
     assert_eq!(existing.read(&previous, |tx| count(tx))?, ROWS);
-    existing.retire(&alice, true)?;
+    assert!(existing.retire(&alice)?);
     assert_eq!(
         existing.write(&previous, |_| Ok(())),
         Err(HistoryError::StaleOwner)

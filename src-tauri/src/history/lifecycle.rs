@@ -64,29 +64,20 @@ impl HistoryDatabase {
         Self::open(root, account.installation()).map(Some)
     }
 
-    pub(crate) fn retire_existing(
-        root: &Path,
-        account: &Account,
-        credential_exists: bool,
-    ) -> Result<(), HistoryError> {
+    /// Rotate the generation only if this installation already has a matching history owner.
+    pub(crate) fn retire_existing(root: &Path, account: &Account) -> Result<bool, HistoryError> {
         let Some(mut database) = Self::existing(root, account)? else {
-            return Ok(());
+            return Ok(false);
         };
-        database.retire(account, credential_exists)
+        database.retire(account)
     }
 
-    pub(super) fn retire(
-        &mut self,
-        account: &Account,
-        credential_exists: bool,
-    ) -> Result<(), HistoryError> {
-        if stored_owner(&self.connection)?.is_some() {
-            if !credential_exists {
-                return Err(HistoryError::OwnerConflict);
-            }
-            self.new_login(account)?;
+    pub(super) fn retire(&mut self, account: &Account) -> Result<bool, HistoryError> {
+        if stored_owner(&self.connection)?.is_none() {
+            return Ok(false);
         }
-        Ok(())
+        self.new_login(account)?;
+        Ok(true)
     }
 
     pub(crate) fn purge_account(root: &Path, account: &Account) -> Result<(), HistoryError> {

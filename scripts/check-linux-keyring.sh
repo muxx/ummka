@@ -34,6 +34,9 @@ if [ "$1" = reopen ]; then
 fi
 phase seed
 phase restore
+phase delete-item
+phase missing-item
+phase recover-owner
 (XDG_DATA_HOME="$XDG_DATA_HOME-second"; export XDG_DATA_HOME; phase separate-profile)
 ln -s "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR/profile-alias"
 (XDG_DATA_HOME="$XDG_RUNTIME_DIR/profile-alias"; export XDG_DATA_HOME; phase alias-profile)

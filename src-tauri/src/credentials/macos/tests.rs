@@ -150,12 +150,7 @@ fn check_one_process() {
             let _guard = super::super::desktop_write_guard(&store.writer).unwrap();
             let ids = store.account_ids(BASE).unwrap();
             super::super::allow_account(&first, &ids).unwrap();
-            HistoryDatabase::retire_existing(
-                store.private_root().unwrap(),
-                &first,
-                !ids.is_empty(),
-            )
-            .unwrap();
+            HistoryDatabase::retire_existing(store.private_root().unwrap(), &first).unwrap();
             println!("UMMKA_KEYCHAIN {phase}");
             // Exit at the boundary between independent stores, without running destructors.
             std::process::exit(0);

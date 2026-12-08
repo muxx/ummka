@@ -31,12 +31,50 @@ fn saved_session_process() {
         "restore" => tauri::async_runtime::block_on(async {
             let session = sessions.restore(BASE, USER).await.unwrap();
             let mut history = sessions.open_history(session).await.unwrap();
-            history.read(|_| Ok(())).unwrap();
+            history
+                .save_draft(USER, None, None, "draft before keyring removal")
+                .unwrap();
             assert!(matches!(
                 sessions.activate(BASE, OTHER, "other-user").await,
                 Err(TransportError::InstallationAccountConflict)
             ));
             sessions.activate(BASE, USER, "renewed").await.unwrap();
+        }),
+        "delete-item" => {
+            let store = store();
+            store
+                .keyring
+                .item(&account)
+                .unwrap()
+                .unwrap()
+                .delete()
+                .unwrap();
+        }
+        "missing-item" => tauri::async_runtime::block_on(async {
+            assert_eq!(sessions.current_account_id(BASE).await.unwrap(), None);
+            assert!(matches!(
+                sessions.restore(BASE, USER).await,
+                Err(TransportError::SessionUnavailable)
+            ));
+            assert!(matches!(
+                sessions.activate(BASE, OTHER, "other-account").await,
+                Err(TransportError::HistoryStorageUnavailable)
+            ));
+            assert_eq!(sessions.current_account_id(BASE).await.unwrap(), None);
+            assert!(sessions.restore(PEER, USER).await.is_ok());
+        }),
+        "recover-owner" => tauri::async_runtime::block_on(async {
+            sessions.activate(BASE, USER, "recovered").await.unwrap();
+            let session = sessions.restore(BASE, USER).await.unwrap();
+            let mut history = sessions.open_history(session).await.unwrap();
+            assert_eq!(
+                history.read_draft(USER, None).unwrap().message,
+                "draft before keyring removal"
+            );
+            assert!(matches!(
+                store().open_history(&account, &token("renewed")),
+                Err(CredentialError::SessionUnavailable)
+            ));
         }),
         "separate-profile" => tauri::async_runtime::block_on(async {
             assert_eq!(sessions.current_account_id(BASE).await.unwrap(), None);
@@ -50,7 +88,7 @@ fn saved_session_process() {
             );
         }),
         "alias-profile" => {
-            assert!(store().read(&account).unwrap().unwrap().secret() == b"renewed");
+            assert!(store().read(&account).unwrap().unwrap().secret() == b"recovered");
         }
         "conditional" => {
             let store = store();
@@ -58,7 +96,7 @@ fn saved_session_process() {
                 store.remove_matching(&account, &token("first")).unwrap(),
                 Removal::Superseded
             );
-            assert!(store.read(&account).unwrap().unwrap().secret() == b"renewed");
+            assert!(store.read(&account).unwrap().unwrap().secret() == b"recovered");
         }
         "race-a" | "race-b" => {
             let (id, peer) = if phase == "race-a" {
@@ -113,9 +151,11 @@ fn saved_session_process() {
         "remove" => {
             let store = store();
             assert_eq!(store.account_ids(RACE).unwrap().len(), 1);
-            assert!(store.read(&account).unwrap().unwrap().secret() == b"renewed");
+            assert!(store.read(&account).unwrap().unwrap().secret() == b"recovered");
             assert_eq!(
-                store.remove_matching(&account, &token("renewed")).unwrap(),
+                store
+                    .remove_matching(&account, &token("recovered"))
+                    .unwrap(),
                 Removal::Removed
             );
         }

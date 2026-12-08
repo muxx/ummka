@@ -232,7 +232,7 @@ mod tests {
         .unwrap();
         assert_eq!(other.read_command_catalog(A).unwrap(), None);
         let late = load(&mut old, A);
-        HistoryDatabase::retire_existing(root.path(), &current, true).unwrap();
+        HistoryDatabase::retire_existing(root.path(), &current).unwrap();
         let mut new = AccountHistory::open(root.path(), &current).unwrap();
         assert_eq!(old.read_command_catalog(A), Err(HistoryError::StaleOwner));
         assert_eq!(new.read_command_catalog(A).unwrap(), None);
