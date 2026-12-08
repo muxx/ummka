@@ -54,6 +54,7 @@ import "./frame.css";
 import "./message-metadata-link.css";
 
 export const ConversationPaneVisible = createContext(true);
+const uncoveredReadingAreas: readonly HTMLElement[] = [];
 
 type FrameLabels = {
   navigation: string;
@@ -106,6 +107,7 @@ type FrameProps = {
     content: ReactNode;
     collapse: () => void;
   };
+  readingObscured?: boolean;
   sidePanel?: ReactNode;
   standalonePanel?: boolean;
   language?: EntryLanguage;
@@ -228,6 +230,7 @@ export function ChannelsFrame({
   channelHeading,
   sidePanel,
   searchDrawer,
+  readingObscured = false,
   standalonePanel,
   language = "en",
   sidePanelHidden,
@@ -273,9 +276,10 @@ export function ChannelsFrame({
   );
   const searchOpen = Boolean(searchDrawer);
   const covered = searchOpen && screenSearch;
+  const authorPresenceVisible = !readingObscured && !covered;
   const [searchCoveredAreas, setSearchCoveredAreas] = useState<
     readonly HTMLElement[]
-  >([]);
+  >(uncoveredReadingAreas);
   const workspaceLock = covered
     ? { ...interactionLock, inert: true, "aria-hidden": true as const }
     : interactionLock;
@@ -880,7 +884,9 @@ export function ChannelsFrame({
               <ConversationPaneVisible value={conversationVisible}>
                 <MessagePresenceScope
                   value={
-                    !covered && conversationVisible ? searchCoveredAreas : false
+                    authorPresenceVisible && conversationVisible
+                      ? searchCoveredAreas
+                      : false
                   }
                 >
                   {children}
@@ -922,7 +928,7 @@ export function ChannelsFrame({
           >
             <MessagePresenceScope
               value={
-                !covered &&
+                authorPresenceVisible &&
                 !sidePanelHidden &&
                 (!compact || visiblePage === "details")
                   ? searchCoveredAreas
@@ -1007,7 +1013,8 @@ export function ChannelsFrame({
                 >
                   <MessagePresenceScope
                     value={
-                      !covered && (!compact || visiblePage === "thread")
+                      authorPresenceVisible &&
+                      (!compact || visiblePage === "thread")
                         ? searchCoveredAreas
                         : false
                     }
@@ -1036,7 +1043,11 @@ export function ChannelsFrame({
           collapse={searchDrawer.collapse}
         >
           <PublishedMentionProfiles value={mentions}>
-            {searchDrawer.content}
+            <MessagePresenceScope
+              value={readingObscured ? false : uncoveredReadingAreas}
+            >
+              {searchDrawer.content}
+            </MessagePresenceScope>
           </PublishedMentionProfiles>
         </SearchDrawerLayer>
       )}

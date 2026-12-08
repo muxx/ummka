@@ -80,7 +80,7 @@ function PresenceProbe({ label }: { label: string }) {
   return <span ref={target}>{label}</span>;
 }
 
-test("suspends message presence only while anchored search covers the conversation", () => {
+test("scopes author presence to reading areas that are visible", () => {
   vi.stubGlobal("innerWidth", 1180);
   vi.stubGlobal("innerHeight", 840);
   let width = 700;
@@ -109,6 +109,14 @@ test("suspends message presence only while anchored search covers the conversati
     width = 920;
     fireEvent(window, new Event("resize"));
     expect(view.getByText("Conversation").dataset.covered).toBe("false");
+    view.rerender(
+      <ChannelsFrame {...props} searchDrawer={searchDrawer} readingObscured />,
+    );
+    expect(view.getByText("Conversation").dataset.covered).toBe("true");
+    expect(view.getByText("Results").dataset.covered).toBe("true");
+    view.rerender(<ChannelsFrame {...props} searchDrawer={searchDrawer} />);
+    expect(view.getByText("Conversation").dataset.covered).toBe("false");
+    expect(view.getByText("Results").dataset.covered).toBe("false");
     width = 700;
     fireEvent(window, new Event("resize"));
     expect(view.getByText("Conversation").dataset.covered).toBe("true");

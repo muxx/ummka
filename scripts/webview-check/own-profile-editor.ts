@@ -459,7 +459,21 @@ export async function checkPostPresenceSetting(host: HTMLElement) {
   if (!old) throw Error("Missing signed account badge");
   const originalBounds = bounds();
   await checkSearch(true);
-  click(ui.getByRole("button", { name: "Settings" }));
+  const gear = ui.getByRole("button", { name: "Settings" });
+  click(gear);
+  const opened = await ui.findByRole("dialog", { name: "Settings" });
+  if (opened.getAttribute("data-presentation") === "screen") {
+    await waitFor(() => {
+      if (authorAvatar().portrait.hasAttribute("data-presence"))
+        throw Error("Full-screen Settings kept the covered author active");
+    });
+    click(within(opened).getByRole("button", { name: "Close" }));
+    await waitFor(() => {
+      if (!authorAvatar().portrait.hasAttribute("data-presence"))
+        throw Error("Author presence did not resume after closing Settings");
+    });
+    click(gear);
+  }
   const settings = within(await ui.findByRole("dialog", { name: "Settings" }));
   click(
     settings.queryByRole("tab", { name: "Display" }) ??

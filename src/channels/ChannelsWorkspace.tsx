@@ -5327,6 +5327,7 @@ export function ChannelsWorkspace({
     >
       <ChannelsFrame
         compact={compact}
+        readingObscured={isMobile && settingsOpen !== null}
         saveDrafts={saveUpdateDrafts}
         language={language}
         standalonePanel={
