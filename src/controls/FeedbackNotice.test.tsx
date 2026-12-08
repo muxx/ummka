@@ -98,7 +98,7 @@ test("a brief notice that updates its text takes priority over an older result",
   ).toBe(true);
 });
 
-test("a short gap leaves enough room to scroll a full touch action into view", () => {
+test("placement passes the full touch target size to the safe-area layout", () => {
   const viewport = document.documentElement;
   vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(275);
   render(
@@ -121,11 +121,29 @@ test("a short gap leaves enough room to scroll a full touch action into view", (
   Object.defineProperty(notice, "scrollHeight", { value: 80 });
   Object.defineProperty(retry, "offsetHeight", { value: 44 });
   fireEvent.scroll(card);
-  const top = Number.parseFloat(
-    viewport.style.getPropertyValue("--feedback-top"),
+  expect(viewport.style.getPropertyValue("--feedback-action-target")).toBe(
+    "44px",
   );
-  const bottom =
-    viewport.clientHeight -
-    Number.parseFloat(viewport.style.getPropertyValue("--feedback-inset"));
-  expect(bottom - top).toBe(44);
+  expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("239px");
+});
+
+test("a later confirmation leaves an error visible until its timer expires", async () => {
+  const notices = (shown: boolean) => (
+    <>
+      <FeedbackNotice tone="error" shown={shown} role="status">
+        Couldn’t copy the link.
+      </FeedbackNotice>
+      <FeedbackNotice role="status">This is the last result.</FeedbackNotice>
+    </>
+  );
+  const { rerender } = render(notices(true));
+  const error = screen.getByText("Couldn’t copy the link.");
+  const result = screen.getByText("This is the last result.");
+  expect(error.hasAttribute("data-feedback-covered")).toBe(false);
+  expect(result.hasAttribute("data-feedback-covered")).toBe(true);
+  expect(result.hasAttribute("aria-hidden")).toBe(false);
+  rerender(notices(false));
+  await waitFor(() =>
+    expect(result.hasAttribute("data-feedback-covered")).toBe(false),
+  );
 });

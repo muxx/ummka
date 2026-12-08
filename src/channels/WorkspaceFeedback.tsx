@@ -243,7 +243,11 @@ export function WorkspaceFeedback({
       </div>
       <div role="status" aria-atomic="true">
         {notice && (
-          <FeedbackNotice key={notice.sequence} shown={notice.shown}>
+          <FeedbackNotice
+            key={notice.sequence}
+            shown={notice.shown}
+            tone={notice.options.tone}
+          >
             {notice.options.check && (
               <svg
                 className="workspace-feedback-check"

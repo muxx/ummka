@@ -1,15 +1,41 @@
 :root {
+  --feedback-safe-top: max(8px, env(safe-area-inset-top));
   --feedback-bottom: max(16px, env(safe-area-inset-bottom));
 }
 .workspace-feedback {
-  --feedback-stack-bottom: max(
-    var(--feedback-bottom),
-    var(--feedback-inset, 0px)
+  --feedback-screen-height: var(--app-viewport-height, 100vh);
+  --feedback-available-height: max(
+    0px,
+    calc(
+      var(--feedback-screen-height) -
+      var(--feedback-safe-top) -
+      var(--feedback-bottom)
+    )
   );
-  --feedback-gap-height: calc(
-    var(--app-viewport-height, 100vh) -
-    var(--feedback-stack-bottom) -
-    max(var(--feedback-top, 8px), env(safe-area-inset-top))
+  /* The measured gap can be shorter than a button. Keep it scrollable inside the safe area. */
+  --feedback-min-height: min(
+    var(--feedback-available-height),
+    calc(
+      var(--feedback-action-target, 0px) +
+      var(--actionable-feedback-brief-space, 0px)
+    )
+  );
+  --feedback-stack-bottom: clamp(
+    var(--feedback-bottom),
+    var(--feedback-inset, 0px),
+    calc(
+      var(--feedback-screen-height) -
+      var(--feedback-safe-top) -
+      var(--feedback-min-height)
+    )
+  );
+  --feedback-gap-height: max(
+    var(--feedback-min-height),
+    calc(
+      var(--feedback-screen-height) -
+      var(--feedback-stack-bottom) -
+      max(var(--feedback-top, 8px), var(--feedback-safe-top))
+    )
   );
   position: fixed;
   z-index: 2;
@@ -94,7 +120,7 @@
   flex-wrap: wrap;
   max-width: min(32rem, calc(100vw - 32px));
   max-height: min(
-    max(45vh, 44px),
+    max(45vh, var(--feedback-action-target, 0px)),
     calc(
       var(--feedback-gap-height) -
       var(--actionable-feedback-brief-space, 0px)

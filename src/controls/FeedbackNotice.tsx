@@ -10,7 +10,6 @@ function feedbackGap(
   viewportBottom: number,
   actionHeight: number,
   briefHeight: number,
-  actionTarget: number,
 ) {
   const occupied: VerticalSpan[] = [];
   for (const control of controls) {
@@ -35,8 +34,7 @@ function feedbackGap(
   occupied.sort((a, b) => b.bottom - a.bottom);
 
   const gaps: VerticalSpan[] = [];
-  const lowerEdge = Math.max(8, viewportBottom - 16);
-  let bottom = lowerEdge;
+  let bottom = Math.max(8, viewportBottom - 16);
   for (const span of occupied) {
     if (bottom > span.bottom) gaps.push({ top: span.bottom, bottom });
     bottom = Math.min(bottom, span.top);
@@ -55,20 +53,7 @@ function feedbackGap(
       briefSpace &&
       height(gap) < Math.min(action, 44) + briefSpace,
   );
-  // Keep a full action visible when scrolling, even if the free gap is shorter.
-  const target = Math.min(actionTarget, lowerEdge - 8);
-  const actionBottom = Math.min(
-    lowerEdge,
-    Math.max(gap.bottom, gap.top + target),
-  );
-  return {
-    gap: {
-      top: Math.min(gap.top, actionBottom - target),
-      bottom: actionBottom,
-    },
-    paired,
-    briefSpace,
-  };
+  return { gap, paired, briefSpace };
 }
 
 const layouts = new WeakMap<Document, ReturnType<typeof windowFeedback>>();
@@ -82,7 +67,12 @@ function windowFeedback(document: Document) {
     let brief: HTMLElement | undefined;
     for (const notice of notices) {
       if (notice.hasAttribute("data-actionable")) action = notice;
-      else if (notice.dataset.shown !== "false") brief = notice;
+      else if (
+        notice.dataset.shown !== "false" &&
+        (notice.hasAttribute("data-feedback-error") ||
+          !brief?.hasAttribute("data-feedback-error"))
+      )
+        brief = notice;
     }
     if (!action && !brief) return;
     for (const notice of notices) {
@@ -103,21 +93,20 @@ function windowFeedback(document: Document) {
       brief
         ? Math.max(brief.scrollHeight, brief.getBoundingClientRect().height)
         : 0,
-      action
-        ? Math.max(
-            0,
-            ...Array.from(
-              action.querySelectorAll("button"),
-              (button) => button.offsetHeight,
-            ),
-          )
-        : 0,
     );
     root.style.setProperty("--feedback-inset", `${viewport - gap.bottom}px`);
     root.style.setProperty("--feedback-top", `${gap.top}px`);
     if (paired) root.setAttribute("data-paired-feedback", "");
     else root.removeAttribute("data-paired-feedback");
     if (action) {
+      const target = Math.max(
+        0,
+        ...Array.from(
+          action.querySelectorAll("button"),
+          (button) => button.offsetHeight,
+        ),
+      );
+      root.style.setProperty("--feedback-action-target", `${target}px`);
       root.style.setProperty(
         "--actionable-feedback-brief-space",
         `${paired ? 0 : briefSpace}px`,
@@ -127,6 +116,7 @@ function windowFeedback(document: Document) {
         `${action.getBoundingClientRect().height + 4}px`,
       );
     } else {
+      root.style.removeProperty("--feedback-action-target");
       root.style.removeProperty("--actionable-feedback-offset");
       root.style.removeProperty("--actionable-feedback-brief-space");
     }
@@ -186,6 +176,7 @@ function windowFeedback(document: Document) {
       document.removeEventListener("scroll", update, true);
       document.removeEventListener("load", update, true);
       root.style.removeProperty("--actionable-feedback-offset");
+      root.style.removeProperty("--feedback-action-target");
       root.style.removeProperty("--feedback-inset");
       root.style.removeProperty("--feedback-top");
       root.style.removeProperty("--actionable-feedback-brief-space");
@@ -201,12 +192,14 @@ export function FeedbackNotice({
   actions,
   shown,
   role,
+  tone,
 }: {
   children: ReactNode;
   label?: string;
   actions?: ReactNode;
   shown?: boolean;
   role?: "status" | "alert";
+  tone?: "error" | "success" | "info";
 }) {
   const ref = useCallback((element: HTMLElement | null) => {
     if (!element) return;
@@ -235,6 +228,7 @@ export function FeedbackNotice({
       ref={ref}
       className="workspace-feedback"
       data-shown={shown}
+      data-feedback-error={tone === "error" || undefined}
       aria-hidden={shown === false || undefined}
       role={role}
     >
