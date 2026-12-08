@@ -153,3 +153,9 @@
 .own-status-palette[data-short] .composer-emoji-scroll {
   min-block-size: 84px;
 }
+.own-status-palette .composer-emoji-picker__header {
+  flex-wrap: wrap;
+}
+.own-status-palette .composer-emoji-search {
+  flex-basis: 130px;
+}

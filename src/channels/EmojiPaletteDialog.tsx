@@ -42,9 +42,9 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
   const bounds = anchor.getBoundingClientRect();
   const above = bounds.top - top - margin - gap;
   const form = allowSheet ? null : anchor.closest("form");
-  const footer = form?.querySelector("footer");
-  const lowerEdge = footer
-    ? Math.min(bottom, footer.getBoundingClientRect().top)
+  const lowerControl = form?.querySelector(".own-status-date input, footer");
+  const lowerEdge = lowerControl
+    ? Math.min(bottom, lowerControl.getBoundingClientRect().top)
     : bottom;
   const heading = form?.closest("dialog")?.querySelector(":scope > header");
   const belowStart = heading
