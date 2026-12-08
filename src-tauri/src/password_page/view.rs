@@ -155,18 +155,38 @@ impl Page {
         scroll.add(&card);
         body.pack_start(&scroll, true, true, 0);
         let css = gtk::CssProvider::new();
-        let (background, variant) = match p.appearance {
-            Appearance::Dark => ("aurora-night.svg", Some("dark")),
-            Appearance::Light => ("aurora.svg", None),
-        };
-        let text_styles = if p.system_theme {
+        let style = root.style_context();
+        let dark = matches!(p.appearance, Appearance::Dark);
+        if dark {
+            style.add_class("night");
+        }
+        if p.system_theme {
+            let settings = root.settings().ok_or(OpenError::Unavailable)?;
+            let changed =
+                settings.connect_gtk_application_prefer_dark_theme_notify(move |settings| {
+                    if settings.is_gtk_application_prefer_dark_theme() {
+                        style.add_class("night");
+                    } else {
+                        style.remove_class("night");
+                    }
+                });
+            let changed = RefCell::new(Some(changed));
+            root.connect_destroy(move |_| {
+                if let Some(id) = changed.take() {
+                    settings.disconnect(id);
+                }
+            });
+        }
+        let desktop_controls = p.system_theme || p.high_contrast;
+        let text_styles = if desktop_controls {
             ""
         } else {
             ".dim-label { opacity: 0.75; } .error { color: mix(@theme_fg_color, @error_color, 0.6); }"
         };
         let styles = format!(
             r#"
-            #ummka-password-page {{ background: #336f78 url('resource:///ummka/entry/{background}') center / cover; }}
+            #ummka-password-page {{ background: #336f78 url('resource:///ummka/entry/aurora.svg') center / cover; }}
+            #ummka-password-page.night {{ background-image: url('resource:///ummka/entry/aurora-night.svg'); }}
             .password-card {{ background-color: @theme_bg_color; color: @theme_fg_color; border-radius: 16px; }}
             {text_styles}
             .password-back {{ color: white; }}
@@ -273,8 +293,9 @@ impl Page {
         row.add(&cancel);
         row.add(&submit);
         panel.add(&row);
-        if !p.system_theme {
+        if !desktop_controls {
             // GTK ships both Adwaita variants. Desktop themes may ship just one.
+            let variant = dark.then_some("dark");
             let theme =
                 gtk::CssProvider::named("Adwaita", variant).ok_or(OpenError::Unavailable)?;
             apply_widget_theme(root.upcast_ref(), &theme);

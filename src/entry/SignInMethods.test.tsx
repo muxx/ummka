@@ -207,6 +207,7 @@ linux(
         loginLabel: "Email or username",
         appearance: "dark",
         systemTheme: false,
+        highContrast: false,
         language: "en",
         ldapOnly: false,
       },
@@ -276,7 +277,7 @@ linux(
     fireEvent.click(screen.getByRole("button", { name: "Email or username" }));
     await waitFor(() =>
       expect(present).toHaveBeenLastCalledWith(
-        expect.objectContaining({ systemTheme: true }),
+        expect.objectContaining({ systemTheme: false, highContrast: true }),
         expect.any(Function),
       ),
     );

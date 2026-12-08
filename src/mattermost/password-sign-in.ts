@@ -9,6 +9,7 @@ type Presentation = {
   ldapOnly: boolean;
   appearance: PaletteMode;
   systemTheme: boolean;
+  highContrast: boolean;
   language: EntryLanguage;
 };
 

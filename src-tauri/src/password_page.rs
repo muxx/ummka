@@ -57,6 +57,7 @@ pub(super) struct Presentation {
     login_label: String,
     appearance: Appearance,
     system_theme: bool,
+    high_contrast: bool,
     ldap_only: bool,
     language: Language,
 }
