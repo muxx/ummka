@@ -13952,6 +13952,16 @@ test.each([false, true])(
   },
 );
 
+function flatModerationAnchor(replyCount: number) {
+  return {
+    postId: root.id,
+    channelId: general,
+    rootId: null,
+    replyCount,
+    post: { ...localRoot(), userId: foreign, threadSummary: undefined },
+  };
+}
+
 test.each([1, 0])(
   "moderation checks the signed reply count %s before deleting a root in the flat timeline",
   async (replyCount) => {
@@ -13979,19 +13989,7 @@ test.each([1, 0])(
     expect(confirm.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(confirm);
     expect(account.deletePublishedPost).not.toHaveBeenCalled();
-    await act(async () =>
-      pending.resolve({
-        postId: root.id,
-        channelId: general,
-        rootId: null,
-        replyCount,
-        post: {
-          ...localRoot(),
-          userId: foreign,
-          threadSummary: undefined,
-        },
-      }),
-    );
+    await act(async () => pending.resolve(flatModerationAnchor(replyCount)));
     if (replyCount)
       await dialog.findByText(/1 reply in the thread will be deleted/);
     else
@@ -14017,17 +14015,10 @@ test("moderation refreshes a flat reply count after live additions and deletions
     rootAuthor: foreign,
     directoryPermissions: ["delete_others_posts"],
   });
-  const signedCount = (replyCount: number) => ({
-    postId: root.id,
-    channelId: general,
-    rootId: null,
-    replyCount,
-    post: { ...localRoot(), userId: foreign, threadSummary: undefined },
-  });
-  const afterAdd = deferred<ReturnType<typeof signedCount>>();
-  const afterRemoval = deferred<ReturnType<typeof signedCount>>();
+  const afterAdd = deferred<ReturnType<typeof flatModerationAnchor>>();
+  const afterRemoval = deferred<ReturnType<typeof flatModerationAnchor>>();
   account.readPostAnchor
-    .mockResolvedValueOnce(signedCount(1))
+    .mockResolvedValueOnce(flatModerationAnchor(1))
     .mockReturnValueOnce(afterAdd.promise)
     .mockReturnValueOnce(afterRemoval.promise);
   account.deletePublishedPost.mockResolvedValue(undefined);
@@ -14062,11 +14053,11 @@ test("moderation refreshes a flat reply count after live additions and deletions
     }),
   );
   await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(3));
-  await act(async () => afterAdd.resolve(signedCount(2)));
+  await act(async () => afterAdd.resolve(flatModerationAnchor(2)));
   expect(confirm.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(confirm);
   expect(account.deletePublishedPost).not.toHaveBeenCalled();
-  await act(async () => afterRemoval.resolve(signedCount(1)));
+  await act(async () => afterRemoval.resolve(flatModerationAnchor(1)));
   await dialog.findByText(/1 reply in the thread will be deleted/);
   expect(confirm.getAttribute("aria-disabled")).toBeNull();
   fireEvent.click(confirm);
@@ -14075,6 +14066,113 @@ test("moderation refreshes a flat reply count after live additions and deletions
     expect.any(AbortSignal),
   );
 });
+
+test("moderation refreshes the flat warning after a reply arrives during a refused deletion", async () => {
+  const account = mount(false, true, {
+    rootAuthor: foreign,
+    directoryPermissions: ["delete_others_posts"],
+  });
+  const deletion = deferred<void>();
+  const count = deferred<ReturnType<typeof flatModerationAnchor>>();
+  account.readPostAnchor
+    .mockResolvedValueOnce(flatModerationAnchor(1))
+    .mockReturnValueOnce(count.promise);
+  account.deletePublishedPost
+    .mockReturnValueOnce(deletion.promise)
+    .mockResolvedValueOnce(undefined);
+  await invokeOwnAction(root.message, "Delete");
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Delete message?" }),
+  );
+  await dialog.findByText(/1 reply in the thread will be deleted/);
+  const confirm = dialog.getByRole("button", { name: "Delete" });
+  fireEvent.click(confirm);
+  act(() =>
+    account.notifyChannelHistoryChanged(general, undefined, [
+      {
+        ...localRoot(),
+        kind: "save",
+        id: "k".repeat(26),
+        rootId: root.id,
+        message: "A reply arrived while the deletion was pending",
+        threadSummary: undefined,
+      },
+    ]),
+  );
+  expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    deletion.reject(
+      new ResponseError(
+        Response.json(
+          {
+            id: "permission",
+            status_code: 403,
+          },
+          { status: 403 },
+        ),
+      ),
+    ),
+  );
+  await dialog.findByText(/Checking how many replies/);
+  fireEvent.click(confirm);
+  expect(account.deletePublishedPost).toHaveBeenCalledTimes(1);
+  await act(async () => count.resolve(flatModerationAnchor(2)));
+  await dialog.findByText(/2 replies in the thread will be deleted/);
+  fireEvent.click(confirm);
+  expect(account.deletePublishedPost).toHaveBeenCalledTimes(2);
+});
+
+test.each([false, true])(
+  "moderation uses the current signed count after checking an unconfirmed flat deletion (interrupted: %s)",
+  async (interrupted) => {
+    const account = mount(false, true, {
+      rootAuthor: foreign,
+      directoryPermissions: ["delete_others_posts"],
+    });
+    const checked = deferred<ReturnType<typeof flatModerationAnchor>>();
+    const newer = deferred<ReturnType<typeof flatModerationAnchor>>();
+    account.readPostAnchor
+      .mockResolvedValueOnce(flatModerationAnchor(1))
+      .mockReturnValueOnce(checked.promise)
+      .mockReturnValueOnce(newer.promise);
+    account.deletePublishedPost
+      .mockRejectedValueOnce(new TypeError("Lost response"))
+      .mockResolvedValueOnce(undefined);
+    await invokeOwnAction(root.message, "Delete");
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Delete message?" }),
+    );
+    await dialog.findByText(/1 reply in the thread will be deleted/);
+    fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+    fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+    if (interrupted)
+      act(() =>
+        account.notifySourceChanged(general, {
+          kind: "deleted",
+          postId: reply.id,
+          rootId: root.id,
+        }),
+      );
+    await act(async () => checked.resolve(flatModerationAnchor(2)));
+    if (interrupted) {
+      await dialog.findByText(/Checking how many replies/);
+      expect(
+        dialog.queryByText(/2 replies in the thread will be deleted/),
+      ).toBeNull();
+      fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+      expect(account.deletePublishedPost).toHaveBeenCalledTimes(1);
+      await act(async () => newer.resolve(flatModerationAnchor(1)));
+    }
+    await dialog.findByText(
+      interrupted
+        ? /1 reply in the thread will be deleted/
+        : /2 replies in the thread will be deleted/,
+    );
+    expect(account.readPostAnchor).toHaveBeenCalledTimes(interrupted ? 3 : 2);
+    fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+    expect(account.deletePublishedPost).toHaveBeenCalledTimes(2);
+  },
+);
 
 test("moderation preserves an attachment observed by the flat deletion confirmation", async () => {
   const account = mount(false, true, {
@@ -14091,6 +14189,7 @@ test("moderation preserves an attachment observed by the flat deletion confirmat
   };
   const pending = deferred<Awaited<ReturnType<Connection["readPostAnchor"]>>>();
   account.readPostAnchor.mockReturnValueOnce(pending.promise);
+  Object.assign(account.accountConnection, { saveMessageFile: vi.fn() });
   await invokeOwnAction(root.message, "Edit");
   const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Edit message",
@@ -14118,6 +14217,14 @@ test("moderation preserves an attachment observed by the flat deletion confirmat
   expect(edit.value).toBe("");
   expect(document.activeElement).toBe(edit);
   if (!edit.form) throw Error("Missing inline editor");
+  const editor = within(edit.form);
+  const attachment = editor.getByRole<HTMLButtonElement>("button", {
+    name: "new.txt",
+  });
+  expect(attachment.disabled).toBe(false);
+  expect(editor.queryByRole("button", { name: "Remove new.txt" })).toBeNull();
+  fireEvent.click(attachment);
+  fireEvent.click(await editor.findByRole("button", { name: "Close" }));
   account.editPublishedPostMessage.mockResolvedValue({
     ...revision,
     kind: "save",

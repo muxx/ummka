@@ -197,8 +197,18 @@ export function OwnPostInlineEditor({
       fileView?.syncFailed ||
       fileView?.files.some(({ upload }) => upload.kind !== "ready"),
   );
-  const retained = fileView?.retainedFileIds ?? postFileIds(form.post);
-  const [metadata, setMetadata] = useState(form.post.attachments?.files ?? []);
+  const attachmentPost = actions.controls(form.post).own
+    ? form.post
+    : (actions.availablePost(form.post) ?? form.post);
+  const retained = fileView?.retainedFileIds ?? postFileIds(attachmentPost);
+  const [fileReading, setFileReading] = useState<{
+    post: LocalPost;
+    files: Awaited<ReturnType<WorkspaceConnection["readPostFiles"]>>;
+  }>();
+  const metadata =
+    fileReading?.post === attachmentPost
+      ? fileReading.files
+      : (attachmentPost.attachments?.files ?? []);
   const hidden = form.kind === "delete";
   const canPasteImage = !!(
     files &&
@@ -236,17 +246,24 @@ export function OwnPostInlineEditor({
       control.setSelectionRange(control.value.length, control.value.length);
   }, [focus, hidden, takeEditFocus]);
   useEffect(() => {
-    const known = new Set(post.attachments?.files?.map(({ id }) => id));
-    if (postFileIds(post).every((id) => known.has(id))) return;
+    const known = new Set(
+      attachmentPost.attachments?.files?.map(({ id }) => id),
+    );
+    if (postFileIds(attachmentPost).every((id) => known.has(id))) return;
     const controller = new AbortController();
-    void readFiles(post.channelId, post.id, controller.signal).then(
+    void readFiles(
+      attachmentPost.channelId,
+      attachmentPost.id,
+      controller.signal,
+    ).then(
       (rows) => {
-        if (!controller.signal.aborted) setMetadata(rows);
+        if (!controller.signal.aborted)
+          setFileReading({ post: attachmentPost, files: rows });
       },
       () => {},
     );
     return () => controller.abort();
-  }, [post, readFiles]);
+  }, [attachmentPost, readFiles]);
   useEffect(() => {
     if (!files) return;
     function focused() {
@@ -512,7 +529,7 @@ export function OwnPostInlineEditor({
                 <RetainedFile
                   key={id}
                   id={id}
-                  post={form.post}
+                  post={attachmentPost}
                   file={metadata.find((item) => item.id === id)}
                   language={language}
                   remove={
@@ -853,7 +870,12 @@ function OwnPostDialog({
       attachmentExcerpt(latest.attachments, language));
   const count = latest.threadSummary?.replyCount ?? form.deletionReplyCount;
   const checkingCount =
-    root && allowDelete && !rights.own && count === undefined;
+    root &&
+    allowDelete &&
+    !rights.own &&
+    count === undefined &&
+    !form.busy &&
+    !held;
   const countRevision = form.deletionReplyRevision ?? 0;
   const [failedRevision, setFailedRevision] = useState<number | null>(null);
   const countFailed = failedRevision === countRevision;
