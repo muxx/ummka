@@ -12,6 +12,7 @@
   "knip": {
     "entry": [
       "scripts/check-linux-entry-form.js",
+      "src-tauri/src/rest_ipc/tests/linux_draft_picker.js",
       "scripts/webview-check/check.ts",
       "scripts/webview-check/reaction-surface-fixture.tsx",
       "scripts/contract/compatibility/*.ts"

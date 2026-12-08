@@ -11,7 +11,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../vendor/mattermost/index.js";
 import { App } from "./App";
-import { isMobile } from "./build-platform";
+import { isAndroid, isMobile } from "./build-platform";
 import { emptyNavigationDrafts } from "./channels/navigation-drafts.test-utils.ts";
 import * as privateSystem from "./channels/PrivateSystemMessages.tsx";
 import { workspaceCommandModifier } from "./channels/workspace-dom.test-utils.ts";
@@ -520,28 +520,43 @@ test("Back cancels a saved server even in the first visible frame", async () => 
   ).toBeNull();
 });
 
-test("allows switching away from a slow saved server and ignores its delayed profile", async () => {
-  launch.mockResolvedValue({
-    status: "sign_in_required",
-    serverUrl: origin,
-    installations: [origin],
-  });
-  let finish!: (value: typeof profile) => void;
-  inspect.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  render(<App language="en" />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Change server address" }),
-  );
-  expect(inspect.mock.calls[0][1]?.aborted).toBe(true);
-  await act(async () => finish(profile));
-  expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe(origin);
-  expect(screen.queryByRole("heading", { name: "Sign in again" })).toBeNull();
-});
+test.each(
+  isAndroid ? ["button", "Escape", "system Back"] : ["button", "Escape"],
+)(
+  "%s cancels a slow saved server and ignores its delayed profile",
+  async (action) => {
+    launch.mockResolvedValue({
+      status: "sign_in_required",
+      serverUrl: origin,
+      installations: [origin],
+    });
+    let finish!: (value: typeof profile) => void;
+    inspect.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<App language="en" />);
+    const back = await screen.findByRole("button", {
+      name: "Change server address",
+    });
+    if (action === "button") fireEvent.click(back);
+    else if (action === "Escape")
+      expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(false);
+    else {
+      expect(nativeBack).toBeTypeOf("function");
+      act(() => nativeBack?.());
+    }
+    expect(inspect.mock.calls[0][1]?.aborted).toBe(true);
+    await act(async () => finish(profile));
+    const address = screen.getByRole<HTMLInputElement>("textbox");
+    expect(address.value).toBe(origin);
+    expect(address.readOnly).toBe(false);
+    expect(document.activeElement).toBe(address);
+    expect(screen.queryByRole("heading", { name: "Sign in again" })).toBeNull();
+  },
+);
 function offlineWorkspace() {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   launch.mockResolvedValue({

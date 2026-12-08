@@ -1,8 +1,10 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { TimelinePost } from "./TimelinePost.tsx";
+import { timelinePostPresentation } from "./use-own-published-post.ts";
 
 const reply: LocalPost = {
   id: "r".repeat(26),
@@ -31,6 +33,106 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+test.each([false, true])(
+  "opens a confirmed channel mention from a post (inThread=%s)",
+  async (inThread) => {
+    const post = {
+      ...reply,
+      rootId: inThread ? reply.rootId : null,
+      message:
+        "Напишите в ~Release-notes~. Остальное ~unknown, ~release-notes\\-archive, ~~release-notes~~, `~release-notes`, \\~release-notes и [~release-notes](https://example.test/guide). Ещё ~release\\-notes и ~release-notes:сегодня. Также ~~obsolete~~~release-notes.\n\n~~Review `a~~~release-notes` before merging~~",
+    };
+    const open = vi.fn();
+    const serverUrl = "https://chat.example.test/workspace";
+    const time = new Intl.DateTimeFormat("ru", { timeZone: "UTC" });
+    const view = (row: LocalPost) => (
+      <PublishedLinkNavigation.Provider value={{ serverUrl, open }}>
+        <TimelinePost
+          post={row}
+          author={() => ({ name: "Vera" })}
+          inThread={inThread}
+          locale="ru"
+          time={time}
+          titleDate={time}
+        />
+      </PublishedLinkNavigation.Provider>
+    );
+    const ui = render(view(post));
+    expect(ui.queryByRole("link", { name: "~Релизы" })).toBeNull();
+    ui.rerender(
+      view({
+        ...post,
+        channelMentions: {
+          "release-notes": { displayName: "Релизы", teamName: "other-team" },
+        },
+      }),
+    );
+    const links = ui.getAllByRole("link", { name: "~Релизы" });
+    const [link] = links;
+    const href = `${serverUrl}/other-team/channels/release-notes`;
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      href,
+      href,
+      href,
+      href,
+    ]);
+    expect(links[2].nextSibling?.textContent).toBe(":сегодня. Также ");
+    expect(links[3].previousSibling).toBe(
+      ui.getByText("obsolete", { selector: "del" }),
+    );
+    expect(link.nextSibling?.textContent).toBe(
+      "~. Остальное ~unknown, ~release-notes-archive, ",
+    );
+    expect(ui.container.querySelector("del")?.textContent).toBe(
+      "release-notes",
+    );
+    expect(
+      ui.getByRole("link", { name: "~release-notes" }).getAttribute("href"),
+    ).toBe("https://example.test/guide");
+    expect(ui.container.querySelector("code")?.textContent).toBe(
+      "~release-notes",
+    );
+    expect(
+      ui.getByText("a~~~release-notes", { selector: "code" }).closest("del")
+        ?.textContent,
+    ).toBe("Review a~~~release-notes before merging");
+    link.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(open).toHaveBeenCalledExactlyOnceWith(href, link);
+    ui.rerender(view({ ...post, channelMentions: {} }));
+    expect(ui.queryByRole("link", { name: "~Релизы" })).toBeNull();
+  },
+);
+
+test("an own edit keeps its presented body and uses the newer confirmed channel mentions", () => {
+  const post = {
+    ...reply,
+    message: "Ask in ~general.",
+    editAt: reply.updateAt,
+  };
+  const edit = {
+    ...post,
+    channelMentions: {
+      general: { displayName: "General", teamName: "workspace" },
+    },
+    channelMentionsObservation: "19",
+  };
+  const stored = {
+    ...post,
+    editAt: 0,
+    channelMentions: {},
+    channelMentionsObservation: "21",
+  };
+  const own = {
+    form: null,
+    readings: new Map([[post.id, { kind: "post" as const, post: edit }]]),
+  };
+  const presented = timelinePostPresentation(stored, own, "thread").post;
+  expect(presented.editAt).toBe(edit.editAt);
+  expect(presented).toHaveProperty("channelMentions", {});
+  expect(presented).toHaveProperty("channelMentionsObservation", "21");
 });
 
 test.each([

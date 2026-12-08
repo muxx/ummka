@@ -5,7 +5,11 @@ import type {
   PostsApi,
 } from "../../vendor/mattermost/index.js";
 import { channelHistoryPage } from "./channel-history-page.ts";
-import type { ChannelPostChange } from "./channel-post-records.ts";
+import {
+  attachChannelMentionSnapshot,
+  type ChannelMentionSnapshots,
+  type ChannelPostChange,
+} from "./channel-post-records.ts";
 import {
   assembleFocusedHistory,
   readFocusedNeighbors,
@@ -42,7 +46,11 @@ interface ChannelHistoryWriter {
     load: number,
     page: ReturnType<typeof channelHistoryPage>,
   ): Promise<
-    ChannelRefreshResult & { confirmed: string[]; withheld?: string[] }
+    ChannelRefreshResult & {
+      confirmed: string[];
+      withheld?: string[];
+      channelMentionSnapshots?: ChannelMentionSnapshots;
+    }
   >;
   cancel(load: number): Promise<void>;
 }
@@ -192,9 +200,14 @@ export async function refreshChannelHistory(
       throw signal.reason;
     }
     const { page, source } = snapshot;
-    const { confirmed, withheld, ...result } = await writer.store(load, page);
+    const { confirmed, withheld, channelMentionSnapshots, ...result } =
+      await writer.store(load, page);
     const accepted = new Set(confirmed);
-    const changes = page.changes.filter((change) => accepted.has(change.id));
+    const changes = page.changes
+      .filter((change) => accepted.has(change.id))
+      .map((change) =>
+        attachChannelMentionSnapshot(change, channelMentionSnapshots),
+      );
     if (!signal?.aborted && changes.length && observePosts)
       observePosts(currentPosts(changes, source));
     const forward =

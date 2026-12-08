@@ -9,6 +9,7 @@ import {
   type Post,
   PostsApi,
   ResponseError,
+  type UpdateUserCustomStatusRequest,
   UserNotifyPropsFromJSON,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
@@ -144,8 +145,12 @@ import {
   type PostEventWrite,
 } from "./channel-post-event-history.ts";
 import {
+  attachChannelMentionSnapshot,
+  type ChannelMentionSnapshots,
+  type ChannelPostChange as CommittedPostChange,
   channelPostChange,
   type PostAcknowledgements,
+  type StoredChannelMentions,
   type StoredPostReminder,
 } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
@@ -241,6 +246,10 @@ import {
   type ExpectedChannelMembership,
   readOwnChannelMembership,
 } from "./own-channel-membership.ts";
+import {
+  readOwnCustomStatus,
+  writeOwnCustomStatus,
+} from "./own-custom-status.ts";
 import {
   assertOwnPostTarget,
   ConfirmedPostHistoryError,
@@ -1120,14 +1129,22 @@ export async function openAccountRestConnection(
       const { previewAccess, ...result } = await invoke<
         {
           previewAccess?: CheckedThreadPreviews;
-        } & Result & { confirmed: string[]; withheld?: string[] }
+        } & Result & {
+            confirmed: string[];
+            withheld?: string[];
+            channelMentionSnapshots?: ChannelMentionSnapshots;
+          }
       >("store_channel_history_page", {
         rid,
         load,
         page: previews.length ? { ...page, mountedPreviews: previews } : page,
       });
       if (previewAccess) historyChanges.publishPreviews(previewAccess);
-      return result as Result & { confirmed: string[]; withheld?: string[] };
+      return result as Result & {
+        confirmed: string[];
+        withheld?: string[];
+        channelMentionSnapshots?: ChannelMentionSnapshots;
+      };
     },
     cancel: async (load: number) => {
       try {
@@ -1197,25 +1214,33 @@ export async function openAccountRestConnection(
     readAndPublishPostReactions,
     accountLifetime.signal,
   );
-  function historyChangesForNotice(
-    changes: readonly ReturnType<typeof channelPostChange>[],
-  ) {
+  function historyChangesForNotice(changes: readonly CommittedPostChange[]) {
     // Readers get the committed SQLite observations even if REST responses crossed.
     return changes.map((change) => {
       if (
         change.kind === "remove" ||
         (change.reactions === undefined &&
           change.acknowledgements === undefined &&
+          (change.channelMentions === undefined ||
+            change.channelMentionsObservation !== undefined) &&
           change.reminderTarget === undefined)
       )
         return change;
       const {
         reactions: _reactions,
         acknowledgements: _acknowledgements,
+        channelMentions: _channelMentions,
+        channelMentionsObservation: _channelMentionsObservation,
         reminderTarget: _reminderTarget,
         ...post
       } = change;
-      return post;
+      return {
+        ...post,
+        ...(change.channelMentionsObservation !== undefined && {
+          channelMentions: change.channelMentions,
+          channelMentionsObservation: change.channelMentionsObservation,
+        }),
+      };
     });
   }
   let latestPolicyRead: symbol | undefined;
@@ -2395,7 +2420,14 @@ export async function openAccountRestConnection(
             changes,
           });
           const accepted = new Set(stored.confirmed);
-          const confirmed = changes.filter((post) => accepted.has(post.id));
+          const confirmed = changes
+            .filter((post) => accepted.has(post.id))
+            .map((post) =>
+              attachChannelMentionSnapshot(
+                post,
+                stored.channelMentionSnapshots,
+              ),
+            );
           if (
             stored.kind === "superseded" ||
             (!accepted.has(rootId) && !stored.newerBodies?.[rootId])
@@ -2432,7 +2464,7 @@ export async function openAccountRestConnection(
             cardRevision?: CardRevision;
             reactionObservation?: string;
             acknowledgements?: PostAcknowledgements;
-          } & Partial<StoredPostReminder> => {
+          } & Partial<StoredPostReminder & StoredChannelMentions> => {
             const snapshot = stored.cards[index];
             const reactions = stored.reactions[index];
             const winner = stored.newerBodies?.[post.id];
@@ -2452,6 +2484,7 @@ export async function openAccountRestConnection(
               reactions: reactions?.reactions,
               reactionObservation: reactions?.observation,
               acknowledgements: stored.acknowledgements[index] ?? undefined,
+              ...stored.channelMentionSnapshots?.[post.id],
               ...(current.type === "reminder" && stored.reminders?.[index]),
               cards: snapshot?.cards,
               cardRevision: snapshot
@@ -2559,7 +2592,7 @@ export async function openAccountRestConnection(
                 changed: boolean;
                 cards: CardSnapshot | null;
                 acknowledgements: PostAcknowledgements | null;
-              } & Partial<StoredPostReminder>)
+              } & Partial<StoredPostReminder & StoredChannelMentions>)
           >("finish_cached_post_observation", {
             rid,
             load,
@@ -2570,6 +2603,7 @@ export async function openAccountRestConnection(
               updateAt: post.updateAt,
               displayPriority: post.displayPriority,
               aiAttribution: post.aiAttribution,
+              channelMentions: post.channelMentions,
               ...(post.channelEvent && { channelEvent: post.channelEvent }),
               ...(post.threadSummary && {
                 eventReplyCount: post.threadSummary.replyCount,
@@ -2602,6 +2636,10 @@ export async function openAccountRestConnection(
                   ...post,
                   cards: accepted.cards?.cards,
                   acknowledgements: accepted.acknowledgements ?? undefined,
+                  channelMentions:
+                    accepted.channelMentions ?? post.channelMentions,
+                  channelMentionsObservation:
+                    accepted.channelMentionsObservation,
                   ...(post.type === "reminder" && {
                     reminderTarget: accepted.reminderTarget,
                     reminderObservation: accepted.reminderObservation,
@@ -3012,6 +3050,25 @@ export async function openAccountRestConnection(
     },
     readPostDestination(postId: string, signal?: AbortSignal) {
       return readWhileOpen(() => readPostDestination(posts, postId, signal));
+    },
+    readOwnCustomStatus(signal?: AbortSignal) {
+      return withAccountLifetime(async (active) => {
+        const result = await readStatusPeople(
+          () => readOwnCustomStatus(config, userId, active),
+          (read) => [read.person],
+          active,
+        );
+        return result.status;
+      }, signal);
+    },
+    writeOwnCustomStatus(
+      value: UpdateUserCustomStatusRequest | null,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) => writeOwnCustomStatus(config, value, active),
+        signal,
+      );
     },
     patchOwnProfileFields(changes: OwnProfilePatch, signal?: AbortSignal) {
       return withAccountLifetime(

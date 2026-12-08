@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+mod linux_draft_picker;
+
 use super::*;
 use crate::ipc_test::{LOCAL, invoke, sibling};
 use serde_json::{Value, json};
@@ -326,7 +329,7 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
         .unwrap();
     let main = window.as_ref();
     let sibling = sibling(main);
-    #[cfg(any(target_os = "android", target_os = "macos"))]
+    #[cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))]
     let file_draft = json!({"channelId":"a".repeat(26),"rootId":null});
     let schedule_address = json!({"channelId":"a".repeat(26),"rootId":null});
     let reserve_schedule = json!({
@@ -506,7 +509,7 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 "close_post_edit_files",
                 json!({"rid":0,"workspace":0,"draft":{"channelId":"a".repeat(26),"edit":{"postId":"b".repeat(26),"owner":"00000000-0000-0000-0000-000000000000"}}}),
             ),
-            #[cfg(any(target_os = "android", target_os = "macos"))]
+            #[cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))]
             (
                 "choose_draft_files",
                 json!({"rid":0,"workspace":0,"draft":file_draft,"policy":{"kind":"allowed","maxFileBytes":"10"}}),

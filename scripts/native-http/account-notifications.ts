@@ -182,6 +182,13 @@ export function accountNotificationFixture() {
       res.end(JSON.stringify({ id: user, nickname, notify_props: props }));
       return true;
     }
+    if (req.url === me + "/status/custom") {
+      assert.equal(nickname, "Paused");
+      assert.ok(req.method === "PUT" || req.method === "DELETE");
+      req.resume();
+      res.end(JSON.stringify({ status: "OK" }));
+      return true;
+    }
     assert.equal(req.url, me + "/patch");
     assert.equal(req.method, "PUT");
     if (refuse) {

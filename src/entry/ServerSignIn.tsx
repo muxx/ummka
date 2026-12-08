@@ -231,7 +231,21 @@ export function ServerSignIn({
           ? backFromAdd
           : null
       : null;
-  useWorkspaceBack(false, backToServers);
+  const back =
+    step.name === "checking" && step.restoring && !link
+      ? {
+          label: text.back,
+          activate: () => {
+            active.current?.abort();
+            active.current = null;
+            returnToField.current = true;
+            setStep({ name: "address" });
+          },
+        }
+      : backToServers
+        ? { label: text.backToServers, activate: backToServers }
+        : undefined;
+  useWorkspaceBack(false, back?.activate ?? null);
   if (step.name === "servers") {
     return (
       <SavedServerPicker
@@ -318,21 +332,7 @@ export function ServerSignIn({
           />
         )
       }
-      back={
-        step.name === "checking" && step.restoring && !link
-          ? {
-              label: text.back,
-              activate: () => {
-                active.current?.abort();
-                active.current = null;
-                returnToField.current = true;
-                setStep({ name: "address" });
-              },
-            }
-          : backToServers
-            ? { label: text.backToServers, activate: backToServers }
-            : undefined
-      }
+      back={back}
     >
       <h1
         className={picker ? "entry-address-title" : undefined}
