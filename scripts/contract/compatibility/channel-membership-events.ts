@@ -80,6 +80,11 @@ export async function checkChannelMembershipEvents(
     api(subject).updateChannelMemberSchemeRoles(roles(true)),
     (error) => error instanceof ResponseError && error.response.status === 403,
   );
+  const denied = await membership();
+  assert.equal(denied.schemeUser, initial.schemeUser);
+  assert.equal(denied.schemeGuest, initial.schemeGuest);
+  assert.equal(denied.schemeAdmin, initial.schemeAdmin);
+  assert.equal(denied.explicitRoles, initial.explicitRoles);
   for (const schemeAdmin of [true, false]) {
     const confirmation = await api(observer).updateChannelMemberSchemeRolesRaw(
       roles(schemeAdmin),
