@@ -539,7 +539,7 @@ export async function openAccountRestConnection(
     const active = accountSignal(signal);
     return readWhileOpen(() => read(active), active);
   }
-  function runChannelMemberRequest<T>(
+  function runAccountRequest<T>(
     run: (active: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
   ) {
@@ -1624,19 +1624,26 @@ export async function openAccountRestConnection(
       const result = await read(confirm);
       confirm(people(result));
       if (requiresGrant.size) {
-        const active = accountSignal(signal);
-        try {
-          await reconcileReadScopes(
-            active,
-            [...requiresGrant].map((id) =>
-              readAccountRecipient({ kind: "user-id", id }, active),
-            ),
-          );
-          active.throwIfAborted();
-        } catch (error) {
-          active.throwIfAborted();
-          if (typeof directoryProblem(error) === "string") throw error;
-        }
+        const reconciliation = new AbortController();
+        const owners = [accountLifetime.signal, reconciliation.signal];
+        if (signal) owners.push(signal);
+        await withAbortSignals(owners, async (active) => {
+          try {
+            await reconcileReadScopes(
+              active,
+              [...requiresGrant].map((id) =>
+                readSignedRecipient({ kind: "user-id", id }, active),
+              ),
+            );
+            active.throwIfAborted();
+          } catch (error) {
+            active.throwIfAborted();
+            if (typeof directoryProblem(error) === "string") throw error;
+          } finally {
+            // Session loss can finish reconciliation before sibling reads.
+            reconciliation.abort();
+          }
+        });
       }
       return result;
     } finally {
@@ -1815,35 +1822,41 @@ export async function openAccountRestConnection(
     }
   }
 
+  function readSignedRecipient(
+    target: ConversationRecipientTarget,
+    active: AbortSignal,
+    includeCardDetails = false,
+  ) {
+    return readConversationRecipient(
+      new UsersApi(config),
+      target,
+      readSavedProfiles,
+      active,
+      async (id, read): Promise<ChannelProfile | null> => {
+        await refreshAccountProfiles({ exactId: id }, active, async () => {
+          const profile = await read();
+          return profile ? [profile] : [];
+        });
+        // Another signed read may have changed visibility while the
+        // committed result was in flight through the native bridge.
+        const authors = accountProfilesFor(accountLifetime.signal);
+        const profile = authors.confirmed(id);
+        if (!profile && !authors.refused(id))
+          throw TypeError(
+            "The exact profile read did not confirm a recipient.",
+          );
+        return profile;
+      },
+      includeCardDetails,
+    );
+  }
   function readAccountRecipient(
     target: ConversationRecipientTarget,
     signal?: AbortSignal,
     includeCardDetails = false,
   ) {
-    return withAccountLifetime(
-      (active) =>
-        readConversationRecipient(
-          new UsersApi(config),
-          target,
-          readSavedProfiles,
-          active,
-          async (id, read): Promise<ChannelProfile | null> => {
-            await refreshAccountProfiles({ exactId: id }, active, async () => {
-              const profile = await read();
-              return profile ? [profile] : [];
-            });
-            // Another signed read may have changed visibility while the
-            // committed result was in flight through the native bridge.
-            const authors = accountProfilesFor(accountLifetime.signal);
-            const profile = authors.confirmed(id);
-            if (!profile && !authors.refused(id))
-              throw TypeError(
-                "The exact profile read did not confirm a recipient.",
-              );
-            return profile;
-          },
-          includeCardDetails,
-        ),
+    return runAccountRequest(
+      (active) => readSignedRecipient(target, active, includeCardDetails),
       signal,
     );
   }
@@ -2855,7 +2868,7 @@ export async function openAccountRestConnection(
       query: ChannelMemberQuery,
       signal?: AbortSignal,
     ) {
-      return runChannelMemberRequest(
+      return runAccountRequest(
         (active) =>
           readStatusPeople(
             () =>
@@ -2877,7 +2890,7 @@ export async function openAccountRestConnection(
       query: ChannelMemberQuery,
       signal?: AbortSignal,
     ) {
-      return runChannelMemberRequest(
+      return runAccountRequest(
         (active) =>
           readStatusPeople(
             () => readChannelMemberDirectory(config, channelId, query, active),
@@ -3083,17 +3096,13 @@ export async function openAccountRestConnection(
       query: TeamMemberQuery,
       signal?: AbortSignal,
     ) {
-      const read = (active: AbortSignal) =>
-        readStatusPeople(
-          () => readTeamMemberDirectory(config, teamId, query, active),
-          ({ members }) => members.map(({ profile }) => profile),
-          active,
-        );
-      return readWhileOpen(
-        () =>
-          signal
-            ? withAbortSignals([signal, accountLifetime.signal], read)
-            : read(accountLifetime.signal),
+      return runAccountRequest(
+        (active) =>
+          readStatusPeople(
+            () => readTeamMemberDirectory(config, teamId, query, active),
+            ({ members }) => members.map(({ profile }) => profile),
+            active,
+          ),
         signal,
       );
     },
@@ -3204,7 +3213,7 @@ export async function openAccountRestConnection(
       address: { channelId: string; userId: string },
       signal?: AbortSignal,
     ) {
-      return runChannelMemberRequest(
+      return runAccountRequest(
         (active) => readChannelMemberState(channels, address, active),
         signal,
       );
@@ -3214,7 +3223,7 @@ export async function openAccountRestConnection(
       action: ChannelMemberAction,
       signal?: AbortSignal,
     ) {
-      return runChannelMemberRequest(
+      return runAccountRequest(
         (active) =>
           changeChannelMember(channels, userId, address, action, active),
         signal,
