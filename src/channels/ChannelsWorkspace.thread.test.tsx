@@ -10910,6 +10910,32 @@ test("hover and the participant list share one lookup for an uncached reactor", 
   expect(document.activeElement).toBe(tab);
 });
 
+test("an unrelated live reaction preserves a failed profile lookup in the open hint", async () => {
+  const heart = fixtureReaction(root.id, "heart", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [heart],
+  });
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  fireEvent.pointerOver(counter, { pointerType: "mouse" });
+  await waitFor(() => expect(counter.dataset.tooltip).toBe("Participants: 1"));
+  const requests = () =>
+    account.refreshSavedProfiles.mock.calls.filter(([{ ids }]) =>
+      ids.includes(foreign),
+    );
+  expect(requests()).toHaveLength(1);
+  await act(async () =>
+    account.publishReaction(root.id, [heart, fixtureReaction(root.id, "wave")]),
+  );
+  expect(
+    screen.getByRole("button", { name: /^Reaction wave, 1\b/ }),
+  ).toBeTruthy();
+  expect(counter.dataset.tooltip).toBe("Participants: 1");
+  expect(requests()).toHaveLength(1);
+});
+
 test("a failed thread participant lookup counts the missing profile and retries on reopen", async () => {
   const person = channelProfile({
     id: foreign,

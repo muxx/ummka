@@ -81,7 +81,10 @@ function useReactionParticipants(scope: Reactions, post: Post, name?: string) {
     ],
     [reactions, name],
   );
-  const select = useMemo(() => authors.select(ids), [authors, ids]);
+  // Live reaction snapshots can replace the array without changing these participants.
+  const idsKey = useMemo(() => JSON.stringify([...ids].sort()), [ids]);
+  const lookupIds = useMemo((): string[] => JSON.parse(idsKey), [idsKey]);
+  const select = useMemo(() => authors.select(lookupIds), [authors, lookupIds]);
   const profiles = useSyncExternalStore(authors.subscribe, select);
   const query = useMemo(
     () => ({ channelId, online, select }),
@@ -93,7 +96,7 @@ function useReactionParticipants(scope: Reactions, post: Post, name?: string) {
   }>();
   const load = useCallback(() => {
     const known = select();
-    const missing = ids.filter((id) => id !== userId && !known.has(id));
+    const missing = lookupIds.filter((id) => id !== userId && !known.has(id));
     if (!missing.length) return;
     const pending = { query, done: false };
     setAttempt(pending);
@@ -102,7 +105,7 @@ function useReactionParticipants(scope: Reactions, post: Post, name?: string) {
         current === pending ? { query, done: true } : current,
       );
     });
-  }, [channelId, ids, loadParticipants, query, select, userId]);
+  }, [channelId, lookupIds, loadParticipants, query, select, userId]);
 
   return {
     ids,
