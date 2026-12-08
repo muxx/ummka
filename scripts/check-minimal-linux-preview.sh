@@ -58,19 +58,19 @@ docker exec "$desktop" sh -ec '
 '
 docker network connect "${project}_default" "$desktop"
 # Preserve the desktop’s default route so WebKit reports an online session.
-docker exec --user ubuntu "$desktop" sh -ec '
-    GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- /tmp/gtk-test password_page::view::tests::maps_password_and_code_at_full_width_without_resizing --exact --ignored > /tmp/gtk.log || { cat /tmp/gtk.log; exit 1; }
-    grep -F "1 passed; 0 failed" /tmp/gtk.log
-'
 docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" "$desktop" sh -ec '
     export XDG_RUNTIME_DIR=$(mktemp -d) GTK_MODULES=gail:atk-bridge GDK_BACKEND=x11 LANG=C.UTF-8
-    exec xvfb-run -a dbus-run-session -- sh -es
+    # Keep one display alive across the GTK test, keyring setup and both app processes.
+    exec xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" dbus-run-session -- sh -es
 ' <<'SESSION'
 dbus-update-activation-environment DISPLAY XAUTHORITY XDG_RUNTIME_DIR
+/tmp/gtk-test password_page::view::tests::maps_password_and_code_at_full_width_without_resizing --exact --ignored > /tmp/gtk.log || { cat /tmp/gtk.log; exit 1; }
+grep -F "1 passed; 0 failed" /tmp/gtk.log
 mkdir -m 700 "$XDG_RUNTIME_DIR/keyring"
 printf %s preview-keyring | gnome-keyring-daemon --unlock --control-directory="$XDG_RUNTIME_DIR/keyring"
 gnome-keyring-daemon --start --components=secrets --control-directory="$XDG_RUNTIME_DIR/keyring"
 for stage in sign-in restore; do
+    xdotool getdisplaygeometry
     /usr/bin/ummka &
     pid=$!
     trap 'kill "$pid" 2>/dev/null || true' EXIT
