@@ -2289,22 +2289,18 @@ test("an undecodable file-list video can still save the authorized original", as
     canDecodeAttachments: true,
     observeOriginal: vi.fn(),
     openCachedPdf: vi.fn(),
-    openMessageVideo: vi
-      .fn()
-      .mockResolvedValue({
-        url: "ummka-video://localhost/movie",
-        local: false,
-      }),
+    openMessageVideo: vi.fn().mockResolvedValue({
+      url: "ummka-video://localhost/movie",
+      local: false,
+    }),
     saveMessageFile: save,
   };
   const account = {
-    readFileSearchPage: vi
-      .fn()
-      .mockResolvedValue({
-        items: [file],
-        isEnd: true,
-        firstInaccessibleFileTime: 0,
-      }),
+    readFileSearchPage: vi.fn().mockResolvedValue({
+      items: [file],
+      isEnd: true,
+      firstInaccessibleFileTime: 0,
+    }),
     readChannelIdentity: vi.fn(),
     readChannelFile: vi.fn().mockResolvedValue({ file, postId: b }),
   };

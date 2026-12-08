@@ -876,3 +876,41 @@ async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() 
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn incomplete_first_video_range_returns_an_open_error() {
+    use crate::rest::video::RANGE_TIMEOUT;
+    let (f, server) = network_fixture().await;
+    f.store_post(
+        1,
+        Some(ROOT),
+        json!({"fileIds":[FILE],"files":[{"id":FILE,"name":"screen.mp4","mimeType":"video/mp4"}]}),
+    )
+    .await;
+    let file = serde_json::from_value(
+        json!({"postId":POST,"fileId":FILE,"mime":"video/mp4","online":true}),
+    )
+    .unwrap();
+    let stalled = async {
+        #[cfg(target_os = "android")]
+        respond(
+            &mut server.request("config/client?format=old").await,
+            r#"{"EnableMobileFileDownload":"true"}"#,
+        )
+        .await;
+        let mut socket = server.request(&format!("files/{FILE}")).await;
+        socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/4\r\nContent-Length: 4\r\n\r\nx").await.unwrap();
+        socket.flush().await.unwrap();
+        socket
+    };
+    let (opened, _held_socket) =
+        tokio::time::timeout(RANGE_TIMEOUT + Duration::from_secs(10), async {
+            tokio::join!(
+                video::open_message_video(f.view(), f.rid, f.operation(), file),
+                stalled
+            )
+        })
+        .await
+        .expect("the first range must time out while the server is still connected");
+    assert!(matches!(opened, Err(Error::Unavailable)));
+}
