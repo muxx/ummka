@@ -12,9 +12,15 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
-import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  targetPlatform,
+  usesMacOSOverlay,
+} from "../build-platform.ts";
 import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils.ts";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
+import { sessionText } from "../entry/session-text.ts";
 import { useSystemPermalink } from "../entry/use-system-permalink.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import {
@@ -775,7 +781,9 @@ test.each([
     }
     if (outcome === "manual retry") {
       expect((await screen.findByRole("alert")).textContent).toBe(
-        "Couldn’t read or save this device’s account data.",
+        targetPlatform === "linux"
+          ? sessionText.en.keyring
+          : sessionText.en.storage,
       );
       expect(acks).toEqual([]);
       expect(openAccountRestConnection).not.toHaveBeenCalled();
