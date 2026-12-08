@@ -3,6 +3,7 @@ import type { FileInfo } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
+import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { PostExcerptAction } from "./PostExcerptAction.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import {
@@ -138,10 +139,12 @@ export function SearchPostResult({
         open={open}
         search={{ label, description: id }}
       >
-        <span
+        <MessageAuthorAvatar
           className="search-result-avatar"
-          data-known={author ? "" : undefined}
-          aria-hidden="true"
+          known={Boolean(author)}
+          post={row}
+          profile={author ? profile : undefined}
+          language={language}
         >
           <ProfileAvatar profile={author ? profile : undefined}>
             {author ? (
@@ -150,7 +153,7 @@ export function SearchPostResult({
               <ResultIcon name="member" />
             )}
           </ProfileAvatar>
-        </span>
+        </MessageAuthorAvatar>
         <span className="search-result-main">
           <span className="search-result-byline" id={id}>
             <strong>

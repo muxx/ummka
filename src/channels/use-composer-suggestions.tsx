@@ -27,7 +27,7 @@ import {
 import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
-import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { AvatarPortrait, ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import { nextSuggestionIndex } from "./suggestion-index.ts";
 import {
@@ -724,10 +724,10 @@ export function useComposerSuggestions({
       >
         {option.channel && <DirectoryChannelIcon kind={option.channel.kind} />}
         {mention && (
-          <span
+          <AvatarPortrait
             className="composer-mention__avatar"
             data-kind={mention.kind}
-            data-presence={shown}
+            presence={shown}
             aria-hidden="true"
           >
             {mention.kind === "person" ? (
@@ -742,7 +742,7 @@ export function useComposerSuggestions({
             ) : (
               <MentionGlyph kind={mention.kind} />
             )}
-          </span>
+          </AvatarPortrait>
         )}
         <span className="draft-command-title">
           <CustomStatusName

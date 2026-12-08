@@ -188,6 +188,7 @@ export type WorkspaceFixtureState = {
   customCategoryDrag?: boolean;
   townFavorite?: boolean;
   checkedOwnPresence?: boolean;
+  postPresence?: string;
   accountNotifications?: Record<string, string>;
   ownProfileActive?: boolean;
   customStatusActive?: boolean;
@@ -223,6 +224,7 @@ export async function respondToWorkspace(
     creation,
     visible,
     groups = [],
+    presencePeers = [],
   }: {
     joinedPublicRoom?: boolean;
     exerciseQuickSwitch?: boolean;
@@ -236,6 +238,7 @@ export async function respondToWorkspace(
     creation?: { channel?: typeof publicRoom };
     visible?: WorkspaceFixtureState;
     groups?: readonly FixtureGroup[];
+    presencePeers?: readonly string[];
   } = {},
 ): Promise<string | undefined> {
   function json(value: unknown, name: string, status = 200) {
@@ -562,7 +565,10 @@ export async function respondToWorkspace(
   if (
     visible &&
     path === "users/me/preferences" &&
-    (req.method === "PUT" || visible.selfOpenedAt || visible.groupOpenedAt)
+    (req.method === "PUT" ||
+      visible.selfOpenedAt ||
+      visible.groupOpenedAt ||
+      visible.postPresence !== undefined)
   ) {
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
     assert.equal(req.headers.cookie, undefined);
@@ -585,6 +591,19 @@ export async function respondToWorkspace(
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
       const rows = JSON.parse(Buffer.concat(chunks).toString());
+      if (rows[0]?.name === "availability_status_on_posts") {
+        assert.match(rows[0].value, /^(true|false)$/u);
+        assert.deepEqual(rows, [
+          {
+            user_id: member,
+            category: "display_settings",
+            name: "availability_status_on_posts",
+            value: rows[0].value,
+          },
+        ]);
+        visible.postPresence = rows[0].value;
+        return json({ status: "OK" }, "post-presence-setting-write");
+      }
       const stamp = rows[1]?.value;
       assert.equal(typeof stamp, "string");
       assert.match(stamp, /^[1-9]\d+$/);
@@ -614,6 +633,16 @@ export async function respondToWorkspace(
         ...(visible.groupOpenedAt
           ? ownRows(systemGroup.id, visible.groupOpenedAt)
           : []),
+        ...(visible.postPresence === undefined
+          ? []
+          : [
+              {
+                user_id: member,
+                category: "display_settings",
+                name: "availability_status_on_posts",
+                value: visible.postPresence,
+              },
+            ]),
         ...groupPreferences,
       ],
       "browser-entry-users/me/preferences",
@@ -1167,9 +1196,9 @@ export async function respondToWorkspace(
       path.endsWith("/me") ? "dock-other-member" : "channel-visit-member",
     );
   }
-  const ownPresence = path === "users/status/ids";
+  const presence = path === "users/status/ids";
   const post =
-    ownPresence ||
+    presence ||
     joinRoom ||
     searchPosts ||
     searchFiles ||
@@ -1524,21 +1553,24 @@ export async function respondToWorkspace(
         201,
       );
     }
-    if (ownPresence) {
-      assert.deepEqual(body, [member]);
+    if (presence) {
+      assert(Array.isArray(body) && body.length > 0);
+      assert.equal(new Set(body).size, body.length);
+      assert(body.every((id) => id === member || presencePeers.includes(id)));
       const checking =
-        visible?.ownPresence === "away" && !visible.checkedOwnPresence;
+        body.includes(member) &&
+        visible?.ownPresence === "away" &&
+        !visible.checkedOwnPresence;
       if (checking) visible.checkedOwnPresence = true;
+      const ownStatus = visible ? (visible.ownPresence ?? "ooo") : "dnd";
       return json(
-        [
-          {
-            user_id: member,
-            status: visible ? (visible.ownPresence ?? "ooo") : "dnd",
-            manual: true,
-            last_activity_at: 0,
-            dnd_end_time: 0,
-          },
-        ],
+        body.map((id) => ({
+          user_id: id,
+          status: id === member ? ownStatus : "online",
+          manual: id === member,
+          last_activity_at: 0,
+          dnd_end_time: 0,
+        })),
         checking ? "live-own-presence-readback" : "live-own-presence",
       );
     }

@@ -1,4 +1,5 @@
 import {
+  type ComponentPropsWithRef,
   createContext,
   type ReactNode,
   useCallback,
@@ -13,7 +14,34 @@ import {
   type ProfileAvatarConnection,
   type ProfileAvatarIdentity,
 } from "./profile-avatar-store.ts";
+import type { OwnPresence } from "./use-own-presence.ts";
 import "./profile-avatar.css";
+
+export function AvatarPortrait({
+  className,
+  presence,
+  clip,
+  children,
+  ...props
+}: ComponentPropsWithRef<"span"> & {
+  presence?: OwnPresence;
+  clip?: boolean;
+}) {
+  return (
+    <span
+      {...props}
+      className={className ? `avatar-portrait ${className}` : "avatar-portrait"}
+      data-presence={presence}
+      data-clip-avatar={clip || undefined}
+    >
+      {clip ? (
+        <span className="avatar-portrait__image">{children}</span>
+      ) : (
+        children
+      )}
+    </span>
+  );
+}
 
 const AvatarStore = createContext<ReturnType<typeof avatarsFor> | null>(null);
 
@@ -34,7 +62,10 @@ export function ProfileAvatars({
 const visibleTargets = new WeakMap<Element, (visible: boolean) => void>();
 let imageVisibility: IntersectionObserver | undefined;
 
-function track(element: HTMLElement, onVisibility: (visible: boolean) => void) {
+export function observeAvatarVisibility(
+  element: HTMLElement,
+  onVisibility: (visible: boolean) => void,
+) {
   imageVisibility ??= new IntersectionObserver((entries) => {
     for (const entry of entries)
       visibleTargets.get(entry.target)?.(entry.isIntersecting);
@@ -84,7 +115,7 @@ export function ProfileAvatar({
         listener();
       };
       return store.watch(current, update, (setVisible) =>
-        track(element, (visible) => {
+        observeAvatarVisibility(element, (visible) => {
           inView = visible;
           setVisible(visible);
           update();

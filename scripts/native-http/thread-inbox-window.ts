@@ -620,6 +620,7 @@ export function threadInboxWindowFixture(
       const shared =
         (await respondToWorkspace(req, res, common, me, true, {
           creation: published ? { channel: currentRoom } : {},
+          presencePeers: [other],
         })) ?? respondToAccount(req, res, common, me, () => {});
       assert(shared, "Unhandled thread inbox request " + path);
       if (

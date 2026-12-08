@@ -381,6 +381,64 @@ async function checkCompactSettings(host: HTMLElement, gear: HTMLElement) {
   }
 }
 
+export async function checkPostPresenceSetting(host: HTMLElement) {
+  const ui = within(host);
+  const authorAvatar = () => {
+    const post = ui.getByText("Town fixture message").closest("article");
+    const portrait = post?.querySelector(".message-author-avatar");
+    if (!post || !portrait) throw Error("Missing message author avatar");
+    const bounds = () => {
+      const { x, y, width, height } = portrait.getBoundingClientRect();
+      const frame = post.getBoundingClientRect();
+      return JSON.stringify([x - frame.x, y - frame.y, width, height]);
+    };
+    return { portrait, bounds };
+  };
+  const { portrait, bounds } = authorAvatar();
+  portrait.scrollIntoView({ block: "nearest" });
+  const click = (node: HTMLElement) => flushSync(() => fireEvent.click(node));
+  const account = await ui.findByRole("button", { name: "Account" });
+  await waitFor(() => {
+    if (!portrait.hasAttribute("data-presence"))
+      throw Error("Waiting for the signed message author presence");
+  });
+  const badge = account.querySelector(".channels-account-glyph");
+  const old = badge?.getAttribute("data-presence");
+  if (!old) throw Error("Missing signed account badge");
+  const originalBounds = bounds();
+  click(ui.getByRole("button", { name: "Settings" }));
+  const settings = within(await ui.findByRole("dialog", { name: "Settings" }));
+  click(
+    settings.queryByRole("tab", { name: "Display" }) ??
+      settings.getByRole("button", { name: "Display" }),
+  );
+  const label = "Show online availability on profile images";
+  const toggle = await settings.findByRole<HTMLInputElement>("checkbox", {
+    name: label,
+  });
+  if (!toggle.checked)
+    throw Error("Message author badges should be enabled by default");
+  click(toggle);
+  await settings.findByText(`Saved “${label}”.`);
+  if (toggle.checked) throw Error("Message author presence was not saved");
+  click(settings.getByRole("button", { name: "Close" }));
+  await waitFor(() => {
+    const current = authorAvatar();
+    if (current.portrait.hasAttribute("data-presence"))
+      throw Error("The message author badge is still visible");
+    const accountBadge = ui
+      .getByRole("button", { name: "Account" })
+      .querySelector(".channels-account-glyph");
+    if (accountBadge?.getAttribute("data-presence") !== old)
+      throw Error("Hiding message author presence changed the account badge");
+    const currentBounds = current.bounds();
+    if (currentBounds !== originalBounds)
+      throw Error(
+        `The author portrait moved from ${originalBounds} to ${currentBounds}`,
+      );
+  });
+}
+
 export async function checkAccountNotifications(
   host: HTMLElement,
   draft: HTMLTextAreaElement,

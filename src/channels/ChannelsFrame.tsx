@@ -34,7 +34,7 @@ import {
   PaneSizeToggle,
   PaneWidthNotice,
 } from "./PaneWidthControls.tsx";
-import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { AvatarPortrait, ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { SearchDrawerLayer } from "./SearchDrawerLayer.tsx";
@@ -712,15 +712,15 @@ export function ChannelsFrame({
                 : profileDescription
             }
           >
-            <span
+            <AvatarPortrait
               className="channels-account-glyph"
-              data-presence={status}
+              presence={status}
               aria-hidden="true"
             >
               <ProfileAvatar profile={accountProfile}>
                 {Array.from(accountReady)[0]?.toLocaleUpperCase()}
               </ProfileAvatar>
-            </span>
+            </AvatarPortrait>
             <CustomStatusMark status={customStatus} />
             {statusLabel && (
               <span id={statusDescription} hidden>

@@ -6,7 +6,12 @@ import type { SidebarPreferences } from "./workspace-preferences.ts";
 
 export type AccountDisplaySetting =
   | {
-      kind: "clock" | "quickReactions" | "collapsePreviews" | "linkPreviews";
+      kind:
+        | "clock"
+        | "quickReactions"
+        | "collapsePreviews"
+        | "linkPreviews"
+        | "postPresence";
       value: boolean;
     }
   | {
@@ -27,6 +32,7 @@ const displayFields = {
   quickReactions: "oneClickReactionsEnabled",
   collapsePreviews: "collapsePreviews",
   linkPreviews: "linkPreviews",
+  postPresence: "showPostPresence",
 } as const;
 
 export function matchesAccountDisplaySetting(
@@ -48,7 +54,7 @@ export function matchesAccountDisplaySetting(
   if (!current.display) return undefined;
   const value =
     current.display[displayFields[setting.kind]] ??
-    setting.kind === "linkPreviews";
+    (setting.kind === "linkPreviews" || setting.kind === "postPresence");
   return value === setting.value;
 }
 
@@ -75,6 +81,7 @@ const displayKeys = {
   quickReactions: "one_click_reactions_enabled",
   collapsePreviews: "collapse_previews",
   linkPreviews: "link_previews",
+  postPresence: "availability_status_on_posts",
 } as const;
 
 export async function writeAccountDisplaySetting(

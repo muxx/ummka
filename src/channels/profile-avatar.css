@@ -19,3 +19,74 @@
   block-size: 100%;
   object-fit: cover;
 }
+
+.avatar-portrait[data-presence] {
+  position: relative;
+}
+.avatar-portrait[data-presence][data-clip-avatar] {
+  overflow: visible;
+}
+.avatar-portrait__image {
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.avatar-portrait[data-presence]::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: var(--avatar-presence-size, 7px);
+  height: var(--avatar-presence-size, 7px);
+  box-sizing: content-box;
+  border: 2px solid var(--presence-edge, var(--topbar));
+  border-radius: 50%;
+  background: var(--presence);
+  pointer-events: none;
+}
+.avatar-portrait[data-presence="away"]::after {
+  background: conic-gradient(
+    var(--presence-edge, var(--topbar)) 0 25%,
+    var(--presence-away, #ddac42) 25% 100%
+  );
+}
+.avatar-portrait[data-presence="dnd"]::after {
+  background: #d35768;
+  border-radius: 2px;
+}
+.avatar-portrait:is(
+  [data-presence="offline"],
+  [data-presence="invisible"],
+  [data-presence="ooo"]
+)::after {
+  background: var(--presence-edge, var(--topbar));
+  border-color: var(--presence-outline, var(--on-topbar));
+}
+.avatar-portrait[data-presence="ooo"]::after {
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+.avatar-portrait[data-presence="invisible"]::after {
+  background:
+    linear-gradient(
+      135deg,
+      transparent 40%,
+      var(--presence-outline, var(--on-topbar)) 40% 60%,
+      transparent 60%
+    ),
+    var(--presence-edge, var(--topbar));
+}
+
+.message-author-avatar,
+.composer-mention__avatar {
+  --presence: var(--profile-presence);
+  --presence-away: var(--profile-away);
+  --presence-edge: var(--canvas);
+  --presence-outline: var(--muted);
+}
+.composer-mention__avatar {
+  --avatar-presence-size: 6px;
+}
