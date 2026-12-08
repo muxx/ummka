@@ -11245,6 +11245,61 @@ test("an offline reaction keeps its anonymous count while the saved profile is r
   expect(account.refreshSavedProfiles).not.toHaveBeenCalled();
 });
 
+test.each([
+  { finish: "before", found: true },
+  { finish: "after", found: true },
+  { finish: "after", found: false },
+] as const)(
+  "an open roster retries once when the old profile lookup finishes $finish reconnect (profile found: $found)",
+  async ({ finish, found }) => {
+    const person = channelProfile({
+      id: foreign,
+      username: "returning-reactor",
+    });
+    const pending = deferred<(typeof person)[]>();
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [fixtureReaction(root.id, "heart", foreign)],
+    });
+    let requests = 0;
+    account.refreshSavedProfiles.mockImplementation(({ ids }) => {
+      if (!ids.includes(foreign)) return Promise.resolve([]);
+      return ++requests === 1
+        ? pending.promise
+        : Promise.resolve(found ? [person] : []);
+    });
+    const counter = await screen.findByRole("button", {
+      name: "Reaction heart, 1",
+    });
+    fireEvent.contextMenu(counter);
+    const roster = within(
+      await screen.findByRole("dialog", { name: "Reaction participants" }),
+    );
+    await waitFor(() => expect(requests).toBe(1));
+    await act(async () => account.setOnline(false));
+    const fail = () =>
+      act(async () => pending.reject(new TypeError("Network unavailable")));
+    if (finish === "before") await fail();
+    await act(async () => account.setOnline(true));
+    if (finish === "after") {
+      expect(requests).toBe(1);
+      await fail();
+    }
+
+    await waitFor(() => expect(requests).toBe(2));
+    if (found) {
+      expect(
+        await roster.findByRole("button", {
+          name: "returning-reactor @returning-reactor",
+        }),
+      ).toBeTruthy();
+    } else {
+      expect(await roster.findByText("1 more")).toBeTruthy();
+      expect(requests).toBe(2);
+    }
+  },
+);
+
 test("switching reaction tabs retries a failed lookup for the same participant", async () => {
   const person = channelProfile({ id: foreign, username: "reactor" });
   const account = mount(true, true, {
