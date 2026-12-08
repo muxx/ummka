@@ -93,6 +93,63 @@ test("releases a denied signed channel membership read before returning its stat
   });
 });
 
+test("settled channel member reads and writes release their abort listeners on older WebViews", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  const channelId = "c".repeat(26);
+  const userId = "b".repeat(26);
+  const address = { channelId, userId };
+  const lookup = vi
+    .spyOn(ChannelsApi.prototype, "getChannelMemberRaw")
+    .mockResolvedValue({
+      raw: Response.json({}),
+      value: async () => ({ ...address, schemeAdmin: false }),
+    });
+  const removeMember = vi
+    .spyOn(ChannelsApi.prototype, "removeUserFromChannelRaw")
+    .mockResolvedValue({
+      raw: Response.json({ status: "OK" }),
+      value: async () => ({ status: "OK" }),
+    });
+  ipc.mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/team",
+    "a".repeat(26),
+  );
+  try {
+    const caller = new AbortController();
+    const accountAdd = vi.spyOn(account.lifetime, "addEventListener");
+    const accountRemove = vi.spyOn(account.lifetime, "removeEventListener");
+    const callerAdd = vi.spyOn(caller.signal, "addEventListener");
+    const callerRemove = vi.spyOn(caller.signal, "removeEventListener");
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await expect(
+        account.readChannelMemberState(address, caller.signal),
+      ).resolves.toEqual({ kind: "member", admin: false });
+      await expect(
+        account.changeChannelMember(address, { kind: "remove" }, caller.signal),
+      ).resolves.toEqual({ kind: "applied" });
+    }
+    expect(accountAdd.mock.calls.length).toBeGreaterThan(0);
+    expect(accountRemove.mock.calls).toEqual(accountAdd.mock.calls);
+    expect(callerRemove.mock.calls).toEqual(callerAdd.mock.calls);
+    caller.abort("caller closed");
+    await expect(
+      account.readChannelMemberState(address, caller.signal),
+    ).rejects.toBe("caller closed");
+    expect(lookup).toHaveBeenCalledTimes(4);
+    expect(removeMember).toHaveBeenCalledTimes(4);
+  } finally {
+    lookup.mockRestore();
+    removeMember.mockRestore();
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
+    ipc.mockResolvedValueOnce(undefined);
+    await account.close();
+  }
+});
+
 test.each(["scope", "page", "search"] as const)(
   "releases the native candidate response after a denied %s request",
   async (stage) => {

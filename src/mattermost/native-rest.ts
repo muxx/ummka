@@ -533,6 +533,16 @@ export async function openAccountRestConnection(
     const active = accountSignal(signal);
     return readWhileOpen(() => read(active), active);
   }
+  function runChannelMemberRequest<T>(
+    run: (active: AbortSignal) => Promise<T>,
+    signal?: AbortSignal,
+  ) {
+    if (!signal) return withAccountLifetime(run);
+    return readWhileOpen(
+      () => withAbortSignals([signal, accountLifetime.signal], run),
+      signal,
+    );
+  }
   function readSearchSuggestions<T>(
     teamId: string,
     signal: AbortSignal | undefined,
@@ -3115,7 +3125,7 @@ export async function openAccountRestConnection(
       address: { channelId: string; userId: string },
       signal?: AbortSignal,
     ) {
-      return withAccountLifetime(
+      return runChannelMemberRequest(
         (active) => readChannelMemberState(channels, address, active),
         signal,
       );
@@ -3125,7 +3135,7 @@ export async function openAccountRestConnection(
       action: ChannelMemberAction,
       signal?: AbortSignal,
     ) {
-      return withAccountLifetime(
+      return runChannelMemberRequest(
         (active) =>
           changeChannelMember(channels, userId, address, action, active),
         signal,
