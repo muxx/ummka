@@ -16,6 +16,46 @@ async fn until(condition: impl Fn() -> bool) {
     }
 }
 
+fn luminance(color: &gtk::gdk::RGBA) -> f64 {
+    fn linear(channel: f64) -> f64 {
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * linear(color.red()) + 0.7152 * linear(color.green()) + 0.0722 * linear(color.blue())
+}
+
+fn check_label_contrast(widget: &gtk::Widget, background: f64) -> usize {
+    let style = widget.style_context();
+    if style.has_class("password-detail") || style.has_class("password-error") {
+        let color = style.color(gtk::StateFlags::NORMAL);
+        assert_eq!(color.alpha(), 1.0);
+        assert_eq!(
+            style
+                .style_property_for_state("opacity", gtk::StateFlags::NORMAL)
+                .get::<f64>()
+                .unwrap(),
+            1.0
+        );
+        let foreground = luminance(&color);
+        let ratio = (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05);
+        assert!(
+            ratio >= 4.5,
+            "native sign-in text contrast was {ratio:.2}:1"
+        );
+        return 1;
+    }
+    widget.downcast_ref::<gtk::Container>().map_or(0, |parent| {
+        parent
+            .children()
+            .iter()
+            .map(|child| check_label_contrast(child, background))
+            .sum()
+    })
+}
+
 #[test]
 #[ignore = "owns the GTK main context; run by make check-linux in a disposable display"]
 fn maps_password_and_code_at_full_width_without_resizing() {
@@ -37,8 +77,15 @@ fn maps_password_and_code_at_full_width_without_resizing() {
     window.show();
     context.block_on(async {
         until(|| window.is_mapped() && window.allocated_width() == 540).await;
-        for system_theme in [false, true] {
+        for (appearance, desktop_theme, high_contrast) in [
+            (Appearance::Dark, "Raleigh", false),
+            (Appearance::Light, "Adwaita", false),
+            (Appearance::System, "Adwaita", false),
+            (Appearance::System, "HighContrast", true),
+        ] {
+            let system_theme = matches!(appearance, Appearance::System);
             let settings = gtk::Settings::default().unwrap();
+            settings.set_gtk_theme_name(Some(desktop_theme));
             settings.set_gtk_application_prefer_dark_theme(false);
             let client = NativeAuthentication::new("https://chat.example.test/team").unwrap();
             let form = Arc::new(PasswordForm::new(
@@ -52,12 +99,8 @@ fn maps_password_and_code_at_full_width_without_resizing() {
                     login_label: "Email or username".into(),
                     language: Language::En,
                     ldap_only: false,
-                    appearance: if system_theme {
-                        Appearance::System
-                    } else {
-                        Appearance::Dark
-                    },
-                    high_contrast: false,
+                    appearance,
+                    high_contrast,
                 },
                 form,
                 &window,
@@ -76,7 +119,11 @@ fn maps_password_and_code_at_full_width_without_resizing() {
                     settings.set_gtk_application_prefer_dark_theme(dark);
                     assert_eq!(
                         page.root.style_context().has_class("night"),
-                        dark || !system_theme
+                        if system_theme {
+                            dark
+                        } else {
+                            matches!(appearance, Appearance::Dark)
+                        }
                     );
                     assert_eq!(entry.text(), value);
                     assert!(entry.is_focus());
@@ -84,7 +131,16 @@ fn maps_password_and_code_at_full_width_without_resizing() {
             };
             page.login.set_text("sample");
             changes_theme(&page.login);
-            if !system_theme {
+            let card_bg = page
+                .title
+                .style_context()
+                .lookup_color("theme_bg_color")
+                .unwrap();
+            assert_eq!(
+                check_label_contrast(page.root.upcast_ref(), luminance(&card_bg)),
+                6
+            );
+            if matches!(appearance, Appearance::Dark) {
                 let bg = page
                     .login
                     .style_context()

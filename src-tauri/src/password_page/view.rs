@@ -24,7 +24,7 @@ fn label(text: &str) -> Label {
 fn error_label() -> Label {
     let message = label("");
     message.set_no_show_all(true);
-    message.style_context().add_class("error");
+    message.style_context().add_class("password-error");
     if let Some(node) = message.accessible() {
         node.set_role(atk::Role::Alert);
     }
@@ -181,23 +181,15 @@ impl Page {
             set_night(dark);
         }
         let desktop_controls = system_theme || p.high_contrast;
-        let text_styles = if desktop_controls {
-            ""
-        } else {
-            ".dim-label { opacity: 0.75; } .error { color: mix(@theme_fg_color, @error_color, 0.6); }"
-        };
-        let styles = format!(
-            r#"
-            #ummka-password-page {{ background: #336f78 url('resource:///ummka/entry/aurora.svg') center / cover; }}
-            #ummka-password-page.night {{ background-image: url('resource:///ummka/entry/aurora-night.svg'); }}
-            .password-card {{ background-color: @theme_bg_color; color: @theme_fg_color; border-radius: 16px; }}
-            {text_styles}
-            .password-back {{ color: white; }}
-            .password-scroll {{ background: transparent; }}
-        "#
-        );
-        css.load_from_data(styles.as_bytes())
-            .map_err(|_| OpenError::Unavailable)?;
+        css.load_from_data(br#"
+            #ummka-password-page { background: #336f78 url('resource:///ummka/entry/aurora.svg') center / cover; }
+            #ummka-password-page.night { background-image: url('resource:///ummka/entry/aurora-night.svg'); }
+            .password-card { background-color: @theme_bg_color; color: @theme_fg_color; border-radius: 16px; }
+            .password-detail, .password-error { color: @theme_fg_color; opacity: 1; }
+            .password-error { font-weight: bold; }
+            .password-back { color: white; }
+            .password-scroll { background: transparent; }
+        "#).map_err(|_| OpenError::Unavailable)?;
         let viewport = scroll.child().ok_or(OpenError::Unavailable)?;
         for w in [
             root.upcast_ref::<gtk::Widget>(),
@@ -221,7 +213,7 @@ impl Page {
         panel.add(&label(if site.is_empty() { address } else { site }));
         let address = label(address);
         address.set_direction(gtk::TextDirection::Ltr);
-        address.style_context().add_class("dim-label");
+        address.style_context().add_class("password-detail");
         address
             .style_context()
             .add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -261,7 +253,7 @@ impl Page {
             "You can paste a code with spaces or hyphens.",
             "Можно вставить код с пробелами и дефисами.",
         ));
-        hint.style_context().add_class("dim-label");
+        hint.style_context().add_class("password-detail");
         for description in [&who, &hint] {
             if let (Some(node), Some(other)) = (code.accessible(), description.accessible()) {
                 node.add_relationship(atk::RelationType::DescribedBy, &other);
