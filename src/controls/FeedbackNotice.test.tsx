@@ -15,7 +15,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("entry link feedback leaves the visible sign-in card clear", async () => {
+test("entry link feedback leaves visible sign-in controls and navigation clear", async () => {
   const viewport = document.documentElement;
   vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(400);
   const { unmount } = render(
@@ -47,12 +47,16 @@ test("entry link feedback leaves the visible sign-in card clear", async () => {
   const notice = screen.getByRole("complementary", { name: "Message link" });
   Object.defineProperty(notice, "scrollHeight", { value: 44 });
   const signIn = screen.getByRole("button", { name: "Sign in" });
+  vi.spyOn(signIn, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(8, 152, 280, 52),
+  );
   signIn.focus();
   fireEvent.scroll(card);
   await waitFor(() =>
-    expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("356px"),
+    expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("16px"),
   );
   expect(document.activeElement).toBe(signIn);
+  expect(viewport.style.getPropertyValue("--feedback-top")).toBe("212px");
   expect(viewport.style.getPropertyValue("--feedback-entry-top")).toBe("44px");
   expect(retry).toBeTruthy();
   expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
@@ -114,7 +118,9 @@ test("placement passes the full touch target size to the safe-area layout", () =
   vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(275);
   render(
     <>
-      <div className="entry-card" data-testid="sign-in-card" />
+      <div className="entry-card">
+        <button type="button">Sign in</button>
+      </div>
       <FeedbackNotice
         label="Message link"
         actions={<button type="button">Retry</button>}
@@ -124,19 +130,19 @@ test("placement passes the full touch target size to the safe-area layout", () =
     </>,
   );
   measureFeedbackSafeArea();
-  const card = screen.getByTestId("sign-in-card");
-  vi.spyOn(card, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(8, 44, 374, 231),
+  const signIn = screen.getByRole("button", { name: "Sign in" });
+  vi.spyOn(signIn, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(8, 100, 374, 175),
   );
   const notice = screen.getByRole("complementary", { name: "Message link" });
   const retry = screen.getByRole("button", { name: "Retry" });
   Object.defineProperty(notice, "scrollHeight", { value: 80 });
   Object.defineProperty(retry, "offsetHeight", { value: 44 });
-  fireEvent.scroll(card);
+  fireEvent.scroll(signIn);
   expect(viewport.style.getPropertyValue("--feedback-action-target")).toBe(
     "44px",
   );
-  expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("239px");
+  expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("183px");
 });
 
 test("placement keeps the suggestion available with or without room for the action", async () => {
@@ -155,6 +161,7 @@ test("placement keeps the suggestion available with or without room for the acti
       >
         Couldn’t read this link.
       </FeedbackNotice>
+      <FeedbackNotice role="status">Couldn’t copy the link.</FeedbackNotice>
     </div>,
   );
   measureFeedbackSafeArea(32);
@@ -164,12 +171,17 @@ test("placement keeps the suggestion available with or without room for the acti
   );
   const notice = screen.getByRole("complementary", { name: "Message link" });
   const retry = screen.getByRole("button", { name: "Retry" });
+  const brief = screen.getByText("Couldn’t copy the link.");
+  vi.spyOn(brief, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 140, 52),
+  );
   Object.defineProperty(notice, "scrollHeight", { value: 120 });
   Object.defineProperty(retry, "offsetHeight", { value: 44 });
   fireEvent.scroll(suggestions);
   expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("16px");
   expect(viewport.style.getPropertyValue("--feedback-top")).toBe("214px");
-  expect(viewport.hasAttribute("data-feedback-obscured")).toBe(false);
+  expect(viewport.hasAttribute("data-feedback-obscured")).toBe(true);
+  expect(viewport.hasAttribute("data-feedback-action-deferred")).toBe(false);
 
   const draft = document.createElement("div");
   draft.className = "draft-wrap";
@@ -178,13 +190,14 @@ test("placement keeps the suggestion available with or without room for the acti
   );
   suggestions.after(draft);
   await waitFor(() =>
-    expect(viewport.hasAttribute("data-feedback-obscured")).toBe(true),
+    expect(viewport.hasAttribute("data-feedback-action-deferred")).toBe(true),
   );
 
   suggestions.remove();
   await waitFor(() =>
-    expect(viewport.hasAttribute("data-feedback-obscured")).toBe(false),
+    expect(viewport.hasAttribute("data-feedback-action-deferred")).toBe(false),
   );
+  expect(viewport.hasAttribute("data-feedback-obscured")).toBe(false);
 });
 
 test("a later confirmation leaves an error visible until its timer expires", async () => {

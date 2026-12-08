@@ -3,8 +3,9 @@ import "./feedback-notice.css";
 
 type VerticalSpan = { top: number; bottom: number };
 const clearOf =
-  ".entry-bar, .entry-card, .channels-panes .draft-wrap, .channels-panes .own-post-editor, .channels-panes .draft-command-popup";
+  ".entry-bar, .entry-card :is(button, input:not([type=hidden]), select, textarea, a[href], label), .channels-panes .draft-wrap, .channels-panes .own-post-editor, .channels-panes .draft-command-popup";
 const deferredAttribute = "data-feedback-obscured";
+const actionDeferredAttribute = "data-feedback-action-deferred";
 
 function watchFeedbackDeferral(update: () => void) {
   const observer = new MutationObserver(update);
@@ -29,7 +30,6 @@ function feedbackGap(
   briefHeight: number,
 ) {
   const occupied: VerticalSpan[] = [];
-  let visibleSuggestions = false;
   for (const control of controls) {
     const rect = control.getBoundingClientRect();
     let top = Math.max(0, rect.top);
@@ -55,8 +55,6 @@ function feedbackGap(
         top: Math.max(safeArea.top, top - 8),
         bottom: Math.min(safeArea.bottom, bottom + 8),
       });
-      if (top < safeArea.bottom && bottom > safeArea.top)
-        visibleSuggestions ||= control.matches(".draft-command-popup");
     }
   }
   occupied.sort((a, b) => b.bottom - a.bottom);
@@ -69,24 +67,23 @@ function feedbackGap(
   }
   gaps.push({ top: safeArea.top, bottom });
 
-  // In a short gap the action can scroll. Brief feedback stays beside it.
   const height = ({ top, bottom }: VerticalSpan) => bottom - top;
-  const action = Math.max(
-    actionTarget,
-    Math.min(actionHeight, viewportHeight * 0.45),
-  );
-  const briefSpace = briefHeight ? briefHeight + 4 : 0;
-  const gap =
-    gaps.find((gap) => height(gap) >= action + briefSpace) ??
-    gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
-  const paired = Boolean(
-    actionHeight &&
-      briefSpace &&
-      height(gap) < Math.max(44, actionTarget) + briefSpace,
-  );
-  const obscured =
-    visibleSuggestions && height(gap) < Math.max(actionTarget, briefHeight);
-  return { gap, paired, briefSpace, obscured };
+  const largest = gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
+  const actionDeferred = actionTarget > height(largest);
+  const briefDeferred = briefHeight > height(largest);
+  const showAction = Boolean(actionHeight && !actionDeferred);
+  const showBrief = Boolean(briefHeight && !briefDeferred);
+  // Give the full message room when possible. A short gap still shows a full button.
+  const action = showAction
+    ? Math.max(actionTarget, Math.min(actionHeight, viewportHeight * 0.45))
+    : 0;
+  const briefSpace = showBrief ? briefHeight + (showAction ? 4 : 0) : 0;
+  const gap = gaps.find((gap) => height(gap) >= action + briefSpace) ?? largest;
+  const paired =
+    showAction &&
+    showBrief &&
+    height(gap) < Math.max(44, actionTarget) + briefSpace;
+  return { gap, paired, briefSpace, briefDeferred, actionDeferred };
 }
 
 const layouts = new WeakMap<Document, ReturnType<typeof windowFeedback>>();
@@ -114,6 +111,7 @@ function windowFeedback(document: Document) {
     root.toggleAttribute("data-feedback-coexisting", Boolean(action && brief));
     if (!action && !brief) {
       root.removeAttribute(deferredAttribute);
+      root.removeAttribute(actionDeferredAttribute);
       return;
     }
     for (const notice of notices) {
@@ -144,21 +142,26 @@ function windowFeedback(document: Document) {
         (button) => button.offsetHeight,
       ),
     );
-    const { gap, paired, briefSpace, obscured } = feedbackGap(
-      controls,
-      { top: Math.max(safeBounds.top, entryTop), bottom: safeBounds.bottom },
-      viewport,
-      action?.scrollHeight ?? 0,
-      target,
-      briefHeight,
+    const { gap, paired, briefSpace, briefDeferred, actionDeferred } =
+      feedbackGap(
+        controls,
+        { top: Math.max(safeBounds.top, entryTop), bottom: safeBounds.bottom },
+        viewport,
+        action?.scrollHeight ?? 0,
+        target,
+        briefHeight,
+      );
+    root.style.setProperty(
+      "--feedback-brief-height",
+      `${briefDeferred ? 0 : briefHeight}px`,
     );
-    root.style.setProperty("--feedback-brief-height", `${briefHeight}px`);
     root.style.setProperty("--feedback-inset", `${viewport - gap.bottom}px`);
     root.style.setProperty("--feedback-top", `${gap.top}px`);
-    root.toggleAttribute(deferredAttribute, obscured);
+    root.toggleAttribute(deferredAttribute, briefDeferred);
+    root.toggleAttribute(actionDeferredAttribute, actionDeferred);
     if (paired) root.setAttribute("data-paired-feedback", "");
     else root.removeAttribute("data-paired-feedback");
-    if (action) {
+    if (action && !actionDeferred) {
       root.style.setProperty("--feedback-action-target", `${target}px`);
       root.style.setProperty(
         "--actionable-feedback-brief-space",
@@ -245,6 +248,7 @@ function windowFeedback(document: Document) {
       root.removeAttribute("data-paired-feedback");
       root.removeAttribute("data-feedback-coexisting");
       root.removeAttribute(deferredAttribute);
+      root.removeAttribute(actionDeferredAttribute);
       layouts.delete(document);
     };
   };
