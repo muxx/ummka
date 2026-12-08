@@ -7,7 +7,10 @@ import {
 } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { EmojiPaletteDialog } from "./EmojiPaletteDialog.tsx";
+import {
+  AnchoredEmojiPalette,
+  EmojiPaletteDialog,
+} from "./EmojiPaletteDialog.tsx";
 import "./workspace-dom.test-utils.ts";
 
 const platform = vi.hoisted(() => ({ mobile: false }));
@@ -47,6 +50,58 @@ function Scene({
     </EmojiPaletteDialog>
   );
 }
+
+test("the floating picker stays in its form and claims Back before the editor", () => {
+  const owner = document.createElement("dialog");
+  const anchor = document.createElement("button");
+  const field = document.createElement("input");
+  const host = document.createElement("div");
+  owner.append(anchor, host, field);
+  document.body.append(owner);
+  owner.showModal();
+  const close = vi.fn();
+  const toneBack = vi.fn();
+  const editorBack = vi.fn();
+  owner.addEventListener("cancel", editorBack);
+  function palette(tones: boolean) {
+    return (
+      <AnchoredEmojiPalette
+        title="Choose emoji"
+        anchor={anchor}
+        keyboard
+        search={search}
+        composing={false}
+        close={close}
+        cancel={tones ? toneBack : close}
+        header={<input ref={search} aria-label="Find emoji" />}
+      >
+        Emoji results
+      </AnchoredEmojiPalette>
+    );
+  }
+  const search = { current: null as HTMLInputElement | null };
+  try {
+    const view = render(palette(true), { container: host });
+    expect(document.querySelectorAll("dialog[open]")).toHaveLength(1);
+    expect(document.activeElement).toBe(search.current);
+    const cancel = () =>
+      fireEvent(owner, new Event("cancel", { cancelable: true }));
+    cancel();
+    expect(toneBack).toHaveBeenCalledOnce();
+    expect(editorBack).not.toHaveBeenCalled();
+    view.rerender(palette(false));
+    cancel();
+    expect(close).toHaveBeenCalledOnce();
+    field.focus();
+    expect(document.activeElement).toBe(field);
+    view.unmount();
+    cancel();
+    expect(editorBack).toHaveBeenCalledOnce();
+  } finally {
+    owner.close();
+    owner.remove();
+  }
+});
 
 function environment(
   compact: boolean,

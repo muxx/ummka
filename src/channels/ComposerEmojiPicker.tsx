@@ -22,7 +22,10 @@ import {
   toneNeedsVerification,
 } from "./composer-emoji-tone.ts";
 import { EmojiCategoryNav } from "./EmojiCategoryNav.tsx";
-import { EmojiPaletteDialog } from "./EmojiPaletteDialog.tsx";
+import {
+  AnchoredEmojiPalette,
+  EmojiPaletteDialog,
+} from "./EmojiPaletteDialog.tsx";
 import { EmojiToneControls, emojiToneMessages } from "./EmojiToneControls.tsx";
 import {
   type EmojiCell,
@@ -205,6 +208,7 @@ export function ComposerEmojiPicker({
   online,
   close,
   reaction,
+  anchored = false,
   title,
 }: {
   account: ComposerEmojiAccount;
@@ -214,6 +218,7 @@ export function ComposerEmojiPicker({
   online: boolean;
   close: (choice?: EmojiInsertion) => boolean;
   title?: string;
+  anchored?: boolean;
   reaction?: {
     title: string;
     searchable: readonly Extract<EmojiGridEntry, { kind: "custom" }>[];
@@ -857,8 +862,9 @@ export function ComposerEmojiPicker({
       </button>
     );
   }
+  const Palette = anchored ? AnchoredEmojiPalette : EmojiPaletteDialog;
   return (
-    <EmojiPaletteDialog
+    <Palette
       anchor={anchor}
       keyboard={keyboard}
       title={reaction?.title ?? title ?? text.title}
@@ -1226,6 +1232,6 @@ export function ComposerEmojiPicker({
           <span key={announcement.count}>{announcement.text}</span>
         )}
       </span>
-    </EmojiPaletteDialog>
+    </Palette>
   );
 }

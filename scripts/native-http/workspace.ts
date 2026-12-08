@@ -508,7 +508,12 @@ export async function respondToWorkspace(
         per_page: "48",
         sort: "name",
       });
-      return json([wave], "composer-emoji-catalog");
+      return json(
+        [wave],
+        visible?.customStatusActive
+          ? "status-emoji-catalog"
+          : "composer-emoji-catalog",
+      );
     }
     assert.equal(url.search, "");
     if (path === "emoji/search") {
@@ -529,7 +534,9 @@ export async function respondToWorkspace(
         "Content-Length": image.length,
       })
       .end(image);
-    return "composer-emoji-image";
+    return visible?.customStatusActive
+      ? "status-emoji-image"
+      : "composer-emoji-image";
   }
   if (
     visible &&

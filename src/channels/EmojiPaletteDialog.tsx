@@ -3,6 +3,7 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
 } from "react";
@@ -14,7 +15,7 @@ export const ComposerEmojiModal = createContext<
   ((modal: HTMLDialogElement | null) => void) | null
 >(null);
 
-function place(modal: HTMLDialogElement, anchor: HTMLElement) {
+function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
   const viewport = window.visualViewport;
   const left = viewport?.offsetLeft ?? 0;
   const top = viewport?.offsetTop ?? 0;
@@ -23,7 +24,7 @@ function place(modal: HTMLDialogElement, anchor: HTMLElement) {
   const compact = prefersActionSheet();
   modal.toggleAttribute("data-compact", compact);
 
-  if (compact) {
+  if (compact && allowSheet) {
     const sheet = Math.min(height, Math.max(250, height / 2));
     modal.toggleAttribute("data-short", sheet < 160);
     modal.style.width = `${width}px`;
@@ -54,6 +55,113 @@ function place(modal: HTMLDialogElement, anchor: HTMLElement) {
   modal.style.top = `${Math.max(top + margin, Math.min(y, bottom - paneHeight - margin))}px`;
 }
 
+type PaletteProps = {
+  title: string;
+  anchor: HTMLElement;
+  keyboard: boolean;
+  search: RefObject<HTMLInputElement | null>;
+  composing: boolean;
+  close: () => void;
+  cancel?: () => void;
+  closeLabel?: string;
+  header: ReactNode;
+  children: ReactNode;
+};
+
+function PaletteContent({
+  body,
+  header,
+  closeLabel,
+  close,
+  children,
+}: Pick<PaletteProps, "header" | "closeLabel" | "close" | "children"> & {
+  body: RefObject<HTMLDivElement | null>;
+}) {
+  return (
+    <div className="composer-emoji-picker__body" ref={body} tabIndex={-1}>
+      <div className="composer-emoji-picker__header">
+        {header}
+        {closeLabel && <EmojiPaletteDismiss label={closeLabel} close={close} />}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export function AnchoredEmojiPalette({
+  anchor,
+  title,
+  keyboard,
+  search,
+  composing,
+  close,
+  cancel = close,
+  header,
+  children,
+}: PaletteProps) {
+  const panel = useRef<HTMLFieldSetElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const dismiss = useEffectEvent((event: Event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!composing) cancel();
+  });
+  useLayoutEffect(() => {
+    const owner = anchor.closest("dialog");
+    const node = panel.current;
+    if (!owner || !node) return;
+    const measure = () => place(node, anchor, false);
+    measure();
+    const viewport = window.visualViewport;
+    const scroll = anchor.closest(".modal-scroll");
+    const observer = new ResizeObserver(measure);
+    observer.observe(anchor);
+    observer.observe(owner);
+    scroll?.addEventListener("scroll", measure);
+    window.addEventListener("resize", measure);
+    viewport?.addEventListener("scroll", measure);
+    viewport?.addEventListener("resize", measure);
+    const target =
+      prefersActionSheet() && !keyboard ? body.current : search.current;
+    target?.focus({ preventScroll: true });
+    const back = (event: Event) => {
+      if (event.target === owner) dismiss(event);
+    };
+    owner.addEventListener("cancel", back, true);
+    return () => {
+      owner.removeEventListener("cancel", back, true);
+      observer.disconnect();
+      scroll?.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+      viewport?.removeEventListener("scroll", measure);
+      viewport?.removeEventListener("resize", measure);
+    };
+  }, [anchor, keyboard, search]);
+  return (
+    <fieldset
+      ref={panel}
+      aria-label={title}
+      className="composer-emoji-picker own-status-palette"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        if (
+          composing ||
+          event.nativeEvent.isComposing ||
+          event.nativeEvent.keyCode === 229
+        )
+          return;
+        event.preventDefault();
+        cancel();
+      }}
+    >
+      <PaletteContent body={body} header={header} close={close}>
+        {children}
+      </PaletteContent>
+    </fieldset>
+  );
+}
+
 export function EmojiPaletteDialog({
   title,
   anchor,
@@ -65,18 +173,7 @@ export function EmojiPaletteDialog({
   closeLabel,
   header,
   children,
-}: {
-  title: string;
-  anchor: HTMLElement;
-  keyboard: boolean;
-  search: RefObject<HTMLInputElement | null>;
-  composing: boolean;
-  close: () => void;
-  cancel?: () => void;
-  closeLabel?: string;
-  header: ReactNode;
-  children: ReactNode;
-}) {
+}: PaletteProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const register = useContext(ComposerEmojiModal);
@@ -85,7 +182,7 @@ export function EmojiPaletteDialog({
     const modal = dialog.current;
     if (!modal) return;
     const viewport = window.visualViewport;
-    const measure = () => place(modal, anchor);
+    const measure = () => place(modal, anchor, true);
     measure();
     const pointerOnPhone = modal.hasAttribute("data-compact") && !keyboard;
     const target = pointerOnPhone ? body.current : search.current;
@@ -134,15 +231,14 @@ export function EmojiPaletteDialog({
       }}
       onBackdropDismiss={close}
     >
-      <div className="composer-emoji-picker__body" ref={body} tabIndex={-1}>
-        <div className="composer-emoji-picker__header">
-          {header}
-          {closeLabel && (
-            <EmojiPaletteDismiss label={closeLabel} close={close} />
-          )}
-        </div>
+      <PaletteContent
+        body={body}
+        header={header}
+        close={close}
+        closeLabel={closeLabel}
+      >
         {children}
-      </div>
+      </PaletteContent>
     </WindowDialog>,
     document.body,
   );
