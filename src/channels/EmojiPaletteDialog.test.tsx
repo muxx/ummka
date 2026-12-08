@@ -63,12 +63,12 @@ test("the floating picker stays in its form and claims Back before the editor", 
   const toneBack = vi.fn();
   const editorBack = vi.fn();
   owner.addEventListener("cancel", editorBack);
-  function palette(tones: boolean) {
+  function palette(tones: boolean, keyboard = true) {
     return (
       <AnchoredEmojiPalette
         title="Choose emoji"
         anchor={anchor}
-        keyboard
+        keyboard={keyboard}
         search={search}
         composing={false}
         close={close}
@@ -94,6 +94,13 @@ test("the floating picker stays in its form and claims Back before the editor", 
     expect(close).toHaveBeenCalledOnce();
     field.focus();
     expect(document.activeElement).toBe(field);
+    environment(false, 800, 1100, true);
+    view.rerender(palette(false, false));
+    expect(document.activeElement).toBe(
+      screen.getByRole("group", { name: "Choose emoji" }).firstElementChild,
+    );
+    search.current?.focus();
+    expect(document.activeElement).toBe(search.current);
     view.unmount();
     cancel();
     expect(editorBack).toHaveBeenCalledOnce();

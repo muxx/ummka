@@ -8,6 +8,7 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
+import { isMobile } from "../build-platform.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import "./composer-emoji-picker.css";
 
@@ -48,18 +49,38 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
   const below = lowerEdge - bounds.bottom - margin - gap;
   const maxHeight = Math.min(370, Math.max(0, height - 2 * margin));
   const up = above >= maxHeight || above >= below;
-  const paneHeight = Math.max(0, Math.min(maxHeight, up ? above : below));
-  modal.toggleAttribute("data-short", paneHeight < 160);
-  // Keep the expiry chevron and its touch target exposed below the anchor.
-  const expiry = !up && form?.querySelector(".window-select__trigger");
-  const maxWidth = expiry
-    ? Math.min(right - margin, expiry.getBoundingClientRect().right - 44) -
-      Math.max(left + margin, bounds.left)
+  // A short viewport fits a usable grid alongside the trigger.
+  const side = Boolean(form && Math.max(above, below) < 180);
+  const room = side ? lowerEdge - top - 2 * margin : up ? above : below;
+  const paneHeight = Math.max(0, Math.min(maxHeight, room));
+  modal.toggleAttribute("data-short", paneHeight < (form ? 240 : 160));
+  let start = bounds.left;
+  let end = right - margin;
+  if (form && (side || up)) {
+    const buttons = anchor
+      .closest("dialog")
+      ?.querySelectorAll(":scope > header button");
+    const back = buttons?.item(0);
+    const close = buttons?.item(1);
+    if (back) start = Math.max(start, back.getBoundingClientRect().right + gap);
+    if (close) end = Math.min(end, close.getBoundingClientRect().left - gap);
+  }
+  if (side) start = Math.max(start, bounds.right + gap);
+  const expiry =
+    (side || !up) && form?.querySelector(".window-select__trigger");
+  if (expiry) end = Math.min(end, expiry.getBoundingClientRect().right - 44);
+  const maxWidth = form
+    ? end - Math.max(left + margin, start)
     : width - 2 * margin;
   const paneWidth = Math.min(348, Math.max(0, maxWidth));
-  const rightAligned = bounds.left + bounds.width / 2 > left + width / 2;
-  const x = rightAligned ? bounds.right - paneWidth : bounds.left;
-  const y = up ? bounds.top - paneHeight - gap : bounds.bottom + gap;
+  const rightAligned =
+    !form && bounds.left + bounds.width / 2 > left + width / 2;
+  const x = rightAligned ? bounds.right - paneWidth : start;
+  const y = side
+    ? Math.min(bounds.top, lowerEdge - margin - paneHeight)
+    : up
+      ? bounds.top - paneHeight - gap
+      : bounds.bottom + gap;
   modal.style.width = `${paneWidth}px`;
   modal.style.height = `${paneHeight}px`;
   modal.style.left = `${Math.max(left + margin, Math.min(x, right - paneWidth - margin))}px`;
@@ -132,8 +153,7 @@ export function AnchoredEmojiPalette({
     window.addEventListener("resize", measure);
     viewport?.addEventListener("scroll", measure);
     viewport?.addEventListener("resize", measure);
-    const target =
-      prefersActionSheet() && !keyboard ? body.current : search.current;
+    const target = isMobile && !keyboard ? body.current : search.current;
     target?.focus({ preventScroll: true });
     const back = (event: Event) => {
       if (event.target === owner) dismiss(event);
