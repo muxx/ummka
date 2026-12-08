@@ -67,6 +67,7 @@ type CatalogTarget = { teamId: string; view: ReadCatalogView };
 export type OpenEventTarget = {
   channelId?: string | null;
   beginMemberRead?: () => ChannelMemberObservation | undefined;
+  recheckRemoteUnread?: () => Promise<void>;
   signal: AbortSignal;
   suppressDesktopNotification: (address: NotificationReadingAddress) => boolean;
   apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
@@ -316,7 +317,14 @@ export function useAccountPostObserver(
               case "policyChanged":
                 if (change.policyGeneration <= policyGeneration) break;
                 policyGeneration = change.policyGeneration;
-                if (change.freshQueue) audience.freshQueue();
+                if (change.freshQueue) {
+                  audience.freshQueue();
+                  const target = active.current;
+                  void target?.recheckRemoteUnread?.().catch((error) => {
+                    if (!owner.signal.aborted && !target.signal.aborted)
+                      readSettings()?.report(error);
+                  });
+                }
                 if (!policyQueued) {
                   policyQueued = true;
                   queueMicrotask(() => {

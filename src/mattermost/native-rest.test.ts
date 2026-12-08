@@ -3246,6 +3246,42 @@ test("stores the exact signed unread counters and skips the POST after losing th
   }
 });
 
+test("a lost event queue reads just the signed membership even when the catalog wins in SQLite", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const userId = "u".repeat(26),
+    teamId = "t".repeat(26),
+    channelId = "c".repeat(26);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  const member = vi
+    .spyOn(ChannelsApi.prototype, "getChannelMember")
+    .mockResolvedValue({ userId, channelId, lastViewedAt: 301 });
+  const totals = vi.spyOn(ChannelsApi.prototype, "getChannel");
+  const view = vi.spyOn(ChannelsApi.prototype, "viewChannelRaw");
+  const primary = vi.fn();
+  try {
+    ipc.mockResolvedValueOnce(23).mockResolvedValueOnce(null);
+    const signal = new AbortController().signal;
+    expect(
+      await account.checkChannelMember(teamId, channelId, signal, primary),
+    ).toBeNull();
+    expect(member).toHaveBeenCalledExactlyOnceWith(
+      { userId, channelId },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(primary).toHaveBeenCalledExactlyOnceWith(301);
+    expect(totals).not.toHaveBeenCalled();
+    expect(view).not.toHaveBeenCalled();
+  } finally {
+    member.mockRestore();
+    totals.mockRestore();
+    view.mockRestore();
+    await account.close();
+  }
+});
+
 test("a remote unread observes the addressed channel total and membership without a view or a catalog load", async () => {
   ipc.mockResolvedValueOnce(7);
   const userId = "u".repeat(26),

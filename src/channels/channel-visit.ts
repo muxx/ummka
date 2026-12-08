@@ -493,6 +493,25 @@ export function useChannelVisit(
   }
   return {
     retry,
+    async recheckRemoteUnread(signal: AbortSignal) {
+      const hold = scope.remoteUnread;
+      if (!channel || !hold || current.current !== scope || signal.aborted)
+        return;
+      const mark = await account.checkChannelMember(
+        teamId,
+        channel,
+        signal,
+        (viewedAt) => {
+          if (
+            !signal.aborted &&
+            current.current === scope &&
+            scope.remoteUnread === hold
+          )
+            observeViewedAt(viewedAt);
+        },
+      );
+      if (mark && !signal.aborted) queue.publish(mark);
+    },
     beginMemberRead(): ChannelMemberObservation | undefined {
       const hold = scope.remoteUnread;
       if (!channel || !hold) return;

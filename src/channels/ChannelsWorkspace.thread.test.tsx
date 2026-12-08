@@ -17706,6 +17706,107 @@ test("a full catalog from a lagging replica cannot clear a group conversation ma
   expect(account.recordChannelVisit).not.toHaveBeenCalled();
 });
 
+test("only a fresh event queue checks the held membership in the open channel", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = mount(true, true, { accountEvents: true });
+  await screen.findByText(root.message);
+  await waitFor(() =>
+    expect(account.recordChannelVisit).toHaveBeenCalledWith(team.id, general),
+  );
+  const [, , socket, audience] = account.observeChannelEvents.mock.calls[0];
+  const fresh = (generation: number) =>
+    audience?.({
+      kind: "policyChanged",
+      policyGeneration: generation,
+      freshQueue: true,
+    });
+  await act(async () => fresh(1));
+  expect(account.checkChannelMember).not.toHaveBeenCalled();
+  const remoteMark = () =>
+    account.deliverAccountNotice({
+      kind: "channelReadIntent",
+      scope: "channelUnread",
+      channelId: general,
+      postId: root.id,
+      lastViewedAt: 299,
+      msgCount: 2,
+      msgCountRoot: 2,
+      mentionCount: 1,
+      mentionCountRoot: 1,
+      urgentMentionCount: 0,
+    });
+  await act(remoteMark);
+  account.recordChannelVisit.mockClear();
+  await act(async () => {
+    socket?.(null);
+    socket?.("resumed");
+    audience?.({ kind: "policyChanged", policyGeneration: 2 });
+  });
+  expect(account.checkChannelMember).not.toHaveBeenCalled();
+  const held = deferred<void>();
+  account.checkChannelMember.mockImplementationOnce(
+    async (_team, _channel, _signal, primary) => {
+      await held.promise;
+      primary?.(301);
+      return null;
+    },
+  );
+  await act(async () => {
+    fresh(3);
+    fresh(3);
+  });
+  expect(account.checkChannelMember).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    general,
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+  await act(remoteMark);
+  await act(async () => held.resolve());
+  const post = {
+    ...root,
+    id: "p".repeat(26),
+    rootId: null,
+    userId: foreign,
+    createAt: 400,
+    message: "After phone read",
+    messageSource: null,
+  };
+  const publish = (id: string) =>
+    act(async () => {
+      await account.deliverAccountNotice({
+        kind: "postActivity",
+        post: { kind: "created", channelId: general, rootId: null, postId: id },
+        channelIds: [],
+        deletedReply: false,
+      });
+      account.notifyChannelHistoryChanged(
+        general,
+        new AbortController().signal,
+        [{ kind: "save", ...post, id }],
+        [id],
+      );
+      await account.visits.afterPending(async () => {});
+    });
+  await publish(post.id);
+  expect(account.recordChannelVisit).not.toHaveBeenCalled();
+  account.checkChannelMember.mockImplementationOnce(
+    async (_team, _channel, _signal, primary) => {
+      primary?.(301);
+      return null; // A simultaneous catalog can supersede the SQLite write.
+    },
+  );
+  await act(async () => fresh(4));
+  expect(account.recordChannelVisit).not.toHaveBeenCalled();
+  await publish("q".repeat(26));
+  expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    general,
+  );
+  await act(async () => fresh(5));
+  expect(account.checkChannelMember).toHaveBeenCalledTimes(2);
+});
+
 test("a bot mention in the open channel renews its visit without navigating away", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = mount(true, true, { accountEvents: true, second: true });

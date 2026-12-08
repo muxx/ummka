@@ -3781,6 +3781,9 @@ export function ChannelsWorkspace({
       } else await history;
     },
   );
+  const recheckRemoteUnread = useEffectEvent((signal: AbortSignal) =>
+    channelVisit.recheckRemoteUnread(signal),
+  );
   const beginMemberRead = useEffectEvent(() => channelVisit.beginMemberRead());
   const recheckOnReturn = useEffectEvent((signal: AbortSignal) => {
     void reconcileTeamCatalog(
@@ -3899,6 +3902,7 @@ export function ChannelsWorkspace({
     const target: OpenEventTarget = {
       channelId: eventChannel,
       beginMemberRead: () => beginMemberRead(),
+      recheckRemoteUnread: () => recheckRemoteUnread(owner.signal),
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),

@@ -879,10 +879,12 @@ export async function openAccountRestConnection(
         channels.getChannelMember({ userId, channelId }, { signal }),
       includeTotals = false,
       observation,
+      onPrimaryRead,
     }: {
       request?: () => Promise<ChannelMember & { teamId?: string }>;
       includeTotals?: boolean;
       observation?: ChannelMemberObservation;
+      onPrimaryRead?: (viewedAt: number | null) => void;
     } = {},
   ) {
     assertKnownConversationIdentity(teamId, channelId);
@@ -914,6 +916,8 @@ export async function openAccountRestConnection(
           )
             throw new TypeError("Invalid Mattermost channel membership.");
           const counts = projectMemberCounts(member);
+          signal.throwIfAborted();
+          onPrimaryRead?.(counts.lastViewedAt);
           if (!includeTotals) return { counts, teamId: member.teamId };
           signal.throwIfAborted();
           totalsLoad = await reserve();
@@ -2773,9 +2777,16 @@ export async function openAccountRestConnection(
         return result;
       });
     },
-    checkChannelMember(teamId: string, channelId: string) {
-      return withAccountLifetime((signal) =>
-        loadChannelMember(teamId, channelId, signal),
+    checkChannelMember(
+      teamId: string,
+      channelId: string,
+      signal?: AbortSignal,
+      onPrimaryRead?: (viewedAt: number | null) => void,
+    ) {
+      return withAccountLifetime(
+        (active) =>
+          loadChannelMember(teamId, channelId, active, { onPrimaryRead }),
+        signal,
       );
     },
     recordChannelVisit(teamId: string, channelId: string | null) {
