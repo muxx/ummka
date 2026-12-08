@@ -11232,9 +11232,11 @@ test.each(["notification", "Threads"] as const)(
     onTestFinished(() => {
       vi.unstubAllGlobals();
     });
+    const previous =
+      entry === "Threads" ? [fixtureReaction(reply.id, "wave", foreign)] : [];
     const account = mount(true, true, {
       directoryPermissions: ["add_reaction", "remove_reaction"],
-      reactionLimit: "1",
+      reactionLimit: String(previous.length + 1),
     });
     const post = localRoot();
     const target = {
@@ -11242,12 +11244,13 @@ test.each(["notification", "Threads"] as const)(
       createAt: 202,
       updateAt: 202,
       userId: foreign,
+      reactions: previous,
     };
     const mine = fixtureReaction(target.id, "+1");
     account.readRecentEmoji.mockResolvedValue([
       { kind: "standard", name: "+1" },
     ]);
-    account.readPostReactions.mockResolvedValue([]);
+    account.readPostReactions.mockResolvedValue(previous);
     account.addOwnReaction.mockResolvedValue(mine);
     account.readThreadPage.mockImplementation(async (request) => ({
       ...page,
@@ -11359,12 +11362,25 @@ test.each(["notification", "Threads"] as const)(
     expect(other.getAttribute("aria-disabled")).toBe("true");
     fireEvent(dialog, new Event("cancel", { cancelable: true }));
 
+    if (entry === "notification") fireEvent.contextMenu(badge);
+    else fireEvent.keyDown(badge, { key: "F10", shiftKey: true });
+    const participants = await screen.findByRole("dialog", {
+      name: "Reaction participants",
+    });
+    const roster = within(participants);
+    expect(
+      roster.getByRole("tab", { name: ":+1: (1)", selected: true }),
+    ).toBeTruthy();
+    expect(roster.getByRole("button", { name: "You" })).toBeTruthy();
+    fireEvent.click(roster.getByRole("button", { name: "Close" }));
+
     await act(async () => settled.resolve(false));
     const check = await shown.findByRole("button", { name: "Check" });
     expect(badge.getAttribute("aria-pressed")).toBe("true");
     account.verifySelectedPostReactions.mockImplementationOnce(async () => {
-      account.publishReaction(target.id, [mine]);
-      return [mine];
+      const current = [...previous, mine];
+      account.publishReaction(target.id, current);
+      return current;
     });
     fireEvent.click(check);
     await waitFor(() =>

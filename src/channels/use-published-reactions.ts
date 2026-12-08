@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { Reaction } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import {
@@ -73,10 +74,9 @@ type PendingBadge = BadgeChange & {
   revoked?: boolean;
   run(): Promise<void>;
 };
-type AcknowledgedBadge = BadgeChange & {
-  phase: "acknowledged";
+type AcknowledgedBadge = Pick<BadgeChange, "name" | "channelId"> & {
   recovery?: CheckOperation;
-};
+} & ({ action: "add"; reaction: Reaction } | { action: "remove" });
 type BadgeIntent = PendingBadge | AcknowledgedBadge;
 type BadgeActivity = {
   pending?: PendingBadge;
@@ -557,8 +557,9 @@ export function usePublishedReactions({
         const confirmed: AcknowledgedBadge = {
           name,
           channelId: post.channelId,
-          action: result.action,
-          phase: "acknowledged",
+          ...(result.action === "add"
+            ? { action: "add", reaction: result.reaction }
+            : { action: "remove" }),
         };
         // The successful write also satisfies a queued click with the same intent.
         setBadge(active, post.id, name, {

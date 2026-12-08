@@ -68,40 +68,37 @@ function useReactionScope(post: Post) {
     : scope;
 }
 
-function reactionCount(
-  confirmed: { count: number; own: boolean } | undefined,
-  action?: "add" | "remove",
-) {
-  const wasOwn = confirmed?.own ?? false;
-  const own = action ? action === "add" : wasOwn;
-  return { own, count: (confirmed?.count ?? 0) - Number(wasOwn) + Number(own) };
-}
-
-function useAcknowledgedBadges(
-  scope: Reactions,
+function useAcknowledgedReactions(
+  scope: Reactions | null,
   post: Post,
   access: PostReactionAccess,
 ) {
   const { id, reactions } = post;
-  const { userId } = scope;
+  const userId = scope?.userId ?? "";
   const { archived, add, remove } = access;
-  const activities = scope.badges(id);
+  const activities = scope?.badges(id);
   return useMemo(() => {
-    const confirmed = postReactionBadges(id, userId, reactions ?? empty);
-    if (archived || !activities?.size) return confirmed;
-    const badges = new Map(confirmed);
-    for (const { acknowledged } of activities.values()) {
-      if (
-        !acknowledged ||
-        (acknowledged.action === "add" ? add : remove) !== "allowed"
-      )
-        continue;
-      const { name, action } = acknowledged;
-      const projected = reactionCount(badges.get(name), action);
-      if (projected.count) badges.set(name, projected);
-      else badges.delete(name);
+    let rows = reactions ?? empty;
+    if (!archived) {
+      for (const { acknowledged } of activities?.values() ?? []) {
+        if (!acknowledged) continue;
+        const owns = (row: (typeof rows)[number]) =>
+          row.userId === userId && row.emojiName === acknowledged.name;
+        if (
+          acknowledged.action === "add" &&
+          add === "allowed" &&
+          !rows.some(owns)
+        )
+          rows = [...rows, acknowledged.reaction];
+        if (
+          acknowledged.action === "remove" &&
+          remove === "allowed" &&
+          rows.some(owns)
+        )
+          rows = rows.filter((row) => !owns(row));
+      }
     }
-    return badges;
+    return { rows, badges: postReactionBadges(id, userId, rows) };
   }, [id, userId, reactions, activities, archived, add, remove]);
 }
 
@@ -362,7 +359,7 @@ function ReactionToolbar({
     useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
   const access = scope.getAccess(post.channelId) ?? unavailableAccess;
   const blocked = scope.operation(post.id);
-  const badges = useAcknowledgedBadges(scope, post, access);
+  const { badges } = useAcknowledgedReactions(scope, post, access);
   if (
     access.archived ||
     (access.add !== "allowed" && access.remove !== "allowed")
@@ -472,7 +469,9 @@ export function PostReactionPeopleAction({
   dismiss,
 }: Source & { anchor: HTMLButtonElement; dismiss: () => void }) {
   const scope = useReactionScope(post);
-  if (!scope || !post.reactions?.length) return null;
+  const access = scope?.getAccess(post.channelId) ?? unavailableAccess;
+  const { rows } = useAcknowledgedReactions(scope, post, access);
+  if (!scope || !rows.length) return null;
   return (
     <button
       type="button"
@@ -682,11 +681,8 @@ function ReactionDetails({
 }: Source & { scope: Reactions }) {
   const paletteId = useId();
   const access = scope.getAccess(post.channelId) ?? unavailableAccess;
-  const badges = postReactionBadges(
-    post.id,
-    scope.userId,
-    post.reactions ?? empty,
-  );
+  const { badges, rows } = useAcknowledgedReactions(scope, post, access);
+  const shownPost = { ...post, reactions: rows };
   const activities = scope.badges(post.id);
   const operation = scope.operation(post.id);
   const recoveries = [...(activities?.values() ?? [])].flatMap(
@@ -702,7 +698,9 @@ function ReactionDetails({
       )
         return;
       for (const intent of recoveries) {
-        const own = badges.get(intent.name)?.own === true;
+        const own = rows?.some(
+          (row) => row.userId === scope.userId && row.emojiName === intent.name,
+        );
         if (reaction || (rows && own === (intent.action === "add")))
           scope.observeAcknowledgement(post.id, intent);
       }
@@ -722,23 +720,19 @@ function ReactionDetails({
   const visibleBadges = [
     ...new Set([...badges.keys(), ...(activities?.keys() ?? [])]),
   ].flatMap((name) => {
-    const confirmed = badges.get(name);
-    const { pending, acknowledged } = activities?.get(name) ?? {};
-    const candidate =
-      pending && !pending.revoked && access[pending.action] === "allowed"
-        ? pending
-        : acknowledged;
+    const pending = activities?.get(name)?.pending;
     const intent =
-      candidate && !access.archived && access[candidate.action] === "allowed"
-        ? candidate
+      pending &&
+      !pending.revoked &&
+      !access.archived &&
+      access[pending.action] === "allowed"
+        ? pending
         : undefined;
-    const { count, own } = reactionCount(confirmed, intent?.action);
-    const action =
-      intent && intent.phase !== "acknowledged"
-        ? intent.action
-        : own
-          ? "remove"
-          : "add";
+    const confirmed = badges.get(name);
+    const wasOwn = confirmed?.own ?? false;
+    const own = intent ? intent.action === "add" : wasOwn;
+    const count = (confirmed?.count ?? 0) - Number(wasOwn) + Number(own);
+    const action = intent?.action ?? (own ? "remove" : "add");
     return count
       ? [
           {
@@ -746,7 +740,7 @@ function ReactionDetails({
             count,
             own,
             action,
-            pending: !!intent && intent.phase !== "acknowledged",
+            pending: Boolean(intent),
           },
         ]
       : [];
@@ -778,7 +772,7 @@ function ReactionDetails({
               action={action}
               pending={pending}
               scope={scope}
-              post={post}
+              post={shownPost}
               surface={surface}
               interactive={!access.archived && access[action] === "allowed"}
               blocked={
@@ -852,10 +846,20 @@ function ReactionDetails({
         </div>
       )}
       {overlay?.kind === "palette" && (
-        <ReactionPalette scope={scope} post={post} overlay={overlay} />
+        <ReactionPalette
+          scope={scope}
+          post={post}
+          badges={badges}
+          overlay={overlay}
+        />
       )}
       {overlay?.kind === "participants" && (
-        <ReactionPeople scope={scope} post={post} overlay={overlay} />
+        <ReactionPeople
+          scope={scope}
+          post={shownPost}
+          badges={badges}
+          overlay={overlay}
+        />
       )}
     </>
   );
@@ -864,15 +868,16 @@ function ReactionDetails({
 function ReactionPalette({
   scope,
   post,
+  badges,
   overlay,
 }: {
   scope: Reactions;
   post: Post;
+  badges: ReturnType<typeof postReactionBadges>;
   overlay: Extract<NonNullable<Reactions["overlay"]>, { kind: "palette" }>;
 }) {
   const lookup = useStandardEmojiLookup();
   const access = scope.getAccess(post.channelId) ?? unavailableAccess;
-  const badges = useAcknowledgedBadges(scope, post, access);
   const names = useMemo(() => [...badges.keys()], [badges]);
   const [custom, setCustom] = useState<
     readonly Extract<EmojiGridEntry, { kind: "custom" }>[]
@@ -969,10 +974,12 @@ function ReactionPalette({
 function ReactionPeople({
   scope,
   post,
+  badges,
   overlay,
 }: {
   scope: Reactions;
   post: Post;
+  badges: ReturnType<typeof postReactionBadges>;
   overlay: Extract<NonNullable<Reactions["overlay"]>, { kind: "participants" }>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -991,11 +998,6 @@ function ReactionPeople({
     scroll: number;
   }>(undefined);
   const sourcePane = useRef<HTMLElement | null>(null);
-  const badges = postReactionBadges(
-    post.id,
-    scope.userId,
-    post.reactions ?? empty,
-  );
   const names = [...badges.keys()];
   const name = selected && badges.has(selected) ? selected : names[0];
   const authors = authorsFor(scope.account);
