@@ -72,6 +72,13 @@ pub(super) enum Outcome {
 }
 
 #[derive(Serialize)]
+pub(super) struct PresentationResult {
+    #[serde(flatten)]
+    outcome: Outcome,
+    keyboard_navigation: bool,
+}
+
+#[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum OpenError {
     Registry,
@@ -85,7 +92,7 @@ pub(super) async fn present_password_sign_in<R: Runtime>(
     webview: Webview<R>,
     presentation: Presentation,
     on_started: tauri::ipc::Channel<String>,
-) -> Result<Outcome, OpenError> {
+) -> Result<PresentationResult, OpenError> {
     let selection = read_installation_selection(webview.app_handle().clone())
         .await
         .map_err(|_| OpenError::Registry)?;
@@ -113,7 +120,10 @@ pub(super) async fn present_password_sign_in<R: Runtime>(
                 let result = async {
                     let container = window.default_vbox().map_err(|_| OpenError::Unavailable)?;
                     if dismissed.try_recv().is_ok() {
-                        return Ok(Outcome::Cancelled);
+                        return Ok(PresentationResult {
+                            outcome: Outcome::Cancelled,
+                            keyboard_navigation: presentation.keyboard_navigation,
+                        });
                     }
                     let previous: Vec<_> = container
                         .children()
@@ -134,6 +144,8 @@ pub(super) async fn present_password_sign_in<R: Runtime>(
                         _ = &mut dismissed => Ok(Outcome::Cancelled),
                         value = page.present() => value,
                     };
+                    let keyboard_navigation =
+                        page.root.style_context().has_class("keyboard-navigation");
                     container.remove(&page.root);
                     for child in previous {
                         child.show();
@@ -141,7 +153,10 @@ pub(super) async fn present_password_sign_in<R: Runtime>(
                     let _ = window.with_webview(|web| {
                         web.inner().grab_focus();
                     });
-                    outcome
+                    outcome.map(|outcome| PresentationResult {
+                        outcome,
+                        keyboard_navigation,
+                    })
                 }
                 .await;
                 drop(owner);

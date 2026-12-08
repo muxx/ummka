@@ -184,7 +184,11 @@ linux(
     document.documentElement.dataset.appearance = "dark";
     document.documentElement.dataset.appearancePreference = "dark";
     const present = vi.mocked(presentPasswordSignIn);
-    let finish!: (value: { status: "signed_in"; user_id: string }) => void;
+    let finish!: (value: {
+      status: "signed_in";
+      user_id: string;
+      keyboard_navigation: boolean;
+    }) => void;
     present.mockReset().mockImplementation(
       () =>
         new Promise((resolve) => {
@@ -216,7 +220,11 @@ linux(
     );
     expect(screen.queryByRole("textbox")).toBeNull();
     await act(async () =>
-      finish({ status: "signed_in", user_id: "signed-user" }),
+      finish({
+        status: "signed_in",
+        user_id: "signed-user",
+        keyboard_navigation: false,
+      }),
     );
     expect(changed).toHaveBeenCalledExactlyOnceWith({
       userId: "signed-user",
@@ -231,7 +239,7 @@ linux(
   async () => {
     const present = vi
       .mocked(presentPasswordSignIn)
-      .mockResolvedValue({ status: "back" });
+      .mockResolvedValue({ status: "back", keyboard_navigation: false });
     render(
       <SignInMethods
         profile={{
@@ -268,7 +276,7 @@ linux(
     }));
     const present = vi
       .mocked(presentPasswordSignIn)
-      .mockResolvedValue({ status: "back" });
+      .mockResolvedValue({ status: "back", keyboard_navigation: false });
     render(
       <SignInMethods
         profile={passwordProfile}
@@ -306,11 +314,22 @@ linux(
     const button = screen.getByRole("button", { name: "Email or username" });
     present
       .mockReset()
-      .mockResolvedValueOnce({ status: "back" })
-      .mockResolvedValue({ status: "cancelled" });
+      .mockResolvedValueOnce({ status: "back", keyboard_navigation: true })
+      .mockResolvedValueOnce({ status: "back", keyboard_navigation: false })
+      .mockResolvedValue({ status: "cancelled", keyboard_navigation: false });
     fireEvent.click(button);
     await waitFor(() => expect(document.activeElement).toBe(button));
+    expect(
+      document.documentElement.hasAttribute("data-keyboard-navigation"),
+    ).toBe(true);
     expect(back).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(
+        document.documentElement.hasAttribute("data-keyboard-navigation"),
+      ).toBe(false),
+    );
+    expect(document.activeElement).toBe(button);
     fireEvent.click(button);
     await waitFor(() => expect(back).toHaveBeenCalledOnce());
     page.rerender(<SignInMethods {...common} restored />);

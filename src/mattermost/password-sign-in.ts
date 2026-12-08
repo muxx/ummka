@@ -13,9 +13,10 @@ type Presentation = {
   language: EntryLanguage;
 };
 
-type Outcome =
+type Outcome = (
   | { status: "back" | "cancelled" }
-  | { status: "signed_in"; user_id: string };
+  | { status: "signed_in"; user_id: string }
+) & { keyboard_navigation: boolean };
 
 export function presentPasswordSignIn(
   presentation: Presentation,

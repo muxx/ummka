@@ -19,7 +19,7 @@ build-linux:
 
 check-linux: check-scripts build-linux
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
-	xvfb-run -a dbus-run-session -- cargo test --manifest-path src-tauri/Cargo.toml --locked --lib password_page::view::tests::maps_password_and_code_at_full_width_without_resizing -- --exact --ignored
+	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- cargo test --manifest-path src-tauri/Cargo.toml --locked --lib password_page::view::tests::maps_password_and_code_at_full_width_without_resizing -- --exact --ignored
 	sh scripts/check-linux-export.sh
 	sh scripts/check-linux-keyring.sh
 	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D clippy::all

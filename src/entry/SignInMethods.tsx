@@ -216,6 +216,10 @@ export function SignInMethods({
           started,
         );
         if (operation.current !== request) return;
+        document.documentElement.toggleAttribute(
+          "data-keyboard-navigation",
+          outcome.keyboard_navigation,
+        );
         if (outcome.status !== "signed_in") {
           operation.current = null;
           if (outcome.status === "cancelled") {
