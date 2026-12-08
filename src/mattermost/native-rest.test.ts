@@ -5447,7 +5447,10 @@ test("a signed channel link cannot finish in a replacement account", async () =>
 test("a signed team directory read stays scoped and discards membership after account close", async () => {
   const userId = "u".repeat(26);
   const teamId = "t".repeat(26);
+  const missingId = "m".repeat(26);
   const profile = { id: userId, username: "person" };
+  const visibleStatus = { emoji: "eyes", text: "Reviewing" };
+  const missingStatus = { emoji: "wave", text: "Away" };
   const member = {
     teamId,
     userId,
@@ -5465,9 +5468,19 @@ test("a signed team directory read stays scoped and discards membership after ac
     "https://chat.example.test",
     userId,
   );
-  const profiles = vi
-    .spyOn(UsersApi.prototype, "getUsers")
-    .mockResolvedValue([profile]);
+  const profiles = vi.spyOn(UsersApi.prototype, "getUsers").mockResolvedValue([
+    {
+      ...profile,
+      updateAt: 100,
+      props: { customStatus: JSON.stringify(visibleStatus) },
+    },
+    {
+      id: missingId,
+      username: "outside",
+      updateAt: 100,
+      props: { customStatus: JSON.stringify(missingStatus) },
+    },
+  ]);
   const members = vi.spyOn(TeamsApi.prototype, "getTeamMembersByIds");
   let finish!: (rows: (typeof member)[]) => void;
   const held = new Promise<(typeof member)[]>((resolve) => {
@@ -5481,6 +5494,9 @@ test("a signed team directory read stays scoped and discards membership after ac
       members: [{ profile, role: { kind: "known", schemeAdmin: false } }],
       nextPage: null,
     });
+    const status = accountProfilesFor(account.lifetime);
+    expect(status.statusFor({ id: userId })).toMatchObject(visibleStatus);
+    expect(status.statusFor({ id: missingId })).toBeNull();
     const pending = account.readTeamMemberDirectory(
       teamId,
       page,
@@ -5494,7 +5510,7 @@ test("a signed team directory read stays scoped and discards membership after ac
     );
     expect(members).toHaveBeenNthCalledWith(
       2,
-      { teamId, requestBody: [userId] },
+      { teamId, requestBody: [userId, missingId] },
       profiles.mock.calls[1][1],
     );
     await account.close();
