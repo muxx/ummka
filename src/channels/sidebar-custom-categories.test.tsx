@@ -2071,7 +2071,7 @@ test("the heading keeps mute and leave unavailable offline", async () => {
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
 });
 
-function startMute(width = 1180) {
+function startMute(width = 1180, applied = true) {
   const { account } = start({ width });
   const held = deferred();
   let muted = false;
@@ -2094,7 +2094,7 @@ function startMute(width = 1180) {
   account.updateChannelNotifications.mockImplementation(
     async (_id, changes) => {
       await held.promise;
-      muted = changes.markUnread === "mention";
+      if (applied) muted = changes.markUnread === "mention";
     },
   );
   return { account, held };
@@ -2168,10 +2168,13 @@ test.runIf(isMobile)(
   },
 );
 
-test.runIf(isMobile)(
-  "the confirmed mute notice waits for the reopened heading sheet",
-  async () => {
-    const { held } = startMute(390);
+test.runIf(isMobile).each([
+  { applied: true, message: "Channel muted", option: "Unmute" },
+  { applied: false, message: "Could not confirm the change.", option: "Mute" },
+])(
+  "mute feedback waits for the reopened heading sheet, applied=$applied",
+  async ({ applied, message, option }) => {
+    const { held } = startMute(390, applied);
     await draft();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => {
@@ -2182,15 +2185,15 @@ test.runIf(isMobile)(
     fireEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
     fireEvent.click(opener);
     await act(async () => held.release());
-    expect(screen.queryByText("Channel muted")).toBeNull();
+    expect(screen.queryByText(message)).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(workspaceFeedbackDuration + 1);
     });
-    expect(screen.getByRole("menuitem", { name: "Unmute" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: option })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await act(async () => {});
     expect(
-      screen.getByText("Channel muted").closest("[data-shown='true']"),
+      screen.getByText(message).closest("[data-shown='true']"),
     ).toBeTruthy();
   },
 );

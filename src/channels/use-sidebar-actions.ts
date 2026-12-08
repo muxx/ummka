@@ -26,6 +26,7 @@ type Action = {
   target: "team" | "conversation" | "preferences";
   keys: string[];
   preview?: Preview;
+  feedbackScope?: "account";
   onWriteFailure?: () => void;
   onVerified?: () => void;
   retainPreview?: () => boolean;
@@ -194,6 +195,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
     op.onWriteFailure?.();
     active.report(sidebarCategoryCopy[active.language].commandFailed, {
       tone: "error",
+      scope: op.feedbackScope,
     });
   }
   async function check(op: Pending) {
@@ -215,9 +217,20 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       : signal;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      const { feedbackScope } = op;
+      const verificationRuntime: Runtime = feedbackScope
+        ? {
+            ...runtime,
+            report: (message, options) =>
+              runtime.report(message, {
+                ...options,
+                scope: feedbackScope,
+              }),
+          }
+        : runtime;
       const reading =
         op.verify && !waiting
-          ? op.verify(readSignal, runtime, publish)
+          ? op.verify(readSignal, verificationRuntime, publish)
           : runtime.catalog.refresh(readSignal);
       const timeout = op.receiptTimeout;
       const result =
