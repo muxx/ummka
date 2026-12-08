@@ -16,6 +16,7 @@ import {
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import { visibleProfileBatches } from "../mattermost/visible-profiles.ts";
 import { composerEmojiHistory } from "./composer-emoji-history.ts";
 import type { PostReactionAccess } from "./post-reaction-actions.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
@@ -710,8 +711,8 @@ export function usePublishedReactions({
       const missing = (id: string) => !selected().has(id);
       const requested = ids.filter((id) => isMattermostId(id) && missing(id));
       const { participantReads } = active;
-      const batch = requested.filter((id) => !participantReads.has(id));
-      if (batch.length) {
+      const newIds = requested.filter((id) => !participantReads.has(id));
+      for (const batch of visibleProfileBatches(newIds)) {
         const pending = (async () => {
           try {
             await prepareSavedAuthors(

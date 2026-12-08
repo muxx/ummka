@@ -11122,6 +11122,46 @@ test("the roster counts completed lookups while a different request is still pen
   expect(roster.getByText("2 more")).toBeTruthy();
 });
 
+test.each(["omission", "error"] as const)(
+  "later profile batches still complete after a first-batch %s",
+  async (result) => {
+    const ids = Array.from({ length: 101 }, (_, index) =>
+      `batchreactor${String(index).padStart(3, "0")}`.padEnd(26, "a"),
+    );
+    const last = channelProfile({ id: ids[100], username: "last-reactor" });
+    const pending = deferred<(typeof last)[]>();
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: ids.map((id) => fixtureReaction(root.id, "heart", id)),
+    });
+    account.refreshSavedProfiles.mockImplementation(async ({ ids }) => {
+      if (ids.length === 1 && ids[0] === last.id) return pending.promise;
+      if (ids.length > 1 && result === "error")
+        throw new ResponseError(new Response(null, { status: 500 }));
+      return [];
+    });
+    const counter = await screen.findByRole("button", {
+      name: "Reaction heart, 101",
+    });
+    fireEvent.contextMenu(counter);
+    const roster = within(
+      await screen.findByRole("dialog", { name: "Reaction participants" }),
+    );
+    expect(await roster.findByText("100 more")).toBeTruthy();
+    const reads = account.refreshSavedProfiles.mock.calls
+      .map(([query]) => query.ids)
+      .filter((requested) => requested.some((id) => ids.includes(id)));
+    expect(reads).toHaveLength(2);
+    expect(reads).toContainEqual(ids.slice(0, 100));
+    expect(reads).toContainEqual([last.id]);
+    await act(async () => pending.resolve([last]));
+    expect(
+      roster.getByRole("button", { name: "last-reactor @last-reactor" }),
+    ).toBeTruthy();
+    expect(roster.getByText("100 more")).toBeTruthy();
+  },
+);
+
 test("the open reaction hint retains its first names above the profile cache limit", async () => {
   const people = Array.from({ length: 420 }, (_, index) =>
     channelProfile({
