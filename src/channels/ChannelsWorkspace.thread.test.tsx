@@ -567,6 +567,7 @@ function mount(
       .mockResolvedValue("confirmed"),
     readKnownConversationVisibility:
       vi.fn<Connection["readKnownConversationVisibility"]>(),
+    readTeamMemberDirectory: vi.fn<Connection["readTeamMemberDirectory"]>(),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({
       profiles: Object.fromEntries(
@@ -3550,6 +3551,36 @@ test("thread-only mentions resolve when the channel author batch fails", async (
   );
   expect(queries.some(({ ids }) => ids.includes(author))).toBe(true);
   expect(queries).toContainEqual({ ids: [], usernames: ["visible-user"] });
+});
+
+test("the team menu opens a signed roster and a profile returns to its row", async () => {
+  const member = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const account = mount(true, true, { additionalProfiles: [member] });
+  account.readTeamMemberDirectory.mockResolvedValue({
+    members: [{ profile: member, role: { kind: "hidden" } }],
+    nextPage: null,
+  });
+  account.refreshVisiblePerson.mockResolvedValue(member);
+  const menu = await screen.findByRole("button", { name: /^Team menu,/ });
+  fireEvent.click(menu);
+  fireEvent.click(await screen.findByRole("button", { name: "Team members" }));
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Team members" }),
+  );
+  const row = await roster.findByRole("button", { name: /@vera/ });
+  row.focus();
+  fireEvent.click(row);
+  const profile = await screen.findByRole("dialog", { name: "Profile" });
+  fireEvent.click(within(profile).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(row));
+  expect(roster.getByText("@vera")).toBeTruthy();
+  expect(account.readTeamMemberDirectory).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    { kind: "page", page: 0 },
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(roster.getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(menu);
 });
 
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {

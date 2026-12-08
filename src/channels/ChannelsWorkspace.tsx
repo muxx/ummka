@@ -211,6 +211,7 @@ import {
   type DirectoryFocus,
   TeamChannelDirectory,
 } from "./TeamChannelDirectory.tsx";
+import { teamMembersCopy, TeamMembersDialog } from "./TeamMembersDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
@@ -303,7 +304,10 @@ const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
 type AccountOverlay =
   | { kind: "account" }
   | { kind: "menu"; opener: HTMLButtonElement; focusTeamChoice?: boolean }
-  | { kind: "team" | "team-from-menu" | "create"; opener: HTMLButtonElement };
+  | {
+      kind: "team" | "team-from-menu" | "create" | "team-members";
+      opener: HTMLButtonElement;
+    };
 
 function ConversationRoute({
   hidden,
@@ -2764,15 +2768,16 @@ export function ChannelsWorkspace({
     )
       ? channelMenuCommands(sidebarContext, sidebarChannel)
       : undefined;
+  const teamGuest = Boolean(
+    roles.state.value?.systemRoles.split(" ").includes("system_guest") ||
+      team.roles?.split(" ").includes("team_guest"),
+  );
   const leaveCommand = useComposerLeave(
     workspace,
     language,
     snapshot?.data.channels,
     openedDraft?.personalChannel,
-    Boolean(
-      roles.state.value?.systemRoles.split(" ").includes("system_guest") ||
-        team.roles?.split(" ").includes("team_guest"),
-    ),
+    teamGuest,
     online && !directoryDenied,
     sidebarActions,
     closing,
@@ -6830,6 +6835,15 @@ export function ChannelsWorkspace({
               showDirectory(keyboard ? "previous" : null);
             }}
           />
+          {!teamGuest && !directoryDenied && (
+            <SidebarMenuItem
+              icon="teams"
+              label={teamMembersCopy[language].title}
+              onClick={() =>
+                setAccountOverlay({ ...accountOverlay, kind: "team-members" })
+              }
+            />
+          )}
           {!directoryDenied &&
             (createPublic === "allowed" || createPrivate === "allowed") && (
               <SidebarMenuItem
@@ -6860,6 +6874,21 @@ export function ChannelsWorkspace({
             }
           />
         </SidebarActionMenu>
+      )}
+      {accountOverlay?.kind === "team-members" && (
+        <TeamMembersDialog
+          key={team.id}
+          account={connection}
+          teamId={team.id}
+          name={teamName}
+          nameFormat={settings?.nameFormat ?? "username"}
+          language={language}
+          compact={compact}
+          online={online && !directoryDenied}
+          opener={accountOverlay.opener}
+          close={() => setAccountOverlay(null)}
+          sessionIssue={sessionIssue}
+        />
       )}
       {accountOverlay?.kind === "create" && (
         <CreateTeamChannelDialog

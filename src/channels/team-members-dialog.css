@@ -1,0 +1,9 @@
+.team-member-picker .recipient-picker__results {
+  padding-inline: var(--recipient-padding);
+}
+.team-member-picker .channel-member-row {
+  padding-inline: 8px;
+}
+.team-member-picker[data-presentation="screen"] .channel-member-row {
+  min-height: 44px;
+}
