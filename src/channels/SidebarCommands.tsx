@@ -560,9 +560,15 @@ export function SidebarCommands({
     );
     const mute = (
       <SidebarMenuItem
-        icon="bell"
+        icon={channelCommands.mute.needsCheck ? "check" : "bell"}
         tile={Boolean(quickActions)}
-        label={channelCommands.mute.muted ? text.unmute : text.mute}
+        label={
+          channelCommands.mute.needsCheck
+            ? text.checkMute
+            : channelCommands.mute.muted
+              ? text.unmute
+              : text.mute
+        }
         disabled={channelCommands.mute.disabled}
         onClick={() => {
           if (channelCommands.mute.activate()) close();

@@ -308,9 +308,21 @@ export function CollectionChannelMenu({
     {
       key: "mute",
       icon: (
-        <SidebarActionIcon name={commands?.mute.muted ? "bell" : "bellOff"} />
+        <SidebarActionIcon
+          name={
+            commands?.mute.needsCheck
+              ? "check"
+              : commands?.mute.muted
+                ? "bell"
+                : "bellOff"
+          }
+        />
       ),
-      label: commands?.mute.muted ? commandCopy.unmute : commandCopy.mute,
+      label: commands?.mute.needsCheck
+        ? commandCopy.checkMute
+        : commands?.mute.muted
+          ? commandCopy.unmute
+          : commandCopy.mute,
       run: commands
         ? () => {
             if (

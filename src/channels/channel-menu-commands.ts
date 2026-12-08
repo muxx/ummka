@@ -10,7 +10,12 @@ export function channelMenuCommands(
   const { id, muted } = channel;
   const teamChannel = channel.kind === "O" || channel.kind === "P";
   const muteKeys = [`mute:${id}`];
-  const muteDisabled = !online || Boolean(actions.blocked(muteKeys));
+  const pendingMute = actions.blocked(muteKeys);
+  const muteNeedsCheck =
+    teamChannel &&
+    pendingMute?.phase === "retry" &&
+    pendingMute.keys.length === 1;
+  const muteDisabled = !online || Boolean(pendingMute && !muteNeedsCheck);
   const pending = actions.blocked([`leave:${id}`]);
   const canLeave =
     teamChannel && channel.name !== "town-square" && !channel.groupConstrained;
@@ -19,9 +24,14 @@ export function channelMenuCommands(
     mute: {
       muted,
       disabled: muteDisabled,
-      activate: (onVerified?: () => void) =>
-        !muteDisabled &&
-        actions.run({
+      needsCheck: muteNeedsCheck,
+      activate(onVerified?: () => void) {
+        if (muteDisabled) return false;
+        if (muteNeedsCheck && pendingMute) {
+          actions.retry(pendingMute);
+          return true;
+        }
+        return actions.run({
           target: teamChannel ? "team" : "conversation",
           keys: muteKeys,
           verifyBeforeFeedback: teamChannel,
@@ -34,7 +44,8 @@ export function channelMenuCommands(
             ),
           verify: teamChannel ? verifyChannelMute(id, !muted) : undefined,
           onVerified,
-        }),
+        });
+      },
     },
     leave: canLeave
       ? {
