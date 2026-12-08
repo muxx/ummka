@@ -1,19 +1,32 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
 import type {
   AccountThreadReads,
   ThreadMarkPost,
 } from "../mattermost/thread-read-coordination.ts";
-import { SidebarActionIcon, SidebarActionMenu } from "./SidebarActionMenu.tsx";
+import {
+  canUsePublishedPostActions,
+  PostActionScope,
+} from "./post-action-scope.ts";
+import {
+  SidebarActionIcon,
+  SidebarActionMenu,
+  SidebarMenuItem,
+} from "./SidebarActionMenu.tsx";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import { useThreadActionState } from "./use-thread-pane-read.ts";
-import type {
-  ThreadInboxModel,
-  ThreadInboxRow,
-} from "./use-workspace-thread-inbox.ts";
+import type { ThreadInboxModel } from "./use-workspace-thread-inbox.ts";
 import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -33,11 +46,12 @@ type Placement =
   | { placement: "header"; status: (text: string) => void }
   | { placement: "list"; status: ReportWorkspaceFeedback };
 
-export function ThreadReadAction({
+export function ThreadActions({
   commands,
-  row,
+  root,
+  replyCount,
+  lastReplyAt,
   action,
-  channelId,
   model,
   online,
   compact,
@@ -47,26 +61,32 @@ export function ThreadReadAction({
   status,
 }: {
   commands: ThreadReadCommands;
-  row: Pick<ThreadInboxRow, "id"> & {
-    replyCount?: number;
-    lastReplyAt?: number;
-  };
-  action: "read" | "unread";
+  root: LocalPost;
+  replyCount?: number;
+  lastReplyAt?: number;
+  action?: "read" | "unread";
   currentLastReply?: () => ThreadMarkPost | undefined;
-  channelId: string;
   model: ThreadInboxModel;
   online: boolean;
   compact: boolean;
   locale: EntryLanguage;
 } & Placement) {
   const { account, reads, teamId, sessionIssue } = commands;
-  const target = { teamId, channelId, rootId: row.id };
+  const { id: rootId, channelId } = root;
+  const target = { teamId, channelId, rootId };
   const text = threadInboxCopy[locale];
   const anchor = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const copying = useRef(false);
   const id = useId();
+  const scope = useContext(PostActionScope);
+  const canCopy =
+    scope?.allowed &&
+    root.rootId === null &&
+    canUsePublishedPostActions(root, scope.userId);
   const [menu, setMenu] = useState(false);
   const [working, setWorking] = useState(false);
-  const state = useThreadActionState(reads, row.id);
+  const state = useThreadActionState(reads, rootId);
   const needsCheck = state === "check";
   const busy = working || state === "pending";
   const [feedback, setFeedback] = useState<{
@@ -100,15 +120,15 @@ export function ThreadReadAction({
     } else setFeedback({ value, transient: kind === "success" });
   }
   const unread = action === "read";
-  const empty = !unread && row.replyCount === 0;
+  const empty = !unread && replyCount === 0;
   const available = () =>
-    !account.lifetime.aborted && !model.isRootUnavailable(row.id);
+    !account.lifetime.aborted && !model.isRootUnavailable(rootId);
   async function lastReply(signal: AbortSignal) {
     const saved =
       currentLastReply?.() ??
-      (row.lastReplyAt === undefined
+      (lastReplyAt === undefined
         ? undefined
-        : model.knownLastReply(channelId, row.id, row.lastReplyAt));
+        : model.knownLastReply(channelId, rootId, lastReplyAt));
     if (saved) return saved;
     report(text.findingLastReply, "progress");
     let cursor: ThreadPageRequest["cursor"];
@@ -116,7 +136,7 @@ export function ThreadReadAction({
       const page = await account.readThreadPage(
         {
           channelId,
-          rootId: row.id,
+          rootId,
           collapsedThreads: true,
           direction: "up",
           cursor,
@@ -129,22 +149,48 @@ export function ThreadReadAction({
       const reply = page.replies[0];
       if (reply) {
         report(text.marking, "progress");
-        return { id: reply.id, rootId: row.id, createAt: reply.createAt };
+        return { id: reply.id, rootId, createAt: reply.createAt };
       }
       cursor = page.next ?? undefined;
     } while (cursor);
     return null;
   }
-  async function run(button: HTMLButtonElement) {
+  function closeMenu() {
+    dialog.current?.close();
+    setMenu(false);
+    anchor.current?.focus({ preventScroll: true });
+  }
+  async function copyLink() {
+    const origin = anchor.current;
+    const menuDialog = dialog.current;
+    if (!scope || !canCopy || !origin || !menuDialog || copying.current) return;
+    const ownsCopy = scope.copyGuard(origin);
+    const isCurrent = () => menuDialog.open && available() && ownsCopy();
+    copying.current = true;
+    let copied: boolean;
+    try {
+      copied = await scope.copyLink(rootId, isCurrent);
+    } catch {
+      copied = false;
+    } finally {
+      copying.current = false;
+    }
+    if (!isCurrent()) return;
+    closeMenu();
+    scope.notify(
+      origin,
+      copied ? text.linkCopied : scope.text.failed,
+      copied ? "success" : "error",
+    );
+  }
+  async function run() {
     if (
       busy ||
-      reads.actionState(row.id) === "pending" ||
+      reads.actionState(rootId) === "pending" ||
       (empty && !needsCheck)
     )
       return;
-    button.closest("dialog")?.close();
-    setMenu(false);
-    anchor.current?.focus({ preventScroll: true });
+    closeMenu();
     if (!online) {
       report(text.markOffline);
       return;
@@ -159,18 +205,18 @@ export function ThreadReadAction({
           const mark = await command.observe(account.lifetime);
           if (!available()) return;
           if (mark) model.observeRead(mark);
-          else model.observeMissingMembership(row.id);
+          else model.observeMissingMembership(rootId);
           report(text.markChecked, "success");
           return;
         }
-        if (reads.actionState(row.id) === "check") {
+        if (reads.actionState(rootId) === "check") {
           report(text.markUnknown);
           return;
         }
         report(text.marking, "progress");
         const finishPreview =
           placement === "list" && !unread
-            ? model.previewUnreadRow(row.id)
+            ? model.previewUnreadRow(rootId)
             : undefined;
         let refreshed: Promise<void> | undefined;
         try {
@@ -207,7 +253,7 @@ export function ThreadReadAction({
       }
       const failure = workspaceFailure(error, "network");
       if (error instanceof ResponseError && error.response.status === 403) {
-        model.revokeRoot(row.id);
+        model.revokeRoot(rootId);
         return;
       }
       if (failure === "unauthorized" || failure === "session")
@@ -217,6 +263,7 @@ export function ThreadReadAction({
       setWorking(false);
     }
   }
+  if (!action && !canCopy) return null;
   return (
     <>
       <button
@@ -253,26 +300,39 @@ export function ThreadReadAction({
           compact={compact}
           language={locale}
           anchor={() => anchor.current}
+          dialogRef={dialog}
           dismiss={() => setMenu(false)}
         >
-          <button
-            type="button"
-            className="collection-channel-action"
-            data-sidebar-menu-option="mark"
-            aria-busy={busy || undefined}
-            aria-disabled={busy || (empty && !needsCheck)}
-            aria-describedby={empty && !needsCheck ? id + "-empty" : undefined}
-            onClick={(event) => void run(event.currentTarget)}
-          >
-            <SidebarActionIcon name={unread ? "check" : "chat"} />
-            {needsCheck
-              ? text.checkMark
-              : unread
-                ? text.markRead
-                : text.markUnread}
-          </button>
-          {empty && !needsCheck && (
-            <small id={id + "-empty"}>{text.noReplies}</small>
+          {action && (
+            <button
+              type="button"
+              className="collection-channel-action"
+              data-sidebar-menu-option="mark"
+              aria-busy={busy || undefined}
+              aria-disabled={busy || (empty && !needsCheck)}
+              aria-describedby={
+                empty && !needsCheck ? `${id}-empty` : undefined
+              }
+              onClick={() => void run()}
+            >
+              <SidebarActionIcon name={unread ? "check" : "chat"} />
+              {needsCheck
+                ? text.checkMark
+                : unread
+                  ? text.markRead
+                  : text.markUnread}
+            </button>
+          )}
+          {action && empty && !needsCheck && (
+            <small id={`${id}-empty`}>{text.noReplies}</small>
+          )}
+          {canCopy && (
+            <SidebarMenuItem
+              icon="link"
+              label={scope.text.copy}
+              option="copy-link"
+              onClick={() => void copyLink()}
+            />
           )}
         </SidebarActionMenu>
       )}

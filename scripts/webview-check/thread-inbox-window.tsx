@@ -28,7 +28,10 @@ import {
 import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
-import { openThreadFromMessageMenu } from "./published-post-actions.ts";
+import {
+  checkThreadPermalink,
+  openThreadFromMessageMenu,
+} from "./published-post-actions.ts";
 import {
   waitForNativeMinimize,
   withVisibleTestWindow,
@@ -356,6 +359,13 @@ export async function checkThreadInboxWindow(url: string) {
     await ui.findByRole("button", { name: /Release checklist/ });
     click(followed);
     const opener = await ui.findByRole("button", { name: /Release checklist/ });
+    const row = opener.closest("li");
+    if (!row) throw Error("Missing thread list row");
+    const permalink = `${url}/browser/pl/${"s".repeat(26)}`;
+    await checkThreadPermalink(
+      within(row).getByRole("button", { name: "Discussion actions" }),
+      permalink,
+    );
     const preview = opener.querySelector(".inbox-excerpt");
     const previewTitle = preview?.querySelector("strong");
     if (
@@ -443,6 +453,7 @@ export async function checkThreadInboxWindow(url: string) {
     const actions = await thread.findByRole("button", {
       name: "Discussion actions",
     });
+    await checkThreadPermalink(actions, permalink);
     click(actions);
     const menu = await ui.findByRole("dialog", { name: "Discussion actions" });
     const command = within(menu).getByRole("button", {

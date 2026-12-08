@@ -31,11 +31,7 @@ import {
   PostReactionPeopleAction,
   PostReactionToolbar,
 } from "./PublishedPostReactions.tsx";
-import {
-  copyToClipboard,
-  type PostActionScope,
-  type QuoteDraft,
-} from "./post-action-scope.ts";
+import type { PostActionScope, QuoteDraft } from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostSummary } from "./published-post-summary.ts";
 import { quoteMarkdown } from "./quote-selection.ts";
@@ -433,8 +429,8 @@ function ActionDialog({
     let message: string;
     // Begin the clipboard operation in the initiating gesture on desktop WebKit.
     try {
-      const copied = await copyToClipboard(
-        scope.prefix + encodeURIComponent(post.id),
+      const copied = await scope.copyLink(
+        post.id,
         () => !dismissed.current && isCurrent(),
       );
       if (!copied) return;

@@ -5860,6 +5860,72 @@ function inboxRow(
   return source;
 }
 
+test("the Threads row and header menus copy the same root permalink", async () => {
+  const write = fixtureClipboard();
+  const account = mount(true);
+  const source = unreadInbox(account);
+  const url = `https://chat.example.test/team/chat/winter/pl/${source.id}`;
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const entry = await screen.findByRole("button", {
+    name: /Review this build/,
+  });
+  const row = entry.closest("li");
+  if (!row) throw Error("Missing discussion row");
+  const rowActions = within(row).getByRole("button", {
+    name: "Discussion actions",
+  });
+  const copyFrom = async (opener: HTMLElement, result: string) => {
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog", { name: "Discussion actions" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Copy link" }));
+    await screen.findByText(result);
+    expect(dialog.isConnected).toBe(false);
+    expect(document.activeElement).toBe(opener);
+  };
+  await copyFrom(rowActions, "Thread link copied.");
+  expect(write).toHaveBeenCalledExactlyOnceWith(url);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+
+  fireEvent.click(entry);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText("Unread proof");
+  const draft = pane.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(draft, { target: { value: "Keep the reply draft" } });
+  const headerActions = pane.getByRole("button", {
+    name: "Discussion actions",
+  });
+  write.mockRejectedValueOnce(Error("Clipboard denied"));
+  await copyFrom(headerActions, "Couldn’t copy the link.");
+  await copyFrom(headerActions, "Thread link copied.");
+  expect(write.mock.calls).toEqual([[url], [url], [url]]);
+  expect(draft.value).toBe("Keep the reply draft");
+});
+
+test.runIf(isAndroid)(
+  "the Threads row honors Android clipboard policy",
+  async () => {
+    const write = fixtureClipboard();
+    const allow = holdClipboardRead();
+    const account = mount(true);
+    inboxRow(account);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const opener = await screen.findByRole("button", {
+      name: "Discussion actions",
+    });
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    await act(async () => allow(false));
+    await screen.findByText("Couldn’t copy the link.");
+    expect(write).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(opener);
+  },
+);
+
 test("the thread heading opens its channel from Channels and Threads", async () => {
   const account = mount(true);
   inboxRow(account);

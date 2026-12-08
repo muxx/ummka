@@ -50,8 +50,8 @@ import {
   type TimelineLayoutScroll,
   TimelineLayoutScrollOwner,
 } from "./reading-disclosure.ts";
+import { ThreadActions } from "./ThreadActions.tsx";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
-import { ThreadReadAction } from "./ThreadReadAction.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
   formatReplyCount,
@@ -1237,9 +1237,8 @@ function ThreadContent({
           mayOpen &&
           controlsHost &&
           reading?.inbox &&
-          commandAction &&
           createPortal(
-            <ThreadReadAction
+            <ThreadActions
               placement="header"
               action={commandAction}
               commands={{
@@ -1248,14 +1247,10 @@ function ThreadContent({
                 teamId,
                 sessionIssue,
               }}
-              row={{
-                id: reader.rootId,
-
-                replyCount,
-                lastReplyAt: root?.threadSummary?.lastReplyAt,
-              }}
+              root={root}
+              replyCount={replyCount}
+              lastReplyAt={root.threadSummary?.lastReplyAt}
               model={reading.inbox}
-              channelId={post.channelId}
               online={online}
               compact={reading.compact}
               locale={locale}

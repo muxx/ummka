@@ -1,6 +1,7 @@
 export const threadInboxCopy = {
   en: {
     actions: "Discussion actions",
+    linkCopied: "Thread link copied.",
     markRead: "Mark as read",
     markUnread: "Mark as unread",
     marking: "Marking discussion…",
@@ -53,6 +54,7 @@ export const threadInboxCopy = {
   },
   ru: {
     actions: "Действия с обсуждением",
+    linkCopied: "Ссылка на тред скопирована.",
     markRead: "Отметить прочитанным",
     markUnread: "Отметить непрочитанным",
     marking: "Отправляем отметку…",
