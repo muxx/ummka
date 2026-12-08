@@ -64,6 +64,28 @@ function enter(address: string) {
   return { field, form };
 }
 
+test.skipIf(targetPlatform !== "linux")(
+  "Linux explains how to unlock the desktop keyring",
+  async () => {
+    inspect.mockResolvedValue(profile);
+    vi.mocked(getDeviceLaunchContext).mockRejectedValueOnce(
+      "credential_storage_unavailable",
+    );
+    render(
+      <ServerSignIn
+        connect={connectInstallation}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    const { field } = enter("chat.example.org/Team");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("keyring is running and unlocked");
+    expect(alert.textContent).toContain("gnome-keyring");
+    expect(field.value).toBe("chat.example.org/Team");
+  },
+);
+
 test("opens offline in the preferred supported language", () => {
   expect(entryLanguage(["de", "ru-RU", "en"])).toBe("ru");
   expect(entryLanguage(["en-US", "ru"])).toBe("en");

@@ -1,6 +1,8 @@
 export const sessionText = {
   en: {
     opening: "Opening Ummka…",
+    keyring:
+      "Check that your desktop keyring is running and unlocked, then try again. On Debian or Ubuntu, GNOME Keyring is available in the gnome-keyring package.",
     storage: "Couldn’t read or save this device’s account data.",
     retry: "Try again",
     waiting: "Continue in your browser",
@@ -17,6 +19,8 @@ export const sessionText = {
   },
   ru: {
     opening: "Открываем Ummka…",
+    keyring:
+      "Проверьте, что служба хранения паролей запущена и связка ключей разблокирована, затем повторите вход. В Debian и Ubuntu GNOME Keyring доступен в пакете gnome-keyring.",
     storage:
       "Не удалось прочитать или сохранить данные аккаунта на устройстве.",
     retry: "Повторить",

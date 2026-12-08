@@ -84,16 +84,11 @@ jobs:
           xvfb-run -a dbus-run-session -- sh scripts/check-installed-linux-preview.sh
           sudo apt-get purge -y ummka
           test ! -e /usr/bin/ummka
-      - name: Open the GTK password form on a minimal Ubuntu installation
+      - name: Verify the installed package and the native password form on minimal Ubuntu
         run: |
           gtk_test=$(cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --target "$(rustc --print host-tuple)" --no-run --message-format=json |
             jq -er 'select(.reason == "compiler-artifact" and .target.name == "ummka_lib" and .profile.test) | .executable')
-          docker run --rm -v "$gtk_test:/tmp/gtk-test:ro" -v "$PWD/artifacts:/packages:ro" ubuntu:24.04 sh -ec '
-            apt-get update -qq
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /packages/*.deb xvfb xauth dbus-daemon xdotool
-            GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- /tmp/gtk-test password_page::view::tests::maps_password_and_code_at_full_width_without_resizing --exact --ignored > /tmp/gtk.log || { cat /tmp/gtk.log; exit 1; }
-            grep -F "1 passed; 0 failed" /tmp/gtk.log
-          '
+          sh scripts/check-minimal-linux-preview.sh "$gtk_test" "artifacts/ummka-linux-preview-$(dpkg --print-architecture).deb"
       - name: Upload the tested Linux preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

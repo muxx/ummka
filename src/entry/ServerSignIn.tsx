@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { isMobile } from "../build-platform";
+import { isMobile, targetPlatform } from "../build-platform";
 import { useWorkspaceBack } from "../channels/use-workspace-back";
 import { getDeviceLaunchContext } from "../mattermost/device-launch";
 import {
@@ -27,7 +27,8 @@ type Issue =
   | InstallationAddressError["issue"]
   | "missing"
   | "network"
-  | "storage";
+  | "storage"
+  | "keyring";
 type Picker = {
   name: "servers";
   profile: Profile;
@@ -146,7 +147,10 @@ export function ServerSignIn({
       } catch (error) {
         if (request.signal.aborted) return;
         const issue = readingDevice
-          ? "storage"
+          ? targetPlatform === "linux" &&
+            error === "credential_storage_unavailable"
+            ? "keyring"
+            : "storage"
           : error instanceof InstallationAddressError
             ? error.issue
             : error instanceof ResponseError && error.response.status === 404
@@ -317,7 +321,11 @@ export function ServerSignIn({
   const busy = step.name === "checking";
   const issue = step.name === "address" ? step.issue : undefined;
   const fieldIssue =
-    issue && issue !== "network" && issue !== "missing" && issue !== "storage";
+    issue &&
+    issue !== "network" &&
+    issue !== "missing" &&
+    issue !== "storage" &&
+    issue !== "keyring";
   return (
     <EntryWindow
       notice={
@@ -381,8 +389,8 @@ export function ServerSignIn({
           </p>
           {issue && (
             <p id="entry-error" className="entry-error" role="alert">
-              {issue === "storage"
-                ? sessionText[language].storage
+              {issue === "storage" || issue === "keyring"
+                ? sessionText[language][issue]
                 : text[issue]}
             </p>
           )}

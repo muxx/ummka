@@ -6,7 +6,11 @@
     "category": "SocialNetworking",
     "shortDescription": "Desktop client for Mattermost",
     "linux": {
-      "deb": { "section": "net", "depends": ["ca-certificates", "librsvg2-common"] }
+      "deb": {
+        "section": "net",
+        "depends": ["ca-certificates", "librsvg2-common"],
+        "recommends": ["gnome-keyring"]
+      }
     }
   }
 }
