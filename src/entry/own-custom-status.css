@@ -159,3 +159,7 @@
 .own-status-palette .composer-emoji-search {
   flex-basis: 130px;
 }
+/* In a very short panel, show the first emoji before the category bar. */
+.own-status-palette[data-dense] .composer-emoji-categories {
+  order: 1;
+}
