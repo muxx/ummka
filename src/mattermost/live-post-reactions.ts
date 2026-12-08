@@ -1,5 +1,6 @@
 import type { Reaction } from "../../vendor/mattermost/index.js";
 import { withAbortSignals } from "../device/abort-signal.ts";
+import type { LocalChannelWindow, LocalPost } from "./local-history.ts";
 
 export type PostReactionAddress = { channelId: string; postId: string };
 export type ReactionSnapshot = {
@@ -7,6 +8,37 @@ export type ReactionSnapshot = {
   observation: string;
 };
 export type ReactionPublication = PostReactionAddress & ReactionSnapshot;
+
+export function applyReactionPublication(
+  post: LocalPost,
+  reaction: ReactionPublication,
+): LocalPost {
+  if (
+    post.id !== reaction.postId ||
+    post.channelId !== reaction.channelId ||
+    BigInt(reaction.observation) <= BigInt(post.reactionObservation ?? "0")
+  )
+    return post;
+  return {
+    ...post,
+    reactions: reaction.reactions,
+    reactionObservation: reaction.observation,
+  };
+}
+
+export function applyChannelReactionPublication(
+  page: LocalChannelWindow,
+  reaction: ReactionPublication,
+): LocalChannelWindow {
+  const index = page.posts.findIndex(({ id }) => id === reaction.postId);
+  if (index < 0) return page;
+  const current = page.posts[index];
+  const updated = applyReactionPublication(current, reaction);
+  if (updated === current) return page;
+  const posts = page.posts.slice();
+  posts[index] = updated;
+  return { ...page, posts };
+}
 
 type Job = {
   next?: {

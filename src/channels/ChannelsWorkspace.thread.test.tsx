@@ -11676,6 +11676,58 @@ test("a signed reaction list reconciles the receipt while its channel row is unm
   expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
 });
 
+test("the retained channel uses the signed reaction list before its background read returns", async () => {
+  const mine = fixtureReaction(root.id, "+1");
+  const peer = fixtureReaction(root.id, "wave", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [mine],
+  });
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.readPostReactions.mockResolvedValue([mine]);
+  account.removeOwnReaction.mockResolvedValue();
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const row = (await screen.findByText(root.message)).closest("article");
+  const viewport = row?.closest(".timeline-scroll");
+  if (!row || !viewport) throw Error("Missing channel timeline");
+  Object.defineProperty(viewport, "clientHeight", { value: 480 });
+  const shown = within(row);
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Remove reaction :+1:" }),
+  );
+  await shown.findByRole("button", { name: "Check" });
+  expect(shown.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("main", { name: "Design" });
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  await act(async () => {
+    account.deliverReaction(root.id, [peer], "32");
+    account.deliverReaction(root.id, [mine], "31");
+  });
+
+  const held = deferred<Awaited<ReturnType<Connection["readChannelWindow"]>>>();
+  account.readChannelWindow.mockClear().mockReturnValue(held.promise);
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  const reopened = (await screen.findByText(root.message)).closest("article");
+  if (!reopened) throw Error("Missing retained message");
+  const current = within(reopened);
+  expect(
+    current.getByRole("button", { name: /^Reaction wave, 1\b/ }),
+  ).toBeTruthy();
+  expect(current.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+  expect(current.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.removeOwnReaction).toHaveBeenCalledOnce();
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(account.readChannelWindow.mock.lastCall?.[0].channelId).toBe(
+      general,
+    ),
+  );
+});
+
 test("a signed reaction list replaces the old reply reactions in a parked Threads pane", async () => {
   const account = mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],

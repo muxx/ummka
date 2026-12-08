@@ -5,7 +5,10 @@ import {
   type ChannelPostChange,
   mergePostObservation,
 } from "../mattermost/channel-post-records.ts";
-import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
+import {
+  applyReactionPublication,
+  type ReactionPublication,
+} from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
   LocalPost,
@@ -387,14 +390,7 @@ export function openThreadInbox(
         channelId,
         subscribeToHistory(
           channelId,
-          (
-            _source,
-            changes,
-            _order,
-            signedReadStartedAt,
-            reaction,
-            access,
-          ) => {
+          (_source, changes, _order, signedReadStartedAt, reaction, access) => {
             if (changes?.length || access?.length || reaction)
               observeParkedPosts(
                 channelId,
@@ -448,16 +444,7 @@ export function openThreadInbox(
     reaction?: ReactionPublication,
   ) {
     function update(prior: LocalPost, change: ChannelPostChange | undefined) {
-      if (
-        reaction?.postId === prior.id &&
-        reaction.channelId === prior.channelId &&
-        BigInt(reaction.observation) > BigInt(prior.reactionObservation ?? "0")
-      )
-        return {
-          ...prior,
-          reactions: reaction.reactions,
-          reactionObservation: reaction.observation,
-        };
+      if (reaction) return applyReactionPublication(prior, reaction);
       const priorRead =
         prior.reactions && reactionReadTimes.get(prior.reactions);
       const allowEqualReactions =

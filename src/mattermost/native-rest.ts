@@ -2611,8 +2611,7 @@ export async function openAccountRestConnection(
             (stored.cards.length !== changes.length ||
               stored.reactions.length !== changes.length ||
               stored.acknowledgements.length !== changes.length ||
-              (stored.reminders &&
-                stored.reminders.length !== changes.length))
+              (stored.reminders && stored.reminders.length !== changes.length))
           )
             throw new TypeError("Incomplete cached thread observations.");
           if (!superseded && !signal?.aborted)
