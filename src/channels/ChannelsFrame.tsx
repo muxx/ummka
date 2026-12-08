@@ -26,6 +26,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { SaveUpdateDrafts } from "../updates/AppUpdates";
 import { UpdateNotice, useUpdateInteractionLock } from "../updates/AppUpdates";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
+import { MessagePresenceVisible } from "./MessageAuthorAvatar.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelState } from "./PanelState.tsx";
 import {
@@ -873,7 +874,9 @@ export function ChannelsFrame({
             {!returnInThread && resultReturn}
             <div className="channels-conversation-body">
               <ConversationPaneVisible value={conversationVisible}>
-                {children}
+                <MessagePresenceVisible value={!covered && conversationVisible}>
+                  {children}
+                </MessagePresenceVisible>
               </ConversationPaneVisible>
             </div>
             {composer}
@@ -909,7 +912,15 @@ export function ChannelsFrame({
                 : null
             }
           >
-            {sidePanel}
+            <MessagePresenceVisible
+              value={
+                !covered &&
+                !sidePanelHidden &&
+                (!compact || visiblePage === "details")
+              }
+            >
+              {sidePanel}
+            </MessagePresenceVisible>
           </PublishedMentionProfiles>
           {inboxPlaceholder && !showingPanel && !thread && (
             <aside
@@ -984,7 +995,11 @@ export function ChannelsFrame({
                 <PublishedMentionProfiles
                   value={!compact || visiblePage === "thread" ? mentions : null}
                 >
-                  {thread.content}
+                  <MessagePresenceVisible
+                    value={!covered && (!compact || visiblePage === "thread")}
+                  >
+                    {thread.content}
+                  </MessagePresenceVisible>
                 </PublishedMentionProfiles>
               </div>
             </aside>

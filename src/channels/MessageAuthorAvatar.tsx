@@ -1,4 +1,5 @@
 import {
+  createContext,
   type ReactNode,
   useContext,
   useLayoutEffect,
@@ -14,6 +15,8 @@ import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { currentBadge, type OwnPresence } from "./use-own-presence.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 
+export const MessagePresenceVisible = createContext(true);
+
 type MessageAuthor = {
   type?: string;
   fromWebhook?: boolean;
@@ -26,6 +29,7 @@ export function MessageAuthorAvatar({
   language,
   className,
   known,
+  empty,
   children,
 }: {
   post?: MessageAuthor;
@@ -33,15 +37,18 @@ export function MessageAuthorAvatar({
   language: EntryLanguage;
   className: string;
   known?: boolean;
+  empty?: boolean;
   children: ReactNode;
 }) {
   const { workspace } = useContext(ProfileCardSettings);
   const preference = useContext(DisplayPreferences)?.showPostPresence;
+  const visiblePane = useContext(MessagePresenceVisible);
   const target = useRef<HTMLSpanElement>(null);
   const observer = workspace?.connection.presence;
   const self = workspace?.userId === profile?.id;
   const sessionIssue = workspace?.sessionIssue;
   const userId =
+    visiblePane &&
     preference !== false &&
     workspace?.online &&
     workspace.policy.server.value?.userStatusesEnabled &&
@@ -102,6 +109,7 @@ export function MessageAuthorAvatar({
       presence={badge}
       role="img"
       data-known={known || undefined}
+      data-empty={empty || undefined}
       aria-label={badge ? workspaceCopy[language].presence[badge] : undefined}
       aria-hidden={badge ? undefined : true}
     >

@@ -397,6 +397,57 @@ export async function checkPostPresenceSetting(host: HTMLElement) {
   const { portrait, bounds } = authorAvatar();
   portrait.scrollIntoView({ block: "nearest" });
   const click = (node: HTMLElement) => flushSync(() => fireEvent.click(node));
+  const checkSearch = async (enabled: boolean) => {
+    click(ui.getByRole("button", { name: /^Search$/u }));
+    const form = within(
+      await ui.findByRole("dialog", { name: "What are you looking for?" }),
+    );
+    flushSync(() =>
+      fireEvent.input(form.getByRole("combobox"), {
+        target: { value: "author availability fixture" },
+      }),
+    );
+    const submit = form.getByRole<HTMLButtonElement>("button", {
+      name: "Search",
+    });
+    await waitFor(() => {
+      if (submit.disabled)
+        throw Error("The presence fixture search is not ready");
+    });
+    click(submit);
+    const results = await ui.findByRole("complementary", {
+      name: "Search results",
+    });
+    const result = within(results);
+    const post = (
+      await result.findByRole("button", {
+        name: "Presence fixture peer message",
+      })
+    ).closest("li");
+    if (!post) throw Error("The presence fixture result is outside its list");
+    await within(post).findByText("fixture-presence-peer");
+    await waitFor(() => {
+      const peer = post.querySelector(".message-author-avatar");
+      if (
+        !peer ||
+        peer.getAttribute("data-presence") !== (enabled ? "online" : null)
+      )
+        throw Error("The peer badge disagrees with the account preference");
+      if (
+        results.closest(".search-drawer-layer")?.getAttribute("data-layout") ===
+          "screen" &&
+        portrait.hasAttribute("data-presence")
+      )
+        throw Error(
+          "Full-screen search kept the covered timeline badge active",
+        );
+    });
+    click(result.getByRole("button", { name: "Close search" }));
+    await waitFor(() => {
+      if (results.isConnected)
+        throw Error("The presence fixture search did not close");
+    });
+  };
   const account = await ui.findByRole("button", { name: "Account" });
   await waitFor(() => {
     if (!portrait.hasAttribute("data-presence"))
@@ -406,6 +457,7 @@ export async function checkPostPresenceSetting(host: HTMLElement) {
   const old = badge?.getAttribute("data-presence");
   if (!old) throw Error("Missing signed account badge");
   const originalBounds = bounds();
+  await checkSearch(true);
   click(ui.getByRole("button", { name: "Settings" }));
   const settings = within(await ui.findByRole("dialog", { name: "Settings" }));
   click(
@@ -437,6 +489,7 @@ export async function checkPostPresenceSetting(host: HTMLElement) {
         `The author portrait moved from ${originalBounds} to ${currentBounds}`,
       );
   });
+  await checkSearch(false);
 }
 
 export async function checkAccountNotifications(

@@ -47,6 +47,7 @@ const replyVideo = "v".repeat(26);
 const earlierReplyId = "n".repeat(26);
 const design = systemChannel;
 const member = "f".repeat(26);
+const postPresencePeer = "p".repeat(26);
 const townMessage =
   "Town fixture message\n\n| Name | Score |\n| :- | -: |\n| Aurora | 17 |";
 const cardEmbed = { embeds: [{ type: "message_attachment" }] };
@@ -267,6 +268,7 @@ export async function respondToWorkspace(
   const base = "/browser-action-check/api/v4/";
   if (!url.pathname.startsWith(base)) return;
   const path = url.pathname.slice(base.length);
+  const canCheckPostPresence = visible && !systemLinks;
   if (path === "channels/members/me/view") {
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
     const receipt = await channelViewReceipt(req, url);
@@ -1556,7 +1558,16 @@ export async function respondToWorkspace(
     if (presence) {
       assert(Array.isArray(body) && body.length > 0);
       assert.equal(new Set(body).size, body.length);
-      assert(body.every((id) => id === member || presencePeers.includes(id)));
+      const peerRead = canCheckPostPresence && body.includes(postPresencePeer);
+      assert(
+        body.every(
+          (id) =>
+            id === member ||
+            presencePeers.includes(id) ||
+            (peerRead && id === postPresencePeer),
+        ),
+      );
+      if (peerRead) assert.notEqual(visible.postPresence, "false");
       const checking =
         body.includes(member) &&
         visible?.ownPresence === "away" &&
@@ -1571,18 +1582,42 @@ export async function respondToWorkspace(
           last_activity_at: 0,
           dnd_end_time: 0,
         })),
-        checking ? "live-own-presence-readback" : "live-own-presence",
+        peerRead
+          ? "post-presence-peer-read"
+          : checking
+            ? "live-own-presence-readback"
+            : "live-own-presence",
       );
     }
     if (searchPosts || searchFiles) {
+      const presenceSearch =
+        canCheckPostPresence &&
+        searchPosts &&
+        body.terms === "author availability fixture";
       assert.deepEqual(body, {
-        terms: "window fixture",
+        terms: presenceSearch
+          ? "author availability fixture"
+          : "window fixture",
         page: 0,
         per_page: 20,
         time_zone_offset: 20700,
         include_deleted_channels: true,
         is_or_search: false,
       });
+      if (presenceSearch) {
+        return json(
+          {
+            ...postList(
+              town,
+              postPresencePeer,
+              "Presence fixture peer message",
+              "presencefixturepost".padEnd(26, "0"),
+            ),
+            matches: {},
+          },
+          "post-presence-search",
+        );
+      }
       if (searchPosts) {
         const page = postList(town, member, "Search found this fixture post");
         return json(
@@ -1727,6 +1762,21 @@ export async function respondToWorkspace(
                 : [],
         })),
         "live-roles",
+      );
+    }
+    if (
+      canCheckPostPresence &&
+      Array.isArray(body) &&
+      body.includes(postPresencePeer)
+    ) {
+      assert(body.every((id) => id === member || id === postPresencePeer));
+      return json(
+        body.map((id) => ({
+          id,
+          username: id === member ? "fixture-author" : "fixture-presence-peer",
+          update_at: 100,
+        })),
+        "post-presence-peer-profile",
       );
     }
     assert.deepEqual(body, [member]);
