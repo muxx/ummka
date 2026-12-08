@@ -1,9 +1,56 @@
-import { invoke } from "@tauri-apps/api/core";
+import { addPluginListener, invoke } from "@tauri-apps/api/core";
 import {
   animateAndroidScreen,
   visibleAndroidPane,
 } from "./android-screen-motion.ts";
 import { contrast } from "./palette.ts";
+
+export type AndroidNavigationInsets = {
+  bottom: number;
+  left: number;
+  right: number;
+};
+
+export async function observeAndroidNavigationInsets(signal: AbortSignal) {
+  let observed = false;
+  const style = document.documentElement.style;
+  function apply({ bottom, left, right }: AndroidNavigationInsets) {
+    if (signal.aborted) return;
+    style.setProperty("--android-navigation-bottom", `${bottom}px`);
+    style.setProperty("--android-navigation-left", `${left}px`);
+    style.setProperty("--android-navigation-right", `${right}px`);
+  }
+  try {
+    const listener = await addPluginListener<AndroidNavigationInsets>(
+      "system-bars",
+      "navigation-insets",
+      (insets) => {
+        observed = true;
+        apply(insets);
+      },
+    );
+    const stop = () => {
+      void listener.unregister().catch((error: unknown) => {
+        console.error(
+          "Could not stop observing Android navigation insets",
+          error,
+        );
+      });
+    };
+    if (signal.aborted) {
+      stop();
+      return;
+    }
+    signal.addEventListener("abort", stop, { once: true });
+    const initial = await invoke<AndroidNavigationInsets>(
+      "plugin:system-bars|navigation_insets",
+    );
+    if (!observed) apply(initial);
+  } catch (error) {
+    if (!signal.aborted)
+      console.error("Could not read Android navigation insets", error);
+  }
+}
 
 let lastDark: boolean | undefined;
 let visibleScreen: HTMLDialogElement | undefined;

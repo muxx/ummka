@@ -49,6 +49,7 @@ type PublishedActions = {
   post: LocalPost;
   reactionPost?: LocalPost;
   author: string;
+  knownAuthor?: string;
   avatar: ReactNode;
   language: EntryLanguage;
   surface?: PostSurface;
@@ -62,6 +63,7 @@ export function PublishedPostActions({
   post,
   reactionPost = post,
   author,
+  knownAuthor,
   avatar,
   language,
   surface = "channel",
@@ -133,6 +135,7 @@ export function PublishedPostActions({
           <ActionDialog
             anchor={anchor}
             author={author}
+            knownAuthor={knownAuthor}
             avatar={avatar}
             post={post}
             reactionPost={reactionPost}
@@ -257,6 +260,7 @@ function continuePostMenuHover(
 function ActionDialog({
   anchor,
   author,
+  knownAuthor,
   avatar,
   post,
   reactionPost,
@@ -271,6 +275,7 @@ function ActionDialog({
 }: {
   anchor: HTMLButtonElement;
   author: string;
+  knownAuthor?: string;
   avatar: ReactNode;
   post: LocalPost;
   reactionPost: LocalPost;
@@ -289,11 +294,27 @@ function ActionDialog({
   const held = own?.verifications.has(post.id);
   function ownAction(kind: "edit" | "delete" | "history") {
     if (!own || dismissed.current || !scope.isCurrent(anchor)) return;
+    const scrollTop = actionList.current?.scrollTop ?? 0;
     dismiss();
-    own.start(kind, { post, origin: anchor, surface });
+    own.start(kind, {
+      post,
+      origin: anchor,
+      surface,
+      subjectAuthor: knownAuthor,
+      reopenMenu:
+        kind === "delete" && rights && !rights.own
+          ? (button) => {
+              if (!scope.isCurrent(button)) return false;
+              scope.open(button, undefined, scrollTop);
+              return true;
+            }
+          : undefined,
+    });
   }
   const dialog = useRef<HTMLDialogElement>(null);
+  const actionList = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
+  const deleteAction = useRef<HTMLButtonElement>(null);
   const saveAction = useRef<HTMLButtonElement>(null);
   const waitingForBookmark = useRef(Boolean(bookmark.detail));
   const [bookmarkAnnouncement, setBookmarkAnnouncement] = useState("");
@@ -308,7 +329,7 @@ function ActionDialog({
     const summary = publishedPostSummary({ message, cards });
     return summary ?? attachmentExcerpt(attachments, language);
   }, [attachments, cards, language, message, showExcerpt]);
-  const { close, ownsRoute, text } = scope;
+  const { close, deleteScrollTop, ownsRoute, text } = scope;
   const stamp = postTime ? `${postTime.dayLabel}, ${postTime.label}` : "";
   useLayoutEffect(() => {
     const modal = dialog.current;
@@ -338,7 +359,18 @@ function ActionDialog({
         },
       },
     );
-    (action.current ?? saveAction.current)?.focus({ preventScroll: true });
+    const list = actionList.current;
+    const remove = deleteAction.current;
+    if (deleteScrollTop !== undefined && list && remove) {
+      list.scrollTop = deleteScrollTop;
+      remove.focus({ preventScroll: true });
+      const bounds = list.getBoundingClientRect();
+      const target = remove.getBoundingClientRect();
+      if (target.bottom > bounds.bottom || target.top < bounds.top)
+        remove.scrollIntoView({ block: "nearest" });
+    } else {
+      (action.current ?? saveAction.current)?.focus({ preventScroll: true });
+    }
     return () => {
       const wasDismissed = dismissed.current;
       dismissed.current = true;
@@ -363,7 +395,7 @@ function ActionDialog({
         }
       });
     };
-  }, [anchor, ownsRoute]);
+  }, [anchor, deleteScrollTop, ownsRoute]);
   useLayoutEffect(() => {
     if (
       !scope.allowed &&
@@ -510,7 +542,7 @@ function ActionDialog({
           </svg>
         </button>
       </header>
-      <div className="modal-scroll anchored-menu__actions">
+      <div ref={actionList} className="modal-scroll anchored-menu__actions">
         {timestamp && (
           <div className="post-actions-compact-timestamp">
             {timestamp}
@@ -635,6 +667,7 @@ function ActionDialog({
           )}
           {rights?.remove && (
             <OwnMenuAction
+              ref={deleteAction}
               kind="delete"
               label={ownText.remove}
               detail={held ? ownText.incomplete : undefined}
@@ -664,11 +697,13 @@ const ownMenuIcons = {
 };
 
 function OwnMenuAction({
+  ref,
   kind,
   label,
   detail,
   activate,
 }: {
+  ref?: Ref<HTMLButtonElement>;
   kind: keyof typeof ownMenuIcons;
   label: string;
   detail?: string;
@@ -677,6 +712,7 @@ function OwnMenuAction({
   const hint = useId();
   return (
     <button
+      ref={ref}
       type="button"
       aria-disabled={Boolean(detail) || undefined}
       aria-describedby={detail ? hint : undefined}

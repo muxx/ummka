@@ -34,6 +34,11 @@ const en = {
   checkFailed: "Couldn’t check the message. Check your connection.",
   editRefused:
     "Couldn’t save. The server refused the edit. Your text is still here.",
+  emptyDenied:
+    "An empty message can only be saved if you have permission to delete it.",
+  editPermission:
+    "Couldn’t save. You no longer have permission to edit this message. Your text is still here.",
+  deletePermission: "You no longer have permission to delete this message.",
   editExpired:
     "Couldn’t save. The edit window has expired. Your text is still here.",
   editOffline: "Couldn’t save. You’re offline. Your text is still here.",
@@ -47,6 +52,8 @@ const en = {
   deletePost: "Delete message?",
   deleteReply: "Delete reply?",
   draftWillGo: "The reply draft in this thread will also be deleted.",
+  checkingReplyCount: "Checking how many replies will be deleted…",
+  replyCountUnavailable: "Couldn’t confirm how many replies will be deleted.",
   repliesWillGo: (count: string) =>
     `${count} in the thread will be deleted with it.`,
   loadingHistory: "Loading edit history…",
@@ -91,6 +98,9 @@ const ru: typeof en = {
   localDelete: "Удалено. На устройстве не обновилось",
   checkFailed: "Не удалось проверить: нет связи.",
   editRefused: "Не сохранили: сервер отказал. Текст остался в поле.",
+  emptyDenied: "Пустое сообщение не сохранить без права удаления.",
+  editPermission: "Не сохранили: нет права на правку. Текст остался в поле.",
+  deletePermission: "У вас больше нет права удалять это сообщение.",
   editExpired: "Не сохранили: срок правки истёк. Текст остался в поле.",
   editOffline: "Не сохранили: нет связи. Текст остался в поле.",
   kept: "Изменение не сохранилось. Текст остался в поле.",
@@ -101,6 +111,8 @@ const ru: typeof en = {
   deletePost: "Удалить сообщение?",
   deleteReply: "Удалить ответ?",
   draftWillGo: "Черновик ответа в этом треде тоже пропадёт.",
+  checkingReplyCount: "Проверяем, сколько ответов удалится…",
+  replyCountUnavailable: "Не удалось проверить, сколько ответов удалится.",
   repliesWillGo: (count) => `${count} в треде удалятся вместе с ним.`,
   loadingHistory: "Загружаем историю правок…",
   historyOffline: "История правок не загрузилась: нет связи.",

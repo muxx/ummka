@@ -170,7 +170,7 @@
     min-height: 44px;
   }
   .workspace-account-menu[data-presentation="actions"] {
-    padding-bottom: max(24px, env(safe-area-inset-bottom));
+    padding-bottom: max(24px, var(--window-dialog-safe-bottom));
   }
 }
 

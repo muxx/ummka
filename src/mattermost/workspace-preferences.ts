@@ -15,6 +15,7 @@ type LicenseSettings = {
 };
 
 type Settings = {
+  Version?: unknown;
   EnableLinkPreviews?: string;
   EnableEmojiPicker?: string;
   SendPushNotifications?: string;
@@ -310,6 +311,7 @@ export type ServerPolicy = {
   dmRecipientScope?: "any" | "team";
   uniqueReactionLimit?: string;
   postEditLimitSeconds?: string;
+  postEditWithoutPosting?: true;
   mentions?: MentionSettings;
   collapsedThreads: "disabled" | "always_on" | "default_on" | "default_off";
   separateUnreads: boolean;
@@ -323,6 +325,19 @@ export type ServerPolicy = {
   fileUpload?: FileUploadSettings;
   mobileFileDownload?: boolean;
 };
+
+function supportsPostEditWithoutPosting(raw: unknown) {
+  const version =
+    typeof raw === "string" &&
+    /^(10|11)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(raw);
+  if (!version) return false;
+  const [, major, minor, patch] = version.map(Number);
+  // Mattermost backported the additional posting check to 10.11.14, 11.4.4 and 11.5.2.
+  if (major === 10)
+    return minor === 10 || (minor === 11 && patch < 14) || minor === 12;
+  return minor < 4 || (minor === 4 && patch < 4) || (minor === 5 && patch < 2);
+}
+
 export function workspaceServerPolicy(
   config: Settings,
   license: LicenseSettings,
@@ -401,6 +416,9 @@ export function workspaceServerPolicy(
         mobileFileDownload: true,
       }),
     ...(postEditLimitSeconds !== undefined && { postEditLimitSeconds }),
+    ...(supportsPostEditWithoutPosting(config.Version) && {
+      postEditWithoutPosting: true,
+    }),
     ...(uniqueReactionLimit !== undefined && { uniqueReactionLimit }),
     collapsedThreads: mode,
     separateUnreads: config.ExperimentalGroupUnreadChannels === "default_on",

@@ -6914,11 +6914,35 @@ test("the signed account observer publishes closed-channel revocations and confi
       postId,
       rootId: null,
     });
+    const rootId = "r".repeat(26);
+    viewed.mockImplementationOnce(async () => {
+      expect(sourceChanged).toHaveBeenLastCalledWith({
+        kind: "created",
+        postId,
+        rootId,
+      });
+    });
+    await listener(
+      {
+        kind: "posts",
+        changes: [
+          {
+            kind: "created",
+            channelId: source,
+            postId,
+            rootId,
+            audience: { mentioned: false, following: false },
+            notification: {},
+          },
+        ],
+      },
+      account.lifetime,
+    );
     await listener(
       { kind: "ownChannelMembership", change: "left", channelId: source },
       account.lifetime,
     );
-    expect(sourceChanged).toHaveBeenCalledTimes(2);
+    expect(sourceChanged).toHaveBeenCalledTimes(3);
     expect(otherChanged).not.toHaveBeenCalled();
     await listener({ kind: "reconcile" }, account.lifetime);
     expect(sourceChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });

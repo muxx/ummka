@@ -684,10 +684,11 @@ const firstPage = await memberPosts.getPostThread({
 });
 assert.deepEqual(firstPage.order, [root.id]);
 assert.equal(firstPage.hasNext, true);
-for (const [id, rootId] of [
-  [root.id, ""],
-  [lastReply.id, root.id],
-]) {
+for (const [id, rootId, replyCount] of [
+  [root.id, "", 2],
+  [image.id, "", 0],
+  [lastReply.id, root.id, undefined],
+] as const) {
   const single = await memberPosts.getPostRaw({ postId: id });
   assert.equal(single.raw.status, 200);
   const row = await single.value();
@@ -698,6 +699,7 @@ for (const [id, rootId] of [
     postId: id,
     channelId,
     rootId: rootId || null,
+    ...(replyCount !== undefined && { replyCount }),
     post: expectedNavigationPost(row),
   });
 }

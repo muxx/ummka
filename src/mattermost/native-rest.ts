@@ -1339,6 +1339,7 @@ export async function openAccountRestConnection(
     | "emojiPickerEnabled"
     | "notificationDelivery"
     | "customUserStatusesEnabled"
+    | "postEditWithoutPosting"
   > = {};
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
@@ -2093,7 +2094,7 @@ export async function openAccountRestConnection(
                 });
               } else if (notice.kind === "posts") {
                 for (const change of notice.changes) {
-                  if (change.kind === "deleted" || change.kind === "edited")
+                  if (change.kind !== "created" || change.rootId)
                     historyChanges.sourceChanged(change.channelId, {
                       kind: change.kind,
                       postId: change.postId,
@@ -3699,6 +3700,7 @@ export async function openAccountRestConnection(
                   emojiPickerEnabled,
                   linkPreviewsEnabled,
                   minimumHashtagLength,
+                  postEditWithoutPosting,
                   ...server
                 },
                 syncedDraftsAllowed,
@@ -3739,6 +3741,7 @@ export async function openAccountRestConnection(
                     ...(customUserStatusesEnabled && {
                       customUserStatusesEnabled,
                     }),
+                    ...(postEditWithoutPosting && { postEditWithoutPosting }),
                   },
                   syncedDraftsAllowed,
                   typing,
