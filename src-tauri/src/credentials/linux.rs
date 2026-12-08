@@ -19,6 +19,7 @@ pub(super) struct LinuxCredentialStore {
 #[derive(PartialEq)]
 enum Cleanup {
     Current,
+    InterruptedRenewal,
     Superseded,
     Complete,
 }
@@ -75,8 +76,11 @@ impl LinuxCredentialStore {
             keyring::Destination::New(_) => None,
         };
         let mut published = None;
-        let result =
-            HistoryDatabase::publish_login(&self.root, account, |generation, had_owner| {
+        let result = HistoryDatabase::publish_login(
+            &self.root,
+            account,
+            previous.is_some(),
+            |generation, had_owner| {
                 if !had_owner {
                     self.purge_unowned_originals(account)?;
                 }
@@ -88,7 +92,8 @@ impl LinuxCredentialStore {
                         .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
                 }
                 Ok(())
-            });
+            },
+        );
         if result.is_err()
             && let Some(generation) = published
         {
@@ -135,35 +140,44 @@ impl LinuxCredentialStore {
         item: Option<&secret_service::blocking::Item<'_>>,
         expected: ExpectedLogin<'_>,
     ) -> Result<Cleanup, CredentialError> {
+        let committed = match HistoryDatabase::stored_generation(&self.root, account) {
+            Ok(Some(value)) if value != expected.generation => return Ok(Cleanup::Superseded),
+            Err(HistoryError::OwnerConflict) => return Ok(Cleanup::Superseded),
+            result => result?,
+        };
         if let Some(item) = item {
             let stored = Keyring::token(item)?;
-            if stored.history_generation != Some(expected.generation)
-                || expected
-                    .bearer
-                    .is_some_and(|bearer| bearer.secret() != stored.secret())
+            if stored.history_generation != Some(expected.generation) {
+                // SQLite still belongs to this window. The other stamped grant never committed.
+                return Ok(
+                    if committed.is_some() && stored.history_generation.is_some() {
+                        Cleanup::InterruptedRenewal
+                    } else {
+                        Cleanup::Superseded
+                    },
+                );
+            }
+            if expected
+                .bearer
+                .is_some_and(|bearer| bearer.secret() != stored.secret())
             {
                 return Ok(Cleanup::Superseded);
             }
-        } else if !self.account_ids(account.installation())?.is_empty() {
+            return Ok(Cleanup::Current);
+        }
+        if !self.account_ids(account.installation())?.is_empty() {
             return Ok(Cleanup::Superseded);
         }
-        match HistoryDatabase::stored_generation(&self.root, account) {
-            Ok(Some(value)) if value == expected.generation => Ok(Cleanup::Current),
-            Ok(Some(_)) | Err(HistoryError::OwnerConflict) => Ok(Cleanup::Superseded),
-            Err(error) => Err(error.into()),
-            Ok(None) => {
-                let paths = OriginalLocations::new(&self.root, &self.root, account);
-                if item.is_some()
-                    || paths
-                        .exists()
-                        .map_err(|_| CredentialError::HistoryStorageUnavailable)?
-                    || HistoryDatabase::reclamation_pending(&self.root, account)?
-                {
-                    Ok(Cleanup::Current)
-                } else {
-                    Ok(Cleanup::Complete)
-                }
-            }
+        let paths = OriginalLocations::new(&self.root, &self.root, account);
+        if committed.is_some()
+            || paths
+                .exists()
+                .map_err(|_| CredentialError::HistoryStorageUnavailable)?
+            || HistoryDatabase::reclamation_pending(&self.root, account)?
+        {
+            Ok(Cleanup::Current)
+        } else {
+            Ok(Cleanup::Complete)
         }
     }
 
@@ -173,11 +187,18 @@ impl LinuxCredentialStore {
         expected: Option<ExpectedLogin<'_>>,
     ) -> Result<Removal, CredentialError> {
         let _writer = self.writer()?;
-        let item = self.keyring.item(account)?;
-        if let Some(expected) = expected
-            && self.cleanup_state(account, item.as_ref(), expected)? == Cleanup::Superseded
-        {
-            return Ok(Removal::Superseded);
+        let mut item = self.keyring.item(account)?;
+        if let Some(expected) = expected {
+            match self.cleanup_state(account, item.as_ref(), expected)? {
+                Cleanup::Superseded => return Ok(Removal::Superseded),
+                Cleanup::InterruptedRenewal => {
+                    // Discard the uncommitted grant while SQLite still proves who can finish cleanup.
+                    if let Some(staged) = item.take() {
+                        staged.delete()?;
+                    }
+                }
+                Cleanup::Current | Cleanup::Complete => {}
+            }
         }
         // Even an ownerless database must finish reclamation before explicit removal succeeds.
         files::remove(&self.root, &self.root, account)?;
@@ -268,14 +289,17 @@ impl CredentialStore for LinuxCredentialStore {
     ) -> Result<bool, CredentialError> {
         let _writer = self.writer()?;
         let item = self.keyring.item(account)?;
-        Ok(self.cleanup_state(
-            account,
-            item.as_ref(),
-            ExpectedLogin {
-                bearer: None,
-                generation,
-            },
-        )? == Cleanup::Current)
+        Ok(matches!(
+            self.cleanup_state(
+                account,
+                item.as_ref(),
+                ExpectedLogin {
+                    bearer: None,
+                    generation
+                },
+            )?,
+            Cleanup::Current | Cleanup::InterruptedRenewal
+        ))
     }
 
     fn remove_retired(

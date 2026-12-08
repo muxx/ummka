@@ -59,6 +59,14 @@ impl AccountHistory {
     }
 }
 
+// A password login alone cannot adopt local history whose saved credential is gone.
+fn check_login_continuity(had_owner: bool, credential_exists: bool) -> Result<(), HistoryError> {
+    if had_owner && !credential_exists {
+        return Err(HistoryError::OwnerConflict);
+    }
+    Ok(())
+}
+
 impl HistoryDatabase {
     // All lifecycle callers hold the installation's credential writer. History files stay in place.
     fn existing(root: &Path, account: &Account) -> Result<Option<Self>, HistoryError> {
@@ -85,10 +93,9 @@ impl HistoryDatabase {
         account: &Account,
         credential_exists: bool,
     ) -> Result<(), HistoryError> {
-        if stored_owner(&self.connection)?.is_some() {
-            if !credential_exists {
-                return Err(HistoryError::OwnerConflict);
-            }
+        let had_owner = stored_owner(&self.connection)?.is_some();
+        check_login_continuity(had_owner, credential_exists)?;
+        if had_owner {
             self.new_login(account)?;
         }
         Ok(())
@@ -98,11 +105,13 @@ impl HistoryDatabase {
     pub(crate) fn publish_login<E: From<HistoryError>>(
         root: &Path,
         account: &Account,
+        credential_exists: bool,
         publish: impl FnOnce([u8; 16], bool) -> Result<(), E>,
     ) -> Result<[u8; 16], E> {
         let mut database = Self::open(root, account.installation())?;
         let tx = database.transaction(rusqlite::TransactionBehavior::Immediate)?;
         let (owner, had_owner) = Self::bind_owner(&tx, account, super::Login::New)?;
+        check_login_continuity(had_owner, credential_exists)?;
         publish(owner.generation, had_owner)?;
         tx.commit().map_err(HistoryError::from)?;
         Ok(owner.generation)

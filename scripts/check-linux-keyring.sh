@@ -42,12 +42,13 @@ phase seed
 phase restore
 phase delete-item
 phase missing-item
-phase recover-owner
+phase fresh-after-removal
 phase legacy-fixture
 phase upgrade-legacy
 phase legacy-before-history
 phase interrupt-after-keyring
 phase recover-interrupted
+phase signout-after-interruption
 phase failed-file-retirement
 phase signout-owner-cleared
 phase signin-after-cleared-owner

@@ -63,18 +63,20 @@ fn saved_session_process() {
             assert_eq!(sessions.current_account_id(BASE).await.unwrap(), None);
             assert!(sessions.restore(PEER, USER).await.is_ok());
         }),
-        "recover-owner" => tauri::async_runtime::block_on(async {
-            sessions.activate(BASE, USER, "recovered").await.unwrap();
+        "fresh-after-removal" => tauri::async_runtime::block_on(async {
+            assert!(matches!(
+                sessions.activate(BASE, USER, "same-owner").await,
+                Err(TransportError::HistoryStorageUnavailable)
+            ));
+            assert_eq!(sessions.current_account_id(BASE).await.unwrap(), None);
+            sessions.forget(BASE, USER).await.unwrap();
+            sessions.activate(BASE, USER, "fresh").await.unwrap();
             let session = sessions.restore(BASE, USER).await.unwrap();
             let mut history = sessions.open_history(session).await.unwrap();
-            assert_eq!(
-                history.read_draft(USER, None).unwrap().message,
-                "draft before keyring removal"
-            );
-            assert!(matches!(
-                store().open_history(&account, &token("renewed")),
-                Err(CredentialError::SessionUnavailable)
-            ));
+            assert!(history.read_draft(USER, None).unwrap().message.is_empty());
+            history
+                .save_draft(USER, None, None, "draft for restart checks")
+                .unwrap();
         }),
         "legacy-fixture" => {
             let item_store = store();
@@ -94,14 +96,14 @@ fn saved_session_process() {
             );
             let upgraded = Keyring::token(&store.keyring.item(&account).unwrap().unwrap()).unwrap();
             assert_eq!(upgraded.history_generation, Some(generation));
-            assert!(upgraded.secret() == b"recovered");
+            assert!(upgraded.secret() == b"fresh");
             let mut history = sessions
                 .open_history(sessions.restore(BASE, USER).await.unwrap())
                 .await
                 .unwrap();
             assert_eq!(
                 history.read_draft(USER, None).unwrap().message,
-                "draft before keyring removal"
+                "draft for restart checks"
             );
         }),
         "legacy-before-history" => tauri::async_runtime::block_on(async {
@@ -129,20 +131,11 @@ fn saved_session_process() {
                 Some(history.generation())
             );
         }),
-        "interrupt-after-keyring" => {
-            let result = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "credentials::linux::tests::saved_session_process",
-                ])
-                .env("UMMKA_KEYRING_PHASE", "exit-after-keyring-write")
-                .status()
-                .unwrap();
-            assert_eq!(result.code(), Some(78));
-        }
+        "interrupt-after-keyring" => interrupt_renewal(BASE),
         "exit-after-keyring-write" => {
             let store = store();
+            let base = std::env::var("UMMKA_KEYRING_TEST_BASE").unwrap();
+            let account = Account::new(&base, USER).unwrap();
             store
                 .save_login(&account, |destination, generation| {
                     store
@@ -154,6 +147,73 @@ fn saved_session_process() {
                 .unwrap();
             panic!("interrupted login returned");
         }
+        "signout-after-interruption" => tauri::async_runtime::block_on(async {
+            use crate::{
+                authentication::SignOut, history::originals::OriginalStart, rest::RestConnection,
+            };
+            use std::os::unix::fs::MetadataExt;
+            let base = "https://chat.example.test/uncommitted-renewal";
+            let account = Account::new(base, USER).unwrap();
+            let store = store();
+            sessions.activate(base, USER, "committed").await.unwrap();
+            let connection = RestConnection::new(base)
+                .unwrap()
+                .for_account(&sessions, USER)
+                .await
+                .unwrap();
+            let mut history = connection.open_history(&sessions).await.unwrap();
+            history
+                .save_draft(USER, None, None, "draft before interrupted renewal")
+                .unwrap();
+            let OriginalStart::Write(attempt, file) = history.start_original(USER).unwrap() else {
+                panic!("expected new original");
+            };
+            drop(file);
+            let held = history.publish_original(attempt, || Ok(())).unwrap();
+            interrupt_renewal(base);
+            assert!(matches!(
+                connection.open_history(&sessions).await,
+                Err(TransportError::SessionUnavailable)
+            ));
+            assert_eq!(
+                connection.sign_out(&sessions).await.unwrap(),
+                SignOut::Unconfirmed
+            );
+            assert_eq!(held.metadata().unwrap().nlink(), 1);
+            // Once the owner row has been cleared, a failed filesystem cleanup must remain retryable.
+            let originals = store.root.join("originals");
+            let saved = store.root.join("fixture-originals");
+            std::fs::rename(&originals, &saved).unwrap();
+            std::fs::write(&originals, []).unwrap();
+            assert!(matches!(
+                connection.sign_out_on_device(&sessions).await,
+                Err(TransportError::HistoryStorageUnavailable)
+            ));
+            assert!(store.keyring.item(&account).unwrap().is_none());
+            std::fs::remove_file(&originals).unwrap();
+            std::fs::rename(&saved, &originals).unwrap();
+            assert_eq!(
+                connection.sign_out_on_device(&sessions).await.unwrap(),
+                Removal::Removed
+            );
+            assert_eq!(held.metadata().unwrap().nlink(), 0);
+            sessions.activate(base, USER, "fresh").await.unwrap();
+            let fresh = sessions.restore(base, USER).await.unwrap();
+            assert!(
+                sessions
+                    .open_history(fresh)
+                    .await
+                    .unwrap()
+                    .read_draft(USER, None)
+                    .unwrap()
+                    .message
+                    .is_empty()
+            );
+            assert_eq!(
+                connection.sign_out_on_device(&sessions).await.unwrap(),
+                Removal::Superseded
+            );
+        }),
         "recover-interrupted" => tauri::async_runtime::block_on(async {
             let store = store();
             let item = store.keyring.item(&account).unwrap().unwrap();
@@ -174,14 +234,14 @@ fn saved_session_process() {
                 sessions.activate(BASE, OTHER, "other-account").await,
                 Err(TransportError::InstallationAccountConflict)
             ));
-            sessions.activate(BASE, USER, "recovered").await.unwrap();
+            sessions.activate(BASE, USER, "fresh").await.unwrap();
             let mut history = sessions
                 .open_history(sessions.restore(BASE, USER).await.unwrap())
                 .await
                 .unwrap();
             assert_eq!(
                 history.read_draft(USER, None).unwrap().message,
-                "draft before keyring removal"
+                "draft for restart checks"
             );
             assert_ne!(Some(history.generation()), previous);
         }),
@@ -220,7 +280,7 @@ fn saved_session_process() {
             assert!(retained.secret() == old.secret());
             assert_eq!(
                 history.read_draft(USER, None).unwrap().message,
-                "draft before keyring removal"
+                "draft for restart checks"
             );
         }),
         "signout-owner-cleared" => tauri::async_runtime::block_on(async {
@@ -264,7 +324,7 @@ fn saved_session_process() {
             );
         }),
         "alias-profile" => {
-            assert!(store().read(&account).unwrap().unwrap().secret() == b"recovered");
+            assert!(store().read(&account).unwrap().unwrap().secret() == b"fresh");
         }
         "conditional" => {
             let store = store();
@@ -272,7 +332,7 @@ fn saved_session_process() {
                 store.remove_matching(&account, &token("first")).unwrap(),
                 Removal::Superseded
             );
-            assert!(store.read(&account).unwrap().unwrap().secret() == b"recovered");
+            assert!(store.read(&account).unwrap().unwrap().secret() == b"fresh");
         }
         "race-a" | "race-b" => {
             let (id, peer) = if phase == "race-a" {
@@ -354,7 +414,7 @@ fn saved_session_process() {
             assert_eq!(original, b"original in progress");
             assert_eq!(
                 history.read_draft(USER, None).unwrap().message,
-                "draft before keyring removal"
+                "draft for restart checks"
             );
             // The next daemon session checks the original secret and generation after unlocking.
             std::fs::write(
@@ -390,7 +450,7 @@ fn saved_session_process() {
                 std::fs::read(store.root.join("expected-test-generation")).unwrap(),
                 current.history_generation.unwrap()
             );
-            assert!(store.read(&account).unwrap().unwrap().secret() == b"recovered");
+            assert!(store.read(&account).unwrap().unwrap().secret() == b"fresh");
             assert_eq!(
                 store
                     .remove_matching(&account, &store.read(&account).unwrap().unwrap())
@@ -698,4 +758,18 @@ fn saved_session_process() {
         }),
         _ => panic!("unknown test phase"),
     }
+}
+
+fn interrupt_renewal(base: &str) {
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "credentials::linux::tests::saved_session_process",
+        ])
+        .env("UMMKA_KEYRING_PHASE", "exit-after-keyring-write")
+        .env("UMMKA_KEYRING_TEST_BASE", base)
+        .status()
+        .unwrap();
+    assert_eq!(result.code(), Some(78));
 }
