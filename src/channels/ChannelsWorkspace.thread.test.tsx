@@ -10928,6 +10928,88 @@ test("hover and the participant list share one lookup for an uncached reactor", 
   expect(document.activeElement).toBe(tab);
 });
 
+test("a new channel roster shares the saved lookup and fetches only its missing participant", async () => {
+  const person = channelProfile({ id: foreign, username: "shared-reactor" });
+  const onlyGeneral = "n".repeat(26);
+  const designPostId = "v".repeat(26);
+  const pending =
+    deferred<Awaited<ReturnType<Connection["readSavedProfiles"]>>>();
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [
+      fixtureReaction(root.id, "heart", person.id),
+      fixtureReaction(root.id, "heart", onlyGeneral),
+    ],
+  });
+  const read = account.readChannelWindow.getMockImplementation();
+  if (!read) throw Error("Missing channel timeline fixture");
+  account.readChannelWindow.mockImplementation(async (query) =>
+    query.channelId === design
+      ? {
+          posts: [
+            {
+              ...root,
+              id: designPostId,
+              channelId: design,
+              rootId: null,
+              messageSource: null,
+              message: "Design reaction",
+              reactions: [
+                {
+                  ...fixtureReaction(designPostId, "heart", person.id),
+                  channelId: design,
+                },
+              ],
+            },
+          ],
+          older: { kind: "end" },
+          newer: { kind: "end" },
+          firstInaccessiblePostTime: 0,
+        }
+      : read(query),
+  );
+  account.readSavedProfiles.mockImplementation(({ ids }) =>
+    ids.includes(person.id)
+      ? pending.promise
+      : Promise.resolve({ profiles: {}, usernames: {} }),
+  );
+  account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+    ids.includes(person.id) ? [person] : [],
+  );
+  const generalBadge = await screen.findByRole("button", {
+    name: "Reaction heart, 2",
+  });
+  openReactionHint(generalBadge);
+  const localReads = () =>
+    account.readSavedProfiles.mock.calls.filter(([{ ids }]) =>
+      ids.includes(person.id),
+    );
+  await waitFor(() => expect(localReads()).toHaveLength(1));
+  expect(localReads()[0][0].ids).toEqual(
+    expect.arrayContaining([person.id, onlyGeneral]),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  const panel = within(await screen.findByRole("main", { name: "Design" }));
+  fireEvent.contextMenu(
+    await panel.findByRole("button", { name: "Reaction heart, 1" }),
+  );
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(localReads()).toHaveLength(1);
+  await act(async () => pending.resolve({ profiles: {}, usernames: {} }));
+  expect(
+    await roster.findByRole("button", {
+      name: "shared-reactor @shared-reactor",
+    }),
+  ).toBeTruthy();
+  const requests = account.refreshSavedProfiles.mock.calls
+    .map(([query]) => query.ids)
+    .filter((ids) => ids.includes(person.id) || ids.includes(onlyGeneral));
+  expect(requests).toEqual([[person.id]]);
+  expect(localReads()).toHaveLength(1);
+});
+
 test("an unrelated live reaction preserves a failed profile lookup in the open hint", async () => {
   const heart = fixtureReaction(root.id, "heart", foreign);
   const account = mount(true, true, {

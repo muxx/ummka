@@ -99,13 +99,18 @@ type Overlay = (Source & { key: object }) &
     | { kind: "participants"; name?: string }
   );
 
+type ParticipantRead = {
+  pending: Promise<void>;
+  channels: Set<string>;
+};
+
 type Owner = {
   account: WorkspaceConnection;
   lifetime: AbortController;
   operations: Map<string, Operation>;
   badges: Map<string, Map<string, BadgeIntent>>;
   names: Map<string, Promise<string | undefined>>;
-  participantReads: Map<string, Promise<void>>;
+  participantReads: Map<string, ParticipantRead>;
 };
 
 const publishedReactionText = {
@@ -325,7 +330,7 @@ export function usePublishedReactions({
       operations: new Map<string, Operation>(),
       badges: new Map<string, Map<string, BadgeIntent>>(),
       names: new Map<string, Promise<string | undefined>>(),
-      participantReads: new Map<string, Promise<void>>(),
+      participantReads: new Map<string, ParticipantRead>(),
     };
     owner.current = active;
     setOperations(active.operations);
@@ -709,7 +714,12 @@ export function usePublishedReactions({
       const missing = (id: string) => !selected().has(id);
       const requested = ids.filter((id) => isMattermostId(id) && missing(id));
       const { participantReads } = active;
-      const newIds = requested.filter((id) => !participantReads.has(id));
+      const newIds: string[] = [];
+      for (const id of requested) {
+        const joined = participantReads.get(id);
+        if (joined) joined.channels.add(channelId);
+        else newIds.push(id);
+      }
       for (const batch of visibleProfileBatches(newIds)) {
         const pending = (async () => {
           try {
@@ -719,8 +729,17 @@ export function usePublishedReactions({
               signal,
             );
             signal.throwIfAborted();
-            const ids = batch.filter(missing);
-            if (!accessFor.current(channelId)?.online || !ids.length) return;
+            const ids = batch.filter((id) => {
+              const joined = participantReads.get(id);
+              return (
+                missing(id) &&
+                joined &&
+                [...joined.channels].some(
+                  (channel) => accessFor.current(channel)?.online,
+                )
+              );
+            });
+            if (!ids.length) return;
             const read = authors.begin(ids);
             try {
               const profiles = await account.refreshSavedProfiles(
@@ -750,10 +769,11 @@ export function usePublishedReactions({
         })().finally(() => {
           for (const id of batch) participantReads.delete(id);
         });
-        for (const id of batch) participantReads.set(id, pending);
+        for (const id of batch)
+          participantReads.set(id, { pending, channels: new Set([channelId]) });
       }
       for (const id of requested) {
-        const pending = participantReads.get(id);
+        const pending = participantReads.get(id)?.pending;
         if (!pending) continue;
         const covered = reads.get(pending);
         if (covered) covered.push(id);
