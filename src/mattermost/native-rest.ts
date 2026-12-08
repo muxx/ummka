@@ -2129,6 +2129,7 @@ export async function openAccountRestConnection(
       online: boolean,
       signal: AbortSignal,
       workspace?: number,
+      expires = Date.now() + MEDIA_OPEN_TIMEOUT_MS,
     ): Promise<{
       url: string;
       local: boolean;
@@ -2136,17 +2137,36 @@ export async function openAccountRestConnection(
     }> {
       const deadline = new AbortController();
       const active = AbortSignal.any([accountSignal(signal), deadline.signal]);
-      const timer = setTimeout(() => deadline.abort(), MEDIA_OPEN_TIMEOUT_MS);
+      const remaining = () => Math.max(0, expires - Date.now());
+      const arm = () => setTimeout(() => deadline.abort(), remaining());
+      let timer = arm();
       let close: (() => Promise<void>) | undefined;
       try {
         const lease = await prepareMessageMedia(rid, active);
         close = lease.close;
         const grant = await withAttachmentDescriptor(
-          () =>
-            invoke<{ path: string; local: boolean }>("open_message_video", {
-              ...lease.owner,
-              file: { postId, fileId, mime, online, workspace },
-            }),
+          async () => {
+            active.throwIfAborted();
+            clearTimeout(timer);
+            try {
+              return await invoke<{ path: string; local: boolean }>(
+                "open_message_video",
+                {
+                  ...lease.owner,
+                  file: {
+                    postId,
+                    fileId,
+                    mime,
+                    online,
+                    workspace,
+                    timeoutMs: remaining(),
+                  },
+                },
+              );
+            } finally {
+              timer = arm();
+            }
+          },
           postId,
           fileId,
           online,

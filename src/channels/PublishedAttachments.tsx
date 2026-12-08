@@ -637,22 +637,28 @@ export function AttachmentPreview({
       state === "ready" ? state : error ? "failed" : "ready",
     );
   }, []);
+  const [openingDeadline, setOpeningDeadline] = useState(
+    () => Date.now() + MEDIA_OPEN_TIMEOUT_MS,
+  );
   const waitingForFile =
     waitForContent &&
     selection === window.selected &&
     opening === "pending" &&
-    ((!displayed && status === "loading") || !!video);
+    !displayed &&
+    status === "loading";
   const expireOpening = useEffectEvent(() => {
     descriptorRequest.current?.abort();
-    if (displayed) markPresentable(true);
-    else setState({ kind: "failure" });
+    setState({ kind: "failure" });
   });
   // Keep the same budget as the file list moves from lookup to video metadata.
   useEffect(() => {
     if (!waitingForFile) return;
-    const timer = setTimeout(expireOpening, MEDIA_OPEN_TIMEOUT_MS);
+    const timer = setTimeout(
+      expireOpening,
+      Math.max(0, openingDeadline - Date.now()),
+    );
     return () => clearTimeout(timer);
-  }, [waitingForFile]);
+  }, [waitingForFile, openingDeadline]);
   const onPresent = waitForContent ? markPresentable : undefined;
   const showViewer = preview && (!waitForContent || opening === "ready");
   const previousRow = window.previous?.row;
@@ -900,6 +906,7 @@ export function AttachmentPreview({
               onClick={() => {
                 if (waitForContent)
                   selection.button.focus({ preventScroll: true });
+                setOpeningDeadline(Date.now() + MEDIA_OPEN_TIMEOUT_MS);
                 setAttempt((n) => n + 1);
               }}
             >
@@ -1009,6 +1016,7 @@ export function AttachmentPreview({
           {video && window.connection.openMessageVideo ? (
             <>
               <VideoPreview
+                openingDeadline={waitForContent ? openingDeadline : undefined}
                 closeButton={closeButton}
                 save={save}
                 key={displayed.id}

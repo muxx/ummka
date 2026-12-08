@@ -2056,6 +2056,10 @@ test("a video opens on demand, keeps player arrow keys, and stops when the galle
     );
     expect(player.controls).toBe(true);
     expect(player.autoplay).toBe(false);
+    const frame = player.closest(".media-video-frame");
+    expect(frame?.hasAttribute("data-ready")).toBe(false);
+    fireEvent.loadedMetadata(player);
+    expect(frame?.hasAttribute("data-ready")).toBe(true);
     const stage = player.closest<HTMLElement>(".media-stage");
     if (!stage) throw Error("Missing video stage");
     fireEvent.pointerDown(player, { pointerId: 1, button: 0, isPrimary: true });
@@ -2259,6 +2263,7 @@ test.each([
         false,
         expect.any(AbortSignal),
         undefined,
+        expect.any(Number),
       );
       expect(account.readChannelFile).toHaveBeenCalledTimes(pending ? 1 : 0);
       fireEvent.loadedMetadata(player);
@@ -2271,6 +2276,65 @@ test.each([
     }
   },
 );
+
+test("Channel Files reveals a slow video once and keeps focus on Close when metadata arrives", async () => {
+  const file = { id: a, postId: b, channelId: room, name: "Slow.mp4" };
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  render(
+    <ChannelFileListing
+      connection={{
+        readPostFiles: vi.fn(),
+        canDecodeAttachments: true,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+        openMessageVideo: vi
+          .fn()
+          .mockResolvedValue({
+            url: "ummka-video://localhost/movie",
+            local: false,
+          }),
+      }}
+      account={{
+        readFileSearchPage: vi
+          .fn()
+          .mockResolvedValue({
+            items: [file],
+            isEnd: true,
+            firstInaccessibleFileTime: 0,
+          }),
+        readChannelIdentity: vi.fn(),
+        readChannelFile: vi.fn().mockResolvedValue({ file, postId: b }),
+      }}
+      online
+    />,
+  );
+  const tile = await screen.findByRole("button", {
+    name: "Open attachment Slow.mp4",
+  });
+  vi.useFakeTimers();
+  try {
+    tile.focus();
+    fireEvent.click(tile);
+    await act(() => vi.advanceTimersByTimeAsync(999));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(tile);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText("Loading video…")).toBeTruthy();
+    const modal = screen.getByRole("dialog", { name: "Slow.mp4" });
+    const close = within(modal).getByRole("button", { name: "Close" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.loadedMetadata(
+      within(modal).getByLabelText("Slow.mp4", { selector: "video" }),
+    );
+    expect(screen.queryByText("Loading video…")).toBeNull();
+    expect(document.activeElement).toBe(close);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
 
 test("Channel Files shares one retryable opening deadline across descriptor and video", async () => {
   const file = { id: a, postId: b, channelId: room, name: "Deadline.mp4" };
@@ -2285,8 +2349,10 @@ test("Channel Files shares one retryable opening deadline across descriptor and 
       _mime: string,
       _online: boolean,
       _signal: AbortSignal,
-    ) => new Promise<never>(() => {}),
+    ) =>
+      Promise.resolve({ url: "ummka-video://localhost/movie", local: false }),
   );
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   render(
     <ChannelFileListing
       connection={{
@@ -2408,7 +2474,9 @@ test.each([true, false])(
       "en",
       true,
       {
-        openMessageVideo: vi.fn().mockRejectedValue({ video: "wholeFile" }),
+        openMessageVideo: vi
+          .fn()
+          .mockRejectedValue(allowed ? { video: "wholeFile" } : "disabled"),
         canDecodeAttachments: true,
         observeOriginal: vi.fn(),
         openCachedPdf: vi.fn(),
@@ -2431,6 +2499,7 @@ test.each([true, false])(
       await waitFor(() => expect(save).toHaveBeenCalledOnce());
     } else {
       expect(button).toBeNull();
+      expect(error.textContent).not.toContain("only sends the whole video");
       expect(error.textContent).toContain(
         "Downloads are disabled on this device",
       );
@@ -2438,38 +2507,51 @@ test.each([true, false])(
   },
 );
 
-test("a failed video seek uses the native cause and keeps keyboard focus through retry", async () => {
-  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-  const failure = vi.fn().mockResolvedValue("network");
-  const open = vi.fn().mockResolvedValue({
-    url: "ummka-video://localhost/movie",
-    local: false,
-    failure,
-  });
-  setup(
-    [message({ files: [{ id: a, name: "clip.mp4", mimeType: "video/mp4" }] })],
-    "en",
-    true,
-    {
-      openMessageVideo: open,
-      canDecodeAttachments: true,
-      observeOriginal: vi.fn(),
-      openCachedPdf: vi.fn(),
-    },
-  );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Open attachment clip.mp4" }),
-  );
-  const player = await screen.findByLabelText("clip.mp4", {
-    selector: "video",
-  });
-  player.focus();
-  fireEvent.error(player);
-  await screen.findByText("Check your connection and try again.");
-  const retry = screen.getByRole("button", { name: "Try again" });
-  expect(document.activeElement).toBe(retry);
-  fireEvent.click(retry);
-  const next = await screen.findByLabelText("clip.mp4", { selector: "video" });
-  expect(document.activeElement).toBe(next);
-  expect(open).toHaveBeenCalledTimes(2);
-});
+test.each([false, true])(
+  "a failed video seek preserves retry or header focus (focus moved: %s)",
+  async (moveFocus) => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const failure = vi.fn().mockResolvedValue("network");
+    const open = vi.fn().mockResolvedValue({
+      url: "ummka-video://localhost/movie",
+      local: false,
+      failure,
+    });
+    setup(
+      [
+        message({
+          files: [{ id: a, name: "clip.mp4", mimeType: "video/mp4" }],
+        }),
+      ],
+      "en",
+      true,
+      {
+        openMessageVideo: open,
+        canDecodeAttachments: true,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+      },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open attachment clip.mp4" }),
+    );
+    const player = await screen.findByLabelText("clip.mp4", {
+      selector: "video",
+    });
+    fireEvent.loadedMetadata(player);
+    player.focus();
+    fireEvent.error(player);
+    await screen.findByText("Check your connection and try again.");
+    const retry = screen.getByRole("button", { name: "Try again" });
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    const next = await screen.findByLabelText("clip.mp4", {
+      selector: "video",
+    });
+    const close = screen.getByRole("button", { name: "Close" });
+    if (moveFocus) close.focus();
+    fireEvent.loadedMetadata(next);
+    expect(document.activeElement).toBe(moveFocus ? close : next);
+    expect(open).toHaveBeenCalledTimes(2);
+  },
+);

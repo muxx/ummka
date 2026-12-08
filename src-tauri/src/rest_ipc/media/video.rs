@@ -8,7 +8,10 @@ use crate::{
     rest_ipc::{Session, session},
     sessions::AccountSessions,
 };
-use std::sync::Arc;
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 use tauri::{
     Manager, ResourceId, Runtime, Webview,
     http::{Request, Response, StatusCode as S, header},
@@ -48,7 +51,6 @@ enum Source {
 struct BlockSlot {
     start: u64,
     data: Arc<OnceCell<VideoBlock>>,
-    failure: Option<VideoFailure>,
 }
 
 impl From<VideoBlock> for BlockSlot {
@@ -56,7 +58,6 @@ impl From<VideoBlock> for BlockSlot {
         Self {
             start: block.start,
             data: Arc::new(OnceCell::new_with(Some(block))),
-            failure: None,
         }
     }
 }
@@ -68,6 +69,7 @@ pub(super) struct Video {
     source: Source,
     access: Option<(AttachmentRequest, DocumentAccess)>,
     lifetime: CancellationToken,
+    failure: OnceLock<VideoFailure>,
     block: tokio::sync::Mutex<BlockSlot>,
 }
 
@@ -93,6 +95,7 @@ impl Video {
         file: VideoFile,
         action: &AttachmentOperation,
         mobile_policy: bool,
+        reading_range: &AtomicBool,
     ) -> Result<Self, Error> {
         let VideoFile {
             post_id: post,
@@ -137,6 +140,7 @@ impl Video {
             {
                 return Err(Error::Disabled);
             }
+            reading_range.store(true, Ordering::Relaxed);
             let block = owner
                 .http
                 .video_block(&file, 0)
@@ -152,6 +156,7 @@ impl Video {
             source,
             access: Some(access),
             lifetime: action.cancel.child_token(),
+            failure: OnceLock::new(),
             block: tokio::sync::Mutex::new(first.map(BlockSlot::from).unwrap_or_default()),
         })
     }
@@ -160,13 +165,10 @@ impl Video {
         let size = BLOCK.min(self.size - start) as usize;
         let bytes = match &self.source {
             Source::Remote(id) => {
-                let result = owner.http.video_block(id, start).await;
-                // An abandoned request must not replace the cause of the player's later seek.
-                let mut slot = self.block.lock().await;
-                if slot.start == start {
-                    slot.failure = result.as_ref().err().cloned().map(Into::into);
-                }
-                return result.map_err(|_| S::BAD_GATEWAY);
+                return owner.http.video_block(id, start).await.map_err(|error| {
+                    let _ = self.failure.set(error.into());
+                    S::BAD_GATEWAY
+                });
             }
             Source::Cached(file) => {
                 let mut file = file.lock().await;
@@ -298,6 +300,7 @@ pub(crate) struct VideoFile {
     mime: VideoType,
     online: bool,
     workspace: Option<ResourceId>,
+    timeout_ms: Option<u64>,
 }
 
 #[derive(serde::Serialize)]
@@ -332,6 +335,12 @@ pub(super) async fn open_video<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .get::<MediaAction>(operation)
         .map_err(|_| Error::Cancelled)?;
+    let budget = file
+        .timeout_ms
+        .map(std::time::Duration::from_millis)
+        .unwrap_or(VIDEO_TIMEOUT)
+        .min(VIDEO_TIMEOUT);
+    let reading_range = AtomicBool::new(false);
     let prepare = async {
         if let Some(workspace) = file.workspace {
             let id = file.file_id.parse().map_err(|_| Error::Unavailable)?;
@@ -355,17 +364,26 @@ pub(super) async fn open_video<R: Runtime>(
                 source: Source::Draft(source),
                 access: None,
                 lifetime,
+                failure: OnceLock::new(),
                 block: tokio::sync::Mutex::new(first.into()),
             })
         } else {
             let accounts = webview.state::<AccountSessions>();
-            Video::published(&owner, &accounts, file, &action.operation, mobile_policy).await
+            Video::published(
+                &owner,
+                &accounts,
+                file,
+                &action.operation,
+                mobile_policy,
+                &reading_range,
+            )
+            .await
         }
     };
     let video = tokio::select! {
         biased;
         _ = action.operation.cancel.cancelled() => return Err(Error::Cancelled),
-        result = tokio::time::timeout(VIDEO_TIMEOUT, prepare) => result.map_err(|_| Error::Unavailable)??,
+        result = tokio::time::timeout(budget, prepare) => result.map_err(|_| if reading_range.load(Ordering::Relaxed) { Error::Video(VideoFailure::Network) } else { Error::Unavailable })??,
     };
     let grant = VideoGrant {
         path: format!("{rid}/{operation}/{}", video.key),
@@ -392,7 +410,7 @@ pub(crate) async fn message_video_failure<R: Runtime>(
         .get::<MediaAction>(operation)
         .map_err(|_| Error::Cancelled)?;
     let video = action.video.get().ok_or(Error::Unavailable)?;
-    Ok(video.block.lock().await.failure)
+    Ok(video.failure.get().copied())
 }
 
 fn fail(status: S) -> Response<Vec<u8>> {
