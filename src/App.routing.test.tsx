@@ -11,7 +11,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../vendor/mattermost/index.js";
 import { App } from "./App";
-import { isAndroid, isMobile } from "./build-platform";
+import { isAndroid, isMobile, targetPlatform } from "./build-platform";
 import { emptyNavigationDrafts } from "./channels/navigation-drafts.test-utils.ts";
 import * as privateSystem from "./channels/PrivateSystemMessages.tsx";
 import { workspaceCommandModifier } from "./channels/workspace-dom.test-utils.ts";
@@ -356,6 +356,30 @@ test.each([true, false])(
     expect(signInWithBrowser).not.toHaveBeenCalled();
   },
 );
+test.skipIf(targetPlatform !== "linux")(
+  "Linux retries a saved server after unlocking the keyring",
+  async () => {
+    launch
+      .mockImplementationOnce(async (selected) => {
+        selected?.(origin, [origin]);
+        throw "credential_storage_unavailable";
+      })
+      .mockResolvedValue({
+        status: "sign_in_required",
+        serverUrl: origin,
+        installations: [origin],
+      });
+    inspect.mockResolvedValue(profile);
+    render(<App language="en" />);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "keyring is running and unlocked",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("button", { name: /GitLab/ });
+    expect(launch).toHaveBeenCalledTimes(2);
+  },
+);
+
 test("retries a failed protected-store read before offering an empty address", async () => {
   launch
     .mockRejectedValueOnce("credential_storage_unavailable")

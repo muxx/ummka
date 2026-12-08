@@ -34,6 +34,14 @@ export const entryText = {
     cancel: "Cancel",
     browserCancelled: (provider: string) => `Sign-in with ${provider} canceled`,
     password: "Password",
+    loginIdentifiers: {
+      email: "Email",
+      username: "Username",
+      ldap: "AD/LDAP username",
+    },
+    passwordMethod: "Enter your password in this window",
+    passwordCancelled: "Password sign-in canceled",
+    passwordUnavailable: "Couldn’t open password sign-in. Try again.",
     guest: "Guest email link",
     methodUnavailable: "Unavailable in Ummka",
     none: "This server has no sign-in methods enabled. Contact your Mattermost administrator.",
@@ -80,6 +88,14 @@ export const entryText = {
     cancel: "Отмена",
     browserCancelled: (provider: string) => `Вход через ${provider} отменён`,
     password: "Пароль",
+    loginIdentifiers: {
+      email: "Почта",
+      username: "Имя пользователя",
+      ldap: "Имя пользователя AD/LDAP",
+    },
+    passwordMethod: "Пароль вводится в этом окне",
+    passwordCancelled: "Вход по паролю отменён",
+    passwordUnavailable: "Не удалось открыть форму пароля. Попробуйте ещё раз.",
     guest: "Ссылка на почту гостя",
     methodUnavailable: "Недоступно в Ummka",
     none: "На этом сервере отключены все способы входа. Обратитесь к администратору Mattermost.",
@@ -110,18 +126,23 @@ export function listSeparator(
   language: EntryLanguage,
   index: number,
   length: number,
+  kind: "and" | "or" = "and",
 ): string {
   if (index === 0) return "";
   if (index < length - 1) return ", ";
-  if (language === "ru") return " и ";
-  return length > 2 ? ", and " : " and ";
+  if (language === "ru") return kind === "or" ? " или " : " и ";
+  return `${length > 2 ? ", " : " "}${kind} `;
 }
 
 export function formatList(
   language: EntryLanguage,
   items: readonly string[],
+  kind: "and" | "or" = "and",
 ): string {
   return items
-    .map((item, index) => listSeparator(language, index, items.length) + item)
+    .map(
+      (item, index) =>
+        listSeparator(language, index, items.length, kind) + item,
+    )
     .join("");
 }

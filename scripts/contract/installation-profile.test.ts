@@ -91,6 +91,20 @@ test("matches available OAuth providers and checks LDAP and SAML licensing indep
   }
 });
 
+test("retains the configured label for a licensed directory alongside local usernames", async () => {
+  const result = await profile(
+    {
+      ...config,
+      EnableSignInWithUsername: "true",
+      EnableLdap: "true",
+      LdapLoginFieldName: "Employee number",
+    },
+    { IsLicensed: "true", LDAP: "true" },
+  );
+  assert.deepEqual(result.passwordIdentifiers, ["username", "ldap"]);
+  assert.equal(result.ldapLoginFieldName, "Employee number");
+});
+
 test("12.1 guest magic links and the missing GitLab flag follow the server's announcement", async () => {
   const c = { Version: "12.1.0", EnableSignInWithEmail: "true" };
   const plain = await profile(c);

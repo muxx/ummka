@@ -13,7 +13,7 @@ const keys = {
   light: "ummka.appearance.palette.light",
   dark: "ummka.appearance.palette.dark",
 } as const;
-type Appearance = "system" | PaletteMode;
+export type Appearance = "system" | PaletteMode;
 type Settings = Readonly<{
   version: 1;
   appearance: Appearance;
@@ -105,6 +105,8 @@ export function startAppearance(target: Window) {
       mode,
       resolvePalette(mode, settings.palettes[mode]),
     );
+    target.document.documentElement.dataset.appearancePreference =
+      settings.appearance;
     snapshot = { mode, settings };
     for (const listener of listeners) listener();
   }

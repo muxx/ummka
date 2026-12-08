@@ -34,6 +34,7 @@ pub enum PasswordFormError {
     MissingLogin,
     MissingPassword,
     InvalidCode,
+    RejectedCode,
     SignIn(SignInError),
 }
 
@@ -43,6 +44,7 @@ impl fmt::Display for PasswordFormError {
             Self::Unavailable => f.write_str("This sign-in action is unavailable"),
             Self::MissingLogin => f.write_str("Enter a login"),
             Self::MissingPassword => f.write_str("Enter a password"),
+            Self::RejectedCode => f.write_str("The server rejected the code"),
             Self::InvalidCode => f.write_str("Enter a valid six-digit code"),
             Self::SignIn(error) => error.fmt(f),
         }
@@ -92,7 +94,7 @@ impl State {
             {
                 *self = Self::SecondFactor(credentials);
                 if sent_code {
-                    Err(PasswordFormError::InvalidCode)
+                    Err(PasswordFormError::RejectedCode)
                 } else {
                     Ok(PasswordResult::SecondFactorRequired)
                 }
@@ -103,7 +105,7 @@ impl State {
                         == Some("api.user.check_user_mfa.bad_code.app_error") =>
             {
                 *self = Self::SecondFactor(credentials);
-                Err(PasswordFormError::InvalidCode)
+                Err(PasswordFormError::RejectedCode)
             }
             Err(error) => {
                 let retryable = matches!(

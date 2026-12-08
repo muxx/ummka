@@ -7,16 +7,28 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { targetPlatform } from "../build-platform";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import {
   cancelBrowserSignIn,
   signInWithBrowser,
 } from "../mattermost/browser-sign-in";
+import {
+  dismissPasswordSignIn,
+  presentPasswordSignIn,
+} from "../mattermost/password-sign-in";
 import { SignInMethods } from "./SignInMethods";
 
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
+}));
 vi.mock("../mattermost/browser-sign-in", () => ({
   cancelBrowserSignIn: vi.fn(),
   signInWithBrowser: vi.fn(),
+}));
+vi.mock("../mattermost/password-sign-in", () => ({
+  presentPasswordSignIn: vi.fn(),
+  dismissPasswordSignIn: vi.fn(),
 }));
 const signIn = vi.mocked(signInWithBrowser);
 const cancel = vi.mocked(cancelBrowserSignIn);
@@ -40,11 +52,26 @@ function mount() {
   );
 }
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
   signIn.mockReset();
   cancel.mockReset().mockResolvedValue(true);
   changed.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  vi.unstubAllGlobals();
+  cleanup();
+  delete document.documentElement.dataset.appearance;
+  delete document.documentElement.dataset.appearancePreference;
+  delete document.documentElement.dataset.keyboardNavigation;
+});
+test("renders sign-in methods on WebViews without Intl.ListFormat", () => {
+  vi.stubGlobal(
+    "Intl",
+    Object.create(Intl, { ListFormat: { value: undefined } }),
+  );
+  mount();
+  expect(screen.getByRole("button", { name: "GitLab" })).toBeDefined();
+});
 test("opens a server-advertised provider and rereads the account after success", async () => {
   signIn.mockResolvedValue("a".repeat(26));
   mount();
@@ -144,3 +171,224 @@ test("closing the window before the native reservation cancels only the old dial
   expect(cancel.mock.calls).toEqual([["old-request"]]);
   expect(changed).not.toHaveBeenCalled();
 });
+
+const linux = test.skipIf(targetPlatform !== "linux");
+const passwordProfile = {
+  ...profile,
+  passwordIdentifiers: ["email", "username"] as ("email" | "username")[],
+};
+
+linux(
+  "Linux password method starts one native form and opens its saved account",
+  async () => {
+    document.documentElement.dataset.appearance = "dark";
+    document.documentElement.dataset.appearancePreference = "dark";
+    const present = vi.mocked(presentPasswordSignIn);
+    let finish!: (value: {
+      status: "signed_in";
+      user_id: string;
+      keyboard_navigation: boolean;
+    }) => void;
+    present.mockReset().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <SignInMethods
+        profile={passwordProfile}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Email or username" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(present).toHaveBeenCalledExactlyOnceWith(
+      {
+        serverUrl: profile.serverUrl,
+        siteName: profile.siteName,
+        loginLabel: "Email or username",
+        appearance: "dark",
+        highContrast: false,
+        keyboardNavigation: false,
+        language: "en",
+        passwordIdentifiers: ["email", "username"],
+      },
+      expect.any(Function),
+    );
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await act(async () =>
+      finish({
+        status: "signed_in",
+        user_id: "signed-user",
+        keyboard_navigation: false,
+      }),
+    );
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      userId: "signed-user",
+      serverUrl: profile.serverUrl,
+      siteName: profile.siteName,
+    });
+  },
+);
+
+linux(
+  "Linux keeps the server's LDAP field name in the method and native form",
+  async () => {
+    const present = vi
+      .mocked(presentPasswordSignIn)
+      .mockResolvedValue({ status: "back", keyboard_navigation: false });
+    render(
+      <SignInMethods
+        profile={{
+          ...profile,
+          passwordIdentifiers: ["username", "ldap"],
+          ldapLoginFieldName: "Employee number",
+        }}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Username or Employee number" }),
+    );
+    await waitFor(() =>
+      expect(present).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          loginLabel: "Username or Employee number",
+          passwordIdentifiers: ["username", "ldap"],
+        }),
+        expect.any(Function),
+      ),
+    );
+  },
+);
+
+linux(
+  "Linux passes an email-only installation profile to the native form",
+  async () => {
+    const present = vi
+      .mocked(presentPasswordSignIn)
+      .mockResolvedValue({ status: "back", keyboard_navigation: false });
+    render(
+      <SignInMethods
+        profile={{ ...profile, passwordIdentifiers: ["email"] }}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email" }));
+    await waitFor(() =>
+      expect(present).toHaveBeenCalledWith(
+        expect.objectContaining({
+          loginLabel: "Email",
+          passwordIdentifiers: ["email"],
+        }),
+        expect.any(Function),
+      ),
+    );
+  },
+);
+
+linux(
+  "Linux password form carries keyboard navigation and desktop contrast into GTK",
+  async () => {
+    document.documentElement.dataset.appearancePreference = "dark";
+    document.documentElement.dataset.keyboardNavigation = "";
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("(prefers-contrast: more)"),
+    }));
+    const present = vi
+      .mocked(presentPasswordSignIn)
+      .mockResolvedValue({ status: "back", keyboard_navigation: false });
+    render(
+      <SignInMethods
+        profile={passwordProfile}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email or username" }));
+    await waitFor(() =>
+      expect(present).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          appearance: "dark",
+          highContrast: true,
+          keyboardNavigation: true,
+        }),
+        expect.any(Function),
+      ),
+    );
+  },
+);
+
+linux(
+  "Linux password Back restores the method and Cancel respects the entry context",
+  async () => {
+    const present = vi.mocked(presentPasswordSignIn);
+    const back = vi.fn(),
+      dismiss = vi.fn();
+    const common = {
+      profile: passwordProfile,
+      language: "en" as const,
+      onAccountChanged: changed,
+      onBack: back,
+    };
+    const page = render(<SignInMethods {...common} />);
+    const button = screen.getByRole("button", { name: "Email or username" });
+    present
+      .mockReset()
+      .mockResolvedValueOnce({ status: "back", keyboard_navigation: true })
+      .mockResolvedValueOnce({ status: "back", keyboard_navigation: false })
+      .mockResolvedValue({ status: "cancelled", keyboard_navigation: false });
+    fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    expect(
+      document.documentElement.hasAttribute("data-keyboard-navigation"),
+    ).toBe(true);
+    expect(back).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(
+        document.documentElement.hasAttribute("data-keyboard-navigation"),
+      ).toBe(false),
+    );
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(back).toHaveBeenCalledOnce());
+    page.rerender(<SignInMethods {...common} restored />);
+    fireEvent.click(button);
+    await screen.findByText("Password sign-in canceled");
+    page.rerender(
+      <SignInMethods {...common} link={{ deliveryId: "incoming", dismiss }} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email or username" }));
+    await screen.findByText("The message will still open when you sign in.");
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(back).toHaveBeenCalledOnce();
+  },
+);
+
+linux(
+  "Linux password presentation closes if its owner left before reservation",
+  async () => {
+    const present = vi.mocked(presentPasswordSignIn);
+    const dismiss = vi.mocked(dismissPasswordSignIn);
+    dismiss.mockReset().mockResolvedValue(true);
+    present.mockReset().mockImplementation(() => new Promise(() => {}));
+    const page = render(
+      <SignInMethods
+        profile={passwordProfile}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email or username" }));
+    page.unmount();
+    present.mock.calls[0][1]("old-native-request");
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith("old-native-request");
+    expect(changed).not.toHaveBeenCalled();
+  },
+);

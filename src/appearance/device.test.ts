@@ -52,11 +52,13 @@ function storageEvent(
 test("uses the system palette before mounting a view, then follows system changes", () => {
   const first = open();
   expect(first.settings.appearance).toBe("system");
+  expect(root.dataset.appearancePreference).toBe("system");
   expect(root.style.colorScheme).toBe("light");
   expect(localStorage.getItem(key)).toBeNull();
   systemChange(true);
   expect(root.style.colorScheme).toBe("dark");
   first.setAppearance("light");
+  expect(root.dataset.appearancePreference).toBe("light");
   systemChange(false);
   systemChange(true);
   expect(root.style.colorScheme).toBe("light");
