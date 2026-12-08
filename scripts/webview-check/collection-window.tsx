@@ -380,11 +380,12 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     });
     const remove = visible[0],
       keep = visible[2];
-    if (!remove?.parentElement || !keep)
+    const removeItem = remove?.closest("li");
+    if (!removeItem || !keep)
       throw Error("Too few page rows to verify the reading position");
     const oldY = keep.getBoundingClientRect().top;
     click(
-      within(remove.parentElement).getByRole("button", {
+      within(removeItem).getByRole("button", {
         name: "Remove from saved",
       }),
     );
