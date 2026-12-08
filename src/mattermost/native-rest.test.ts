@@ -204,6 +204,90 @@ test.each(["scope", "page", "search"] as const)(
   },
 );
 
+test.each(["scope", "candidates", "roster"] as const)(
+  "retiring the account cancels a held %s exchange with a caller still open",
+  async (stage) => {
+    const channelId = "c".repeat(26);
+    const teamId = "t".repeat(26);
+    const caller = new AbortController();
+    const result = {
+      status: "server_confirmed_local_removal_failed",
+      cause: "storage",
+    };
+    let deliver!: (head: unknown) => void;
+    const held = new Promise((resolve) => {
+      deliver = resolve;
+    });
+    const heldExchange = stage === "candidates" ? 28 : 27;
+    let exchange = 26;
+    let sentIdentity = false;
+    ipc.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 9;
+        case "prepare_rest_request":
+          return ++exchange;
+        case "send_rest_request":
+          if ((args as { exchange: number }).exchange === heldExchange)
+            return held;
+          return { status: 200, headers: [], hasBody: true };
+        case "read_rest_body": {
+          if (sentIdentity) return new ArrayBuffer(0);
+          sentIdentity = true;
+          return Response.json({
+            id: channelId,
+            team_id: teamId,
+            type: "O",
+            delete_at: 0,
+          }).arrayBuffer();
+        }
+        case "sign_out_account":
+          return result;
+        case "cancel_rest_request":
+          return;
+        default:
+          throw Error(command);
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/team",
+      "a".repeat(26),
+    );
+    const query = { kind: "page", page: 0 } as const;
+    const pending = (
+      stage === "roster"
+        ? account.readChannelMemberDirectory(channelId, query, caller.signal)
+        : account.readChannelMemberCandidates(
+            teamId,
+            channelId,
+            query,
+            caller.signal,
+          )
+    ).catch((error: unknown) => error);
+    try {
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith(
+          "send_rest_request",
+          expect.objectContaining({ exchange: heldExchange }),
+        ),
+      );
+      await expect(account.signOut()).resolves.toEqual(result);
+      expect(account.lifetime.aborted).toBe(true);
+      expect(caller.signal.aborted).toBe(false);
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+          connection: 9,
+          exchange: heldExchange,
+        }),
+      );
+      await expect(pending).resolves.toBe("cancelled");
+    } finally {
+      deliver({ status: 200, headers: [], hasBody: false });
+      await pending;
+    }
+  },
+);
+
 const localQuery = {
   kind: "latest",
   channelId: "c".repeat(26),

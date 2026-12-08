@@ -2795,8 +2795,8 @@ export async function openAccountRestConnection(
       query: ChannelMemberQuery,
       signal?: AbortSignal,
     ) {
-      return readWhileOpen(
-        () =>
+      return runChannelMemberRequest(
+        (active) =>
           readStatusPeople(
             () =>
               readChannelMemberCandidates(
@@ -2804,10 +2804,10 @@ export async function openAccountRestConnection(
                 teamId,
                 channelId,
                 query,
-                signal,
+                active,
               ),
             ({ profiles }) => profiles,
-            signal,
+            active,
           ),
         signal,
       );
@@ -2817,12 +2817,12 @@ export async function openAccountRestConnection(
       query: ChannelMemberQuery,
       signal?: AbortSignal,
     ) {
-      return readWhileOpen(
-        () =>
+      return runChannelMemberRequest(
+        (active) =>
           readStatusPeople(
-            () => readChannelMemberDirectory(config, channelId, query, signal),
+            () => readChannelMemberDirectory(config, channelId, query, active),
             ({ members }) => members.map(({ profile }) => profile),
-            signal,
+            active,
           ),
         signal,
       );
