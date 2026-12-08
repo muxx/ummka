@@ -203,10 +203,6 @@ button.channel-member-row {
   margin-inline-end: 8px;
 }
 
-.channel-member-action-dialog .own-post-dialog__footer {
-  flex-wrap: wrap;
-}
-
 @media (max-width: 740px) {
   .channel-member-management > button,
   .channel-member-action {

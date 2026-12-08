@@ -254,7 +254,7 @@ export function ChannelMemberPicker({
           disabled={busy || !allowed || !online || !selected.size}
           onClick={() => void submit()}
         >
-          {busy ? t.working : held ? t.check : status ? t.retry : t.add}
+          {busy ? t.working : held ? t.check : status ? t.retry : t.addSelected}
         </button>
       </footer>
     </WindowDialog>,

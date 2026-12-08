@@ -1,10 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useModalDialog, WindowDialog } from "../controls/WindowDialog.tsx";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelMemberAction } from "../mattermost/channel-membership-write.ts";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
+import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -19,6 +20,8 @@ export function ChannelMemberActionDialog({
   canRemove,
   online,
   language,
+  origin,
+  compact,
   close,
   changed,
   sessionIssue,
@@ -36,6 +39,8 @@ export function ChannelMemberActionDialog({
   canRemove: boolean;
   online: boolean;
   language: EntryLanguage;
+  origin: HTMLButtonElement;
+  compact: boolean;
   close: () => void;
   changed: (removed: boolean) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -49,11 +54,16 @@ export function ChannelMemberActionDialog({
   const [hold, setHold] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  useModalDialog(dialog, cancel);
+  const anchor = useCallback(() => origin, [origin]);
+  const confirmingRemoval = action?.kind === "remove";
   useLayoutEffect(() => () => operation.current?.abort(), []);
   useLayoutEffect(() => {
-    if (action?.kind === "remove") cancel.current?.focus();
-  }, [action]);
+    const node = dialog.current;
+    if (!confirmingRemoval || !node) return;
+    node.showModal();
+    cancel.current?.focus();
+    return () => node.close();
+  }, [confirmingRemoval]);
 
   function dismiss() {
     if (!operation.current) close();
@@ -109,11 +119,62 @@ export function ChannelMemberActionDialog({
     }
   }
 
+  if (!confirmingRemoval) {
+    const role = { kind: "role", admin: !admin } as const;
+    return createPortal(
+      <SidebarActionMenu
+        id={title}
+        title={name}
+        icon="user"
+        compact={compact}
+        language={language}
+        anchor={anchor}
+        align="right"
+        busy={busy}
+        dismiss={dismiss}
+        closeLabel={t.cancel}
+      >
+        {(canRole || hold) && (
+          <SidebarMenuItem
+            icon="user"
+            label={
+              busy
+                ? t.working
+                : hold
+                  ? t.check
+                  : action
+                    ? t.retry
+                    : admin
+                      ? t.demote
+                      : t.promote
+            }
+            disabled={!online}
+            onClick={() => void apply(action ?? role)}
+          />
+        )}
+        {!action && canRemove && (
+          <SidebarMenuItem
+            icon="trash"
+            label={t.remove}
+            disabled={!online}
+            destructive
+            onClick={() => setAction({ kind: "remove" })}
+          />
+        )}
+        {status && (
+          <p className="own-post-dialog__problem" role="status">
+            {status}
+          </p>
+        )}
+      </SidebarActionMenu>,
+      document.body,
+    );
+  }
   return createPortal(
     <WindowDialog
       ref={dialog}
-      presentation={action?.kind === "remove" ? "alert" : "actions"}
-      className="own-post-dialog channel-member-action-dialog"
+      presentation="alert"
+      className="own-post-dialog"
       aria-labelledby={title}
       onCancel={(event) => {
         event.preventDefault();
@@ -121,17 +182,11 @@ export function ChannelMemberActionDialog({
       }}
       onBackdropDismiss={dismiss}
     >
-      <ContextPanelHeader
-        id={title}
-        title={action?.kind === "remove" ? t.removeQuestion : name}
-        dialog
-      />
+      <ContextPanelHeader id={title} title={t.removeQuestion} dialog />
       <div className="own-post-dialog__body">
-        {action?.kind === "remove" && (
-          <p className="own-post-dialog__note">
-            <bdi>{name}</bdi> · {room}
-          </p>
-        )}
+        <p className="own-post-dialog__note">
+          <bdi>{name}</bdi> · {room}
+        </p>
         {status && (
           <p className="own-post-dialog__problem" role="status">
             {status}
@@ -142,47 +197,14 @@ export function ChannelMemberActionDialog({
         <button ref={cancel} type="button" disabled={busy} onClick={dismiss}>
           {t.cancel}
         </button>
-        {!action && canRole && (
-          <button
-            type="button"
-            disabled={!online}
-            onClick={() => void apply({ kind: "role", admin: !admin })}
-          >
-            {admin ? t.demote : t.promote}
-          </button>
-        )}
-        {!action && canRemove && (
-          <button
-            type="button"
-            className="own-post-danger"
-            disabled={!online}
-            onClick={() => setAction({ kind: "remove" })}
-          >
-            {t.remove}
-          </button>
-        )}
-        {action && (
-          <button
-            type="button"
-            className={
-              action.kind === "remove" && !hold ? "own-post-danger" : undefined
-            }
-            disabled={
-              busy ||
-              !online ||
-              (!hold && (action.kind === "remove" ? !canRemove : !canRole))
-            }
-            onClick={() => void apply(action)}
-          >
-            {busy
-              ? t.working
-              : hold
-                ? t.check
-                : action.kind === "remove"
-                  ? t.remove
-                  : t.retry}
-          </button>
-        )}
+        <button
+          type="button"
+          className={hold ? undefined : "own-post-danger"}
+          disabled={busy || !online || (!hold && !canRemove)}
+          onClick={() => void apply(action)}
+        >
+          {busy ? t.working : hold ? t.check : t.confirmRemove}
+        </button>
       </div>
     </WindowDialog>,
     document.body,

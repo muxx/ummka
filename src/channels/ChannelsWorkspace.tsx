@@ -5744,6 +5744,7 @@ export function ChannelsWorkspace({
             />
           ) : infoOpen && channel && infoChannel.stage === "members" ? (
             <ChannelMembersPanel
+              compact={compact}
               key={channel.id}
               history={rememberedInfo?.members}
               account={connection}

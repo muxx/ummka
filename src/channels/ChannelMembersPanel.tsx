@@ -78,6 +78,7 @@ type Props = {
   language: EntryLanguage;
   nameFormat: NameFormat;
   online: boolean;
+  compact?: boolean;
   back?: () => void;
   manageBack?: RefObject<(() => void) | null>;
   direct?: boolean;
@@ -95,6 +96,7 @@ export function ChannelMembersPanel({
   nameFormat,
   sessionIssue,
   online,
+  compact = false,
   back,
   manageBack,
   close,
@@ -373,6 +375,8 @@ export function ChannelMembersPanel({
           canRemove={!denied && management.members}
           online={online}
           language={language}
+          origin={selection.origin}
+          compact={compact}
           close={() => closeSelection()}
           changed={(removed) => {
             closeSelection(removed);

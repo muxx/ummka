@@ -1,5 +1,6 @@
 const en = {
   add: "Add members",
+  addSelected: "Add",
   search: "Find people to add",
   noCandidates: "No candidates found",
   loadError: "Couldn’t load candidates",
@@ -12,6 +13,7 @@ const en = {
   demote: "Remove channel admin role",
   remove: "Remove from channel",
   removeQuestion: "Remove from channel?",
+  confirmRemove: "Remove",
   check: "Check",
   failed: "The server refused the change.",
   notApplied: "The change wasn’t applied.",
@@ -27,6 +29,7 @@ const en = {
 };
 const ru: typeof en = {
   add: "Добавить участников",
+  addSelected: "Добавить",
   search: "Найти, кого добавить",
   noCandidates: "Подходящих участников нет",
   loadError: "Не загрузили список кандидатов",
@@ -39,6 +42,7 @@ const ru: typeof en = {
   demote: "Снять роль администратора",
   remove: "Удалить из канала",
   removeQuestion: "Удалить из канала?",
+  confirmRemove: "Удалить",
   check: "Проверить",
   failed: "Сервер отклонил изменение.",
   notApplied: "Изменение не применилось.",
