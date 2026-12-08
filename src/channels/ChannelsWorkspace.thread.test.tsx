@@ -17790,19 +17790,31 @@ test("only a fresh event queue checks the held membership in the open channel", 
     });
   await publish(post.id);
   expect(account.recordChannelVisit).not.toHaveBeenCalled();
+  const phoneRead = deferred<void>();
   account.checkChannelMember.mockImplementationOnce(
-    async (_team, _channel, _signal, primary) => {
-      primary?.(301);
+    async (_team, _channel, signal, primary) => {
+      await phoneRead.promise;
+      if (!signal?.aborted) primary?.(301);
       return null; // A simultaneous catalog can supersede the SQLite write.
     },
   );
   await act(async () => fresh(4));
+  if (!isMobile) {
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    await screen.findByRole("textbox", { name: "Reply in thread…" });
+  }
+  await act(async () => phoneRead.resolve());
   expect(account.recordChannelVisit).not.toHaveBeenCalled();
   await publish("q".repeat(26));
   expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
     team.id,
     general,
   );
+  // Android can replay an already confirmed creation after the observer resumes.
+  await publish("q".repeat(26));
+  expect(account.recordChannelVisit).toHaveBeenCalledTimes(1);
   await act(async () => fresh(5));
   expect(account.checkChannelMember).toHaveBeenCalledTimes(2);
 });

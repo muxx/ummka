@@ -321,8 +321,7 @@ export function useAccountPostObserver(
                   audience.freshQueue();
                   const target = active.current;
                   void target?.recheckRemoteUnread?.().catch((error) => {
-                    if (!owner.signal.aborted && !target.signal.aborted)
-                      readSettings()?.report(error);
+                    if (!owner.signal.aborted) readSettings()?.report(error);
                   });
                 }
                 if (!policyQueued) {

@@ -115,6 +115,8 @@ export function channelVisitQueue(account: View) {
       ? schedule([channel], operation, { after: [session, channel] })
       : schedule([session], operation);
   }
+  // Mattermost retains at most 128 sent events for replay across a disconnect.
+  const renewedPosts = new Set<string>();
   let marks = new Map<string, ChannelVisitReceipt>();
   const listeners = new Set<() => void>();
   function publishMany(receipts: readonly ChannelVisitReceipt[]) {
@@ -147,6 +149,14 @@ export function channelVisitQueue(account: View) {
   }
   return {
     enqueue,
+    hasRenewedPost: (id: string) => renewedPosts.has(id),
+    rememberRenewedPost(id: string) {
+      renewedPosts.add(id);
+      if (renewedPosts.size > 128) {
+        const oldest = renewedPosts.values().next().value;
+        if (oldest !== undefined) renewedPosts.delete(oldest);
+      }
+    },
     // Passive retries wait for writes already in flight. SQLite reserves the
     // observation order before each GET so later writes can still proceed.
     afterPending,
@@ -310,6 +320,7 @@ export function useChannelVisit(
       pending: false,
       awaitingPost: null as { id: string; rootId: string | null } | null,
       remoteUnread: null as { at: number } | null,
+      signal: undefined as AbortSignal | undefined,
     }),
     [channel, teamId, account],
   );
@@ -319,8 +330,11 @@ export function useChannelVisit(
   }, [scope, collapsedThreads]);
   const current = useRef<typeof scope | null>(null);
   useLayoutEffect(() => {
+    const owner = new AbortController();
+    scope.signal = owner.signal;
     current.current = scope;
     return () => {
+      owner.abort();
       current.current = null;
     };
   }, [scope]);
@@ -493,24 +507,35 @@ export function useChannelVisit(
   }
   return {
     retry,
-    async recheckRemoteUnread(signal: AbortSignal) {
+    async recheckRemoteUnread() {
+      const signal = scope.signal;
       const hold = scope.remoteUnread;
-      if (!channel || !hold || current.current !== scope || signal.aborted)
+      if (
+        !channel ||
+        !hold ||
+        current.current !== scope ||
+        !signal ||
+        signal.aborted
+      )
         return;
-      const mark = await account.checkChannelMember(
-        teamId,
-        channel,
-        signal,
-        (viewedAt) => {
-          if (
-            !signal.aborted &&
-            current.current === scope &&
-            scope.remoteUnread === hold
-          )
-            observeViewedAt(viewedAt);
-        },
-      );
-      if (mark && !signal.aborted) queue.publish(mark);
+      try {
+        const mark = await account.checkChannelMember(
+          teamId,
+          channel,
+          signal,
+          (viewedAt) => {
+            if (
+              !signal.aborted &&
+              current.current === scope &&
+              scope.remoteUnread === hold
+            )
+              observeViewedAt(viewedAt);
+          },
+        );
+        if (mark && !signal.aborted) queue.publish(mark);
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      }
     },
     beginMemberRead(): ChannelMemberObservation | undefined {
       const hold = scope.remoteUnread;
@@ -544,7 +569,11 @@ export function useChannelVisit(
     // viewChannel acknowledges the whole channel. One awaited ID is enough
     // to connect its newest delivery to a readable row, even on a later page.
     awaitPost(channelId: string, postId: string, rootId: string | null = null) {
-      if ((!rootId || !collapsedThreads) && canViewPost(channelId))
+      if (
+        (!rootId || !collapsedThreads) &&
+        canViewPost(channelId) &&
+        !queue.hasRenewedPost(postId)
+      )
         scope.awaitingPost = { id: postId, rootId };
     },
     cancelPost(channelId: string, postId: string) {
@@ -593,7 +622,9 @@ export function useChannelVisit(
         queue.select(teamId, channel, true, receive, () => {
           if (scope.awaitingPost !== expected) return false;
           scope.awaitingPost = null;
-          return canViewPost(channel);
+          if (!canViewPost(channel)) return false;
+          queue.rememberRenewedPost(expected.id);
+          return true;
         });
       }
     },
