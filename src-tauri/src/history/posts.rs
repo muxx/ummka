@@ -871,6 +871,21 @@ impl AccountHistory {
                 if super::departure::is_departed(tx, &target.channel_id)? {
                     return Err(HistoryError::InvalidPost);
                 }
+                // A moderation request can target only a post already observed by this account.
+                if target.user_id != owner.account.user_id() {
+                    let known: bool = tx
+                        .prepare_cached(
+                            "SELECT EXISTS(SELECT 1 FROM history_post
+                         WHERE id=?1 AND channel_id=?2 AND user_id=?3 AND root_id IS ?4)",
+                        )?
+                        .query_row(
+                            params![target.id, target.channel_id, target.user_id, target.root_id],
+                            |row| row.get(0),
+                        )?;
+                    if !known {
+                        return Err(HistoryError::InvalidPost);
+                    }
+                }
                 Ok(PublishedPostLoad {
                     membership_revision: membership_revision(tx, &target.channel_id)?,
                     history: ChannelPostLoad::begin(tx, owner.clone(), target.channel_id.clone())?,
