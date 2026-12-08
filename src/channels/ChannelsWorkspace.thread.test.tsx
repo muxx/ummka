@@ -1066,7 +1066,7 @@ test("keeps the Saved reminder while the return bar moves to the thread", async 
   panes.append(suggestions);
   const replyBox = within(thread).getByRole("textbox");
   replyBox.focus();
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     fireEvent.keyDown(window, {
       code: "KeyG",

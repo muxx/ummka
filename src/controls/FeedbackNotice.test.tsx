@@ -173,9 +173,9 @@ test("placement keeps the suggestion available with or without room for the acti
   const retry = screen.getByRole("button", { name: "Retry" });
   const brief = screen.getByText("Couldn’t copy the link.");
   vi.spyOn(brief, "getBoundingClientRect").mockImplementation(() =>
-    viewport.hasAttribute("data-feedback-action-deferred")
-      ? new DOMRect(0, 0, 170, 31)
-      : new DOMRect(0, 0, 140, 52),
+    viewport.hasAttribute("data-paired-feedback")
+      ? new DOMRect(0, 0, 140, 52)
+      : new DOMRect(0, 0, 170, 31),
   );
   Object.defineProperty(notice, "scrollHeight", { value: 120 });
   Object.defineProperty(retry, "offsetHeight", { value: 44 });

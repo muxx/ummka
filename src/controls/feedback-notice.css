@@ -133,7 +133,7 @@
   overflow: auto;
   pointer-events: auto;
 }
-/* Measure both notices at the same width in either arrangement. */
+/* Keep the action width stable while measuring the brief notice. */
 :root[data-feedback-coexisting] .workspace-feedback[data-actionable] {
   --feedback-side: max(16px, env(safe-area-inset-left));
   max-width: min(32rem, calc(50vw - var(--feedback-side) - 4px));
@@ -143,6 +143,8 @@
   transform: none;
 }
 :root[data-paired-feedback] .workspace-feedback:not([data-actionable]) {
+  --feedback-side: max(16px, env(safe-area-inset-right));
+  max-width: calc(50vw - var(--feedback-side) - 4px);
   right: var(--feedback-side);
   bottom: var(--feedback-stack-bottom);
   left: auto;
@@ -164,11 +166,6 @@
   opacity: 0;
   pointer-events: none;
   transition: none;
-}
-:root[data-feedback-coexisting]:not([data-feedback-action-deferred])
-  .workspace-feedback:not([data-actionable]) {
-  --feedback-side: max(16px, env(safe-area-inset-right));
-  max-width: calc(50vw - var(--feedback-side) - 4px);
 }
 :root[data-feedback-action-deferred] .workspace-feedback__actions {
   visibility: hidden;
