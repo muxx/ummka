@@ -112,9 +112,25 @@ switch (ARGV[1]) {
       "Password",
       GLib.getenv("PREVIEW_PASSWORD"),
     );
-    control(Atspi.Role.LANDMARK, "Town Square");
+    if (Gio.NetworkMonitor.get_default().get_network_available())
+      throw new Error("The LAN fixture still has a default route");
+    control(Atspi.Role.PUSH_BUTTON, "Preview");
+    control(Atspi.Role.PUSH_BUTTON, "Local team");
     break;
   }
+  case "saved-teams":
+    control(Atspi.Role.PUSH_BUTTON, "Preview");
+    control(Atspi.Role.PUSH_BUTTON, "Local team");
+    waitFor(
+      (node) => node.get_name() === "You’re offline. Showing saved teams.",
+      "the offline notice for the saved team list",
+    );
+    break;
+  case "choose-team":
+    if (!control(Atspi.Role.PUSH_BUTTON, "Preview").do_action(0))
+      throw new Error("Cannot choose the preview team");
+    control(Atspi.Role.LANDMARK, "Town Square");
+    break;
   case "restore":
     control(Atspi.Role.LANDMARK, "Town Square");
     break;

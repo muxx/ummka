@@ -472,11 +472,6 @@ function AccountWindow({
         !invalidated &&
         !exiting.current &&
         version === refreshVersion;
-      if (!navigator.onLine) {
-        setNotice(initial ? "offline" : "noCache");
-        setLoading(false);
-        return;
-      }
       setLoading(true);
       try {
         await refreshOnline(active);
@@ -497,7 +492,9 @@ function AccountWindow({
         } else if (problem === "unauthorized") {
           invalidation.current?.("unauthorized");
         } else if (active()) {
-          setNotice(problem);
+          if (problem.issue === "network" && !navigator.onLine)
+            setNotice(initial ? "offline" : "noCache");
+          else setNotice(problem);
         }
         return;
       }
