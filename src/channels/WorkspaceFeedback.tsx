@@ -226,6 +226,7 @@ export function useWorkspaceFeedback(
           ? null
           : (notice ?? accountNotice),
     announcement: hidden ? null : announcement,
+    deferred,
     report,
     setActiveRoutes,
   };

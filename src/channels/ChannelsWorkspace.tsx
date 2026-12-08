@@ -278,6 +278,7 @@ import {
 import {
   useWorkspaceFeedback,
   WorkspaceFeedback,
+  workspaceFeedbackDuration,
 } from "./WorkspaceFeedback.tsx";
 import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
@@ -815,6 +816,7 @@ export function ChannelsWorkspace({
   const {
     notice: feedback,
     announcement: feedbackAnnouncement,
+    deferred: feedbackDeferred,
     report: reportFeedback,
     setActiveRoutes,
   } = useWorkspaceFeedback(
@@ -2492,18 +2494,21 @@ export function ChannelsWorkspace({
   if (savedReminder && savedReminder.source !== savedSource)
     setSavedReminder(undefined);
   useEffect(() => {
-    if (!savedReminder) return;
-    const timer = window.setTimeout(() => setSavedReminder(undefined), 2600);
+    if (!savedReminder || feedbackDeferred) return;
+    const timer = window.setTimeout(
+      () => setSavedReminder(undefined),
+      workspaceFeedbackDuration,
+    );
     return () => window.clearTimeout(timer);
-  }, [savedReminder]);
+  }, [savedReminder, feedbackDeferred]);
   useEffect(() => {
-    if (!savedRevoked) return;
+    if (!savedRevoked || feedbackDeferred) return;
     const timeout = window.setTimeout(
       () => setReadRevocation(savedRevoked),
-      2600,
+      workspaceFeedbackDuration,
     );
     return () => window.clearTimeout(timeout);
-  }, [savedRevoked]);
+  }, [savedRevoked, feedbackDeferred]);
   const revocationFocused = useRef<typeof savedRevoked>(undefined);
   useLayoutEffect(() => {
     if (
@@ -3260,10 +3265,13 @@ export function ChannelsWorkspace({
     visibleResult(focusRequest?.post.id)?.focus({ preventScroll: true }),
   );
   useEffect(() => {
-    if (!resultRevocation) return;
-    const timer = window.setTimeout(browser.dismissRevocation, 2600);
+    if (!resultRevocation || feedbackDeferred) return;
+    const timer = window.setTimeout(
+      browser.dismissRevocation,
+      workspaceFeedbackDuration,
+    );
     return () => window.clearTimeout(timer);
-  }, [resultRevocation, browser.dismissRevocation]);
+  }, [resultRevocation, browser.dismissRevocation, feedbackDeferred]);
   useLayoutEffect(() => {
     if (resultRevocation?.focus) focusRevokedResult();
   }, [resultRevocation]);

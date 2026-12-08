@@ -21,7 +21,7 @@
   --feedback-screen-height: var(--app-viewport-height, 100vh);
   --feedback-limit-top: max(
     var(--feedback-safe-top),
-    var(--feedback-entry-top, 0px)
+    var(--feedback-bar-bottom, 0px)
   );
   --feedback-available-height: max(
     0px,

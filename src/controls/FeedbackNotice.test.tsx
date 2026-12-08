@@ -57,7 +57,7 @@ test("entry link feedback leaves visible sign-in controls and navigation clear",
   );
   expect(document.activeElement).toBe(signIn);
   expect(viewport.style.getPropertyValue("--feedback-top")).toBe("212px");
-  expect(viewport.style.getPropertyValue("--feedback-entry-top")).toBe("44px");
+  expect(viewport.style.getPropertyValue("--feedback-bar-bottom")).toBe("44px");
   expect(retry).toBeTruthy();
   expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
   unmount();

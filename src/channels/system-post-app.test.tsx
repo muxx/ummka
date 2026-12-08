@@ -251,6 +251,7 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
+      if (this.classList.contains("channels-bar")) return new DOMRect();
       return this.dataset.postId
         ? new DOMRect(0, visible ? 20 : 550, 400, 45)
         : new DOMRect(0, 0, 400, 500);

@@ -2,8 +2,8 @@ import { type ReactNode, useCallback, useSyncExternalStore } from "react";
 import "./feedback-notice.css";
 
 type VerticalSpan = { top: number; bottom: number };
-const clearOf =
-  ".entry-bar, .entry-card button, .entry-card input:not([type=hidden]), .entry-card select, .entry-card textarea, .entry-card a[href], .entry-card label, .channels-panes .draft-wrap, .channels-panes .own-post-editor, .channels-panes .draft-command-popup";
+const windowBars = ".entry-bar, .channels-bar";
+const clearOf = `${windowBars}, .entry-card button, .entry-card input:not([type=hidden]), .entry-card select, .entry-card textarea, .entry-card a[href], .entry-card label, .channels-panes .draft-wrap, .channels-panes .own-post-editor, .channels-panes .draft-command-popup`;
 const deferredAttribute = "data-feedback-obscured";
 const actionDeferredAttribute = "data-feedback-action-deferred";
 
@@ -109,12 +109,9 @@ function windowFeedback(document: Document) {
     }
     const viewport = root.clientHeight;
     const safeBounds = safeArea.getBoundingClientRect();
-    // The pinned entry bar stays reachable even when the form fills the rest of the window.
-    const entryBar = document
-      .querySelector(".entry-bar")
-      ?.getBoundingClientRect();
-    const entryTop = entryBar?.height ? entryBar.bottom : 0;
-    root.style.setProperty("--feedback-entry-top", `${entryTop}px`);
+    const bar = document.querySelector(windowBars)?.getBoundingClientRect();
+    const barBottom = bar?.height ? bar.bottom : 0;
+    root.style.setProperty("--feedback-bar-bottom", `${barBottom}px`);
     const target = Math.max(
       0,
       ...Array.from(
@@ -124,7 +121,7 @@ function windowFeedback(document: Document) {
     );
     const gaps = feedbackGaps(
       controls,
-      { top: Math.max(safeBounds.top, entryTop), bottom: safeBounds.bottom },
+      { top: Math.max(safeBounds.top, barBottom), bottom: safeBounds.bottom },
       viewport,
     );
     const largest = gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
@@ -234,7 +231,7 @@ function windowFeedback(document: Document) {
       root.style.removeProperty("--actionable-feedback-offset");
       root.style.removeProperty("--feedback-action-target");
       root.style.removeProperty("--feedback-brief-height");
-      root.style.removeProperty("--feedback-entry-top");
+      root.style.removeProperty("--feedback-bar-bottom");
       root.style.removeProperty("--feedback-inset");
       root.style.removeProperty("--feedback-top");
       root.style.removeProperty("--actionable-feedback-brief-space");

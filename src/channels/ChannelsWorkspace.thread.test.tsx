@@ -26,6 +26,7 @@ import {
 import { CommandResponseFromJSON } from "../../vendor/mattermost/models/CommandResponse.js";
 import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -1047,6 +1048,56 @@ test("keeps the Saved reminder while the return bar moves to the thread", async 
   expect(within(thread).getByRole("button", back)).not.toBe(initial);
   expect(initial.isConnected).toBe(false);
   expect(screen.getByText(copy)).toBe(reminder);
+
+  const panes = thread.closest(".channels-panes");
+  const draft = thread.querySelector(".draft-wrap");
+  if (!panes || !draft) throw Error("Missing thread composer");
+  const suggestions = document.createElement("div");
+  suggestions.className = "draft-command-popup";
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+    275,
+  );
+  vi.spyOn(suggestions, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 79, 390, 127),
+  );
+  vi.spyOn(draft, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 206, 390, 69),
+  );
+  panes.append(suggestions);
+  const replyBox = within(thread).getByRole("textbox");
+  replyBox.focus();
+  vi.useFakeTimers();
+  try {
+    fireEvent.keyDown(window, {
+      code: "KeyG",
+      metaKey: usesMacOSOverlay,
+      ctrlKey: !usesMacOSOverlay,
+    });
+    measureFeedbackSafeArea(24);
+    const deferredReminder = screen.getByText(copy);
+    vi.spyOn(deferredReminder, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 140, 124),
+    );
+    await act(async () => fireEvent.scroll(draft));
+    expect(
+      document.documentElement.hasAttribute("data-feedback-obscured"),
+    ).toBe(true);
+    expect(document.activeElement).toBe(replyBox);
+    await act(async () => vi.advanceTimersByTime(2700));
+    expect(screen.getByText(copy)).toBe(deferredReminder);
+
+    await act(async () => suggestions.remove());
+    expect(
+      document.documentElement.hasAttribute("data-feedback-obscured"),
+    ).toBe(false);
+    await act(async () => vi.advanceTimersByTime(2599));
+    expect(screen.getByText(copy)).toBe(deferredReminder);
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(screen.queryByText(copy)).toBeNull();
+  } finally {
+    suggestions.remove();
+    vi.useRealTimers();
+  }
   account.setPosition(position);
   expect(screen.queryByText(copy)).toBeNull();
 });
