@@ -299,7 +299,7 @@ export function SearchResultsPanel({
     waitingFocus.current = null;
     if (active !== document.body && active !== waitingNotice.current) return;
     const matches = list.current?.querySelectorAll<HTMLButtonElement>(
-      ".search-result-card",
+      ".search-open-result > button, .search-file-open",
     );
     const result =
       matches?.item(waiting.rowCount) ?? matches?.item(matches.length - 1);

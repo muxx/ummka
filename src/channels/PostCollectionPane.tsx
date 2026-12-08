@@ -9,7 +9,6 @@ import {
 import type { EntryLanguage } from "../entry/language.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import { CollectionPageBoundary } from "./CollectionPageBoundary.tsx";
-import { CollectionPostAction } from "./CollectionPostAction.tsx";
 import {
   CollectionReadNotice,
   useCollectionRefreshVisibility,
@@ -28,6 +27,7 @@ import { useAccountHourCycle } from "./display-preferences.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
+import { PostExcerptAction } from "./PostExcerptAction.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
@@ -497,9 +497,9 @@ export function PostCollectionPane({
                     kind === "all" ? "collection-saved-row" : undefined
                   }
                 >
-                  <CollectionPostAction
+                  <PostExcerptAction
                     postId={row.id}
-                    className="collection-open"
+                    className="collection-result collection-open"
                     current={restore?.id === row.id}
                     disabled={!canRead}
                     open={(button) => {
@@ -567,7 +567,7 @@ export function PostCollectionPane({
                         {dates.short.format(stamp)}
                       </time>
                     )}
-                  </CollectionPostAction>
+                  </PostExcerptAction>
                   {showRemoval && (
                     <button
                       type="button"

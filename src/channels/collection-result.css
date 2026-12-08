@@ -1,8 +1,8 @@
-.collection-result {
+.post-excerpt-row {
   box-sizing: border-box;
   position: relative;
 }
-.collection-post-action {
+.post-excerpt-action {
   --focus-offset: -2px;
   position: absolute;
   inset: 0;
@@ -13,16 +13,24 @@
   background: transparent;
   cursor: pointer;
 }
-.collection-post-label {
+.post-excerpt-label {
   display: contents;
 }
-.collection-post-label a {
+.post-excerpt-label a {
   position: relative;
   color: var(--message-link);
 }
 
-.collection-result .collection-excerpt:focus-within,
-.collection-result .mention-result-copy > small:focus-within {
+:root[data-keyboard-navigation]
+  .collection-result
+  .collection-excerpt:focus-within,
+:root[data-keyboard-navigation]
+  .post-excerpt-row
+  .search-result-excerpt:focus-within,
+:root[data-keyboard-navigation]
+  .collection-result
+  .mention-result-copy
+  > small:focus-within {
   display: block;
   white-space: normal;
   overflow: visible;

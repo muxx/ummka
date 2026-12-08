@@ -136,3 +136,15 @@ test("keeps emoji intact when the searched text or snippet boundary meets its na
   expect(highlights(matched)).toEqual([literal]);
   expect(matched.map(({ text }) => text).join("")).toContain(literal);
 });
+
+test("keeps a visible excerpt for a hashtag longer than the message search window", () => {
+  const message = "#" + "a".repeat(220);
+  const fragment = searchPostFragment(
+    { id: "post", channelId: "channel", message, cards: [] },
+    null,
+    "en",
+  );
+  expect(fragment.map((part) => part.text).join("")).toBe(
+    message.slice(0, 180) + "…",
+  );
+});

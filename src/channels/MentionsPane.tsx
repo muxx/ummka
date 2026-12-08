@@ -11,7 +11,6 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import { CollectionPageBoundary } from "./CollectionPageBoundary.tsx";
-import { CollectionPostAction } from "./CollectionPostAction.tsx";
 import {
   CollectionReadNotice,
   useCollectionRefreshVisibility,
@@ -26,6 +25,7 @@ import { collectionCopy } from "./collection-copy.ts";
 import type { openMentionList } from "./mention-list.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
+import { PostExcerptAction } from "./PostExcerptAction.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
@@ -241,10 +241,10 @@ export function MentionsPane({
           const author = post.userId ? authorName(post.userId) : undefined;
           const name = author ?? common.member;
           return (
-            <CollectionPostAction
+            <PostExcerptAction
               key={post.id}
               postId={post.id}
-              className="mention-result"
+              className="collection-result mention-result"
               current={restore?.id === post.id}
               disabled={!online}
               open={(button) =>
@@ -285,7 +285,7 @@ export function MentionsPane({
                   {date.format(post.createAt)}
                 </time>
               )}
-            </CollectionPostAction>
+            </PostExcerptAction>
           );
         })}
         {state.hasResponse &&

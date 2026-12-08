@@ -186,7 +186,10 @@ export function* compactTextRange(
     yield {
       ...run,
       text,
-      token: text.length === run.text.length ? run.token : undefined,
+      token:
+        run.token?.kind === "hashtag" || text.length === run.text.length
+          ? run.token
+          : undefined,
     };
   }
 }

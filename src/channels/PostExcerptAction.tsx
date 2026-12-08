@@ -1,8 +1,11 @@
 import { type ReactNode, useId } from "react";
 
+import "./collection-result.css";
+
 // Keep the full-row opener and links inside the excerpt as sibling controls.
-export function CollectionPostAction({
+export function PostExcerptAction({
   postId,
+  search,
   className,
   current,
   disabled,
@@ -10,6 +13,7 @@ export function CollectionPostAction({
   children,
 }: {
   postId: string;
+  search?: { label: string; description: string };
   className: string;
   current: boolean;
   disabled: boolean;
@@ -19,22 +23,25 @@ export function CollectionPostAction({
   const label = useId();
   return (
     <div
-      className={`collection-result ${className}`}
+      className={`post-excerpt-row ${className}`}
       data-current={current || undefined}
       data-disabled={disabled || undefined}
     >
       <button
         type="button"
-        className="collection-post-action"
-        data-collection-post={postId}
-        aria-labelledby={label}
+        className="post-excerpt-action"
+        data-collection-post={search ? undefined : postId}
+        data-search-result={search ? postId : undefined}
+        aria-label={search?.label}
+        aria-describedby={search?.description}
+        aria-labelledby={search ? undefined : label}
         aria-current={current || undefined}
         aria-disabled={disabled}
         onClick={(event) => {
           if (!disabled) open(event.currentTarget);
         }}
       />
-      <span className="collection-post-label" id={label}>
+      <span className="post-excerpt-label" id={label}>
         {children}
       </span>
     </div>

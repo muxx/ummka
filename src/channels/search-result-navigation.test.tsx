@@ -417,7 +417,9 @@ test.skipIf(!isAndroid)(
       const result = await results.findByRole("button", {
         name: /@Aria North confirmed/,
       });
-      expect(result.querySelector("mark")?.textContent).toBe("@Aria North");
+      expect(result.closest("li")?.querySelector("mark")?.textContent).toBe(
+        "@Aria North",
+      );
       fireEvent.click(result);
       const opener = await screen.findByRole("button", {
         name: /^Open table:/u,
@@ -6997,4 +6999,34 @@ test("cached Markdown waits for the signed hashtag length on warm startup", asyn
   await screen.findByRole("link", { name: "#longer" });
   expect(screen.queryByRole("link", { name: "#four" })).toBeNull();
   expect(account.readPostSearchPage).not.toHaveBeenCalled();
+});
+
+test("an authored hashtag stays one link when only part of it matches the previous search", async () => {
+  const { account } = fixture();
+  account.readPostSearchPage.mockResolvedValueOnce({
+    items: [
+      {
+        id: root.id,
+        channelId: design,
+        cards: [],
+        message: "Release #MoonRoadmap and `#MoonRoadmap`",
+      },
+    ],
+    matches: null,
+    isEnd: true,
+    firstInaccessiblePostTime: 0,
+  });
+  const pane = await search(false, "road");
+  const tag = await pane.findByRole("link", { name: "#MoonRoadmap" });
+  expect(tag.closest("mark")?.textContent).toBe("#MoonRoadmap");
+  expect(tag.closest("button")).toBeNull();
+  fireEvent.click(tag);
+  await waitFor(() =>
+    expect(account.readPostSearchPage.mock.calls.at(-1)?.[0]).toMatchObject({
+      teamId: winter,
+      terms: "#MoonRoadmap",
+      page: 0,
+    }),
+  );
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
 });

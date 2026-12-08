@@ -457,19 +457,23 @@ test("marks only the displayed result's words and exposes thread context without
     name: /^Первый экрана/,
     description: /Анна.*Релизы.*ответ в обсуждении/,
   });
-  const byline = first.querySelector(".search-result-byline");
+  const row = first.closest("li");
+  const byline = row?.querySelector(".search-result-byline");
   expect(first.getAttribute("aria-describedby")).toBe(byline?.id);
-  expect(first.querySelector("mark")?.textContent).toBe("экрана");
-  expect(first.querySelector("img")).toBeNull();
-  expect(first.querySelector("time")?.dateTime).toBe(
-    new Date(at).toISOString(),
-  );
+  expect(row?.querySelector("mark")?.textContent).toBe("экрана");
+  expect(row?.querySelector("img")).toBeNull();
+  expect(row?.querySelector("time")?.dateTime).toBe(new Date(at).toISOString());
   expect(
-    screen.getByRole("button", { name: "Второй экран" }).querySelector("mark"),
+    screen
+      .getByRole("button", { name: "Второй экран" })
+      .closest("li")
+      ?.querySelector("mark"),
   ).toBeNull();
   expect(
-    screen.getByRole("button", { name: "Третий экран" }).querySelector("mark")
-      ?.textContent,
+    screen
+      .getByRole("button", { name: "Третий экран" })
+      .closest("li")
+      ?.querySelector("mark")?.textContent,
   ).toBe("экран");
 });
 
