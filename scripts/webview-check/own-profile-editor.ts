@@ -483,6 +483,25 @@ export async function checkPostPresenceSetting(host: HTMLElement) {
   const toggle = await settings.findByRole<HTMLInputElement>("checkbox", {
     name: label,
   });
+  const title = settings.getByText(label);
+  const description = settings.getByText("Online, away, do not disturb");
+  const copy = title.parentElement;
+  if (!copy) throw Error("Missing status setting label wrapper");
+  const checkDescription = () => {
+    if (
+      description.getBoundingClientRect().top <
+      title.getBoundingClientRect().bottom
+    )
+      throw Error("The status setting description overlaps its title");
+  };
+  checkDescription();
+  // Android 7's initial WebView does not apply the label wrapper's grid.
+  copy.style.display = "block";
+  try {
+    checkDescription();
+  } finally {
+    copy.style.removeProperty("display");
+  }
   if (!toggle.checked)
     throw Error("Message author badges should be enabled by default");
   click(toggle);
