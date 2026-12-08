@@ -12,6 +12,8 @@ impl From<Error> for CredentialError {
     }
 }
 
+const RECORD_V1: &[u8] = b"\0UMK\x01";
+
 pub(super) struct Keyring {
     service: SecretService<'static>,
     application: String,
@@ -90,9 +92,55 @@ impl Keyring {
     }
 
     pub(super) fn token(item: &Item<'_>) -> Result<SessionToken, CredentialError> {
-        let bytes = item.get_secret()?;
-        SessionToken::new(std::str::from_utf8(&bytes).map_err(|_| CredentialError::InvalidEntry)?)
-            .map_err(|_| CredentialError::InvalidEntry)
+        Self::decode(&item.get_secret()?)
+    }
+
+    fn decode(bytes: &[u8]) -> Result<SessionToken, CredentialError> {
+        // The previous format was a plain bearer. NUL is outside its permitted alphabet.
+        let (generation, raw) = if bytes.first() == Some(&0) {
+            let (generation, raw) = bytes
+                .strip_prefix(RECORD_V1)
+                .and_then(|record| record.split_first_chunk::<16>())
+                .ok_or(CredentialError::InvalidEntry)?;
+            (Some(*generation), raw)
+        } else {
+            (None, bytes)
+        };
+        let mut token =
+            SessionToken::new(std::str::from_utf8(raw).map_err(|_| CredentialError::InvalidEntry)?)
+                .map_err(|_| CredentialError::InvalidEntry)?;
+        token.history_generation = generation;
+        Ok(token)
+    }
+
+    fn encode(token: &SessionToken, generation: [u8; 16]) -> Vec<u8> {
+        [RECORD_V1, &generation, token.secret()].concat()
+    }
+
+    pub(super) fn undo_write(
+        &self,
+        account: &Account,
+        generation: [u8; 16],
+        previous: Option<&[u8]>,
+    ) -> Result<(), CredentialError> {
+        let Some(item) = self.item(account)? else {
+            return Ok(());
+        };
+        if Self::token(&item)?.history_generation != Some(generation) {
+            return Ok(());
+        }
+        match previous {
+            Some(bytes) => item.set_secret(
+                bytes,
+                if bytes.starts_with(RECORD_V1) {
+                    "application/octet-stream"
+                } else {
+                    "text/plain"
+                },
+            )?,
+            None => item.delete()?,
+        }
+        Ok(())
     }
 
     pub(super) fn destination(
@@ -116,19 +164,43 @@ impl Keyring {
         destination: Destination<'_>,
         account: &Account,
         token: &SessionToken,
+        generation: [u8; 16],
     ) -> Result<(), CredentialError> {
+        let bytes = Self::encode(token, generation);
         match destination {
-            Destination::Existing(item) => item.set_secret(token.secret(), "text/plain")?,
+            Destination::Existing(item) => item.set_secret(&bytes, "application/octet-stream")?,
             Destination::New(collection) => {
                 collection.create_item(
                     "Ummka · Mattermost",
                     self.attributes(account.installation(), Some(account.user_id())),
-                    token.secret(),
+                    &bytes,
                     false,
-                    "text/plain",
+                    "application/octet-stream",
                 )?;
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versioned_secrets_never_decode_as_legacy_bearers() {
+        let missing_bearer = [RECORD_V1, &[0; 16]].concat();
+        for bytes in [b"\0UMK\x02bearer".as_slice(), RECORD_V1, &missing_bearer] {
+            assert!(matches!(
+                Keyring::decode(bytes),
+                Err(CredentialError::InvalidEntry)
+            ));
+        }
+        let legacy = Keyring::decode(b"opaque").unwrap();
+        assert_eq!(legacy.history_generation, None);
+        let encoded = Keyring::encode(&legacy, [7; 16]);
+        let current = Keyring::decode(&encoded).unwrap();
+        assert_eq!(current.history_generation, Some([7; 16]));
+        assert!(current.secret() == legacy.secret());
     }
 }

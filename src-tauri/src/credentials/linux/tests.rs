@@ -76,6 +76,143 @@ fn saved_session_process() {
                 Err(CredentialError::SessionUnavailable)
             ));
         }),
+        "legacy-fixture" => {
+            let item_store = store();
+            let item = item_store.keyring.item(&account).unwrap().unwrap();
+            let token = Keyring::token(&item).unwrap();
+            assert!(token.history_generation.is_some());
+            item.set_secret(token.secret(), "text/plain").unwrap();
+        }
+        "upgrade-legacy" => tauri::async_runtime::block_on(async {
+            let store = store();
+            let generation = HistoryDatabase::stored_generation(&store.root, &account)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                sessions.current_account_id(BASE).await.unwrap().as_deref(),
+                Some(USER)
+            );
+            let upgraded = Keyring::token(&store.keyring.item(&account).unwrap().unwrap()).unwrap();
+            assert_eq!(upgraded.history_generation, Some(generation));
+            assert!(upgraded.secret() == b"recovered");
+            let mut history = sessions
+                .open_history(sessions.restore(BASE, USER).await.unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                history.read_draft(USER, None).unwrap().message,
+                "draft before keyring removal"
+            );
+        }),
+        "legacy-before-history" => tauri::async_runtime::block_on(async {
+            let base = "https://chat.example.test/unused-legacy";
+            let account = Account::new(base, USER).unwrap();
+            let store = store();
+            sessions
+                .activate(base, USER, "early-preview")
+                .await
+                .unwrap();
+            let item = store.keyring.item(&account).unwrap().unwrap();
+            HistoryDatabase::purge_account(&store.root, &account).unwrap();
+            // The new format requires an existing owner, including after a lost SQLite file.
+            assert_eq!(sessions.current_account_id(base).await.unwrap(), None);
+            assert_eq!(
+                HistoryDatabase::stored_generation(&store.root, &account).unwrap(),
+                None
+            );
+            item.set_secret(b"early-preview", "text/plain").unwrap();
+            let restored = AccountSessions::for_application(APP.to_owned());
+            let session = restored.restore(base, USER).await.unwrap();
+            let history = restored.open_history(session).await.unwrap();
+            assert_eq!(
+                Keyring::token(&item).unwrap().history_generation,
+                Some(history.generation())
+            );
+        }),
+        "interrupt-after-keyring" => {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "credentials::linux::tests::saved_session_process",
+                ])
+                .env("UMMKA_KEYRING_PHASE", "exit-after-keyring-write")
+                .status()
+                .unwrap();
+            assert_eq!(result.code(), Some(78));
+        }
+        "exit-after-keyring-write" => {
+            let store = store();
+            store
+                .save_login(&account, |destination, generation| {
+                    store
+                        .keyring
+                        .save(destination, &account, &token("interrupted"), generation)?;
+                    // Stop after Secret Service accepted the write but before SQLite committed.
+                    std::process::exit(78);
+                })
+                .unwrap();
+            panic!("interrupted login returned");
+        }
+        "recover-interrupted" => tauri::async_runtime::block_on(async {
+            let store = store();
+            let item = store.keyring.item(&account).unwrap().unwrap();
+            let saved = Keyring::token(&item).unwrap();
+            assert!(saved.secret() == b"interrupted");
+            let previous = HistoryDatabase::stored_generation(&store.root, &account).unwrap();
+            assert_ne!(saved.history_generation, previous);
+            assert_eq!(sessions.current_account_id(BASE).await.unwrap(), None);
+            assert!(matches!(
+                sessions.restore(BASE, USER).await,
+                Err(TransportError::SessionUnavailable)
+            ));
+            assert_eq!(
+                HistoryDatabase::stored_generation(&store.root, &account).unwrap(),
+                previous
+            );
+            assert!(matches!(
+                sessions.activate(BASE, OTHER, "other-account").await,
+                Err(TransportError::InstallationAccountConflict)
+            ));
+            sessions.activate(BASE, USER, "recovered").await.unwrap();
+            let mut history = sessions
+                .open_history(sessions.restore(BASE, USER).await.unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                history.read_draft(USER, None).unwrap().message,
+                "draft before keyring removal"
+            );
+            assert_ne!(Some(history.generation()), previous);
+        }),
+        "failed-file-retirement" => tauri::async_runtime::block_on(async {
+            let store = store();
+            let old = store.read(&account).unwrap().unwrap();
+            let mut history = store.open_history(&account, &old).unwrap();
+            let originals = store.root.join("originals");
+            let saved = store.root.join("fixture-originals");
+            let existed = originals.try_exists().unwrap();
+            if existed {
+                std::fs::rename(&originals, &saved).unwrap();
+            }
+            std::fs::write(&originals, []).unwrap();
+            let result = sessions.activate(BASE, USER, "failed-cleanup").await;
+            std::fs::remove_file(&originals).unwrap();
+            if existed {
+                std::fs::rename(&saved, &originals).unwrap();
+            }
+            assert!(matches!(
+                result,
+                Err(TransportError::HistoryStorageUnavailable)
+            ));
+            let retained = store.read(&account).unwrap().unwrap();
+            assert_eq!(retained.history_generation, old.history_generation);
+            assert!(retained.secret() == old.secret());
+            assert_eq!(
+                history.read_draft(USER, None).unwrap().message,
+                "draft before keyring removal"
+            );
+        }),
         "separate-profile" => tauri::async_runtime::block_on(async {
             assert_eq!(sessions.current_account_id(BASE).await.unwrap(), None);
             sessions
@@ -159,9 +296,12 @@ fn saved_session_process() {
                     .output()
                     .unwrap();
                 assert!(result.status.success());
-                store
-                    .keyring
-                    .save(destination, &account, &token("rejected-renewal"))
+                store.keyring.save(
+                    destination,
+                    &account,
+                    &token("rejected-renewal"),
+                    generation,
+                )
             });
             assert_eq!(failed, Err(CredentialError::StorageUnavailable));
             history.publish_original(attempt, || Ok(())).unwrap();

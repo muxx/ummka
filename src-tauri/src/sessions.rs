@@ -345,13 +345,14 @@ impl AccountSessions {
         .await
     }
 
-    /// Observe the saved identity without loading its token or opening an HTTP connection.
+    /// Return the locally restorable account without opening an HTTP connection.
     pub async fn current_account_id(&self, base: &str) -> Result<Option<String>, TransportError> {
-        let mut ids = self.account_ids(base).await?;
-        if ids.len() > 1 {
-            return Err(TransportError::InstallationAccountConflict);
-        }
-        Ok(ids.pop())
+        validate_installation(base)?;
+        let base = base.to_owned();
+        self.change(base.clone(), move |state| {
+            Ok((state.open_store)()?.current_account_id(&base)?)
+        })
+        .await
     }
 
     pub async fn account_ids(&self, base: &str) -> Result<Vec<String>, TransportError> {

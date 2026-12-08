@@ -41,6 +41,12 @@ phase restore
 phase delete-item
 phase missing-item
 phase recover-owner
+phase legacy-fixture
+phase upgrade-legacy
+phase legacy-before-history
+phase interrupt-after-keyring
+phase recover-interrupted
+phase failed-file-retirement
 (XDG_DATA_HOME="$XDG_DATA_HOME-second"; export XDG_DATA_HOME; phase separate-profile)
 ln -s "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR/profile-alias"
 (XDG_DATA_HOME="$XDG_RUNTIME_DIR/profile-alias"; export XDG_DATA_HOME; phase alias-profile)

@@ -1,4 +1,4 @@
-//! Account files change under the platform credential writer, before the token changes.
+//! Account files change under the platform credential writer, while the host changes a login.
 use super::CredentialError;
 use crate::history::{HistoryDatabase, originals::OriginalLocations};
 use crate::sessions::Account;

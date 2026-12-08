@@ -133,6 +133,13 @@ pub enum Removal {
     Superseded,
 }
 
+fn single_account(mut ids: Vec<String>) -> Result<Option<String>, CredentialError> {
+    if ids.len() > 1 {
+        return Err(CredentialError::InstallationAccountConflict);
+    }
+    Ok(ids.pop())
+}
+
 /// Native, per-account credential storage. Call these blocking operations off the UI thread.
 pub trait CredentialStore {
     /// Atomically refuse a different user at the same installation, or persist this login. Return the local history generation when bound.
@@ -148,6 +155,9 @@ pub trait CredentialStore {
     ) -> Result<AccountHistory, CredentialError>;
     fn read(&self, account: &Account) -> Result<Option<SessionToken>, CredentialError>;
     fn account_ids(&self, installation: &str) -> Result<Vec<String>, CredentialError>;
+    fn current_account_id(&self, installation: &str) -> Result<Option<String>, CredentialError> {
+        single_account(self.account_ids(installation)?)
+    }
     fn remove(&self, account: &Account) -> Result<(), CredentialError>;
     fn remove_matching(
         &self,
