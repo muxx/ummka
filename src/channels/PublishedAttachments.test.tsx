@@ -2274,6 +2274,71 @@ test.each([
   },
 );
 
+test("Channel Files shares one retryable opening deadline across descriptor and video", async () => {
+  const file = { id: a, postId: b, channelId: room, name: "Deadline.mp4" };
+  const lookup = vi.fn(
+    (_channel: string, _file: string, _signal: AbortSignal) =>
+      new Promise<{ file: typeof file; postId: string }>(() => {}),
+  );
+  const open = vi.fn(
+    (
+      _post: string | null,
+      _id: string,
+      _mime: string,
+      _online: boolean,
+      _signal: AbortSignal,
+    ) => new Promise<never>(() => {}),
+  );
+  render(
+    <ChannelFileListing
+      connection={{
+        readPostFiles: vi.fn(),
+        canDecodeAttachments: true,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+        openMessageVideo: open,
+      }}
+      account={{
+        readFileSearchPage: vi.fn().mockResolvedValue({
+          items: [file],
+          isEnd: true,
+          firstInaccessibleFileTime: 0,
+        }),
+        readChannelIdentity: vi.fn(),
+        readChannelFile: lookup,
+      }}
+      online
+    />,
+  );
+  const tile = await screen.findByRole("button", {
+    name: /Open attachment Deadline.mp4/,
+  });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(tile);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(lookup.mock.calls[0][2].aborted).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    lookup.mockImplementationOnce(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve({ file, postId: b }), 20_000),
+        ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(open).toHaveBeenCalledOnce();
+    await act(() => vi.advanceTimersByTimeAsync(9999));
+    expect(open.mock.calls[0][4].aborted).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(open.mock.calls[0][4].aborted).toBe(true);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
 test("an undecodable file-list video can still save the authorized original", async () => {
   const file = {
     id: a,

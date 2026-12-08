@@ -220,6 +220,7 @@ import {
   retryPostObservation,
 } from "./message-anchors.ts";
 import {
+  MEDIA_OPEN_TIMEOUT_MS,
   messageMediaOperation,
   prepareMessageMedia,
   withMessageMediaOperation,
@@ -2108,7 +2109,7 @@ export async function openAccountRestConnection(
     ) {
       const deadline = new AbortController();
       const active = AbortSignal.any([accountSignal(signal), deadline.signal]);
-      const timer = setTimeout(() => deadline.abort(), 30_000);
+      const timer = setTimeout(() => deadline.abort(), MEDIA_OPEN_TIMEOUT_MS);
       let close: (() => Promise<void>) | undefined;
       try {
         const lease = await prepareMessageMedia(rid, active);

@@ -22,6 +22,7 @@ import { withAbortSignals } from "../device/abort-signal.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { MEDIA_OPEN_TIMEOUT_MS } from "../mattermost/message-media-operation.ts";
 import { FileOpenError } from "./FileOpenError.tsx";
 import { MediaDocument } from "./MediaDocument.tsx";
 import {
@@ -510,6 +511,7 @@ export function AttachmentPreview({
     postId: string | null;
   } | null>(null);
   const [cachedAccessRevoked, setCachedAccessRevoked] = useState(false);
+  const descriptorRequest = useRef<AbortController | null>(null);
   const load = useEffectEvent(read);
   const failedSession = useEffectEvent((issue: "session" | "unauthorized") =>
     window.sessionIssue(issue),
@@ -537,6 +539,7 @@ export function AttachmentPreview({
   useEffect(() => {
     if (known || (!attempt && !cachedDescriptor) || !online) return;
     const request = new AbortController();
+    descriptorRequest.current = request;
     setState({ kind: "loading" });
     void load(request.signal).then(
       (found) => {
@@ -570,7 +573,10 @@ export function AttachmentPreview({
         });
       },
     );
-    return () => request.abort();
+    return () => {
+      descriptorRequest.current = null;
+      request.abort();
+    };
   }, [known, attempt, online, cachedDescriptor]);
   const heldDescriptor =
     !cachedAccessRevoked &&
@@ -631,6 +637,22 @@ export function AttachmentPreview({
       state === "ready" ? state : error ? "failed" : "ready",
     );
   }, []);
+  const waitingForFile =
+    waitForContent &&
+    selection === window.selected &&
+    opening === "pending" &&
+    ((!displayed && status === "loading") || !!video);
+  const expireOpening = useEffectEvent(() => {
+    descriptorRequest.current?.abort();
+    if (displayed) markPresentable(true);
+    else setState({ kind: "failure" });
+  });
+  // Keep the same budget as the file list moves from lookup to video metadata.
+  useEffect(() => {
+    if (!waitingForFile) return;
+    const timer = setTimeout(expireOpening, MEDIA_OPEN_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [waitingForFile]);
   const onPresent = waitForContent ? markPresentable : undefined;
   const showViewer = preview && (!waitForContent || opening === "ready");
   const previousRow = window.previous?.row;

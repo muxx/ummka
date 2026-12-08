@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
+export const MEDIA_OPEN_TIMEOUT_MS = 30_000;
+
 export async function messageMediaOperation<T>(
   rid: number,
   command: "save_message_media" | "read_message_document",
