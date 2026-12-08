@@ -50,8 +50,8 @@ import {
   type TimelineLayoutScroll,
   TimelineLayoutScrollOwner,
 } from "./reading-disclosure.ts";
+import { ThreadActions } from "./ThreadActions.tsx";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
-import { ThreadReadAction } from "./ThreadReadAction.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
   formatReplyCount,
@@ -752,7 +752,8 @@ function ThreadContent({
     [reader, observeReplyPage],
   );
   const confirmedRoot = inboxWindow?.confirmedRoot;
-  const mayOpen = !waitingForMark && (!inboxWindow || Boolean(confirmedRoot));
+  const hasAvailableRoot = !inboxWindow || Boolean(confirmedRoot);
+  const mayOpen = !waitingForMark && hasAvailableRoot;
   useEffect(() => {
     let active = true;
     if (online && mayOpen) {
@@ -1244,28 +1245,23 @@ function ThreadContent({
           </div>
         )}
         {canReply &&
-          mayOpen &&
+          hasAvailableRoot &&
           controlsHost &&
-          reading?.inbox &&
-          commandAction &&
+          reading &&
           createPortal(
-            <ThreadReadAction
+            <ThreadActions
               placement="header"
-              action={commandAction}
+              action={mayOpen ? commandAction : undefined}
               commands={{
                 account: connection,
                 reads: reading.account,
                 teamId,
                 sessionIssue,
               }}
-              row={{
-                id: reader.rootId,
-
-                replyCount,
-                lastReplyAt: root?.threadSummary?.lastReplyAt,
-              }}
+              root={root}
+              replyCount={replyCount}
+              lastReplyAt={root.threadSummary?.lastReplyAt}
               model={reading.inbox}
-              channelId={post.channelId}
               online={online}
               compact={reading.compact}
               locale={locale}

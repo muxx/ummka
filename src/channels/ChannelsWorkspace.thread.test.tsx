@@ -5862,6 +5862,229 @@ function inboxRow(
   return source;
 }
 
+test("the Threads row and header menus copy the same root permalink", async () => {
+  const write = fixtureClipboard();
+  const account = mount(true);
+  const source = unreadInbox(account);
+  const url = `https://chat.example.test/team/chat/winter/pl/${source.id}`;
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const entry = await screen.findByRole("button", {
+    name: /Review this build/,
+  });
+  const row = entry.closest("li");
+  if (!row) throw Error("Missing discussion row");
+  const rowActions = within(row).getByRole("button", {
+    name: "Discussion actions",
+  });
+  const copyFrom = async (opener: HTMLElement, result: string) => {
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog", { name: "Discussion actions" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Copy link" }));
+    await screen.findByText(result);
+    expect(dialog.isConnected).toBe(false);
+    expect(document.activeElement).toBe(opener);
+  };
+  await copyFrom(rowActions, "Thread link copied.");
+  expect(write).toHaveBeenCalledExactlyOnceWith(url);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+
+  fireEvent.click(entry);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText("Unread proof");
+  const draft = pane.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(draft, { target: { value: "Keep the reply draft" } });
+  const headerActions = pane.getByRole("button", {
+    name: "Discussion actions",
+  });
+  write.mockRejectedValueOnce(Error("Clipboard denied"));
+  await copyFrom(headerActions, "Couldn’t copy the link.");
+  await copyFrom(headerActions, "Thread link copied.");
+  expect(write.mock.calls).toEqual([[url], [url], [url]]);
+  expect(draft.value).toBe("Keep the reply draft");
+});
+
+test("a thread opened from a flat channel copies the root link from its header", async () => {
+  const write = fixtureClipboard();
+  const account = mount(false);
+  const row = (await screen.findByText(reply.message)).closest("article");
+  if (!row) throw Error("Missing reply row");
+  fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const opener = await pane.findByRole("button", {
+    name: "Discussion actions",
+  });
+  const menuName = { name: "Discussion actions" };
+  opener.focus();
+  await userEvent.keyboard("{Enter>2/}");
+  expect(write).not.toHaveBeenCalled();
+  const dialog = within(screen.getByRole("dialog", menuName));
+  const copy = dialog.getByRole("button", { name: "Copy link" });
+  expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+  expect(document.activeElement).toBe(copy);
+  await userEvent.keyboard("{Enter>3/}");
+  await screen.findByText("Thread link copied.");
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    `https://chat.example.test/team/chat/winter/pl/${root.id}`,
+  );
+  expect(account.readFollowedThreadState).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", menuName)).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
+
+test("the thread header copies the root link while a read mark is pending or unavailable", async () => {
+  const write = fixtureClipboard();
+  const account = mount(true);
+  const mark =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValue(mark.promise);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(root.message);
+  const actions = await pane.findByRole("button", {
+    name: "Discussion actions",
+  });
+  await waitFor(() =>
+    expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+  );
+  const copy = async () => {
+    fireEvent.click(actions);
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Discussion actions" }),
+    );
+    expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Copy link" }));
+    await screen.findByText("Thread link copied.");
+    await waitFor(() => expect(document.activeElement).toBe(actions));
+  };
+  await copy();
+  await act(async () => mark.reject(new TypeError("No response")));
+  await copy();
+  const url = `https://chat.example.test/team/chat/winter/pl/${root.id}`;
+  expect(write.mock.calls).toEqual([[url], [url]]);
+});
+
+test.runIf(isAndroid)(
+  "restoring clipboard permission leaves a copy-only discussion menu closed",
+  async () => {
+    let report!: (allowed: boolean) => void;
+    vi.mocked(clipboardPolicy.observeClipboardAllowed).mockImplementation(
+      (changed) => {
+        report = changed;
+        changed(true);
+        return () => {};
+      },
+    );
+    mount(true, false);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const options = { name: "Discussion actions" };
+    fireEvent.click(await pane.findByRole("button", options));
+    const dialog = within(screen.getByRole("dialog", options));
+    expect(dialog.getByRole("button", { name: "Copy link" })).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+    act(() => report(false));
+    expect(pane.queryByRole("button", options)).toBeNull();
+    expect(screen.queryByRole("dialog", options)).toBeNull();
+    act(() => report(true));
+    const restored = pane.getByRole("button", options);
+    expect(restored.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("dialog", options)).toBeNull();
+    fireEvent.click(restored);
+    expect(
+      within(screen.getByRole("dialog", options)).getByRole("button", {
+        name: "Copy link",
+      }),
+    ).toBeTruthy();
+  },
+);
+
+test.runIf(isAndroid)(
+  "the Threads row honors Android clipboard policy",
+  async () => {
+    const write = fixtureClipboard();
+    const allow = holdClipboardRead();
+    const account = mount(true);
+    inboxRow(account);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const opener = await screen.findByRole("button", {
+      name: "Discussion actions",
+    });
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    await act(async () => allow(false));
+    await screen.findByText("Couldn’t copy the link.");
+    expect(write).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(opener);
+  },
+);
+
+test
+  .runIf(isAndroid)
+  .each(["reopening the menu", "restoring clipboard access"])(
+  "%s lets the thread menu copy while an earlier policy read is pending",
+  async (change) => {
+    let report!: (allowed: boolean) => void;
+    vi.mocked(clipboardPolicy.observeClipboardAllowed).mockImplementation(
+      (changed) => {
+        report = changed;
+        changed(true);
+        return () => {};
+      },
+    );
+    const write = fixtureClipboard();
+    const releaseFirst = holdClipboardRead();
+    const releaseSecond = holdClipboardRead();
+    const account = mount(true);
+    inboxRow(account);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const options = { name: "Discussion actions" };
+    const opener = await screen.findByRole("button", options);
+    const copy = { name: "Copy link" };
+    fireEvent.click(opener);
+    const first = within(screen.getByRole("dialog", options));
+    fireEvent.click(first.getByRole("button", copy));
+    if (change === "reopening the menu") {
+      fireEvent.click(first.getByRole("button", { name: "Close" }));
+      fireEvent.click(opener);
+    } else {
+      act(() => report(false));
+      expect(first.queryByRole("button", copy)).toBeNull();
+      act(() => report(true));
+    }
+    const second = within(screen.getByRole("dialog", options));
+    const command = second.getByRole("button", copy);
+    fireEvent.click(command);
+    expect(clipboardPolicy.readClipboardAllowed).toHaveBeenCalledTimes(2);
+
+    await act(async () => releaseFirst(true));
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.click(command);
+    expect(clipboardPolicy.readClipboardAllowed).toHaveBeenCalledTimes(2);
+
+    await act(async () => releaseSecond(true));
+    await screen.findByText("Thread link copied.");
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      `https://chat.example.test/team/chat/winter/pl/${secondRoot.id}`,
+    );
+    expect(document.activeElement).toBe(opener);
+  },
+);
+
 test("the thread heading opens its channel from Channels and Threads", async () => {
   const account = mount(true);
   inboxRow(account);
