@@ -48,6 +48,15 @@ export async function checkChannelPrivacy(
     channels.updateChannelPrivacy(privacyChange(defaultId, "P")),
     (error) => error instanceof ResponseError && error.response.status === 400,
   );
+  const directMessagePrivacy = {
+    channelId,
+    updateChannelPrivacyRequest: { privacy: "D" },
+  } as const;
+  await assert.rejects(
+    // @ts-expect-error The API must reject this unsupported wire value.
+    channels.updateChannelPrivacy(directMessagePrivacy),
+    (error) => error instanceof ResponseError && error.response.status === 400,
+  );
   assert.equal((await ordinary.getChannel({ channelId })).type, "O");
   assert.equal((await publicViewer.getChannel({ channelId })).type, "O");
 
