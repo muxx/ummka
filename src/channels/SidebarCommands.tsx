@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { isAndroid } from "../build-platform.ts";
+import { LinkIcon } from "../controls/LinkIcon.tsx";
 import { PromptDialog } from "../controls/WindowDialog.tsx";
 import { threadBulkWaitMs } from "../mattermost/account-followed-threads.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
@@ -577,7 +578,7 @@ export function SidebarCommands({
     );
     const link = teamChannel && (
       <SidebarMenuItem
-        icon="link"
+        icon={<LinkIcon size={16} />}
         tile={Boolean(quickActions)}
         label={text.copyLink}
         onClick={() => {

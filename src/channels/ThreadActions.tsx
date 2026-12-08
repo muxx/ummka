@@ -8,6 +8,7 @@ import {
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { guardButtonActivation } from "../controls/button-activation.ts";
+import { LinkIcon } from "../controls/LinkIcon.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
@@ -345,7 +346,7 @@ export function ThreadActions({
           )}
           {canCopy && (
             <SidebarMenuItem
-              icon="link"
+              icon={<LinkIcon size={16} />}
               label={scope.text.copy}
               option="copy-link"
               onClick={() => void copyLink()}
