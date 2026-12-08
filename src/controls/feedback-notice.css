@@ -108,19 +108,21 @@
   --focus-offset: -2px;
 }
 .workspace-feedback[data-overlay] {
-  padding-block: 0;
+  padding-top: 0;
+  padding-bottom: 0;
   max-height: min(
     45vh,
     calc(
       var(--feedback-viewport-height, 100vh) -
       var(--feedback-stack-bottom) -
-      max(var(--actionable-feedback-top, 8px), env(safe-area-inset-top))
+      max(var(--actionable-feedback-top, 8px), env(safe-area-inset-top)) -
+      var(--actionable-feedback-brief-space, 0px)
     )
   );
 }
 .workspace-feedback[data-overlay] p {
   flex-basis: auto;
-  padding-block: 8px;
+  padding: 8px 0;
 }
 @media (hover: hover) and (pointer: fine) {
   .workspace-feedback[data-overlay] button {

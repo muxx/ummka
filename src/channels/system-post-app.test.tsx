@@ -1725,15 +1725,24 @@ test.each([
   },
 );
 
-test.skipIf(isMobile)(
-  "copy feedback gets space while a link error is open",
-  async () => {
+test.skipIf(isMobile).each(["system", "published"] as const)(
+  "copy feedback gets space while a %s link error is open",
+  async (source) => {
     const user = userEvent.setup();
     const { account } = boot();
     const cached = account.readChannelWindow.getMockImplementation();
     account.readChannelWindow.mockImplementation(async (request) => ({
       ...(await cached?.(request)),
-      posts: [{ ...root, channelId: home }],
+      posts: [
+        {
+          ...root,
+          channelId: home,
+          message:
+            source === "published"
+              ? `[Open Threads](${unsupported})`
+              : root.message,
+        },
+      ],
       firstInaccessiblePostTime: 0,
       newer: { kind: "end" },
       older: { kind: "end" },
@@ -1741,29 +1750,46 @@ test.skipIf(isMobile)(
     const opener = await screen.findAllByRole("button", {
       name: /^Message actions/,
     });
-    account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
-    act(() => enqueue("failed", href(root.id)));
-    await screen.findByText(/Couldn’t open the linked message/);
+    if (source === "published") {
+      fireEvent.click(
+        await screen.findByRole("link", { name: "Open Threads" }),
+      );
+      await screen.findByText("This type of link is not supported yet.");
+    } else {
+      account.readPostDestination.mockRejectedValueOnce(
+        new TypeError("offline"),
+      );
+      act(() => enqueue("failed", href(root.id)));
+      await screen.findByText(/Couldn’t open the linked message/);
+    }
     fireEvent.click(opener[0]);
     await user.click(screen.getByRole("button", { name: "Copy link" }));
     const result = await screen.findByText("Message link copied.");
     expect(
       result.closest(".workspace-feedback")?.getAttribute("data-shown"),
     ).toBe("true");
-    expect(
-      document.documentElement.style.getPropertyValue(
-        "--actionable-feedback-offset",
-      ),
-    ).toBe("512px");
-    expect(
-      document.documentElement.hasAttribute("data-actionable-feedback"),
-    ).toBe(true);
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    const viewport = document.documentElement;
+    await waitFor(() => {
+      expect(
+        viewport.style.getPropertyValue("--actionable-feedback-offset"),
+      ).toBe(source === "published" ? "504px" : "512px");
+      expect(
+        viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
+      ).toBe(source === "published" ? "504px" : "");
+    });
+    expect(viewport.hasAttribute("data-actionable-feedback")).toBe(
+      source === "system",
+    );
+    if (source === "system")
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     closeLink();
     expect(
       document.documentElement.style.getPropertyValue(
         "--actionable-feedback-offset",
       ),
+    ).toBe("");
+    expect(
+      viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
     ).toBe("");
     expect(screen.getByText("Message link copied.")).toBe(result);
   },

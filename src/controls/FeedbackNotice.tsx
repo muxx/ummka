@@ -3,7 +3,11 @@ import "./feedback-notice.css";
 
 type VerticalSpan = { top: number; bottom: number };
 
-function feedbackGap(notice: HTMLElement, controls: Set<Element>) {
+function feedbackGap(
+  notice: HTMLElement,
+  controls: Set<Element>,
+  briefSpace: number,
+) {
   const document = notice.ownerDocument;
   const viewportBottom = document.documentElement.clientHeight;
   const occupied: VerticalSpan[] = [];
@@ -38,7 +42,8 @@ function feedbackGap(notice: HTMLElement, controls: Set<Element>) {
 
   // Prefer the lowest gap that fits. The notice can scroll in a shorter gap.
   const height = ({ top, bottom }: VerticalSpan) => bottom - top;
-  const desired = Math.min(notice.scrollHeight, viewportBottom * 0.45);
+  const desired =
+    Math.min(notice.scrollHeight, viewportBottom * 0.45) + briefSpace;
   const chosen =
     gaps.find((gap) => height(gap) >= desired) ??
     gaps.reduce((largest, gap) =>
@@ -111,15 +116,35 @@ function ActionableFeedback({
     const root = document.documentElement;
     let protectedElements = new Set<Element>();
     const update = () => {
-      root.style.setProperty(
-        "--actionable-feedback-offset",
-        `${element.getBoundingClientRect().height + 12}px`,
-      );
+      let separation = 12;
       if (above) {
-        const { inset, top } = feedbackGap(element, protectedElements);
+        const briefHeight = Math.max(
+          0,
+          ...Array.from(
+            document.querySelectorAll(
+              ".workspace-feedback:not([data-actionable]):not([data-shown='false'])",
+            ),
+            (brief) => brief.getBoundingClientRect().height,
+          ),
+        );
+        if (briefHeight) separation = 4;
+        const briefSpace = briefHeight ? briefHeight + separation : 0;
+        const { inset, top } = feedbackGap(
+          element,
+          protectedElements,
+          briefSpace,
+        );
         root.style.setProperty("--actionable-feedback-inset", `${inset}px`);
         root.style.setProperty("--actionable-feedback-top", `${top}px`);
+        root.style.setProperty(
+          "--actionable-feedback-brief-space",
+          `${briefSpace}px`,
+        );
       }
+      root.style.setProperty(
+        "--actionable-feedback-offset",
+        `${element.getBoundingClientRect().height + separation}px`,
+      );
     };
     const observer = new ResizeObserver(update);
     observer.observe(element);
@@ -159,6 +184,7 @@ function ActionableFeedback({
       if (above) {
         root.style.removeProperty("--actionable-feedback-inset");
         root.style.removeProperty("--actionable-feedback-top");
+        root.style.removeProperty("--actionable-feedback-brief-space");
       }
     };
   }, [above, reserveSpace]);
