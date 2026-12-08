@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { mergePostChannelMentions } from "../mattermost/channel-post-records.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { mutationFailure } from "../mattermost/mutation-error.ts";
 import {
@@ -919,7 +920,7 @@ export function timelinePostPresentation(
     (!stored.outgoing &&
     reading?.kind === "post" &&
     reading.post.updateAt >= stored.updateAt
-      ? reading.post
+      ? mergePostChannelMentions(reading.post, reading.post, stored, false)
       : stored);
   return { post, reading, edit };
 }

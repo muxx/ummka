@@ -160,13 +160,58 @@ function containsPublishedBoundary(
   });
 }
 
+function doubleTildeStrike(
+  source: string,
+  lexer: Lexer,
+  startsNextToken?: (source: string) => boolean,
+  delimiters = source,
+): Tokens.Del | undefined {
+  const match = headingInlineRules.del.exec(delimiters);
+  if (
+    !match ||
+    (startsNextToken && !startsNextToken(source.slice(match[0].length)))
+  )
+    return;
+  const raw = source.slice(0, match[0].length);
+  const text = raw.slice(2, -2);
+  return { type: "del", raw, text, tokens: lexer.inlineTokens(text) };
+}
+
 class PostTokenizer extends Tokenizer {
   private inList = false;
   private readonly projection: PostMarkdownProjection;
+  private readonly startsChannelMention?: (source: string) => boolean;
 
-  constructor(projection: PostMarkdownProjection) {
+  constructor(
+    projection: PostMarkdownProjection,
+    startsChannelMention?: (source: string) => boolean,
+  ) {
     super();
     this.projection = projection;
+    this.startsChannelMention = startsChannelMention;
+  }
+
+  override del(
+    source: string,
+    maskedSource: string,
+    previousCharacter?: string,
+  ): Tokens.Del | undefined {
+    if (this.startsChannelMention && !this.lexer.state.inLink) {
+      // The WebApp closes ~~strike~~ before the tilde of an adjacent channel name.
+      const adjacentStrike = doubleTildeStrike(
+        source,
+        this.lexer,
+        this.startsChannelMention,
+        maskedSource.slice(-source.length),
+      );
+      if (adjacentStrike) return adjacentStrike;
+      if (
+        !/[A-Za-z0-9_]/u.test(previousCharacter ?? "") &&
+        this.startsChannelMention(source)
+      )
+        return;
+    }
+    return super.del(source, maskedSource, previousCharacter);
   }
 
   override blockquote(
@@ -539,10 +584,7 @@ class CardHeadingTokenizer extends PostTokenizer {
   }
 
   override del(source: string): Tokens.Del | undefined {
-    const match = headingInlineRules.del.exec(source);
-    if (!match) return;
-    const [raw, text] = match;
-    return { type: "del", raw, text, tokens: this.lexer.inlineTokens(text) };
+    return doubleTildeStrike(source, this.lexer);
   }
 
   override url(source: string): Tokens.Link | undefined {
@@ -802,6 +844,10 @@ class MentionPostTokenizer extends PostTokenizer {
 export function lexPostMarkdown(
   message: string,
   projection: PostMarkdownProjection | "mention" = "channels",
+  channelMention?: {
+    starts: (source: string) => boolean;
+    ends: (tokens: readonly Token[]) => boolean;
+  },
 ) {
   if (projection === "mention") {
     const tokenizer = new MentionPostTokenizer("channels");
@@ -815,10 +861,30 @@ export function lexPostMarkdown(
       },
     });
   }
-  const tokenizer = new PostTokenizer(projection);
+  const tokenizer = new PostTokenizer(projection, channelMention?.starts);
   const lexer = new Lexer({
     gfm: true,
     tokenizer,
+    ...(projection === "channels" &&
+      channelMention && {
+        extensions: {
+          renderers: {},
+          childTokens: {},
+          inline: [
+            (source, tokens) => {
+              if (
+                source[0] !== "~" ||
+                source[1] === "~" ||
+                tokenizer.lexer.state.inLink ||
+                !channelMention.ends(tokens)
+              )
+                return;
+              // A single tilde after a confirmed name is literal, even before more text.
+              return { type: "text", raw: "~", text: "~" };
+            },
+          ],
+        },
+      }),
     ...(projection === "notification" && {
       extensions: {
         block: [

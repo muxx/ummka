@@ -136,6 +136,7 @@ import {
   correctUserAutocompleteModel,
   userAutocompletePath,
 } from "./user-autocomplete-correction.ts";
+import { correctCustomStatusWrite } from "./user-status-correction.ts";
 
 const sources = process.env.UMMKA_CONTRACT_SOURCES;
 const work = process.env.UMMKA_CONTRACT_WORK;
@@ -1409,6 +1410,14 @@ test("retains the catalog operations, security and transitive models", () => {
         source,
         object(at(read("channels-12.1.0.yaml"), key), path),
       );
+    if (
+      source.operationId === "UpdateUserCustomStatus" ||
+      source.operationId === "UnsetUserCustomStatus"
+    )
+      expected = correctCustomStatusWrite(
+        source,
+        object(at(read("status-12.1.0.yaml"), key), path),
+      );
     if (source.operationId === "AddTeamMember")
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddChannelMember")
@@ -2312,6 +2321,7 @@ function copySources() {
     "sharedchannels.yaml",
     "roles-12.1.0.yaml",
     "channels-12.1.0.yaml",
+    "status-12.1.0.yaml",
     "teams-12.1.0.yaml",
     "users-12.1.0.yaml",
     "files-12.1.0.yaml",
@@ -3542,7 +3552,14 @@ test("emoji compatibility checks aliases, categories and variants before replaci
   const run = () =>
     spawnSync(
       process.execPath,
-      ["scripts/contract/standard-emoji.ts", baseline, other, target, picker],
+      [
+        "scripts/contract/standard-emoji.ts",
+        baseline,
+        other,
+        target,
+        picker,
+        `${target}.long.json`,
+      ],
       { encoding: "utf8" },
     );
   writeFileSync(baseline, JSON.stringify([standard, skinned]));
@@ -4161,6 +4178,7 @@ test("own profile patch is self-scoped, preserves profile strings and the comple
         path,
         id: "PatchUser",
         body: "ownProfilePatch",
+        profileWrite: true,
         selfOnly: true,
         noQuery: true,
       },
@@ -4217,13 +4235,23 @@ test("channel archive and restore use only their channel ID and an empty body", 
   }
 });
 
-test("only the signed GET of the current join request treats an empty 404 as data", () => {
+test("scopes special error handling to own status mutations and an empty join request", () => {
   const marked = catalog.filter(
     (operation) => operation.errorBody !== undefined,
   );
   assert.deepEqual(
     marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
     [
+      [
+        "PUT",
+        "/api/v4/users/{user_id}/status/custom",
+        "confirmMutationRefusal",
+      ],
+      [
+        "DELETE",
+        "/api/v4/users/{user_id}/status/custom",
+        "confirmMutationRefusal",
+      ],
       [
         "GET",
         "/api/v4/channels/{channel_id}/join_request",

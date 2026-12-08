@@ -1,5 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { CustomStatusDetail } from "../channels/CustomUserStatus.tsx";
+import {
+  CustomStatusMark,
+  useCustomUserStatus,
+} from "../channels/CustomUserStatus.tsx";
 import { ProfileAvatar } from "../channels/ProfileAvatar";
 import { firstGrapheme } from "../channels/profile-initials";
 import {
@@ -12,9 +15,11 @@ import { DialogCloseButton, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow";
 import type { EntryLanguage } from "./language";
+import { OwnCustomStatusEditor, StatusFace } from "./OwnCustomStatusEditor.tsx";
 import { OwnPresenceMenu, presenceMenuCopy } from "./OwnPresenceMenu.tsx";
 import { OwnProfileWindow } from "./OwnProfileWindow.tsx";
 import { ownProfileCopy } from "./own-profile-copy.ts";
+import { ownStatusCopy } from "./own-status-copy.ts";
 import { PresenceMark } from "./PresenceMark.tsx";
 import { signOutText } from "./sign-out-text";
 import { teamText } from "./team-text";
@@ -41,7 +46,7 @@ export function AccountSessionWindow({
   compact,
   currentPresence,
   ownProfile,
-  onPresenceAnnouncement,
+  onAccountAnnouncement,
   onDismiss,
 }: {
   workspace: TeamWorkspace;
@@ -52,10 +57,12 @@ export function AccountSessionWindow({
   compact: boolean;
   currentPresence?: OwnPresence;
   ownProfile?: ChannelProfile;
-  onPresenceAnnouncement: (value: string) => void;
+  onAccountAnnouncement: (value: string, tone?: "success" | "error") => void;
   onDismiss: () => void;
 }) {
-  const [child, setChild] = useState<"presence" | "profile" | null>(null);
+  const [child, setChild] = useState<"presence" | "profile" | "custom" | null>(
+    null,
+  );
   const returning = useRef<typeof child>(null);
   const [page, setPage] = useState<Page>("account");
   const [busy, setBusy] = useState(false);
@@ -73,6 +80,10 @@ export function AccountSessionWindow({
   const isMenu = page === "account";
   const presenceAllowed =
     workspace.policy.server.value?.userStatusesEnabled === true;
+  const customAllowed =
+    workspace.policy.server.value?.customUserStatusesEnabled === true;
+  const custom = useCustomUserStatus(ownProfile, language);
+  const statusText = ownStatusCopy[language];
   const availablePresence =
     presenceAllowed && workspace.online ? currentPresence : undefined;
 
@@ -137,6 +148,28 @@ export function AccountSessionWindow({
     returning.current = child;
     setChild(null);
   }
+  if (child === "custom")
+    return (
+      <OwnCustomStatusEditor
+        cached={custom}
+        workspace={workspace}
+        language={language}
+        timeZone={
+          ownProfile?.timeZone ??
+          Intl.DateTimeFormat().resolvedOptions().timeZone
+        }
+        back={backFromChild}
+        close={onDismiss}
+        announce={(message) => onAccountAnnouncement(message, "error")}
+        completed={(cleared, detached) => {
+          onAccountAnnouncement(
+            cleared ? statusText.cleared : statusText.saved,
+            "success",
+          );
+          if (!detached) onDismiss();
+        }}
+      />
+    );
   if (child === "presence")
     return (
       <OwnPresenceMenu
@@ -148,7 +181,7 @@ export function AccountSessionWindow({
         connected={workspace.online && presenceAllowed}
         observer={workspace.connection.presence}
         language={language}
-        announce={onPresenceAnnouncement}
+        announce={onAccountAnnouncement}
         close={onDismiss}
         back={backFromChild}
       />
@@ -158,6 +191,7 @@ export function AccountSessionWindow({
       <OwnProfileWindow
         workspace={workspace}
         cached={ownProfile}
+        announce={onAccountAnnouncement}
         presence={availablePresence}
         language={language}
         back={backFromChild}
@@ -192,7 +226,11 @@ export function AccountSessionWindow({
         language={language}
         compact={compact}
         dismiss={onDismiss}
-        focus={returning.current ?? "profile"}
+        focus={
+          returning.current === "custom" && !customAllowed
+            ? "profile"
+            : (returning.current ?? "profile")
+        }
       >
         <SidebarMenuItem
           icon="user"
@@ -213,7 +251,18 @@ export function AccountSessionWindow({
             onClick={() => setChild("presence")}
           />
         )}
-        <CustomStatusDetail person={ownProfile} language={language} />
+        {customAllowed && (
+          <SidebarMenuItem
+            icon={
+              custom ? <CustomStatusMark status={custom} /> : <StatusFace />
+            }
+            option="custom"
+            label={custom?.label ?? statusText.set}
+            detail={custom?.until}
+            actionDescription={custom ? statusText.edit : undefined}
+            onClick={() => setChild("custom")}
+          />
+        )}
         {workspace.directoryNotice && (
           <p role="status">
             {teamText[language][workspace.directoryNotice]}{" "}

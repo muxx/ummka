@@ -18,7 +18,7 @@ pub(super) enum ResponseBody {
     AccountError {
         response: Response,
         account: Arc<AccountSession>,
-        allow_empty: bool,
+        policy: ErrorBodyPolicy,
     },
     End,
 }
@@ -64,8 +64,7 @@ pub(super) fn split(
             ResponseBody::AccountError {
                 response,
                 account: account.clone(),
-                allow_empty: status == StatusCode::NOT_FOUND
-                    && policy == ErrorBodyPolicy::PreserveEmptyNotFound,
+                policy,
             }
         }
         _ => ResponseBody::Wire(response),
@@ -98,12 +97,19 @@ impl ResponseBody {
             Self::AccountError {
                 response,
                 account,
-                allow_empty,
+                policy,
             } => {
-                let preserve_empty = *allow_empty;
+                let preserve_empty = *policy == ErrorBodyPolicy::PreserveEmptyNotFound
+                    && response.status() == StatusCode::NOT_FOUND;
+                let require_matching_status = *policy == ErrorBodyPolicy::ConfirmMutationRefusal;
                 let (public, empty) = account
                     .dispatch(|token| async move {
-                        Ok(app_error::read_with_presence(response, |b| token.appears_in(b)).await)
+                        Ok(
+                            app_error::read_with_presence(response, require_matching_status, |b| {
+                                token.appears_in(b)
+                            })
+                            .await,
+                        )
                     })
                     .await?;
                 *self = Self::End;
@@ -121,6 +127,46 @@ impl ResponseBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn status_mutations_preserve_only_confirmed_refusal_ids() {
+        let sessions = crate::sessions::AccountSessions::default();
+        let base = "https://chat.example.test";
+        let user = "u".repeat(26);
+        sessions
+            .activate(base, &user, "synthetic-account")
+            .await
+            .unwrap();
+        let account = sessions.restore(base, &user).await.unwrap();
+        let token = SessionToken::new("synthetic-account").unwrap();
+        for (code, mime, confirmed) in [
+            (None, "application/json", false),
+            (Some(504), "application/json", false),
+            (Some(408), "text/plain", false),
+            (Some(408), "application/json; charset=utf-8", true),
+        ] {
+            let mut document = serde_json::json!({"id":"api.status.refused"});
+            if let Some(code) = code {
+                document["status_code"] = code.into();
+            }
+            let response = Response::from(
+                tauri::http::Response::builder()
+                    .status(408)
+                    .header("content-type", mime)
+                    .body(document.to_string())
+                    .unwrap(),
+            );
+            let (_, mut body) = split(
+                response,
+                Some((&account, &token)),
+                ErrorBodyPolicy::ConfirmMutationRefusal,
+            );
+            let projected: serde_json::Value =
+                serde_json::from_slice(&body.next().await.unwrap()).unwrap();
+            assert_eq!(projected["status_code"], 408);
+            assert_eq!(projected.get("id").is_some(), confirmed);
+        }
+    }
 
     #[tokio::test]
     async fn forwards_only_the_exact_retention_marker_on_a_signed_forbidden_response() {

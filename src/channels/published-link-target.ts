@@ -1,7 +1,7 @@
 import { decodeHTMLStrict } from "entities/decode";
 
 type PublishedLinkTarget = {
-  kind: "web" | "mail" | "sitePath";
+  kind: "web" | "mail" | "sitePath" | "installationPath";
   href: string;
 };
 
@@ -10,6 +10,8 @@ export function publishedLinkHref(
   serverUrl?: string,
 ) {
   if (!target || !serverUrl) return null;
+  if (target.kind === "installationPath")
+    return new URL(target.href, `${serverUrl.replace(/\/+$/u, "")}/`).href;
   return target.kind === "sitePath"
     ? new URL(target.href, serverUrl).href
     : target.href;

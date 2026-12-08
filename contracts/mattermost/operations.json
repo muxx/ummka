@@ -29,6 +29,7 @@
     "path": "/api/v4/users/{user_id}/patch",
     "id": "PatchUser",
     "body": "ownProfilePatch",
+    "profileWrite": true,
     "selfOnly": true,
     "noQuery": true
   },
@@ -339,6 +340,27 @@
     "path": "/api/v4/users/{user_id}/status",
     "id": "UpdateUserStatus",
     "body": "json"
+  },
+  {
+    "file": "status.yaml",
+    "method": "PUT",
+    "path": "/api/v4/users/{user_id}/status/custom",
+    "id": "UpdateUserCustomStatus",
+    "body": "json",
+    "profileWrite": true,
+    "selfOnly": true,
+    "noQuery": true,
+    "errorBody": "confirmMutationRefusal"
+  },
+  {
+    "file": "status.yaml",
+    "method": "DELETE",
+    "path": "/api/v4/users/{user_id}/status/custom",
+    "id": "UnsetUserCustomStatus",
+    "profileWrite": true,
+    "selfOnly": true,
+    "noQuery": true,
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "users.yaml",

@@ -293,12 +293,71 @@ test("lexes once per projection and skips parsing outgoing text without a mentio
   lex.mockClear();
   const post = { message };
   const display = publishedPostDocument(post);
-  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "channels");
+  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "channels", undefined);
   lex.mockClear();
   publishedPostDocument(post, "notification");
   expect(lex).toHaveBeenCalledExactlyOnceWith(message, "notification");
   expect(publishedPostDocument(post)).toBe(display);
   expect(lex).toHaveBeenCalledTimes(1);
+});
+
+test("an empty mention observation preserves a post's cached Markdown", () => {
+  const message = "Keep ~obsolete~ for now";
+  const cached = publishedPostDocument({ message });
+  expect(cached).toEqual([
+    paragraph(
+      text("Keep "),
+      { kind: "strike", children: [text("obsolete")] },
+      text(" for now"),
+    ),
+  ]);
+  expect(publishedPostDocument({ message, channelMentions: {} })).toEqual(
+    cached,
+  );
+  expect(
+    publishedPostDocument({
+      message,
+      channelMentions: {
+        other: { displayName: "Other", teamName: "workspace" },
+      },
+    }),
+  ).toEqual(cached);
+});
+
+test("keeps trailing tildes literal beside a confirmed channel name", () => {
+  const post = {
+    message: "~general~release-notes and ~release-notes. ~general~later~",
+    channelMentions: {
+      general: { displayName: "General", teamName: "workspace" },
+      "release-notes": { displayName: "Release Notes", teamName: "workspace" },
+    },
+  };
+  const general = {
+    kind: "linkLabel",
+    target: { kind: "installationPath", href: "workspace/channels/general" },
+    children: [text("~General")],
+  } as const;
+  const releases = {
+    kind: "linkLabel",
+    target: {
+      kind: "installationPath",
+      href: "workspace/channels/release-notes",
+    },
+    children: [text("~Release Notes")],
+  } as const;
+  expect(publishedPostDocument(post)).toEqual([
+    {
+      kind: "paragraph",
+      children: [
+        general,
+        text("~release-notes and "),
+        releases,
+        text(". "),
+        general,
+        text("~later~"),
+      ],
+    },
+  ]);
 });
 
 test.each([

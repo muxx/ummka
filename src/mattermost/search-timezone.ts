@@ -33,23 +33,28 @@ export function profileSearchTimezone(user: User) {
   return selected || "UTC";
 }
 
-export function timezoneOffsetReader(timeZone: string) {
-  const format = new Intl.DateTimeFormat("en-US", {
+export function timezoneOffsetReader(timeZone: string | undefined) {
+  // A fixed Gregorian locale gives month/day/year and a 24-hour clock on both WebView floors.
+  const format = new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", {
     timeZone,
-    timeZoneName: "longOffset",
+    month: "numeric",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+    hour12: false,
   });
   return (at: number | Date) => {
-    const name = format
-      .formatToParts(at)
-      .find((part) => part.type === "timeZoneName")?.value;
-    if (name === "GMT") return 0;
-    const offset = /^GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(name ?? "");
-    if (!offset) throw new RangeError("Unknown timezone offset.");
-    const seconds =
-      Number(offset[2]) * 3600 +
-      Number(offset[3]) * 60 +
-      Number(offset[4] ?? 0);
-    return offset[1] === "-" ? -seconds : seconds;
+    const parts = format.format(at).match(/\d+/g);
+    if (parts?.length !== 6)
+      throw new RangeError("Invalid local date and time.");
+    const [month, day, year, hour, minute, second] = parts.map(Number);
+    const wall = new Date(0);
+    wall.setUTCFullYear(year, month - 1, day);
+    // Some en-US formatters display midnight as 24:xx on the same calendar date.
+    wall.setUTCHours(hour % 24, minute, second);
+    return wall.valueOf() / 1000 - Math.floor(Number(at) / 1000);
   };
 }
 

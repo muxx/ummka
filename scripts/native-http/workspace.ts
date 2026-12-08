@@ -189,6 +189,8 @@ export type WorkspaceFixtureState = {
   checkedOwnPresence?: boolean;
   accountNotifications?: Record<string, string>;
   ownProfileActive?: boolean;
+  customStatusActive?: boolean;
+  customStatus?: Record<string, unknown>;
   ownProfile?: {
     reads: number;
     writes: number;
@@ -315,6 +317,47 @@ export async function respondToWorkspace(
     });
     props.desktop_notification_sound = "Ripple";
     return json({ id: member, notify_props: props }, "live-notification-write");
+  }
+  if (
+    visible?.customStatusActive &&
+    ["users/me", "users/me/status/custom", "users/me/preferences"].includes(
+      path,
+    )
+  ) {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    if (path === "users/me/preferences")
+      return json([], "live-own-status-recent");
+    if (path === "users/me")
+      return json(
+        {
+          id: member,
+          username: "fixture-author",
+          roles: "system_user",
+          auth_service: "",
+          update_at: Date.now(),
+          props: { customStatus: JSON.stringify(visible.customStatus ?? {}) },
+        },
+        "live-own-status-read",
+      );
+    if (req.method === "PUT") {
+      const parsed = await readJson(req);
+      assert.ok(parsed && typeof parsed === "object" && !Array.isArray(parsed));
+      const body = parsed as Record<string, unknown>;
+      assert.equal(body.emoji, "calendar");
+      assert.equal(body.text, "On duty");
+      assert.equal(body.duration, "one_hour");
+      assert.ok(
+        typeof body.expires_at === "string" &&
+          Date.parse(body.expires_at) > Date.now(),
+      );
+      visible.customStatus = body;
+      return json({ status: "OK" }, "live-own-status-put");
+    }
+    assert.equal(req.method, "DELETE");
+    delete visible.customStatus;
+    return json({ status: "OK" }, "live-own-status-clear");
   }
   if (
     visible?.ownProfileActive &&
@@ -1283,6 +1326,7 @@ export async function respondToWorkspace(
             DelayChannelAutocomplete: "true",
             TeammateNameDisplay: "username",
             LockProfileFieldsForEmailUsers: "none",
+            EnableCustomUserStatuses: "true",
             EnableFileAttachments: "true",
             EnableMobileFileUpload: "true",
             EnableMobileFileDownload: "true",

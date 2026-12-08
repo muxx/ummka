@@ -8,7 +8,8 @@ check-js:
 	npm run unused
 	node --test scripts/release-app-links.test.ts
 	npm test
-	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts src/channels/DraftAttachmentList.test.tsx src/channels/PublishedAttachments.test.tsx -t "Linux |the desktop Find shortcut|the conversation shortcut leaves Quick Switch|opens a native account by installation|opens and reads a native draft document|a draft Markdown attachment|a bare file ID resolved to Markdown"
+	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx -t "macOS update menu keeps the workspace draft"
+	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/App.routing.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts src/channels/DraftAttachmentList.test.tsx src/channels/PublishedAttachments.test.tsx -t "cancels a slow saved server|Linux |the desktop Find shortcut|the conversation shortcut leaves Quick Switch|opens a native account by installation|opens and reads a native draft document|a draft Markdown attachment|a bare file ID resolved to Markdown"
 
 build-linux check-linux package-linux-preview: override export CARGO_BUILD_TARGET = $(shell rustc --print host-tuple)
 
@@ -91,6 +92,7 @@ check-android-package:
 	sh scripts/check-pdfium-apk.sh artifacts/ummka-android-arm64-debug.apk arm64-v8a
 
 check-android-unit:
+	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/App.routing.test.tsx -t "cancels a slow saved server"
 	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/entry/EntryWindow.test.tsx src/channels/ChannelsFrame.test.tsx src/channels/close-conversation.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/channels/search-result-navigation.test.tsx
 	node --test scripts/native-http/*.test.ts
 	cd src-tauri/gen/android && ./gradlew -PummkaCompanionOnly=true :viewer-check:testDebugUnitTest --max-workers=2

@@ -11,6 +11,7 @@ import {
   type Reaction,
   ReactionsApi,
   ResponseError,
+  StatusApi,
   SystemApi,
   TeamsApi,
   type User,
@@ -21,6 +22,7 @@ import {
   createAccountRosterCheck,
   createReadStateChecks,
 } from "../channels/read-state-checks.ts";
+import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import * as eventBridge from "./account-channel-events.ts";
 import * as emoji from "./account-custom-emoji.ts";
@@ -178,6 +180,120 @@ test("connections to the same account share commits and release their own listen
   expect(active).not.toHaveBeenCalled();
   await account.close();
 });
+
+test.each(["restored", "added", "cleared"] as const)(
+  "a committed channel page updates an open thread reply's mentions (%s)",
+  async (scenario) => {
+    const { channelId, collapsedThreads } = localQuery;
+    const rootId = "r".repeat(26);
+    const replyId = "p".repeat(26);
+    const userId = "u".repeat(26);
+    const row = {
+      id: replyId,
+      channelId,
+      rootId,
+      userId,
+      createAt: 100,
+      updateAt: 100,
+      editAt: 0,
+      deleteAt: 0,
+      type: "",
+      message: "Ask in ~general.",
+      hashtags: "",
+      isPinned: false,
+    };
+    const channelMentions = {
+      general: { displayName: "General", teamName: "workspace" },
+    };
+    const initialMentions = scenario === "added" ? {} : channelMentions;
+    const committed = {
+      channelMentions: scenario === "cleared" ? {} : channelMentions,
+      channelMentionsObservation: "21",
+    };
+    ipc
+      .mockResolvedValueOnce(27)
+      .mockResolvedValueOnce(18)
+      .mockResolvedValueOnce({
+        kind: "applied",
+        confirmed: [replyId],
+        channelMentionSnapshots: { [replyId]: committed },
+      });
+    const getPosts = vi
+      .spyOn(PostsApi.prototype, "getPostsForChannel")
+      .mockResolvedValue({
+        order: [replyId],
+        posts: {
+          [replyId]: {
+            ...row,
+            props: {
+              channel_mentions: {
+                general: {
+                  display_name: "Earlier label",
+                  team_name: "workspace",
+                },
+              },
+            },
+          },
+        },
+      });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      userId,
+    );
+    const reader = openThreadReplyWindow(
+      {
+        lifetime: account.lifetime,
+        readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+        readThreadPage: async () => ({
+          kind: "page",
+          root: { ...row, id: rootId, rootId: "", message: "Root" },
+          replies: [
+            {
+              ...row,
+              channelMentions: initialMentions,
+              channelMentionsObservation: "19",
+            },
+          ],
+          next: null,
+        }),
+      },
+      { channelId, rootId, collapsedThreads },
+    );
+    const unsubscribe = account.subscribeToChannelHistory(
+      channelId,
+      (_signal, changes) => {
+        if (changes) reader.confirmBodies(changes);
+      },
+    );
+    try {
+      await reader.open();
+      expect(reader.getSnapshot().replies[0]).toHaveProperty(
+        "channelMentions",
+        initialMentions,
+      );
+      if (scenario === "restored") {
+        reader.restrictHistory({ kind: "body", postId: replyId });
+        expect(reader.getSnapshot().replies).toHaveLength(0);
+      }
+      await account.refreshChannelHistory({
+        kind: "latest",
+        channelId,
+        collapsedThreads,
+      });
+      expect(reader.getSnapshot().replies).toHaveLength(1);
+      const saved = reader.getSnapshot().replies[0];
+      expect(saved.channelMentions).toEqual(committed.channelMentions);
+      expect(saved.channelMentionsObservation).toBe(
+        committed.channelMentionsObservation,
+      );
+    } finally {
+      unsubscribe();
+      reader.close();
+      getPosts.mockRestore();
+      await account.close();
+    }
+  },
+);
 
 test("an account history listener receives the order from a focused channel tail", async () => {
   const { channelId, collapsedThreads } = localQuery;
@@ -1949,6 +2065,7 @@ test("opens a native account by installation and user ID", async () => {
     "readOwnAccountSecurity",
     "readOwnChannelJoinRequest",
     "readOwnChannelMembership",
+    "readOwnCustomStatus",
     "readOwnEmailInterval",
     "readOwnMentionGroups",
     "readOwnNotificationSettings",
@@ -1965,6 +2082,7 @@ test("opens a native account by installation and user ID", async () => {
     "readPrivateConversationRoster",
     "readProfileImage",
     "readPublishedCustomEmojiId",
+    "readRecentCustomStatuses",
     "readRecentEmoji",
     "readRecentTeamSearches",
     "readSavedComposerPreferences",
@@ -2068,6 +2186,7 @@ test("opens a native account by installation and user ID", async () => {
     "viewChannel",
     "watchChannelLeave",
     "withdrawOwnChannelJoinRequest",
+    "writeOwnCustomStatus",
   ]);
   const changed = vi.fn();
   connection.presence.watch([userId], changed);
@@ -2078,6 +2197,50 @@ test("opens a native account by installation and user ID", async () => {
   expect(() => connection.presence.watch([userId], changed)).toThrow();
   expect(ipc).toHaveBeenNthCalledWith(2, "close_rest_connection", { rid: 9 });
   expect(ipc).toHaveBeenCalledTimes(2);
+});
+
+test("signed custom status writes and reads update the account observation", async () => {
+  const id = "u".repeat(26);
+  const emoji =
+    "people_holding_hands_medium_light_skin_tone_medium_light_skin_tone";
+  ipc.mockResolvedValueOnce(31);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    id,
+  );
+  const write = vi
+    .spyOn(StatusApi.prototype, "updateUserCustomStatus")
+    .mockResolvedValue({ status: "OK" });
+  const clear = vi
+    .spyOn(StatusApi.prototype, "unsetUserCustomStatus")
+    .mockResolvedValue({ status: "OK" });
+  const profile = vi
+    .spyOn(UsersApi.prototype, "getUser")
+    .mockResolvedValueOnce({
+      id,
+      updateAt: 12,
+      props: { customStatus: JSON.stringify({ emoji, text: "" }) },
+    })
+    .mockResolvedValueOnce({ id, updateAt: 13, props: {} });
+  try {
+    await account.writeOwnCustomStatus({ emoji, text: "" });
+    expect(write.mock.calls[0][0]).toEqual({
+      userId: "me",
+      updateUserCustomStatusRequest: { emoji, text: "" },
+    });
+    expect((await account.readOwnCustomStatus())?.status.emoji).toBe(emoji);
+    const store = accountProfilesFor(account.lifetime);
+    expect(store.statusFor({ id })?.emoji).toBe(emoji);
+    await account.writeOwnCustomStatus(null);
+    expect(clear.mock.calls[0][0]).toEqual({ userId: "me" });
+    expect(await account.readOwnCustomStatus()).toBeNull();
+    expect(store.statusFor({ id })).toBeNull();
+  } finally {
+    profile.mockRestore();
+    clear.mockRestore();
+    write.mockRestore();
+    await account.close();
+  }
 });
 
 test("recent emoji IPC uses the exact canonical variant and the current account handle", async () => {
