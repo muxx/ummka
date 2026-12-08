@@ -98,23 +98,6 @@
   opacity: 0;
   transition: none;
 }
-:root[data-paired-feedback] .workspace-feedback[data-actionable] {
-  --feedback-side: max(16px, env(safe-area-inset-left));
-  left: var(--feedback-side);
-  max-width: calc(50vw - var(--feedback-side) - 4px);
-  transform: none;
-}
-/* A brief notice keeps the same width and padding in both layouts. */
-:root[data-feedback-actions] .workspace-feedback:not([data-actionable]) {
-  --feedback-side: max(16px, env(safe-area-inset-right));
-  max-width: calc(50vw - var(--feedback-side) - 4px);
-}
-:root[data-paired-feedback] .workspace-feedback:not([data-actionable]) {
-  right: var(--feedback-side);
-  bottom: var(--feedback-stack-bottom);
-  left: auto;
-  transform: none;
-}
 .workspace-feedback[data-actionable] {
   z-index: 4;
   flex-wrap: wrap;
@@ -130,6 +113,25 @@
   padding-bottom: 0;
   overflow: auto;
   pointer-events: auto;
+}
+/* Measure both notices at the same width in either arrangement. */
+:root[data-feedback-coexisting] .workspace-feedback:not([data-actionable]) {
+  --feedback-side: max(16px, env(safe-area-inset-right));
+  max-width: calc(50vw - var(--feedback-side) - 4px);
+}
+:root[data-feedback-coexisting] .workspace-feedback[data-actionable] {
+  --feedback-side: max(16px, env(safe-area-inset-left));
+  max-width: min(32rem, calc(50vw - var(--feedback-side) - 4px));
+}
+:root[data-paired-feedback] .workspace-feedback[data-actionable] {
+  left: var(--feedback-side);
+  transform: none;
+}
+:root[data-paired-feedback] .workspace-feedback:not([data-actionable]) {
+  right: var(--feedback-side);
+  bottom: var(--feedback-stack-bottom);
+  left: auto;
+  transform: none;
 }
 .workspace-feedback[data-actionable] p {
   flex: 1 1 auto;

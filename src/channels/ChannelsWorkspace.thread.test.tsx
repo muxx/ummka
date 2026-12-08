@@ -12149,6 +12149,7 @@ test.each(["received", "disconnected", "absent", "cancelled"])(
 );
 
 test("offline reactions retain the stored count without issuing a request", async () => {
+  fixtureClipboard();
   const account = mount(true, false, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [fixtureReaction(root.id, "heart")],
@@ -12156,10 +12157,22 @@ test("offline reactions retain the stored count without issuing a request", asyn
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing offline message");
   const heart = within(row).getByRole("button", { name: /^Reaction heart, 1/ });
+  const warning = "Offline. The reaction won’t change.";
   fireEvent.click(heart);
-  expect(
-    await screen.findByText("Offline. The reaction won’t change."),
-  ).toBeTruthy();
+  const first = await screen.findByText(warning);
+  expect(first.hasAttribute("data-feedback-covered")).toBe(false);
+  fireEvent.click(await rowActions(root.message));
+  fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+  await screen.findByText("Message link copied.");
+  await waitFor(() =>
+    expect(first.hasAttribute("data-feedback-covered")).toBe(true),
+  );
+  fireEvent.click(heart);
+  await waitFor(() =>
+    expect(
+      screen.getByText(warning).hasAttribute("data-feedback-covered"),
+    ).toBe(false),
+  );
   expect(heart.getAttribute("aria-pressed")).toBe("true");
   expect(account.readPostReactions).not.toHaveBeenCalled();
   expect(account.removeOwnReaction).not.toHaveBeenCalled();

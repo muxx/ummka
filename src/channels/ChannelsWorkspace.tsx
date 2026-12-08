@@ -6992,8 +6992,10 @@ export function ChannelsWorkspace({
                             </MediaDownloads>
                             <div role="status">
                               {publishedReactions.notice && (
-                                <FeedbackNotice>
-                                  {publishedReactions.notice}
+                                <FeedbackNotice
+                                  key={publishedReactions.notice.sequence}
+                                >
+                                  {publishedReactions.notice.text}
                                 </FeedbackNotice>
                               )}
                             </div>
