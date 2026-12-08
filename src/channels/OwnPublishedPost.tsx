@@ -854,7 +854,9 @@ function OwnPostDialog({
   const count = latest.threadSummary?.replyCount ?? form.deletionReplyCount;
   const checkingCount =
     root && allowDelete && !rights.own && count === undefined;
-  const [countFailed, setCountFailed] = useState(false);
+  const countRevision = form.deletionReplyRevision ?? 0;
+  const [failedRevision, setFailedRevision] = useState<number | null>(null);
+  const countFailed = failedRevision === countRevision;
   const readCount = useEffectEvent((signal: AbortSignal) =>
     actions.readDeletionReplyCount(form, signal),
   );
@@ -862,10 +864,11 @@ function OwnPostDialog({
     if (!checkingCount || !actions.online || countFailed) return;
     const controller = new AbortController();
     void readCount(controller.signal).then((success) => {
-      if (!success && !controller.signal.aborted) setCountFailed(true);
+      if (success === false && !controller.signal.aborted)
+        setFailedRevision(countRevision);
     });
     return () => controller.abort();
-  }, [checkingCount, actions.online, countFailed]);
+  }, [checkingCount, actions.online, countFailed, countRevision]);
   const note = unavailable
     ? ""
     : [
@@ -1015,7 +1018,7 @@ function OwnPostDialog({
                     : text.checkingReplyCount}
                 </p>
                 {countFailed && actions.online && (
-                  <button type="button" onClick={() => setCountFailed(false)}>
+                  <button type="button" onClick={() => setFailedRevision(null)}>
                     {text.retry}
                   </button>
                 )}

@@ -14012,6 +14012,129 @@ test.each([1, 0])(
   },
 );
 
+test("moderation refreshes a flat reply count after live additions and deletions", async () => {
+  const account = mount(false, true, {
+    rootAuthor: foreign,
+    directoryPermissions: ["delete_others_posts"],
+  });
+  const signedCount = (replyCount: number) => ({
+    postId: root.id,
+    channelId: general,
+    rootId: null,
+    replyCount,
+    post: { ...localRoot(), userId: foreign, threadSummary: undefined },
+  });
+  const afterAdd = deferred<ReturnType<typeof signedCount>>();
+  const afterRemoval = deferred<ReturnType<typeof signedCount>>();
+  account.readPostAnchor
+    .mockResolvedValueOnce(signedCount(1))
+    .mockReturnValueOnce(afterAdd.promise)
+    .mockReturnValueOnce(afterRemoval.promise);
+  account.deletePublishedPost.mockResolvedValue(undefined);
+  await screen.findByText(reply.message);
+  await invokeOwnAction(root.message, "Delete");
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Delete message?" }),
+  );
+  const confirm = dialog.getByRole("button", { name: "Delete" });
+  await dialog.findByText(/1 reply in the thread will be deleted/);
+  const addedId = "n".repeat(26);
+  act(() => {
+    account.notifyChannelHistoryChanged(general, undefined, [
+      {
+        ...localRoot(),
+        kind: "save",
+        id: addedId,
+        rootId: root.id,
+        message: "A reply arrived while the confirmation was open",
+        threadSummary: undefined,
+      },
+    ]);
+    fireEvent.click(confirm);
+  });
+  expect(account.deletePublishedPost).not.toHaveBeenCalled();
+  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(2));
+  act(() =>
+    account.notifySourceChanged(general, {
+      kind: "deleted",
+      postId: reply.id,
+      rootId: root.id,
+    }),
+  );
+  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(3));
+  await act(async () => afterAdd.resolve(signedCount(2)));
+  expect(confirm.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(confirm);
+  expect(account.deletePublishedPost).not.toHaveBeenCalled();
+  await act(async () => afterRemoval.resolve(signedCount(1)));
+  await dialog.findByText(/1 reply in the thread will be deleted/);
+  expect(confirm.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(confirm);
+  expect(account.deletePublishedPost).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: root.id, userId: foreign }),
+    expect.any(AbortSignal),
+  );
+});
+
+test("moderation preserves an attachment observed by the flat deletion confirmation", async () => {
+  const account = mount(false, true, {
+    rootAuthor: foreign,
+    directoryPermissions: ["edit_others_posts", "delete_others_posts"],
+  });
+  const file = "f".repeat(26);
+  const revision = {
+    ...localRoot(),
+    userId: foreign,
+    updateAt: 500,
+    threadSummary: undefined,
+    attachments: { fileIds: [file], files: [{ id: file, name: "new.txt" }] },
+  };
+  const pending = deferred<Awaited<ReturnType<Connection["readPostAnchor"]>>>();
+  account.readPostAnchor.mockReturnValueOnce(pending.promise);
+  await invokeOwnAction(root.message, "Edit");
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  fireEvent.change(field, { target: { value: "" } });
+  if (!field.form) throw Error("Missing inline editor");
+  fireEvent.submit(field.form);
+  const confirmation = await screen.findByRole("dialog", {
+    name: "Delete message?",
+  });
+  fireEvent.click(within(confirmation).getByRole("button", { name: "Delete" }));
+  await act(async () =>
+    pending.resolve({
+      postId: root.id,
+      channelId: general,
+      rootId: null,
+      replyCount: 1,
+      post: revision,
+    }),
+  );
+  expect(confirmation.isConnected).toBe(false);
+  const edit = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  expect(edit.value).toBe("");
+  expect(document.activeElement).toBe(edit);
+  if (!edit.form) throw Error("Missing inline editor");
+  account.editPublishedPostMessage.mockResolvedValue({
+    ...revision,
+    kind: "save",
+    message: "",
+    updateAt: 600,
+    editAt: 600,
+  });
+  fireEvent.submit(edit.form);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: root.id, userId: foreign }),
+    "",
+    expect.any(AbortSignal),
+  );
+  expect(account.deletePublishedPost).not.toHaveBeenCalled();
+  await waitFor(() => expect(edit.isConnected).toBe(false));
+});
+
 test("moderation cannot turn an empty edit into a deletion without the separate right", async () => {
   const account = mount(true, true, {
     rootAuthor: foreign,
