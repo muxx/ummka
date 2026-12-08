@@ -185,8 +185,15 @@ export function ChannelMembersPanel({
       : selection.origin;
     setSelection(undefined);
   }
-  function changeRoster(message?: string) {
-    reading.refresh();
+  function changeRoster(message?: string, admin?: boolean) {
+    reading.refresh(
+      !term && selection && admin !== undefined
+        ? {
+            id: selection.row.profile.id,
+            direction: admin ? "earlier" : "later",
+          }
+        : undefined,
+    );
     if (message) setNotice(message);
   }
   function canRemove(row: Member) {
@@ -326,7 +333,7 @@ export function ChannelMembersPanel({
           heading={heading}
           rows={rows}
           query={term}
-          focusNeighborAfterRemoval
+          followMemberFocus
           remember={reading.remember}
           start={reading.start}
         >
@@ -403,9 +410,13 @@ export function ChannelMembersPanel({
             closeSelection();
             if (refresh) reading.refresh();
           }}
-          changed={(removed, message = memberText.changed) => {
+          changed={(removed, admin) => {
             closeSelection(removed);
-            changeRoster(message);
+            changeRoster(memberText.changed, admin);
+          }}
+          ineligible={() => {
+            closeSelection();
+            changeRoster(memberText.notApplied);
           }}
           sessionIssue={sessionIssue}
         />

@@ -375,6 +375,90 @@ test("keeps keyboard focus on a demoted member after the roster reorders", async
   expect(document.activeElement).toBe(action);
 });
 
+test("follows a demoted member onto the next signed roster page", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  const admins = Array.from({ length: 100 }, (_, index) => ({
+    ...member(`admin${index}`),
+    schemeAdmin: true,
+  }));
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  read
+    .mockResolvedValueOnce({
+      members: [{ ...ada, schemeAdmin: true }, ...admins.slice(0, 99)],
+      nextPage: 1,
+    })
+    .mockResolvedValueOnce({ members: admins, nextPage: 1 })
+    .mockResolvedValueOnce({ members: [ada], nextPage: null });
+  members.mockResolvedValue({ kind: "applied" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("ada Example");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  const action = screen.getByRole("button", {
+    name: "Actions for ada Example",
+  });
+  action.focus();
+  fireEvent.click(action);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove channel admin role" }),
+  );
+  await waitFor(() => {
+    const last = screen.getAllByRole("listitem").at(-1);
+    if (!last) throw Error("Missing last channel member");
+    expect(last?.textContent).toContain("ada Example");
+    expect(within(last).queryByText("Admin")).toBeNull();
+  });
+  expect(document.activeElement).toBe(action);
+  expect(read.mock.calls.map(([, query]) => query)).toEqual([
+    { kind: "page", page: 0 },
+    { kind: "page", page: 0 },
+    { kind: "page", page: 1 },
+  ]);
+});
+
+test("retains a member's independent removal action after a role refusal", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  read
+    .mockResolvedValueOnce({ members: [ada, lin], nextPage: null })
+    .mockResolvedValueOnce({ members: [lin], nextPage: null });
+  members
+    .mockResolvedValueOnce({
+      kind: "refused",
+      refusal: { status: 403, code: "fixture_refusal", message: "Forbidden" },
+    })
+    .mockResolvedValueOnce({ kind: "applied" });
+  const view = render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("ada Example");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Make channel admin" }));
+  await screen.findByRole("button", { name: "Try again" });
+  view.rerender(
+    <ChannelMembersPanel {...props} management={{ ...api, roles: false }} />,
+  );
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Remove from channel" }));
+  const confirmation = await screen.findByRole("dialog", {
+    name: "Remove from channel?",
+  });
+  expect(within(confirmation).queryByRole("status")).toBeNull();
+  fireEvent.click(within(confirmation).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(screen.queryByText("ada Example")).toBeNull());
+  expect(members.mock.calls.map(([, action]) => action)).toEqual([
+    { kind: "role", admin: true },
+    { kind: "remove" },
+  ]);
+});
+
 test.each([
   [{ defaultChannel: true }, "lin", "build"],
   [{ groupConstrained: true }, "build", "lin"],

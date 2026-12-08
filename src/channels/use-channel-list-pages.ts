@@ -17,10 +17,12 @@ import {
 import { workspaceFailure } from "./workspace-data.ts";
 
 type Status = "loading" | "ready" | "failed" | "denied";
+type PageTarget = { id: string; direction: "earlier" | "later" };
 type Read = {
   kind: "first" | "refresh" | "edge";
   pages: readonly number[];
   retry?: boolean;
+  follow?: PageTarget;
 };
 type State<Row> = {
   status: Status;
@@ -126,6 +128,34 @@ export function useChannelListPages<Row>({
           received.push(next);
           if (next.next === null) break;
         }
+        const follow = attempt.follow;
+        if (
+          follow &&
+          !received.some(({ rows }) =>
+            rows.some((row) => id(row) === follow.id),
+          )
+        ) {
+          const earlier = follow.direction === "earlier";
+          let page = earlier
+            ? received[0].page - 1
+            : received[received.length - 1].next;
+          while (page !== null && page >= 0) {
+            const result = await read(page, signal);
+            signal.throwIfAborted();
+            if (result.rows.some((row) => id(row) === follow.id)) {
+              const edge = earlier
+                ? received[0]
+                : received[received.length - 1];
+              if (earlier && result.next === edge.page)
+                received.unshift(result);
+              else if (!earlier && result.page === edge.next)
+                received.push(result);
+              else received.splice(0, received.length, result);
+              break;
+            }
+            page = earlier ? page - 1 : result.next;
+          }
+        }
         const last = received[received.length - 1];
         const end = last.next === null ? last.page : null;
         if (end !== null) {
@@ -186,7 +216,7 @@ export function useChannelListPages<Row>({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [request, online, history, channelId, query]);
+  }, [request, online, history, channelId, query, id]);
 
   const rows = useMemo(() => pageRows(state.pages, id), [state.pages, id]);
   const first = state.pages[0]?.page ?? 0;
@@ -203,13 +233,14 @@ export function useChannelListPages<Row>({
         : old,
     );
   }
-  function refresh() {
+  function refresh(follow?: PageTarget) {
     setState((old) => ({
       ...old,
       status: "loading",
       request: {
         kind: "refresh",
         pages: old.pages.length ? old.pages.map(({ page }) => page) : [0],
+        follow,
       },
     }));
   }

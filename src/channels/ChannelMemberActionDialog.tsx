@@ -25,6 +25,7 @@ export function ChannelMemberActionDialog({
   compact,
   close,
   changed,
+  ineligible,
   sessionIssue,
 }: {
   account: Pick<
@@ -43,7 +44,8 @@ export function ChannelMemberActionDialog({
   origin: HTMLButtonElement;
   compact: boolean;
   close: (refresh?: boolean) => void;
-  changed: (removed: boolean, message?: string) => void;
+  changed: (removed: boolean, admin?: boolean) => void;
+  ineligible: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const title = useId();
@@ -96,14 +98,21 @@ export function ChannelMemberActionDialog({
               observed.admin === target.admin;
         setHold(false);
         if (done || observed.kind === "absent")
-          changed(observed.kind === "absent");
+          changed(
+            observed.kind === "absent",
+            target.kind === "role" && done ? target.admin : undefined,
+          );
         else setStatus(t.notApplied);
         return;
       }
       const result = await account.changeChannelMember(address, target, signal);
       signal.throwIfAborted();
-      if (result.kind === "applied") changed(target.kind === "remove");
-      else if (result.kind === "ineligible") changed(false, t.notApplied);
+      if (result.kind === "applied")
+        changed(
+          target.kind === "remove",
+          target.kind === "role" ? target.admin : undefined,
+        );
+      else if (result.kind === "ineligible") ineligible();
       else if (result.kind === "unconfirmed") {
         setHold(true);
         setStatus(t.unconfirmed);
@@ -154,13 +163,16 @@ export function ChannelMemberActionDialog({
             onClick={() => void apply(action ?? role)}
           />
         )}
-        {!action && canRemove && (
+        {!busy && !hold && canRemove && (
           <SidebarMenuItem
             icon="trash"
             label={t.remove}
             disabled={!online}
             destructive
-            onClick={() => setAction({ kind: "remove" })}
+            onClick={() => {
+              setStatus("");
+              setAction({ kind: "remove" });
+            }}
           />
         )}
         {status && (
