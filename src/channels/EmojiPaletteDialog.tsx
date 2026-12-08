@@ -46,7 +46,11 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
   const lowerEdge = footer
     ? Math.min(bottom, footer.getBoundingClientRect().top)
     : bottom;
-  const below = lowerEdge - bounds.bottom - margin - gap;
+  const heading = form?.closest("dialog")?.querySelector(":scope > header");
+  const belowStart = heading
+    ? Math.max(bounds.bottom, heading.getBoundingClientRect().bottom)
+    : bounds.bottom;
+  const below = lowerEdge - belowStart - margin - gap;
   const maxHeight = Math.min(370, Math.max(0, height - 2 * margin));
   const up = above >= maxHeight || above >= below;
   // A short viewport fits a usable grid alongside the trigger.
@@ -57,15 +61,17 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
   let start = bounds.left;
   let end = right - margin;
   if (form && (side || up)) {
-    const buttons = anchor
-      .closest("dialog")
-      ?.querySelectorAll(":scope > header button");
+    const buttons = heading?.querySelectorAll("button");
     const back = buttons?.item(0);
     const close = buttons?.item(1);
     if (back) start = Math.max(start, back.getBoundingClientRect().right + gap);
     if (close) end = Math.min(end, close.getBoundingClientRect().left - gap);
   }
-  if (side) start = Math.max(start, bounds.right + gap);
+  if (side) {
+    start = Math.max(start, bounds.right + gap);
+    const field = anchor.parentElement?.querySelector("input");
+    if (field) end = Math.min(end, field.getBoundingClientRect().right - 44);
+  }
   const expiry =
     (side || !up) && form?.querySelector(".window-select__trigger");
   if (expiry) end = Math.min(end, expiry.getBoundingClientRect().right - 44);
@@ -80,7 +86,7 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
     ? Math.min(bounds.top, lowerEdge - margin - paneHeight)
     : up
       ? bounds.top - paneHeight - gap
-      : bounds.bottom + gap;
+      : belowStart + gap;
   modal.style.width = `${paneWidth}px`;
   modal.style.height = `${paneHeight}px`;
   modal.style.left = `${Math.max(left + margin, Math.min(x, right - paneWidth - margin))}px`;
