@@ -48,6 +48,7 @@ function VideoPlayer({
   const player = useRef<HTMLVideoElement>(null);
   const text = attachmentCopy[language];
   useEffect(() => {
+    if (!active) return;
     const request = new AbortController();
     setSource(undefined);
     setFailed(false);
@@ -64,7 +65,7 @@ function VideoPlayer({
       },
     );
     return () => request.abort();
-  }, [open, postId, fileId, mime, workspace, online, onPresent]);
+  }, [active, open, postId, fileId, mime, workspace, online, onPresent]);
 
   useEffect(() => {
     const video = player.current;
@@ -92,19 +93,22 @@ function VideoPlayer({
           </button>
         </div>
       ) : source ? (
-        <div className="media-video-frame">
+        <div className="media-video-frame" inert={!active || undefined}>
           {/* biome-ignore lint/a11y/useMediaCaption: An uploaded video has no application-provided caption track. */}
           <video
             ref={player}
             src={source}
-            controls
+            controls={active}
             playsInline
             preload="metadata"
             controlsList="nodownload noplaybackrate"
             disablePictureInPicture
             aria-label={name}
-            onLoadedMetadata={() => onPresent?.()}
+            onLoadedMetadata={() => {
+              if (active) onPresent?.();
+            }}
             onError={() => {
+              if (!active) return;
               setFailed(true);
               onPresent?.(true);
             }}

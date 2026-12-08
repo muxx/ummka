@@ -476,7 +476,7 @@ export function AttachmentPreview({
     signal: AbortSignal,
   ) => Promise<{ file: PublishedFile; postId: string | null } | null>;
   showMessage?: (postId: string, button: HTMLButtonElement) => void;
-  file: PublishedFile;
+  file: PublishedFile & { postId?: string | null };
   authorName?: string;
   fallback: string;
   language: EntryLanguage;
@@ -504,11 +504,14 @@ export function AttachmentPreview({
   const { online, activeScope } = window;
   const known = postId !== undefined && hasDetails(file);
   const [cachedDescriptor, setCachedDescriptor] = useState<{
-    file: PublishedFile;
+    file: PublishedFile & { postId?: string | null };
     postId: string | null;
   } | null>(() =>
-    !online && !known && file.hasPreviewImage && !file.archived
-      ? { file, postId: null }
+    !online &&
+    !known &&
+    !file.archived &&
+    (file.hasPreviewImage || (file.postId && videoMime(file)))
+      ? { file, postId: file.postId ?? null }
       : null,
   );
   const [cachedAccessRevoked, setCachedAccessRevoked] = useState(false);
