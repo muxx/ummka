@@ -515,7 +515,7 @@ export function ComposerEmojiPicker({
             }),
           }))
         : [];
-    return [
+    const sections = [
       {
         id: "recent",
         title: text.recent,
@@ -530,7 +530,23 @@ export function ComposerEmojiPicker({
       },
       ...standard,
     ];
-  }, [browseTail, browsingEntries, local, recent, server.denied, text, tone]);
+    // A status picker with no history or custom emoji opens directly on usable cells.
+    return anchored
+      ? sections
+          .filter((section) => section.id !== "recent" || history.length > 0)
+          .filter((section) => section.id !== "custom" || !customEmpty)
+      : sections;
+  }, [
+    anchored,
+    browseTail,
+    browsingEntries,
+    customEmpty,
+    local,
+    recent,
+    server.denied,
+    text,
+    tone,
+  ]);
 
   const filtered = useMemo<readonly EmojiGridGroup[]>(() => {
     if (!term) return [];

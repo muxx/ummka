@@ -371,6 +371,15 @@ export function OwnCustomStatusEditor({
         if (event.target !== event.currentTarget)
           dismissOutsidePalette(event.target);
       }}
+      onFocusCapture={(event) => {
+        if (document.documentElement.hasAttribute("data-keyboard-navigation"))
+          dismissOutsidePalette(event.target);
+        if (
+          submittedFocus.current &&
+          document.activeElement !== submittedFocus.current.button
+        )
+          submittedFocus.current = null;
+      }}
       onCancel={(event) => {
         event.preventDefault();
         back();
@@ -386,15 +395,6 @@ export function OwnCustomStatusEditor({
       />
       <form
         className="modal-form"
-        onFocusCapture={(event) => {
-          if (document.documentElement.hasAttribute("data-keyboard-navigation"))
-            dismissOutsidePalette(event.target);
-          if (
-            submittedFocus.current &&
-            document.activeElement !== submittedFocus.current.button
-          )
-            submittedFocus.current = null;
-        }}
         onSubmit={(event) => {
           event.preventDefault();
           save();
@@ -491,29 +491,6 @@ export function OwnCustomStatusEditor({
               </span>
             </small>
           )}
-          <div
-            className="own-status-palette-host"
-            id={id + "-palette"}
-            ref={paletteHost}
-          >
-            {picker && editable && (
-              <ComposerEmojiPicker
-                anchored
-                title={c.emoji}
-                account={workspace.connection}
-                anchor={picker.button}
-                keyboard={picker.keyboard}
-                language={language}
-                online={workspace.online}
-                close={(choice) => {
-                  setPicker(undefined);
-                  if (choice) set({ emoji: choice.reference.name });
-                  picker.button.focus({ preventScroll: true });
-                  return Boolean(choice);
-                }}
-              />
-            )}
-          </div>
           {has ? (
             <>
               <WindowSelect<Draft["when"]>
@@ -675,6 +652,29 @@ export function OwnCustomStatusEditor({
           </div>
         </footer>
       </form>
+      <div
+        className="own-status-palette-host"
+        id={id + "-palette"}
+        ref={paletteHost}
+      >
+        {picker && editable && (
+          <ComposerEmojiPicker
+            anchored
+            title={c.emoji}
+            account={workspace.connection}
+            anchor={picker.button}
+            keyboard={picker.keyboard}
+            language={language}
+            online={workspace.online}
+            close={(choice) => {
+              setPicker(undefined);
+              if (choice) set({ emoji: choice.reference.name });
+              picker.button.focus({ preventScroll: true });
+              return Boolean(choice);
+            }}
+          />
+        )}
+      </div>
     </WindowDialog>
   );
 }

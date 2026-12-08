@@ -51,7 +51,7 @@ function Scene({
   );
 }
 
-test("the floating picker stays in its form and claims Back before the editor", () => {
+test("the floating picker stays in the editor and claims Back before the editor", () => {
   const owner = document.createElement("dialog");
   const anchor = document.createElement("button");
   const field = document.createElement("input");

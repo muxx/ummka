@@ -268,9 +268,12 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
   const palette = await form.findByRole("group", { name: "Choose emoji" });
   if (
     document.querySelectorAll("dialog[open]").length !== 1 ||
-    !palette.closest("form")
+    palette.closest("form") ||
+    palette.closest("dialog") !== trigger.closest("dialog")
   )
-    throw Error("Status emoji picker must stay inside the form");
+    throw Error(
+      "Status emoji search must stay in the editor without submitting its form",
+    );
   if (JSON.stringify(geometry()) !== before)
     throw Error("The floating palette moved the status form");
   for (const action of [
