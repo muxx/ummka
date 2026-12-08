@@ -520,7 +520,7 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
     const dismiss = page.getByRole("button", { name: "Don’t open this link" });
     const notice = reason.closest(".workspace-feedback");
     const compact = window.matchMedia(
-      "(min-width: 741px) and (hover: hover) and (pointer: fine)",
+      "(min-width: 741px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse))",
     ).matches;
     if (
       !notice ||
@@ -736,6 +736,47 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
     `.thread-feed [data-post-id="${systemReply}"]`,
   );
   if (!bookmarkReply) throw Error("The focused reply is missing");
+  const inlineRefusal = within(bookmarkReply).getByRole("link", {
+    name: "Unsupported inline link",
+  });
+  inlineRefusal.scrollIntoView({ block: "center" });
+  inlineRefusal.focus({ preventScroll: true });
+  const workspaceBeforeInlineNotice = workspaceBottoms().join();
+  inlineRefusal.click();
+  const inlineDismiss = await page.findByRole("button", {
+    name: "Don’t open this link",
+  });
+  const editor = page.getByRole("textbox", { name: "Reply in thread…" });
+  const composer = editor.closest<HTMLElement>(".draft-wrap");
+  const inlineNotice = inlineDismiss.closest(".workspace-feedback");
+  if (!composer || !inlineNotice) throw Error("Missing inline notice layout");
+  const formatting = within(composer).getByRole("button", {
+    name: "Formatting",
+  });
+  function reachable(element: Element) {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    return element.contains(
+      document.elementFromPoint(left + width / 2, top + height / 2),
+    );
+  }
+  if (
+    inlineNotice.getBoundingClientRect().bottom >
+      composer.getBoundingClientRect().top ||
+    workspaceBottoms().join() !== workspaceBeforeInlineNotice ||
+    !reachable(editor) ||
+    !reachable(formatting) ||
+    !reachable(inlineDismiss) ||
+    (matchMedia("(any-pointer: coarse)").matches &&
+      inlineDismiss.getBoundingClientRect().height < 44)
+  )
+    throw Error(
+      "The inline link error blocked the reply composer or its actions",
+    );
+  inlineDismiss.click();
+  await waitFor(() => {
+    if (document.activeElement !== inlineRefusal)
+      throw Error("Dismissing the inline link error lost its source");
+  });
   const linkedChannel = within(bookmarkReply).getByRole("link", {
     name: "~Design",
   });

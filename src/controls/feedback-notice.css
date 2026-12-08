@@ -13,11 +13,15 @@
   );
 }
 .workspace-feedback {
+  --feedback-stack-bottom: max(
+    var(--feedback-bottom),
+    var(--actionable-feedback-inset, 0px)
+  );
   position: fixed;
   z-index: 2;
   left: 50%;
   transform: translateX(-50%);
-  bottom: var(--feedback-bottom);
+  bottom: var(--feedback-stack-bottom);
   pointer-events: none;
 }
 .workspace-feedback {
@@ -67,7 +71,10 @@
 }
 /* Keep a short result above the persistent actions while both are present. */
 .workspace-feedback:not([data-actionable]) {
-  bottom: calc(var(--feedback-bottom) + var(--actionable-feedback-offset, 0px));
+  bottom: calc(
+    var(--feedback-stack-bottom) +
+    var(--actionable-feedback-offset, 0px)
+  );
 }
 .workspace-feedback[data-actionable] {
   z-index: 4;
@@ -107,7 +114,9 @@
   flex-basis: auto;
   padding-block: 8px;
 }
-@media (min-width: 741px) and (hover: hover) and (pointer: fine) {
+@media (min-width: 741px) and (hover: hover) and (pointer: fine) and (
+    not (any-pointer: coarse)
+  ) {
   .workspace-feedback[data-overlay] button {
     min-height: 32px;
   }

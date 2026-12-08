@@ -751,7 +751,7 @@ export async function respondToWorkspace(
     update_at: 561,
     message: systemLinks
       ? [
-          "Discuss this in ~design.",
+          "Discuss this in ~design. [Unsupported inline link](/system-post-check/browser/messages/@alice)",
           "",
           "| Destination |",
           "| :- |",

@@ -943,6 +943,7 @@ export function useSystemPermalink(
         actions={actions()}
         role={role}
         reserveSpace={!source}
+        above={source ? ".channels-panes .draft-wrap" : undefined}
       >
         {content}
       </FeedbackNotice>
