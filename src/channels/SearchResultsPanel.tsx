@@ -336,6 +336,7 @@ export function SearchResultsPanel({
   );
   return (
     <aside
+      id="workspace-search-results"
       className="search-results-pane"
       aria-labelledby={id}
       onFocusCapture={rememberRow}

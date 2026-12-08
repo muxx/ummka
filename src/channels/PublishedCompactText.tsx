@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { PublishedHashtag } from "./PublishedHashtag.tsx";
 import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
 import { PublishedMention, PublishedMentionText } from "./PublishedMention.tsx";
 import { PublishedPostLink } from "./PublishedPostLink.tsx";
@@ -60,6 +61,10 @@ export function PublishedCompactText({
             literal={run.token.text}
           />
         </span>
+      );
+    } else if (interactive && run.token?.kind === "hashtag") {
+      child = (
+        <PublishedHashtag tag={run.token.text}>{run.text}</PublishedHashtag>
       );
     } else if (resolveMentions && run.token?.kind === "mention") {
       child = interactive ? (

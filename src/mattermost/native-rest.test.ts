@@ -4994,6 +4994,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
               CollapsedThreads: "always_on",
               EnableFileAttachments: "true",
               EnableFileSearch: "false",
+              MinimumHashtagLength: "5",
               EnableMobileFileUpload: mobile,
               MaxFileSize: limit,
               WebsocketURL: "",
@@ -5057,6 +5058,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
         account.refreshWorkspaceServerPolicy(undefined, onRoute),
       ).resolves.toBe(true);
       const { server } = await account.readWorkspaceSettings();
+      expect(server?.minimumHashtagLength).toBe(5);
       const kind = !bytes
         ? "unknown"
         : platform === "android" && flag === "false"

@@ -1,4 +1,5 @@
 import {
+  type ComponentPropsWithoutRef,
   createContext,
   type MouseEvent,
   type ReactNode,
@@ -27,6 +28,31 @@ export const PublishedLinkNavigation = createContext<{
   ) => void;
 } | null>(null);
 
+export function PublishedInlineLink({
+  onOpen,
+  href,
+  ...props
+}: ComponentPropsWithoutRef<"a"> & {
+  href: string;
+  onOpen: (origin: HTMLAnchorElement) => void;
+}) {
+  const activate = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onOpen(event.currentTarget);
+  };
+  return (
+    <a
+      {...props}
+      href={href}
+      onClick={activate}
+      onAuxClick={(event) => {
+        if (event.button === 1) activate(event);
+      }}
+    />
+  );
+}
+
 export function PublishedPostLink({
   target,
   label,
@@ -45,26 +71,21 @@ export function PublishedPostLink({
   const navigation = useContext(PublishedLinkNavigation);
   const href = publishedLinkHref(target, navigation?.serverUrl);
   if (!href || !navigation) return children;
-  const open = (event: MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const origin = prepareOrigin ? prepareOrigin() : event.currentTarget;
+  const open = (anchor: HTMLAnchorElement) => {
+    const origin = prepareOrigin ? prepareOrigin() : anchor;
     if (origin) navigation.open(href, origin);
   };
   return (
-    <a
+    <PublishedInlineLink
       href={href}
       className={className}
       aria-description={description}
       data-tooltip={description}
       data-published-link=""
       data-published-link-label={label}
-      onClick={open}
-      onAuxClick={(event) => {
-        if (event.button === 1) open(event);
-      }}
+      onOpen={open}
     >
       {children}
-    </a>
+    </PublishedInlineLink>
   );
 }

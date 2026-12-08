@@ -594,6 +594,14 @@ export function useWorkspaceSearch(
         terms: `in:${searchChannelValue(room)} `,
       });
     },
+    fromHashtag(terms: string) {
+      setCollapsed(false);
+      navigation.showResults?.();
+      void run(
+        { terms, scope: team, kind: "posts" },
+        { owner: "results", removed: [] },
+      );
+    },
     async fromCommand(
       terms: string,
       origin: AbortSignal,

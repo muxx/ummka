@@ -6862,3 +6862,58 @@ test.each(["Escape", "Collapse"])(
     expect(account.readPostSearchPage).toHaveBeenCalledOnce();
   },
 );
+
+test("opens an exact current-team message search from a channel's Markdown topic and purpose", async () => {
+  resizeWorkspace(1180);
+  const { account } = fixture({
+    homeHeader: "Тема #Релиз и #ab",
+    homePurpose: "План #Этап-2",
+  });
+  const tag = await screen.findByRole("link", { name: "#Релиз" });
+  expect(screen.queryByRole("link", { name: "#ab" })).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: /About this channel · Тема/ }),
+  );
+  const about = within(
+    await screen.findByRole("complementary", { name: "About this channel" }),
+  );
+  fireEvent.click(about.getByRole("link", { name: "#Этап-2" }));
+  const results = within(
+    await screen.findByRole("complementary", { name: "Search results" }),
+  );
+  await results.findByRole("button", { name: "Search root snippet" });
+  expect(
+    screen.queryByRole("complementary", { name: "About this channel" }),
+  ).toBeNull();
+  fireEvent.click(results.getByRole("button", { name: "Files" }));
+  await results.findByRole("button", {
+    name: "Show message with file first.pdf",
+  });
+  fireEvent.click(await results.findByRole("button", { name: /^Search in / }));
+  fireEvent.click(
+    within(screen.getByRole("listbox", { name: "Search in" })).getByRole(
+      "option",
+      { name: "Summer" },
+    ),
+  );
+  await waitFor(() =>
+    expect(account.readFileSearchPage.mock.calls.at(-1)?.[0].teamId).toBe(
+      summer,
+    ),
+  );
+  account.readFileSearchPage.mockClear();
+  fireEvent.click(tag);
+  await waitFor(() =>
+    expect(
+      account.readPostSearchPage.mock.calls.map(([q]) => [
+        q.teamId,
+        q.terms,
+        q.page,
+      ]),
+    ).toEqual([
+      [winter, "#Этап-2", 0],
+      [winter, "#Релиз", 0],
+    ]),
+  );
+  expect(account.readFileSearchPage).not.toHaveBeenCalled();
+});

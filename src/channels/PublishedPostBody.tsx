@@ -26,6 +26,7 @@ import {
   useVisibleCardImages,
 } from "./PublishedCardImages.tsx";
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
+import { PublishedHashtag } from "./PublishedHashtag.tsx";
 import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
 import {
   type MentionProfiles,
@@ -146,6 +147,12 @@ function inlineNode(
   switch (node.kind) {
     case "text":
       return bodyText(node.text, clipText);
+    case "hashtag":
+      return (
+        <PublishedHashtag tag={node.text}>
+          {bodyText(node.text, clipText)}
+        </PublishedHashtag>
+      );
     case "mention":
       return <PublishedMention node={node} locale={locale} />;
     case "emoji":

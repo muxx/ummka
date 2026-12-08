@@ -81,6 +81,7 @@ export function loadWorkspaceConfiguration(
           "CollapsedThreads",
           "RestrictDirectMessage",
           "EnableCrossTeamSearch",
+          "MinimumHashtagLength",
           "EnableFileSearch",
           "ExperimentalViewArchivedChannels",
           "DelayChannelAutocomplete",

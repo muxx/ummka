@@ -19,6 +19,7 @@ type Destination = ReturnType<typeof publishedLinkTarget>;
 export type PublishedInline =
   | { kind: "text" | "code"; text: string }
   | { kind: "emoji"; name: string; text: string }
+  | { kind: "hashtag"; text: string }
   | { kind: "mention"; handle: string; text: string }
   | { kind: "imageDescription"; text: string; target: Destination }
   | { kind: "linkLabel"; children: PublishedInline[]; target: Destination }
@@ -60,7 +61,7 @@ const channelMentionEnd = new RegExp(
   "u",
 );
 const authoredPattern = new RegExp(
-  `${emojiShortcodePattern.source}|${authoredMention.source}|~(${channelNameCharacter}+)`,
+  `${emojiShortcodePattern.source}|${authoredMention.source}|~(${channelNameCharacter}+)|(#\\p{L}[\\p{L}\\d._-]*[\\p{L}\\d])`,
   "gu",
 );
 
@@ -131,12 +132,26 @@ function appendAuthoredText(
     1: emoji,
     2: handle,
     3: channel,
+    4: hashtag,
     index,
   } of source.matchAll(authoredPattern)) {
+    if (
+      hashtag &&
+      source[index - 1] === "&" &&
+      /^#x[0-9a-f]+;/iu.test(source.slice(index))
+    )
+      continue;
     append(source.slice(start, index));
     start = index + text.length;
     const previous = nodes.at(-1);
     const prefix = previous?.kind === "text" ? previous.text : "";
+    if (hashtag) {
+      const before = source[index - 1] ?? authoredPrefix.at(-1) ?? "";
+      if (!insideLink && !/\w/u.test(before) && !inQuotedEmail(index))
+        nodes.push({ kind: "hashtag", text });
+      else append(text);
+      continue;
+    }
     if (channel) {
       const link =
         channelMentions &&
@@ -505,7 +520,11 @@ export function publishedHeadingDocument(message: string): PublishedInline[] {
             { kind: "text", text: text(publishedInlineText(node.children)) },
           ],
         });
-      } else if (node.kind === "mention" || node.kind === "emoji")
+      } else if (
+        node.kind === "mention" ||
+        node.kind === "emoji" ||
+        node.kind === "hashtag"
+      )
         heading.push(node);
       else if ("children" in node) readInlines(node.children);
       else

@@ -574,3 +574,36 @@ test("distinguishes escaped and structural pipes in a long row without changing 
     paragraph(text("After")),
   ]);
 });
+
+test("projects authored Mattermost hashtags without swallowing punctuation or other Markdown", () => {
+  const tag = (text: string) => ({ kind: "hashtag", text });
+  expect(doc("(#Релиз_2.я-3!)/#東京. word#hidden #123 #a")).toEqual([
+    paragraph(
+      text("("),
+      tag("#Релиз_2.я-3"),
+      text("!)/"),
+      tag("#東京"),
+      text(". word#hidden #123 #a"),
+    ),
+  ]);
+  expect(
+    doc("**#Tag** \\#escaped `#code` [#label](https://example.test/#fragment)"),
+  ).toEqual([
+    paragraph(
+      { kind: "strong", children: [tag("#Tag")] },
+      text(" #escaped "),
+      { kind: "code", text: "#code" },
+      text(" "),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.test/#fragment" },
+        children: [text("#label")],
+      },
+    ),
+  ]);
+  expect(publishedHeadingDocument("План #Релиз.")).toEqual([
+    text("План "),
+    tag("#Релиз"),
+    text("."),
+  ]);
+});

@@ -161,6 +161,7 @@ import {
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
 import { PublishedEmojiAccount } from "./PublishedCustomEmoji.tsx";
+import { HashtagSearch } from "./PublishedHashtag.tsx";
 import {
   type MentionProfiles,
   PublishedMentionProfiles,
@@ -6942,7 +6943,7 @@ export function ChannelsWorkspace({
       )}
     </div>
   );
-  return (
+  const view = (
     <ProfileAvatars account={connection} online={online}>
       <ProfileCardSettings
         value={{ workspace, readerZone: own?.timeZone, statusProfiles }}
@@ -7029,5 +7030,15 @@ export function ChannelsWorkspace({
         </PublishedMentionProfiles>
       </ProfileCardSettings>
     </ProfileAvatars>
+  );
+  return (
+    <HashtagSearch
+      value={{
+        minimumLength: policy.server.value?.minimumHashtagLength ?? 3,
+        open: search.fromHashtag,
+      }}
+    >
+      {view}
+    </HashtagSearch>
   );
 }
