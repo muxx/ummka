@@ -18501,6 +18501,7 @@ test("personal channel events refresh the signed sidebar even while only the Thr
     expect.any(Function),
     expect.any(Function),
     expect.any(Function),
+    undefined, // The Threads list has no open channel membership to confirm.
   );
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
