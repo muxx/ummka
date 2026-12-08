@@ -3362,7 +3362,7 @@ export function ChannelsWorkspace({
   );
   const reserveSignedChannelPage = useEffectEvent(
     (rows: readonly ChannelPostChange[], order?: readonly string[]) => {
-      channelVisit.confirmPosts(rows);
+      channelVisit.confirmPosts(rows, userId);
       const before = timeline.getSnapshot().page;
       if (!before) return;
       const { removed, forward } = signedChannelPage(rows, order);
@@ -3748,7 +3748,7 @@ export function ChannelsWorkspace({
           if (post.kind === "deleted")
             channelVisit.cancelPost(post.channelId, post.postId);
           else if (!settings.collapsedThreads || !post.rootId)
-            channelVisit.awaitPost(post.channelId, post.postId);
+            channelVisit.awaitPost(post.channelId, post.postId, post.rootId);
         }
         if (notice.kind === "followedThreadsChanged" || notice.deletedReply)
           inbox.refreshAfterActivity();

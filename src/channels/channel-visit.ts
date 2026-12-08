@@ -18,6 +18,42 @@ import { workspaceFailure } from "./workspace-data.ts";
 type View = Pick<WorkspaceConnection, "recordChannelVisit">;
 type Receipt = (receipt: ChannelVisitReceipt | null, error?: unknown) => void;
 
+// Mattermost Web's IGNORE_POST_TYPES; an add directed at this account is visible activity.
+const ignoredVisitTypes = new Set([
+  "system_add_remove",
+  "system_add_to_channel",
+  "system_channel_deleted",
+  "system_channel_restored",
+  "system_join_leave",
+  "system_join_channel",
+  "system_leave_channel",
+  "system_remove_from_channel",
+  "system_join_team",
+  "system_leave_team",
+  "system_add_to_team",
+  "system_remove_from_team",
+]);
+
+type VisitPost = {
+  userId: string;
+  type: string;
+  fromWebhook?: boolean;
+  channelEvent?: { kind: string; memberId?: string };
+};
+function renewsChannelVisit(post: VisitPost, userId: string) {
+  if (ignoredVisitTypes.has(post.type))
+    return (
+      post.type === "system_add_to_channel" &&
+      post.channelEvent?.kind === "member" &&
+      post.channelEvent.memberId === userId
+    );
+  return (
+    post.userId !== userId ||
+    post.type.startsWith("system_") ||
+    post.fromWebhook === true
+  );
+}
+
 // Mattermost records the current channel on the session. A delayed write for
 // the previous route must settle before the next write is dispatched.
 export function channelVisitQueue(account: View) {
@@ -26,6 +62,7 @@ export function channelVisitQueue(account: View) {
   const writes = new Map<Promise<void>, ReadonlySet<Key>>();
   let intended: string | null = null;
   let active: string | null = null;
+  let pendingSelection: string | null = null;
   let generation = 0;
   function afterPending<T>(operation: () => Promise<T>, keys?: readonly Key[]) {
     const earlier = [...writes]
@@ -141,15 +178,22 @@ export function channelVisitQueue(account: View) {
         withdrawVisit = undefined;
         generation++;
         intended = null;
+        pendingSelection = null;
         return;
       }
       if (consumeConfirmedPost) {
         // A delivery can complete after navigation or a manual unread.
         if (!channel || (intended !== null && intended !== target)) return;
+        if (pendingSelection === target) {
+          // The user's pending selection already covers posts received before it starts.
+          consumeConfirmedPost();
+          return;
+        }
       } else if (intended === target && (channel !== null || active === null)) {
         return;
       }
       intended = target;
+      pendingSelection = consumeConfirmedPost ? null : target;
       const request = ++generation;
       withdrawVisit?.();
       void schedule(
@@ -157,6 +201,7 @@ export function channelVisitQueue(account: View) {
         async () => {
           if (generation !== request || (channel === null && active === null))
             return;
+          pendingSelection = null;
           if (consumeConfirmedPost && !consumeConfirmedPost()) return;
           // A lost response can still have changed the server's active channel.
           if (channel !== null) active = channel;
@@ -261,7 +306,7 @@ export function useChannelVisit(
       account,
       held: false,
       pending: false,
-      awaitingPost: null as string | null,
+      awaitingPost: null as { id: string; rootId: string | null } | null,
       remoteUnreadAt: null as number | null,
     }),
     [channel, teamId, account],
@@ -453,35 +498,49 @@ export function useChannelVisit(
     },
     // viewChannel acknowledges the whole channel. One awaited ID is enough
     // to connect its newest delivery to a readable row, even on a later page.
-    awaitPost(channelId: string, postId: string) {
-      if (canViewPost(channelId)) scope.awaitingPost = postId;
+    awaitPost(channelId: string, postId: string, rootId: string | null = null) {
+      if (canViewPost(channelId)) scope.awaitingPost = { id: postId, rootId };
     },
     cancelPost(channelId: string, postId: string) {
       if (
         current.current === scope &&
         channel === channelId &&
-        scope.awaitingPost === postId
+        (scope.awaitingPost?.id === postId ||
+          scope.awaitingPost?.rootId === postId)
       )
         scope.awaitingPost = null;
     },
     confirmPosts(
-      rows: readonly {
-        id: string;
-        kind: "save" | "remove";
-        cachedProjection?: true;
-      }[],
+      rows: readonly (
+        | { id: string; kind: "remove" }
+        | ({ id: string; kind: "save"; cachedProjection?: true } & VisitPost)
+      )[],
+      userId: string,
     ) {
       const expected = scope.awaitingPost;
       if (!expected) return;
-      if (rows.some((row) => row.id === expected && row.kind === "remove"))
-        scope.awaitingPost = null;
-      else if (
+      if (
         rows.some(
           (row) =>
-            row.id === expected && row.kind === "save" && !row.cachedProjection,
+            row.kind === "remove" &&
+            (row.id === expected.id || row.id === expected.rootId),
         )
       ) {
-        if (!channel || !canViewPost(channel)) {
+        scope.awaitingPost = null;
+        return;
+      }
+      const row = rows.find(
+        (row) =>
+          row.id === expected.id &&
+          row.kind === "save" &&
+          !row.cachedProjection,
+      );
+      if (row?.kind === "save") {
+        if (
+          !channel ||
+          !canViewPost(channel) ||
+          !renewsChannelVisit(row, userId)
+        ) {
           scope.awaitingPost = null;
           return;
         }
