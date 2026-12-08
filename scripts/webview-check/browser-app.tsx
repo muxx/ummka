@@ -404,9 +404,6 @@ async function checkBrowserWorkspace(
   await fixtureStep("browser-own-profile-editor", () =>
     checkOwnProfileEditor(host, townDraft, controlPort),
   );
-  await fixtureStep("browser-custom-status-editor", () =>
-    checkCustomStatusEditor(host, controlPort),
-  );
   await fixtureStep("browser-account-notifications", () =>
     checkAccountNotifications(host, townDraft, controlPort),
   );
@@ -1067,6 +1064,10 @@ export async function checkBrowserApp(server: string, controlPort: string) {
       "browser-workspace-back",
       () => verifyWorkspaceBack(host, controlPort, townActions, townDraft),
       90_000,
+    );
+    // Exercise the composer's cold catalog before the status picker shares it.
+    await fixtureStep("browser-custom-status-editor", () =>
+      checkCustomStatusEditor(host, controlPort),
     );
     await fixtureStep(
       "browser-thread-reply",

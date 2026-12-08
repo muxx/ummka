@@ -75,7 +75,9 @@
 .composer-emoji-search:focus-within {
   border-color: var(--focus);
 }
-.composer-emoji-search > input {
+.composer-emoji-picker .composer-emoji-search > input {
+  min-height: 0;
+  width: 0;
   flex: 1;
   min-inline-size: 0;
   padding: 7px 0;
@@ -409,6 +411,7 @@
 }
 .composer-emoji-tones {
   display: flex;
+  flex-wrap: wrap;
   inline-size: 100%;
   align-items: center;
   justify-content: space-between;

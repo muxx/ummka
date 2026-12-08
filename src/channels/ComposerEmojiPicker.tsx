@@ -22,7 +22,10 @@ import {
   toneNeedsVerification,
 } from "./composer-emoji-tone.ts";
 import { EmojiCategoryNav } from "./EmojiCategoryNav.tsx";
-import { EmojiPaletteDialog } from "./EmojiPaletteDialog.tsx";
+import {
+  AnchoredEmojiPalette,
+  EmojiPaletteDialog,
+} from "./EmojiPaletteDialog.tsx";
 import { EmojiToneControls, emojiToneMessages } from "./EmojiToneControls.tsx";
 import {
   type EmojiCell,
@@ -205,6 +208,7 @@ export function ComposerEmojiPicker({
   online,
   close,
   reaction,
+  anchored = false,
   title,
 }: {
   account: ComposerEmojiAccount;
@@ -214,6 +218,7 @@ export function ComposerEmojiPicker({
   online: boolean;
   close: (choice?: EmojiInsertion) => boolean;
   title?: string;
+  anchored?: boolean;
   reaction?: {
     title: string;
     searchable: readonly Extract<EmojiGridEntry, { kind: "custom" }>[];
@@ -510,22 +515,37 @@ export function ComposerEmojiPicker({
             }),
           }))
         : [];
+    const historySection = {
+      id: "recent",
+      title: text.recent,
+      entries: history,
+      tail: history.length === 0,
+    };
+    const customSection = {
+      id: "custom",
+      title: text.custom,
+      entries: browsingEntries,
+      tail: browseTail,
+    };
+    if (!anchored) return [historySection, customSection, ...standard];
+    // An empty or unavailable catalog should not push the first result offscreen.
     return [
-      {
-        id: "recent",
-        title: text.recent,
-        entries: history,
-        tail: history.length === 0,
-      },
-      {
-        id: "custom",
-        title: text.custom,
-        entries: browsingEntries,
-        tail: browseTail,
-      },
+      ...(history.length ? [historySection] : []),
+      ...(browsingEntries.length ? [customSection] : []),
       ...standard,
+      ...(!browsingEntries.length && !customEmpty ? [customSection] : []),
     ];
-  }, [browseTail, browsingEntries, local, recent, server.denied, text, tone]);
+  }, [
+    anchored,
+    browseTail,
+    browsingEntries,
+    customEmpty,
+    local,
+    recent,
+    server.denied,
+    text,
+    tone,
+  ]);
 
   const filtered = useMemo<readonly EmojiGridGroup[]>(() => {
     if (!term) return [];
@@ -596,7 +616,7 @@ export function ComposerEmojiPicker({
       next = term
         ? 0
         : emojiScrollTop(layout, browsePosition.current?.position);
-    } else if (prior && prior.layout !== layout) {
+    } else if (prior && prior.layout !== layout && (!anchored || next > 0)) {
       let anchor = emojiPosition(prior.layout, next);
       // If the pointer still rests on a selected tile, keep its row under it.
       if (
@@ -615,7 +635,7 @@ export function ComposerEmojiPicker({
     scroller.scrollTop = next;
     physicalTop.current = scroller.scrollTop;
     setTop(scroller.scrollTop);
-  }, [layout, selection, term]);
+  }, [anchored, layout, selection, term]);
 
   const custom = term
     ? server.search.term === term && !composing
@@ -857,8 +877,9 @@ export function ComposerEmojiPicker({
       </button>
     );
   }
+  const Palette = anchored ? AnchoredEmojiPalette : EmojiPaletteDialog;
   return (
-    <EmojiPaletteDialog
+    <Palette
       anchor={anchor}
       keyboard={keyboard}
       title={reaction?.title ?? title ?? text.title}
@@ -1226,6 +1247,6 @@ export function ComposerEmojiPicker({
           <span key={announcement.count}>{announcement.text}</span>
         )}
       </span>
-    </EmojiPaletteDialog>
+    </Palette>
   );
 }

@@ -1051,9 +1051,6 @@ export async function checkDesktopBack(port: string, server: string) {
   await fixtureStep("browser-own-profile-editor", () =>
     checkOwnProfileEditor(host, channel, port),
   );
-  await fixtureStep("browser-custom-status-editor", () =>
-    checkCustomStatusEditor(host, port),
-  );
   await fixtureStep("browser-account-notifications", () =>
     checkAccountNotifications(host, channel, port),
   );
@@ -1077,6 +1074,10 @@ export async function checkDesktopBack(port: string, server: string) {
     await checkDesktopEditPaste(pane);
   });
   await verifyWorkspaceBack(host, port, opener, channel);
+  // Exercise the composer's cold catalog before the status picker shares it.
+  await fixtureStep("browser-custom-status-editor", () =>
+    checkCustomStatusEditor(host, port),
+  );
   flushSync(() =>
     fireEvent.input(channel, {
       target: { value: "A multiline draft\n".repeat(12) },

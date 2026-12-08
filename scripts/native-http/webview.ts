@@ -3774,6 +3774,8 @@ export function webviewServers(
           "account-notifications-finish",
           "custom-status-start",
           "custom-status-suggestion",
+          "custom-status-palette-tap",
+          "custom-status-palette-back",
           "custom-status-finish",
           "own-profile-start",
           "own-profile-finish",
@@ -3937,7 +3939,10 @@ export function webviewServers(
       );
       liveVisibility.ownProfileActive = step === "own-profile-start";
       visits.push(step);
-    } else if (step === "custom-status-suggestion") {
+    } else if (
+      step === "custom-status-suggestion" ||
+      step === "custom-status-palette-tap"
+    ) {
       const tap = tapAndroid;
       const verify = assertAndroidIme;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
@@ -3951,7 +3956,7 @@ export function webviewServers(
       if (
         !(await press(async () => {
           await tap(Number(point[1]), Number(point[2]));
-          await verify(false, "after tapping a custom status suggestion");
+          await verify(false, "after " + step);
         }))
       )
         return;
@@ -3981,7 +3986,10 @@ export function webviewServers(
       )
         return;
       visits.push(step);
-    } else if (step === "own-profile-dialog-back") {
+    } else if (
+      step === "own-profile-dialog-back" ||
+      step === "custom-status-palette-back"
+    ) {
       const send = pressWorkspaceBack;
       assert(send && !visits.includes(step));
       if (!(await press(() => send(androidIme ? "Activity" : undefined))))
@@ -5002,7 +5010,13 @@ export function webviewServers(
       ];
       expected.push(
         "custom-status-start",
-        ...(platform === "android" ? ["custom-status-suggestion"] : []),
+        ...(platform === "android"
+          ? [
+              "custom-status-suggestion",
+              "custom-status-palette-tap",
+              "custom-status-palette-back",
+            ]
+          : []),
         "custom-status-finish",
         "live-own-status-put",
         "live-own-status-clear",
@@ -5280,6 +5294,18 @@ export function webviewServers(
       ).length;
       assert(teamGets >= 1 && teamGets <= (platform === "android" ? 11 : 1));
       expected.push(...Array<string>(teamGets).fill("signed-team-image"));
+      const count = (rows: string[], name: string) =>
+        rows.filter((row) => row === name).length;
+      expected.push("status-emoji-catalog");
+      const statusImageReads = count(visits, "status-emoji-image");
+      // The fixture's custom emoji may appear in recent items and the preview.
+      assert(
+        statusImageReads <= 2,
+        "Unexpected status picker image reads: " + statusImageReads,
+      );
+      expected.push(
+        ...Array<string>(statusImageReads).fill("status-emoji-image"),
+      );
       // Android Wry allows the WebView to refetch a previously unmounted image.
       const emojiGets = visits.filter(
         (step) => step === "composer-emoji-image",
@@ -5293,8 +5319,6 @@ export function webviewServers(
       console.log(
         `${platform} verified native return through search, the quick switcher and the thread with both composer drafts intact.`,
       );
-      const count = (rows: string[], name: string) =>
-        rows.filter((row) => row === name).length;
       if (platform === "macos") {
         // The Dock reads both team directories on each full snapshot, independently of navigation.
         const snapshots = count(visits, releaseChannelsVisit);
