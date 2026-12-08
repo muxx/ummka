@@ -680,6 +680,57 @@ test("reports successful additions when the roster filter keeps the added person
   });
 });
 
+test.each(["unconfirmed", "refused"] as const)(
+  "returns keyboard focus to the role recovery action (%s)",
+  async (kind) => {
+    const { props, read } = setup();
+    const { api, members, check } = management();
+    read.mockResolvedValue({ members: [ada, lin], nextPage: null });
+    let finishWrite: (() => void) | undefined;
+    members.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishWrite = () =>
+            resolve(
+              kind === "unconfirmed"
+                ? { kind }
+                : {
+                    kind,
+                    refusal: {
+                      status: 403,
+                      code: "fixture_refusal",
+                      message: "Forbidden",
+                    },
+                  },
+            );
+        }),
+    );
+    render(<ChannelMembersPanel {...props} management={api} />);
+    await screen.findByText("@ada");
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for ada Example" }),
+    );
+    const command = screen.getByRole("button", { name: "Make channel admin" });
+    command.focus();
+    fireEvent.click(command);
+    // Browsers move focus off the command while its fieldset is inert.
+    command.blur();
+    expect(document.activeElement).toBe(document.body);
+    if (!finishWrite) throw Error("The write did not start.");
+    await act(finishWrite);
+    const recovery = screen.getByRole("button", {
+      name: kind === "unconfirmed" ? "Check" : "Try again",
+    });
+    expect(document.activeElement).toBe(recovery);
+    expect(fireEvent.keyDown(recovery, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    expect(members).toHaveBeenCalledTimes(1);
+    expect(check).not.toHaveBeenCalled();
+  },
+);
+
 test("retains a member's independent removal action after a role refusal", async () => {
   const { props, read } = setup();
   const { api, members } = management();

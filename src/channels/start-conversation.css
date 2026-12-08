@@ -240,9 +240,6 @@
 .recipient-picker__footer > span {
   flex: 1 1 9rem;
 }
-.recipient-picker .context-panel-header__status button {
-  min-height: 44px;
-}
 .recipient-picker__footer > span[hidden] + button {
   margin-inline-start: auto;
 }
@@ -267,7 +264,6 @@
   :is(
     .recipient-picker__primary,
     .channel-list-state .panel-state__action,
-    .context-panel-header__status button,
     .context-panel-header__close
   ) {
   min-width: 44px;
