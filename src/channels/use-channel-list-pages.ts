@@ -136,10 +136,8 @@ export function useChannelListPages<Row>({
           )
         ) {
           const earlier = follow.direction === "earlier";
-          let page = earlier
-            ? received[0].page - 1
-            : received[received.length - 1].next;
-          while (page !== null && page >= 0) {
+          let page = earlier ? 0 : received[received.length - 1].next;
+          while (page !== null && (!earlier || page < received[0].page)) {
             const result = await read(page, signal);
             signal.throwIfAborted();
             if (result.rows.some((row) => id(row) === follow.id)) {
@@ -153,7 +151,7 @@ export function useChannelListPages<Row>({
               else received.splice(0, received.length, result);
               break;
             }
-            page = earlier ? page - 1 : result.next;
+            page = result.next;
           }
         }
         const last = received[received.length - 1];

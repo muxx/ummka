@@ -43,7 +43,7 @@ export function ChannelMemberActionDialog({
   language: EntryLanguage;
   origin: HTMLButtonElement;
   compact: boolean;
-  close: (refresh?: boolean) => void;
+  close: (refresh?: ChannelMemberAction) => void;
   changed: (removed: boolean, admin?: boolean) => void;
   ineligible: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -69,7 +69,7 @@ export function ChannelMemberActionDialog({
   }, [confirmingRemoval]);
 
   function dismiss() {
-    if (!operation.current) close(hold);
+    if (!operation.current) close(hold ? action : undefined);
   }
   async function apply(target: ChannelMemberAction) {
     if (operation.current) return;

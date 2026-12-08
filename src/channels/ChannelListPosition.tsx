@@ -63,7 +63,8 @@ type Props = {
   leadingControl?: boolean;
   query?: string;
   hidden?: boolean;
-  followMemberFocus?: boolean;
+  focusNeighborAfterRemoval?: boolean;
+  revealFocusedRow?: string;
   start?: RowPlace;
   remember: (place: RowPlace) => void;
   children: ReactNode;
@@ -112,7 +113,14 @@ export class ChannelListPosition extends Component<
     _state: unknown,
     snapshot: Snapshot | null,
   ) {
-    const { hidden, scroll, query, heading, followMemberFocus } = this.props;
+    const {
+      hidden,
+      scroll,
+      query,
+      heading,
+      focusNeighborAfterRemoval,
+      revealFocusedRow,
+    } = this.props;
     const pane = scroll.current;
     if (!pane) return;
     if (hidden) {
@@ -132,16 +140,20 @@ export class ChannelListPosition extends Component<
         snapshot.focusedId === undefined ? -1 : ids.indexOf(snapshot.focusedId);
       const target = pane.contains(snapshot.focused)
         ? snapshot.focused
-        : ((followMemberFocus && index >= 0
+        : ((focusNeighborAfterRemoval && index >= 0
             ? nearestRow(pane, ids, index)
             : undefined) ?? heading.current);
       target?.focus({ preventScroll: true });
     }
     if (
-      followMemberFocus &&
-      snapshot?.focused === document.activeElement &&
-      snapshot.focused instanceof HTMLElement
+      revealFocusedRow &&
+      snapshot?.focusedId === revealFocusedRow &&
+      snapshot.focused instanceof HTMLElement &&
+      snapshot.focused === document.activeElement
     ) {
+      const { ids, index, visible } = snapshot.place;
+      const focusedIndex = ids.indexOf(revealFocusedRow);
+      if (focusedIndex < index || focusedIndex >= index + visible) return;
       const bounds = snapshot.focused.getBoundingClientRect();
       const viewport = pane.getBoundingClientRect();
       if (bounds.top < viewport.top)

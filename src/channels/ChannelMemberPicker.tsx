@@ -238,13 +238,18 @@ export function ChannelMemberPicker({
         {(reading.state.status === "failed" ||
           reading.state.status === "denied") && <p>{t.loadError}</p>}
         {reading.state.status === "failed" && (
-          <button type="button" onClick={reading.retry}>
+          <button
+            type="button"
+            className="channel-list-more"
+            onClick={reading.retry}
+          >
             {t.retry}
           </button>
         )}
         {reading.next !== null && (
           <button
             type="button"
+            className="channel-list-more"
             onClick={() => {
               if (reading.next !== null) reading.more(reading.next);
             }}

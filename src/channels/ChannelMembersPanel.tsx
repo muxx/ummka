@@ -333,7 +333,10 @@ export function ChannelMembersPanel({
           heading={heading}
           rows={rows}
           query={term}
-          followMemberFocus
+          focusNeighborAfterRemoval
+          revealFocusedRow={
+            state.status === "ready" ? state.request.follow?.id : undefined
+          }
           remember={reading.remember}
           start={reading.start}
         >
@@ -408,7 +411,11 @@ export function ChannelMembersPanel({
           compact={compact}
           close={(refresh) => {
             closeSelection();
-            if (refresh) reading.refresh();
+            if (refresh)
+              changeRoster(
+                undefined,
+                refresh.kind === "role" ? refresh.admin : undefined,
+              );
           }}
           changed={(removed, admin) => {
             closeSelection(removed);

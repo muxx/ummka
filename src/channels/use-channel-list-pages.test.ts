@@ -104,3 +104,18 @@ test("keeps the preceding exact-full pages when a following empty page confirms 
   expect(result.current.next).toBeNull();
   expect(load.mock.calls.map(([page]) => page)).toEqual([0, 1, 2, 3]);
 });
+
+test("starts at the administrator prefix when a promoted member leaves a deep roster window", async () => {
+  const { result, load, ready } = start([8, 9]);
+  await ready();
+  load
+    .mockResolvedValueOnce({ page: 8, rows: ["fresh-8"], next: 9 })
+    .mockResolvedValueOnce({ page: 9, rows: ["fresh-9"], next: 10 })
+    .mockResolvedValueOnce({ page: 0, rows: ["row-9"], next: 1 });
+  act(() => result.current.refresh({ id: "row-9", direction: "earlier" }));
+  await ready();
+  expect(result.current.rows).toEqual(["row-9"]);
+  expect(result.current.before).toBeNull();
+  expect(result.current.next).toBe(1);
+  expect(load.mock.calls.map(([page]) => page)).toEqual([8, 9, 8, 9, 0]);
+});
