@@ -2303,6 +2303,7 @@ await checkTeamMemberRoles(
   rolesFixtureTeam.id,
   reader.id,
   token,
+  user.id,
   version,
 );
 

@@ -11,6 +11,7 @@ export async function checkTeamMemberRoles(
   teamId: string,
   userId: string,
   adminToken: string,
+  adminId: string,
   version: string,
 ) {
   const teams = new TeamsApi(admin);
@@ -40,6 +41,38 @@ export async function checkTeamMemberRoles(
   assert.equal(setRole.status, 200);
   const initial = await teams.getTeamMember(address);
   assert.equal(initial.explicitRoles, explicitRole);
+  const adminAddress = { teamId, userId: adminId };
+  const fullAdmin = await teams.getTeamMember(adminAddress);
+  assert.equal(fullAdmin.schemeAdmin, true);
+  const visibleAdmin = await ordinary.getTeamMember(adminAddress);
+  assert.deepEqual(
+    visibleAdmin,
+    version === "10.10.1"
+      ? fullAdmin
+      : {
+          teamId,
+          userId: adminId,
+          roles: "",
+          explicitRoles: "",
+          deleteAt: -1,
+          schemeAdmin: false,
+          schemeUser: false,
+          schemeGuest: false,
+        },
+  );
+  const directory = await ordinary.getTeamMembersByIds({
+    teamId,
+    requestBody: [adminId, userId],
+  });
+  assert.equal(directory.length, 2);
+  assert.deepEqual(
+    directory.find((row) => row.userId === adminId),
+    visibleAdmin,
+  );
+  assert.deepEqual(
+    directory.find((row) => row.userId === userId),
+    initial,
+  );
   const target = (admin: boolean) => ({
     ...address,
     updateTeamMemberSchemeRolesRequest: {

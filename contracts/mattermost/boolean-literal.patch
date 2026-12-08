@@ -1,0 +1,11 @@
+--- a/modelGenericInterfaces.mustache
++++ b/modelGenericInterfaces.mustache
+@@ -20,7 +20,7 @@
+      * @deprecated
+     {{/deprecated}}
+      */
+-    {{#isReadOnly}}readonly {{/isReadOnly}}{{name}}{{^required}}?{{/required}}: {{{datatypeWithEnum}}}{{#isNullable}} | null{{/isNullable}};
++    {{#isReadOnly}}readonly {{/isReadOnly}}{{name}}{{^required}}?{{/required}}: {{#vendorExtensions.x-typescript-boolean-literal}}{{.}}{{/vendorExtensions.x-typescript-boolean-literal}}{{^vendorExtensions.x-typescript-boolean-literal}}{{{datatypeWithEnum}}}{{/vendorExtensions.x-typescript-boolean-literal}}{{#isNullable}} | null{{/isNullable}};
+ {{/vars}}
+ }{{#parentIsOneOf}};{{/parentIsOneOf}}{{#hasEnums}}
+ 

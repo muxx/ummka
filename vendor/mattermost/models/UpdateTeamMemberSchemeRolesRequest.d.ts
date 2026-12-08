@@ -1,7 +1,7 @@
 export interface UpdateTeamMemberSchemeRolesRequest {
     schemeAdmin: boolean;
-    schemeUser: boolean;
-    schemeGuest?: boolean;
+    schemeUser: true;
+    schemeGuest?: false;
 }
 export declare function instanceOfUpdateTeamMemberSchemeRolesRequest(value: object): value is UpdateTeamMemberSchemeRolesRequest;
 export declare function UpdateTeamMemberSchemeRolesRequestFromJSON(json: any): UpdateTeamMemberSchemeRolesRequest;

@@ -55,6 +55,15 @@ export function correctTeamMemberSchemeRolesRequest(
     })
   )
     throw Error("Review the pinned UpdateTeamMemberSchemeRoles request");
-  properties.scheme_guest = { type: "boolean", enum: [false] };
+  properties.scheme_user = {
+    type: "boolean",
+    enum: [true],
+    "x-typescript-boolean-literal": "true",
+  };
+  properties.scheme_guest = {
+    type: "boolean",
+    enum: [false],
+    "x-typescript-boolean-literal": "false",
+  };
   return result;
 }
