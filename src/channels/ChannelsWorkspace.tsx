@@ -3366,6 +3366,7 @@ export function ChannelsWorkspace({
       if (!before) return;
       const { removed, forward } = signedChannelPage(rows, order);
       if (order === undefined && !removed.length) return;
+      channelVisit.confirmPosts(forward, removed);
       channelUnread.record(
         { kind: "signed-page", removed },
         forward,
@@ -3642,7 +3643,7 @@ export function ChannelsWorkspace({
             firstVisibleReply,
             thread: activeReader,
             threadOnly: inbox.visible,
-            onChannelPost: () => channelVisit.newPost(eventChannel),
+            onChannelPost: (id) => channelVisit.awaitPost(eventChannel, id),
             onThreadPage(before, received, extendsKnownTail, removed) {
               threadPageCommitted = true;
               threadUnread.record(
@@ -3737,6 +3738,10 @@ export function ChannelsWorkspace({
         return;
       }
       if (notice.kind === "ownReadChange") {
+        if (notice.scope === "channelUnread")
+          channelVisit.remoteUnread(notice.channelId, notice.lastViewedAt);
+        else if (notice.scope === "channelViews")
+          channelVisit.remoteViews(notice.channelTimes);
         if (
           notice.scope !== "channelViews" &&
           notice.scope !== "channelUnread"

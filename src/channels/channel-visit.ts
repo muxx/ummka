@@ -254,7 +254,14 @@ export function useChannelVisit(
   const queue = useMemo(() => channelVisitsFor(account), [account]);
   const connected = useRef(online);
   const scope = useMemo(
-    () => ({ channel, teamId, account, held: false, pending: false }),
+    () => ({
+      channel,
+      teamId,
+      account,
+      held: false,
+      pending: false,
+      awaitingPost: null as string | null,
+    }),
     [channel, teamId, account],
   );
   const current = useRef<typeof scope | null>(null);
@@ -270,6 +277,10 @@ export function useChannelVisit(
     postId?: string;
     checkedAt?: number | null;
     attempted?: { id: string; createAt: number };
+  }>();
+  const [remoteUnread, setRemoteUnread] = useState<{
+    scope: typeof scope;
+    lastViewedAt: number;
   }>();
   const ownManual = manual?.scope === scope ? manual : undefined;
   const [failed, setFailed] = useState<{
@@ -290,6 +301,7 @@ export function useChannelVisit(
   );
   const selected =
     !scope.held &&
+    remoteUnread?.scope !== scope &&
     focused &&
     channel &&
     (ready || queue.intended === teamId + "/" + channel)
@@ -318,6 +330,7 @@ export function useChannelVisit(
       return;
     scope.pending = true;
     scope.held = true;
+    scope.awaitingPost = null;
     const pending = {
       ...ownManual,
       scope,
@@ -410,17 +423,49 @@ export function useChannelVisit(
           setFailed(null);
         }
       : null;
+  function canViewPost(channelId: string) {
+    return (
+      selected === channelId &&
+      current.current === scope &&
+      !scope.held &&
+      online &&
+      foreground() &&
+      queue.intended === teamId + "/" + channelId
+    );
+  }
   return {
     retry,
-    newPost(channelId: string) {
-      if (
-        selected === channelId &&
-        current.current === scope &&
-        !scope.held &&
-        online &&
-        foreground()
-      )
-        queue.select(teamId, channelId, true, receive, "newPost");
+    remoteUnread(channelId: string, lastViewedAt: number) {
+      if (current.current !== scope || channel !== channelId) return;
+      scope.awaitingPost = null;
+      setRemoteUnread({ scope, lastViewedAt });
+      if (queue.intended === teamId + "/" + channelId)
+        queue.select(teamId, null, connected.current, receive);
+    },
+    remoteViews(times: Readonly<Record<string, number>>) {
+      if (!channel || current.current !== scope) return;
+      const viewed = times[channel];
+      if (viewed !== undefined)
+        setRemoteUnread((mark) =>
+          mark?.scope === scope && viewed > mark.lastViewedAt
+            ? undefined
+            : mark,
+        );
+    },
+    // viewChannel acknowledges the whole channel. One awaited ID is enough
+    // to connect its newest delivery to a readable row, even on a later page.
+    awaitPost(channelId: string, postId: string) {
+      if (canViewPost(channelId)) scope.awaitingPost = postId;
+    },
+    confirmPosts(rows: readonly { id: string }[], removed: readonly string[]) {
+      const expected = scope.awaitingPost;
+      if (!expected) return;
+      if (removed.includes(expected)) scope.awaitingPost = null;
+      else if (rows.some((row) => row.id === expected)) {
+        scope.awaitingPost = null;
+        if (channel && canViewPost(channel))
+          queue.select(teamId, channel, true, receive, "newPost");
+      }
     },
     markUnread,
     checkUnread,

@@ -17644,6 +17644,9 @@ test("a bot mention in the open channel renews its visit without navigating away
     act(() => account.deliverAccountNotice({ kind: "posts", changes }));
   await publish([{ ...post, channelId: design }, liveReply]);
   expect(account.recordChannelVisit).not.toHaveBeenCalled();
+  // The socket has the address, but the replica still serves the previous page.
+  await publish([post]);
+  expect(account.recordChannelVisit).not.toHaveBeenCalled();
   const feed = first.closest(".timeline-scroll");
   if (!feed) throw Error("Missing open channel timeline");
   Object.defineProperties(feed, {
@@ -17719,7 +17722,8 @@ test("a bot mention in the open channel renews its visit without navigating away
     );
     return { kind: "applied" };
   });
-  await publish([post]);
+  // The missing body now arrives on an independent signed refresh with no new posted event.
+  await act(() => account.deliverAccountNotice({ kind: "reconcile" }));
   await waitFor(() =>
     expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
       expect.any(String),
@@ -17736,6 +17740,47 @@ test("a bot mention in the open channel renews its visit without navigating away
   expect(selected?.textContent).toContain("General");
   expect(selected?.hasAttribute("data-unread")).toBe(false);
   await screen.findByText(message.message);
+  account.refreshReadSidebars.mockResolvedValue(undefined);
+  await act(() =>
+    account.deliverAccountNotice({
+      kind: "ownReadChange",
+      scope: "channelUnread",
+      channelId: general,
+      postId: message.id,
+      lastViewedAt: message.createAt - 1,
+      msgCount: 10,
+      msgCountRoot: 10,
+      mentionCount: 1,
+      mentionCountRoot: 1,
+      urgentMentionCount: 0,
+    }),
+  );
+  account.recordChannelVisit.mockClear();
+  const next = {
+    ...message,
+    id: "n".repeat(26),
+    createAt: 350,
+    updateAt: 350,
+    message: "After a remote unread",
+  };
+  account.refreshChannelHistory.mockImplementation(async (_query, signal) => {
+    account.readChannelWindow.mockResolvedValue({
+      ...page,
+      posts: [next, message, ...page.posts],
+    });
+    account.notifyChannelHistoryChanged(
+      general,
+      signal,
+      [{ kind: "save", ...next }],
+      [next.id],
+    );
+    return { kind: "applied" };
+  });
+  await publish([{ ...post, postId: next.id }]);
+  await screen.findByText(next.message);
+  expect(
+    account.recordChannelVisit.mock.calls.filter(([, id]) => id === general),
+  ).toHaveLength(0);
   expect(first.isConnected).toBe(true);
 });
 

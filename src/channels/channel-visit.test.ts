@@ -335,23 +335,75 @@ test("arrival cannot renew a background, manually unread, or departed channel", 
   try {
     await act(async () => {});
     const original = hook.result.current;
+    original.awaitPost("A", "first");
+    original.awaitPost("A", "second");
+    await act(async () => original.confirmPosts([{ id: "first" }], []));
+    expect(account.recordChannelVisit.mock.calls).toEqual([["team", "A"]]);
+    original.confirmPosts([], ["second"]);
+    await act(async () => original.confirmPosts([{ id: "second" }], []));
+    expect(account.recordChannelVisit.mock.calls).toEqual([["team", "A"]]);
     focus.mockReturnValue(false);
-    await act(async () => original.newPost("A"));
+    await act(async () => {
+      original.awaitPost("A", "post");
+      original.confirmPosts([{ id: "post" }], []);
+    });
     expect(account.recordChannelVisit.mock.calls).toEqual([["team", "A"]]);
     focus.mockReturnValue(true);
     await act(async () => {
       const manual = original.markUnread({ id: "post", createAt: 100 }, true);
-      original.newPost("A");
+      original.awaitPost("A", "post");
+      original.confirmPosts([{ id: "post" }], []);
       await manual;
     });
-    hook.result.current.newPost("A");
+    hook.result.current.awaitPost("A", "post");
+    hook.result.current.confirmPosts([{ id: "post" }], []);
     hook.rerender({ channel: "B" });
-    await act(async () => original.newPost("A"));
+    await act(async () => {
+      original.awaitPost("A", "post");
+      original.confirmPosts([{ id: "post" }], []);
+    });
     expect(account.recordChannelVisit.mock.calls).toEqual([
       ["team", "A"],
       ["team", null],
       ["team", "B"],
     ]);
+  } finally {
+    hook.unmount();
+    focus.mockRestore();
+  }
+});
+
+test("only a later confirmed view of the same channel releases its remote manual unread", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = {
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn(),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(() =>
+    useChannelVisit(account, "team", "A", true, true, vi.fn()),
+  );
+  try {
+    await act(async () => {});
+    await act(async () => hook.result.current.remoteUnread("A", 99));
+    account.recordChannelVisit.mockClear();
+    await act(async () => {
+      hook.result.current.remoteViews({ B: 200, A: 90 });
+      hook.result.current.awaitPost("A", "post");
+      hook.result.current.confirmPosts([{ id: "post" }], []);
+    });
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
+    await act(async () => hook.result.current.remoteViews({ A: 150 }));
+    account.recordChannelVisit.mockClear();
+    await act(async () => {
+      hook.result.current.awaitPost("A", "post");
+      hook.result.current.confirmPosts([{ id: "post" }], []);
+    });
+    expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+      "team",
+      "A",
+    );
   } finally {
     hook.unmount();
     focus.mockRestore();
