@@ -169,15 +169,13 @@ fn saved_session_process() {
                 .await
                 .unwrap();
         }),
-        "forget-without-item" => tauri::async_runtime::block_on(async {
+        "seed-before-forget" => tauri::async_runtime::block_on(async {
             use crate::history::originals::OriginalStart;
-            use std::os::unix::fs::MetadataExt;
 
             sessions
                 .activate(BASE, USER, "before-forget")
                 .await
                 .unwrap();
-            let store = store();
             let session = sessions.restore(BASE, USER).await.unwrap();
             let mut previous = sessions.open_history(session).await.unwrap();
             previous
@@ -188,6 +186,13 @@ fn saved_session_process() {
             };
             drop(file);
             previous.publish_original(attempt, || Ok(())).unwrap();
+        }),
+        "forget-without-item" => tauri::async_runtime::block_on(async {
+            use std::os::unix::fs::MetadataExt;
+
+            let store = store();
+            let session = sessions.restore(BASE, USER).await.unwrap();
+            let mut previous = sessions.open_history(session).await.unwrap();
             let original = previous.open_original(USER).unwrap().unwrap();
             assert_eq!(original.metadata().unwrap().nlink(), 1);
             store

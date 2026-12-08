@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 pub(super) struct LinuxCredentialStore {
     keyring: Keyring,
     root: PathBuf,
-    cache: PathBuf,
 }
 
 impl LinuxCredentialStore {
@@ -34,13 +33,8 @@ impl LinuxCredentialStore {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        let cache = dirs::cache_dir()
-            .ok_or(CredentialError::StorageUnavailable)?
-            .join(application)
-            .join(&profile);
         Ok(Self {
             root,
-            cache,
             keyring: Keyring::connect(application, profile)?,
         })
     }
@@ -68,7 +62,7 @@ impl LinuxCredentialStore {
                 return Ok(Removal::Superseded);
             }
         }
-        files::remove(&self.root, &self.cache, account)?;
+        files::remove(&self.root, &self.root, account)?;
         if let Some(item) = item {
             item.delete()?;
         }
@@ -82,7 +76,7 @@ impl CredentialStore for LinuxCredentialStore {
         let ids = self.account_ids(account.installation())?;
         allow_account(account, &ids)?;
         let destination = self.keyring.destination(account)?;
-        files::prepare_login(&self.root, &self.cache, account, !ids.is_empty())?;
+        files::prepare_login(&self.root, &self.root, account, !ids.is_empty())?;
         self.keyring.save(destination, account, token)
     }
 
@@ -95,7 +89,7 @@ impl CredentialStore for LinuxCredentialStore {
         allow_account(account, &self.account_ids(account.installation())?)?;
         bind_history(
             &self.root,
-            &self.cache,
+            &self.root,
             account,
             expected,
             self.read(account)?,
