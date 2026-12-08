@@ -93,6 +93,62 @@ test("releases a denied signed channel membership read before returning its stat
   });
 });
 
+test("cancelling an in-flight membership read keeps the caller's response body available", async () => {
+  const channelId = "c".repeat(26);
+  const userId = "b".repeat(26);
+  let finish!: (chunk: ArrayBuffer) => void;
+  const bodyRead = new Promise<ArrayBuffer>((resolve) => {
+    finish = resolve;
+  });
+  ipc.mockImplementation(async (command) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 9;
+      case "prepare_rest_request":
+        return 27;
+      case "send_rest_request":
+        return { status: 200, headers: [], hasBody: true };
+      case "read_rest_body":
+        return bodyRead;
+      case "cancel_rest_request":
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error(command);
+    }
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/team",
+    "a".repeat(26),
+  );
+  const caller = new AbortController();
+  const reason = new ResponseError(
+    new Response("caller response", { status: 403 }),
+  );
+  const pending = account
+    .readChannelMemberState({ channelId, userId }, caller.signal)
+    .catch((error: unknown) => error);
+  try {
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith(
+        "read_rest_body",
+        expect.objectContaining({ connection: 9, exchange: 27 }),
+      ),
+    );
+    caller.abort(reason);
+    expect(await pending).toBe(reason);
+    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+      connection: 9,
+      exchange: 27,
+    });
+    await expect(reason.response.text()).resolves.toBe("caller response");
+  } finally {
+    finish(new ArrayBuffer(0));
+    await pending;
+    await account.close();
+  }
+});
+
 test("settled channel member reads and writes release their abort listeners on older WebViews", async () => {
   const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
   Reflect.deleteProperty(AbortSignal, "any");
