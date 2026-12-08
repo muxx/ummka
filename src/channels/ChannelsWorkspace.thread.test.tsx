@@ -3554,6 +3554,7 @@ test("thread-only mentions resolve when the channel author batch fails", async (
 });
 
 test("the team menu gives a guest only the signed roster and returns from a profile to its row", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(914);
   const member = channelProfile({ id: "v".repeat(26), username: "vera" });
   const account = mount(true, true, {
     additionalProfiles: [member],
@@ -3567,9 +3568,9 @@ test("the team menu gives a guest only the signed roster and returns from a prof
   const menu = await screen.findByRole("button", { name: /^Team menu,/ });
   fireEvent.click(menu);
   fireEvent.click(await screen.findByRole("button", { name: "Team members" }));
-  const roster = within(
-    await screen.findByRole("dialog", { name: "Team members" }),
-  );
+  const dialog = await screen.findByRole("dialog", { name: "Team members" });
+  expect(dialog.dataset.presentation).toBe(isMobile ? "screen" : undefined);
+  const roster = within(dialog);
   const row = await roster.findByRole("button", { name: /@vera/ });
   row.focus();
   fireEvent.click(row);

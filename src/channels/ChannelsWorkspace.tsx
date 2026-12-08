@@ -6882,7 +6882,7 @@ export function ChannelsWorkspace({
           name={teamName}
           nameFormat={settings?.nameFormat ?? "username"}
           language={language}
-          compact={compact}
+          compact={compact || isMobile}
           online={online && !directoryDenied}
           opener={accountOverlay.opener}
           close={() => setAccountOverlay(null)}
