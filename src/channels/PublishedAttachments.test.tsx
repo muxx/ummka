@@ -2184,9 +2184,13 @@ test("stepping to a pending file revokes the playing video and disables its cont
   }
 });
 
-test.each([false, true])(
-  "offline Channel Files opens the cached original, pending online lookup: %s",
-  async (pending) => {
+test.each([
+  { pending: false, transientError: false },
+  { pending: true, transientError: false },
+  { pending: false, transientError: true },
+])(
+  "offline Channel Files opens the cached original (pending lookup: $pending, transient failure: $transientError)",
+  async ({ pending, transientError }) => {
     const pause = vi
       .spyOn(HTMLMediaElement.prototype, "pause")
       .mockImplementation(() => {});
@@ -2208,6 +2212,7 @@ test.each([false, true])(
         url: "ummka-video://localhost/cached",
         local: true,
       }));
+      if (transientError) open.mockRejectedValueOnce(Error("unavailable"));
       const connection = {
         openMessageVideo: open,
         readPostFiles: vi.fn(),
@@ -2237,11 +2242,18 @@ test.each([false, true])(
       if (pending)
         expect(account.readChannelFile.mock.calls[0][2].aborted).toBe(true);
       else fireEvent.click(tile);
+      if (transientError) {
+        expect(
+          await screen.findByText("Couldn’t load the preview."),
+        ).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      }
       const player = await waitFor(() => {
         const video = document.querySelector("video");
         if (!video) throw Error("Waiting for cached video");
         return video;
       });
+      expect(open).toHaveBeenCalledTimes(transientError ? 2 : 1);
       expect(open).toHaveBeenCalledWith(
         b,
         a,

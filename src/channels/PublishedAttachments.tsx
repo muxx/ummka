@@ -806,9 +806,10 @@ export function AttachmentPreview({
   );
   if (silentPending) return null;
   if (!preview || opening === "failed") {
+    const canRetryPreview = online || !!video;
     const message =
       opening === "failed"
-        ? online
+        ? canRetryPreview
           ? text.previewFailure
           : text.previewOffline
         : !displayed
@@ -838,7 +839,7 @@ export function AttachmentPreview({
                     : text.previewFailure;
     const actions = (
       <>
-        {opening === "failed" && online && (
+        {opening === "failed" && canRetryPreview && (
           <button
             className={waitForContent ? "panel-state__action" : undefined}
             type="button"
