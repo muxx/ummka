@@ -124,12 +124,11 @@ impl LinuxCredentialStore {
         let item = self.keyring.item(account)?;
         if let Some(expected) = expected {
             if let Some(current) = &item {
-                let Some(bearer) = expected.bearer else {
-                    return Ok(Removal::Superseded);
-                };
                 let stored = Keyring::token(current)?;
-                if bearer.secret() != stored.secret()
-                    || stored.history_generation != Some(expected.generation)
+                if stored.history_generation != Some(expected.generation)
+                    || expected
+                        .bearer
+                        .is_some_and(|bearer| bearer.secret() != stored.secret())
                 {
                     return Ok(Removal::Superseded);
                 }

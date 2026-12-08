@@ -452,6 +452,62 @@ fn saved_session_process() {
             let mut history = sessions.open_history(fresh).await.unwrap();
             assert!(history.read_draft(USER, None).unwrap().message.is_empty());
         }),
+        "retry-partial-signout" => tauri::async_runtime::block_on(async {
+            use crate::{history::originals::OriginalStart, rest::RestConnection};
+            use std::os::unix::fs::MetadataExt;
+            let base = "https://chat.example.test/signout-retry";
+            let account = Account::new(base, USER).unwrap();
+            let store = store();
+            let former_generation = store
+                .save(&account, &token("former-signout"))
+                .unwrap()
+                .unwrap();
+            sessions
+                .activate(base, USER, "retry-signout")
+                .await
+                .unwrap();
+            let connection = RestConnection::new(base)
+                .unwrap()
+                .for_account(&sessions, USER)
+                .await
+                .unwrap();
+            let mut history = connection.open_history(&sessions).await.unwrap();
+            let OriginalStart::Write(attempt, file) = history.start_original(USER).unwrap() else {
+                panic!("expected new original");
+            };
+            drop(file);
+            let original = history.publish_original(attempt, || Ok(())).unwrap();
+            let originals = store.root.join("originals");
+            let saved = store.root.join("fixture-originals");
+            std::fs::rename(&originals, &saved).unwrap();
+            std::fs::write(&originals, []).unwrap();
+            assert!(matches!(
+                connection.sign_out_on_device(&sessions).await,
+                Err(TransportError::HistoryStorageUnavailable)
+            ));
+            assert_eq!(
+                HistoryDatabase::stored_generation(&store.root, &account).unwrap(),
+                None
+            );
+            assert!(store.keyring.item(&account).unwrap().is_some());
+            assert!(matches!(
+                connection.open_history(&sessions).await,
+                Err(TransportError::SessionUnavailable)
+            ));
+            std::fs::remove_file(&originals).unwrap();
+            std::fs::rename(&saved, &originals).unwrap();
+            assert_eq!(
+                store.remove_retired(&account, former_generation).unwrap(),
+                Removal::Superseded
+            );
+            assert_eq!(original.metadata().unwrap().nlink(), 1);
+            assert_eq!(
+                connection.sign_out_on_device(&sessions).await.unwrap(),
+                Removal::Removed
+            );
+            assert!(store.keyring.item(&account).unwrap().is_none());
+            assert_eq!(original.metadata().unwrap().nlink(), 0);
+        }),
         "conditional-without-item" => tauri::async_runtime::block_on(async {
             use crate::history::originals::OriginalStart;
             use crate::rest::RestConnection;
