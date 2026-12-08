@@ -2707,6 +2707,76 @@ test("retrying the list after marking a category read preserves later unreads", 
   expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2);
 });
 
+test("a channel privacy refresh completes in its original team after switching teams", async () => {
+  const { account } = start();
+  await draft();
+  const finish = deferred();
+  onTestFinished(finish.release);
+  const reread = deferred();
+  const readSidebar = account.readTeamSidebar.getMockImplementation();
+  const refresh = account.refreshTeamSidebar.getMockImplementation();
+  let converted = false;
+  account.refreshTeamSidebar.mockImplementation(async (team, signal) => {
+    if (team !== winter || converted)
+      return (await refresh?.(team, signal)) ?? true;
+    await finish.promise;
+    converted = true;
+    return true;
+  });
+  account.readTeamSidebar.mockImplementation(async (team) => {
+    const snapshot = await readSidebar?.(team);
+    if (!snapshot) return null;
+    if (team !== winter || !converted) return snapshot;
+    reread.release();
+    return {
+      ...snapshot,
+      data: {
+        ...snapshot.data,
+        channels: snapshot.data.channels.map((channel) =>
+          channel.id === home
+            ? { ...channel, kind: "P" as const, displayName: "Converted home" }
+            : channel,
+        ),
+      },
+    };
+  });
+  const [receive, delivery] = account.observeChannelEvents.mock.calls[0];
+  await act(async () => {
+    await receive(
+      { kind: "channelPrivacyChanged", teamId: winter, channelId: home },
+      delivery,
+    );
+  });
+  await waitFor(() =>
+    expect(account.refreshTeamSidebar).toHaveBeenCalledWith(
+      winter,
+      expect.any(AbortSignal),
+    ),
+  );
+  function selectTeam(from: string, to: string) {
+    fireEvent.click(screen.getByRole("button", { name: `Team menu, ${from}` }));
+    fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: to }),
+    );
+  }
+  selectTeam("Winter", "Summer");
+  await screen.findByRole("button", { name: "Team menu, Summer" });
+  await act(async () => {
+    finish.release();
+    await reread.promise;
+  });
+  expect(
+    screen.getByRole("button", { name: "Team menu, Summer" }),
+  ).toBeTruthy();
+  expect(screen.queryByText("Converted home")).toBeNull();
+  selectTeam("Summer", "Winter");
+  await screen.findByRole("button", { name: "Team menu, Winter" });
+  await waitFor(() =>
+    expect(screen.getAllByText("Converted home").length).toBeGreaterThan(0),
+  );
+});
+
 test("switching teams checks a pending group read before allowing another write", async () => {
   const { account } = start({ group: true });
   const base = account.readTeamSidebar.getMockImplementation();
