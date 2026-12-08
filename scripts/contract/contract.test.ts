@@ -2695,7 +2695,54 @@ const {
   TeamToJSON,
   TeamMemberFromJSON,
   TeamMemberToJSON,
+  UsersApi,
 } = await import(pathToFileURL(resolve(work, "compiled/index.js")).href);
+test("the signed candidate client sends the last profile and offset on the continuation", async () => {
+  const first = "a".repeat(26);
+  const second = "b".repeat(26);
+  const team = "t".repeat(26);
+  const channel = "c".repeat(26);
+  const requests: URL[] = [];
+  const users = new UsersApi(
+    new Configuration({
+      basePath: "https://chat.example.test/team",
+      accessToken: "test-session",
+      fetchApi: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input));
+        assert.equal(url.pathname, "/team/api/v4/users");
+        assert.equal(
+          new Headers(init?.headers).get("Authorization"),
+          "Bearer test-session",
+        );
+        requests.push(url);
+        const id = url.searchParams.get("cursor_id") === first ? second : first;
+        return Response.json([{ id, username: "candidate" }]);
+      },
+    }),
+  );
+  const query = { inTeam: team, notInChannel: channel, perPage: 1 };
+  const page = await users.getUsers({ ...query, page: 0 });
+  const next = await users.getUsers({
+    ...query,
+    page: 1,
+    cursorId: page[0].id,
+  });
+  assert.equal(next[0].id, second);
+  assert.deepEqual(
+    requests.map(({ searchParams }) => Object.fromEntries(searchParams)),
+    [
+      { page: "0", per_page: "1", in_team: team, not_in_channel: channel },
+      {
+        page: "1",
+        per_page: "1",
+        in_team: team,
+        not_in_channel: channel,
+        cursor_id: first,
+      },
+    ],
+  );
+});
+
 test("generated GetGroups sends membership filtering with an explicit zero page size", async () => {
   const memberId = "r".repeat(26);
   const rows = [

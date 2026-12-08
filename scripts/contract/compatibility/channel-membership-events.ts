@@ -5,6 +5,7 @@ import {
   Configuration,
   PostsApi,
   ResponseError,
+  UsersApi,
 } from "../../../vendor/mattermost/index.js";
 import { type FixtureFrame, resumeUntil, subscribe } from "./event-stream.ts";
 
@@ -48,6 +49,25 @@ export async function checkChannelMembershipEvents(
       accessToken: user.token,
     });
   const api = (user: Member) => new ChannelsApi(config(user));
+  const directory = new UsersApi(config(observer));
+  const candidates = { inTeam: teamId, notInChannel: open, perPage: 1 };
+  const firstPage = await directory.getUsers({ ...candidates, page: 0 });
+  assert.ok(firstPage[0]?.id);
+  const nextPage = await directory.getUsers({
+    ...candidates,
+    page: 1,
+    cursorId: firstPage[0].id,
+  });
+  assert.ok(nextPage[0]?.id);
+  assert.notEqual(nextPage[0].id, firstPage[0].id);
+  assert.deepEqual(
+    nextPage,
+    await directory.getUsers({ ...candidates, page: 1 }),
+  );
+  console.log(
+    `Mattermost ${version} verified candidate offset paging with the signed cursor parameter.`,
+  );
+
   await api(subject).addChannelMember({
     channelId: control,
     addChannelMemberRequest: { userId: subject.id },
