@@ -131,7 +131,7 @@ test("placement passes the full touch target size to the safe-area layout", () =
   expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("239px");
 });
 
-test("placement leaves the suggestion clear when the lower safe gap fits the action", () => {
+test("placement keeps the suggestion available with or without room for the action", async () => {
   const viewport = document.documentElement;
   vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(275);
   render(
@@ -161,6 +161,22 @@ test("placement leaves the suggestion clear when the lower safe gap fits the act
   fireEvent.scroll(suggestions);
   expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("16px");
   expect(viewport.style.getPropertyValue("--feedback-top")).toBe("214px");
+  expect(viewport.hasAttribute("data-feedback-obscured")).toBe(false);
+
+  const draft = document.createElement("div");
+  draft.className = "draft-wrap";
+  vi.spyOn(draft, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 206, 390, 69),
+  );
+  suggestions.after(draft);
+  await waitFor(() =>
+    expect(viewport.hasAttribute("data-feedback-obscured")).toBe(true),
+  );
+
+  suggestions.remove();
+  await waitFor(() =>
+    expect(viewport.hasAttribute("data-feedback-obscured")).toBe(false),
+  );
 });
 
 test("a later confirmation leaves an error visible until its timer expires", async () => {

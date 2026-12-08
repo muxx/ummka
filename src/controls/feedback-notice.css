@@ -104,6 +104,9 @@
   opacity: 0;
   transition: none;
 }
+:root[data-feedback-obscured] .workspace-feedback {
+  visibility: hidden;
+}
 .workspace-feedback[data-actionable] {
   z-index: 4;
   flex-wrap: wrap;

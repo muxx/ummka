@@ -14,6 +14,7 @@ function feedbackGap(
   briefHeight: number,
 ) {
   const occupied: VerticalSpan[] = [];
+  let visibleSuggestions = false;
   for (const control of controls) {
     const rect = control.getBoundingClientRect();
     let top = Math.max(0, rect.top);
@@ -30,11 +31,18 @@ function feedbackGap(
       top = Math.max(top, edge.top);
       bottom = Math.min(bottom, edge.bottom);
     }
-    if (top < bottom && top - 8 < safeArea.bottom && bottom + 8 > safeArea.top)
+    if (
+      top < bottom &&
+      top - 8 < safeArea.bottom &&
+      bottom + 8 > safeArea.top
+    ) {
       occupied.push({
         top: Math.max(safeArea.top, top - 8),
         bottom: Math.min(safeArea.bottom, bottom + 8),
       });
+      if (top < safeArea.bottom && bottom > safeArea.top)
+        visibleSuggestions ||= control.matches(".draft-command-popup");
+    }
   }
   occupied.sort((a, b) => b.bottom - a.bottom);
 
@@ -61,7 +69,9 @@ function feedbackGap(
       briefSpace &&
       height(gap) < Math.max(44, actionTarget) + briefSpace,
   );
-  return { gap, paired, briefSpace };
+  const obscured =
+    visibleSuggestions && height(gap) < Math.max(actionTarget, briefHeight);
+  return { gap, paired, briefSpace, obscured };
 }
 
 const layouts = new WeakMap<Document, ReturnType<typeof windowFeedback>>();
@@ -87,7 +97,10 @@ function windowFeedback(document: Document) {
     }
     const brief = error ?? latest;
     root.toggleAttribute("data-feedback-coexisting", Boolean(action && brief));
-    if (!action && !brief) return;
+    if (!action && !brief) {
+      root.removeAttribute("data-feedback-obscured");
+      return;
+    }
     for (const notice of notices) {
       const hidden =
         notice !== action &&
@@ -109,7 +122,7 @@ function windowFeedback(document: Document) {
         (button) => button.offsetHeight,
       ),
     );
-    const { gap, paired, briefSpace } = feedbackGap(
+    const { gap, paired, briefSpace, obscured } = feedbackGap(
       controls,
       safeArea.getBoundingClientRect(),
       viewport,
@@ -120,6 +133,7 @@ function windowFeedback(document: Document) {
     root.style.setProperty("--feedback-brief-height", `${briefHeight}px`);
     root.style.setProperty("--feedback-inset", `${viewport - gap.bottom}px`);
     root.style.setProperty("--feedback-top", `${gap.top}px`);
+    root.toggleAttribute("data-feedback-obscured", obscured);
     if (paired) root.setAttribute("data-paired-feedback", "");
     else root.removeAttribute("data-paired-feedback");
     if (action) {
@@ -207,6 +221,7 @@ function windowFeedback(document: Document) {
       root.style.removeProperty("--actionable-feedback-brief-space");
       root.removeAttribute("data-paired-feedback");
       root.removeAttribute("data-feedback-coexisting");
+      root.removeAttribute("data-feedback-obscured");
       layouts.delete(document);
     };
   };
