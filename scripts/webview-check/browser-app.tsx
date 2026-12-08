@@ -160,13 +160,36 @@ async function checkTableReturn(
 
 function checkMobileComposerGap(field: HTMLTextAreaElement) {
   const wrap = field.closest(".draft-wrap");
-  if (!wrap?.querySelector(".draft-attach"))
+  const pane = wrap?.closest(".channels-conversation, .channels-thread");
+  if (!pane || !wrap?.querySelector(".draft-attach"))
     throw Error("The composer gap check requires the attachment button");
-  const gap = Number.parseFloat(getComputedStyle(wrap).paddingBlockEnd);
-  if (gap > 6)
-    throw Error(
-      `The Android composer '${field.getAttribute("aria-label")}' adds ${gap}px inside the safe area`,
-    );
+  const restore: (() => void)[] = [];
+  function setBottomInset(rules: CSSRuleList) {
+    for (const rule of rules) {
+      if (rule instanceof CSSGroupingRule) setBottomInset(rule.cssRules);
+      if (!(rule instanceof CSSStyleRule)) continue;
+      const { style } = rule;
+      const name = "padding-block-end";
+      const original = style.getPropertyValue(name);
+      const inset = original.replaceAll("env(safe-area-inset-bottom)", "48px");
+      if (original === inset) continue;
+      const priority = style.getPropertyPriority(name);
+      style.setProperty(name, inset, priority);
+      restore.push(() => style.setProperty(name, original, priority));
+    }
+  }
+  // The Android test image's WebView reports zero even with three-button navigation.
+  try {
+    for (const sheet of document.styleSheets) setBottomInset(sheet.cssRules);
+    const paneInset = getComputedStyle(pane).paddingBlockEnd;
+    const composerGap = getComputedStyle(wrap).paddingBlockEnd;
+    if (paneInset !== "48px" || composerGap !== "6px")
+      throw Error(
+        `Expected 48px on the pane and 6px on the editor '${field.getAttribute("aria-label")}', got ${paneInset} and ${composerGap}`,
+      );
+  } finally {
+    for (const reset of restore) reset();
+  }
 }
 
 async function checkThreadReply(
