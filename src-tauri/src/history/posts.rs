@@ -848,6 +848,10 @@ impl AccountHistory {
             advance_deletion_revision(tx, channel)?;
             tx.execute(super::departure::REMOVE_WINDOWS, [channel])?;
             tx.execute(super::departure::REMOVE_POSTS, [channel])?;
+            tx.prepare_cached(
+                "UPDATE history_body_access SET point_at=NULL WHERE channel_id=?1 AND point_at IS NOT NULL",
+            )?
+            .execute([channel])?;
             Ok(())
         })
     }
@@ -881,7 +885,7 @@ impl AccountHistory {
                     )? || !super::read_access::can_moderate_target(
                         tx,
                         &target,
-                        last_channel_invalidation(tx, &target.channel_id)?,
+                        membership_revision(tx, &target.channel_id)?,
                     )?)
                 {
                     return Err(HistoryError::InvalidPost);
@@ -1970,6 +1974,14 @@ fn write_changes<'a>(
             "SELECT id FROM history_post WHERE channel_id = ?1 AND (id = ?2 OR root_id = ?2)",
         )?;
         let mut remove = tx.prepare_cached(REMOVE)?;
+        let mut forget_point = tx.prepare_cached(
+            "UPDATE history_body_access SET point_at=NULL
+             WHERE post_id=?2 AND channel_id=?1 AND point_at IS NOT NULL",
+        )?;
+        let mut forget_reply_points = tx.prepare_cached(
+            "UPDATE history_body_access SET point_at=NULL
+             WHERE channel_id=?1 AND point_root_id=?2 AND point_at IS NOT NULL",
+        )?;
         for &id in &removals {
             removed.insert(id.to_owned());
             for affected_id in affected.query_map(params![channel, id], |r| r.get(0))? {
@@ -1979,6 +1991,8 @@ fn write_changes<'a>(
         windows::forget_posts(tx, channel, &removed)?;
         for id in removals {
             remove.execute(params![channel, id])?;
+            forget_point.execute(params![channel, id])?;
+            forget_reply_points.execute(params![channel, id])?;
             super::confirmation::remove_confirmed(tx, channel, id)?;
         }
         advance_deletion_revision(tx, channel)?;

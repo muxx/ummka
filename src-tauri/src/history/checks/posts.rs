@@ -797,7 +797,12 @@ fn moderator_uses_the_exact_signed_link_target_without_a_cached_page() -> Result
         Err(HistoryError::UnsupportedSchema)
     );
 
-    for (id, parent) in [(ROOT, None), (REPLY, Some(ROOT)), (UNSEEN, None)] {
+    for (id, parent) in [
+        (ROOT, None),
+        (REPLY, Some(ROOT)),
+        (UNSEEN, None),
+        (PEER, Some(ROOT)),
+    ] {
         let target = || PublishedPostTarget {
             id: id.into(),
             channel_id: CHANNEL.into(),
@@ -840,6 +845,7 @@ fn moderator_uses_the_exact_signed_link_target_without_a_cached_page() -> Result
         }
         match id {
             ROOT => {
+                apply(&mut moderator, CHANNEL, &[remove(OTHER)])?;
                 let edit = moderator.begin_published_post_change(target())?;
                 assert!(matches!(
                     moderator.store_published_post_change(&edit, &save(id, CHANNEL, parent, 52, "link edit"))?,
@@ -852,6 +858,13 @@ fn moderator_uses_the_exact_signed_link_target_without_a_cached_page() -> Result
                     moderator.store_published_post_change(&deletion, &remove(id))?,
                     PublishedPostWrite::Removed { .. }
                 ));
+                assert!(matches!(
+                    moderator.begin_published_post_change(target()),
+                    Err(HistoryError::InvalidPost)
+                ));
+            }
+            PEER => {
+                apply(&mut moderator, CHANNEL, &[remove(ROOT)])?;
                 assert!(matches!(
                     moderator.begin_published_post_change(target()),
                     Err(HistoryError::InvalidPost)
