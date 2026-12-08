@@ -467,7 +467,7 @@ fn validates_batches_and_expires_old_accounts_and_views() {
     }
     let query = lookup(&[&a.id], &[&a.username]);
     let late = old.begin_profile_load().unwrap();
-    HistoryDatabase::retire_existing(root.path(), &account()).unwrap();
+    HistoryDatabase::retire_existing(root.path(), &account(), true).unwrap();
     assert_eq!(old.read_profiles(&query), Err(HistoryError::StaleOwner));
     assert_eq!(
         store(&mut old, &[person(1, Some(9))]),

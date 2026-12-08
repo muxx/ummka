@@ -53,6 +53,7 @@ mod tests {
         crate::history::HistoryDatabase::retire_existing(
             std::path::Path::new(&root),
             &fixture_account(),
+            true,
         )
         .unwrap();
     }

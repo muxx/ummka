@@ -55,6 +55,12 @@ impl LinuxCredentialStore {
         desktop_write_guard(&self.root.join("session-writes.lock"))
     }
 
+    fn purge_unowned_originals(&self, account: &Account) -> Result<(), CredentialError> {
+        OriginalLocations::new(&self.root, &self.root, account)
+            .purge()
+            .map_err(|_| CredentialError::HistoryStorageUnavailable)
+    }
+
     fn save_login(
         &self,
         account: &Account,
@@ -72,7 +78,7 @@ impl LinuxCredentialStore {
         let result =
             HistoryDatabase::publish_login(&self.root, account, |generation, had_owner| {
                 if !had_owner {
-                    files::prepare_originals(&self.root, &self.root, account, false)?;
+                    self.purge_unowned_originals(account)?;
                 }
                 write(destination, generation)?;
                 published = Some(generation);
@@ -108,7 +114,7 @@ impl LinuxCredentialStore {
         let generation = match stored {
             Some(generation) => generation,
             None => {
-                files::prepare_originals(&self.root, &self.root, account, false)?;
+                self.purge_unowned_originals(account)?;
                 HistoryDatabase::restore_generation(&self.root, account)?
             }
         };

@@ -1,4 +1,4 @@
-//! Account files change under the platform credential writer, while the host changes a login.
+//! Account files change under the platform credential writer, before the token changes.
 use super::CredentialError;
 use crate::history::{HistoryDatabase, originals::OriginalLocations};
 use crate::sessions::Account;
@@ -10,18 +10,9 @@ pub(super) fn prepare_login(
     account: &Account,
     credential_exists: bool,
 ) -> Result<(), CredentialError> {
-    let had_owner = HistoryDatabase::retire_existing(root, account)?;
-    prepare_originals(root, cache, account, had_owner || credential_exists)
-}
-
-pub(super) fn prepare_originals(
-    root: &Path,
-    cache: &Path,
-    account: &Account,
-    preserve_ready: bool,
-) -> Result<(), CredentialError> {
+    HistoryDatabase::retire_existing(root, account, credential_exists)?;
     let originals = originals_for_change(root, cache, account)?;
-    if preserve_ready {
+    if credential_exists {
         originals.retire()
     } else {
         originals.purge()
@@ -54,7 +45,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn matching_history_keeps_ready_files_and_a_rejected_login_leaves_them_alone() {
+    fn only_a_renewal_keeps_ready_files_and_a_rejected_login_leaves_them_alone() {
         let root = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
         let id = "abcdefghijklmnopqrstuvwxyz";
@@ -76,13 +67,12 @@ mod tests {
                 .count()
         };
         let mut old = open(&account);
-        let other = Account::new(account.installation(), "bbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
         assert_eq!(
-            prepare_login(root.path(), cache.path(), &other, false),
+            prepare_login(root.path(), cache.path(), &account, false),
             Err(CredentialError::HistoryStorageUnavailable)
         );
         assert!(old.has_cached_original(id).unwrap());
-        prepare_login(root.path(), cache.path(), &account, false).unwrap();
+        prepare_login(root.path(), cache.path(), &account, true).unwrap();
         assert!(matches!(
             old.read(|_| Ok(())),
             Err(crate::history::HistoryError::StaleOwner)

@@ -345,7 +345,7 @@ fn publishes_two_independent_sources_and_rejects_stale_or_partial_updates() {
     drop(newer);
     assert!(!a.store_server_policy(abandoned, &policy()).unwrap());
     let old_login = a.begin_server_policy_load().unwrap();
-    HistoryDatabase::retire_existing(root.path(), &account()).unwrap();
+    HistoryDatabase::retire_existing(root.path(), &account(), true).unwrap();
     assert_eq!(a.read_workspace_settings(), Err(HistoryError::StaleOwner));
     let mut fresh = open(root.path());
     assert_eq!(

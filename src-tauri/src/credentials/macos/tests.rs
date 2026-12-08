@@ -65,6 +65,7 @@ fn accounts_survive_processes_in_an_explicit_disposable_keychain() {
     run("race-confirm");
     run("held-across-rotation");
     run("held-across-replacement");
+    run("missing-keychain-item");
     keychain_command(&["lock-keychain", keyfile]);
     run("locked");
     keychain_command(&["unlock-keychain", "-p", password, keyfile]);
@@ -146,11 +147,42 @@ fn check_one_process() {
         })
     };
     match phase.as_str() {
+        "missing-keychain-item" => {
+            let base = "https://chat.example.test/missing-keychain-item";
+            let account = Account::new(base, FIRST).unwrap();
+            let token = SessionToken::new("old-grant").unwrap();
+            store.save(&account, &token).unwrap();
+            store
+                .open_history(&account, &token)
+                .unwrap()
+                .save_draft(FIRST, None, None, "draft before key deletion")
+                .unwrap();
+            let (_, item) = store
+                .keychain
+                .find_generic_password(&store.service(base), FIRST)
+                .unwrap();
+            item.delete();
+            assert!(store.read(&account).unwrap().is_none());
+            assert_eq!(
+                store.remove_matching(&account, &token).unwrap(),
+                Removal::Removed
+            );
+            assert_eq!(
+                save(&store, &account, "replacement"),
+                Err(CredentialError::HistoryStorageUnavailable)
+            );
+            assert!(store.read(&account).unwrap().is_none());
+        }
         "cut-first" => {
             let _guard = super::super::desktop_write_guard(&store.writer).unwrap();
             let ids = store.account_ids(BASE).unwrap();
             super::super::allow_account(&first, &ids).unwrap();
-            HistoryDatabase::retire_existing(store.private_root().unwrap(), &first).unwrap();
+            HistoryDatabase::retire_existing(
+                store.private_root().unwrap(),
+                &first,
+                !ids.is_empty(),
+            )
+            .unwrap();
             println!("UMMKA_KEYCHAIN {phase}");
             // Exit at the boundary between independent stores, without running destructors.
             std::process::exit(0);

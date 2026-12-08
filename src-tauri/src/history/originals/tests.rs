@@ -79,7 +79,7 @@ fn rotation_preserves_ready_bytes_but_old_publication_and_old_cleanup_cannot_rea
     let completed = write(&mut old, &other, b"retained");
     let mut borrowed = old.publish_original(completed, || Ok(())).unwrap();
     let pending = write(&mut old, ID, b"old bytes");
-    super::super::HistoryDatabase::retire_existing(dir.path(), &user).unwrap();
+    super::super::HistoryDatabase::retire_existing(dir.path(), &user, true).unwrap();
     old.originals.retire().unwrap();
     let mut current = history(dir.path(), &user);
     assert!(current.has_cached_original(&other).unwrap());
@@ -289,7 +289,7 @@ fn a_staged_export_checks_its_generation_and_the_same_ready_file_before_publicat
             .unwrap()
             .is_none()
     );
-    super::super::HistoryDatabase::retire_existing(dir.path(), &user).unwrap();
+    super::super::HistoryDatabase::retire_existing(dir.path(), &user, true).unwrap();
     assert!(matches!(
         second.if_current_original(ID, &fresh, publish),
         Err(HistoryError::StaleOwner)

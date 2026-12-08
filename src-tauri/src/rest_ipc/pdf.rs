@@ -296,7 +296,7 @@ mod tests {
             return;
         };
         let account = Account::new(INSTALLATION, USER).unwrap();
-        HistoryDatabase::retire_existing(Path::new(&root), &account).unwrap();
+        HistoryDatabase::retire_existing(Path::new(&root), &account, true).unwrap();
     }
 
     #[tokio::test]
