@@ -4547,6 +4547,8 @@ export function ChannelsWorkspace({
           archived: room.deleteAt !== 0,
           edit: permission(room, "edit_post"),
           remove: permission(room, "delete_post"),
+          editOthers: permission(room, "edit_others_posts"),
+          removeOthers: permission(room, "delete_others_posts"),
         }
       );
     },
@@ -7001,6 +7003,7 @@ export function ChannelsWorkspace({
                           <OwnPostDialogs
                             language={language}
                             connection={connection}
+                            authorName={(id) => author(id)?.name}
                             hasDraftFiles={(post) =>
                               composerFiles?.hasDraftFiles({
                                 channelId: post.channelId,

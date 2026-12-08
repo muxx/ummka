@@ -7,35 +7,40 @@ import {
   type ServerPolicy,
 } from "../mattermost/workspace-preferences.ts";
 
-export type OwnPostChannel = {
+export type PublishedPostChannel = {
   archived: boolean;
   edit: ChannelPermission;
   remove: ChannelPermission;
+  editOthers: ChannelPermission;
+  removeOthers: ChannelPermission;
 };
 
-export function ownPostActions(
+export function publishedPostActions(
   post: LocalPost,
   userId: string,
-  room: OwnPostChannel | undefined,
+  room: PublishedPostChannel | undefined,
   server: ServerPolicy | null,
   now = Date.now(),
 ) {
+  const own = post.userId === userId;
   const available =
     room &&
     !room.archived &&
-    post.userId === userId &&
     isMattermostId(post.id) &&
     isMattermostId(post.channelId) &&
     !post.type.startsWith("system_") &&
     post.type !== "burn_on_read";
   const edit =
-    available && room.edit === "allowed"
+    available && (own ? room.edit : room.editOthers) === "allowed"
       ? postEditWindow(server, post.createAt, now)
       : "unknown";
   return {
+    own,
     edit,
-    remove: Boolean(available && room.remove === "allowed"),
-    history: edit === "open" && post.editAt > 0,
+    remove: Boolean(
+      available && (own ? room.remove : room.removeOthers) === "allowed",
+    ),
+    history: own && edit === "open" && post.editAt > 0,
   };
 }
 

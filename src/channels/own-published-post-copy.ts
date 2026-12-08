@@ -34,6 +34,11 @@ const en = {
   checkFailed: "Couldn’t check the message. Check your connection.",
   editRefused:
     "Couldn’t save. The server refused the edit. Your text is still here.",
+  emptyDenied:
+    "An empty message can only be saved if you have permission to delete it.",
+  editPermission:
+    "Couldn’t save. You no longer have permission to edit this message. Your text is still here.",
+  deletePermission: "You no longer have permission to delete this message.",
   editExpired:
     "Couldn’t save. The edit window has expired. Your text is still here.",
   editOffline: "Couldn’t save. You’re offline. Your text is still here.",
@@ -91,6 +96,9 @@ const ru: typeof en = {
   localDelete: "Удалено. На устройстве не обновилось",
   checkFailed: "Не удалось проверить: нет связи.",
   editRefused: "Не сохранили: сервер отказал. Текст остался в поле.",
+  emptyDenied: "Пустое сообщение не сохранить без права удаления.",
+  editPermission: "Не сохранили: нет права на правку. Текст остался в поле.",
+  deletePermission: "У вас больше нет права удалять это сообщение.",
   editExpired: "Не сохранили: срок правки истёк. Текст остался в поле.",
   editOffline: "Не сохранили: нет связи. Текст остался в поле.",
   kept: "Изменение не сохранилось. Текст остался в поле.",

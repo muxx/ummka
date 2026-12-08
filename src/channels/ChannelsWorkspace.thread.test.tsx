@@ -13220,6 +13220,100 @@ test("a profile opened from an edit history mention can edit the signed-in user"
   ).toBeTruthy();
 });
 
+test("moderation edits only the text of a foreign post and keeps its files and author", async () => {
+  const attachmentId = "f".repeat(26);
+  const original = {
+    ...localRoot(),
+    userId: foreign,
+    attachments: { fileIds: [attachmentId], redactedFileCount: 0 },
+  };
+  const upload = vi.fn<DraftFileOwner["openEdit"]>();
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    contents: original,
+    directoryPermissions: ["edit_others_posts", "upload_file"],
+    fileActions: { openEdit: upload },
+    writable: false,
+  });
+  const result = {
+    ...original,
+    kind: "save" as const,
+    message: "Moderated text",
+    updateAt: 300,
+    editAt: 300,
+  };
+  account.editPublishedPostMessage.mockResolvedValue(result);
+  await invokeOwnAction(original.message, "Edit");
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  expect(upload).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: result.message } });
+  if (!field.form) throw Error("Missing inline editor");
+  fireEvent.submit(field.form);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: original.id, userId: foreign }),
+    result.message,
+    expect.any(AbortSignal),
+  );
+  await waitFor(() => expect(field.isConnected).toBe(false));
+  const row = (await screen.findByText(result.message)).closest("article");
+  if (!row) throw Error("Missing the edited post");
+  fireEvent.click(within(row).getByRole("button", { name: /Message actions/ }));
+  const menu = within(
+    await screen.findByRole("dialog", { name: "Message actions" }),
+  );
+  expect(menu.queryByRole("button", { name: "Delete" })).toBeNull();
+  expect(menu.queryByRole("button", { name: "Edit history" })).toBeNull();
+});
+
+test("moderation cannot turn an empty edit into a deletion without the separate right", async () => {
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    directoryPermissions: ["edit_others_posts"],
+  });
+  await invokeOwnAction(root.message, "Edit");
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  fireEvent.change(field, { target: { value: "" } });
+  if (!field.form) throw Error("Missing inline editor");
+  fireEvent.submit(field.form);
+  await screen.findByText(
+    "An empty message can only be saved if you have permission to delete it.",
+  );
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
+  expect(account.deletePublishedPost).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(field);
+});
+
+test("moderation can delete a foreign thread reply with only the delete right", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["delete_others_posts"],
+  });
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    replies: [{ ...reply, userId: foreign }],
+  });
+  account.deletePublishedPost.mockResolvedValue(undefined);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await invokeOwnAction(reply.message, "Delete", thread);
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Delete reply?" }),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+  expect(account.deletePublishedPost).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: reply.id, rootId: root.id, userId: foreign }),
+    expect.any(AbortSignal),
+  );
+  await waitFor(() => expect(thread.queryByText(reply.message)).toBeNull());
+});
+
 test("own post mutation follows its menu, accepts a single save and opens signed edit history", async () => {
   vi.stubGlobal(
     "IntersectionObserver",

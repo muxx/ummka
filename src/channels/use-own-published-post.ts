@@ -27,11 +27,11 @@ import type {
 import type { TimelineMessage } from "./conversation-rows.ts";
 import {
   checkedOwnPostAnchor,
-  type OwnPostChannel,
-  ownPostActions,
   type PostContent,
+  type PublishedPostChannel,
   postContent,
   postFileIds,
+  publishedPostActions,
   samePostContent,
 } from "./own-post-presentation.ts";
 import type { ComposerMentionSource } from "./use-composer-mention-choices.ts";
@@ -52,6 +52,8 @@ type Problem =
   | "offline"
   | "refused"
   | "expired"
+  | "emptyDenied"
+  | "permission"
   | "changed"
   | "otherWindow"
   | "kept"
@@ -71,7 +73,7 @@ export type PostVerification = {
   opening: PostOpening;
   kind: "edit" | "delete";
   result: "unknown" | "local";
-  submitted?: PostContent;
+  submitted?: PostContent | string;
   reading?: boolean;
   failed?: boolean;
   autoChecked?: boolean;
@@ -99,7 +101,7 @@ type Settings = {
   online: boolean;
   channelIds: readonly string[];
   threadRootId?: string;
-  getChannel: (id: string) => OwnPostChannel | undefined;
+  getChannel: (id: string) => PublishedPostChannel | undefined;
   /** People and groups the edit field may offer after @ in this channel. */
   mentions?: (channelId: string) => ComposerMentionSource | undefined;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -108,6 +110,14 @@ type Settings = {
   composerField: (surface: PostSurface) => HTMLTextAreaElement | null;
   notify: (notice: "edited" | "removed" | "wait") => void;
 };
+
+function confirmsEdit(entry: PostVerification | undefined, post: LocalPost) {
+  if (entry?.kind !== "edit" || entry.submitted === undefined) return false;
+  const observed = postContent(post);
+  return typeof entry.submitted === "string"
+    ? entry.submitted === observed.message
+    : samePostContent(entry.submitted, observed);
+}
 
 function postElement(origin: HTMLElement) {
   return origin.closest<HTMLElement>("article[data-post-id]");
@@ -191,7 +201,7 @@ export function useOwnPublishedPost(settings: Settings) {
   }
   function controls(post: LocalPost, now = Date.now()) {
     const { getChannel, userId, server } = current.current;
-    return ownPostActions(
+    return publishedPostActions(
       post,
       userId,
       getChannel(post.channelId),
@@ -378,7 +388,7 @@ export function useOwnPublishedPost(settings: Settings) {
           problem:
             rights.edit === "expired" && live.kind === "edit"
               ? "expired"
-              : "refused",
+              : "permission",
         },
         live.kind === "edit" ? "field" : "confirm",
       );
@@ -399,18 +409,20 @@ export function useOwnPublishedPost(settings: Settings) {
       !desired.fileIds.length &&
       !live.post.attachments?.redactedFileCount
     ) {
-      revise(
-        live,
-        { kind: "delete", fromEdit: true, problem: undefined },
-        "cancel",
-      );
+      if (rights.remove)
+        revise(
+          live,
+          { kind: "delete", fromEdit: true, problem: undefined },
+          "cancel",
+        );
+      else revise(live, { problem: "emptyDenied" }, "field");
       return;
     }
     const controller = new AbortController();
     const mutation: PostVerification = {
       opening: live,
       kind: live.kind,
-      submitted: desired,
+      submitted: rights.own ? desired : desired?.message,
       result: "unknown",
     };
     operation.current = { key: value.key, controller, mutation };
@@ -425,10 +437,9 @@ export function useOwnPublishedPost(settings: Settings) {
         const initial = postContent(
           observed.current.get(live.post.id)?.post ?? live.post,
         );
-        const newFiles = !samePostContent(
-          { ...desired, message: initial.message },
-          initial,
-        );
+        const newFiles =
+          rights.own &&
+          !samePostContent({ ...desired, message: initial.message }, initial);
         const saved = await connection.editPublishedPostMessage(
           live.post,
           newFiles ? desired : desired.message,
@@ -599,10 +610,7 @@ export function useOwnPublishedPost(settings: Settings) {
       }
       const value = foreground.current;
       const watching = value?.post.id === id && value.route === route;
-      const confirmed =
-        pending.kind === "edit" &&
-        pending.submitted &&
-        samePostContent(pending.submitted, postContent(post));
+      const confirmed = confirmsEdit(pending, post);
       const previous = samePostContent(
         postContent(opening.post),
         postContent(post),
@@ -719,11 +727,7 @@ export function useOwnPublishedPost(settings: Settings) {
             operation.current?.key === live.key
               ? operation.current.mutation
               : undefined;
-          if (
-            mutation?.kind === "edit" &&
-            mutation.submitted &&
-            samePostContent(mutation.submitted, postContent(post))
-          ) {
+          if (confirmsEdit(mutation, post)) {
             if (live.problem === "otherWindow")
               revise(live, { problem: undefined });
           } else revise(live, { problem: "otherWindow" });
@@ -734,11 +738,7 @@ export function useOwnPublishedPost(settings: Settings) {
           reading.current.delete(post.id);
           verify(post.id, null);
         }
-        if (
-          pending?.kind === "edit" &&
-          pending.submitted &&
-          samePostContent(pending.submitted, postContent(post))
-        )
+        if (confirmsEdit(pending, post))
           close({ ...live, busy: false, field: undefined });
         else revise(live, { busy: false, problem: "otherWindow" });
       }
@@ -767,7 +767,7 @@ export function useOwnPublishedPost(settings: Settings) {
         void entry.retry?.dispose().catch(() => {});
     };
   }, []);
-  const { connection, route, online } = settings;
+  const { connection, route, online, userId } = settings;
   const channelKey = settings.channelIds.filter(Boolean).join("|");
   useLayoutEffect(() => () => retireRoute(route), [route]);
   useEffect(() => {
@@ -825,7 +825,12 @@ export function useOwnPublishedPost(settings: Settings) {
     files: ComposerDraftFiles;
   }>();
   useLayoutEffect(() => {
-    if (!editPost || editKey === undefined || !workspace) {
+    if (
+      !editPost ||
+      editPost.userId !== userId ||
+      editKey === undefined ||
+      !workspace
+    ) {
       setAttachments(undefined);
       return;
     }
@@ -836,7 +841,7 @@ export function useOwnPublishedPost(settings: Settings) {
     );
     setAttachments({ key: editKey, workspace, files });
     return files.close;
-  }, [editPost, editKey, workspace]);
+  }, [editPost, editKey, workspace, userId]);
   function availablePost(original: LocalPost) {
     const reading = observed.current.get(original.id);
     if (!reading) return original;
@@ -853,7 +858,7 @@ export function useOwnPublishedPost(settings: Settings) {
       settings.threadRootId === (post.rootId ?? post.id) ? "thread" : "channel",
     route,
     controls: (post: LocalPost) =>
-      ownPostActions(
+      publishedPostActions(
         post,
         settings.userId,
         settings.getChannel(post.channelId),

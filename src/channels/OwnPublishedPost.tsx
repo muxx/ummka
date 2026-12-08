@@ -343,6 +343,8 @@ export function OwnPostInlineEditor({
   const problems = {
     refused: text.editRefused,
     expired: text.editExpired,
+    emptyDenied: text.emptyDenied,
+    permission: text.editPermission,
     offline: text.editOffline,
     kept: text.kept,
     changed: "",
@@ -745,10 +747,12 @@ function RetainedFile({
 export function OwnPostDialogs({
   language,
   connection,
+  authorName,
   hasDraftFiles,
 }: {
   language: EntryLanguage;
   connection: Pick<WorkspaceConnection, "readDraft">;
+  authorName: (id: string) => string | undefined;
   hasDraftFiles: (post: LocalPost) => boolean;
 }) {
   const actions = useContext(OwnPublishedPost);
@@ -762,6 +766,11 @@ export function OwnPostDialogs({
         form={form}
         language={language}
         connection={connection}
+        subjectAuthor={
+          actions.controls(form.post).own
+            ? undefined
+            : authorName(form.post.userId)
+        }
         hasDraftFiles={hasDraftFiles}
       />
     </PublishedMentionChannel>
@@ -773,12 +782,14 @@ function OwnPostDialog({
   form,
   language,
   connection,
+  subjectAuthor,
   hasDraftFiles,
 }: {
   actions: Actions;
   form: PostForm;
   language: EntryLanguage;
   connection: Pick<WorkspaceConnection, "readDraft">;
+  subjectAuthor?: string;
   hasDraftFiles: (post: LocalPost) => boolean;
 }) {
   const text = ownPublishedPostCopy[language];
@@ -861,6 +872,8 @@ function OwnPostDialog({
   const problems = {
     refused: text.deleteRefused,
     expired: text.deleteRefused,
+    emptyDenied: text.deleteRefused,
+    permission: text.deletePermission,
     offline: text.deleteOffline,
     kept: text.keptDelete,
     changed: text.changedDelete,
@@ -966,12 +979,18 @@ function OwnPostDialog({
           <>
             {note && (
               <p className="own-post-dialog__note" dir="auto">
+                {subjectAuthor && (
+                  <>
+                    <bdi>{subjectAuthor}</bdi>
+                    {" · "}
+                  </>
+                )}
                 {note}
               </p>
             )}
-            {form.problem && (
+            {(form.problem || (!allowDelete && !unavailable)) && (
               <p className="own-post-dialog__problem" role="status">
-                {problems[form.problem]}
+                {form.problem ? problems[form.problem] : text.deletePermission}
               </p>
             )}
             {held && (
