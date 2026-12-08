@@ -94,7 +94,7 @@
   flex-wrap: wrap;
   max-width: min(32rem, calc(100vw - 32px));
   max-height: min(
-    45vh,
+    max(45vh, 44px),
     calc(
       var(--feedback-gap-height) -
       var(--actionable-feedback-brief-space, 0px)

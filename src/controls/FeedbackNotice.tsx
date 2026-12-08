@@ -10,6 +10,7 @@ function feedbackGap(
   viewportBottom: number,
   actionHeight: number,
   briefHeight: number,
+  actionTarget: number,
 ) {
   const occupied: VerticalSpan[] = [];
   for (const control of controls) {
@@ -34,7 +35,8 @@ function feedbackGap(
   occupied.sort((a, b) => b.bottom - a.bottom);
 
   const gaps: VerticalSpan[] = [];
-  let bottom = Math.max(8, viewportBottom - 16);
+  const lowerEdge = Math.max(8, viewportBottom - 16);
+  let bottom = lowerEdge;
   for (const span of occupied) {
     if (bottom > span.bottom) gaps.push({ top: span.bottom, bottom });
     bottom = Math.min(bottom, span.top);
@@ -53,7 +55,20 @@ function feedbackGap(
       briefSpace &&
       height(gap) < Math.min(action, 44) + briefSpace,
   );
-  return { gap, paired, briefSpace };
+  // Keep a full action visible when scrolling, even if the free gap is shorter.
+  const target = Math.min(actionTarget, lowerEdge - 8);
+  const actionBottom = Math.min(
+    lowerEdge,
+    Math.max(gap.bottom, gap.top + target),
+  );
+  return {
+    gap: {
+      top: Math.min(gap.top, actionBottom - target),
+      bottom: actionBottom,
+    },
+    paired,
+    briefSpace,
+  };
 }
 
 const layouts = new WeakMap<Document, ReturnType<typeof windowFeedback>>();
@@ -88,6 +103,15 @@ function windowFeedback(document: Document) {
       brief
         ? Math.max(brief.scrollHeight, brief.getBoundingClientRect().height)
         : 0,
+      action
+        ? Math.max(
+            0,
+            ...Array.from(
+              action.querySelectorAll("button"),
+              (button) => button.offsetHeight,
+            ),
+          )
+        : 0,
     );
     root.style.setProperty("--feedback-inset", `${viewport - gap.bottom}px`);
     root.style.setProperty("--feedback-top", `${gap.top}px`);
@@ -119,7 +143,24 @@ function windowFeedback(document: Document) {
     controls = next;
     update();
   }
-  const layout = new MutationObserver(watchControls);
+  const layout = new MutationObserver((changes) => {
+    for (const change of changes) {
+      if (change.type === "attributes" && change.attributeName !== "data-shown")
+        continue;
+      const element =
+        change.target instanceof Element
+          ? change.target
+          : change.target.parentElement;
+      const brief = element?.closest<HTMLElement>(
+        ".workspace-feedback:not([data-actionable])",
+      );
+      if (brief && notices.has(brief) && brief.dataset.shown !== "false") {
+        notices.delete(brief);
+        notices.add(brief);
+      }
+    }
+    watchControls();
+  });
   layout.observe(document.body, {
     childList: true,
     characterData: true,

@@ -75,3 +75,57 @@ test("the latest brief notice gets the shared gap above the composer", () => {
     screen.getByText("Message saved.").hasAttribute("data-feedback-covered"),
   ).toBe(true);
 });
+
+test("a brief notice that updates its text takes priority over an older result", async () => {
+  const notices = (text: string) => (
+    <>
+      <FeedbackNotice>{text}</FeedbackNotice>
+      <FeedbackNotice>Message link copied.</FeedbackNotice>
+    </>
+  );
+  const { rerender } = render(notices("This is the first result."));
+  const result = screen.getByText("This is the first result.");
+  expect(result.hasAttribute("data-feedback-covered")).toBe(true);
+  rerender(notices("This is the last result."));
+  expect(screen.getByText("This is the last result.")).toBe(result);
+  await waitFor(() =>
+    expect(result.hasAttribute("data-feedback-covered")).toBe(false),
+  );
+  expect(
+    screen
+      .getByText("Message link copied.")
+      .hasAttribute("data-feedback-covered"),
+  ).toBe(true);
+});
+
+test("a short gap leaves enough room to scroll a full touch action into view", () => {
+  const viewport = document.documentElement;
+  vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(275);
+  render(
+    <>
+      <div className="entry-card" data-testid="sign-in-card" />
+      <FeedbackNotice
+        label="Message link"
+        actions={<button type="button">Retry</button>}
+      >
+        Couldn’t read this link.
+      </FeedbackNotice>
+    </>,
+  );
+  const card = screen.getByTestId("sign-in-card");
+  vi.spyOn(card, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(8, 44, 374, 231),
+  );
+  const notice = screen.getByRole("complementary", { name: "Message link" });
+  const retry = screen.getByRole("button", { name: "Retry" });
+  Object.defineProperty(notice, "scrollHeight", { value: 80 });
+  Object.defineProperty(retry, "offsetHeight", { value: 44 });
+  fireEvent.scroll(card);
+  const top = Number.parseFloat(
+    viewport.style.getPropertyValue("--feedback-top"),
+  );
+  const bottom =
+    viewport.clientHeight -
+    Number.parseFloat(viewport.style.getPropertyValue("--feedback-inset"));
+  expect(bottom - top).toBe(44);
+});
