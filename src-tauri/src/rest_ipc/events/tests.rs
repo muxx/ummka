@@ -619,6 +619,59 @@ async fn live_projection_keeps_history_and_follow_addresses_for_ordered_applicat
 }
 
 #[tokio::test]
+async fn immediate_post_addresses_identify_own_posts_webhooks_and_the_subject_of_a_join() {
+    let (mut sink, _, packets) = fixture().await;
+    sink.live_activity = Some(ActivityMode::Workspace);
+    let account = "u".repeat(26);
+    let peer = "x".repeat(26);
+    let channel = "c".repeat(26);
+    let mut cursor = test_cursor();
+    for (author, post_type, props, expected) in [
+        (&peer, "", json!({}), None),
+        (&account, "", json!({}), Some((true, false, false))),
+        (
+            &account,
+            "",
+            json!({"from_webhook":"true"}),
+            Some((true, true, false)),
+        ),
+        (
+            &peer,
+            "system_add_to_channel",
+            json!({"addedUserId":peer}),
+            Some((false, false, false)),
+        ),
+        (
+            &peer,
+            "system_add_to_channel",
+            json!({"addedUserId":account}),
+            Some((false, false, true)),
+        ),
+    ] {
+        let post = json!({"id":"p".repeat(26),"channel_id":channel,"user_id":author,"type":post_type,"props":props});
+        let change = frame(
+            "posted",
+            json!({"post":post.to_string()}),
+            json!({"channel_id":channel}),
+        );
+        cursor = next_cursor(&cursor);
+        assert!(matches!(
+            sink.project(change, Continuity::Continuing, &cursor)
+                .unwrap(),
+            Some(Address::Post(_))
+        ));
+        let packets = packets.lock().unwrap();
+        let notice = &packets.last().unwrap()["notice"]["post"];
+        assert_eq!(
+            notice.get("visit").cloned(),
+            expected.map(|(own, from_webhook, added_self)| json!({
+                "own":own, "type":post_type, "fromWebhook":from_webhook, "addedSelf":added_self
+            }))
+        );
+    }
+}
+
+#[tokio::test]
 async fn personal_channel_marks_reach_both_readers_before_ordered_reconciliation() {
     let user = "u".repeat(26);
     let channel = "c".repeat(26);

@@ -89,6 +89,8 @@ pub(crate) enum WorkspaceActivity {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ActivityPost {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visit: Option<crate::realtime::VisitPost>,
     kind: crate::realtime::PostChangeKind,
     channel_id: String,
     post_id: String,
@@ -838,7 +840,7 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(typing) = event.channel_typing(self.account.user_id()) {
             return Ok(Some(Address::Typing(typing, Instant::now())));
         }
-        let Some(change) = event.channel_post_change(self.account.user_id())? else {
+        let Some(mut change) = event.channel_post_change(self.account.user_id())? else {
             return Ok(None);
         };
         if event.name == "persistent_notification_triggered" {
@@ -865,6 +867,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                         && change.kind == PostChangeKind::Deleted
                         && change.root_id.is_some(),
                     post: ActivityPost {
+                        visit: change.visit.take(),
                         kind: change.kind,
                         channel_id: change.channel_id.clone(),
                         post_id: change.post_id.clone(),

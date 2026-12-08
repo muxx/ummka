@@ -3748,7 +3748,13 @@ export function ChannelsWorkspace({
           const post = notice.post;
           if (post.kind === "deleted")
             channelVisit.cancelPost(post.channelId, post.postId);
-          else channelVisit.awaitPost(post.channelId, post.postId, post.rootId);
+          else
+            channelVisit.awaitPost(
+              post.channelId,
+              post.postId,
+              post.rootId,
+              post.visit,
+            );
         }
         if (notice.kind === "followedThreadsChanged" || notice.deletedReply)
           inbox.refreshAfterActivity();

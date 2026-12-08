@@ -4,6 +4,13 @@ import { withAbortSignals } from "../device/abort-signal.ts";
 import type { ChannelPostChange, postActivity } from "./channel-post-event.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
 
+export type IncomingVisitPost = {
+  own: boolean;
+  type: string;
+  fromWebhook: boolean;
+  addedSelf: boolean;
+};
+
 export type {
   ChannelPostChange,
   PostNotificationMetadata,
@@ -88,6 +95,7 @@ export type ChannelEventNotice =
   | (ReturnType<typeof postActivity> & {
       post?: Pick<ChannelPostChange, "postId" | "rootId" | "channelId"> & {
         kind: "created" | "deleted";
+        visit?: IncomingVisitPost;
       };
     })
   | { kind: "channelStateChanged"; channelId: string; archived: boolean }

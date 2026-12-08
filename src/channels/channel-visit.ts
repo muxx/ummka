@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import type { IncomingVisitPost } from "../mattermost/account-channel-events.ts";
 import { unreadVisitTime } from "../mattermost/sidebar-rows.ts";
 import type {
   ChannelMemberObservation,
@@ -41,18 +42,10 @@ type VisitPost = {
   fromWebhook?: boolean;
   channelEvent?: { kind: string; memberId?: string };
 };
-function renewsChannelVisit(post: VisitPost, userId: string) {
+function renewsChannelVisit(post: IncomingVisitPost) {
   if (ignoredVisitTypes.has(post.type))
-    return (
-      post.type === "system_add_to_channel" &&
-      post.channelEvent?.kind === "member" &&
-      post.channelEvent.memberId === userId
-    );
-  return (
-    post.userId !== userId ||
-    post.type.startsWith("system_") ||
-    post.fromWebhook === true
-  );
+    return post.type === "system_add_to_channel" && post.addedSelf;
+  return !post.own || post.type.startsWith("system_") || post.fromWebhook;
 }
 
 // Mattermost records the current channel on the session. A delayed write for
@@ -566,12 +559,18 @@ export function useChannelVisit(
       if (!channel || current.current !== scope) return;
       observeViewedAt(times[channel]);
     },
-    // viewChannel acknowledges the whole channel. One awaited ID is enough
+    // viewChannel acknowledges the whole channel. One awaited eligible ID is enough
     // to connect its newest delivery to a readable row, even on a later page.
-    awaitPost(channelId: string, postId: string, rootId: string | null = null) {
+    awaitPost(
+      channelId: string,
+      postId: string,
+      rootId: string | null = null,
+      visit?: IncomingVisitPost,
+    ) {
       if (
         (!rootId || !collapsedThreads) &&
         canViewPost(channelId) &&
+        (!visit || renewsChannelVisit(visit)) &&
         !queue.hasRenewedPost(postId)
       )
         scope.awaitingPost = { id: postId, rootId };
@@ -614,7 +613,14 @@ export function useChannelVisit(
         if (
           !channel ||
           !canViewPost(channel) ||
-          !renewsChannelVisit(row, userId)
+          !renewsChannelVisit({
+            own: row.userId === userId,
+            type: row.type,
+            fromWebhook: row.fromWebhook === true,
+            addedSelf:
+              row.channelEvent?.kind === "member" &&
+              row.channelEvent.memberId === userId,
+          })
         ) {
           scope.awaitingPost = null;
           return;

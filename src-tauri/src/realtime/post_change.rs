@@ -7,6 +7,8 @@ use serde_json::Value;
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelPostChange {
+    #[serde(skip)]
+    pub(crate) visit: Option<VisitPost>,
     pub kind: PostChangeKind,
     pub channel_id: String,
     pub post_id: String,
@@ -17,6 +19,17 @@ pub struct ChannelPostChange {
     pub notification: Option<PostNotificationMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author_id: Option<String>,
+}
+
+/// Facts needed to decide whether this creation can displace an open-channel visit.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VisitPost {
+    pub(crate) own: bool,
+    #[serde(rename = "type")]
+    pub(crate) post_type: String,
+    pub(crate) from_webhook: bool,
+    pub(crate) added_self: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -78,6 +91,8 @@ struct Address {
     user_id: Value,
     #[serde(default)]
     root_id: String,
+    #[serde(default)]
+    props: Value,
     #[serde(default, rename = "type")]
     post_type: String,
 }
@@ -142,7 +157,20 @@ impl ServerEvent {
             return Err(malformed());
         }
         let created = kind == PostChangeKind::Created;
+        let own = post.user_id.as_str() == Some(account_user);
+        // An ordinary peer post needs no extra facts. Its address still waits
+        // for the signed history row before the workspace may acknowledge it.
+        let visit =
+            (created && (own || post.post_type.starts_with("system_"))).then(|| VisitPost {
+                own,
+                post_type: post.post_type,
+                from_webhook: post.props.get("from_webhook").and_then(Value::as_str)
+                    == Some("true"),
+                added_self: post.props.get("addedUserId").and_then(Value::as_str)
+                    == Some(account_user),
+            });
         Ok(Some(ChannelPostChange {
+            visit,
             kind,
             channel_id: post.channel_id,
             post_id: post.id,

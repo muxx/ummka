@@ -17819,6 +17819,67 @@ test("only a fresh event queue checks the held membership in the open channel", 
   expect(account.checkChannelMember).toHaveBeenCalledTimes(2);
 });
 
+test("a peer mention and an ignored join on the same history page renew once", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = mount(true, true, { accountEvents: true });
+  await screen.findByText(root.message);
+  await waitFor(() =>
+    expect(account.recordChannelVisit).toHaveBeenCalledWith(team.id, general),
+  );
+  account.recordChannelVisit.mockClear();
+  const mention = {
+    ...root,
+    kind: "save" as const,
+    messageSource: null,
+    id: "p".repeat(26),
+    rootId: null,
+    userId: foreign,
+    type: "",
+  };
+  const joined = {
+    ...mention,
+    id: "j".repeat(26),
+    type: "system_add_to_channel",
+  };
+  await act(async () => {
+    for (const row of [mention, joined]) {
+      await account.deliverAccountNotice({
+        kind: "postActivity",
+        channelIds: [general],
+        deletedReply: false,
+        post: {
+          kind: "created",
+          channelId: general,
+          postId: row.id,
+          rootId: null,
+          visit:
+            row === joined
+              ? {
+                  own: false,
+                  type: row.type,
+                  fromWebhook: false,
+                  addedSelf: false,
+                }
+              : undefined,
+        },
+      });
+    }
+    await account.visits.afterPending(async () => {});
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
+    account.notifyChannelHistoryChanged(
+      general,
+      new AbortController().signal,
+      [mention, joined],
+      [mention.id, joined.id],
+    );
+    await account.visits.afterPending(async () => {});
+  });
+  expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    general,
+  );
+});
+
 test("a bot mention in the open channel renews its visit without navigating away", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = mount(true, true, { accountEvents: true, second: true });
