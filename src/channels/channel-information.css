@@ -189,8 +189,18 @@ button.channel-member-row {
 
 .channel-member-management > button {
   min-height: 32px;
-  padding-inline: 8px;
-  color: inherit;
+  padding-inline: 12px;
+  border: 1px solid var(--strong-divider);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--canvas);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.channel-member-management > button:enabled:hover {
+  background: var(--row-hover);
 }
 
 .channel-member-list > .channel-member-managed-row {
@@ -204,6 +214,9 @@ button.channel-member-row {
 }
 
 @media (max-width: 740px) {
+  .channel-member-management {
+    flex-direction: column;
+  }
   .channel-member-management > button,
   .channel-member-action {
     min-height: 44px;

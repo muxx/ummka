@@ -15,6 +15,7 @@ import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
+import { SearchMark } from "./SearchMark.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -181,9 +182,10 @@ export function ChannelMemberPicker({
         id={title}
         title={t.add}
         dialog
-        close={{ label: t.cancel, run: dismiss, disabled: busy }}
+        close={{ label: t.cancel, run: dismiss, disabled: busy, compact: true }}
       />
       <label className="recipient-picker__search">
+        <SearchMark />
         <input
           ref={field}
           type="search"
@@ -193,11 +195,11 @@ export function ChannelMemberPicker({
           onChange={(event) => setQuery(event.target.value)}
         />
       </label>
-      <div className="recipient-picker__list">
+      <div className="modal-scroll recipient-picker__results">
         {visible.map((profile) => {
           const name = teammateName(profile, nameFormat);
           return (
-            <label key={profile.id} className="channel-member-row">
+            <label key={profile.id} className="recipient-picker__row">
               <input
                 type="checkbox"
                 checked={selected.has(profile.id)}
@@ -209,16 +211,14 @@ export function ChannelMemberPicker({
                   setSelected(next);
                 }}
               />
-              <span className="timeline-avatar" aria-hidden="true">
+              <span className="recipient-picker__avatar" aria-hidden="true">
                 <ProfileAvatar profile={profile}>
                   {initials(name)}
                 </ProfileAvatar>
               </span>
-              <span>
+              <span className="recipient-picker__person">
                 {name}
-                <span className="channel-member-handle">
-                  @{profile.username}
-                </span>
+                <small>@{profile.username}</small>
               </span>
             </label>
           );
@@ -250,7 +250,7 @@ export function ChannelMemberPicker({
         </span>
         <button
           type="button"
-          className="own-post-primary"
+          className="recipient-picker__primary"
           disabled={busy || !allowed || !online || !selected.size}
           onClick={() => void submit()}
         >
