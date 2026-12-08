@@ -295,7 +295,6 @@ test("an inbox read failure survives opening and dismissing a post link", async 
 });
 
 test.each([
-  "/mm/team/channels/design",
   "/mm/team/messages/@alice",
   `/mm/team/messages/@alice/${post}`,
   "/mm/team/threads",

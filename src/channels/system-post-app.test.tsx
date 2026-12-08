@@ -6083,6 +6083,76 @@ test.each([
   },
 );
 
+test.each(["winter", "summer"])(
+  "a channel mention opens the channel in %s from a published message",
+  async (teamName) => {
+    const user = userEvent.setup();
+    const { account, destination } = namedPost({
+      cross: teamName === "summer",
+    });
+    const source = {
+      ...originPost,
+      channelId: home,
+      message: "Discuss this in ~design.",
+      channelMentions: { design: { displayName: "Design", teamName } },
+    };
+    account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+      posts: channelId === home ? [source] : [],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+
+    await user.click(await screen.findByRole("link", { name: "~Design" }));
+
+    await screen.findByRole("textbox", { name: "Message #Design…" });
+    expect(
+      screen.getByRole("region", { name: "Channel messages" }).dataset
+        .channelId,
+    ).toBe(design);
+    await waitFor(() =>
+      expect(
+        vi.mocked(useSystemPermalink).mock.results.at(-1)?.value.request,
+      ).toBeUndefined(),
+    );
+    expect(account.selectSidebarChannel).toHaveBeenCalledWith(
+      destination.team.id,
+      design,
+    );
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(queue).toEqual([]);
+  },
+);
+
+test("a link error from a published message does not reserve workspace space", async () => {
+  const { account } = namedPost();
+  account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+    posts:
+      channelId === home
+        ? [
+            {
+              ...originPost,
+              channelId: home,
+              message: `[Open Threads](${unsupported})`,
+            },
+          ]
+        : [],
+    newer: { kind: "end" },
+    older: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  }));
+  const link = await screen.findByRole("link", { name: "Open Threads" });
+  fireEvent.click(link);
+
+  await screen.findByText("This type of link is not supported yet.");
+  expect(
+    document.documentElement.hasAttribute("data-actionable-feedback"),
+  ).toBe(false);
+  closeLink();
+  expect(document.activeElement).toBe(link);
+});
+
 test("a cold channel link confirms the visible empty history in its own team only after loading", async () => {
   queue.push({ id: "room", href: `${base}/summer/channels/design` });
   const { account } = namedPost({ cross: true });

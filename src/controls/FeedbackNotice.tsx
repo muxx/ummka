@@ -7,16 +7,23 @@ export function FeedbackNotice({
   actions,
   shown,
   role,
+  reserveSpace = true,
 }: {
   children: ReactNode;
   label?: string;
   actions?: ReactNode;
   shown?: boolean;
   role?: "status" | "alert";
+  reserveSpace?: boolean;
 }) {
   if (label)
     return (
-      <ActionableFeedback label={label} role={role} actions={actions}>
+      <ActionableFeedback
+        label={label}
+        role={role}
+        actions={actions}
+        reserveSpace={reserveSpace}
+      >
         {children}
       </ActionableFeedback>
     );
@@ -37,11 +44,13 @@ function ActionableFeedback({
   label,
   actions,
   role,
+  reserveSpace,
 }: {
   children: ReactNode;
   label: string;
   actions?: ReactNode;
   role?: "status" | "alert";
+  reserveSpace: boolean;
 }) {
   const notice = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -55,20 +64,21 @@ function ActionableFeedback({
       );
     const observer = new ResizeObserver(update);
     observer.observe(element);
-    root.setAttribute("data-actionable-feedback", "");
+    if (reserveSpace) root.setAttribute("data-actionable-feedback", "");
     update();
     return () => {
       observer.disconnect();
-      root.removeAttribute("data-actionable-feedback");
+      if (reserveSpace) root.removeAttribute("data-actionable-feedback");
       root.style.removeProperty("--actionable-feedback-offset");
     };
-  }, []);
+  }, [reserveSpace]);
   return (
     <aside
       ref={notice}
       className="workspace-feedback"
       aria-label={label}
       data-actionable
+      data-overlay={!reserveSpace || undefined}
     >
       <p role={role ?? "status"}>{children}</p>
       <div className="workspace-feedback__actions">{actions}</div>

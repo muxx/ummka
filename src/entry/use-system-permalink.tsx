@@ -453,8 +453,7 @@ export function useSystemPermalink(
             : undefined;
         const target = gate.route?.target;
         if (
-          (!isPostTarget(target) &&
-            (gate.source || !isChannelTarget(target))) ||
+          (!isPostTarget(target) && !isChannelTarget(target)) ||
           (gate.source &&
             target?.kind === "conversation" &&
             target.route === "messages")
@@ -858,7 +857,9 @@ export function useSystemPermalink(
       return null;
     const target = route?.target;
     const place =
-      state.kind !== "inbox" && !gate?.source && isChannelTarget(target)
+      state.kind !== "inbox" &&
+      isChannelTarget(target) &&
+      (!gate?.source || target.route === "channels")
         ? (target.route === "messages" || gate?.conversationScope.personalKind
             ? conversationCopy
             : channelCopy)[language]
@@ -937,7 +938,12 @@ export function useSystemPermalink(
         ? "status"
         : "alert";
     return (
-      <FeedbackNotice label={label} actions={actions()} role={role}>
+      <FeedbackNotice
+        label={label}
+        actions={actions()}
+        role={role}
+        reserveSpace={!source}
+      >
         {content}
       </FeedbackNotice>
     );

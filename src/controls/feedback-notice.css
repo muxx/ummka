@@ -100,3 +100,15 @@
   --keyboard-focus: var(--canvas);
   --focus-offset: -2px;
 }
+.workspace-feedback[data-overlay] {
+  padding-block: 0;
+}
+.workspace-feedback[data-overlay] p {
+  flex-basis: auto;
+  padding-block: 8px;
+}
+@media (min-width: 741px) and (hover: hover) and (pointer: fine) {
+  .workspace-feedback[data-overlay] button {
+    min-height: 32px;
+  }
+}

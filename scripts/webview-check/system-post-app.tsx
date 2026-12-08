@@ -495,8 +495,18 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
   if (scroll.scrollTop <= 0)
     throw Error("The refusal link was not below the fold");
   const offset = scroll.scrollTop;
+  const workspaceBottoms = () =>
+    Array.from(
+      host.querySelectorAll(
+        ".channels-frame, .channels-sidebar, .channels-conversation .draft-box, .thread-feed",
+      ),
+      (element) => element.getBoundingClientRect().bottom,
+    );
+  const before = workspaceBottoms();
   refusal.click();
-  await page.findByText("This type of link is not supported yet.");
+  const reason = await page.findByText(
+    "This type of link is not supported yet.",
+  );
   if (opener) {
     const dialog = page.getByRole("dialog", { name: "Message link" });
     const description = dialog.getAttribute("aria-describedby");
@@ -505,7 +515,24 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
       throw Error("The link error dialog did not describe the failure");
     await nativeBack("notice");
   } else {
-    page.getByRole("button", { name: "Don’t open this link" }).click();
+    if (workspaceBottoms().join() !== before.join())
+      throw Error("The link error shifted the workspace");
+    const dismiss = page.getByRole("button", { name: "Don’t open this link" });
+    const notice = reason.closest(".workspace-feedback");
+    const compact = window.matchMedia(
+      "(min-width: 741px) and (hover: hover) and (pointer: fine)",
+    ).matches;
+    if (
+      !notice ||
+      (compact &&
+        notice.getBoundingClientRect().height >
+          Math.max(
+            reason.getBoundingClientRect().height,
+            dismiss.getBoundingClientRect().height,
+          ))
+    )
+      throw Error("The workspace link error is taller than its contents");
+    dismiss.click();
   }
   await waitFor(() => checkRestored(refusal, offset), {
     onTimeout: (error) => error,
@@ -705,6 +732,26 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
     },
     { timeout: 10_000 },
   );
+  const bookmarkReply = host.querySelector<HTMLElement>(
+    `.thread-feed [data-post-id="${systemReply}"]`,
+  );
+  if (!bookmarkReply) throw Error("The focused reply is missing");
+  const linkedChannel = within(bookmarkReply).getByRole("link", {
+    name: "~Design",
+  });
+  linkedChannel.scrollIntoView({ block: "center" });
+  linkedChannel.click();
+  await waitFor(() => {
+    const feed = host.querySelector<HTMLElement>(
+      '.channels-panes[data-page="conversation"] .channels-conversation .timeline-scroll',
+    );
+    if (
+      feed?.dataset.channelId !== systemChannel ||
+      !within(feed).queryByText("There are no messages in this channel yet.") ||
+      host.querySelector(".thread-feed, .workspace-feedback[data-actionable]")
+    )
+      throw Error("The published channel mention did not open its channel");
+  });
   if (await invoke("pending_channels_link"))
     throw Error("A published link entered the operating-system queue");
 }
