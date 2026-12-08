@@ -42,12 +42,20 @@ impl Language {
     }
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Appearance {
+    Light,
+    Dark,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Presentation {
     server_url: String,
     site_name: String,
     login_label: String,
+    appearance: Appearance,
     ldap_only: bool,
     language: Language,
 }

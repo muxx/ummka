@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { PaletteMode } from "../appearance/palette";
 import type { EntryLanguage } from "../entry/language.ts";
 
 type Presentation = {
@@ -6,6 +7,7 @@ type Presentation = {
   siteName: string;
   loginLabel: string;
   ldapOnly: boolean;
+  appearance: PaletteMode;
   language: EntryLanguage;
 };
 

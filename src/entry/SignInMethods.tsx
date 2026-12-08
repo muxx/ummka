@@ -195,6 +195,11 @@ export function SignInMethods({
             siteName: profile.siteName,
             language,
             loginLabel,
+            // Read the same resolved appearance that styles the entry window.
+            appearance:
+              document.documentElement.dataset.appearance === "dark"
+                ? "dark"
+                : "light",
             ldapOnly:
               profile.passwordIdentifiers.length === 1 &&
               profile.passwordIdentifiers[0] === "ldap",

@@ -53,7 +53,10 @@ beforeEach(() => {
   cancel.mockReset().mockResolvedValue(true);
   changed.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  delete document.documentElement.dataset.appearance;
+});
 test("opens a server-advertised provider and rereads the account after success", async () => {
   signIn.mockResolvedValue("a".repeat(26));
   mount();
@@ -163,6 +166,7 @@ const passwordProfile = {
 linux(
   "Linux password method starts one native form and opens its saved account",
   async () => {
+    document.documentElement.dataset.appearance = "dark";
     const present = vi.mocked(presentPasswordSignIn);
     let finish!: (value: { status: "signed_in"; user_id: string }) => void;
     present.mockReset().mockImplementation(
@@ -186,6 +190,7 @@ linux(
         serverUrl: profile.serverUrl,
         siteName: profile.siteName,
         loginLabel: "Email or username",
+        appearance: "dark",
         language: "en",
         ldapOnly: false,
       },

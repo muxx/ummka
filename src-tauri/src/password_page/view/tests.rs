@@ -45,6 +45,7 @@ fn maps_password_and_code_at_full_width_without_resizing() {
                 login_label: "Email or username".into(),
                 language: Language::En,
                 ldap_only: false,
+                appearance: Appearance::Dark,
             },
             form,
             &window,
@@ -57,6 +58,55 @@ fn maps_password_and_code_at_full_width_without_resizing() {
             async move { page.present().await }
         });
         until(|| page.login.is_mapped() && page.login.allocated_width() == 404).await;
+        let bg = page
+            .login
+            .style_context()
+            .lookup_color("theme_bg_color")
+            .unwrap();
+        assert!(
+            bg.red() < 0.5,
+            "the native page should follow the selected dark appearance"
+        );
+        let foreground = page.title.style_context().color(gtk::StateFlags::NORMAL);
+        assert!(
+            foreground.red() > 0.7,
+            "the heading must remain readable on the dark card"
+        );
+        page.failed(PasswordFormError::MissingPassword, false);
+        assert!(page.password_error.is_visible());
+        assert!(!page.error.is_visible());
+        let rejection = |id: &str, message: &str| {
+            PasswordFormError::SignIn(SignInError::Authentication(AuthError::Server(
+                crate::app_error::PublicError {
+                    status_code: 401,
+                    id: Some(id.into()),
+                    message: Some(message.into()),
+                    request_id: None,
+                },
+            )))
+        };
+        page.failed(
+            rejection(
+                "api.user.login.invalid_credentials_email_username",
+                "server message",
+            ),
+            false,
+        );
+        assert_eq!(page.error.text().as_str(), "Incorrect login or password.");
+        assert!(!page.password_error.is_visible());
+        page.failed(
+            rejection("api.user.login.not_verified.app_error", "server message"),
+            false,
+        );
+        assert!(page.error.text().starts_with("Verify your email"));
+        page.failed(
+            rejection(
+                "api.user.check_user_login_attempts.too_many.app_error",
+                "Account locked",
+            ),
+            false,
+        );
+        assert_eq!(page.error.text().as_str(), "Account locked");
         page.login.set_text("sample");
         page.password.set_text("sample");
         page.stage(true);

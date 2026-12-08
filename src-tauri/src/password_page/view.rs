@@ -1,4 +1,4 @@
-use super::{Language, OpenError, Outcome, Presentation};
+use super::{Appearance, Language, OpenError, Outcome, Presentation};
 use crate::authentication::{
     AuthError, Revocation, SignInError,
     form::{PasswordForm, PasswordFormError, PasswordResult, PasswordStage},
@@ -21,7 +21,26 @@ fn label(text: &str) -> Label {
         .build()
 }
 
-fn field(parent: &GtkBox, name: &str, purpose: gtk::InputPurpose) -> Entry {
+fn error_label() -> Label {
+    let message = label("");
+    message.set_no_show_all(true);
+    message.style_context().add_class("error");
+    if let Some(node) = message.accessible() {
+        node.set_role(atk::Role::Alert);
+    }
+    message
+}
+
+fn apply_widget_theme(widget: &gtk::Widget, theme: &gtk::CssProvider) {
+    widget
+        .style_context()
+        .add_provider(theme, gtk::STYLE_PROVIDER_PRIORITY_SETTINGS + 1);
+    if let Some(container) = widget.downcast_ref::<gtk::Container>() {
+        container.forall(|child| apply_widget_theme(child, theme));
+    }
+}
+
+fn field(parent: &GtkBox, name: &str, purpose: gtk::InputPurpose) -> (Entry, Label) {
     let entry = Entry::builder()
         .input_purpose(purpose)
         .height_request(44)
@@ -33,7 +52,9 @@ fn field(parent: &GtkBox, name: &str, purpose: gtk::InputPurpose) -> Entry {
     }
     parent.add(&caption);
     parent.add(&entry);
-    entry
+    let error = error_label();
+    parent.add(&error);
+    (entry, error)
 }
 
 pub(super) struct Page {
@@ -51,7 +72,10 @@ pub(super) struct Page {
     who: Label,
     code: Entry,
     error: Label,
-    described: RefCell<Option<Entry>>,
+    login_error: Label,
+    password_error: Label,
+    code_error: Label,
+    described: RefCell<Option<(Entry, Label)>>,
     busy: Cell<bool>,
     cancel: Button,
     submit: Button,
@@ -131,15 +155,22 @@ impl Page {
         scroll.add(&card);
         body.pack_start(&scroll, true, true, 0);
         let css = gtk::CssProvider::new();
-        let dark = window
-            .settings()
-            .is_some_and(|s| s.is_gtk_application_prefer_dark_theme());
-        let background = if dark {
-            "aurora-night.svg"
-        } else {
-            "aurora.svg"
+        let (background, variant) = match p.appearance {
+            Appearance::Dark => ("aurora-night.svg", Some("dark")),
+            Appearance::Light => ("aurora.svg", None),
         };
-        css.load_from_data(format!("#ummka-password-page {{background: #336f78 url('resource:///ummka/entry/{background}') center / cover;}} .password-card {{background-color: @theme_bg_color; border-radius: 16px;}} .password-back {{color:white;}} .password-scroll {{ background:transparent; }}").as_bytes()).map_err(|_|OpenError::Unavailable)?;
+        let styles = format!(
+            r#"
+            #ummka-password-page {{ background: #336f78 url('resource:///ummka/entry/{background}') center / cover; }}
+            .password-card {{ background-color: @theme_bg_color; color: @theme_fg_color; border-radius: 16px; }}
+            .dim-label {{ opacity: 0.75; }}
+            .error {{ color: mix(@theme_fg_color, @error_color, 0.6); }}
+            .password-back {{ color: white; }}
+            .password-scroll {{ background: transparent; }}
+        "#
+        );
+        css.load_from_data(styles.as_bytes())
+            .map_err(|_| OpenError::Unavailable)?;
         let viewport = scroll.child().ok_or(OpenError::Unavailable)?;
         for w in [
             root.upcast_ref::<gtk::Widget>(),
@@ -164,25 +195,24 @@ impl Page {
         let address = label(address);
         address.set_direction(gtk::TextDirection::Ltr);
         address.style_context().add_class("dim-label");
+        address
+            .style_context()
+            .add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         panel.add(&address);
         let title = label("");
         title.set_margin_top(10);
         title.set_margin_bottom(4);
         panel.add(&title);
-        let error = label("");
-        error.style_context().add_class("error");
-        if let Some(node) = error.accessible() {
-            node.set_role(atk::Role::Alert);
-        }
+        let error = error_label();
         panel.add(&error);
 
         let password_fields = GtkBox::new(Orientation::Vertical, 10);
-        let login = field(
+        let (login, login_error) = field(
             &password_fields,
             &p.login_label,
             gtk::InputPurpose::FreeForm,
         );
-        let password = field(
+        let (password, password_error) = field(
             &password_fields,
             lang.text("Password", "Пароль"),
             gtk::InputPurpose::Password,
@@ -195,7 +225,7 @@ impl Page {
         let second_fields = GtkBox::new(Orientation::Vertical, 10);
         let who = label("");
         second_fields.add(&who);
-        let code = field(
+        let (code, code_error) = field(
             &second_fields,
             lang.text("Authenticator code", "Код из приложения"),
             gtk::InputPurpose::Digits,
@@ -209,6 +239,11 @@ impl Page {
             if let (Some(node), Some(other)) = (code.accessible(), description.accessible()) {
                 node.add_relationship(atk::RelationType::DescribedBy, &other);
             }
+        }
+        for label in [&hint, &error, &login_error, &password_error, &code_error] {
+            label
+                .style_context()
+                .add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         }
         second_fields.add(&hint);
         panel.add(&second_fields);
@@ -234,6 +269,12 @@ impl Page {
         row.add(&cancel);
         row.add(&submit);
         panel.add(&row);
+        let theme_name = window
+            .settings()
+            .and_then(|settings| settings.gtk_theme_name())
+            .ok_or(OpenError::Unavailable)?;
+        let theme = gtk::CssProvider::named(&theme_name, variant).ok_or(OpenError::Unavailable)?;
+        apply_widget_theme(root.upcast_ref(), &theme);
         Ok(Rc::new(Self {
             root,
             language: lang,
@@ -249,6 +290,9 @@ impl Page {
             who,
             code,
             error,
+            login_error,
+            password_error,
+            code_error,
             described: RefCell::default(),
             busy: Cell::default(),
             cancel,
@@ -381,21 +425,22 @@ impl Page {
     }
 
     fn clear_error(&self) {
-        if let Some(entry) = self.described.take()
-            && let (Some(node), Some(message)) = (entry.accessible(), self.error.accessible())
-        {
-            node.remove_relationship(atk::RelationType::DescribedBy, &message);
+        if let Some((entry, label)) = self.described.take() {
+            if let (Some(node), Some(message)) = (entry.accessible(), label.accessible()) {
+                node.remove_relationship(atk::RelationType::DescribedBy, &message);
+            }
+            label.hide();
         }
-        self.error.hide();
     }
-    fn show_error(&self, field: &Entry, message: &str) {
+
+    fn show_error(&self, field: &Entry, label: &Label, message: &str) {
         self.clear_error();
-        self.error.set_text(message);
-        self.error.show();
-        if let (Some(node), Some(description)) = (field.accessible(), self.error.accessible()) {
+        label.set_text(message);
+        label.show();
+        if let (Some(node), Some(description)) = (field.accessible(), label.accessible()) {
             node.add_relationship(atk::RelationType::DescribedBy, &description);
         }
-        self.described.replace(Some(field.clone()));
+        self.described.replace(Some((field.clone(), label.clone())));
         field.grab_focus();
     }
 
@@ -452,27 +497,65 @@ impl Page {
         }
         let field = if second { &self.code } else { &self.password };
         let lang = self.language;
-        let message=match err{
-            MissingLogin=>return self.show_error(&self.login,lang.text("Enter your login.","Введите логин.")),
-            MissingPassword=>lang.text("Enter your password.","Введите пароль."),
-            InvalidCode=>lang.text("Enter six digits.","Введите шесть цифр."),
-            RejectedCode=>{self.code.set_text("");lang.text("Invalid code. Enter a new code from your authenticator.","Неверный код. Введите новый из приложения.")},
-            SignIn(SignInError::Authentication(AuthError::Server(e))) if e.status_code==401=>{
-                self.show_error(field,lang.text("Incorrect login or password.","Неверный логин или пароль."));
-                field.select_region(0,-1);
+        let message = match err {
+            MissingLogin => return self.show_error(
+                &self.login, &self.login_error, lang.text("Enter your login.", "Введите логин."),
+            ),
+            MissingPassword => return self.show_error(
+                field, &self.password_error, lang.text("Enter your password.", "Введите пароль."),
+            ),
+            InvalidCode => return self.show_error(
+                field, &self.code_error, lang.text("Enter six digits.", "Введите шесть цифр."),
+            ),
+            RejectedCode => {
+                self.code.set_text("");
+                return self.show_error(field, &self.code_error, lang.text(
+                    "Invalid code. Enter a new code from your authenticator.",
+                    "Неверный код. Введите новый из приложения.",
+                ));
+            }
+            SignIn(SignInError::Authentication(AuthError::Server(error))) => {
+                match (error.status_code, error.id.as_deref()) {
+                    (401, Some("api.user.login.invalid_credentials_email_username"
+                        | "api.user.login.invalid_credentials_username"
+                        | "api.user.login.invalid_credentials_email"
+                        | "api.user.login.invalid_credentials_sso")) => {
+                        self.show_error(field, &self.error, lang.text(
+                            "Incorrect login or password.", "Неверный логин или пароль.",
+                        ));
+                        field.select_region(0, -1);
+                        return;
+                    }
+                    (401, Some("api.user.login.not_verified.app_error")) => lang.text(
+                        "Verify your email address using the link in your email, then sign in again.",
+                        "Подтвердите адрес почты по ссылке из письма, затем войдите снова.",
+                    ),
+                    _ => {
+                        if let Some(message) = error.message.filter(|s| !s.trim().is_empty()) {
+                            return self.show_error(field, &self.error, &message);
+                        }
+                        lang.text("The server declined sign-in. Try again.", "Сервер отклонил вход. Попробуйте ещё раз.")
+                    }
+                }
+            }
+            SignIn(SignInError::NotSaved { revocation: Revocation::Confirmed, .. }) => lang.text(
+                "Couldn’t save your sign-in on this device. The new server session was closed.",
+                "Не удалось сохранить вход на устройстве. Новая сессия на сервере завершена.",
+            ),
+            SignIn(SignInError::NotSaved { .. }) => lang.text(
+                "Couldn’t save your sign-in. The server hasn’t confirmed that the session was closed.",
+                "Не удалось сохранить вход. Сервер не подтвердил завершение новой сессии.",
+            ),
+            SignIn(SignInError::Authentication(AuthError::Transport(_))) => lang.text(
+                "Couldn’t connect to the server. Try again.", "Не удалось подключиться к серверу. Попробуйте ещё раз.",
+            ),
+            Unavailable | SignIn(SignInError::Interrupted) if self.form.stage() == PasswordStage::Submitting => {
+                self.done.take();
                 return;
             }
-            SignIn(SignInError::Authentication(AuthError::Server(e)))=>{
-                if let Some(message)=e.message.filter(|s|!s.trim().is_empty()){return self.show_error(field,&message);}
-                lang.text("The server declined sign-in. Try again.","Сервер отклонил вход. Попробуйте ещё раз.")
-            }
-            SignIn(SignInError::NotSaved{revocation:Revocation::Confirmed,..})=>lang.text("Couldn’t save your sign-in on this device. The new server session was closed.","Не удалось сохранить вход на устройстве. Новая сессия на сервере завершена."),
-            SignIn(SignInError::NotSaved{..})=>lang.text("Couldn’t save your sign-in. The server hasn’t confirmed that the session was closed.","Не удалось сохранить вход. Сервер не подтвердил завершение новой сессии."),
-            SignIn(SignInError::Authentication(AuthError::Transport(_)))=>lang.text("Couldn’t connect to the server. Try again.","Не удалось подключиться к серверу. Попробуйте ещё раз."),
-            Unavailable|SignIn(SignInError::Interrupted) if self.form.stage()==PasswordStage::Submitting=>{self.done.take();return;}
-            _=>lang.text("Couldn’t verify sign-in. Try again.","Не удалось подтвердить вход. Попробуйте ещё раз."),
+            _ => lang.text("Couldn’t verify sign-in. Try again.", "Не удалось подтвердить вход. Попробуйте ещё раз."),
         };
-        self.show_error(field, message);
+        self.show_error(field, &self.error, message);
     }
 }
 
