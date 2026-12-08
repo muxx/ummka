@@ -163,3 +163,16 @@
 .own-status-palette[data-dense] .composer-emoji-categories {
   order: 1;
 }
+
+.own-status-palette[data-dense] .composer-emoji-picker__header {
+  margin: 4px;
+  flex-wrap: nowrap;
+}
+.own-status-palette[data-dense] .composer-emoji-search {
+  flex-basis: 0;
+  gap: 2px;
+  padding-inline: 4px;
+}
+.own-status-palette[data-dense] .composer-emoji-search > svg {
+  display: none;
+}

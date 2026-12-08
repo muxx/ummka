@@ -75,9 +75,10 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
     const field = anchor.parentElement?.querySelector("input");
     if (field) end = Math.min(end, field.getBoundingClientRect().right - 44);
   }
-  const expiry =
-    (side || !up) && form?.querySelector(".window-select__trigger");
-  if (expiry) end = Math.min(end, expiry.getBoundingClientRect().right - 44);
+  const row =
+    (side || !up) &&
+    form?.querySelector(".window-select__trigger, .own-status-choice");
+  if (row) end = Math.min(end, row.getBoundingClientRect().right - 44);
   const maxWidth = form
     ? end - Math.max(left + margin, start)
     : width - 2 * margin;
