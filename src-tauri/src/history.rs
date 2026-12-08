@@ -61,7 +61,8 @@ pub use lifecycle::AccountHistory;
 pub use post_acknowledgements::PostAcknowledgements;
 pub(crate) use posts::{
     AttachmentRequest, CachedPostObservation, CachedPostRead, CardImageVisibility, DocumentAccess,
-    OwnPostLoad, OwnPostTarget, OwnPostWrite, PostEventWrite, PostObservation, ThreadPreview,
+    PostEventWrite, PostObservation, PublishedPostLoad, PublishedPostTarget, PublishedPostWrite,
+    ThreadPreview,
 };
 pub use posts::{ChannelPostLoad, PageCommit, PageWrite, PostChange, StoredPost};
 mod schedule;

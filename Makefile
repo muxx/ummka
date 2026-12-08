@@ -9,7 +9,7 @@ check-js:
 	node --test scripts/release-app-links.test.ts
 	npm test
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx -t "macOS update menu keeps the workspace draft"
-	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/App.test.tsx src/entry/SignInMethods.test.tsx src/App.routing.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts src/channels/DraftAttachmentList.test.tsx src/channels/PublishedAttachments.test.tsx -t "keeps the address after a failure|cancels a slow saved server|Linux |the desktop Find shortcut|the conversation shortcut leaves Quick Switch|opens a native account by installation|opens and reads a native draft document|a draft Markdown attachment|a bare file ID resolved to Markdown"
+	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/App.test.tsx src/entry/SignInMethods.test.tsx src/App.routing.test.tsx src/channels/system-post-app.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts src/channels/DraftAttachmentList.test.tsx src/channels/PublishedAttachments.test.tsx -t "keeps the address after a failure|cancels a slow saved server|Linux |a cold link rechecks a failed user read for a manual retry|the desktop Find shortcut|the conversation shortcut leaves Quick Switch|opens a native account by installation|opens and reads a native draft document|a draft Markdown attachment|a bare file ID resolved to Markdown"
 
 build-linux check-linux package-linux-preview: override export CARGO_BUILD_TARGET = $(shell rustc --print host-tuple)
 
@@ -18,6 +18,8 @@ build-linux:
 	cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol
 
 check-linux: check-scripts build-linux
+	TAURI_ENV_PLATFORM=linux npm exec -- vite build scripts/webview-check/linux-brand --config vite.config.ts --base ./ --outDir "$(CURDIR)/.check-tools/linux-brand"
+	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- timeout 45 gjs scripts/webview-check/linux-brand/check.js .check-tools/linux-brand/index.html
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- cargo test --manifest-path src-tauri/Cargo.toml --locked --lib password_page::view::tests::maps_password_and_code_at_full_width_without_resizing -- --exact --ignored
 	sh scripts/check-linux-export.sh

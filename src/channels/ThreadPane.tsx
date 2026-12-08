@@ -50,8 +50,8 @@ import {
   type TimelineLayoutScroll,
   TimelineLayoutScrollOwner,
 } from "./reading-disclosure.ts";
+import { ThreadActions } from "./ThreadActions.tsx";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
-import { ThreadReadAction } from "./ThreadReadAction.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
   formatReplyCount,
@@ -752,7 +752,8 @@ function ThreadContent({
     [reader, observeReplyPage],
   );
   const confirmedRoot = inboxWindow?.confirmedRoot;
-  const mayOpen = !waitingForMark && (!inboxWindow || Boolean(confirmedRoot));
+  const hasAvailableRoot = !inboxWindow || Boolean(confirmedRoot);
+  const mayOpen = !waitingForMark && hasAvailableRoot;
   useEffect(() => {
     let active = true;
     if (online && mayOpen) {
@@ -989,6 +990,19 @@ function ThreadContent({
     (post.rootId ? (savedRoot ?? preparedRoot) : published)?.threadSummary
       ?.replyCount ??
     inboxWindow?.replyCount;
+  const visibleReplyCount = collapsedThreads
+    ? messages.filter(({ id, outgoing }) => {
+        if (outgoing)
+          return (
+            outgoing.state.kind === "sending" ||
+            outgoing.state.kind === "delivered"
+          );
+        const reading = own?.readings.get(id);
+        return reading?.kind !== "deleted" && reading?.kind !== "unavailable";
+      }).length
+    : 0;
+  // The summary covers unloaded replies and can lag behind visible replies.
+  const shownReplyCount = Math.max(replyCount ?? 0, visibleReplyCount);
   const waitingForReplies =
     !deletedRoot &&
     online &&
@@ -1069,7 +1083,7 @@ function ThreadContent({
           placeOpeningAtEnd={reader.opensAtEnd && reader.hasReadPage()}
           liveUnread={liveUnread}
           retainedPlace={post.rootId ? undefined : retained?.place}
-          replyCount={replyCount}
+          replyCount={collapsedThreads ? shownReplyCount : replyCount}
           messages={messages}
           state={state}
           label={text.replies}
@@ -1122,14 +1136,11 @@ function ThreadContent({
               {localFailure === "storage" ? workspace.storage : text.noRoot}
             </p>
           )}
-          {!deletedRoot &&
-            collapsedThreads &&
-            replyCount !== undefined &&
-            replyCount > 0 && (
-              <p className="thread-count">
-                {formatReplyCount(replyCount, locale)}
-              </p>
-            )}
+          {!deletedRoot && collapsedThreads && shownReplyCount > 0 && (
+            <p className="thread-count">
+              {formatReplyCount(shownReplyCount, locale)}
+            </p>
+          )}
           {!deletedRoot && online && waitingForMark && retryObservation ? (
             <PanelState
               variant="error"
@@ -1234,28 +1245,23 @@ function ThreadContent({
           </div>
         )}
         {canReply &&
-          mayOpen &&
+          hasAvailableRoot &&
           controlsHost &&
-          reading?.inbox &&
-          commandAction &&
+          reading &&
           createPortal(
-            <ThreadReadAction
+            <ThreadActions
               placement="header"
-              action={commandAction}
+              action={mayOpen ? commandAction : undefined}
               commands={{
                 account: connection,
                 reads: reading.account,
                 teamId,
                 sessionIssue,
               }}
-              row={{
-                id: reader.rootId,
-
-                replyCount,
-                lastReplyAt: root?.threadSummary?.lastReplyAt,
-              }}
+              root={root}
+              replyCount={replyCount}
+              lastReplyAt={root.threadSummary?.lastReplyAt}
               model={reading.inbox}
-              channelId={post.channelId}
               online={online}
               compact={reading.compact}
               locale={locale}

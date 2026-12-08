@@ -9,10 +9,7 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  height: calc(
-    var(--feedback-viewport-height, 100vh) -
-    var(--actionable-feedback-space, 0px)
-  );
+  height: var(--app-viewport-height, 100vh);
   min-width: 0;
   --bar-safe-top: 0px;
   padding-block-start: env(safe-area-inset-top);
@@ -89,11 +86,18 @@
     transition-duration: 0s;
   }
 }
+.channels-linux-lockup {
+  transform: translateY(-5px);
+  pointer-events: none;
+}
 .channels-brand-mark {
   display: block;
   width: 24px;
   height: 24px;
   pointer-events: none;
+}
+.channels-linux-lockup + .channels-brand-mark {
+  display: none;
 }
 .channels-bar-tools {
   display: flex;
@@ -145,63 +149,6 @@
 .channels-team__icon {
   color: #061839;
   background: #faf2eb;
-}
-:is(.channels-account-glyph, .profile-card-portrait)[data-presence]::after {
-  content: "";
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 7px;
-  height: 7px;
-  box-sizing: content-box;
-  border: 2px solid var(--presence-edge, var(--topbar));
-  border-radius: 50%;
-  background: var(--presence);
-  pointer-events: none;
-}
-:is(
-  .channels-account-glyph,
-  .profile-card-portrait
-)[data-presence="away"]::after {
-  background: conic-gradient(
-    var(--presence-edge, var(--topbar)) 0 25%,
-    var(--presence-away, #ddac42) 25% 100%
-  );
-}
-:is(
-  .channels-account-glyph,
-  .profile-card-portrait
-)[data-presence="dnd"]::after {
-  background: #d35768;
-  border-radius: 2px;
-}
-:is(.channels-account-glyph, .profile-card-portrait):is(
-  [data-presence="offline"],
-  [data-presence="invisible"],
-  [data-presence="ooo"]
-)::after {
-  background: var(--presence-edge, var(--topbar));
-  border-color: var(--presence-outline, var(--on-topbar));
-}
-:is(
-  .channels-account-glyph,
-  .profile-card-portrait
-)[data-presence="ooo"]::after {
-  border-radius: 2px;
-  transform: rotate(45deg);
-}
-:is(
-  .channels-account-glyph,
-  .profile-card-portrait
-)[data-presence="invisible"]::after {
-  background:
-    linear-gradient(
-      135deg,
-      transparent 40%,
-      var(--presence-outline, var(--on-topbar)) 40% 60%,
-      transparent 60%
-    ),
-    var(--presence-edge, var(--topbar));
 }
 .channels-account:hover {
   background: #ffffff1c;
@@ -392,21 +339,6 @@
   width: var(--pane-action-size);
   height: var(--pane-action-size);
 }
-.pane-width-notice {
-  position: absolute;
-  z-index: 4;
-  inset-block-end: max(16px, env(safe-area-inset-bottom));
-  inset-inline-start: max(16px, env(safe-area-inset-left));
-  max-width: calc(100% - 32px);
-  box-sizing: border-box;
-  margin: 0;
-  padding: 8px 12px;
-  color: var(--text);
-  background: var(--canvas);
-  border: 1px solid var(--divider);
-  border-radius: 7px;
-  font-size: 0.8125rem;
-}
 .channels-pane-body,
 .channels-conversation-body {
   flex: 1;
@@ -524,6 +456,12 @@
   }
 }
 @container (width <= 740px) {
+  .channels-linux-lockup {
+    display: none;
+  }
+  .channels-linux-lockup + .channels-brand-mark {
+    display: block;
+  }
   .channels-fullscreen-brand {
     visibility: hidden;
   }
@@ -727,10 +665,4 @@
   .channels-panes[data-drawer-open] > :not(.channels-sidebar) {
     display: none;
   }
-}
-
-/* Keep overflowing pane content above the reserved footer. */
-:root[data-actionable-feedback] .channels-panes {
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }

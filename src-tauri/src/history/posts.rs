@@ -362,22 +362,22 @@ pub struct ChannelPostLoad {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct OwnPostTarget {
+pub(crate) struct PublishedPostTarget {
     pub(crate) id: String,
     pub(crate) user_id: String,
     pub(crate) channel_id: String,
     pub(crate) root_id: Option<String>,
 }
 
-pub(crate) struct OwnPostLoad {
+pub(crate) struct PublishedPostLoad {
     history: ChannelPostLoad,
-    target: OwnPostTarget,
+    target: PublishedPostTarget,
     membership_revision: Option<i64>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-pub(crate) enum OwnPostWrite {
+pub(crate) enum PublishedPostWrite {
     Current {
         post: Box<StoredPost>,
     },
@@ -403,6 +403,7 @@ pub(crate) struct PostObservation {
     pub channel_event: Option<Box<ChannelEventDetails>>,
     pub(super) channel_mentions: Option<ChannelMentions>,
     pub create_at: i64,
+    pub user_id: Option<String>,
     pub root_id: Option<String>,
     pub channel_id: String,
     pub update_at: i64,
@@ -778,13 +779,26 @@ impl ChannelPostLoad {
     }
 }
 
-impl OwnPostTarget {
+impl PublishedPostTarget {
     fn matches(&self, post: &StoredPost) -> bool {
         self.id == post.id
             && self.channel_id == post.channel_id
             && self.user_id == post.user_id
             && self.root_id == post.root_id
     }
+}
+
+fn moderation_target_visible(
+    tx: &Transaction<'_>,
+    target: &PublishedPostTarget,
+    membership: Option<i64>,
+) -> rusqlite::Result<bool> {
+    Ok(!channel_post_revoked(
+        tx,
+        &target.channel_id,
+        &target.id,
+        target.root_id.as_deref(),
+    )? && super::read_access::can_moderate_target(tx, target, membership)?)
 }
 
 fn membership_revision(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<Option<i64>> {
@@ -810,6 +824,8 @@ fn confirmed_edit_is_visible(
     tx: &Transaction<'_>,
     post: &StoredPost,
     prior: Option<&StoredPost>,
+    moderated_point: bool,
+    membership: Option<i64>,
 ) -> rusqlite::Result<bool> {
     let cutoff: i64 = tx
         .prepare_cached(KNOWN_CUTOFF)?
@@ -822,7 +838,16 @@ fn confirmed_edit_is_visible(
     let Some(root) = &post.root_id else {
         return Ok(true);
     };
-    if cutoff == 0 {
+    if cutoff == 0
+        || (moderated_point
+            && super::read_access::signed_root_is_visible(
+                tx,
+                root,
+                &post.channel_id,
+                cutoff,
+                membership,
+            )?)
+    {
         return Ok(true);
     }
     // A limited thread needs a visible root. A previously observed flat page
@@ -847,15 +872,19 @@ impl AccountHistory {
             advance_deletion_revision(tx, channel)?;
             tx.execute(super::departure::REMOVE_WINDOWS, [channel])?;
             tx.execute(super::departure::REMOVE_POSTS, [channel])?;
+            tx.prepare_cached(
+                "UPDATE history_body_access SET point_at=NULL WHERE channel_id=?1 AND point_at IS NOT NULL",
+            )?
+            .execute([channel])?;
             Ok(())
         })
     }
 
-    pub(crate) fn begin_own_post_change(
+    pub(crate) fn begin_published_post_change(
         &mut self,
-        target: OwnPostTarget,
-    ) -> Result<OwnPostLoad, HistoryError> {
-        if target.user_id != self.owner.account.user_id()
+        target: PublishedPostTarget,
+    ) -> Result<PublishedPostLoad, HistoryError> {
+        if !is_mattermost_id(&target.user_id)
             || !is_mattermost_id(&target.id)
             || !is_mattermost_id(&target.channel_id)
             || target
@@ -871,19 +900,25 @@ impl AccountHistory {
                 if super::departure::is_departed(tx, &target.channel_id)? {
                     return Err(HistoryError::InvalidPost);
                 }
-                Ok(OwnPostLoad {
-                    membership_revision: membership_revision(tx, &target.channel_id)?,
+                let membership = membership_revision(tx, &target.channel_id)?;
+                if target.user_id != owner.account.user_id()
+                    && !moderation_target_visible(tx, &target, membership)?
+                {
+                    return Err(HistoryError::InvalidPost);
+                }
+                Ok(PublishedPostLoad {
+                    membership_revision: membership,
                     history: ChannelPostLoad::begin(tx, owner.clone(), target.channel_id.clone())?,
                     target,
                 })
             })
     }
 
-    pub(crate) fn store_own_post_change(
+    pub(crate) fn store_published_post_change(
         &mut self,
-        load: &OwnPostLoad,
+        load: &PublishedPostLoad,
         change: &PostChange,
-    ) -> Result<OwnPostWrite, HistoryError> {
+    ) -> Result<PublishedPostWrite, HistoryError> {
         if load.history.owner != self.owner {
             return Err(HistoryError::StaleOwner);
         }
@@ -899,7 +934,7 @@ impl AccountHistory {
                 if super::departure::is_departed(tx, channel)?
                     || membership_revision(tx, channel)? != load.membership_revision
                 {
-                    return Ok(OwnPostWrite::Unavailable);
+                    return Ok(PublishedPostWrite::Unavailable);
                 }
                 let mut read = tx.prepare_cached(READ)?;
                 let prior = read
@@ -909,17 +944,46 @@ impl AccountHistory {
                     return Err(HistoryError::InvalidPost);
                 }
                 if let PostChange::Save(post) = change {
-                    // A later deletion might have removed this post or its root.
-                    // A different post's deletion does not invalidate an existing row.
-                    if (prior.is_none() && deletion_revision(tx, channel)? != load.history.revision)
+                    // Moderation can also have an exact signed address without a saved row.
+                    // Own writes retain their existing channel revision check before the first row.
+                    let moderated = target.user_id != self.owner.account.user_id();
+                    let moderated_point = prior.is_none() && moderated;
+                    let removed = if prior.is_some() {
+                        false
+                    } else if moderated_point {
+                        !moderation_target_visible(tx, target, load.membership_revision)?
+                    } else {
+                        deletion_revision(tx, channel)? != load.history.revision
+                    };
+                    if moderated
+                        && let Some(version) = super::read_access::known_version(tx, post)?
+                        && version > post.update_at
+                    {
+                        if let Some(prior) = prior
+                            && prior.update_at >= version
+                            && super::read_access::visible(tx, &target.id)?
+                        {
+                            return Ok(PublishedPostWrite::Current {
+                                post: Box::new(prior),
+                            });
+                        }
+                        return Ok(PublishedPostWrite::Unavailable);
+                    }
+                    if removed
                         || !super::read_access::observe_edit(
                             tx,
                             post,
                             load.history.observation_order,
                         )?
-                        || !confirmed_edit_is_visible(tx, post, prior.as_ref())?
+                        || !confirmed_edit_is_visible(
+                            tx,
+                            post,
+                            prior.as_ref(),
+                            moderated_point,
+                            load.membership_revision,
+                        )?
                     {
-                        return Ok(OwnPostWrite::Unavailable);
+                        return Ok(PublishedPostWrite::Unavailable);
                     }
                 }
                 write_changes(tx, &load.history, std::slice::from_ref(change), false)?;
@@ -931,9 +995,9 @@ impl AccountHistory {
                             load.history.observation_order,
                         )?;
                         if !super::read_access::visible(tx, &target.id)? {
-                            return Ok(OwnPostWrite::Unavailable);
+                            return Ok(PublishedPostWrite::Unavailable);
                         }
-                        Ok(OwnPostWrite::Current {
+                        Ok(PublishedPostWrite::Current {
                             post: Box::new(read.query_row([&target.id], StoredPost::from_row)?),
                         })
                     }
@@ -954,7 +1018,7 @@ impl AccountHistory {
                             )?;
                             None
                         };
-                        Ok(OwnPostWrite::Removed { event_root })
+                        Ok(PublishedPostWrite::Removed { event_root })
                     }
                 }
             })
@@ -1054,6 +1118,10 @@ impl AccountHistory {
             || observation
                 .event_reply_count
                 .is_some_and(|count| count < 0 || observation.root_id.is_some())
+            || observation
+                .user_id
+                .as_deref()
+                .is_some_and(|id| !is_mattermost_id(id))
             || observation.create_at <= 0
             || observation
                 .root_id
@@ -1951,6 +2019,14 @@ fn write_changes<'a>(
             "SELECT id FROM history_post WHERE channel_id = ?1 AND (id = ?2 OR root_id = ?2)",
         )?;
         let mut remove = tx.prepare_cached(REMOVE)?;
+        let mut forget_point = tx.prepare_cached(
+            "UPDATE history_body_access SET point_at=NULL
+             WHERE post_id=?2 AND channel_id=?1 AND point_at IS NOT NULL",
+        )?;
+        let mut forget_reply_points = tx.prepare_cached(
+            "UPDATE history_body_access SET point_at=NULL
+             WHERE channel_id=?1 AND point_root_id=?2 AND point_at IS NOT NULL",
+        )?;
         for &id in &removals {
             removed.insert(id.to_owned());
             for affected_id in affected.query_map(params![channel, id], |r| r.get(0))? {
@@ -1960,6 +2036,8 @@ fn write_changes<'a>(
         windows::forget_posts(tx, channel, &removed)?;
         for id in removals {
             remove.execute(params![channel, id])?;
+            forget_point.execute(params![channel, id])?;
+            forget_reply_points.execute(params![channel, id])?;
             super::confirmation::remove_confirmed(tx, channel, id)?;
         }
         advance_deletion_revision(tx, channel)?;

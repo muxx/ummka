@@ -24,9 +24,11 @@ import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
+import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
+import { PostExcerptAction } from "./PostExcerptAction.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
@@ -60,7 +62,7 @@ function CollectionExcerpt({
   return (
     <span className="collection-excerpt">
       {body?.text ? (
-        <PublishedCompactText content={body} resolveMentions />
+        <PublishedCompactText content={body} hashtagLinks />
       ) : (
         files || emptyLabel
       )}
@@ -464,6 +466,8 @@ export function PostCollectionPane({
             {rows.map((row, index) => {
               const showRemoval = canRemove && canRead;
               const name = row.userId && authorName(row.userId);
+              const profile =
+                name && row.userId ? authorProfile?.(row.userId) : undefined;
               const room = channelInfo(row.channelId);
               let place = "";
               if (kind === "all") {
@@ -496,47 +500,38 @@ export function PostCollectionPane({
                     kind === "all" ? "collection-saved-row" : undefined
                   }
                 >
-                  <button
-                    type="button"
+                  <PostExcerptAction
+                    postId={row.id}
                     className="collection-result collection-open"
-                    data-collection-post={row.id}
-                    aria-current={restore?.id === row.id || undefined}
-                    aria-disabled={!canRead}
-                    onClick={(event) => {
-                      if (!canRead) return;
+                    current={restore?.id === row.id}
+                    disabled={!canRead}
+                    open={(button) => {
                       const pane = list.current;
                       openRow(
                         row.id,
-                        event.currentTarget,
+                        button,
                         pane?.scrollTop ?? 0,
                         pane
-                          ? event.currentTarget.getBoundingClientRect().top -
+                          ? button.getBoundingClientRect().top -
                               pane.getBoundingClientRect().top
                           : undefined,
                       );
                     }}
                   >
-                    <span className="collection-avatar" aria-hidden="true">
-                      <ProfileAvatar
-                        profile={
-                          name && row.userId
-                            ? authorProfile?.(row.userId)
-                            : undefined
-                        }
-                      >
+                    <MessageAuthorAvatar
+                      className="collection-avatar"
+                      post={row}
+                      profile={profile}
+                      empty={!name}
+                      language={language}
+                    >
+                      <ProfileAvatar profile={profile}>
                         {name ? Array.from(name)[0] : null}
                       </ProfileAvatar>
-                    </span>
+                    </MessageAuthorAvatar>
                     <span className="collection-content">
                       <strong className="collection-author collection-result__heading">
-                        <CustomStatusName
-                          person={
-                            name && row.userId
-                              ? authorProfile?.(row.userId)
-                              : undefined
-                          }
-                          language={language}
-                        >
+                        <CustomStatusName person={profile} language={language}>
                           {name || text.member}
                         </CustomStatusName>
                       </strong>
@@ -568,7 +563,7 @@ export function PostCollectionPane({
                         {dates.short.format(stamp)}
                       </time>
                     )}
-                  </button>
+                  </PostExcerptAction>
                   {showRemoval && (
                     <button
                       type="button"

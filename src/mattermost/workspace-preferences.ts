@@ -25,6 +25,7 @@ type Settings = {
   HideGuestTags?: string;
   RestrictDirectMessage?: string;
   EnableCrossTeamSearch?: string;
+  MinimumHashtagLength?: string;
   EnableFileAttachments?: string;
   EnableFileSearch?: string;
   EnableMobileFileUpload?: unknown;
@@ -88,12 +89,15 @@ export function signedSidebarPreferences(
   let collapsePreviews = false,
     linkPreviews = true;
   let oneClickReactionsEnabled = true;
+  let showPostPresence = true;
   for (const row of rows) {
     assertAccountPreference(row, userId);
     const { category, name, value } = row;
     if (category === "display_settings") {
       if (name === "collapse_previews") collapsePreviews = value === "true";
       if (name === "link_previews") linkPreviews = value !== "false";
+      if (name === "availability_status_on_posts")
+        showPostPresence = value === "true";
       if (name === "name_format") nameFormat = value;
       if (name === "collapsed_reply_threads") threadMode = value;
       if (name === "use_military_time") useMilitaryTime = value === "true";
@@ -148,6 +152,7 @@ export function signedSidebarPreferences(
       oneClickReactionsEnabled,
       ...(collapsePreviews && { collapsePreviews }),
       ...(!linkPreviews && { linkPreviews }),
+      ...(!showPostPresence && { showPostPresence }),
     },
     nameFormat:
       nameFormat === undefined ? null : normalizedNameFormat(nameFormat),
@@ -204,13 +209,17 @@ function configFlag(value: string | undefined, field: string) {
   throw TypeError(`Invalid Mattermost ${field} flag.`);
 }
 
-export function channelNotificationLimit(limit: string | undefined) {
+function positiveLimit(limit: string | undefined, field: string) {
   if (
     limit !== undefined &&
     (!/^[1-9][0-9]{0,18}$/.test(limit) || BigInt(limit) > 9223372036854775807n)
   )
-    throw TypeError("Invalid Mattermost channel notification limit.");
+    throw TypeError(`Invalid Mattermost ${field} limit.`);
   return limit;
+}
+
+export function channelNotificationLimit(limit: string | undefined) {
+  return positiveLimit(limit, "channel notification");
 }
 
 function mentionSettings(
@@ -309,6 +318,7 @@ export type ServerPolicy = {
   sharedChannelDMs?: boolean;
   delayChannelAutocomplete?: true;
   maxPostSize?: number;
+  minimumHashtagLength?: number;
   search?: { allTeams: boolean; files: boolean; archivedChannels: boolean };
   fileUpload?: FileUploadSettings;
   mobileFileDownload?: boolean;
@@ -396,6 +406,11 @@ export function workspaceServerPolicy(
     separateUnreads: config.ExperimentalGroupUnreadChannels === "default_on",
     nameFormat: normalizedNameFormat(config.TeammateNameDisplay),
     lockNameFormat: locksTeammateName(config, license),
+    ...(config.MinimumHashtagLength !== undefined && {
+      minimumHashtagLength: Number(
+        positiveLimit(config.MinimumHashtagLength, "hashtag length"),
+      ),
+    }),
     search: {
       allTeams: config.EnableCrossTeamSearch === "true",
       files:

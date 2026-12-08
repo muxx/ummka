@@ -59,7 +59,11 @@ function searchWindow(text: string, from: number, content?: CompactPostText) {
   const boundary = (index: number) =>
     aroundToken?.(index)?.start ?? codePointBoundary(text, index);
   const start = boundary(from);
-  const end = boundary(Math.min(text.length, start + 180));
+  const limit = Math.min(text.length, start + 180);
+  const end =
+    aroundToken?.(limit)?.token?.kind === "hashtag"
+      ? codePointBoundary(text, limit)
+      : boundary(limit);
   return { start, end, aroundToken };
 }
 

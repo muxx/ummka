@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { PaneWidthKey } from "./pane-widths.ts";
 
@@ -32,9 +33,7 @@ const copy = {
 
 export function PaneWidthNotice({ language }: { language: EntryLanguage }) {
   return (
-    <p className="pane-width-notice" role="status">
-      {copy[language].storage}
-    </p>
+    <FeedbackNotice role="status">{copy[language].storage}</FeedbackNotice>
   );
 }
 

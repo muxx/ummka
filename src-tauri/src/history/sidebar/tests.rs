@@ -1759,7 +1759,7 @@ fn observed_and_confirmed_joins_retire_server_operations_and_keep_the_draft_edit
         save(&mut db, TEAM, &rows);
         let draft_before = db.read_draft(channel, None).unwrap();
         let post = "pppppppppppppppppppppppppp";
-        let target = || crate::history::OwnPostTarget {
+        let target = || crate::history::PublishedPostTarget {
             id: post.into(),
             user_id: USER.into(),
             channel_id: channel.clone(),
@@ -1772,7 +1772,7 @@ fn observed_and_confirmed_joins_retire_server_operations_and_keep_the_draft_edit
         let seed = db.begin_channel_load(channel).unwrap();
         db.apply_channel_page(seed, std::slice::from_ref(&row))
             .unwrap();
-        let edit = db.begin_own_post_change(target()).unwrap();
+        let edit = db.begin_published_post_change(target()).unwrap();
         db.set_permalink_membership(channel, false).unwrap();
         let held = db.begin_channel_load(channel).unwrap();
         if confirmed {
@@ -1799,13 +1799,13 @@ fn observed_and_confirmed_joins_retire_server_operations_and_keep_the_draft_edit
             crate::history::DraftSave::Saved(_)
         ));
         assert!(matches!(
-            db.store_own_post_change(&edit, &row).unwrap(),
-            crate::history::OwnPostWrite::Unavailable
+            db.store_published_post_change(&edit, &row).unwrap(),
+            crate::history::PublishedPostWrite::Unavailable
         ));
-        let current = db.begin_own_post_change(target()).unwrap();
+        let current = db.begin_published_post_change(target()).unwrap();
         assert!(matches!(
-            db.store_own_post_change(&current, &row).unwrap(),
-            crate::history::OwnPostWrite::Current { .. }
+            db.store_published_post_change(&current, &row).unwrap(),
+            crate::history::PublishedPostWrite::Current { .. }
         ));
     }
 }

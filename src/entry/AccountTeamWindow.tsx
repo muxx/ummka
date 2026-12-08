@@ -39,6 +39,7 @@ import {
   useAccountPolicy,
   useDeviceOnline,
 } from "../channels/use-workspace-read";
+import { withAbortSignals } from "../device/abort-signal.ts";
 import {
   atDirectoryStep,
   directoryProblem,
@@ -51,6 +52,7 @@ import {
   orderJoinedTeams,
 } from "../mattermost/joined-teams";
 import { openAccountRestConnection } from "../mattermost/native-rest";
+import { waitForActiveRead } from "../mattermost/read-reconciliation.ts";
 import type {
   AccountThreadReads,
   ThreadReadCoordination,
@@ -472,11 +474,6 @@ function AccountWindow({
         !invalidated &&
         !exiting.current &&
         version === refreshVersion;
-      if (!navigator.onLine) {
-        setNotice(initial ? "offline" : "noCache");
-        setLoading(false);
-        return;
-      }
       setLoading(true);
       try {
         await refreshOnline(active);
@@ -486,8 +483,15 @@ function AccountWindow({
     }
     async function refreshOnline(active: () => boolean) {
       if (!acquired) return;
+      const current = acquired;
+      const deadline = new AbortController();
+      const timer = setTimeout(() => deadline.abort("network"), 15_000);
       try {
-        await acquired.refreshJoinedTeams(signal);
+        await withAbortSignals(
+          [signal, rosterOwner.signal, deadline.signal],
+          (request) =>
+            waitForActiveRead(request, current.refreshJoinedTeams(request)),
+        );
       } catch (error) {
         const problem = directoryProblem(error);
         if (signal.aborted || invalidated || exiting.current) return;
@@ -497,9 +501,13 @@ function AccountWindow({
         } else if (problem === "unauthorized") {
           invalidation.current?.("unauthorized");
         } else if (active()) {
-          setNotice(problem);
+          if (problem.issue === "network" && !navigator.onLine)
+            setNotice(initial ? "offline" : "noCache");
+          else setNotice(problem);
         }
         return;
+      } finally {
+        clearTimeout(timer);
       }
       if (active()) {
         try {

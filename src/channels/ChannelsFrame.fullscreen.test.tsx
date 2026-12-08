@@ -6,6 +6,7 @@ import { ChannelsFrame } from "./ChannelsFrame.tsx";
 import "./workspace-dom.test-utils.ts";
 
 vi.mock("../build-platform.ts", () => ({
+  targetPlatform: "darwin",
   isAndroid: false,
   isMobile: false,
   usesMacOSOverlay: true,

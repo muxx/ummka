@@ -5,10 +5,10 @@ import {
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 import {
-  deleteOwnPost,
-  editOwnPostMessage,
-  type OwnPostEdit,
-} from "./own-post.ts";
+  deletePublishedPost,
+  editPublishedPostMessage,
+  type PublishedPostEdit,
+} from "./published-post-mutation.ts";
 
 const accountId = "u".repeat(26);
 const target = {
@@ -44,7 +44,7 @@ function client(fetchApi: typeof fetch) {
 test("edits exactly the requested message and returns the server projection", async () => {
   const fetchApi = vi.fn<typeof fetch>(async () => Response.json(wire));
   const signal = new AbortController().signal;
-  const row = await editOwnPostMessage(
+  const row = await editPublishedPostMessage(
     client(fetchApi),
     accountId,
     target,
@@ -68,6 +68,49 @@ test("edits exactly the requested message and returns the server projection", as
   });
 });
 
+test("moderates a foreign post using the signed connection and keeps its author and files", async () => {
+  const author = "v".repeat(26);
+  const foreign = { ...target, userId: author };
+  const confirmation = { ...wire, user_id: author, file_ids: [firstFile] };
+  const fetchApi = vi.fn<typeof fetch>();
+  const api = client(fetchApi);
+
+  await expect(
+    editPublishedPostMessage(api, accountId, foreign, {
+      message: source,
+      fileIds: [],
+    }),
+  ).rejects.toThrow("Editing attachments requires the original author.");
+  expect(fetchApi).not.toHaveBeenCalled();
+
+  fetchApi.mockResolvedValueOnce(Response.json(confirmation));
+  const result = await editPublishedPostMessage(
+    api,
+    accountId,
+    foreign,
+    source,
+  );
+  expect(fetchApi.mock.lastCall?.[1]?.body).toBe(
+    JSON.stringify({ message: source }),
+  );
+  expect(result).toMatchObject({
+    ...foreign,
+    attachments: { fileIds: [firstFile] },
+  });
+
+  fetchApi.mockResolvedValueOnce(Response.json(wire));
+  await expect(
+    editPublishedPostMessage(api, accountId, foreign, source),
+  ).rejects.toThrow("Mattermost confirmed a different published post.");
+
+  fetchApi.mockResolvedValueOnce(Response.json({ status: "OK" }));
+  await deletePublishedPost(api, foreign);
+  expect(fetchApi).toHaveBeenLastCalledWith(
+    `https://example.test/sub/api/v4/posts/${foreign.id}`,
+    expect.objectContaining({ method: "DELETE" }),
+  );
+});
+
 test.each([
   { requested: [firstFile, secondFile], confirmed: [secondFile] },
   { requested: [], confirmed: [] },
@@ -78,7 +121,7 @@ test.each([
       Response.json({ ...wire, file_ids: confirmed }),
     );
     const signal = new AbortController().signal;
-    const row = await editOwnPostMessage(
+    const row = await editPublishedPostMessage(
       client(fetchApi),
       accountId,
       target,
@@ -109,10 +152,10 @@ test.each([
   async ({ fileIds }) => {
     const fetchApi = vi.fn<typeof fetch>();
     await expect(
-      editOwnPostMessage(client(fetchApi), accountId, target, {
+      editPublishedPostMessage(client(fetchApi), accountId, target, {
         message: source,
         fileIds,
-      } as OwnPostEdit),
+      } as PublishedPostEdit),
     ).rejects.toThrow("Invalid Mattermost post file IDs.");
     expect(fetchApi).not.toHaveBeenCalled();
   },
@@ -134,7 +177,7 @@ test.each([
       Response.json({ ...wire, ...changes }),
     );
     await expect(
-      editOwnPostMessage(client(fetchApi), accountId, target, source),
+      editPublishedPostMessage(client(fetchApi), accountId, target, source),
     ).rejects.toThrow(TypeError);
     expect(fetchApi).toHaveBeenCalledTimes(1);
   },
@@ -145,7 +188,7 @@ test("requires HTTP 200 for either operation and an explicit OK for deletion", a
   const api = client(fetchApi);
   fetchApi.mockResolvedValueOnce(Response.json(wire, { status: 202 }));
   await expect(
-    editOwnPostMessage(api, accountId, target, source),
+    editPublishedPostMessage(api, accountId, target, source),
   ).rejects.toThrow(TypeError);
   for (const response of [
     Response.json({ status: "pending" }),
@@ -153,13 +196,11 @@ test("requires HTTP 200 for either operation and an explicit OK for deletion", a
     new Response(null, { status: 204 }),
   ]) {
     fetchApi.mockResolvedValueOnce(response);
-    await expect(deleteOwnPost(api, accountId, target)).rejects.toThrow(
-      TypeError,
-    );
+    await expect(deletePublishedPost(api, target)).rejects.toThrow(TypeError);
   }
   fetchApi.mockResolvedValueOnce(Response.json({ status: "OK" }));
   const signal = new AbortController().signal;
-  await deleteOwnPost(api, accountId, target, signal);
+  await deletePublishedPost(api, target, signal);
   expect(fetchApi).toHaveBeenLastCalledWith(
     `https://example.test/sub/api/v4/posts/${target.id}`,
     expect.objectContaining({ method: "DELETE", signal }),
@@ -172,24 +213,29 @@ test("invalid and cancelled targets cannot dispatch mutations", async () => {
   const api = client(fetchApi);
   for (const changes of [
     { id: "bad" },
-    { userId: target.id },
+    { userId: "bad" },
     { channelId: "bad" },
     { rootId: target.id },
   ]) {
     await expect(
-      deleteOwnPost(api, accountId, { ...target, ...changes }),
+      deletePublishedPost(api, { ...target, ...changes }),
     ).rejects.toThrow(TypeError);
     await expect(
-      editOwnPostMessage(api, accountId, { ...target, ...changes }, source),
+      editPublishedPostMessage(
+        api,
+        accountId,
+        { ...target, ...changes },
+        source,
+      ),
     ).rejects.toThrow(TypeError);
   }
   const signal = AbortSignal.abort();
   await expect(
-    editOwnPostMessage(api, accountId, target, source, signal),
+    editPublishedPostMessage(api, accountId, target, source, signal),
   ).rejects.toMatchObject({ name: "AbortError" });
-  await expect(
-    deleteOwnPost(api, accountId, target, signal),
-  ).rejects.toMatchObject({ name: "AbortError" });
+  await expect(deletePublishedPost(api, target, signal)).rejects.toMatchObject({
+    name: "AbortError",
+  });
   expect(fetchApi).not.toHaveBeenCalled();
 });
 
@@ -200,8 +246,8 @@ test.each(["edit", "delete"])(
     const api = client(fetchApi);
     const run = () =>
       action === "edit"
-        ? editOwnPostMessage(api, accountId, target, source)
-        : deleteOwnPost(api, accountId, target);
+        ? editPublishedPostMessage(api, accountId, target, source)
+        : deletePublishedPost(api, target);
     fetchApi.mockResolvedValueOnce(
       Response.json(
         { id: "api.context.permissions.app_error" },

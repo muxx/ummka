@@ -1,6 +1,8 @@
 import {
+  type ComponentPropsWithoutRef,
   createContext,
   type ReactNode,
+  type RefCallback,
   useCallback,
   useContext,
   useLayoutEffect,
@@ -13,7 +15,37 @@ import {
   type ProfileAvatarConnection,
   type ProfileAvatarIdentity,
 } from "./profile-avatar-store.ts";
+import type { OwnPresence } from "./use-own-presence.ts";
 import "./profile-avatar.css";
+
+export function AvatarPortrait({
+  as: Element = "span",
+  className,
+  presence,
+  clip,
+  children,
+  ...props
+}: ComponentPropsWithoutRef<"span"> & {
+  as?: "span" | "div";
+  ref?: RefCallback<HTMLElement>;
+  presence?: OwnPresence;
+  clip?: boolean;
+}) {
+  return (
+    <Element
+      {...props}
+      className={className ? `avatar-portrait ${className}` : "avatar-portrait"}
+      data-presence={presence}
+      data-clip-avatar={clip || undefined}
+    >
+      {clip ? (
+        <span className="avatar-portrait__image">{children}</span>
+      ) : (
+        children
+      )}
+    </Element>
+  );
+}
 
 const AvatarStore = createContext<ReturnType<typeof avatarsFor> | null>(null);
 
@@ -34,10 +66,15 @@ export function ProfileAvatars({
 const visibleTargets = new WeakMap<Element, (visible: boolean) => void>();
 let imageVisibility: IntersectionObserver | undefined;
 
-function track(element: HTMLElement, onVisibility: (visible: boolean) => void) {
+export function observeAvatarVisibility(
+  element: HTMLElement,
+  onVisibility: (visible: boolean) => void,
+) {
   imageVisibility ??= new IntersectionObserver((entries) => {
     for (const entry of entries)
-      visibleTargets.get(entry.target)?.(entry.isIntersecting);
+      visibleTargets.get(entry.target)?.(
+        entry.isIntersecting ?? entry.intersectionRatio > 0,
+      );
   });
   const observer = imageVisibility;
   visibleTargets.set(element, onVisibility);
@@ -84,7 +121,7 @@ export function ProfileAvatar({
         listener();
       };
       return store.watch(current, update, (setVisible) =>
-        track(element, (visible) => {
+        observeAvatarVisibility(element, (visible) => {
           inView = visible;
           setVisible(visible);
           update();

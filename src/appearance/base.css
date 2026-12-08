@@ -8,6 +8,12 @@
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+@supports (height: 100dvh) {
+  :root {
+    --app-viewport-height: 100dvh;
+  }
+}
+
 [data-surface="message"] {
   --inline-link: var(--message-link);
   --keyboard-focus: var(--focus);

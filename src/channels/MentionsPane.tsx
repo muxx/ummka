@@ -22,9 +22,11 @@ import {
 } from "./CollectionScroll.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
+import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import type { openMentionList } from "./mention-list.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
+import { PostExcerptAction } from "./PostExcerptAction.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
@@ -82,7 +84,7 @@ const MentionExcerpt = memo(function MentionExcerpt({
   const body = publishedPostPreview({ message, cards });
   return (
     <small>
-      {body && <PublishedCompactText content={body} resolveMentions />}
+      {body && <PublishedCompactText content={body} hashtagLinks />}
     </small>
   );
 });
@@ -240,23 +242,22 @@ export function MentionsPane({
           const author = post.userId ? authorName(post.userId) : undefined;
           const name = author ?? common.member;
           return (
-            <button
-              type="button"
-              className="collection-result mention-result"
+            <PostExcerptAction
               key={post.id}
-              aria-disabled={!online || undefined}
-              data-collection-post={post.id}
-              aria-current={restore?.id === post.id || undefined}
-              onClick={(e) => {
-                if (online)
-                  openRow(
-                    post.id,
-                    e.currentTarget,
-                    list.current?.scrollTop ?? 0,
-                  );
-              }}
+              postId={post.id}
+              className="collection-result mention-result"
+              current={restore?.id === post.id}
+              disabled={!online}
+              open={(button) =>
+                openRow(post.id, button, list.current?.scrollTop ?? 0)
+              }
             >
-              <span className="mention-avatar" aria-hidden="true">
+              <MessageAuthorAvatar
+                className="mention-avatar"
+                post={post}
+                profile={post.userId ? authorProfile?.(post.userId) : undefined}
+                language={language}
+              >
                 <ProfileAvatar
                   profile={
                     post.userId ? authorProfile?.(post.userId) : undefined
@@ -264,7 +265,7 @@ export function MentionsPane({
                 >
                   {author ? Array.from(author)[0] : "•"}
                 </ProfileAvatar>
-              </span>
+              </MessageAuthorAvatar>
               <span className="mention-result-copy">
                 <strong className="collection-result__heading">
                   <CustomStatusName
@@ -290,7 +291,7 @@ export function MentionsPane({
                   {date.format(post.createAt)}
                 </time>
               )}
-            </button>
+            </PostExcerptAction>
           );
         })}
         {state.hasResponse &&

@@ -22,6 +22,7 @@ import {
   checkAccountNotifications,
   checkCustomStatusEditor,
   checkOwnProfileEditor,
+  checkPostPresenceSetting,
 } from "./own-profile-editor.ts";
 import { checkDesktopEditPaste } from "./own-published-post.ts";
 import {
@@ -1126,6 +1127,9 @@ export async function checkDesktopBack(port: string, server: string) {
   );
   await fixtureStep("browser-account-notifications", () =>
     checkAccountNotifications(host, channel, port),
+  );
+  await fixtureStep("browser-post-presence-setting", () =>
+    checkPostPresenceSetting(host),
   );
   const opener = within(town).getByRole("button", { name: "Message actions" });
   await fixtureStep("open-desktop-thread", () =>

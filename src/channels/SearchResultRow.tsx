@@ -3,6 +3,8 @@ import type { FileInfo } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
+import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
+import { PostExcerptAction } from "./PostExcerptAction.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import {
   AttachmentWindow,
@@ -70,6 +72,7 @@ function Highlight({
         <PublishedCompactText
           key={start}
           content={content}
+          hashtagLinks
           resolveMentions
           start={start}
           end={start + text.length}
@@ -128,22 +131,20 @@ export function SearchPostResult({
     .join(" · ");
   return (
     <li className="search-result-row">
-      <button
-        type="button"
+      <PostExcerptAction
+        postId={row.id}
         className="search-result-card search-open-result"
-        data-search-result={row.id}
-        aria-current={restored || undefined}
-        aria-disabled={!online}
-        aria-label={label}
-        aria-describedby={id}
-        onClick={(event) => {
-          if (online) open(event.currentTarget);
-        }}
+        current={restored}
+        disabled={!online}
+        open={open}
+        search={{ label, description: id }}
       >
-        <span
+        <MessageAuthorAvatar
           className="search-result-avatar"
-          data-known={author ? "" : undefined}
-          aria-hidden="true"
+          known={Boolean(author)}
+          post={row}
+          profile={author ? profile : undefined}
+          language={language}
         >
           <ProfileAvatar profile={author ? profile : undefined}>
             {author ? (
@@ -152,7 +153,7 @@ export function SearchPostResult({
               <ResultIcon name="member" />
             )}
           </ProfileAvatar>
-        </span>
+        </MessageAuthorAvatar>
         <span className="search-result-main">
           <span className="search-result-byline" id={id}>
             <strong>
@@ -182,7 +183,7 @@ export function SearchPostResult({
             )}
           </span>
         </span>
-      </button>
+      </PostExcerptAction>
     </li>
   );
 }

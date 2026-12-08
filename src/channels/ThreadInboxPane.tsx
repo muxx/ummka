@@ -25,10 +25,7 @@ import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
-import {
-  ThreadReadAction,
-  type ThreadReadCommands,
-} from "./ThreadReadAction.tsx";
+import { ThreadActions, type ThreadReadCommands } from "./ThreadActions.tsx";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
@@ -878,14 +875,15 @@ export function ThreadInboxPane({
                     )}
                   </button>
                   {post && readCommands && (
-                    <ThreadReadAction
+                    <ThreadActions
                       placement="list"
                       action={unreadReplies > 0 ? "read" : "unread"}
                       commands={readCommands}
                       compact={compact}
                       model={model}
-                      row={row}
-                      channelId={post.channelId}
+                      root={post}
+                      replyCount={row.replyCount}
+                      lastReplyAt={row.lastReplyAt}
                       online={online}
                       locale={locale}
                       status={readCommands.report}

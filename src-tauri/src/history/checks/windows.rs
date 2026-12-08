@@ -1187,17 +1187,17 @@ fn first_seen_body_cannot_cross_an_intervening_denial(dir: &Path) -> Result<(), 
 }
 
 fn own_edit_checks_archive_before_publishing_the_body(dir: &Path) -> Result<(), HistoryError> {
-    use crate::history::{OwnPostTarget, OwnPostWrite};
+    use crate::history::{PublishedPostTarget, PublishedPostWrite};
     let owner = account(URL, ALICE);
     let mut history = AccountHistory::open(dir, &owner)?;
     apply(&mut history, &page(WindowSource::Latest, &[(A, 100)]))?;
-    let target = || OwnPostTarget {
+    let target = || PublishedPostTarget {
         id: A.into(),
         channel_id: CHANNEL.into(),
         user_id: ALICE.into(),
         root_id: None,
     };
-    let old = history.begin_own_post_change(target())?;
+    let old = history.begin_published_post_change(target())?;
     let denial = history.begin_cached_post_observation(A.into())?;
     history.archive_cached_post(denial)?;
     let mut edit = save(A, 100);
@@ -1206,12 +1206,12 @@ fn own_edit_checks_archive_before_publishing_the_body(dir: &Path) -> Result<(), 
         p.message = "Edited text".into();
     }
     assert!(matches!(
-        history.store_own_post_change(&old, &edit)?,
-        OwnPostWrite::Unavailable
+        history.store_published_post_change(&old, &edit)?,
+        PublishedPostWrite::Unavailable
     ));
-    let fresh = history.begin_own_post_change(target())?;
+    let fresh = history.begin_published_post_change(target())?;
     assert!(
-        matches!(history.store_own_post_change(&fresh,&edit)?, OwnPostWrite::Current {post} if post.message=="Edited text")
+        matches!(history.store_published_post_change(&fresh,&edit)?, PublishedPostWrite::Current {post} if post.message=="Edited text")
     );
     drop(history);
     assert_eq!(

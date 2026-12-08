@@ -30,6 +30,20 @@ fn optional_id<'a>(
 }
 
 impl ServerEvent {
+    pub(crate) fn converted_channel(&self) -> Result<Option<(&str, &str)>, StreamError> {
+        if self.name != "channel_converted" {
+            return Ok(None);
+        }
+        let team = optional_id(&self.broadcast, "team_id")?.ok_or(StreamError::InvalidFrame)?;
+        let channel = optional_id(&self.data, "channel_id")?.ok_or(StreamError::InvalidFrame)?;
+        if optional_id(&self.broadcast, "channel_id")?.is_some()
+            || optional_id(&self.broadcast, "user_id")?.is_some()
+        {
+            return Err(StreamError::InvalidFrame);
+        }
+        Ok(Some((team, channel)))
+    }
+
     pub(crate) fn archived_channel(&self, user: &str) -> Result<Option<String>, StreamError> {
         if self.name != "channel_deleted"
             || optional_id(&self.broadcast, "user_id")?.is_some_and(|id| id != user)

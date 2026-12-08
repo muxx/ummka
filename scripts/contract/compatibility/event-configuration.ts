@@ -16,6 +16,7 @@ export async function checkEventConfiguration(
     await loadWorkspaceConfiguration(member);
   assert.equal(typeof server.notificationDelivery?.push, "boolean");
   assert.equal(typeof server.notificationDelivery?.email, "boolean");
+  assert.equal(server.minimumHashtagLength, 3);
   assert.equal(typeof server.emojiPickerEnabled, "boolean");
   assert.equal(typeof server.linkPreviewsEnabled, "boolean");
   assert.deepEqual(eventAddress, { url: "", securePort: "443" });

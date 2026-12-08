@@ -1,6 +1,5 @@
 import {
   type ContextType,
-  type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
   type Ref,
@@ -17,6 +16,7 @@ import { createPortal, flushSync } from "react-dom";
 import { isMobile } from "../build-platform.ts";
 import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -31,11 +31,7 @@ import {
   PostReactionPeopleAction,
   PostReactionToolbar,
 } from "./PublishedPostReactions.tsx";
-import {
-  copyToClipboard,
-  type PostActionScope,
-  type QuoteDraft,
-} from "./post-action-scope.ts";
+import type { PostActionScope, QuoteDraft } from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostSummary } from "./published-post-summary.ts";
 import { quoteMarkdown } from "./quote-selection.ts";
@@ -60,18 +56,6 @@ type PublishedActions = {
   postTime?: PostTime;
   editedLabel?: string;
 };
-
-function guardButtonActivation(
-  event: KeyboardEvent<HTMLElement>,
-  disabled = false,
-) {
-  // Held Enter can follow focus between the dialog and its opener.
-  if (
-    (event.repeat || disabled) &&
-    (event.key === "Enter" || event.key === " ")
-  )
-    event.preventDefault();
-}
 
 export function PublishedPostActions({
   post,
@@ -433,8 +417,8 @@ function ActionDialog({
     let message: string;
     // Begin the clipboard operation in the initiating gesture on desktop WebKit.
     try {
-      const copied = await copyToClipboard(
-        scope.prefix + encodeURIComponent(post.id),
+      const copied = await scope.copyLink(
+        post.id,
         () => !dismissed.current && isCurrent(),
       );
       if (!copied) return;

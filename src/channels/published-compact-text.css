@@ -3,3 +3,7 @@
   block-size: 1em;
   vertical-align: -0.15em;
 }
+
+.published-compact-code {
+  font-family: var(--published-code-family);
+}

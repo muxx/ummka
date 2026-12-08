@@ -130,7 +130,9 @@ export async function readChannelMemberCandidates(
     );
     return { profiles, nextPage, ...(nextCursor && { nextCursor }) };
   } catch (error) {
-    if (error instanceof ResponseError) await releaseErrorBody(error);
+    if (error instanceof ResponseError && error !== signal?.reason)
+      await releaseErrorBody(error);
+    signal?.throwIfAborted();
     throw error;
   }
 }
@@ -141,48 +143,55 @@ export async function readChannelMemberDirectory(
   query: ChannelMemberQuery,
   signal?: AbortSignal,
 ) {
-  const { profiles, ids, nextPage } = await readChannelProfiles(
-    config,
-    channelId,
-    { ...query },
-    signal,
-  );
-  const roles = new Map<
-    string,
-    { roles: string; schemeAdmin: boolean; schemeGuest: boolean }
-  >();
-  if (profiles.length) {
-    const members = await new ChannelsApi(config).getChannelMembersByIds(
-      { channelId, requestBody: [...ids] },
-      { signal },
+  try {
+    const { profiles, ids, nextPage } = await readChannelProfiles(
+      config,
+      channelId,
+      { ...query },
+      signal,
     );
-    signal?.throwIfAborted();
-    if (!Array.isArray(members))
-      throw TypeError("Invalid Mattermost channel membership list.");
-    for (const member of members) {
-      if (
-        member.channelId !== channelId ||
-        !isMattermostId(member.userId) ||
-        !ids.has(member.userId) ||
-        roles.has(member.userId) ||
-        typeof member.roles !== "string" ||
-        (member.schemeAdmin !== undefined &&
-          typeof member.schemeAdmin !== "boolean") ||
-        (member.schemeGuest !== undefined &&
-          typeof member.schemeGuest !== "boolean")
-      )
-        throw TypeError("Invalid Mattermost channel member.");
-      roles.set(member.userId, {
-        roles: member.roles,
-        schemeAdmin: member.schemeAdmin === true,
-        schemeGuest: member.schemeGuest === true,
-      });
+    const roles = new Map<
+      string,
+      { roles: string; schemeAdmin: boolean; schemeGuest: boolean }
+    >();
+    if (profiles.length) {
+      const members = await new ChannelsApi(config).getChannelMembersByIds(
+        { channelId, requestBody: [...ids] },
+        { signal },
+      );
+      signal?.throwIfAborted();
+      if (!Array.isArray(members))
+        throw TypeError("Invalid Mattermost channel membership list.");
+      for (const member of members) {
+        if (
+          member.channelId !== channelId ||
+          !isMattermostId(member.userId) ||
+          !ids.has(member.userId) ||
+          roles.has(member.userId) ||
+          typeof member.roles !== "string" ||
+          (member.schemeAdmin !== undefined &&
+            typeof member.schemeAdmin !== "boolean") ||
+          (member.schemeGuest !== undefined &&
+            typeof member.schemeGuest !== "boolean")
+        )
+          throw TypeError("Invalid Mattermost channel member.");
+        roles.set(member.userId, {
+          roles: member.roles,
+          schemeAdmin: member.schemeAdmin === true,
+          schemeGuest: member.schemeGuest === true,
+        });
+      }
     }
+    // An account can leave after the profile query. Only return confirmed members.
+    const members = profiles.flatMap((profile) => {
+      const membership = roles.get(profile.id);
+      return membership ? [{ profile, ...membership }] : [];
+    });
+    return { members, nextPage };
+  } catch (error) {
+    if (error instanceof ResponseError && error !== signal?.reason)
+      await releaseErrorBody(error);
+    signal?.throwIfAborted();
+    throw error;
   }
-  // An account can leave after the profile query. Only return confirmed members.
-  const members = profiles.flatMap((profile) => {
-    const membership = roles.get(profile.id);
-    return membership ? [{ profile, ...membership }] : [];
-  });
-  return { members, nextPage };
 }

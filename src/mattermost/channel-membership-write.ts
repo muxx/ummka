@@ -79,7 +79,8 @@ export async function readChannelMemberState(
       throw TypeError("Mattermost did not confirm the channel member's role.");
     return { kind: "member", admin: member.schemeAdmin } as const;
   } catch (error) {
-    if (!(error instanceof ResponseError)) throw error;
+    if (error === signal?.reason || !(error instanceof ResponseError))
+      throw error;
     if (signal?.aborted || error.response.status !== 404) {
       await releaseErrorBody(error);
       signal?.throwIfAborted();

@@ -116,6 +116,9 @@
   display: flex;
   align-items: center;
 }
+.thread-follow-slot:empty {
+  display: none;
+}
 .channels-thread-head .thread-follow-toggle {
   position: relative;
 }

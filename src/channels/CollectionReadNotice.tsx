@@ -3,18 +3,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 
-export function useCollectionRefreshVisibility(refreshing: boolean) {
-  const [visible, setVisible] = useState(false);
-  useLayoutEffect(() => {
-    if (!refreshing) {
-      setVisible(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setVisible(true), 1000);
-    return () => window.clearTimeout(timer);
-  }, [refreshing]);
-  return refreshing && visible;
-}
+export { useDelayedVisibility as useCollectionRefreshVisibility } from "./use-delayed-visibility.ts";
 
 export function CollectionReadNotice({
   kind,

@@ -8,7 +8,10 @@ use crate::{
     rest_ipc::{Session, session},
     sessions::AccountSessions,
 };
-use std::sync::Arc;
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 use tauri::{
     Manager, ResourceId, Runtime, Webview,
     http::{Request, Response, StatusCode as S, header},
@@ -17,6 +20,25 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum VideoFailure {
+    WholeFile,
+    Network,
+    Unknown,
+}
+
+impl From<crate::native_http::TransportError> for VideoFailure {
+    fn from(error: crate::native_http::TransportError) -> Self {
+        use crate::native_http::TransportError;
+        match error {
+            TransportError::RangeUnsupported => Self::WholeFile,
+            TransportError::Network => Self::Network,
+            _ => Self::Unknown,
+        }
+    }
+}
 
 enum Source {
     Remote(String),
@@ -40,6 +62,13 @@ impl From<VideoBlock> for BlockSlot {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VideoStatus {
+    pub(super) failure: Option<VideoFailure>,
+    pub(super) reading_range: bool,
+}
+
 pub(super) struct Video {
     key: Uuid,
     mime: VideoType,
@@ -47,6 +76,8 @@ pub(super) struct Video {
     source: Source,
     access: Option<(AttachmentRequest, DocumentAccess)>,
     lifetime: CancellationToken,
+    failure: OnceLock<VideoFailure>,
+    remote_reads: tokio::sync::RwLock<()>,
     block: tokio::sync::Mutex<BlockSlot>,
 }
 
@@ -66,12 +97,21 @@ async fn draft_block(doc: &Document, start: u64) -> Result<VideoBlock, Error> {
 }
 
 impl Video {
+    // Shared guards allow overlapping reads and drop even when a seek is cancelled.
+    pub(super) fn status(&self) -> VideoStatus {
+        VideoStatus {
+            failure: self.failure.get().copied(),
+            reading_range: self.remote_reads.try_write().is_err(),
+        }
+    }
+
     async fn published(
         owner: &Session,
         accounts: &AccountSessions,
         file: VideoFile,
         action: &AttachmentOperation,
         mobile_policy: bool,
+        reading_range: &AtomicBool,
     ) -> Result<Self, Error> {
         let VideoFile {
             post_id: post,
@@ -116,11 +156,12 @@ impl Video {
             {
                 return Err(Error::Disabled);
             }
+            reading_range.store(true, Ordering::Relaxed);
             let block = owner
                 .http
                 .video_block(&file, 0)
                 .await
-                .map_err(|_| Error::Unavailable)?;
+                .map_err(|err| Error::Video(err.into()))?;
             let size = block.total;
             (Source::Remote(file), size, Some(block))
         };
@@ -131,6 +172,8 @@ impl Video {
             source,
             access: Some(access),
             lifetime: action.cancel.child_token(),
+            failure: OnceLock::new(),
+            remote_reads: Default::default(),
             block: tokio::sync::Mutex::new(first.map(BlockSlot::from).unwrap_or_default()),
         })
     }
@@ -139,11 +182,11 @@ impl Video {
         let size = BLOCK.min(self.size - start) as usize;
         let bytes = match &self.source {
             Source::Remote(id) => {
-                return owner
-                    .http
-                    .video_block(id, start)
-                    .await
-                    .map_err(|_| S::BAD_GATEWAY);
+                let _reading = self.remote_reads.read().await;
+                return owner.http.video_block(id, start).await.map_err(|error| {
+                    let _ = self.failure.set(error.into());
+                    S::BAD_GATEWAY
+                });
             }
             Source::Cached(file) => {
                 let mut file = file.lock().await;
@@ -275,6 +318,7 @@ pub(crate) struct VideoFile {
     mime: VideoType,
     online: bool,
     workspace: Option<ResourceId>,
+    timeout_ms: Option<u64>,
 }
 
 #[derive(serde::Serialize)]
@@ -309,6 +353,12 @@ pub(super) async fn open_video<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .get::<MediaAction>(operation)
         .map_err(|_| Error::Cancelled)?;
+    let budget = file
+        .timeout_ms
+        .map(std::time::Duration::from_millis)
+        .unwrap_or(VIDEO_TIMEOUT)
+        .min(VIDEO_TIMEOUT);
+    let reading_range = AtomicBool::new(false);
     let prepare = async {
         if let Some(workspace) = file.workspace {
             let id = file.file_id.parse().map_err(|_| Error::Unavailable)?;
@@ -332,17 +382,27 @@ pub(super) async fn open_video<R: Runtime>(
                 source: Source::Draft(source),
                 access: None,
                 lifetime,
+                failure: OnceLock::new(),
+                remote_reads: Default::default(),
                 block: tokio::sync::Mutex::new(first.into()),
             })
         } else {
             let accounts = webview.state::<AccountSessions>();
-            Video::published(&owner, &accounts, file, &action.operation, mobile_policy).await
+            Video::published(
+                &owner,
+                &accounts,
+                file,
+                &action.operation,
+                mobile_policy,
+                &reading_range,
+            )
+            .await
         }
     };
     let video = tokio::select! {
         biased;
         _ = action.operation.cancel.cancelled() => return Err(Error::Cancelled),
-        result = tokio::time::timeout(VIDEO_TIMEOUT, prepare) => result.map_err(|_| Error::Unavailable)??,
+        result = tokio::time::timeout(budget, prepare) => result.map_err(|_| if reading_range.load(Ordering::Relaxed) { Error::Video(VideoFailure::Network) } else { Error::Unavailable })??,
     };
     let grant = VideoGrant {
         path: format!("{rid}/{operation}/{}", video.key),

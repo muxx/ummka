@@ -704,6 +704,49 @@ fn v16_keeps_the_draft_and_unknown_shortcuts_until_this_account_refreshes() {
 }
 
 #[test]
+fn v87_defaults_existing_avatar_presence_and_protects_the_confirmed_value() {
+    let root = tempdir().unwrap();
+    let v86 = &MIGRATIONS[..86];
+    let mut previous = HistoryDatabase::open_with(root.path(), URL, v86).unwrap();
+    let owner = previous.restore(&account()).unwrap();
+    let mut preferences = preferences();
+    preferences.display = Some(DisplayPreferences {
+        collapse_previews: Some(true),
+        link_previews: None,
+        show_post_presence: None,
+        use_military_time: false,
+        one_click_reactions_enabled: true,
+    });
+    previous
+        .write(&owner, |tx| preferences.publish(tx))
+        .unwrap();
+
+    let mut app = open(root.path());
+    assert_eq!(
+        app.read_workspace_settings().unwrap().preferences.as_ref(),
+        Some(&preferences)
+    );
+    preferences.display.as_mut().unwrap().show_post_presence = Some(false);
+    let load = app.begin_team_directory_load().unwrap();
+    assert!(
+        app.store_team_directory(load, &[team()], Some(&preferences))
+            .unwrap()
+    );
+    drop(app);
+    assert!(matches!(
+        HistoryDatabase::open_with(root.path(), URL, v86),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    assert_eq!(
+        open(root.path())
+            .read_workspace_settings()
+            .unwrap()
+            .preferences,
+        Some(preferences)
+    );
+}
+
+#[test]
 fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each_account() {
     let root = tempdir().unwrap();
     let v46 = &MIGRATIONS[..46];
@@ -727,6 +770,7 @@ fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each
     explicit.display = Some(DisplayPreferences {
         collapse_previews: None,
         link_previews: None,
+        show_post_presence: None,
         use_military_time: true,
         one_click_reactions_enabled: false,
     });
@@ -758,6 +802,7 @@ fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each
     defaults.display = Some(DisplayPreferences {
         collapse_previews: None,
         link_previews: None,
+        show_post_presence: None,
         use_military_time: false,
         one_click_reactions_enabled: true,
     });

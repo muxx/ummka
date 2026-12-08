@@ -1,3 +1,71 @@
+.media-video-stage:has(.media-video-failure) {
+  overflow: auto;
+  background: #20242b;
+}
+.media-video-failure {
+  margin-block: auto;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  width: min(360px, 100%);
+  max-width: 100%;
+  text-align: center;
+  color: #fff;
+}
+.media-video-failure > svg {
+  width: 26px;
+  height: 26px;
+  color: #c5cbd3;
+}
+.media-video-failure h3 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 620;
+}
+.media-video-failure p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #c5cbd3;
+}
+.media-video-recovery {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 5px 13px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 8px;
+  background: #e8edf3;
+  color: #18222f;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.media-video-recovery > svg {
+  width: 16px;
+  height: 16px;
+}
+.media-video-recovery:hover {
+  background: white;
+}
+.media-video-recovery:active {
+  background: #c5cbd3;
+}
+.media-video-recovery:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 3px;
+}
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .media-video-recovery {
+    min-height: 32px;
+  }
+}
+
 .window-dialog.media-viewer:is([open], [data-preparing]) {
   box-sizing: border-box;
   position: fixed;
@@ -533,21 +601,27 @@
 }
 
 .media-video-stage {
+  container-type: size;
   touch-action: auto;
 }
 .media-video-frame {
-  display: flex;
-  flex-direction: column;
-  align-items: end;
-  gap: 4px;
-  min-height: 0;
-  max-height: 100%;
+  --video-controls-space: 40px;
+  position: relative;
   max-width: 100%;
+}
+.media-video-stage .panel-state--pending {
+  --muted: #c5cbd3;
+  --accent: #c5cbd3;
+  pointer-events: none;
+}
+.media-video-frame:not([data-ready]) {
+  position: absolute;
+  visibility: hidden;
 }
 .media-video-frame video {
   display: block;
-  min-height: 0;
-  max-width: 100%;
+  max-width: 100cqw;
+  max-height: calc(100cqh - 2 * var(--video-controls-space));
   object-fit: contain;
   background: #101318;
   border-radius: 6px;
@@ -561,12 +635,18 @@
   padding-inline: 8px;
 }
 @media (pointer: coarse) {
+  .media-video-frame {
+    --video-controls-space: 48px;
+  }
   .media-video-rate {
     min-height: 44px;
   }
 }
 
 .media-video-actions {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -586,6 +666,8 @@
 .media-gallery[data-video-fullscreen] video {
   width: 100%;
   height: 100%;
+  max-width: none;
+  max-height: none;
   border-radius: 0;
 }
 .media-gallery[data-video-fullscreen] .media-video-actions {
@@ -595,4 +677,20 @@
   padding: 4px;
   background: #101318;
   border-radius: 6px;
+}
+
+/* In a short landscape window, leave the center for the movie and stack the controls beside it. */
+@container (max-height: 160px) and (min-width: 240px) {
+  .media-gallery:not([data-video-fullscreen]) .media-video-frame video {
+    max-height: 100cqh;
+    max-width: calc(100cqw - 168px);
+  }
+  .media-gallery:not([data-video-fullscreen]) .media-video-actions {
+    left: calc(100% + 4px);
+    right: auto;
+    top: 50%;
+    transform: translateY(-50%);
+    flex-direction: column;
+    gap: 2px;
+  }
 }

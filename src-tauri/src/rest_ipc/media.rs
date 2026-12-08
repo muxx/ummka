@@ -15,6 +15,7 @@ const MAX_TEXT: u64 = 512 * 1024;
 pub(crate) enum Error {
     Unavailable,
     RefreshPost(String),
+    Video(video::VideoFailure),
     Disabled,
     Cancelled,
 }
@@ -117,16 +118,18 @@ pub(crate) fn close_message_media<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     operation: ResourceId,
-) -> Result<(), Error> {
+) -> Result<Option<video::VideoStatus>, Error> {
     let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
     if let Ok(action) = owner
         .open_resources()
         .map_err(|_| Error::Cancelled)?
         .take::<MediaAction>(operation)
     {
+        let status = action.video.get().map(video::Video::status);
         action.operation.cancel.cancel();
+        return Ok(status);
     }
-    Ok(())
+    Ok(None)
 }
 
 #[tauri::command]

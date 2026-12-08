@@ -12,14 +12,16 @@ export async function checkChannelPrivacy(
   defaultId: string,
   admin: Configuration,
   member: { id: string; token: string },
-  nonmember: Configuration,
+  nonmemberToken: string,
   version: string,
 ) {
   const channels = new ChannelsApi(admin);
   const ordinary = new ChannelsApi(
     new Configuration({ basePath: base, accessToken: member.token }),
   );
-  const publicViewer = new ChannelsApi(nonmember);
+  const publicViewer = new ChannelsApi(
+    new Configuration({ basePath: base, accessToken: nonmemberToken }),
+  );
   const room = await channels.createChannel({
     createChannelRequest: {
       teamId,
@@ -60,9 +62,13 @@ export async function checkChannelPrivacy(
   assert.equal((await ordinary.getChannel({ channelId })).type, "O");
   assert.equal((await publicViewer.getChannel({ channelId })).type, "O");
 
-  const stream = subscribe(base, member.token, "", 0);
+  const streams = [member.token, nonmemberToken].map((token) =>
+    subscribe(base, token, "", 0),
+  );
   try {
-    await stream.until((frame) => frame.event === "hello");
+    await Promise.all(
+      streams.map((stream) => stream.until((frame) => frame.event === "hello")),
+    );
     const result = await channels.updateChannelPrivacyRaw(
       privacyChange(channelId, "P"),
     );
@@ -71,16 +77,20 @@ export async function checkChannelPrivacy(
     assert.equal(converted.id, channelId);
     assert.equal(converted.teamId, teamId);
     assert.equal(converted.type, "P");
-    const event = await stream.until(
-      (frame) =>
-        frame.event === "channel_converted" &&
-        frame.data?.channel_id === channelId,
-    );
-    assert.equal(
-      event.data?.channel_type,
-      version === "10.10.1" ? undefined : "P",
-    );
-    assert.equal(event.broadcast?.team_id, teamId);
+    for (const stream of streams) {
+      const event = await stream.until(
+        (frame) =>
+          frame.event === "channel_converted" &&
+          frame.data?.channel_id === channelId,
+      );
+      assert.equal(
+        event.data?.channel_type,
+        version === "10.10.1" ? undefined : "P",
+      );
+      assert.equal(event.broadcast?.team_id, teamId);
+      assert.ok(!event.broadcast?.channel_id);
+      assert.ok(!event.broadcast?.user_id);
+    }
     assert.equal((await ordinary.getChannel({ channelId })).type, "P");
     assert.equal((await ordinary.getChannelMember(address)).userId, member.id);
 
@@ -102,9 +112,9 @@ export async function checkChannelPrivacy(
     assert.equal(opened.type, "O");
     assert.equal((await ordinary.getChannel({ channelId })).type, "O");
   } finally {
-    await stream.close();
+    await Promise.all(streams.map((stream) => stream.close()));
   }
   console.log(
-    `Mattermost ${version} verified channel privacy rights, stable identity and membership, Town Square protection and the conversion event.`,
+    `Mattermost ${version} verified channel privacy rights, stable identity and membership, Town Square protection and the conversion event for members and nonmembers.`,
   );
 }

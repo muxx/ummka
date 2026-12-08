@@ -4,24 +4,47 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { useContext, useLayoutEffect, useRef } from "react";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
+import * as platform from "../build-platform.ts";
+import { FeedbackNotice } from "../controls/FeedbackNotice";
+import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { ChannelsFrame, ConversationPaneVisible } from "./ChannelsFrame";
+import {
+  MessageAuthorAvatar,
+  MessagePresenceScope,
+} from "./MessageAuthorAvatar.tsx";
+import { CodePreview, PublishedCodeReader } from "./PublishedCodeReader.tsx";
 import {
   type MentionProfiles,
   PublishedMentionProfiles,
   PublishedMentionText,
 } from "./PublishedMention.tsx";
+import {
+  PublishedReaderWindow,
+  usePublishedReaderWindow,
+} from "./PublishedReaderWindow.tsx";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 
 beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -62,6 +85,163 @@ function frame() {
     ),
   };
 }
+
+function PresenceProbe({ label }: { label: string }) {
+  const scope = useContext(MessagePresenceScope);
+  const target = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const node = target.current;
+    if (node)
+      node.dataset.covered = String(
+        scope === false || scope.some((area) => area.contains(node)),
+      );
+  }, [scope]);
+  return <span ref={target}>{label}</span>;
+}
+
+test("scopes author presence to reading areas that are visible", async () => {
+  vi.stubGlobal("innerWidth", 1180);
+  vi.stubGlobal("innerHeight", 840);
+  let width = 700;
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("channels-conversation-body")
+        ? new DOMRect(260, 100, width, 640)
+        : new DOMRect();
+    });
+  const props = {
+    ...frame(),
+    children: <PresenceProbe label="Conversation" />,
+  };
+  const searchDrawer = {
+    queryKey: "search",
+    content: <PresenceProbe label="Results" />,
+    collapse() {},
+  };
+  const modal = document.createElement("dialog");
+  modal.dataset.presentation = "task";
+  try {
+    const view = render(
+      <ChannelsFrame {...props} searchDrawer={searchDrawer} />,
+    );
+    expect(view.getByText("Conversation").dataset.covered).toBe("true");
+    expect(view.getByText("Results").dataset.covered).toBe("false");
+    width = 920;
+    fireEvent(window, new Event("resize"));
+    expect(view.getByText("Conversation").dataset.covered).toBe("false");
+    await act(async () => {
+      modal.open = true;
+      document.body.append(modal);
+    });
+    expect(view.getByText("Conversation").dataset.covered).toBe("false");
+    expect(view.getByText("Results").dataset.covered).toBe("false");
+    await act(async () => {
+      modal.dataset.presentation = "screen";
+    });
+    expect(view.getByText("Conversation").dataset.covered).toBe("true");
+    expect(view.getByText("Results").dataset.covered).toBe("true");
+    await act(async () => {
+      modal.open = false;
+    });
+    expect(view.getByText("Conversation").dataset.covered).toBe("false");
+    expect(view.getByText("Results").dataset.covered).toBe("false");
+    width = 700;
+    fireEvent(window, new Event("resize"));
+    expect(view.getByText("Conversation").dataset.covered).toBe("true");
+    view.rerender(<ChannelsFrame {...props} />);
+    expect(view.getByText("Conversation").dataset.covered).toBe("false");
+  } finally {
+    modal.remove();
+    bounds.mockRestore();
+  }
+});
+
+function CodeReaderWithPeer({
+  workspace,
+  peer,
+}: {
+  workspace: TeamWorkspace;
+  peer: string;
+}) {
+  const reader = usePublishedReaderWindow("general", "General");
+  return (
+    <ProfileCardSettings value={{ workspace }}>
+      <PublishedReaderWindow value={reader.value}>
+        <ChannelsFrame {...frame()} compact>
+          <MessageAuthorAvatar
+            post={{}}
+            profile={{ id: peer, lastPictureUpdate: null }}
+            language="en"
+            className="timeline-avatar"
+          >
+            P
+          </MessageAuthorAvatar>
+          <CodePreview
+            origin={{ authorName: "Peer" }}
+            source={{ language: null, text: "A code example" }}
+            locale="en"
+          />
+        </ChannelsFrame>
+        <PublishedCodeReader reader={reader} />
+      </PublishedReaderWindow>
+    </ProfileCardSettings>
+  );
+}
+
+test("releases a peer author watch while the published code reader covers the messages", async () => {
+  const mobile = vi.spyOn(platform, "isMobile", "get").mockReturnValue(true);
+  const nativeDialog = HTMLDialogElement.prototype;
+  nativeDialog.showModal = function () {
+    this.open = true;
+  };
+  nativeDialog.close = function () {
+    this.open = false;
+  };
+  onTestFinished(() => {
+    mobile.mockRestore();
+    Reflect.deleteProperty(nativeDialog, "showModal");
+    Reflect.deleteProperty(nativeDialog, "close");
+  });
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        queueMicrotask(() =>
+          this.callback(
+            [{ target, isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      unobserve() {}
+    },
+  );
+  const peer = "p".repeat(26);
+  const userId = "a".repeat(26);
+  const presence = accountPresence(new Configuration(), userId);
+  const stop = vi.fn();
+  const watch = vi.spyOn(presence, "watch").mockReturnValue(stop);
+  const workspace = {
+    online: true,
+    userId,
+    connection: { presence },
+    policy: { server: { value: { userStatusesEnabled: true } } },
+  } as TeamWorkspace;
+  const view = render(<CodeReaderWithPeer workspace={workspace} peer={peer} />);
+  await waitFor(() =>
+    expect(watch).toHaveBeenCalledExactlyOnceWith([peer], expect.any(Function)),
+  );
+  fireEvent.click(view.getByRole("button", { name: /Open code/ }));
+  const reader = view.getByRole("dialog", { name: "Code" });
+  expect(reader.dataset.presentation).toBe("screen");
+  await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+  expect(watch).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(reader).getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(watch).toHaveBeenCalledTimes(2));
+  expect(view.queryByRole("dialog", { name: "Code" })).toBeNull();
+});
 
 test("anchors reopened results within a standalone reading pane", () => {
   vi.stubGlobal("innerWidth", 1180);
@@ -121,6 +301,7 @@ test("anchors thread results between the channel heading and the live reply edit
     content: (
       <div className="thread-window">
         <button type="button">Reply item</button>
+        <PresenceProbe label="Thread presence" />
         <div className="thread-composer-frame">
           <textarea aria-label="Reply draft" defaultValue="Keep this draft" />
         </div>
@@ -142,11 +323,13 @@ test("anchors thread results between the channel heading and the live reply edit
       "78px",
     );
     expect(view.getByText("Reply item").inert).toBe(true);
+    expect(view.getByText("Thread presence").dataset.covered).toBe("true");
     const editor = view.getByRole("textbox", { name: "Reply draft" });
     fireEvent.pointerDown(editor);
     expect(collapse).toHaveBeenCalledOnce();
     view.rerender(<ChannelsFrame {...frame()} thread={thread} />);
     expect(view.getByRole("button", { name: "Reply item" }).inert).toBe(false);
+    expect(view.getByText("Thread presence").dataset.covered).toBe("false");
     expect(view.getByDisplayValue("Keep this draft")).toBe(editor);
   } finally {
     bounds.mockRestore();
@@ -458,6 +641,46 @@ test("reserves the inbox size button for a selected discussion", () => {
       selected().getByRole("button", { name: "Restore narrow panel" }),
     ).toBe(document.activeElement);
   } finally {
+    width.mockRestore();
+  }
+});
+
+test("another failed resize publishes the storage warning again", () => {
+  const width = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockReturnValue(1440);
+  const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Pane width storage is unavailable");
+  });
+  try {
+    const layout = (copied: boolean) => (
+      <>
+        <ChannelsFrame {...frame()} />
+        {copied && <FeedbackNotice>Message link copied.</FeedbackNotice>}
+      </>
+    );
+    const { rerender } = render(layout(false));
+    const resize = () =>
+      fireEvent.keyDown(
+        screen.getByRole("separator", { name: "Navigation pane width" }),
+        { key: "ArrowRight" },
+      );
+    const warning = () =>
+      screen.getByText("Couldn’t save or load pane widths on this device.");
+    resize();
+    const first = warning();
+    expect(first.hasAttribute("data-feedback-covered")).toBe(false);
+    rerender(layout(true));
+    expect(first.hasAttribute("data-feedback-covered")).toBe(true);
+    rerender(layout(false));
+    expect(first.hasAttribute("data-feedback-covered")).toBe(true);
+
+    resize();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(warning()).not.toBe(first);
+    expect(warning().hasAttribute("data-feedback-covered")).toBe(false);
+  } finally {
+    save.mockRestore();
     width.mockRestore();
   }
 });
