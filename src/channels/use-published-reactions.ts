@@ -721,7 +721,7 @@ export function usePublishedReactions({
         else newIds.push(id);
       }
       for (const batch of visibleProfileBatches(newIds)) {
-        const pending = (async () => {
+        const pending: Promise<void> = (async () => {
           try {
             await prepareSavedAuthors(
               account,
@@ -729,16 +729,19 @@ export function usePublishedReactions({
               signal,
             );
             signal.throwIfAborted();
-            const ids = batch.filter((id) => {
+            const ids: string[] = [];
+            for (const id of batch) {
               const joined = participantReads.get(id);
-              return (
+              if (!joined) continue;
+              if (
                 missing(id) &&
-                joined &&
                 [...joined.channels].some(
                   (channel) => accessFor.current(channel)?.online,
                 )
-              );
-            });
+              ) {
+                ids.push(id);
+              } else participantReads.delete(id);
+            }
             if (!ids.length) return;
             const read = authors.begin(ids);
             try {
@@ -767,7 +770,9 @@ export function usePublishedReactions({
             }
           }
         })().finally(() => {
-          for (const id of batch) participantReads.delete(id);
+          for (const id of batch)
+            if (participantReads.get(id)?.pending === pending)
+              participantReads.delete(id);
         });
         for (const id of batch)
           participantReads.set(id, { pending, channels: new Set([channelId]) });
