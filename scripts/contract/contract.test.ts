@@ -32,6 +32,7 @@ import {
   correctChannelStatsQuery,
 } from "./channel-audience-corrections.ts";
 import { singleChannelMember } from "./channel-member-correction.ts";
+import { correctChannelPrivacy } from "./channel-privacy-correction.ts";
 import {
   autocompleteCommand,
   correctAutocomplete,
@@ -1420,6 +1421,21 @@ test("retains the catalog operations, security and transitive models", () => {
       );
     if (source.operationId === "AddTeamMember")
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
+    if (source.operationId === "UpdateChannelPrivacy") {
+      expected = correctChannelPrivacy(source, read("channels-12.1.0.yaml"));
+      assert.deepEqual(
+        at(actual, [
+          "requestBody",
+          "content",
+          "application/json",
+          "schema",
+          "properties",
+          "privacy",
+          "enum",
+        ]),
+        ["O", "P"],
+      );
+    }
     if (source.operationId === "AddChannelMember")
       expected = singleChannelMember(source, read("channels-12.1.0.yaml"));
     if (source.operationId === "SaveReaction")

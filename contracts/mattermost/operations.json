@@ -100,6 +100,13 @@
   },
   {
     "file": "channels.yaml",
+    "method": "PUT",
+    "path": "/api/v4/channels/{channel_id}/privacy",
+    "id": "UpdateChannelPrivacy",
+    "body": "json"
+  },
+  {
+    "file": "channels.yaml",
     "method": "DELETE",
     "path": "/api/v4/channels/{channel_id}",
     "id": "DeleteChannel",

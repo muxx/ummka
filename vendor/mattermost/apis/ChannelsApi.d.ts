@@ -16,6 +16,7 @@ import { type StatusOK } from '../models/StatusOK.js';
 import { type SubmitChannelJoinRequestRequest } from '../models/SubmitChannelJoinRequestRequest.js';
 import { type SubmitChannelJoinRequestResult } from '../models/SubmitChannelJoinRequestResult.js';
 import { type UpdateChannelMemberSchemeRolesRequest } from '../models/UpdateChannelMemberSchemeRolesRequest.js';
+import { type UpdateChannelPrivacyRequest } from '../models/UpdateChannelPrivacyRequest.js';
 import { type ViewChannel200Response } from '../models/ViewChannel200Response.js';
 import { type ViewChannelRequest } from '../models/ViewChannelRequest.js';
 export interface AddChannelMemberOperationRequest {
@@ -146,6 +147,10 @@ export interface UpdateChannelNotifyPropsRequest {
     userId: string;
     channelNotifyProps: ChannelNotifyProps;
 }
+export interface UpdateChannelPrivacyOperationRequest {
+    channelId: string;
+    updateChannelPrivacyRequest: UpdateChannelPrivacyRequest;
+}
 export interface UpdateSidebarCategoriesForTeamForUserRequest {
     teamId: string;
     userId: string;
@@ -270,6 +275,9 @@ export declare class ChannelsApi extends runtime.BaseAPI {
     updateChannelNotifyPropsRequestOpts(requestParameters: UpdateChannelNotifyPropsRequest): Promise<runtime.RequestOpts>;
     updateChannelNotifyPropsRaw(requestParameters: UpdateChannelNotifyPropsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     updateChannelNotifyProps(requestParameters: UpdateChannelNotifyPropsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
+    updateChannelPrivacyRequestOpts(requestParameters: UpdateChannelPrivacyOperationRequest): Promise<runtime.RequestOpts>;
+    updateChannelPrivacyRaw(requestParameters: UpdateChannelPrivacyOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Channel>>;
+    updateChannelPrivacy(requestParameters: UpdateChannelPrivacyOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Channel>;
     updateSidebarCategoriesForTeamForUserRequestOpts(requestParameters: UpdateSidebarCategoriesForTeamForUserRequest): Promise<runtime.RequestOpts>;
     updateSidebarCategoriesForTeamForUserRaw(requestParameters: UpdateSidebarCategoriesForTeamForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<SidebarCategoryWithChannels>>>;
     updateSidebarCategoriesForTeamForUser(requestParameters: UpdateSidebarCategoriesForTeamForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<SidebarCategoryWithChannels>>;
