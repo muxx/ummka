@@ -10962,13 +10962,14 @@ test.each(["mouse", "keyboard"] as const)(
       id: "n".repeat(26),
       username: "new-reactor",
     });
+    const pending = deferred<(typeof person)[]>();
     const later = fixtureReaction(root.id, "heart", "l".repeat(26));
     const account = mount(true, true, {
       directoryPermissions: ["add_reaction", "remove_reaction"],
       reactions: [heart],
     });
-    account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
-      ids.includes(person.id) ? [person] : [],
+    account.refreshSavedProfiles.mockImplementation(({ ids }) =>
+      ids.includes(person.id) ? pending.promise : Promise.resolve([]),
     );
     const counter = await screen.findByRole("button", {
       name: "Reaction heart, 1",
@@ -10981,6 +10982,9 @@ test.each(["mouse", "keyboard"] as const)(
     });
     const added = fixtureReaction(root.id, "heart", person.id);
     await act(async () => account.publishReaction(root.id, [heart, added]));
+    expect(tooltip?.hidden).toBe(false);
+    expect(tooltip?.textContent).toBe("Participants: 1");
+    await act(async () => pending.resolve([person]));
     await waitFor(() => {
       expect(tooltip?.hidden).toBe(false);
       expect(tooltip?.textContent).toBe("new-reactor and 1 more");
@@ -10997,6 +11001,43 @@ test.each(["mouse", "keyboard"] as const)(
     ).toBe(false);
   },
 );
+
+test("the roster keeps the anonymous row while checking a new reactor", async () => {
+  const person = channelProfile({
+    id: "n".repeat(26),
+    username: "new-reactor",
+  });
+  const pending = deferred<(typeof person)[]>();
+  const heart = fixtureReaction(root.id, "heart", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [heart],
+  });
+  account.refreshSavedProfiles.mockImplementation(({ ids }) =>
+    ids.includes(person.id) ? pending.promise : Promise.resolve([]),
+  );
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  fireEvent.contextMenu(counter);
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(await roster.findByText("1 more")).toBeTruthy();
+  await act(async () =>
+    account.publishReaction(root.id, [
+      heart,
+      fixtureReaction(root.id, "heart", person.id),
+    ]),
+  );
+  expect(roster.getByText("1 more")).toBeTruthy();
+  expect(roster.queryByText("2 more")).toBeNull();
+  await act(async () => pending.resolve([person]));
+  expect(
+    roster.getByRole("button", { name: "new-reactor @new-reactor" }),
+  ).toBeTruthy();
+  expect(roster.getByText("1 more")).toBeTruthy();
+});
 
 test("the open reaction hint retains its first names above the profile cache limit", async () => {
   const people = Array.from({ length: 420 }, (_, index) =>

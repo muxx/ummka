@@ -97,30 +97,40 @@ function useReactionParticipants(
   const select = useMemo(() => authors.select(lookupIds), [authors, lookupIds]);
   const profiles = useSyncExternalStore(authors.subscribe, select);
   const query = useMemo(
-    () => ({ channelId, name, online, select }),
-    [channelId, name, online, select],
+    () => ({ account, channelId, name, online }),
+    [account, channelId, name, online],
   );
-  const [attempt, setAttempt] = useState<{
-    query: typeof query;
-    done: boolean;
+  const [unresolved, setUnresolved] = useState<{
+    account: typeof account;
+    channelId: string;
+    ids: ReadonlySet<string>;
   }>();
+  const unresolvedIds =
+    unresolved?.account === account && unresolved.channelId === channelId
+      ? unresolved.ids
+      : undefined;
   useLayoutEffect(() => () => authors.pin(pinOwner, []), [authors, pinOwner]);
   useLayoutEffect(() => {
     authors.pin(pinOwner, open ? lookupIds : []);
-    if (!open || viewingProfile) return;
+    if (!open || viewingProfile || query.name === undefined) return;
     const known = select();
     const missing = lookupIds.filter((id) => id !== userId && !known.has(id));
     if (!missing.length) return;
-    const pending = { query, done: false };
-    setAttempt(pending);
-    void loadParticipants(channelId, missing).then(() => {
-      setAttempt((current) =>
-        current === pending ? { query, done: true } : current,
-      );
+    let active = true;
+    void loadParticipants(query.channelId, missing).then(() => {
+      if (!active) return;
+      const loaded = select();
+      setUnresolved({
+        account: query.account,
+        channelId: query.channelId,
+        ids: new Set(missing.filter((id) => !loaded.has(id))),
+      });
     });
+    return () => {
+      active = false;
+    };
   }, [
     authors,
-    channelId,
     loadParticipants,
     lookupIds,
     open,
@@ -133,7 +143,9 @@ function useReactionParticipants(
 
   return {
     ids,
-    showUnknown: !online || (attempt?.query === query && attempt.done),
+    showUnknown(id: string) {
+      return !online || unresolvedIds?.has(id) === true;
+    },
     person(id: string) {
       const observed = profiles.get(id);
       return observed === null ? null : scope.participant(id, observed);
@@ -431,7 +443,7 @@ function Badge({
     if (id === scope.userId) continue;
     const person = participants.person(id);
     if (person) names.push(person.name);
-    else if (person === null || participants.showUnknown) otherCount++;
+    else if (person === null || participants.showUnknown(id)) otherCount++;
   }
   const people = [
     ...names,
@@ -915,15 +927,17 @@ function ReactionPeople({
     open: true,
     viewingProfile: Boolean(profile),
   });
-  const participants = ids
-    .map((id) => ({ id, person: person(id) }))
+  const rows = ids.map((id) => ({ id, person: person(id) }));
+  const participants = rows
     .filter(({ person }) => person !== undefined)
     .sort(
       (a, b) => Number(b.id === scope.userId) - Number(a.id === scope.userId),
     );
   const { anchor } = overlay;
   const { account, dismiss } = scope;
-  const unknown = showUnknown ? ids.length - participants.length : 0;
+  const unknown = rows.filter(
+    ({ id, person }) => person === undefined && showUnknown(id),
+  ).length;
   function findSource() {
     const article = sourcePane.current?.querySelector<HTMLElement>(
       `article[data-post-id="${CSS.escape(post.id)}"]`,
