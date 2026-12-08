@@ -197,7 +197,7 @@ test.each([
         .map((item) => item.getAttribute("aria-label") ?? item.textContent),
     ).toEqual([
       "Change server address",
-      ...(targetPlatform === "linux" ? ["AD/LDAP"] : []),
+      ...(targetPlatform === "linux" ? ["AD/LDAP username"] : []),
       "Office 365",
       "OpenID Connect",
       "SAML",
