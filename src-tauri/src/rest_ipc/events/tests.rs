@@ -78,6 +78,7 @@ async fn fixture() -> (WindowSink, TypingSlot, Arc<Mutex<Vec<Value>>>) {
     *owner.events.lock().unwrap() = WindowEvents {
         allowed: true,
         listener: Some(Listener {
+            activity_position: None,
             receipts: None,
             id: observer.clone(),
             available: true,
@@ -557,6 +558,19 @@ async fn disabling_a_replay_before_pong_retires_the_published_reader() {
     assert_eq!(status, vec![Some(true), Some(false)]);
 }
 
+fn next_cursor(cursor: &crate::realtime::EventCursor) -> crate::realtime::EventCursor {
+    let frame = serde_json::to_vec(&json!({
+        "event": "ignored", "seq": cursor.next_sequence(), "broadcast": {}, "data": {}
+    }))
+    .unwrap();
+    let crate::realtime::IncomingFrame::Event { after, .. } =
+        crate::realtime::read_frame(&frame, Some(cursor)).unwrap()
+    else {
+        panic!("expected event");
+    };
+    after
+}
+
 #[tokio::test]
 async fn live_projection_keeps_history_and_follow_addresses_for_ordered_application() {
     let (mut sink, _, packets) = fixture().await;
@@ -566,8 +580,9 @@ async fn live_projection_keeps_history_and_follow_addresses_for_ordered_applicat
     let root = "r".repeat(26);
     let post = "p".repeat(26);
     let user = "u".repeat(26);
-    let cursor = test_cursor();
-    let project = |event| {
+    let mut cursor = test_cursor();
+    let mut project = |event| {
+        cursor = next_cursor(&cursor);
         sink.project(event, Continuity::Continuing, &cursor)
             .unwrap()
     };
@@ -605,11 +620,11 @@ async fn live_projection_keeps_history_and_follow_addresses_for_ordered_applicat
 
 #[tokio::test]
 async fn personal_channel_marks_reach_both_readers_before_ordered_reconciliation() {
-    let (mut sink, _, packets) = fixture().await;
     let user = "u".repeat(26);
     let channel = "c".repeat(26);
     let post = "p".repeat(26);
     for mode in [ActivityMode::ChannelVisits, ActivityMode::Workspace] {
+        let (mut sink, _, packets) = fixture().await;
         sink.live_activity = Some(mode);
         packets.lock().unwrap().clear();
         let unread = |recipient: &str| {
@@ -629,8 +644,10 @@ async fn personal_channel_marks_reach_both_readers_before_ordered_reconciliation
             json!({"timestamp":102}),
             json!({"user_id":user,"channel_id":channel}),
         );
-        let project = |event| {
-            sink.project(event, Continuity::Continuing, &test_cursor())
+        let mut cursor = test_cursor();
+        let mut project = |event| {
+            cursor = next_cursor(&cursor);
+            sink.project(event, Continuity::Continuing, &cursor)
                 .unwrap()
         };
         assert!(project(unread(&"x".repeat(26))).is_none());
@@ -661,5 +678,44 @@ async fn personal_channel_marks_reach_both_readers_before_ordered_reconciliation
             events[2]["notice"],
             json!({"kind":"postActivity","channelIds":[],"deletedReply":false,"post":{"kind":"deleted","channelId":channel,"postId":post,"rootId":null}})
         );
+    }
+}
+
+#[tokio::test]
+async fn replay_keeps_ordered_channel_history_without_rearming_its_early_visit() {
+    for mode in [ActivityMode::ChannelVisits, ActivityMode::Workspace] {
+        let (mut sink, _, packets) = fixture().await;
+        sink.live_activity = Some(mode);
+        packets.lock().unwrap().clear();
+        let channel = "c".repeat(26);
+        let frame = |id: &str| {
+            frame(
+                "posted",
+                json!({"post":json!({"id":id,"channel_id":channel,"root_id":""}).to_string()}),
+                json!({"channel_id":channel}),
+            )
+        };
+        let first = test_cursor();
+        let second = next_cursor(&first);
+        let third = next_cursor(&second);
+        for (post, cursor) in [
+            ('a', &first),
+            ('b', &second),
+            ('a', &first),
+            ('b', &second),
+            ('c', &third),
+        ] {
+            let id = post.to_string().repeat(26);
+            assert!(
+                matches!(sink.project(frame(&id), Continuity::Continuing, cursor).unwrap(), Some(Address::Post(row)) if row.post_id == id)
+            );
+        }
+        let posts: Vec<_> = packets
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|p| p["notice"]["post"]["postId"].clone())
+            .collect();
+        assert_eq!(posts, ["a", "b", "c"].map(|id| json!(id.repeat(26))));
     }
 }
