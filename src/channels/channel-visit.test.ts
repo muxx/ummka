@@ -118,7 +118,7 @@ test("a signed visit updates only its visible row until an equally recent catalo
   };
   const hook = renderHook(
     ({ snapshot, owner }) => {
-      useChannelVisit(owner, "team", "A", true, true, () => {});
+      useChannelVisit(owner, "team", "A", true, true, () => {}, false);
       return useVisitedSidebar(owner, snapshot);
     },
     { initialProps: { snapshot: sidebar, owner: account } },
@@ -288,7 +288,7 @@ test("the confirmed unread on a post survives leaving its channel while the cate
   };
   const hook = renderHook(
     ({ channel }) =>
-      useChannelVisit(account, "team", channel, true, true, vi.fn()),
+      useChannelVisit(account, "team", channel, true, true, vi.fn(), false),
     { initialProps: { channel: "A" } },
   );
   let release!: () => void;
@@ -333,7 +333,7 @@ test("arrival cannot renew a background, manually unread, or departed channel", 
   };
   const hook = renderHook(
     ({ channel }) =>
-      useChannelVisit(account, "team", channel, true, true, vi.fn()),
+      useChannelVisit(account, "team", channel, true, true, vi.fn(), false),
     { initialProps: { channel: "A" } },
   );
   try {
@@ -388,50 +388,63 @@ test("arrival cannot renew a background, manually unread, or departed channel", 
   }
 });
 
-test.each(["deletion", "a newer arrival"])(
-  "%s withdraws a confirmed view before dispatch",
-  async (cause) => {
-    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    let release!: () => void;
-    const first = new Promise<null>((resolve) => {
-      release = () => resolve(null);
-    });
-    const account = {
-      recordChannelVisit: vi
-        .fn()
-        .mockResolvedValue(null)
-        .mockReturnValueOnce(first),
-      recordChannelUnread: vi.fn(),
-      readTeamSidebar: vi.fn(),
-      checkChannelMember: vi.fn(),
-    };
-    const hook = renderHook(() =>
-      useChannelVisit(account, "team", "A", true, true, vi.fn()),
+test.each([
+  "deletion",
+  "a newer arrival",
+  "collapse with reply",
+  "collapse with root",
+])("rechecks a confirmed view before dispatch after %s", async (cause) => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  let release!: () => void;
+  const first = new Promise<null>((resolve) => {
+    release = () => resolve(null);
+  });
+  const account = {
+    recordChannelVisit: vi
+      .fn()
+      .mockResolvedValue(null)
+      .mockReturnValueOnce(first),
+    recordChannelUnread: vi.fn(),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(
+    ({ collapsed }) =>
+      useChannelVisit(account, "team", "A", true, true, vi.fn(), collapsed),
+    { initialProps: { collapsed: false } },
+  );
+  try {
+    await vi.waitFor(() =>
+      expect(account.recordChannelVisit).toHaveBeenCalledOnce(),
     );
-    try {
-      await vi.waitFor(() =>
-        expect(account.recordChannelVisit).toHaveBeenCalledOnce(),
-      );
-      const visit = hook.result.current;
-      visit.awaitPost("A", "first");
-      visit.confirmPosts([receivedPost("first")], "me");
-      if (cause === "deletion") visit.cancelPost("A", "first");
-      else visit.awaitPost("A", "newer");
-      await act(async () => {
-        release();
-        await channelVisitsFor(account).afterPending(async () => {});
-      });
-      expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
-        "team",
-        "A",
-      );
-    } finally {
+    const visit = hook.result.current;
+    visit.awaitPost(
+      "A",
+      "first",
+      cause === "collapse with reply" ? "root" : null,
+    );
+    visit.confirmPosts([receivedPost("first")], "me");
+    if (cause === "deletion") visit.cancelPost("A", "first");
+    else if (cause === "a newer arrival") visit.awaitPost("A", "newer");
+    else hook.rerender({ collapsed: true });
+    await act(async () => {
       release();
-      hook.unmount();
-      focus.mockRestore();
-    }
-  },
-);
+      await channelVisitsFor(account).afterPending(async () => {});
+    });
+    expect(account.recordChannelVisit.mock.calls).toEqual(
+      cause === "collapse with root"
+        ? [
+            ["team", "A"],
+            ["team", "A"],
+          ]
+        : [["team", "A"]],
+    );
+  } finally {
+    release();
+    hook.unmount();
+    focus.mockRestore();
+  }
+});
 
 test("withdrawing a live renewal preserves the queued user selection", async () => {
   let release!: () => void;
@@ -466,7 +479,7 @@ test("signed posts use the account, membership event and webhook origin to renew
     checkChannelMember: vi.fn(),
   };
   const hook = renderHook(() =>
-    useChannelVisit(account, "team", "A", true, true, vi.fn()),
+    useChannelVisit(account, "team", "A", true, true, vi.fn(), false),
   );
   try {
     await act(async () => {});
@@ -520,7 +533,7 @@ test("only a later confirmed view of the same channel releases its remote manual
     checkChannelMember: vi.fn(),
   };
   const hook = renderHook(() =>
-    useChannelVisit(account, "team", "A", true, true, vi.fn()),
+    useChannelVisit(account, "team", "A", true, true, vi.fn(), false),
   );
   try {
     await act(async () => {});

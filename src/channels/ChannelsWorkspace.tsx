@@ -1427,6 +1427,7 @@ export function ChannelsWorkspace({
     timeline.status === "ready" && !!timeline.page,
     online,
     sessionIssue,
+    settings?.collapsedThreads !== false,
   );
   const draftRoom = draftAddress?.channelId === chosen ? channel : null;
   const draftRoomHidden =
@@ -3747,8 +3748,7 @@ export function ChannelsWorkspace({
           const post = notice.post;
           if (post.kind === "deleted")
             channelVisit.cancelPost(post.channelId, post.postId);
-          else if (!settings.collapsedThreads || !post.rootId)
-            channelVisit.awaitPost(post.channelId, post.postId, post.rootId);
+          else channelVisit.awaitPost(post.channelId, post.postId, post.rootId);
         }
         if (notice.kind === "followedThreadsChanged" || notice.deletedReply)
           inbox.refreshAfterActivity();

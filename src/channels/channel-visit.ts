@@ -295,6 +295,7 @@ export function useChannelVisit(
   ready: boolean,
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
+  collapsedThreads: boolean,
 ) {
   const focused = useSyncExternalStore(subscribeForeground, foreground);
   const queue = useMemo(() => channelVisitsFor(account), [account]);
@@ -311,6 +312,10 @@ export function useChannelVisit(
     }),
     [channel, teamId, account],
   );
+  useLayoutEffect(() => {
+    if (collapsedThreads && scope.awaitingPost?.rootId)
+      scope.awaitingPost = null;
+  }, [scope, collapsedThreads]);
   const current = useRef<typeof scope | null>(null);
   useLayoutEffect(() => {
     current.current = scope;
@@ -499,7 +504,8 @@ export function useChannelVisit(
     // viewChannel acknowledges the whole channel. One awaited ID is enough
     // to connect its newest delivery to a readable row, even on a later page.
     awaitPost(channelId: string, postId: string, rootId: string | null = null) {
-      if (canViewPost(channelId)) scope.awaitingPost = { id: postId, rootId };
+      if ((!rootId || !collapsedThreads) && canViewPost(channelId))
+        scope.awaitingPost = { id: postId, rootId };
     },
     cancelPost(channelId: string, postId: string) {
       if (

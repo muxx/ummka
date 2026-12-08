@@ -470,7 +470,11 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
             .unwrap()
     })
     .collect();
-    assert_eq!(packets.lock().unwrap().len(), 1, "plain history readers only receive ordered posts");
+    assert_eq!(
+        packets.lock().unwrap().len(),
+        1,
+        "plain history readers only receive ordered posts"
+    );
     let mut applying = std::pin::pin!(sink.apply(addresses));
     for (index, mut notice) in [
         json!({"kind":"typing","channelId":channel,"userId":user,"rootId":null}),
@@ -653,6 +657,9 @@ async fn personal_channel_marks_reach_both_readers_before_ordered_reconciliation
         );
         assert!(matches!(project(deletion), Some(Address::Post(_))));
         let events = packets.lock().unwrap();
-        assert_eq!(events[2]["notice"], json!({"kind":"postActivity","channelIds":[],"deletedReply":false,"post":{"kind":"deleted","channelId":channel,"postId":post,"rootId":null}}));
+        assert_eq!(
+            events[2]["notice"],
+            json!({"kind":"postActivity","channelIds":[],"deletedReply":false,"post":{"kind":"deleted","channelId":channel,"postId":post,"rootId":null}})
+        );
     }
 }
