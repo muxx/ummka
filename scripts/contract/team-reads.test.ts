@@ -4,9 +4,13 @@ import { createRestTransport } from "../../src/mattermost/rest-transport.ts";
 import {
   ChannelsApi,
   Configuration,
+  instanceOfUpdateTeamMemberSchemeRolesRequest,
+  RequiredError,
   ResponseError,
   SharedChannelsApi,
   TeamsApi,
+  UpdateTeamMemberSchemeRolesRequestFromJSON,
+  UpdateTeamMemberSchemeRolesRequestToJSON,
 } from "../../vendor/mattermost/index.js";
 import { listen } from "./test-server.ts";
 
@@ -80,6 +84,79 @@ for (const prefix of ["", "/teams/chat"]) {
     assert.equal(responses.length, 0);
   });
 }
+
+test("checks the generated team role flags before narrowing an unknown request", () => {
+  const valid = { schemeAdmin: true, schemeUser: true };
+  for (const [request, expected] of [
+    [valid, true],
+    [{ ...valid, schemeGuest: false }, true],
+    [{ ...valid, schemeGuest: true }, false],
+    [{ ...valid, schemeUser: false }, false],
+    [{ ...valid, schemeAdmin: "true" }, false],
+  ] as const) {
+    assert.equal(
+      instanceOfUpdateTeamMemberSchemeRolesRequest(request),
+      expected,
+    );
+  }
+});
+
+test("validates the generated team role request when decoding its wire shape", () => {
+  const valid = { scheme_admin: true, scheme_user: true };
+  assert.deepEqual(
+    UpdateTeamMemberSchemeRolesRequestToJSON(
+      UpdateTeamMemberSchemeRolesRequestFromJSON(valid),
+    ),
+    { ...valid, scheme_guest: undefined },
+  );
+  assert.deepEqual(
+    UpdateTeamMemberSchemeRolesRequestFromJSON({
+      ...valid,
+      scheme_guest: false,
+    }),
+    {
+      schemeAdmin: true,
+      schemeUser: true,
+      schemeGuest: false,
+    },
+  );
+  for (const invalid of [
+    null,
+    { ...valid, scheme_user: false },
+    { ...valid, scheme_guest: true },
+    { ...valid, scheme_guest: null },
+  ]) {
+    assert.throws(
+      () => UpdateTeamMemberSchemeRolesRequestFromJSON(invalid),
+      TypeError,
+    );
+  }
+});
+
+test("the generated team membership batch rejects an empty request before sending it", async () => {
+  const requests: string[] = [];
+  const api = new TeamsApi(
+    new Configuration({
+      basePath: "https://fixture.test",
+      fetchApi: async (url) => {
+        requests.push(String(url));
+        return Response.json([]);
+      },
+    }),
+  );
+  await assert.rejects(
+    api.getTeamMembersByIds({ teamId, requestBody: [] }),
+    RequiredError,
+  );
+  assert.deepEqual(requests, []);
+  assert.deepEqual(
+    await api.getTeamMembersByIds({ teamId, requestBody: [userId] }),
+    [],
+  );
+  assert.deepEqual(requests, [
+    `https://fixture.test/api/v4/teams/${teamId}/members/ids`,
+  ]);
+});
 
 test("changes a single team membership under the installation prefix", async (t) => {
   const member = { team_id: teamId, user_id: userId };

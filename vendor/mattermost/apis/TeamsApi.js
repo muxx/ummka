@@ -3,6 +3,7 @@ import { AddTeamMemberRequestToJSON, } from '../models/AddTeamMemberRequest.js';
 import { StatusOKFromJSON, } from '../models/StatusOK.js';
 import { TeamFromJSON, } from '../models/Team.js';
 import { TeamMemberFromJSON, } from '../models/TeamMember.js';
+import { UpdateTeamMemberSchemeRolesRequestToJSON, } from '../models/UpdateTeamMemberSchemeRolesRequest.js';
 export class TeamsApi extends runtime.BaseAPI {
     async addTeamMemberRequestOpts(requestParameters) {
         if (requestParameters['teamId'] == null) {
@@ -105,6 +106,80 @@ export class TeamsApi extends runtime.BaseAPI {
         const response = await this.getTeamIconRaw(requestParameters, initOverrides);
         return await response.value();
     }
+    async getTeamMemberRequestOpts(requestParameters) {
+        if (requestParameters['teamId'] == null) {
+            throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling getTeamMember().');
+        }
+        if (requestParameters['userId'] == null) {
+            throw new runtime.RequiredError('userId', 'Required parameter "userId" was null or undefined when calling getTeamMember().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/teams/{team_id}/members/{user_id}`;
+        urlPath = urlPath.replace('{team_id}', encodeURIComponent(String(requestParameters['teamId'])));
+        urlPath = urlPath.replace('{user_id}', encodeURIComponent(String(requestParameters['userId'])));
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async getTeamMemberRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.getTeamMemberRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => TeamMemberFromJSON(jsonValue));
+    }
+    async getTeamMember(requestParameters, initOverrides) {
+        const response = await this.getTeamMemberRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async getTeamMembersByIdsRequestOpts(requestParameters) {
+        if (!Array.isArray(requestParameters['requestBody']) || requestParameters['requestBody'].length < 1) {
+            throw new runtime.RequiredError('requestBody', 'Parameter "requestBody" requires at least 1 item(s).');
+        }
+        if (requestParameters['teamId'] == null) {
+            throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling getTeamMembersByIds().');
+        }
+        if (requestParameters['requestBody'] == null) {
+            throw new runtime.RequiredError('requestBody', 'Required parameter "requestBody" was null or undefined when calling getTeamMembersByIds().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/teams/{team_id}/members/ids`;
+        urlPath = urlPath.replace('{team_id}', encodeURIComponent(String(requestParameters['teamId'])));
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+            body: requestParameters['requestBody'],
+        };
+    }
+    async getTeamMembersByIdsRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.getTeamMembersByIdsRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => jsonValue.map(TeamMemberFromJSON));
+    }
+    async getTeamMembersByIds(requestParameters, initOverrides) {
+        const response = await this.getTeamMembersByIdsRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async getTeamMembersForUserRequestOpts(requestParameters) {
         if (requestParameters['userId'] == null) {
             throw new runtime.RequiredError('userId', 'Required parameter "userId" was null or undefined when calling getTeamMembersForUser().');
@@ -200,6 +275,46 @@ export class TeamsApi extends runtime.BaseAPI {
     }
     async removeTeamMember(requestParameters, initOverrides) {
         const response = await this.removeTeamMemberRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async updateTeamMemberSchemeRolesRequestOpts(requestParameters) {
+        if (requestParameters['teamId'] == null) {
+            throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling updateTeamMemberSchemeRoles().');
+        }
+        if (requestParameters['userId'] == null) {
+            throw new runtime.RequiredError('userId', 'Required parameter "userId" was null or undefined when calling updateTeamMemberSchemeRoles().');
+        }
+        if (requestParameters['updateTeamMemberSchemeRolesRequest'] == null) {
+            throw new runtime.RequiredError('updateTeamMemberSchemeRolesRequest', 'Required parameter "updateTeamMemberSchemeRolesRequest" was null or undefined when calling updateTeamMemberSchemeRoles().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/teams/{team_id}/members/{user_id}/schemeRoles`;
+        urlPath = urlPath.replace('{team_id}', encodeURIComponent(String(requestParameters['teamId'])));
+        urlPath = urlPath.replace('{user_id}', encodeURIComponent(String(requestParameters['userId'])));
+        return {
+            path: urlPath,
+            method: 'PUT',
+            headers: headerParameters,
+            query: queryParameters,
+            body: UpdateTeamMemberSchemeRolesRequestToJSON(requestParameters['updateTeamMemberSchemeRolesRequest']),
+        };
+    }
+    async updateTeamMemberSchemeRolesRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.updateTeamMemberSchemeRolesRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => StatusOKFromJSON(jsonValue));
+    }
+    async updateTeamMemberSchemeRoles(requestParameters, initOverrides) {
+        const response = await this.updateTeamMemberSchemeRolesRaw(requestParameters, initOverrides);
         return await response.value();
     }
 }

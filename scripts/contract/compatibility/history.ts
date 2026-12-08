@@ -144,6 +144,7 @@ import { checkSyncedDrafts } from "./synced-drafts.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 import { checkTeamChannelSearch } from "./team-channel-search.ts";
 import { checkTeamIcon } from "./team-icon.ts";
+import { checkTeamMemberRoles } from "./team-member-roles.ts";
 import { checkThreadFollow } from "./thread-follow.ts";
 import { checkThreadList } from "./thread-list.ts";
 import { checkThreadObservation } from "./thread-observation.ts";
@@ -2281,6 +2282,29 @@ await checkChannelPrivacy(
   session,
   { id: reader.id, token: readerToken },
   observerToken,
+  version,
+);
+
+const rolesFixtureTeam = await (
+  await create(
+    "teams",
+    {
+      name: "team-roles-contract",
+      display_name: "Team roles contract",
+      type: "I",
+    },
+    token,
+  )
+).json();
+assert.ok(rolesFixtureTeam.id);
+await checkTeamMemberRoles(
+  session,
+  new Configuration({ basePath: base, accessToken: readerToken }),
+  rolesFixtureTeam.id,
+  reader.id,
+  token,
+  user.id,
+  observer.id,
   version,
 );
 
