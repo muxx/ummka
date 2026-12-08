@@ -16,6 +16,7 @@ export function useChannelListControls<Row>({
   heading,
   search,
   hidden,
+  automatic = true,
   online,
   language,
   copy,
@@ -27,6 +28,7 @@ export function useChannelListControls<Row>({
   heading: RefObject<HTMLHeadingElement | null>;
   search?: RefObject<HTMLInputElement | null>;
   hidden?: boolean;
+  automatic?: boolean;
   online: boolean;
   language: EntryLanguage;
   copy: { more: string; loading: string; denied: string };
@@ -53,8 +55,12 @@ export function useChannelListControls<Row>({
       keepFocus.current = page === before ? 0 : rows.length;
     reading.more(page);
   }
-  const first = useNextPageButton(enough ? before : null, more, true);
-  const last = useNextPageButton(enough ? next : null, more);
+  const first = useNextPageButton(
+    enough && automatic ? before : null,
+    more,
+    true,
+  );
+  const last = useNextPageButton(enough && automatic ? next : null, more);
   useLayoutEffect(() => {
     if (loading || hidden) return;
     const index = keepFocus.current;
@@ -96,7 +102,7 @@ export function useChannelListControls<Row>({
           heading.current);
     const focusTarget = target?.hasAttribute("data-channel-list-row")
       ? (target.querySelector<HTMLButtonElement>(
-          'button:enabled:not([aria-disabled="true"])',
+          'button:enabled:not([aria-disabled="true"]), input[type="checkbox"]:enabled',
         ) ?? (target.hasAttribute("tabindex") ? target : heading.current))
       : target;
     focusTarget?.focus({ preventScroll: true });

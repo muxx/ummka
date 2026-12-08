@@ -17,6 +17,7 @@ import { channelMemberManagementCopy } from "./channel-member-management-copy.ts
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import { SearchMark } from "./SearchMark.tsx";
+import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -56,6 +57,8 @@ export function ChannelMemberPicker({
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
   const operation = useRef<AbortController | null>(null);
   const access = useRef({ allowed, online });
   useLayoutEffect(() => {
@@ -95,6 +98,17 @@ export function ChannelMemberPicker({
       }
       return { page, rows: result.profiles, next: result.nextPage };
     },
+  });
+  const controls = useChannelListControls({
+    reading,
+    heading,
+    scroll,
+    search: field,
+    automatic: false,
+    online: online && allowed,
+    language,
+    copy: { more: t.more, loading: t.loading, denied: t.loadError },
+    empty: { title: t.noCandidates },
   });
   const held = unknown.size > 0;
   const blocked = !online || (!held && !allowed) || !selected.size;
@@ -164,6 +178,7 @@ export function ChannelMemberPicker({
       close();
       return;
     }
+    if (confirmed.size) reading.refresh();
     setSelected(new Map([...selected].filter(([id]) => !confirmed.has(id))));
     setAdded(new Set([...added, ...confirmed]));
     setUnknown(unresolved);
@@ -189,7 +204,9 @@ export function ChannelMemberPicker({
     >
       <ContextPanelHeader
         id={title}
+        heading={heading}
         title={t.add}
+        status={controls.headerStatus}
         dialog
         close={{ label: t.cancel, run: dismiss, disabled: busy, compact: true }}
       />
@@ -204,11 +221,20 @@ export function ChannelMemberPicker({
           onChange={(event) => setQuery(event.target.value)}
         />
       </label>
-      <div className="modal-scroll recipient-picker__results">
+      <div
+        ref={scroll}
+        className="modal-scroll recipient-picker__results"
+        aria-busy={controls.loading || undefined}
+      >
+        {controls.top}
         {visible.map((profile) => {
           const name = teammateName(profile, nameFormat);
           return (
-            <label key={profile.id} className="recipient-picker__row">
+            <label
+              key={profile.id}
+              className="recipient-picker__row"
+              data-channel-list-row={profile.id}
+            >
               <input
                 type="checkbox"
                 checked={selected.has(profile.id)}
@@ -232,31 +258,7 @@ export function ChannelMemberPicker({
             </label>
           );
         })}
-        {reading.state.status === "ready" && !visible.length && (
-          <p>{t.noCandidates}</p>
-        )}
-        {(reading.state.status === "failed" ||
-          reading.state.status === "denied") && <p>{t.loadError}</p>}
-        {reading.state.status === "failed" && (
-          <button
-            type="button"
-            className="channel-list-more"
-            onClick={reading.retry}
-          >
-            {t.retry}
-          </button>
-        )}
-        {reading.next !== null && (
-          <button
-            type="button"
-            className="channel-list-more"
-            onClick={() => {
-              if (reading.next !== null) reading.more(reading.next);
-            }}
-          >
-            {t.more}
-          </button>
-        )}
+        {controls.bottom}
       </div>
       <footer className="recipient-picker__footer">
         <span role="status">

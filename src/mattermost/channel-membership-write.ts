@@ -7,6 +7,7 @@ import { isMattermostId } from "./model-fields.ts";
 import { mutationFailure, readMutationRefusal } from "./mutation-error.ts";
 
 type Address = { channelId: string; userId: string };
+const missingMember = "app.channel.get_member.missing.app_error";
 export type ChannelMemberAction =
   | { kind: "add" | "remove" }
   | { kind: "role"; admin: boolean };
@@ -88,8 +89,7 @@ export async function readChannelMemberState(
     }
     const refusal = await readMutationRefusal(error.response);
     signal?.throwIfAborted();
-    if (refusal?.code !== "app.channel.get_member.missing.app_error")
-      throw error;
+    if (refusal?.code !== missingMember) throw error;
     return { kind: "absent" } as const;
   }
 }
@@ -157,6 +157,15 @@ export async function changeChannelMember(
       : ({ kind: "unconfirmed" } as const);
   } catch (error) {
     signal?.throwIfAborted();
-    return mutationFailure(error);
+    const failure = await mutationFailure(error);
+    signal?.throwIfAborted();
+    if (
+      action.kind === "role" &&
+      failure.kind === "refused" &&
+      failure.refusal.status === 404 &&
+      failure.refusal.code === missingMember
+    )
+      return { kind: "absent" } as const;
+    return failure;
   }
 }

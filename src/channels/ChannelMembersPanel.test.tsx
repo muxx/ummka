@@ -473,13 +473,19 @@ test("keeps the scrolled position when a focused member is above the next-page b
   expect(document.activeElement).toBe(action);
 });
 
-test("uses the shared continuation treatment for candidate paging and read retry", async () => {
+test("announces a pending candidate page and offers a retry after the read failed", async () => {
   const { props, read } = setup();
   const { api, candidates } = management();
   read.mockResolvedValue({ members: [ada], nextPage: null });
+  let rejectNext: ((reason: Error) => void) | undefined;
   candidates
     .mockResolvedValueOnce({ profiles: [lin.profile], nextPage: 1 })
-    .mockRejectedValueOnce(new Error("offline"));
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectNext = reject;
+        }),
+    );
   render(<ChannelMembersPanel {...props} management={api} />);
   fireEvent.click(await screen.findByRole("button", { name: "Add members" }));
   const search = within(
@@ -487,9 +493,88 @@ test("uses the shared continuation treatment for candidate paging and read retry
   );
   const more = await search.findByRole("button", { name: "Show more people" });
   expect(more.classList.contains("channel-list-more")).toBe(true);
+  more.focus();
   fireEvent.click(more);
+  const pending = await search.findByRole("button", { name: "Loading more…" });
+  expect(pending.getAttribute("aria-disabled")).toBe("true");
+  expect(search.queryByRole("button", { name: "Show more people" })).toBeNull();
+  await act(async () => rejectNext?.(new Error("offline")));
   const retry = await search.findByRole("button", { name: "Try again" });
-  expect(retry.classList.contains("channel-list-more")).toBe(true);
+  expect(retry.classList.contains("panel-state__action")).toBe(true);
+  expect(document.activeElement).toBe(retry);
+  expect(search.queryByRole("button", { name: "Show more people" })).toBeNull();
+});
+
+test("rereads the first candidate page after a confirmed partial add", async () => {
+  const { props, read } = setup();
+  const { api, members, candidates } = management();
+  const people = Array.from(
+    { length: 101 },
+    (_, index) => member(`candidate${index}`).profile,
+  );
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates.mockImplementation(async (_team, _channel, query) => {
+    if (query.kind !== "page") throw Error("Unexpected candidate search");
+    const start = query.page * 100;
+    return {
+      profiles: people.slice(start, start + 100),
+      nextPage: people.length > start + 100 ? query.page + 1 : null,
+    };
+  });
+  members
+    .mockImplementationOnce(async () => {
+      people.shift();
+      return { kind: "applied" };
+    })
+    .mockResolvedValueOnce({
+      kind: "refused",
+      refusal: { status: 403, code: "fixture_refusal", message: "Forbidden" },
+    });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add members" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Add members" }),
+  );
+  fireEvent.click(
+    await picker.findByRole("checkbox", { name: /candidate0 Example/ }),
+  );
+  const held = await picker.findByRole<HTMLInputElement>("checkbox", {
+    name: /candidate1 Example/,
+  });
+  fireEvent.click(held);
+  await picker.findByRole("button", { name: "Show more people" });
+  fireEvent.click(picker.getByRole("button", { name: "Add" }));
+  await picker.findByText(/Added 1 of 2/);
+  await picker.findByRole("checkbox", { name: /candidate100 Example/ });
+  expect(
+    picker.queryByRole("checkbox", { name: /candidate0 Example/ }),
+  ).toBeNull();
+  expect(held.checked).toBe(true);
+  expect(picker.queryByRole("button", { name: "Show more people" })).toBeNull();
+  expect(candidates.mock.calls.map(([, , query]) => query)).toEqual([
+    { kind: "page", page: 0, cursor: undefined },
+    { kind: "page", page: 0, cursor: undefined },
+  ]);
+});
+
+test("refreshes and focuses a surviving row after a confirmed departure during role assignment", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  read
+    .mockResolvedValueOnce({ members: [ada, lin], nextPage: null })
+    .mockResolvedValueOnce({ members: [lin], nextPage: null });
+  members.mockResolvedValue({ kind: "absent" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("@ada");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Make channel admin" }));
+  await screen.findByText("This person is no longer in the channel.");
+  await waitFor(() => expect(screen.queryByText("@ada")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByText("@lin").closest("li"));
+  expect(members).toHaveBeenCalledTimes(1);
 });
 
 test("retains a member's independent removal action after a role refusal", async () => {

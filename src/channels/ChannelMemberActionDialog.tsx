@@ -26,6 +26,7 @@ export function ChannelMemberActionDialog({
   close,
   changed,
   ineligible,
+  departed,
   sessionIssue,
 }: {
   account: Pick<
@@ -46,6 +47,7 @@ export function ChannelMemberActionDialog({
   close: (refresh?: ChannelMemberAction) => void;
   changed: (removed: boolean, admin?: boolean) => void;
   ineligible: () => void;
+  departed: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const title = useId();
@@ -113,6 +115,7 @@ export function ChannelMemberActionDialog({
           target.kind === "role" ? target.admin : undefined,
         );
       else if (result.kind === "ineligible") ineligible();
+      else if (result.kind === "absent") departed();
       else if (result.kind === "unconfirmed") {
         setHold(true);
         setStatus(t.unconfirmed);

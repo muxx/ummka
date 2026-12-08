@@ -258,6 +258,16 @@
   cursor: default;
 }
 
+.recipient-picker[data-platform]
+  :is(
+    .recipient-picker__primary,
+    .channel-list-state .panel-state__action,
+    .context-panel-header__status button
+  ) {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 @media (max-width: 740px) {
   .recipient-picker[data-presentation="screen"] {
     --recipient-padding: 14px;

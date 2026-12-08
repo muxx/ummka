@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isMobile } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
@@ -239,6 +240,7 @@ export function ChannelMembersPanel({
   return (
     <aside
       className="channels-thread channel-information channel-context-pane channel-members-panel"
+      data-mobile={isMobile || undefined}
       aria-labelledby={title}
     >
       <ContextPanelHeader
@@ -424,6 +426,10 @@ export function ChannelMembersPanel({
           ineligible={() => {
             closeSelection();
             changeRoster(memberText.notApplied);
+          }}
+          departed={() => {
+            closeSelection(true);
+            changeRoster(memberText.departed);
           }}
           sessionIssue={sessionIssue}
         />

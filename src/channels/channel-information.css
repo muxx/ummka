@@ -213,6 +213,12 @@ button.channel-member-row {
   margin-inline-end: 8px;
 }
 
+.channel-members-panel[data-mobile]
+  :is(.channel-member-management > button, .channel-member-action) {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 @media (max-width: 740px) {
   .channel-member-management {
     flex-direction: column;

@@ -152,6 +152,32 @@ test("checks exact membership after a lost response and distinguishes denial fro
   );
 });
 
+test("treats a signed missing role target as absent without sending a write", async () => {
+  const { channels, fetchApi } = setup();
+  fetchApi
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          id: "app.channel.get_member.missing.app_error",
+          status_code: 404,
+        },
+        { status: 404 },
+      ),
+    )
+    .mockResolvedValueOnce(new Response("Not found", { status: 404 }));
+  const promote = { kind: "role", admin: true } as const;
+  await expect(
+    changeChannelMember(channels, actor, address, promote),
+  ).resolves.toEqual({ kind: "absent" });
+  await expect(
+    changeChannelMember(channels, actor, address, promote),
+  ).resolves.toEqual({ kind: "unconfirmed" });
+  expect(fetchApi.mock.calls.map(([, options]) => options?.method)).toEqual([
+    "GET",
+    "GET",
+  ]);
+});
+
 test("keeps a confirmed false role distinct from missing or malformed role fields", async () => {
   const { channels, fetchApi } = setup();
   fetchApi
