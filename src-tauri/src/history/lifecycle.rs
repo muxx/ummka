@@ -86,6 +86,20 @@ impl HistoryDatabase {
     }
 
     #[cfg(target_os = "linux")]
+    pub(crate) fn publish_login<E: From<HistoryError>>(
+        root: &Path,
+        account: &Account,
+        publish: impl FnOnce([u8; 16], bool) -> Result<(), E>,
+    ) -> Result<[u8; 16], E> {
+        let mut database = Self::open(root, account.installation())?;
+        let tx = database.transaction(rusqlite::TransactionBehavior::Immediate)?;
+        let (owner, had_owner) = Self::bind_owner(&tx, account, super::Login::New)?;
+        publish(owner.generation, had_owner)?;
+        tx.commit().map_err(HistoryError::from)?;
+        Ok(owner.generation)
+    }
+
+    #[cfg(target_os = "linux")]
     pub(crate) fn restore_generation(
         root: &Path,
         account: &Account,

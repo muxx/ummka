@@ -49,8 +49,7 @@ phase race-a & first=$!
 phase race-b & second=$!
 wait "$first"
 wait "$second"
-gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets \
-    --method org.freedesktop.Secret.Service.Lock "['/org/freedesktop/secrets/aliases/default']" >/dev/null
+phase rejected-renewal
 phase locked
 SESSION
 done

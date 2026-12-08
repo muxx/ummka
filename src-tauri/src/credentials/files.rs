@@ -9,16 +9,24 @@ pub(super) fn prepare_login(
     cache: &Path,
     account: &Account,
     credential_exists: bool,
-) -> Result<bool, CredentialError> {
+) -> Result<(), CredentialError> {
     let had_owner = HistoryDatabase::retire_existing(root, account)?;
+    prepare_originals(root, cache, account, had_owner || credential_exists)
+}
+
+pub(super) fn prepare_originals(
+    root: &Path,
+    cache: &Path,
+    account: &Account,
+    preserve_ready: bool,
+) -> Result<(), CredentialError> {
     let originals = originals_for_change(root, cache, account)?;
-    if had_owner || credential_exists {
+    if preserve_ready {
         originals.retire()
     } else {
         originals.purge()
     }
-    .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
-    Ok(had_owner)
+    .map_err(|_| CredentialError::HistoryStorageUnavailable)
 }
 
 pub(super) fn remove(root: &Path, cache: &Path, account: &Account) -> Result<(), CredentialError> {

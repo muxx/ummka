@@ -48,6 +48,26 @@ impl LinuxCredentialStore {
         desktop_write_guard(&self.root.join("session-writes.lock"))
     }
 
+    fn save_login(
+        &self,
+        account: &Account,
+        write: impl FnOnce(keyring::Destination<'_>, [u8; 16]) -> Result<(), CredentialError>,
+    ) -> Result<[u8; 16], CredentialError> {
+        let _writer = self.writer()?;
+        let ids = self.account_ids(account.installation())?;
+        allow_account(account, &ids)?;
+        let destination = self.keyring.destination(account)?;
+        HistoryDatabase::publish_login(&self.root, account, |generation, had_owner| {
+            files::prepare_originals(
+                &self.root,
+                &self.root,
+                account,
+                had_owner || !ids.is_empty(),
+            )?;
+            write(destination, generation)
+        })
+    }
+
     fn remove_entry(
         &self,
         account: &Account,
@@ -84,19 +104,9 @@ impl CredentialStore for LinuxCredentialStore {
         account: &Account,
         token: &SessionToken,
     ) -> Result<Option<[u8; 16]>, CredentialError> {
-        let _writer = self.writer()?;
-        let ids = self.account_ids(account.installation())?;
-        allow_account(account, &ids)?;
-        let destination = self.keyring.destination(account)?;
-        let had_owner = files::prepare_login(&self.root, &self.root, account, !ids.is_empty())?;
-        let generation = HistoryDatabase::restore_generation(&self.root, account)?;
-        if let Err(error) = self.keyring.save(destination, account, token) {
-            // A failed first login has no account data to retain and cannot claim this installation.
-            if !had_owner {
-                HistoryDatabase::purge_account(&self.root, account)?;
-            }
-            return Err(error);
-        }
+        let generation = self.save_login(account, |destination, _| {
+            self.keyring.save(destination, account, token)
+        })?;
         Ok(Some(generation))
     }
 

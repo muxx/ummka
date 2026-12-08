@@ -129,6 +129,43 @@ fn saved_session_process() {
                 Ok(()) | Err(TransportError::InstallationAccountConflict)
             ));
         }
+        "rejected-renewal" => {
+            let store = store();
+            let current = store.read(&account).unwrap().unwrap();
+            let mut history = store.open_history(&account, &current).unwrap();
+            let failed = store.save_login(&account, |destination, generation| {
+                assert_ne!(Some(generation), current.history_generation);
+                let result = std::process::Command::new("gdbus")
+                    .args([
+                        "call",
+                        "--session",
+                        "--dest",
+                        "org.freedesktop.secrets",
+                        "--object-path",
+                        "/org/freedesktop/secrets",
+                        "--method",
+                        "org.freedesktop.Secret.Service.Lock",
+                        "['/org/freedesktop/secrets/aliases/default']",
+                    ])
+                    .output()
+                    .unwrap();
+                assert!(result.status.success());
+                store
+                    .keyring
+                    .save(destination, &account, &token("rejected-renewal"))
+            });
+            assert_eq!(failed, Err(CredentialError::StorageUnavailable));
+            assert_eq!(
+                history.read_draft(USER, None).unwrap().message,
+                "draft before keyring removal"
+            );
+            // The next daemon session checks the original secret and generation after unlocking.
+            std::fs::write(
+                store.root.join("expected-test-generation"),
+                current.history_generation.unwrap(),
+            )
+            .unwrap();
+        }
         "locked" => {
             let store = store();
             assert!(matches!(
@@ -151,6 +188,11 @@ fn saved_session_process() {
         "remove" => {
             let store = store();
             assert_eq!(store.account_ids(RACE).unwrap().len(), 1);
+            let current = store.read(&account).unwrap().unwrap();
+            assert_eq!(
+                std::fs::read(store.root.join("expected-test-generation")).unwrap(),
+                current.history_generation.unwrap()
+            );
             assert!(store.read(&account).unwrap().unwrap().secret() == b"recovered");
             assert_eq!(
                 store
