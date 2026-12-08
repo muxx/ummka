@@ -182,7 +182,7 @@ export function ChannelMembersPanel({
     focusAfterDialog.current = removed
       ? ((item?.nextElementSibling as HTMLElement | null) ??
         (item?.previousElementSibling as HTMLElement | null) ??
-        heading.current)
+        selection.origin)
       : selection.origin;
     setSelection(undefined);
   }
@@ -336,6 +336,7 @@ export function ChannelMembersPanel({
           rows={rows}
           query={term}
           focusNeighborAfterRemoval
+          replacingRows={state.status === "loading"}
           revealFocusedRow={
             state.status === "ready" ? state.request.follow?.id : undefined
           }

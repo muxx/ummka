@@ -1,4 +1,5 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   ChannelListStatus,
@@ -177,6 +178,7 @@ export function useChannelListControls<Row>({
         aria-busy={waiting || undefined}
         aria-disabled={!enough || waiting || undefined}
         disabled={!enough && !waiting}
+        onKeyDown={(event) => guardButtonActivation(event, !enough || waiting)}
         onClick={(event) => {
           if (enough && page !== null) more(page, event.currentTarget);
         }}
@@ -202,6 +204,7 @@ export function useChannelListControls<Row>({
             type="button"
             aria-busy={retrying || undefined}
             aria-disabled={retrying || undefined}
+            onKeyDown={(event) => guardButtonActivation(event, retrying)}
             onClick={() => repeat(headerRetry.current)}
           >
             {retrying ? t.retrying : t.retry}

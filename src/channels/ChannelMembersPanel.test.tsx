@@ -502,6 +502,8 @@ test("announces a pending candidate page and offers a retry after the read faile
   const retry = await search.findByRole("button", { name: "Try again" });
   expect(retry.classList.contains("panel-state__action")).toBe(true);
   expect(document.activeElement).toBe(retry);
+  expect(fireEvent.keyDown(retry, { key: "Enter", repeat: true })).toBe(false);
+  expect(candidates).toHaveBeenCalledTimes(2);
   expect(search.queryByRole("button", { name: "Show more people" })).toBeNull();
 });
 
@@ -692,6 +694,62 @@ test("closing an unconfirmed removal refreshes the signed roster without another
   expect(screen.getByText("lin Example")).toBeTruthy();
   expect(document.activeElement).toBe(screen.getByRole("listitem"));
   expect(read).toHaveBeenCalledTimes(2);
+  expect(members).toHaveBeenCalledTimes(1);
+});
+
+test("restores member focus when a removed row was alone in a deep window", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const saved = new Map([
+    [
+      props.channelId,
+      {
+        query: "",
+        pages: [{ page: 2, rows: [ada], next: null }],
+        place: { ids: [ada.profile.id], index: 0, offset: 0, visible: 1 },
+      },
+    ],
+  ]);
+  let firstPage: ((page: Page) => void) | undefined;
+  read
+    .mockResolvedValueOnce({ members: [ada], nextPage: null })
+    .mockResolvedValueOnce({ members: [], nextPage: null })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          firstPage = resolve;
+        }),
+    );
+  members.mockResolvedValue({ kind: "unconfirmed" });
+  render(<ChannelMembersPanel {...props} history={saved} management={api} />);
+  await screen.findByText("@ada");
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove from channel" }));
+  const confirmation = within(
+    await screen.findByRole("dialog", { name: "Remove from channel?" }),
+  );
+  fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
+  await confirmation.findByText(/The result is unconfirmed/);
+  fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(firstPage).toBeDefined());
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Members" }),
+  );
+  await act(async () => firstPage?.({ members: [lin], nextPage: null }));
+  expect(document.activeElement).toBe(
+    (await screen.findByText("@lin")).closest("li"),
+  );
   expect(members).toHaveBeenCalledTimes(1);
 });
 

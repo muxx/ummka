@@ -262,7 +262,8 @@
   :is(
     .recipient-picker__primary,
     .channel-list-state .panel-state__action,
-    .context-panel-header__status button
+    .context-panel-header__status button,
+    .context-panel-header__close
   ) {
   min-width: 44px;
   min-height: 44px;

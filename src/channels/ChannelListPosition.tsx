@@ -64,6 +64,7 @@ type Props = {
   query?: string;
   hidden?: boolean;
   focusNeighborAfterRemoval?: boolean;
+  replacingRows?: boolean;
   revealFocusedRow?: string;
   start?: RowPlace;
   remember: (place: RowPlace) => void;
@@ -82,6 +83,7 @@ export class ChannelListPosition extends Component<
   Snapshot | null
 > {
   private suspended?: RowPlace;
+  private neighborPending = false;
 
   componentDidMount() {
     const { scroll, start } = this.props;
@@ -119,6 +121,7 @@ export class ChannelListPosition extends Component<
       query,
       heading,
       focusNeighborAfterRemoval,
+      replacingRows,
       revealFocusedRow,
     } = this.props;
     const pane = scroll.current;
@@ -131,6 +134,18 @@ export class ChannelListPosition extends Component<
     if (previous.query !== query) pane.scrollTop = 0;
     else if (anchor) restore(pane, anchor);
     this.suspended = undefined;
+    if (this.neighborPending) {
+      if (
+        document.activeElement !== heading.current ||
+        previous.query !== query
+      )
+        this.neighborPending = false;
+      else {
+        const row = pane.querySelector<HTMLElement>(rowSelector);
+        row?.focus({ preventScroll: true });
+        this.neighborPending = !row && Boolean(replacingRows);
+      }
+    }
     if (
       snapshot?.focused instanceof HTMLElement &&
       document.activeElement === document.body
@@ -143,6 +158,11 @@ export class ChannelListPosition extends Component<
         : ((focusNeighborAfterRemoval && index >= 0
             ? nearestRow(pane, ids, index)
             : undefined) ?? heading.current);
+      this.neighborPending = Boolean(
+        focusNeighborAfterRemoval &&
+          replacingRows &&
+          target === heading.current,
+      );
       target?.focus({ preventScroll: true });
     }
     if (
