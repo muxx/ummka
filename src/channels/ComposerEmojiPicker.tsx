@@ -515,27 +515,26 @@ export function ComposerEmojiPicker({
             }),
           }))
         : [];
-    const sections = [
-      {
-        id: "recent",
-        title: text.recent,
-        entries: history,
-        tail: history.length === 0,
-      },
-      {
-        id: "custom",
-        title: text.custom,
-        entries: browsingEntries,
-        tail: browseTail,
-      },
+    const historySection = {
+      id: "recent",
+      title: text.recent,
+      entries: history,
+      tail: history.length === 0,
+    };
+    const customSection = {
+      id: "custom",
+      title: text.custom,
+      entries: browsingEntries,
+      tail: browseTail,
+    };
+    if (!anchored) return [historySection, customSection, ...standard];
+    // An empty or unavailable catalog should not push the first result offscreen.
+    return [
+      ...(history.length ? [historySection] : []),
+      ...(browsingEntries.length ? [customSection] : []),
       ...standard,
+      ...(!browsingEntries.length && !customEmpty ? [customSection] : []),
     ];
-    // A status picker with no history or custom emoji opens directly on usable cells.
-    return anchored
-      ? sections
-          .filter((section) => section.id !== "recent" || history.length > 0)
-          .filter((section) => section.id !== "custom" || !customEmpty)
-      : sections;
   }, [
     anchored,
     browseTail,
@@ -617,7 +616,7 @@ export function ComposerEmojiPicker({
       next = term
         ? 0
         : emojiScrollTop(layout, browsePosition.current?.position);
-    } else if (prior && prior.layout !== layout) {
+    } else if (prior && prior.layout !== layout && (!anchored || next > 0)) {
       let anchor = emojiPosition(prior.layout, next);
       // If the pointer still rests on a selected tile, keep its row under it.
       if (
@@ -636,7 +635,7 @@ export function ComposerEmojiPicker({
     scroller.scrollTop = next;
     physicalTop.current = scroller.scrollTop;
     setTop(scroller.scrollTop);
-  }, [layout, selection, term]);
+  }, [anchored, layout, selection, term]);
 
   const custom = term
     ? server.search.term === term && !composing

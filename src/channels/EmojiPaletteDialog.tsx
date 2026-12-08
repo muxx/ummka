@@ -42,15 +42,12 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
   const bounds = anchor.getBoundingClientRect();
   const above = bounds.top - top - margin - gap;
   const form = allowSheet ? null : anchor.closest("form");
-  const lowerControls =
-    form?.querySelectorAll(".own-status-date input, footer") ?? [];
-  const lowerEdge = Math.min(
-    bottom,
-    ...Array.from(
-      lowerControls,
-      (control) => control.getBoundingClientRect().top,
-    ),
-  );
+  const footer = form?.querySelector("footer")?.getBoundingClientRect();
+  const date = form
+    ?.querySelector(".own-status-date input")
+    ?.getBoundingClientRect();
+  const footerEdge = Math.min(bottom, footer?.top ?? bottom);
+  const lowerEdge = Math.min(footerEdge, date?.top ?? footerEdge);
   const heading = form?.closest("dialog")?.querySelector(":scope > header");
   const belowStart = heading
     ? Math.max(bounds.bottom, heading.getBoundingClientRect().bottom)
@@ -60,7 +57,7 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
   const up = above >= maxHeight || above >= below;
   // A short viewport fits a usable grid alongside the trigger.
   const side = Boolean(form && Math.max(above, below) < 180);
-  const room = side ? lowerEdge - top - 2 * margin : up ? above : below;
+  const room = side ? footerEdge - top - 2 * margin : up ? above : below;
   const paneHeight = Math.max(0, Math.min(maxHeight, room));
   modal.toggleAttribute("data-short", paneHeight < (form ? 240 : 160));
   let start = bounds.left;
@@ -77,6 +74,7 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
     const field = anchor.parentElement?.querySelector("input");
     if (field) end = Math.min(end, field.getBoundingClientRect().right - 44);
   }
+  if (side && date) end = Math.min(end, date.right - 44);
   const expiry =
     (side || !up) && form?.querySelector(".window-select__trigger");
   if (expiry) end = Math.min(end, expiry.getBoundingClientRect().right - 44);
@@ -88,7 +86,7 @@ function place(modal: HTMLElement, anchor: HTMLElement, allowSheet: boolean) {
     !form && bounds.left + bounds.width / 2 > left + width / 2;
   const x = rightAligned ? bounds.right - paneWidth : start;
   const y = side
-    ? Math.min(bounds.top, lowerEdge - margin - paneHeight)
+    ? Math.min(bounds.top, footerEdge - margin - paneHeight)
     : up
       ? bounds.top - paneHeight - gap
       : belowStart + gap;
