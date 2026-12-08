@@ -2280,7 +2280,7 @@ await checkChannelPrivacy(
   channelId,
   session,
   { id: reader.id, token: readerToken },
-  new Configuration({ basePath: base, accessToken: observerToken }),
+  observerToken,
   version,
 );
 

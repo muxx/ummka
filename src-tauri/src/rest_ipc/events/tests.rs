@@ -397,6 +397,53 @@ async fn ordinary_team_departure_invalidates_audience_without_reconnecting() {
 }
 
 #[tokio::test]
+async fn conversion_projects_only_the_exact_channel_and_team() {
+    let (sink, _, packets) = fixture().await;
+    let channel = "c".repeat(26);
+    let team = "t".repeat(26);
+    let cursor = test_cursor();
+    let progress_packets = packets.lock().unwrap().len();
+    for data in [
+        json!({"channel_id": channel}),
+        json!({"channel_id": channel,"channel_type":"P"}),
+    ] {
+        let event = frame(
+            "channel_converted",
+            data,
+            json!({"team_id":team,"channel_id":"","user_id":""}),
+        );
+        assert!(matches!(
+            sink.project(event, Continuity::Continuing, &cursor).unwrap(),
+            Some(Address::ChannelPrivacyChanged { team_id, channel_id })
+                if team_id == team && channel_id == channel
+        ));
+    }
+    for (data, broadcast) in [
+        (json!({}), json!({"team_id": team})),
+        (json!({"channel_id": "invalid"}), json!({"team_id": team})),
+        (json!({"channel_id": channel}), json!({"team_id":"invalid"})),
+        (json!({"channel_id": channel}), json!({})),
+        (
+            json!({"channel_id": channel}),
+            json!({"team_id": team, "channel_id": channel}),
+        ),
+        (
+            json!({"channel_id": channel}),
+            json!({"team_id": team, "user_id":"u".repeat(26)}),
+        ),
+    ] {
+        let event = frame("channel_converted", data, broadcast);
+        assert!(matches!(
+            sink.project(event, Continuity::Continuing, &cursor),
+            Err(EventConnectionError::Protocol(
+                crate::realtime::StreamError::InvalidFrame
+            ))
+        ));
+    }
+    assert_eq!(packets.lock().unwrap().len(), progress_packets);
+}
+
+#[tokio::test]
 async fn bulk_guest_deactivation_invalidates_and_resets_remembered_activity() {
     let (sink, _, packets) = fixture().await;
     let observed_active = || {
