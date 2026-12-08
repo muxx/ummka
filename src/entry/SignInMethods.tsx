@@ -12,7 +12,7 @@ import {
 } from "../mattermost/password-sign-in";
 import { EntryLinkOutcome } from "./EntryLinkOutcome";
 import { EntryWindow } from "./EntryWindow";
-import { type EntryLanguage, entryText } from "./language";
+import { type EntryLanguage, entryText, formatList } from "./language";
 import { sessionText } from "./session-text";
 import { providerNames } from "./sign-in-provider-names.ts";
 import type { EntryLinkResult } from "./use-system-permalink";
@@ -94,13 +94,13 @@ export function SignInMethods({
     profile.ssoProviders[0] === "gitlab" &&
     !profile.passwordIdentifiers.length &&
     !profile.guestMagicLink;
-  const loginLabel = new Intl.ListFormat(language, {
-    type: "disjunction",
-  }).format(
+  const loginLabel = formatList(
+    language,
     profile.passwordIdentifiers.map((id, index) => {
       const label = text.loginIdentifiers[id];
       return index && id !== "ldap" ? label.toLocaleLowerCase(language) : label;
     }),
+    "or",
   );
   const passwordButton = useRef<HTMLButtonElement>(null);
   const operation = useRef<Attempt | null>(null);

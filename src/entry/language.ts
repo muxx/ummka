@@ -122,18 +122,23 @@ export function listSeparator(
   language: EntryLanguage,
   index: number,
   length: number,
+  kind: "and" | "or" = "and",
 ): string {
   if (index === 0) return "";
   if (index < length - 1) return ", ";
-  if (language === "ru") return " и ";
-  return length > 2 ? ", and " : " and ";
+  if (language === "ru") return kind === "or" ? " или " : " и ";
+  return (length > 2 ? ", " : " ") + kind + " ";
 }
 
 export function formatList(
   language: EntryLanguage,
   items: readonly string[],
+  kind: "and" | "or" = "and",
 ): string {
   return items
-    .map((item, index) => listSeparator(language, index, items.length) + item)
+    .map(
+      (item, index) =>
+        listSeparator(language, index, items.length, kind) + item,
+    )
     .join("");
 }

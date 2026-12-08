@@ -19,6 +19,9 @@ import {
 } from "../mattermost/password-sign-in";
 import { SignInMethods } from "./SignInMethods";
 
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
+}));
 vi.mock("../mattermost/browser-sign-in", () => ({
   cancelBrowserSignIn: vi.fn(),
   signInWithBrowser: vi.fn(),
@@ -56,6 +59,16 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   delete document.documentElement.dataset.appearance;
+});
+test("renders sign-in methods on WebViews without Intl.ListFormat", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Intl, "ListFormat")!;
+  try {
+    Object.defineProperty(Intl, "ListFormat", { value: undefined });
+    mount();
+    expect(screen.getByRole("button", { name: "GitLab" })).toBeDefined();
+  } finally {
+    Object.defineProperty(Intl, "ListFormat", descriptor);
+  }
 });
 test("opens a server-advertised provider and rereads the account after success", async () => {
   signIn.mockResolvedValue("a".repeat(26));
