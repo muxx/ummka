@@ -15,6 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { observeTextTooltipActivity } from "../controls/text-tooltip.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import { formatList } from "../entry/language.ts";
 import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
@@ -87,8 +88,8 @@ function useReactionParticipants(scope: Reactions, post: Post, name?: string) {
   const select = useMemo(() => authors.select(lookupIds), [authors, lookupIds]);
   const profiles = useSyncExternalStore(authors.subscribe, select);
   const query = useMemo(
-    () => ({ channelId, online, select }),
-    [channelId, online, select],
+    () => ({ channelId, name, online, select }),
+    [channelId, name, online, select],
   );
   const [attempt, setAttempt] = useState<{
     query: typeof query;
@@ -385,9 +386,25 @@ function Badge({
 }) {
   const touch = useRef<{ x: number; y: number; timer: number }>(undefined);
   const consumed = useRef(false);
-  const node = useRef<HTMLButtonElement>(null);
+  const node = useRef<HTMLElement>(null);
+  const [hintSource, setHintSource] = useState<HTMLElement | null>(null);
+  const registerHint = useCallback((element: HTMLElement | null) => {
+    if (!element) return;
+    node.current = element;
+    const stop = observeTextTooltipActivity(element, (active) => {
+      setHintSource(active ? element : null);
+    });
+    return () => {
+      stop();
+      node.current = null;
+    };
+  }, []);
   const current = useRef(scope.isCurrent);
   const participants = useReactionParticipants(scope, post, name);
+  const { load } = participants;
+  useLayoutEffect(() => {
+    if (hintSource && hintSource === node.current) load();
+  }, [hintSource, load]);
   const names = own ? [scope.text.you] : [];
   let otherCount = 0;
   for (const id of participants.ids) {
@@ -455,10 +472,6 @@ function Badge({
     };
   }
   const handlers = {
-    onPointerEnter(event: PointerEvent<HTMLElement>) {
-      if (event.pointerType === "mouse") participants.load();
-    },
-    onFocus: participants.load,
     onPointerDown: pointerDown,
     onPointerMove(event: PointerEvent<HTMLElement>) {
       const press = touch.current;
@@ -496,7 +509,7 @@ function Badge({
   return interactive ? (
     <button
       {...handlers}
-      ref={node}
+      ref={registerHint}
       type="button"
       className="post-reaction"
       data-reaction-name={name}
@@ -521,6 +534,7 @@ function Badge({
   ) : (
     <span
       {...handlers}
+      ref={registerHint}
       role="img"
       className="post-reaction"
       data-own={own || undefined}

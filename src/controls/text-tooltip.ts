@@ -8,6 +8,17 @@ const warmDuration = 300;
 const edge = 8;
 const gap = 6;
 const tooltipSources = new WeakMap<Element, HTMLElement>();
+const sourceActivity = new WeakMap<HTMLElement, (active: boolean) => void>();
+
+export function observeTextTooltipActivity(
+  source: HTMLElement,
+  change: (active: boolean) => void,
+) {
+  sourceActivity.set(source, change);
+  return () => {
+    sourceActivity.delete(source);
+  };
+}
 
 export function isTextTooltipWithin(
   target: EventTarget | null,
@@ -93,6 +104,7 @@ export function observeTextTooltips(target: Window) {
   });
 
   function hide() {
+    const previous = source;
     target.clearTimeout(pending);
     pending = 0;
     target.clearTimeout(leaving);
@@ -110,6 +122,7 @@ export function observeTextTooltips(target: Window) {
     nativeScrollOrigin = null;
     tip.removeAttribute(triggerAttribute);
     observer.disconnect();
+    if (previous) sourceActivity.get(previous)?.(false);
   }
 
   function show(next: HTMLElement) {
@@ -180,6 +193,7 @@ export function observeTextTooltips(target: Window) {
     }
     hide();
     source = next;
+    sourceActivity.get(next)?.(true);
     tip.setAttribute(triggerAttribute, trigger);
     observer.observe(document.body, {
       subtree: true,

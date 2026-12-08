@@ -26,6 +26,7 @@ import {
 import { CommandResponseFromJSON } from "../../vendor/mattermost/models/CommandResponse.js";
 import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
@@ -10369,6 +10370,23 @@ function fixtureReaction(
   };
 }
 
+function openReactionHint(badge: HTMLElement, input = "mouse") {
+  const bounds = new DOMRect(100, 100, 24, 24);
+  vi.spyOn(badge, "getClientRects").mockReturnValue(
+    Object.assign([bounds], {
+      item: (index: number) => (index === 0 ? bounds : null),
+    }),
+  );
+  onTestFinished(observeTextTooltips(window));
+  if (input === "keyboard") {
+    document.documentElement.setAttribute("data-keyboard-navigation", "");
+    onTestFinished(() =>
+      document.documentElement.removeAttribute("data-keyboard-navigation"),
+    );
+    act(() => badge.focus());
+  } else fireEvent.pointerOver(badge, { pointerType: "mouse" });
+}
+
 test.each([
   { total: 32, known: 32, duplicate: true, more: 0 },
   { total: 33, known: 33, duplicate: false, more: 1 },
@@ -10405,7 +10423,7 @@ test.each([
     const badge = await screen.findByRole("button", {
       name: /^Reaction wave,/,
     });
-    fireEvent.pointerOver(badge, { pointerType: "mouse" });
+    openReactionHint(badge);
     const visible = people
       .slice(0, Math.min(known, 32))
       .map((person) => person.firstName);
@@ -10889,7 +10907,7 @@ test("hover and the participant list share one lookup for an uncached reactor", 
       ids.includes(foreign),
     );
   expect(requests()).toHaveLength(0);
-  fireEvent.pointerOver(counter, { pointerType: "mouse" });
+  openReactionHint(counter);
   await waitFor(() => expect(requests()).toHaveLength(1));
   expect(requests()[0][0]).toEqual({ ids: [foreign], usernames: [] });
   fireEvent.contextMenu(counter);
@@ -10919,7 +10937,7 @@ test("an unrelated live reaction preserves a failed profile lookup in the open h
   const counter = await screen.findByRole("button", {
     name: "Reaction heart, 1",
   });
-  fireEvent.pointerOver(counter, { pointerType: "mouse" });
+  openReactionHint(counter);
   await waitFor(() => expect(counter.dataset.tooltip).toBe("Participants: 1"));
   const requests = () =>
     account.refreshSavedProfiles.mock.calls.filter(([{ ids }]) =>
@@ -10934,6 +10952,80 @@ test("an unrelated live reaction preserves a failed profile lookup in the open h
   ).toBeTruthy();
   expect(counter.dataset.tooltip).toBe("Participants: 1");
   expect(requests()).toHaveLength(1);
+});
+
+test.each(["mouse", "keyboard"] as const)(
+  "the open %s hint loads a new reactor until dismissed",
+  async (input) => {
+    const heart = fixtureReaction(root.id, "heart", foreign);
+    const person = channelProfile({
+      id: "n".repeat(26),
+      username: "new-reactor",
+    });
+    const later = fixtureReaction(root.id, "heart", "l".repeat(26));
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [heart],
+    });
+    account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+      ids.includes(person.id) ? [person] : [],
+    );
+    const counter = await screen.findByRole("button", {
+      name: "Reaction heart, 1",
+    });
+    openReactionHint(counter, input);
+    const tooltip = document.querySelector<HTMLElement>(".text-tooltip");
+    await waitFor(() => {
+      expect(tooltip?.hidden).toBe(false);
+      expect(tooltip?.textContent).toBe("Participants: 1");
+    });
+    const added = fixtureReaction(root.id, "heart", person.id);
+    await act(async () => account.publishReaction(root.id, [heart, added]));
+    await waitFor(() => {
+      expect(tooltip?.hidden).toBe(false);
+      expect(tooltip?.textContent).toBe("new-reactor and 1 more");
+    });
+    fireEvent.keyDown(counter, { key: "Escape" });
+    expect(tooltip?.hidden).toBe(true);
+    await act(async () =>
+      account.publishReaction(root.id, [heart, added, later]),
+    );
+    expect(
+      account.refreshSavedProfiles.mock.calls.some(([{ ids }]) =>
+        ids.includes(later.userId),
+      ),
+    ).toBe(false);
+  },
+);
+
+test("switching reaction tabs retries a failed lookup for the same participant", async () => {
+  const person = channelProfile({ id: foreign, username: "reactor" });
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [
+      fixtureReaction(root.id, "heart", foreign),
+      fixtureReaction(root.id, "wave", foreign),
+    ],
+  });
+  let requests = 0;
+  account.refreshSavedProfiles.mockImplementation(async ({ ids }) => {
+    if (!ids.includes(foreign)) return [];
+    if (++requests === 1) throw new TypeError("Network unavailable");
+    return [person];
+  });
+  const counter = await screen.findByRole("button", {
+    name: "Reaction heart, 1",
+  });
+  fireEvent.contextMenu(counter);
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(await roster.findByText("1 more")).toBeTruthy();
+  fireEvent.click(roster.getByRole("tab", { name: ":wave: (1)" }));
+  expect(
+    await roster.findByRole("button", { name: "reactor @reactor" }),
+  ).toBeTruthy();
+  expect(requests).toBe(2);
 });
 
 test("a failed thread participant lookup counts the missing profile and retries on reopen", async () => {
