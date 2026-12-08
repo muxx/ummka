@@ -6036,7 +6036,7 @@ export function ChannelsWorkspace({
                       if (tone)
                         reportFeedback(value, {
                           tone,
-                          waitForDialogClose: true,
+                          scope: "account",
                         });
                       else
                         setPresenceAnnouncement({ rid: connection.rid, value });

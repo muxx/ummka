@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   customStatusDateInput,
   customStatusExpiry,
+  nextCustomStatusDate,
 } from "./custom-status-expiry.ts";
 
 test("uses the account clock across a DST change and preserves the exact date input", () => {
@@ -31,4 +32,16 @@ test("counts fixed durations from this minute and resolves the locale's week end
   expect(customStatusExpiry("this_week", now, "UTC", "en", "")).toBe(
     Date.parse("2026-12-12T23:59:59.999Z"),
   );
+});
+
+test("seeds the account's next half hour in quarter-hour zones and across clock changes", () => {
+  expect(
+    nextCustomStatusDate(Date.parse("2026-12-08T06:35:00Z"), "Asia/Kathmandu"),
+  ).toBe("2026-12-08T12:30");
+  expect(
+    nextCustomStatusDate(
+      Date.parse("2026-03-08T06:59:59Z"),
+      "America/New_York",
+    ),
+  ).toBe("2026-03-08T03:00");
 });

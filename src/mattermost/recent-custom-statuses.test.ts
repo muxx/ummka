@@ -36,7 +36,7 @@ test("keeps a text-only recent status alongside a status with an emoji", () => {
       {
         category: "custom_status",
         name: "recent_custom_statuses",
-        value: JSON.stringify(values),
+        value: JSON.stringify([{ emoji: "", text: " " }, ...values]),
       },
     ]),
   ).toEqual([

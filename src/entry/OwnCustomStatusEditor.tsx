@@ -17,6 +17,7 @@ import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
 import {
   customStatusDateInput,
   customStatusExpiry,
+  nextCustomStatusDate,
 } from "./custom-status-expiry.ts";
 import type { EntryLanguage } from "./language.ts";
 import { OwnProfileHeading } from "./OwnProfileHeading.tsx";
@@ -272,10 +273,7 @@ export function OwnCustomStatusEditor({
     );
     return previousEnd !== undefined && previousEnd > at
       ? previous
-      : customStatusDateInput(
-          Math.ceil((at + 1) / 1800000) * 1800000,
-          timeZone,
-        );
+      : nextCustomStatusDate(at, timeZone);
   }
   const choose = (row: StatusSuggestion, keyboard: boolean) => {
     suggestionFocus.current = isMobile && !keyboard ? "save" : "text";

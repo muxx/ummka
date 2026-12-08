@@ -57,3 +57,9 @@ export function customStatusDateInput(at: number, timeZone: string) {
   const pad = (part: number) => String(part).padStart(2, "0");
   return `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}`;
 }
+
+export function nextCustomStatusDate(now: number, timeZone: string) {
+  const next = createSchedulingCalendar(timeZone).initialReminderTime(now);
+  if (!next) throw RangeError("Invalid status expiry instant.");
+  return customStatusDateInput(next.targetTime * 1000, timeZone);
+}

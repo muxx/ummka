@@ -1132,7 +1132,7 @@ test("keeps status feedback for the full reading interval after the profile card
     act(() =>
       result.current.report("Status saved", {
         tone: "success",
-        waitForDialogClose: true,
+        scope: "account",
       }),
     );
     expect(result.current.notice).toBeNull();
@@ -1261,7 +1261,7 @@ test("shows deferred status feedback after an earlier error for a full visible i
     act(() =>
       result.current.report("Status saved", {
         tone: "success",
-        waitForDialogClose: true,
+        scope: "account",
       }),
     );
     expect(result.current.notice?.message).toBe("Earlier error");
@@ -1314,4 +1314,33 @@ test("selecting a custom expiry seeds a future time when the previous half-hour 
     cleanup();
     vi.useRealTimers();
   }
+});
+
+test("the active team presents detached feedback from the same signed account", () => {
+  const account = new AbortController();
+  const connection = { lifetime: account.signal };
+  const first = renderHook(() => useWorkspaceFeedback(connection, "first"));
+  const report = first.result.current.report;
+  first.unmount();
+  act(() => report("Status saved", { tone: "success", scope: "account" }));
+  const second = renderHook(() => useWorkspaceFeedback(connection, "second"));
+  expect(second.result.current.notice?.message).toBe("Status saved");
+  act(() =>
+    second.result.current.report("Channel added to favorites", {
+      tone: "success",
+      check: true,
+    }),
+  );
+  expect(second.result.current.notice?.message).toBe(
+    "Channel added to favorites",
+  );
+  expect(second.result.current.notice?.options.check).toBe(true);
+  second.unmount();
+  const third = renderHook(() => useWorkspaceFeedback(connection, "third"));
+  expect(third.result.current.notice?.shown).toBe(false);
+  act(() => report("Status cleared", { tone: "success", scope: "account" }));
+  expect(third.result.current.notice?.message).toBe("Status cleared");
+  act(() => account.abort());
+  act(() => report("Stale status", { tone: "success", scope: "account" }));
+  expect(third.result.current.notice).toBeNull();
 });
