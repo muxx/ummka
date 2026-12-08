@@ -478,13 +478,15 @@ export async function verifyWorkspaceBack(
       await press("video-preview");
       if (!mac) {
         await waitFor(() => {
+          if (!viewer.isConnected || !player.isConnected)
+            throw Error("Back closed the video instead of leaving full screen");
+          if (viewer.hasAttribute("data-video-fullscreen"))
+            throw Error("Back did not exit video full screen");
           if (
-            !viewer.isConnected ||
-            viewer.hasAttribute("data-video-fullscreen") ||
             player.playbackRate !== 1.5 ||
             Math.abs(player.currentTime - 2) > 0.1
           )
-            throw Error("Back did not return to the same video and position");
+            throw Error("Back changed the video position or playback speed");
         });
       }
       if (!mac)
