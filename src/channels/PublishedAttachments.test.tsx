@@ -2287,21 +2287,17 @@ test("Channel Files reveals a slow video once and keeps focus on Close when meta
         canDecodeAttachments: true,
         observeOriginal: vi.fn(),
         openCachedPdf: vi.fn(),
-        openMessageVideo: vi
-          .fn()
-          .mockResolvedValue({
-            url: "ummka-video://localhost/movie",
-            local: false,
-          }),
+        openMessageVideo: vi.fn().mockResolvedValue({
+          url: "ummka-video://localhost/movie",
+          local: false,
+        }),
       }}
       account={{
-        readFileSearchPage: vi
-          .fn()
-          .mockResolvedValue({
-            items: [file],
-            isEnd: true,
-            firstInaccessibleFileTime: 0,
-          }),
+        readFileSearchPage: vi.fn().mockResolvedValue({
+          items: [file],
+          isEnd: true,
+          firstInaccessibleFileTime: 0,
+        }),
         readChannelIdentity: vi.fn(),
         readChannelFile: vi.fn().mockResolvedValue({ file, postId: b }),
       }}
