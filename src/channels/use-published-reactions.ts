@@ -34,7 +34,7 @@ type Result = Awaited<ReturnType<typeof submitSelectedPostReaction>>;
 type Unconfirmed = Extract<Result, { kind: "unconfirmed" }>;
 type Post = Pick<
   LocalPost,
-  "id" | "channelId" | "rootId" | "type" | "reactions" | "reactionObservation"
+  "id" | "channelId" | "rootId" | "type" | "reactions"
 >;
 type Source = {
   post: Post;
@@ -75,7 +75,7 @@ type PendingBadge = BadgeChange & {
   run(): Promise<void>;
 };
 type AcknowledgedBadge = Pick<BadgeChange, "name" | "channelId"> & {
-  previousObservation: string | undefined;
+  acknowledgedAt: number;
   recovery?: CheckOperation;
 } & ({ action: "add"; reaction: Reaction } | { action: "remove" });
 type BadgeIntent = PendingBadge | AcknowledgedBadge;
@@ -558,7 +558,7 @@ export function usePublishedReactions({
         const confirmed: AcknowledgedBadge = {
           name,
           channelId: post.channelId,
-          previousObservation: post.reactionObservation,
+          acknowledgedAt: performance.now(),
           ...(result.action === "add"
             ? { action: "add", reaction: result.reaction }
             : { action: "remove" }),

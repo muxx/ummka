@@ -904,23 +904,27 @@ function mount(
       postId: string,
       reactions: Reaction[],
       observation: string,
+      signedReadStartedAt = performance.now(),
     ) {
-      changes.notifyReaction(new AbortController().signal, {
-        channelId: general,
-        postId,
-        reactions,
-        observation,
-      });
+      changes.notifyReaction(
+        new AbortController().signal,
+        { channelId: general, postId, reactions, observation },
+        signedReadStartedAt,
+      );
     },
     publishReaction(postId: string, reactions: Reaction[]) {
       const row = rows.find((row) => row.id === postId);
       if (row) rows[rows.indexOf(row)] = { ...row, reactions };
-      changes.notifyReaction(new AbortController().signal, {
-        channelId: general,
-        postId,
-        reactions,
-        observation: String(++reactionObservation),
-      });
+      changes.notifyReaction(
+        new AbortController().signal,
+        {
+          channelId: general,
+          postId,
+          reactions,
+          observation: String(++reactionObservation),
+        },
+        performance.now(),
+      );
     },
     closeConnection: workspace.threadReads.close,
     replaceRid(rid: number) {
@@ -11478,7 +11482,7 @@ test("a counter can queue an opposite action after a live update while the quick
   expect(account.removeOwnReaction).toHaveBeenCalledOnce();
 });
 
-test("an add followed by a remove keeps Check even when the cached reactions were empty", async () => {
+test("an add followed by a remove keeps Check when a read from before the writes publishes an empty list", async () => {
   const mine = fixtureReaction(root.id, "+1");
   const peer = fixtureReaction(root.id, "+1", foreign);
   const account = mount(true, true, {
@@ -11487,9 +11491,10 @@ test("an add followed by a remove keeps Check even when the cached reactions wer
   });
   const addProjection = deferred<boolean>();
   const removeProjection = deferred<boolean>();
+  const removal = deferred<void>();
   account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
   account.addOwnReaction.mockResolvedValue(mine);
-  account.removeOwnReaction.mockResolvedValue();
+  account.removeOwnReaction.mockReturnValue(removal.promise);
   account.refreshAcknowledgedPostReactions
     .mockImplementationOnce(
       (_, done) =>
@@ -11502,7 +11507,10 @@ test("an add followed by a remove keeps Check even when the cached reactions wer
 
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing message");
-  await act(async () => account.deliverReaction(root.id, [], "1000"));
+  const startedBeforeWrite = performance.now();
+  await act(async () =>
+    account.deliverReaction(root.id, [], "20", startedBeforeWrite),
+  );
   const shown = within(row);
   fireEvent.click(
     await shown.findByRole("button", { name: "Add reaction :+1:" }),
@@ -11512,12 +11520,22 @@ test("an add followed by a remove keeps Check even when the cached reactions wer
   });
   account.readPostReactions.mockResolvedValue([mine]);
   fireEvent.click(remove);
+  await waitFor(() => expect(account.removeOwnReaction).toHaveBeenCalledOnce());
+  // This read has a higher observation than the cached list but started before either write.
+  await act(async () =>
+    account.deliverReaction(root.id, [], "21", startedBeforeWrite),
+  );
+  await act(async () => removal.resolve());
   await shown.findByRole("button", { name: "Add reaction :+1:" });
   await act(async () => {
     addProjection.resolve(false);
     removeProjection.resolve(false);
   });
   const check = await shown.findByRole("button", { name: "Check" });
+  await act(async () =>
+    account.deliverReaction(root.id, [], "22", startedBeforeWrite),
+  );
+  expect(shown.getByRole("button", { name: "Check" })).toBe(check);
   account.verifySelectedPostReactions.mockImplementationOnce(async () => {
     account.publishReaction(root.id, [peer]);
     return [peer];

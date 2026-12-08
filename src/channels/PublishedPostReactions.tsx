@@ -685,47 +685,37 @@ function ReactionDetails({
   const shownPost = { ...post, reactions: rows };
   const activities = scope.badges(post.id);
   const operation = scope.operation(post.id);
-  const recoveries = [...(activities?.values() ?? [])].flatMap(
-    ({ pending, acknowledged }) =>
-      !pending && acknowledged?.recovery ? [acknowledged] : [],
-  );
-  const [acknowledged] = recoveries;
+  const changes = [...(activities?.values() ?? [])];
+  const hasConfirmation = changes.some(({ acknowledged }) => acknowledged);
+  const recovery = changes.find(
+    ({ pending, acknowledged }) => !pending && acknowledged?.recovery,
+  )?.acknowledged?.recovery;
   const acceptAcknowledgements = useEffectEvent(
-    (rows: Post["reactions"], reaction?: ReactionPublication) => {
-      const observation = BigInt(
-        reaction?.observation ?? post.reactionObservation ?? "0",
-      );
-      if (reaction && observation <= BigInt(post.reactionObservation ?? "0"))
+    (
+      reaction: ReactionPublication,
+      signedReadStartedAt: number | undefined,
+    ) => {
+      if (
+        signedReadStartedAt === undefined ||
+        BigInt(reaction.observation) <= BigInt(post.reactionObservation ?? "0")
+      )
         return;
-      for (const intent of recoveries) {
-        // The list visible at the click cannot verify a later write, even if ownership matches.
-        if (observation <= BigInt(intent.previousObservation ?? "0")) continue;
-        const own = rows?.some(
-          (row) => row.userId === scope.userId && row.emojiName === intent.name,
-        );
-        if (reaction || (rows && own === (intent.action === "add")))
-          scope.observeAcknowledgement(post.id, intent);
+      for (const { acknowledged } of changes) {
+        if (acknowledged && signedReadStartedAt > acknowledged.acknowledgedAt)
+          scope.observeAcknowledgement(post.id, acknowledged);
       }
     },
   );
   useLayoutEffect(() => {
-    if (!acknowledged) return;
-    acceptAcknowledgements(post.reactions);
+    if (!hasConfirmation) return;
     return scope.account.subscribeToChannelHistory(
       post.channelId,
-      (_source, _posts, _order, _start, reaction) => {
+      (_source, _posts, _order, signedReadStartedAt, reaction) => {
         if (reaction?.postId === post.id)
-          acceptAcknowledgements(undefined, reaction);
+          acceptAcknowledgements(reaction, signedReadStartedAt);
       },
     );
-  }, [
-    acknowledged,
-    post.reactions,
-    post.reactionObservation,
-    post.channelId,
-    post.id,
-    scope.account,
-  ]);
+  }, [hasConfirmation, post.channelId, post.id, scope.account]);
   const visibleBadges = [
     ...new Set([...badges.keys(), ...(activities?.keys() ?? [])]),
   ].flatMap((name) => {
@@ -759,7 +749,7 @@ function ReactionDetails({
       ? surface === scope.statusSurface(post)
         ? operation
         : undefined
-      : acknowledged?.recovery;
+      : recovery;
   const showStatus =
     status && !access.archived && access[status.receipt.action] === "allowed";
   const overlay =

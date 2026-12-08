@@ -1210,6 +1210,7 @@ export async function openAccountRestConnection(
     let rows:
       | Awaited<ReturnType<typeof postReactions.readPostReactions>>
       | undefined;
+    const signedReadStartedAt = performance.now();
     try {
       signal.throwIfAborted();
       if (navigator.onLine)
@@ -1232,8 +1233,21 @@ export async function openAccountRestConnection(
         "store_live_reactions",
         { rid, load, rows },
       );
-      if (snapshot && !signal.aborted)
-        historyChanges.notifyReaction(signal, { ...address, ...snapshot });
+      if (snapshot && !signal.aborted) {
+        // A superseding snapshot only covers this read if it lists the same participants.
+        const sameParticipants =
+          snapshot.reactions.length === rows.length &&
+          snapshot.reactions.every(
+            ({ userId, emojiName }, index) =>
+              rows[index].userId === userId &&
+              rows[index].emojiName === emojiName,
+          );
+        historyChanges.notifyReaction(
+          signal,
+          { ...address, ...snapshot },
+          sameParticipants ? signedReadStartedAt : undefined,
+        );
+      }
       return snapshot;
     });
   }

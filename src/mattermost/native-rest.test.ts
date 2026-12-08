@@ -4381,7 +4381,9 @@ test("one signed reaction check returns only the projection committed by native 
     .mockResolvedValueOnce({ kind: "needed", load: 73 })
     .mockResolvedValueOnce(winner)
     .mockResolvedValueOnce({ kind: "needed", load: 74 })
-    .mockResolvedValueOnce(null);
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ kind: "needed", load: 75 })
+    .mockResolvedValueOnce({ reactions: [stale], observation: "52" });
   const account = await openAccountRestConnection(
     "https://fixture.test",
     userId,
@@ -4412,6 +4414,17 @@ test("one signed reaction check returns only the projection committed by native 
     );
     expect(get).toHaveBeenCalledTimes(2);
     expect(changed).toHaveBeenCalledOnce();
+
+    await expect(account.verifySelectedPostReactions(address)).resolves.toEqual(
+      [stale],
+    );
+    expect(changed).toHaveBeenLastCalledWith(
+      expect.objectContaining({ aborted: false }),
+      undefined,
+      undefined,
+      expect.any(Number),
+      { ...address, reactions: [stale], observation: "52" },
+    );
   } finally {
     get.mockRestore();
   }
