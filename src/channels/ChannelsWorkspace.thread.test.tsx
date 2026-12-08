@@ -905,10 +905,11 @@ function mount(
       reactions: Reaction[],
       observation: string,
       signedReadStartedAt = performance.now(),
+      channelId = general,
     ) {
       changes.notifyReaction(
         new AbortController().signal,
-        { channelId: general, postId, reactions, observation },
+        { channelId, postId, reactions, observation },
         signedReadStartedAt,
       );
     },
@@ -11673,6 +11674,83 @@ test("a signed reaction list reconciles the receipt while its channel row is unm
   expect(current.queryByRole("button", { name: "Check" })).toBeNull();
   expect(account.addOwnReaction).toHaveBeenCalledOnce();
   expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+});
+
+test("a signed reaction list replaces the old reply reactions in a parked Threads pane", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+  });
+  const source = inboxRow(account);
+  const mine = { ...fixtureReaction(reply.id, "+1"), channelId: design };
+  const peer = {
+    ...fixtureReaction(reply.id, "wave", foreign),
+    channelId: design,
+  };
+  const answer = {
+    ...reply,
+    channelId: design,
+    rootId: source.id,
+    reactions: [mine],
+    reactionObservation: "30",
+  };
+  const threadPage = {
+    kind: "page" as const,
+    root: { ...source, rootId: "", messageSource: undefined },
+    replies: [answer],
+    next: null,
+  };
+  account.readThreadPage.mockImplementation(async ({ cursor }) =>
+    cursor ? { ...threadPage, replies: [] } : threadPage,
+  );
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  account.readPostReactions.mockResolvedValue([mine]);
+  account.removeOwnReaction.mockResolvedValue();
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  async function openReply() {
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    const pane = await screen.findByRole("complementary", { name: "Thread" });
+    const row = (await within(pane).findByText(answer.message)).closest(
+      "article",
+    );
+    if (!row) throw Error("Missing thread reply");
+    return { pane, shown: within(row) };
+  }
+  const { pane, shown } = await openReply();
+  fireEvent.click(
+    await shown.findByRole("button", { name: "Remove reaction :+1:" }),
+  );
+  await shown.findByRole("button", { name: "Check" });
+  expect(shown.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+  fireEvent.click(within(pane).getByRole("button", { name: "Close thread" }));
+  await waitFor(() => expect(pane.isConnected).toBe(false));
+
+  await act(async () => {
+    account.deliverReaction(reply.id, [peer], "32", performance.now(), design);
+    account.notifyChannelHistoryChanged(design, undefined, [
+      channelPostChange(design, answer.id, {
+        ...answer,
+        updateAt: answer.updateAt + 1,
+      }),
+    ]);
+    account.deliverReaction(reply.id, [mine], "31", performance.now(), design);
+  });
+  const reopened = (await openReply()).shown;
+  await reopened.findByRole("button", { name: /^Reaction wave, 1\b/ });
+  expect(reopened.queryByRole("button", { name: /^Reaction \+1,/ })).toBeNull();
+  expect(reopened.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.removeOwnReaction).toHaveBeenCalledOnce();
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(account.readThreadPage.mock.lastCall?.[0]).toMatchObject({
+      cursor: { id: reply.id, createAt: reply.createAt },
+      direction: "down",
+    }),
+  );
 });
 
 test("a cold standard catalog cannot offer an Add shortcut for an owned alias", async () => {

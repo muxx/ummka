@@ -119,6 +119,7 @@ import {
   type ChannelReactionUpdates,
   type ChannelRefreshRequest,
   type ChannelRefreshResult,
+  committedPageReactions,
   refreshChannelHistory,
 } from "./channel-history-refresh.ts";
 import { channelIdentity, readChannelIdentity } from "./channel-identity.ts";
@@ -199,6 +200,7 @@ import {
 import {
   type PostReactionAddress,
   queueLiveReactionReads,
+  type ReactionPublication,
   type ReactionSnapshot,
 } from "./live-post-reactions.ts";
 import type {
@@ -1265,6 +1267,19 @@ export async function openAccountRestConnection(
     readAndPublishPostReactions,
     accountLifetime.signal,
   );
+  function publishPageReactions(
+    reactions: readonly ReactionPublication[],
+    signedReadStartedAt: number,
+  ) {
+    // A submitted commit can finish after the view that started it closes.
+    if (accountLifetime.signal.aborted) return;
+    for (const reaction of reactions)
+      historyChanges.notifyReaction(
+        accountLifetime.signal,
+        reaction,
+        signedReadStartedAt,
+      );
+  }
   function historyChangesForNotice(changes: readonly CommittedPostChange[]) {
     // Readers get the committed SQLite observations even if REST responses crossed.
     return changes.map((change) => {
@@ -2588,33 +2603,38 @@ export async function openAccountRestConnection(
                 stored.channelMentionSnapshots,
               ),
             );
-          if (
+          const superseded =
             stored.kind === "superseded" ||
-            (!accepted.has(rootId) && !stored.newerBodies?.[rootId])
-          ) {
-            if (confirmed.length)
-              historyChanges.notify(
-                channelId,
-                signal,
-                historyChangesForNotice(confirmed),
-                undefined,
-                signedReadStartedAt,
-              );
-            throw new PostObservationSuperseded();
-          }
+            (!accepted.has(rootId) && !stored.newerBodies?.[rootId]);
           if (
-            stored.cards.length !== changes.length ||
-            stored.reactions.length !== changes.length ||
-            stored.acknowledgements.length !== changes.length ||
-            (stored.reminders && stored.reminders.length !== changes.length)
+            !superseded &&
+            (stored.cards.length !== changes.length ||
+              stored.reactions.length !== changes.length ||
+              stored.acknowledgements.length !== changes.length ||
+              (stored.reminders &&
+                stored.reminders.length !== changes.length))
           )
             throw new TypeError("Incomplete cached thread observations.");
-          if (!signal?.aborted)
+          if (!superseded && !signal?.aborted)
             publishedEmoji.observePosts(
               [page.root, ...page.replies].filter((post) =>
                 accepted.has(post.id),
               ),
             );
+          if (!superseded || confirmed.length)
+            historyChanges.notify(
+              channelId,
+              signal,
+              historyChangesForNotice(confirmed),
+              undefined,
+              signedReadStartedAt,
+            );
+          if (stored.reactionUpdates)
+            publishPageReactions(
+              committedPageReactions(confirmed, stored.reactionUpdates),
+              signedReadStartedAt,
+            );
+          if (superseded) throw new PostObservationSuperseded();
           const attachObservations = (
             post: typeof page.root,
             index: number,
@@ -2627,25 +2647,6 @@ export async function openAccountRestConnection(
           } & Partial<StoredPostReminder & StoredChannelMentions> => {
             const snapshot = stored.cards[index];
             const reactions = stored.reactions[index];
-            const received = changes[index];
-            const reactionReadStartedAt =
-              reactions && received.kind === "save"
-                ? reactionReadTime(
-                    reactions,
-                    received.reactions,
-                    signedReadStartedAt,
-                  )
-                : undefined;
-            if (
-              reactions &&
-              reactionReadStartedAt !== undefined &&
-              !accountLifetime.signal.aborted
-            )
-              historyChanges.notifyReaction(
-                accountLifetime.signal,
-                { channelId, postId: post.id, ...reactions },
-                reactionReadStartedAt,
-              );
             const winner = stored.newerBodies?.[post.id];
             const current = winner
               ? {
@@ -2674,13 +2675,6 @@ export async function openAccountRestConnection(
                 : undefined,
             };
           };
-          historyChanges.notify(
-            channelId,
-            signal,
-            historyChangesForNotice(confirmed),
-            undefined,
-            signedReadStartedAt,
-          );
           return {
             ...page,
             root: attachObservations(page.root, 0),
@@ -3950,16 +3944,7 @@ export async function openAccountRestConnection(
           );
         },
         publishedEmoji.observePosts,
-        (reactions) => {
-          // A submitted commit can finish after the view that started it closes.
-          if (accountLifetime.signal.aborted) return;
-          for (const reaction of reactions)
-            historyChanges.notifyReaction(
-              accountLifetime.signal,
-              reaction,
-              signedReadStartedAt,
-            );
-        },
+        (reactions) => publishPageReactions(reactions, signedReadStartedAt),
       );
     },
     close() {

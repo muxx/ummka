@@ -5,6 +5,7 @@ import {
   PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import { PostObservationSuperseded } from "./message-anchors.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
 
@@ -235,9 +236,9 @@ test("validates the query before requesting the root", async () => {
     ).rejects.toThrow();
   expect(api.getPostThread).not.toHaveBeenCalled();
 });
-test.each([false, true])(
-  "the signed thread stores complete and unknown reactions (cancelled during commit: %s)",
-  async (cancelled) => {
+test.each(["applied", "cancelled", "superseded"] as const)(
+  "a signed thread publishes committed reaction lists when its page is %s",
+  async (outcome) => {
     const reactor = "u".repeat(26);
     const baseRow = {
       userId: reactor,
@@ -282,14 +283,18 @@ test.each([false, true])(
     });
     const controller = new AbortController();
     const reason = new Error("left thread");
+    const reactionUpdates = { postIds: [idB], observation: "25" };
     vi.mocked(invoke)
       .mockResolvedValueOnce(21)
       .mockResolvedValueOnce(22)
       .mockImplementationOnce(async () => {
-        if (cancelled) controller.abort(reason);
+        if (outcome === "cancelled") controller.abort(reason);
+        if (outcome === "superseded")
+          return { kind: "superseded", confirmed: [idB], reactionUpdates };
         return {
           kind: "thread",
           confirmed: [rootId, idA, idB],
+          reactionUpdates,
           cards: [null, null, null],
           reactions: [
             { reactions: [], observation: "26" },
@@ -310,7 +315,9 @@ test.each([false, true])(
     const notify = vi.fn();
     account.subscribeToChannelHistory(channelId, notify);
     const committed = account.readThreadPage(request, controller.signal);
-    if (cancelled) await expect(committed).rejects.toBe(reason);
+    if (outcome === "cancelled") await expect(committed).rejects.toBe(reason);
+    else if (outcome === "superseded")
+      await expect(committed).rejects.toBeInstanceOf(PostObservationSuperseded);
     else
       await expect(committed).resolves.toMatchObject({
         kind: "page",

@@ -42,6 +42,27 @@ export type ChannelRefreshResult =
 
 export type ChannelReactionUpdates = { postIds: string[]; observation: string };
 
+export function committedPageReactions(
+  changes: readonly ChannelPostChange[],
+  updates: ChannelReactionUpdates,
+): ReactionPublication[] {
+  const updated = new Set(updates.postIds);
+  return changes.flatMap((change) =>
+    change.kind === "save" &&
+    updated.has(change.id) &&
+    change.reactions !== undefined
+      ? [
+          {
+            channelId: change.channelId,
+            postId: change.id,
+            reactions: change.reactions,
+            observation: updates.observation,
+          },
+        ]
+      : [],
+  );
+}
+
 interface ChannelHistoryWriter {
   publishAfterCommit<T>(operation: () => Promise<T>): Promise<T>;
   begin(channelId: string): Promise<number>;
@@ -257,26 +278,8 @@ export async function refreshChannelHistory(
     ) {
       committed?.([]);
     }
-    if (reactionUpdates && publishReactions) {
-      const { postIds, observation } = reactionUpdates;
-      const updated = new Set(postIds);
-      publishReactions(
-        changes.flatMap((change) =>
-          change.kind === "save" &&
-          updated.has(change.id) &&
-          change.reactions !== undefined
-            ? [
-                {
-                  channelId: change.channelId,
-                  postId: change.id,
-                  reactions: change.reactions,
-                  observation,
-                },
-              ]
-            : [],
-        ),
-      );
-    }
+    if (reactionUpdates && publishReactions)
+      publishReactions(committedPageReactions(changes, reactionUpdates));
     if (
       result.kind === "inaccessible" &&
       page.source.kind === "focused" &&
