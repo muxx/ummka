@@ -3,6 +3,11 @@ import { afterEach, expect, test, vi } from "vitest";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import type { ChannelEventNotice } from "../mattermost/account-channel-events.ts";
 import { queueLiveReactionReads } from "../mattermost/live-post-reactions.ts";
+import type { ReadStateCheck } from "../mattermost/native-rest.ts";
+import {
+  projectTeamSidebar,
+  type StoredTeamSidebar,
+} from "../mattermost/team-sidebar.ts";
 import { useAccountPostObserver } from "./use-account-post-observer.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -64,6 +69,84 @@ test.each<ChannelEventNotice>([
     notice,
     expect.any(AbortSignal),
   );
+});
+
+test("an addressed privacy notice refreshes the known team and publishes its signed type", async () => {
+  const { account, observe } = observer();
+  const teamId = "t".repeat(26);
+  const channelId = "c".repeat(26);
+  const userId = "u".repeat(26);
+  const sidebar = (type: "O" | "P"): StoredTeamSidebar => ({
+    data: projectTeamSidebar({
+      teamId,
+      channels: [
+        {
+          channel: {
+            id: channelId,
+            teamId,
+            type,
+            name: "review",
+            displayName: "Review",
+            deleteAt: 0,
+          },
+          membership: { channelId, userId },
+        },
+      ],
+      categories: [],
+    }),
+    selectedChannel: channelId,
+    selection: { kind: "channel", channelId, version: "version" },
+  });
+  const typeOnDisk = sidebar("O");
+  const typeAfterRead = sidebar("P");
+  const readTeamSidebar = vi.fn<WorkspaceConnection["readTeamSidebar"]>();
+  readTeamSidebar
+    .mockResolvedValueOnce(typeOnDisk)
+    .mockResolvedValue(typeAfterRead);
+  const refreshTeamSidebar = vi
+    .fn<WorkspaceConnection["refreshTeamSidebar"]>()
+    .mockResolvedValue(true);
+  Object.assign(account, {
+    lifetime: new AbortController().signal,
+    readTeamSidebar,
+    refreshTeamSidebar,
+  });
+  const publish = vi.fn();
+  const view = { begin: vi.fn(() => publish), denied: vi.fn() };
+  const check = vi.fn<ReadStateCheck>(async (_scope, read, signal) => {
+    await read(signal);
+  });
+  const state = { preferredTeam: "x".repeat(26), check, report: vi.fn() };
+  const { result } = renderHook(() =>
+    useAccountPostObserver(account, session, undefined, state),
+  );
+  result.current.catalog.current = { teamId, view };
+  const [receive, delivery] = observe.mock.calls[0];
+  await receive({ kind: "channelPrivacyChanged", teamId, channelId }, delivery);
+  expect(check).toHaveBeenCalledWith(
+    `team/${teamId}`,
+    expect.any(Function),
+    expect.any(AbortSignal),
+    expect.any(Function),
+    "afterChannelWrites",
+  );
+  expect(refreshTeamSidebar).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    expect.any(AbortSignal),
+  );
+  expect(publish).toHaveBeenCalledExactlyOnceWith(typeAfterRead);
+  await receive(
+    { kind: "channelPrivacyChanged", teamId, channelId: "z".repeat(26) },
+    delivery,
+  );
+  expect(refreshTeamSidebar).toHaveBeenCalledOnce();
+  expect(publish).toHaveBeenCalledOnce();
+  const other = { begin: vi.fn(() => vi.fn()), denied: vi.fn() };
+  result.current.catalog.current = { teamId: state.preferredTeam, view: other };
+  await receive({ kind: "channelPrivacyChanged", teamId, channelId }, delivery);
+  expect(refreshTeamSidebar).toHaveBeenCalledTimes(2);
+  expect(publish).toHaveBeenCalledOnce();
+  expect(other.begin).not.toHaveBeenCalled();
 });
 
 test("finished workspace deliveries detach their listener from a mounted target in older WebViews", async () => {
