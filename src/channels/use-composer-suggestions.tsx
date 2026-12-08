@@ -114,7 +114,7 @@ function inviteRecipient(
   const match = /^[@＠]([\p{L}\p{M}\p{N}._:-]{0,64})$/u.exec(
     before.slice(from),
   );
-  return match && { from, term: match[1] };
+  return match && { from, term: match[1].toLowerCase() };
 }
 
 function sample(

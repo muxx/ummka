@@ -316,23 +316,23 @@ test("invite completes people in and outside the channel without running a comma
   await waitFor(() =>
     expect(labels()).toEqual(["@alice. Алиса", "@orpheus. Орфей"]),
   );
-  typeAt(field, "/invite @orp");
+  typeAt(field, "/invite   @ORP");
   await screen.findByRole("option", { name: "@orpheus. Орфей" });
   fireEvent.keyDown(field, { key: "Enter" });
-  expect(field.value).toBe("/invite @orpheus ");
+  expect(field.value).toBe("/invite   @orpheus ");
   expect(screen.queryByRole("option")).toBeNull();
   expect(mentions.account.searchMentionGroups).not.toHaveBeenCalled();
   expect(commands.read).not.toHaveBeenCalled();
   typeAt(
     field,
-    "/INVITE @alice ＠orpheus ~room",
-    "/INVITE @alice ＠orp".length,
+    "/INVITE   @alice    ＠orpheus ~room",
+    "/INVITE   @alice    ＠orp".length,
   );
   fireEvent.click(
     await screen.findByRole("option", { name: "@orpheus. Орфей" }),
   );
-  expect(field.value).toBe("/INVITE @alice @orpheus ~room");
-  expect(field.selectionStart).toBe("/INVITE @alice @orpheus ".length);
+  expect(field.value).toBe("/INVITE   @alice    @orpheus ~room");
+  expect(field.selectionStart).toBe("/INVITE   @alice    @orpheus ".length);
 });
 
 test("invite yields non-user arguments to command suggestions and ignores a late user search", async () => {
