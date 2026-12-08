@@ -300,6 +300,8 @@ test("the signed thread stores complete and unknown reactions through the histor
     "https://fixture.test",
     reactor,
   );
+  const notify = vi.fn();
+  account.subscribeToChannelHistory(channelId, notify);
   const committed = await account.readThreadPage(request);
   expect(committed).toMatchObject({
     kind: "page",
@@ -323,6 +325,15 @@ test("the signed thread stores complete and unknown reactions through the histor
       },
     ],
   });
+  expect(notify.mock.calls.filter((call) => call[4])).toEqual([
+    [
+      expect.objectContaining({ aborted: false }),
+      undefined,
+      undefined,
+      expect.any(Number),
+      { channelId, postId: idB, reactions: [], observation: "25" },
+    ],
+  ]);
   expect(invoke).toHaveBeenNthCalledWith(2, "begin_channel_history_load", {
     rid: 21,
     channelId,

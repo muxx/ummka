@@ -2626,6 +2626,25 @@ export async function openAccountRestConnection(
             const snapshot = stored.cards[index];
             const reactions = stored.reactions[index];
             const received = changes[index];
+            const reactionReadStartedAt =
+              reactions && received.kind === "save"
+                ? reactionReadTime(
+                    reactions,
+                    received.reactions,
+                    signedReadStartedAt,
+                  )
+                : undefined;
+            const source = signal ?? accountLifetime.signal;
+            if (
+              reactions &&
+              reactionReadStartedAt !== undefined &&
+              !source.aborted
+            )
+              historyChanges.notifyReaction(
+                source,
+                { channelId, postId: post.id, ...reactions },
+                reactionReadStartedAt,
+              );
             const winner = stored.newerBodies?.[post.id];
             const current = winner
               ? {
@@ -2642,14 +2661,7 @@ export async function openAccountRestConnection(
               pendingPostId: stored.pendingPostIds?.[post.id],
               reactions: reactions?.reactions,
               reactionObservation: reactions?.observation,
-              reactionReadStartedAt:
-                reactions && received.kind === "save"
-                  ? reactionReadTime(
-                      reactions,
-                      received.reactions,
-                      signedReadStartedAt,
-                    )
-                  : undefined,
+              reactionReadStartedAt,
               acknowledgements: stored.acknowledgements[index] ?? undefined,
               ...stored.channelMentionSnapshots?.[post.id],
               ...(current.type === "reminder" && stored.reminders?.[index]),

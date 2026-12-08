@@ -58,6 +58,7 @@ type CheckOperation = {
   surface: PostSurface;
   receipt: Pick<Unconfirmed, "action" | "emojiName" | "target" | "check">;
   reading?: boolean;
+  covered?: boolean;
   failed?: "network" | "forbidden";
 };
 type Operation =
@@ -662,7 +663,11 @@ export function usePublishedReactions({
     )
       return;
 
-    const checking = { ...previous, reading: true, failed: undefined };
+    const checking: CheckOperation = {
+      ...previous,
+      reading: true,
+      failed: undefined,
+    };
     const acknowledged = previous.kind === "acknowledged" ? badge : undefined;
     if (acknowledged) {
       acknowledged.recovery = checking;
@@ -678,14 +683,13 @@ export function usePublishedReactions({
     const acknowledgedAtStart = activities.flatMap(({ acknowledged }) =>
       acknowledged ? [acknowledged] : [],
     );
-    try {
-      const value = await previous.receipt.check(active.lifetime.signal);
-      if (!stillChecking()) return;
+    const finishCheck = (
+      covered: readonly AcknowledgedBadge[],
+      message: string,
+    ) => {
       const focused = isCurrent(anchor) && document.activeElement === anchor;
       const row = anchor.closest("article");
-      // This exact list covers the acknowledgements known when the read started.
-      for (const intent of acknowledgedAtStart)
-        removeIntent(active, post.id, intent);
+      for (const intent of covered) removeIntent(active, post.id, intent);
       if (!acknowledged) setOperation(active, post.id);
       dispatchBadge(active, post.id);
       if (focused && row) {
@@ -702,7 +706,14 @@ export function usePublishedReactions({
           (counter ?? row).focus({ preventScroll: true });
         });
       }
-      say(
+      say(message);
+    };
+    try {
+      const value = await previous.receipt.check(active.lifetime.signal);
+      if (!stillChecking()) return;
+      // This exact list covers the acknowledgements known when the read started.
+      finishCheck(
+        acknowledgedAtStart,
         acknowledged || value.own === (previous.receipt.action === "add")
           ? text.found
           : text.missing,
@@ -710,6 +721,10 @@ export function usePublishedReactions({
     } catch (error) {
       if (!stillChecking()) return;
       const issue = readFailure(error);
+      if (acknowledged && checking.covered) {
+        finishCheck([acknowledged], text.found);
+        return;
+      }
       const failed = {
         ...previous,
         failed:
@@ -728,11 +743,11 @@ export function usePublishedReactions({
     if (
       !active ||
       active.account !== account ||
-      !ownsBadge(active, postId, intent) ||
-      intent.recovery?.reading
+      !ownsBadge(active, postId, intent)
     )
       return;
-    removeIntent(active, postId, intent);
+    if (intent.recovery?.reading) intent.recovery.covered = true;
+    else removeIntent(active, postId, intent);
   }
 
   const customEmojiId = useCallback(
