@@ -149,9 +149,11 @@ function inlineNode(
       return bodyText(node.text, clipText);
     case "hashtag":
       return (
-        <PublishedHashtag tag={node.text}>
-          {bodyText(node.text, clipText)}
-        </PublishedHashtag>
+        <PublishedHashtag
+          tag={node.text}
+          mail={node.mail}
+          renderText={clipText ? (text) => bodyText(text, true) : undefined}
+        />
       );
     case "mention":
       return <PublishedMention node={node} locale={locale} />;

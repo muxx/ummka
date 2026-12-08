@@ -17,8 +17,10 @@
 .post-excerpt-label {
   display: contents;
 }
-.post-excerpt-label a {
+.post-excerpt-label :is(a, [data-tooltip], [data-post-timestamp]) {
   position: relative;
+}
+.post-excerpt-label a {
   color: var(--message-link);
 }
 

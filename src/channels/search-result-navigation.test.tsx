@@ -6975,7 +6975,9 @@ test.each(["Mentions", "Saved messages"] as const)(
 
 test("cached Markdown waits for the signed hashtag length on warm startup", async () => {
   resizeWorkspace(1180);
-  const { account } = fixture({ homeHeader: "Тема #four и #longer" });
+  const { account } = fixture({
+    homeHeader: "Тема #four и #длинный-тег-команды-релиза и #test@example.com",
+  });
   const settings = await account.readWorkspaceSettings();
   const server = settings.server;
   let finish!: (value: boolean) => void;
@@ -6990,14 +6992,18 @@ test("cached Markdown waits for the signed hashtag length on warm startup", asyn
       }),
   );
   await screen.findByRole("button", { name: /About this channel · Тема/ });
-  expect(screen.queryByRole("link", { name: /#four|#longer/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: /^#/ })).toBeNull();
+  const mail = () =>
+    screen.getByRole("link", { name: "test@example.com" }).getAttribute("href");
+  expect(mail()).toBe("mailto:test@example.com");
   account.readWorkspaceSettings.mockResolvedValue({
     ...settings,
-    server: { ...server, minimumHashtagLength: 5 },
+    server: { ...server, minimumHashtagLength: 20 },
   });
   await act(async () => finish(true));
-  await screen.findByRole("link", { name: "#longer" });
+  await screen.findByRole("link", { name: "#длинный-тег-команды-релиза" });
   expect(screen.queryByRole("link", { name: "#four" })).toBeNull();
+  expect(mail()).toBe("mailto:test@example.com");
   expect(account.readPostSearchPage).not.toHaveBeenCalled();
 });
 

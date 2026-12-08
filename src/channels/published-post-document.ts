@@ -19,7 +19,7 @@ type Destination = ReturnType<typeof publishedLinkTarget>;
 export type PublishedInline =
   | { kind: "text" | "code"; text: string }
   | { kind: "emoji"; name: string; text: string }
-  | { kind: "hashtag"; text: string }
+  | { kind: "hashtag"; text: string; mail?: string }
   | { kind: "mention"; handle: string; text: string }
   | { kind: "imageDescription"; text: string; target: Destination }
   | { kind: "linkLabel"; children: PublishedInline[]; target: Destination }
@@ -196,8 +196,11 @@ function appendAuthoredText(
         !inQuotedEmail(index) &&
         !continues(start, text)
       ) {
+        if (start > source.length) {
+          nodes.push({ kind: "hashtag", text, mail: emailSuffix });
+          return true;
+        }
         nodes.push({ kind: "hashtag", text });
-        if (start > source.length) return true;
       } else append(source.slice(index, start));
       continue;
     }

@@ -616,7 +616,15 @@ test("a bare email prefixed with a hash is one search term in published text", (
   ]) {
     const tag = "#" + address;
     expect(doc("See " + tag + ".")).toEqual([
-      paragraph(text("See "), { kind: "hashtag", text: tag }, text(".")),
+      paragraph(
+        text("See "),
+        {
+          kind: "hashtag",
+          text: tag,
+          ...(address.includes("example.com") ? { mail: address } : {}),
+        },
+        text("."),
+      ),
     ]);
     expect(publishedHeadingDocument("See " + tag + ".")).toEqual([
       text("See "),

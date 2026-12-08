@@ -66,7 +66,11 @@ export function PublishedCompactText({
       );
     } else if (hashtagLinks && run.token?.kind === "hashtag") {
       child = (
-        <PublishedHashtag tag={run.token.text}>{run.text}</PublishedHashtag>
+        <PublishedHashtag
+          tag={run.token.text}
+          text={run.text}
+          mail={interactive ? run.token.mail : undefined}
+        />
       );
     } else if (resolveMentions && run.token?.kind === "mention") {
       child = interactive ? (

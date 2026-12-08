@@ -21,6 +21,7 @@ export function PostExcerptAction({
   children: ReactNode;
 }) {
   const label = useId();
+  const action = useId();
   return (
     <div
       className={`post-excerpt-row ${className}`}
@@ -29,6 +30,7 @@ export function PostExcerptAction({
     >
       <button
         type="button"
+        id={action}
         className="post-excerpt-action"
         data-collection-post={search ? undefined : postId}
         data-search-result={search ? postId : undefined}
@@ -41,9 +43,9 @@ export function PostExcerptAction({
           if (!disabled) open(event.currentTarget);
         }}
       />
-      <span className="post-excerpt-label" id={label}>
+      <label className="post-excerpt-label" id={label} htmlFor={action}>
         {children}
-      </span>
+      </label>
     </div>
   );
 }
