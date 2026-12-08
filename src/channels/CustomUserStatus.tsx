@@ -7,6 +7,12 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { StatusPerson } from "../mattermost/custom-user-status.ts";
+import {
+  type Calendar,
+  dayStart,
+  statusCalendar,
+  statusDay,
+} from "../mattermost/status-calendar.ts";
 import mattermostEmoji from "./assets/mattermost.png";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
@@ -53,53 +59,6 @@ function watchTime(expiry: number, listener: () => void) {
   };
 }
 
-type Calendar = {
-  formatter: Intl.DateTimeFormat;
-  day?: { startedAt: number; endsAt: number; checkedAt: number };
-};
-const calendars = new Map<string | undefined, Calendar>();
-
-function statusCalendar(timeZone: string | undefined) {
-  let calendar = calendars.get(timeZone);
-  if (!calendar) {
-    calendar = {
-      formatter: new Intl.DateTimeFormat("en-US", {
-        year: "numeric",
-        month: "numeric",
-        day: "numeric",
-        timeZone,
-      }),
-    };
-    calendars.set(timeZone, calendar);
-  }
-  return calendar;
-}
-
-function dayStart(calendar: Calendar, at: number) {
-  const { year, month, day } = Object.fromEntries(
-    calendar.formatter
-      .formatToParts(at)
-      .map(({ type, value }) => [type, Number(value)]),
-  );
-  return Date.UTC(year, month - 1, day);
-}
-
-function statusDay(calendar: Calendar, now: number) {
-  const cached = calendar.day;
-  if (cached && now >= cached.checkedAt && now < cached.endsAt) return cached;
-  const start = dayStart(calendar, now);
-  let earlier = now;
-  let later = now + 2 * dayMillis;
-  // Find the first instant of the next local date, including skipped midnights.
-  while (later - earlier > 1) {
-    const middle = Math.floor((earlier + later) / 2);
-    if (dayStart(calendar, middle) === start) earlier = middle;
-    else later = middle;
-  }
-  calendar.day = { startedAt: start, endsAt: later, checkedAt: now };
-  return calendar.day;
-}
-
 function statusExpiry(
   expiry: number,
   today: number,
@@ -135,6 +94,24 @@ function statusExpiry(
           timeZone,
         }).format(expiry);
   return language === "ru" ? `До ${date}, ${time}` : `Until ${date} at ${time}`;
+}
+
+export function statusExpiryLabel(
+  expiry: number,
+  now: number,
+  language: EntryLanguage,
+  timeZone: string,
+  hourCycle?: "h12" | "h23",
+) {
+  const calendar = statusCalendar(timeZone);
+  return statusExpiry(
+    expiry,
+    statusDay(calendar, now).startedAt,
+    calendar,
+    language,
+    timeZone,
+    hourCycle,
+  );
 }
 
 export function useCustomUserStatus(
@@ -187,7 +164,7 @@ export function useCustomUserStatus(
 
 type VisibleStatus = ReturnType<typeof useCustomUserStatus>;
 
-function StatusEmoji({ name }: { name: string }) {
+export function StatusEmoji({ name }: { name: string }) {
   if (name.toLowerCase() === "mattermost")
     return (
       <img

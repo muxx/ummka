@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { Configuration } from "../../vendor/mattermost/index.js";
+import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
 import {
   readOwnCustomStatus,
   writeOwnCustomStatus,
@@ -112,4 +112,49 @@ test("accepts a text-only status with the canonical zero time and rejects an emp
     writeOwnCustomStatus(config, { ...status, duration: "one_hour" }),
   ).rejects.toThrow();
   expect(fetchApi).toHaveBeenCalledOnce();
+});
+
+test("identifies a removed custom emoji from Mattermost's refusal", async () => {
+  const config = new Configuration({
+    basePath,
+    fetchApi: async () =>
+      Response.json(
+        {
+          id: "api.custom_status.set_custom_statuses.emoji_not_found",
+          status_code: 400,
+        },
+        { status: 400 },
+      ),
+  });
+  await expect(
+    writeOwnCustomStatus(config, { emoji: "removed", text: "Focus" }),
+  ).rejects.toMatchObject({ reason: "emoji" });
+});
+
+test("only confirmed Mattermost errors classify a write as refused or disabled", async () => {
+  for (const [status, code, reason] of [
+    [403, "api.user.refused", "refused"],
+    [501, "api.custom_status.disabled", "disabled"],
+    [501, "gateway.other", undefined],
+  ] as const) {
+    const config = new Configuration({
+      basePath,
+      fetchApi: async () =>
+        Response.json({ status_code: status, id: code }, { status }),
+    });
+    const result = await writeOwnCustomStatus(config, null).catch(
+      (error: unknown) => error,
+    );
+    expect(result).toBeInstanceOf(ResponseError);
+    expect((result as { reason?: string }).reason).toBe(reason);
+  }
+  const config = new Configuration({
+    basePath,
+    fetchApi: async () => new Response("<html>timeout</html>", { status: 408 }),
+  });
+  const result = await writeOwnCustomStatus(config, null).catch(
+    (error: unknown) => error,
+  );
+  expect(result).toBeInstanceOf(ResponseError);
+  expect(result).not.toHaveProperty("reason");
 });

@@ -248,6 +248,7 @@ import {
 } from "./own-channel-membership.ts";
 import {
   readOwnCustomStatus,
+  StatusWriteRefusal,
   writeOwnCustomStatus,
 } from "./own-custom-status.ts";
 import {
@@ -275,6 +276,7 @@ import { readPostEditHistory } from "./post-edit-history.ts";
 import { readPrivateConversationRoster } from "./private-conversation-roster.ts";
 import { publishedCustomEmojiIds } from "./published-custom-emoji.ts";
 import { reconcileReadScopes } from "./read-reconciliation.ts";
+import { recentCustomStatuses } from "./recent-custom-statuses.ts";
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
 import {
@@ -3051,6 +3053,14 @@ export async function openAccountRestConnection(
     readPostDestination(postId: string, signal?: AbortSignal) {
       return readWhileOpen(() => readPostDestination(posts, postId, signal));
     },
+    readRecentCustomStatuses(signal?: AbortSignal) {
+      return withAccountLifetime(async (active) => {
+        const preferences = await readOwnPreferences(config, userId, {
+          signal: active,
+        });
+        return recentCustomStatuses(preferences);
+      }, signal);
+    },
     readOwnCustomStatus(signal?: AbortSignal) {
       return withAccountLifetime(async (active) => {
         const result = await readStatusPeople(
@@ -3065,10 +3075,23 @@ export async function openAccountRestConnection(
       value: UpdateUserCustomStatusRequest | null,
       signal?: AbortSignal,
     ) {
-      return withAccountLifetime(
-        (active) => writeOwnCustomStatus(config, value, active),
-        signal,
-      );
+      return withAccountLifetime(async (active) => {
+        try {
+          await writeOwnCustomStatus(config, value, active);
+        } catch (error) {
+          if (
+            error instanceof StatusWriteRefusal &&
+            error.reason === "disabled"
+          ) {
+            latestPolicyRead = undefined;
+            liveServerSettings = {
+              ...liveServerSettings,
+              customUserStatusesEnabled: false,
+            };
+          }
+          throw error;
+        }
+      }, signal);
     },
     patchOwnProfileFields(changes: OwnProfilePatch, signal?: AbortSignal) {
       return withAccountLifetime(

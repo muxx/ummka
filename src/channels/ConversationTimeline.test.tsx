@@ -772,11 +772,7 @@ function TimelineFeedback({ children }: PropsWithChildren) {
   return (
     <PostActionScope value={scope}>
       {children}
-      <WorkspaceFeedback
-        notice={notice}
-        announcement={announcement}
-        hidden={false}
-      />
+      <WorkspaceFeedback notice={notice} announcement={announcement} />
     </PostActionScope>
   );
 }

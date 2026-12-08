@@ -1,0 +1,133 @@
+.own-status-fields {
+  align-content: start;
+  gap: 12px;
+}
+.own-status-fields > label:first-child {
+  margin-bottom: -7px;
+}
+.own-status-input {
+  min-block-size: 44px;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  border: 1px solid var(--field-border);
+  background: var(--canvas);
+  border-radius: 6px;
+  overflow: hidden;
+}
+:root[data-keyboard-navigation] .own-status-input:focus-within {
+  outline: 2px solid var(--keyboard-focus);
+  outline-offset: -1px;
+}
+.own-status-input > button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 1.2rem;
+}
+.own-status-input > button:first-child {
+  width: 42px;
+  border-inline-end: 1px solid var(--divider);
+}
+.own-status-input button[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1px var(--error);
+}
+.own-status-input button:hover,
+.own-status-choice:hover {
+  background: var(--surface);
+}
+.own-status-input svg,
+.own-status-choice img {
+  width: 20px;
+  height: 20px;
+}
+.own-status-fields .own-status-input input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+}
+.own-status-group {
+  display: grid;
+  gap: 1px;
+}
+.own-status-group h3 {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.own-status-choice {
+  display: flex;
+  min-width: 0;
+  min-height: 40px;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  font-size: 0.875rem;
+}
+.own-status-choice > span:first-child {
+  width: 22px;
+  text-align: center;
+}
+.own-status-choice > span:nth-child(2) {
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.own-status-choice small,
+.own-status-fields > small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.own-status-clear {
+  margin-inline-end: auto;
+}
+.own-status-editor .own-profile-actions {
+  flex-wrap: wrap;
+}
+.own-status-editor button:disabled {
+  opacity: 0.55;
+}
+.own-status-editor[data-platform] .own-status-input > button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.own-status-editor[data-platform] .own-status-input > button:first-child {
+  width: 46px;
+}
+.own-status-editor[data-platform] .own-status-choice {
+  min-height: 48px;
+}
+
+.own-status-fields > label:first-child {
+  margin-bottom: -9px;
+}
+.own-status-fields > small {
+  line-height: 1.45;
+}
+.own-status-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.own-status-card .custom-user-status-detail {
+  flex: 1;
+  min-width: 0;
+}
+.own-status-card .text-action {
+  flex: none;
+}

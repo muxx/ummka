@@ -11,8 +11,20 @@ import {
   isStatusEmojiName,
 } from "./custom-user-status.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import { readMutationRefusal } from "./mutation-error.ts";
 
-const statusDurations = [
+export class StatusWriteRefusal extends ResponseError {
+  readonly reason: "emoji" | "disabled" | "refused";
+  constructor(response: Response, reason: "emoji" | "disabled" | "refused") {
+    super(response, "Mattermost declined the custom status change.");
+    this.reason = reason;
+  }
+}
+
+export type OwnCustomStatus = NonNullable<
+  ReturnType<typeof decodeCustomUserStatus>
+>;
+export const statusDurations = [
   "",
   "thirty_minutes",
   "one_hour",
@@ -21,6 +33,8 @@ const statusDurations = [
   "this_week",
   "date_and_time",
 ] as const;
+
+export type StatusDuration = (typeof statusDurations)[number];
 
 async function releaseStatusError(error: unknown): Promise<never> {
   if (error instanceof ResponseError) await releaseErrorBody(error);
@@ -88,7 +102,30 @@ export async function writeOwnCustomStatus(
         { signal },
       )
     : api.unsetUserCustomStatus({ userId: "me" }, { signal })
-  ).catch(releaseStatusError);
+  ).catch(async (error: unknown) => {
+    if (error instanceof ResponseError) {
+      const { response } = error;
+      const status = response.status;
+      if (
+        ((status >= 400 && status < 500 && status !== 401) || status === 501) &&
+        response.headers.get("content-type")?.includes("application/json")
+      ) {
+        const refusal = await readMutationRefusal(response);
+        if (refusal) {
+          if (status === 501 && refusal.code === "api.custom_status.disabled")
+            throw new StatusWriteRefusal(response, "disabled");
+          if (
+            status === 400 &&
+            refusal.code ===
+              "api.custom_status.set_custom_statuses.emoji_not_found"
+          )
+            throw new StatusWriteRefusal(response, "emoji");
+          if (status < 500) throw new StatusWriteRefusal(response, "refused");
+        }
+      }
+    }
+    return releaseStatusError(error);
+  });
   signal?.throwIfAborted();
   if (receipt.status !== "OK")
     throw TypeError("Unexpected custom status confirmation.");

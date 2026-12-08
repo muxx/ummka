@@ -62,7 +62,7 @@ Review the real entry point in Android, iPhone and narrow desktop prototype mode
 
 ## Interaction and motion
 
-- For background notices, keep an empty polite status region in the accessibility tree before the result arrives. Update its text in place and preserve focus in the current field.
+- For background notices, keep an empty polite status region in the accessibility tree before the result arrives. Update its text in place and preserve focus in the current field. If a native modal covers the notice, present the result in the active surface or defer both its announcement and its timeout until the workspace is visible again. An account operation can finish after a team switch. Show its result in the active team on that account.
 - A link to a post brings its surrounding messages into view and briefly marks the target. Opening a thread from a message moves focus to its reply field on desktop and to its heading on a phone. Arrow keys in a list of threads change the open thread while focus stays in the list. Closing a thread restores focus to the opener, marks it briefly and preserves its position.
 - Make message actions reachable by pointer, keyboard and touch. Give icon buttons accessible names. Use visible keyboard focus and follow the platform’s Back and dismissal conventions.
 - On devices with a hovering pointer, show the hand over enabled checkboxes, radio buttons and their actionable labels. Disabled controls and their labels use the regular arrow. Keep the platform cursor for editable text and affordances such as dragging and resizing.

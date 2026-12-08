@@ -57,6 +57,7 @@ export function ProfileCard({
   readerZone,
   className,
   body,
+  statusAction,
   children,
 }: {
   name?: string;
@@ -73,6 +74,7 @@ export function ProfileCard({
   readerZone?: string;
   className?: string;
   body?: Ref<HTMLDivElement>;
+  statusAction?: ReactNode;
   children: ReactNode;
 }) {
   const text = labels[language];
@@ -144,7 +146,16 @@ export function ProfileCard({
         </div>
       </div>
       <div className="profile-card-details">
-        {name && <CustomStatusDetail person={profile} language={language} />}
+        {statusAction ? (
+          <div className="own-status-card">
+            {name && (
+              <CustomStatusDetail person={profile} language={language} />
+            )}
+            {statusAction}
+          </div>
+        ) : (
+          name && <CustomStatusDetail person={profile} language={language} />
+        )}
         {lastActiveTime && (
           <p className="profile-card-last-active">
             {lastSeen && (

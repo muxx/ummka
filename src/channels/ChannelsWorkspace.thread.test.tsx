@@ -828,6 +828,7 @@ function mount(
       user: reactionPreferences(options.quickReactions),
       userReadFailed: false,
       reloadUser: vi.fn(),
+      disableCustomStatuses: vi.fn(),
       retry: vi.fn(),
     },
   };

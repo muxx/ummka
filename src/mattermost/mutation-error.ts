@@ -17,6 +17,29 @@ type Failure =
   | { kind: "unauthorized" }
   | { kind: "unconfirmed" };
 
+export async function readMutationRefusal(
+  response: Response,
+): Promise<MutationRefusal | null> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return null;
+  }
+  const appError = AppErrorFromJSON(body);
+  if (
+    appError?.statusCode !== response.status ||
+    typeof appError.id !== "string" ||
+    !appError.id.trim()
+  )
+    return null;
+  return {
+    status: response.status,
+    code: appError.id,
+    message: typeof appError.message === "string" ? appError.message : null,
+  };
+}
+
 /** Only a matching Mattermost 4xx error confirms that the server refused the mutation. */
 export async function mutationFailure(error: unknown): Promise<Failure> {
   if (error instanceof ResponseError) {
@@ -29,27 +52,8 @@ export async function mutationFailure(error: unknown): Promise<Failure> {
       void response.body?.cancel().catch(() => {});
       return { kind: response.status === 401 ? "unauthorized" : "unconfirmed" };
     }
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      return { kind: "unconfirmed" };
-    }
-    const appError = AppErrorFromJSON(body);
-    if (
-      appError?.statusCode !== response.status ||
-      typeof appError.id !== "string" ||
-      !appError.id.trim()
-    )
-      return { kind: "unconfirmed" };
-    return {
-      kind: "refused",
-      refusal: {
-        status: response.status,
-        code: appError.id,
-        message: typeof appError.message === "string" ? appError.message : null,
-      },
-    };
+    const refusal = await readMutationRefusal(response);
+    return refusal ? { kind: "refused", refusal } : { kind: "unconfirmed" };
   }
   if (error instanceof FetchError && error.cause instanceof Error) {
     const reason = error.cause.cause;

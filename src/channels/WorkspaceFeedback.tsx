@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 
@@ -14,6 +15,7 @@ type FeedbackOptions = {
   check?: boolean;
   tone: "error" | "success" | "info";
   announcementOnly?: boolean;
+  scope?: "account";
   route?: string;
 };
 
@@ -37,6 +39,57 @@ type FeedbackState = {
 };
 const emptyFeedback: FeedbackState = { notice: null, announcement: null };
 
+function createAccountNotice(lifetime?: AbortSignal) {
+  let current: FeedbackMessage | null = null;
+  const listeners = new Set<() => void>();
+  function publish(value: FeedbackMessage | null) {
+    current = value;
+    for (const listener of listeners) listener();
+  }
+  lifetime?.addEventListener("abort", () => publish(null), { once: true });
+  return {
+    get: () => current,
+    publish,
+    expire(value: FeedbackMessage) {
+      if (value === current) publish({ ...value, shown: false });
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+const accountNotices = new WeakMap<
+  object,
+  ReturnType<typeof createAccountNotice>
+>();
+function noticeFor(account: FeedbackOwner["account"]) {
+  const key = account.lifetime ?? account;
+  let notice = accountNotices.get(key);
+  if (!notice) {
+    notice = createAccountNotice(account.lifetime);
+    accountNotices.set(key, notice);
+  }
+  return notice;
+}
+let nextSequence = 0;
+
+function watchDialogs(update: () => void) {
+  const observer = new MutationObserver(update);
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ["open"],
+  });
+  return () => observer.disconnect();
+}
+
+const ignoreDialogs = () => () => {};
+const hasDialog = () => Boolean(document.querySelector("dialog[open]"));
+
 function useExpiry(
   message: FeedbackMessage | null,
   expire: (message: FeedbackMessage) => void,
@@ -54,9 +107,12 @@ function useExpiry(
 export function useWorkspaceFeedback(
   account: FeedbackOwner["account"],
   teamId: string,
+  hidden = false,
 ) {
   const owner = useMemo(() => ({ account, teamId }), [account, teamId]);
   const active = useRef<typeof owner | null>(null);
+  const shared = useMemo(() => noticeFor(account), [account]);
+  const accountNotice = useSyncExternalStore(shared.subscribe, shared.get);
   const activeRoutes = useRef<readonly string[]>([]);
   const [state, setState] = useState(emptyFeedback);
   const notice = state.notice?.owner === owner ? state.notice : null;
@@ -71,8 +127,22 @@ export function useWorkspaceFeedback(
           : current,
     );
   }, []);
+  const dialogOpen = useSyncExternalStore(
+    accountNotice?.shown ? watchDialogs : ignoreDialogs,
+    () => Boolean(accountNotice?.shown && hasDialog()),
+  );
+  const showAccount =
+    accountNotice?.shown &&
+    !hidden &&
+    !dialogOpen &&
+    !(notice?.shown && notice.options.tone === "error");
+  const visibleAccount = useRef<FeedbackMessage | null>(null);
+  useLayoutEffect(() => {
+    visibleAccount.current = showAccount ? accountNotice : null;
+  }, [showAccount, accountNotice]);
   useExpiry(notice, expire);
   useExpiry(announcement, expire);
+  useExpiry(showAccount ? accountNotice : null, shared.expire);
   useLayoutEffect(() => {
     active.current = owner;
     const clear = () => setState(emptyFeedback);
@@ -85,34 +155,47 @@ export function useWorkspaceFeedback(
 
   const report = useCallback<ReportWorkspaceFeedback>(
     (message, options) => {
+      if (owner.account.lifetime?.aborted) return;
+      const next = {
+        owner,
+        message,
+        sequence: ++nextSequence,
+        options,
+        shown: true,
+      };
+      if (options.scope === "account") {
+        shared.publish(next);
+        return;
+      }
       if (
         active.current !== owner ||
-        owner.account.lifetime?.aborted ||
         (options.route !== undefined &&
           !activeRoutes.current.includes(options.route))
       )
         return;
+      // A newer confirmation may replace an already visible account notice.
+      // An error takes priority temporarily and the status result resumes after it.
+      const accountError = visibleAccount.current?.options.tone === "error";
+      if (
+        !options.announcementOnly &&
+        options.tone !== "error" &&
+        visibleAccount.current &&
+        !accountError
+      )
+        shared.expire(visibleAccount.current);
       setState((current) => {
         const keepError =
-          current.notice?.owner === owner &&
-          current.notice.shown &&
-          current.notice.options.tone === "error" &&
-          options.tone !== "error";
+          options.tone !== "error" &&
+          (accountError ||
+            (current.notice?.owner === owner &&
+              current.notice.shown &&
+              current.notice.options.tone === "error"));
         const slot =
           options.announcementOnly || keepError ? "announcement" : "notice";
-        return {
-          ...current,
-          [slot]: {
-            owner,
-            message,
-            sequence: (current[slot]?.sequence ?? 0) + 1,
-            options,
-            shown: true,
-          },
-        };
+        return { ...current, [slot]: next };
       });
     },
-    [owner],
+    [owner, shared],
   );
   const setActiveRoutes = useCallback((routes: readonly string[]) => {
     activeRoutes.current = routes;
@@ -130,27 +213,36 @@ export function useWorkspaceFeedback(
     });
   }, []);
 
-  return { notice, announcement, report, setActiveRoutes };
+  return {
+    notice: hidden
+      ? null
+      : showAccount
+        ? accountNotice
+        : dialogOpen && !notice?.shown
+          ? null
+          : (notice ?? accountNotice),
+    announcement: hidden ? null : announcement,
+    report,
+    setActiveRoutes,
+  };
 }
 
 export function WorkspaceFeedback({
   notice,
   announcement,
-  hidden,
 }: {
   notice: FeedbackMessage | null;
   announcement: FeedbackMessage | null;
-  hidden: boolean;
 }) {
   return (
     <>
       <div role="status" aria-atomic="true" className="workspace-announcement">
-        {!hidden && announcement && (
+        {announcement && (
           <span key={announcement.sequence}>{announcement.message}</span>
         )}
       </div>
       <div role="status" aria-atomic="true">
-        {!hidden && notice && (
+        {notice && (
           <FeedbackNotice key={notice.sequence} shown={notice.shown}>
             {notice.options.check && (
               <svg

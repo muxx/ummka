@@ -630,3 +630,33 @@ test("a late forbidden server refresh cannot hide a retired session", async () =
   });
   expect(result.current.server).toEqual({ value: null, status: "session" });
 });
+
+test("a confirmed disable hides custom status while account policy refreshes and a new signed snapshot can restore it", async () => {
+  const initial = snapshot("always_on", true);
+  const enabled = {
+    ...initial,
+    server: { ...initial.server, customUserStatusesEnabled: true },
+  };
+  const disabled = {
+    ...initial,
+    server: { ...initial.server, customUserStatusesEnabled: false },
+  };
+  const account = signedAccount(enabled);
+  const { result } = renderHook(() => useAccountPolicy(account, true));
+  await waitFor(() =>
+    expect(result.current.server.value?.customUserStatusesEnabled).toBe(true),
+  );
+  const refresh = deferred<boolean>();
+  account.refreshWorkspaceServerPolicy.mockReturnValue(refresh.promise);
+  account.readWorkspaceSettings.mockResolvedValue(disabled);
+  act(() => result.current.disableCustomStatuses());
+  expect(result.current.server.value?.customUserStatusesEnabled).toBe(false);
+  await waitFor(() =>
+    expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(2),
+  );
+  account.readWorkspaceSettings.mockResolvedValue(enabled);
+  await act(async () => refresh.resolve(true));
+  await waitFor(() =>
+    expect(result.current.server.value?.customUserStatusesEnabled).toBe(true),
+  );
+});

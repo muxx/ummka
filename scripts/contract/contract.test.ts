@@ -4235,13 +4235,23 @@ test("channel archive and restore use only their channel ID and an empty body", 
   }
 });
 
-test("only the signed GET of the current join request treats an empty 404 as data", () => {
+test("scopes special error handling to own status mutations and an empty join request", () => {
   const marked = catalog.filter(
     (operation) => operation.errorBody !== undefined,
   );
   assert.deepEqual(
     marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
     [
+      [
+        "PUT",
+        "/api/v4/users/{user_id}/status/custom",
+        "confirmMutationRefusal",
+      ],
+      [
+        "DELETE",
+        "/api/v4/users/{user_id}/status/custom",
+        "confirmMutationRefusal",
+      ],
       [
         "GET",
         "/api/v4/channels/{channel_id}/join_request",

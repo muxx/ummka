@@ -349,7 +349,8 @@
     "body": "json",
     "profileWrite": true,
     "selfOnly": true,
-    "noQuery": true
+    "noQuery": true,
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "status.yaml",
@@ -358,7 +359,8 @@
     "id": "UnsetUserCustomStatus",
     "profileWrite": true,
     "selfOnly": true,
-    "noQuery": true
+    "noQuery": true,
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "users.yaml",

@@ -3772,6 +3772,9 @@ export function webviewServers(
           "presence-back",
           "account-notifications-start",
           "account-notifications-finish",
+          "custom-status-start",
+          "custom-status-suggestion",
+          "custom-status-finish",
           "own-profile-start",
           "own-profile-finish",
           "own-profile-ime",
@@ -3915,6 +3918,17 @@ export function webviewServers(
         delete liveVisibility.accountNotifications;
       }
       visits.push(step);
+    } else if (
+      step === "custom-status-start" ||
+      step === "custom-status-finish"
+    ) {
+      assert(!visits.includes(step));
+      assert.equal(
+        Boolean(liveVisibility.customStatusActive),
+        step === "custom-status-finish",
+      );
+      liveVisibility.customStatusActive = step === "custom-status-start";
+      visits.push(step);
     } else if (step === "own-profile-start" || step === "own-profile-finish") {
       assert(!visits.includes(step));
       assert.equal(
@@ -3922,6 +3936,25 @@ export function webviewServers(
         step === "own-profile-finish",
       );
       liveVisibility.ownProfileActive = step === "own-profile-start";
+      visits.push(step);
+    } else if (step === "custom-status-suggestion") {
+      const tap = tapAndroid;
+      const verify = assertAndroidIme;
+      const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+      assert(
+        tap &&
+          verify &&
+          point &&
+          liveVisibility.customStatusActive &&
+          !visits.includes(step),
+      );
+      if (
+        !(await press(async () => {
+          await tap(Number(point[1]), Number(point[2]));
+          await verify(false, "after tapping a custom status suggestion");
+        }))
+      )
+        return;
       visits.push(step);
     } else if (step === "own-profile-ime") {
       const ime = androidIme;
@@ -4968,6 +5001,13 @@ export function webviewServers(
         "ping-body",
       ];
       expected.push(
+        "custom-status-start",
+        ...(platform === "android" ? ["custom-status-suggestion"] : []),
+        "custom-status-finish",
+        "live-own-status-put",
+        "live-own-status-clear",
+        ...Array.from({ length: 5 }, () => "live-own-status-read"),
+        ...Array.from({ length: 2 }, () => "live-own-status-recent"),
         "account-notifications-start",
         "account-notifications-finish",
         "live-notification-write",
