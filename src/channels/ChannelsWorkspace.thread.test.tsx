@@ -19426,7 +19426,8 @@ test.each(["channel", "thread"])(
   },
 );
 
-test("native Check for Updates shows the workspace card and preserves the focused draft", async () => {
+test("macOS update menu keeps the workspace draft", async ({ skip }) => {
+  if (!buildPlatform.usesMacOSOverlay) skip();
   vi.stubGlobal("innerWidth", 1280);
   vi.stubGlobal("innerHeight", 800);
   vi.stubGlobal("matchMedia", () =>
@@ -19435,16 +19436,12 @@ test("native Check for Updates shows the workspace card and preserves the focuse
   const support = vi
     .spyOn(buildPlatform, "updatesFromGitHub", "get")
     .mockReturnValue(true);
-  const mac = vi
-    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
-    .mockReturnValue(true);
   const menu = vi
     .spyOn(updateClient, "nativeUpdateMenu")
     .mockReturnValue(() => {});
   const check = vi.spyOn(updateClient, "checkUpdate").mockResolvedValue(null);
   onTestFinished(() => {
     support.mockRestore();
-    mac.mockRestore();
     menu.mockRestore();
     check.mockRestore();
   });

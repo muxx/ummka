@@ -1,6 +1,6 @@
 use super::{ExportError, destination::PickedFile};
+use crate::linux_file_dialog::{FileDialogOwner, destroy_dialog};
 use gtk::{glib, prelude::*};
-use std::{cell::RefCell, collections::HashSet};
 use tauri::{Runtime, Window};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -35,8 +35,7 @@ async fn pick(parent: &gtk::Window, name: Option<String>, cancel: &CancellationT
         response = dialog.run_future() => response == gtk::ResponseType::Accept,
     };
     let path = dialog.filename();
-    dialog.hide();
-    dialog.close();
+    destroy_dialog(&dialog);
     if !accepted {
         return Ok(None);
     }
@@ -77,12 +76,9 @@ async fn confirm_replacement(
         () = cancel.cancelled() => false,
         response = dialog.run_future() => response == gtk::ResponseType::Accept,
     };
-    dialog.hide();
-    dialog.close();
+    destroy_dialog(&dialog);
     replace
 }
-
-thread_local! { static ACTIVE: RefCell<HashSet<String>> = RefCell::new(HashSet::new()); }
 
 pub(super) async fn choose<R: Runtime>(
     window: Window<R>,
@@ -98,17 +94,16 @@ pub(super) async fn choose<R: Runtime>(
                 let _ = send.send(Err(ExportError::Dialog));
                 return;
             };
-            let label = owner.label().to_owned();
-            if !ACTIVE.with_borrow_mut(|active| active.insert(label.clone())) {
+            let Some(reservation) = FileDialogOwner::reserve(parent.upcast_ref()) else {
                 let _ = send.send(Err(ExportError::Busy));
                 return;
-            }
+            };
             let stop = lifetime.clone();
             let handler = parent.connect_destroy(move |_| stop.cancel());
             glib::MainContext::default().spawn_local(async move {
                 let result = pick(parent.upcast_ref(), name, &lifetime).await;
                 parent.disconnect(handler);
-                ACTIVE.with_borrow_mut(|active| active.remove(&label));
+                drop(reservation);
                 let _ = send.send(result);
             });
         })

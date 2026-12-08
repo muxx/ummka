@@ -10,8 +10,13 @@ use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
 pub(crate) mod file_drop;
+#[cfg(all(test, target_os = "linux"))]
+mod linux_checks;
 #[cfg(target_os = "macos")]
 #[path = "picker/macos.rs"]
+mod platform;
+#[cfg(target_os = "linux")]
+#[path = "picker/linux.rs"]
 mod platform;
 #[cfg(target_os = "android")]
 #[path = "picker/android.rs"]
@@ -23,9 +28,15 @@ pub(crate) mod android_check;
 #[cfg(all(target_os = "macos", feature = "webview-check"))]
 pub(crate) mod mac_check;
 
-#[cfg(feature = "webview-check")]
+#[cfg(all(
+    feature = "webview-check",
+    any(target_os = "macos", target_os = "android")
+))]
 pub(crate) mod bridge_check;
-#[cfg(feature = "webview-check")]
+#[cfg(all(
+    feature = "webview-check",
+    any(target_os = "macos", target_os = "android")
+))]
 mod selection_check;
 
 pub enum PickedDocument {
@@ -108,9 +119,12 @@ pub(crate) async fn pick_for_draft_files<R: Runtime>(
             return Err(PresentationError::Unsupported);
         }
     }
-    #[cfg(feature = "webview-check")]
+    #[cfg(all(
+        feature = "webview-check",
+        any(target_os = "macos", target_os = "android")
+    ))]
     let show = bridge_check::show;
-    #[cfg(not(feature = "webview-check"))]
+    #[cfg(any(not(feature = "webview-check"), target_os = "linux"))]
     let show = platform::show;
     pick_with(window, SelectionMode::Multiple, owner, show).await
 }
