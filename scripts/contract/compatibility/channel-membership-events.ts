@@ -54,9 +54,24 @@ export async function checkChannelMembershipEvents(
   });
   const address = { channelId: control, userId: subject.id };
   const membership = () => api(observer).getChannelMember(address);
+  const explicitRole = "fixture_channel_member";
+  const setupRoles = await fetch(
+    `${base}/api/v4/channels/${control}/members/${subject.id}/roles`,
+    {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${observer.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ roles: `channel_user ${explicitRole}` }),
+    },
+  );
+  assert.equal(setupRoles.status, 200);
+  assert.equal((await setupRoles.json()).status, "OK");
   const initial = await membership();
   assert.equal(initial.schemeUser, true);
   assert.equal(initial.schemeAdmin, false);
+  assert.equal(initial.explicitRoles, explicitRole);
   const roles = (schemeAdmin: boolean) => ({
     ...address,
     updateChannelMemberSchemeRolesRequest: { schemeUser: true, schemeAdmin },
