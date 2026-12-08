@@ -8,6 +8,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import "../channels/workspace-dom.test-utils.ts";
 import { FeedbackNotice } from "./FeedbackNotice";
+import { measureFeedbackSafeArea } from "./feedback-notice.test-utils.ts";
 
 afterEach(() => {
   cleanup();
@@ -30,6 +31,7 @@ test("entry link feedback leaves the visible sign-in card clear", async () => {
       </FeedbackNotice>
     </>,
   );
+  measureFeedbackSafeArea();
   const card = screen.getByTestId("sign-in-card");
   vi.spyOn(card, "getBoundingClientRect").mockReturnValue(
     new DOMRect(8, 58, 280, 318),
@@ -60,6 +62,7 @@ test("the latest brief notice gets the shared gap above the composer", () => {
       <FeedbackNotice role="status">Message link copied.</FeedbackNotice>
     </div>,
   );
+  measureFeedbackSafeArea();
   const draft = screen.getByTestId("draft");
   vi.spyOn(draft, "getBoundingClientRect").mockReturnValue(
     new DOMRect(8, 310, 280, 90),
@@ -112,6 +115,7 @@ test("placement passes the full touch target size to the safe-area layout", () =
       </FeedbackNotice>
     </>,
   );
+  measureFeedbackSafeArea();
   const card = screen.getByTestId("sign-in-card");
   vi.spyOn(card, "getBoundingClientRect").mockReturnValue(
     new DOMRect(8, 44, 374, 231),
@@ -125,6 +129,38 @@ test("placement passes the full touch target size to the safe-area layout", () =
     "44px",
   );
   expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("239px");
+});
+
+test("placement leaves the suggestion clear when the lower safe gap fits the action", () => {
+  const viewport = document.documentElement;
+  vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(275);
+  render(
+    <div className="channels-panes">
+      <div
+        className="draft-command-popup"
+        role="listbox"
+        aria-label="Suggestions"
+      />
+      <FeedbackNotice
+        label="Message link"
+        actions={<button type="button">Retry</button>}
+      >
+        Couldn’t read this link.
+      </FeedbackNotice>
+    </div>,
+  );
+  measureFeedbackSafeArea(32);
+  const suggestions = screen.getByRole("listbox", { name: "Suggestions" });
+  vi.spyOn(suggestions, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 65, 390, 141),
+  );
+  const notice = screen.getByRole("complementary", { name: "Message link" });
+  const retry = screen.getByRole("button", { name: "Retry" });
+  Object.defineProperty(notice, "scrollHeight", { value: 120 });
+  Object.defineProperty(retry, "offsetHeight", { value: 44 });
+  fireEvent.scroll(suggestions);
+  expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("16px");
+  expect(viewport.style.getPropertyValue("--feedback-top")).toBe("214px");
 });
 
 test("a later confirmation leaves an error visible until its timer expires", async () => {

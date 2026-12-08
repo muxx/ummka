@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils.ts";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import { useSystemPermalink } from "../entry/use-system-permalink.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
@@ -1766,6 +1767,7 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
       act(() => enqueue("failed", href(root.id)));
       await screen.findByText(/Couldn’t open the linked message/);
     }
+    measureFeedbackSafeArea();
     fireEvent.click(opener[0]);
     await user.click(screen.getByRole("button", { name: "Copy link" }));
     const result = await screen.findByText("Message link copied.");
@@ -6226,6 +6228,7 @@ test("a link error follows a scrolled suggestion without reserving workspace spa
   );
   const notice = reason.closest(".workspace-feedback");
   if (!notice) throw Error("Missing link feedback");
+  measureFeedbackSafeArea();
   Object.defineProperty(notice, "scrollHeight", { value: 100 });
   expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
   const earlier = document.createTextNode("An earlier message");

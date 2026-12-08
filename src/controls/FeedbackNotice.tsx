@@ -7,15 +7,17 @@ const clearOf =
 
 function feedbackGap(
   controls: Set<Element>,
-  viewportBottom: number,
+  safeArea: VerticalSpan,
+  viewportHeight: number,
   actionHeight: number,
+  actionTarget: number,
   briefHeight: number,
 ) {
   const occupied: VerticalSpan[] = [];
   for (const control of controls) {
     const rect = control.getBoundingClientRect();
     let top = Math.max(0, rect.top);
-    let bottom = Math.min(viewportBottom, rect.bottom);
+    let bottom = Math.min(viewportHeight, rect.bottom);
     for (
       let ancestor = control.parentElement;
       ancestor && top < bottom;
@@ -28,28 +30,36 @@ function feedbackGap(
       top = Math.max(top, edge.top);
       bottom = Math.min(bottom, edge.bottom);
     }
-    if (top < bottom)
-      occupied.push({ top: Math.max(8, top - 8), bottom: bottom + 8 });
+    if (top < bottom && top - 8 < safeArea.bottom && bottom + 8 > safeArea.top)
+      occupied.push({
+        top: Math.max(safeArea.top, top - 8),
+        bottom: Math.min(safeArea.bottom, bottom + 8),
+      });
   }
   occupied.sort((a, b) => b.bottom - a.bottom);
 
   const gaps: VerticalSpan[] = [];
-  let bottom = Math.max(8, viewportBottom - 16);
+  let bottom = safeArea.bottom;
   for (const span of occupied) {
     if (bottom > span.bottom) gaps.push({ top: span.bottom, bottom });
     bottom = Math.min(bottom, span.top);
   }
-  gaps.push({ top: 8, bottom });
+  gaps.push({ top: safeArea.top, bottom });
 
   // In a short gap the action can scroll. Brief feedback stays beside it.
   const height = ({ top, bottom }: VerticalSpan) => bottom - top;
-  const action = Math.min(actionHeight, viewportBottom * 0.45);
+  const action = Math.max(
+    actionTarget,
+    Math.min(actionHeight, viewportHeight * 0.45),
+  );
   const briefSpace = briefHeight ? briefHeight + 4 : 0;
   const gap =
     gaps.find((gap) => height(gap) >= action + briefSpace) ??
     gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
   const paired = Boolean(
-    actionHeight && briefSpace && height(gap) < 44 + briefSpace,
+    actionHeight &&
+      briefSpace &&
+      height(gap) < Math.max(44, actionTarget) + briefSpace,
   );
   return { gap, paired, briefSpace };
 }
@@ -58,6 +68,9 @@ const layouts = new WeakMap<Document, ReturnType<typeof windowFeedback>>();
 
 function windowFeedback(document: Document) {
   const root = document.documentElement;
+  const safeArea = document.createElement("span");
+  safeArea.className = "feedback-safe-area";
+  document.body.append(safeArea);
   const notices = new Set<HTMLElement>();
   const retired = new WeakSet<HTMLElement>();
   let controls = new Set<Element>();
@@ -89,10 +102,19 @@ function windowFeedback(document: Document) {
     }
     const viewport = root.clientHeight;
     const briefHeight = brief?.getBoundingClientRect().height ?? 0;
+    const target = Math.max(
+      0,
+      ...Array.from(
+        action?.querySelectorAll("button") ?? [],
+        (button) => button.offsetHeight,
+      ),
+    );
     const { gap, paired, briefSpace } = feedbackGap(
       controls,
+      safeArea.getBoundingClientRect(),
       viewport,
       action?.scrollHeight ?? 0,
+      target,
       briefHeight,
     );
     root.style.setProperty("--feedback-brief-height", `${briefHeight}px`);
@@ -101,13 +123,6 @@ function windowFeedback(document: Document) {
     if (paired) root.setAttribute("data-paired-feedback", "");
     else root.removeAttribute("data-paired-feedback");
     if (action) {
-      const target = Math.max(
-        0,
-        ...Array.from(
-          action.querySelectorAll("button"),
-          (button) => button.offsetHeight,
-        ),
-      );
       root.style.setProperty("--feedback-action-target", `${target}px`);
       root.style.setProperty(
         "--actionable-feedback-brief-space",
@@ -165,6 +180,7 @@ function windowFeedback(document: Document) {
     subtree: true,
   });
   sizes.observe(root);
+  sizes.observe(safeArea);
   document.addEventListener("scroll", update, true);
   document.addEventListener("load", update, true);
   return (notice: HTMLElement) => {
@@ -180,6 +196,7 @@ function windowFeedback(document: Document) {
       }
       layout.disconnect();
       sizes.disconnect();
+      safeArea.remove();
       document.removeEventListener("scroll", update, true);
       document.removeEventListener("load", update, true);
       root.style.removeProperty("--actionable-feedback-offset");
