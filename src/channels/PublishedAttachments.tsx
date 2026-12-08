@@ -898,6 +898,9 @@ export function AttachmentPreview({
                 : text.retry}
             </button>
           )}
+        {opening === "failed" && video && save && (
+          <MediaSave name={name} language={language} save={save} />
+        )}
         {jump}
       </>
     );

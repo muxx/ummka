@@ -8,11 +8,13 @@ use crate::{
     rest_ipc::{Session, session},
     sessions::AccountSessions,
 };
+use std::sync::Arc;
 use tauri::{
     Manager, ResourceId, Runtime, Webview,
     http::{Request, Response, StatusCode as S, header},
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -21,6 +23,23 @@ enum Source {
     Cached(tokio::sync::Mutex<tokio::fs::File>),
     Draft(Document),
 }
+// Keep one range for small adjacent reads. An older in-flight request may finish
+// independently after seeking replaces this slot.
+#[derive(Default)]
+struct BlockSlot {
+    start: u64,
+    data: Arc<OnceCell<VideoBlock>>,
+}
+
+impl From<VideoBlock> for BlockSlot {
+    fn from(block: VideoBlock) -> Self {
+        Self {
+            start: block.start,
+            data: Arc::new(OnceCell::new_with(Some(block))),
+        }
+    }
+}
+
 pub(super) struct Video {
     key: Uuid,
     mime: VideoType,
@@ -28,7 +47,7 @@ pub(super) struct Video {
     source: Source,
     access: Option<(AttachmentRequest, DocumentAccess)>,
     lifetime: CancellationToken,
-    block: tokio::sync::Mutex<Option<VideoBlock>>,
+    block: tokio::sync::Mutex<BlockSlot>,
 }
 
 async fn draft_block(doc: &Document, start: u64) -> Result<VideoBlock, Error> {
@@ -107,7 +126,7 @@ impl Video {
             source,
             access: Some(access),
             lifetime: action.cancel.child_token(),
-            block: tokio::sync::Mutex::new(first),
+            block: tokio::sync::Mutex::new(first.map(BlockSlot::from).unwrap_or_default()),
         })
     }
 
@@ -171,17 +190,24 @@ impl Video {
         let mut bytes = Vec::new();
         if !head {
             let mut cursor = start;
-            let mut saved = self.block.lock().await;
             while cursor <= end {
                 let base = cursor / BLOCK * BLOCK;
-                if saved.as_ref().is_none_or(|b| b.start != base) {
-                    let block = self.load_block(owner, base).await?;
-                    if block.total != self.size {
-                        return Err(S::CONFLICT);
+                let data = {
+                    let mut slot = self.block.lock().await;
+                    if slot.start != base {
+                        *slot = BlockSlot {
+                            start: base,
+                            ..BlockSlot::default()
+                        };
                     }
-                    *saved = Some(block);
+                    slot.data.clone()
+                };
+                let block = data
+                    .get_or_try_init(|| self.load_block(owner, base))
+                    .await?;
+                if block.total != self.size {
+                    return Err(S::CONFLICT);
                 }
-                let block = saved.as_ref().unwrap();
                 let offset = (cursor - base) as usize;
                 let count = (end - cursor + 1).min((block.bytes.len() - offset) as u64) as usize;
                 bytes.extend_from_slice(&block.bytes[offset..offset + count]);
@@ -290,7 +316,7 @@ pub(crate) async fn open_message_video<R: Runtime>(
             source: Source::Draft(source),
             access: None,
             lifetime,
-            block: tokio::sync::Mutex::new(Some(first)),
+            block: tokio::sync::Mutex::new(first.into()),
         }
     } else {
         let accounts = webview.state::<AccountSessions>();

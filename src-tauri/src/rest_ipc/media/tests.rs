@@ -852,7 +852,18 @@ async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() 
         let prefix = read("bytes=2-9").await.unwrap();
         assert_eq!(prefix.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(prefix.body(), b"AAAAAAAA");
+        let playback_range = format!("bytes={BLOCK}-{}", BLOCK + 7);
+        let playback = read(&playback_range);
+        tokio::pin!(playback);
+        let path = format!("files/{FILE}");
+        let (stalled, request) = tokio::select! {
+            result = &mut playback => panic!("read completed without a server response: {result:?}"),
+            incoming = server.request_headers(&path) => incoming,
+        };
+        assert!(request.to_ascii_lowercase().contains(&format!("range: bytes={BLOCK}-")));
         let (tail, ()) = tokio::join!(read("bytes=-12"), serve(5 * BLOCK, b'Z'));
+        drop(stalled);
+        // The player abandoned the earlier range without consuming its body.
         let tail = tail.unwrap();
         assert_eq!(
             tail.headers()[header::CONTENT_RANGE],

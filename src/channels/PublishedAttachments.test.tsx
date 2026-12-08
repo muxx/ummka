@@ -2273,3 +2273,66 @@ test.each([
     }
   },
 );
+
+test("an undecodable file-list video can still save the authorized original", async () => {
+  const file = {
+    id: a,
+    postId: b,
+    channelId: room,
+    name: "unplayable.mp4",
+    mimeType: "video/mp4",
+  };
+  const save = vi.fn().mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const connection = {
+    readPostFiles: vi.fn(),
+    canDecodeAttachments: true,
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    openMessageVideo: vi
+      .fn()
+      .mockResolvedValue({
+        url: "ummka-video://localhost/movie",
+        local: false,
+      }),
+    saveMessageFile: save,
+  };
+  const account = {
+    readFileSearchPage: vi
+      .fn()
+      .mockResolvedValue({
+        items: [file],
+        isEnd: true,
+        firstInaccessibleFileTime: 0,
+      }),
+    readChannelIdentity: vi.fn(),
+    readChannelFile: vi.fn().mockResolvedValue({ file, postId: b }),
+  };
+  render(
+    <ChannelFileListing connection={connection} account={account} online />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: /Open attachment unplayable.mp4/,
+    }),
+  );
+  const video = await screen.findByLabelText("unplayable.mp4", {
+    selector: "video",
+  });
+  fireEvent.error(video);
+  await screen.findByText("Couldn’t load the preview.");
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Download unplayable.mp4" }),
+  );
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      b,
+      a,
+      file.name,
+      true,
+      expect.any(AbortSignal),
+      undefined,
+    ),
+  );
+});
