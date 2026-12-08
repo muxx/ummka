@@ -73,11 +73,6 @@
   font-weight: 400;
 }
 
-.sidebar-action-menu [data-destructive] {
-  --sheet-action-icon: currentColor;
-  color: var(--error);
-}
-
 .sidebar-category-editor > header h2 {
   letter-spacing: -0.026em;
 }

@@ -110,6 +110,8 @@ import {
   discardListReadings,
 } from "./channel-list-reading.ts";
 import { channelManagementAccess } from "./channel-management-access.ts";
+import { channelMenuCommands } from "./channel-menu-commands.ts";
+import { notificationCopy } from "./channel-notification-copy.ts";
 import { channelUploadCapability } from "./channel-upload-policy.ts";
 import {
   channelVisitsFor,
@@ -2742,6 +2744,16 @@ export function ChannelsWorkspace({
     limit: visibleConversationLimit(settings, compact),
     report: reportFeedback,
   };
+  const headingCommands =
+    sidebarContext &&
+    sidebarChannel &&
+    (sidebarChannel.kind === "O" || sidebarChannel.kind === "P") &&
+    sidebarChannel.deleteAt === 0 &&
+    publishedChannels?.some(
+      (room) => room.id === sidebarChannel.id && room.deleteAt === 0,
+    )
+      ? channelMenuCommands(sidebarContext, sidebarChannel)
+      : undefined;
   const leaveCommand = useComposerLeave(
     workspace,
     language,
@@ -5560,6 +5572,18 @@ export function ChannelsWorkspace({
                                   opener,
                                 });
                             }
+                          : undefined
+                      }
+                      commands={headingCommands}
+                      onMuteResult={
+                        isMobile && compact
+                          ? (muted) =>
+                              reportFeedback(
+                                muted
+                                  ? notificationCopy[language].muted
+                                  : notificationCopy[language].unmuted,
+                                { tone: "success" },
+                              )
                           : undefined
                       }
                       onEdit={
