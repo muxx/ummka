@@ -6125,7 +6125,7 @@ test.each(["winter", "summer"])(
   },
 );
 
-test("a link error from a published message does not reserve workspace space", async () => {
+test("a link error follows a scrolled suggestion without reserving workspace space", async () => {
   const { account } = namedPost();
   account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
     posts:
@@ -6143,14 +6143,40 @@ test("a link error from a published message does not reserve workspace space", a
     firstInaccessiblePostTime: 0,
   }));
   const link = await screen.findByRole("link", { name: "Open Threads" });
+  const feed = screen.getByRole("region", { name: "Channel messages" });
+  const composer = document.querySelector(".channels-panes .draft-wrap");
+  if (!composer) throw Error("Missing message composer");
+  let pickerTop = 300;
+  const picker = document.createElement("div");
+  picker.className = "draft-command-popup";
+  const viewport = document.documentElement;
+  vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(500);
+  Object.defineProperty(picker, "getBoundingClientRect", {
+    value: () => new DOMRect(0, pickerTop, 390, 100),
+  });
+  Object.defineProperty(composer, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 400, 390, 100),
+  });
   fireEvent.click(link);
 
   await screen.findByText("This type of link is not supported yet.");
-  expect(
-    document.documentElement.hasAttribute("data-actionable-feedback"),
-  ).toBe(false);
+  expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
+  feed.append(picker);
+  await waitFor(() =>
+    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+      "208px",
+    ),
+  );
+  pickerTop = 200;
+  fireEvent.scroll(feed);
+  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+    "308px",
+  );
   closeLink();
   expect(document.activeElement).toBe(link);
+  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+    "",
+  );
 });
 
 test("a cold channel link confirms the visible empty history in its own team only after loading", async () => {

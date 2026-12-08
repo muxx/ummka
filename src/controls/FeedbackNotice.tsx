@@ -99,11 +99,13 @@ function ActionableFeedback({
       watch = new MutationObserver(watchElements);
       watch.observe(document.body, { childList: true, subtree: true });
       observer.observe(root);
+      document.addEventListener("scroll", update, true);
       watchElements();
     } else update();
     return () => {
       observer.disconnect();
       watch?.disconnect();
+      if (above) document.removeEventListener("scroll", update, true);
       if (reserveSpace) root.removeAttribute("data-actionable-feedback");
       root.style.removeProperty("--actionable-feedback-offset");
       if (above) root.style.removeProperty("--actionable-feedback-inset");
