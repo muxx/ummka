@@ -1429,6 +1429,7 @@ export function ChannelsWorkspace({
     timeline.status === "ready" && !!timeline.page,
     online,
     sessionIssue,
+    settings?.collapsedThreads !== false,
   );
   const draftRoom = draftAddress?.channelId === chosen ? channel : null;
   const draftRoomHidden =
@@ -3374,6 +3375,7 @@ export function ChannelsWorkspace({
   );
   const reserveSignedChannelPage = useEffectEvent(
     (rows: readonly ChannelPostChange[], order?: readonly string[]) => {
+      channelVisit.confirmPosts(rows, userId);
       const before = timeline.getSnapshot().page;
       if (!before) return;
       const { removed, forward } = signedChannelPage(rows, order);
@@ -3564,7 +3566,13 @@ export function ChannelsWorkspace({
     async (
       notice: Exclude<
         Parameters<OpenEventTarget["apply"]>[0],
-        { kind: "ownReadChange" | "followedThreadsChanged" | "postActivity" }
+        {
+          kind:
+            | "ownReadChange"
+            | "followedThreadsChanged"
+            | "postActivity"
+            | "channelReadIntent";
+        }
       >,
       signal: AbortSignal,
     ) => {
@@ -3743,8 +3751,31 @@ export function ChannelsWorkspace({
             notice.threadId,
             notice.following,
           );
+        if (
+          notice.kind === "postActivity" &&
+          notice.post &&
+          !inbox.visible &&
+          settings
+        ) {
+          const post = notice.post;
+          if (post.kind === "deleted")
+            channelVisit.cancelPost(post.channelId, post.postId);
+          else
+            channelVisit.awaitPost(
+              post.channelId,
+              post.postId,
+              post.rootId,
+              post.visit,
+            );
+        }
         if (notice.kind === "followedThreadsChanged" || notice.deletedReply)
           inbox.refreshAfterActivity();
+        return;
+      }
+      if (notice.kind === "channelReadIntent") {
+        if (notice.scope === "channelUnread")
+          channelVisit.remoteUnread(notice.channelId, notice.lastViewedAt);
+        else channelVisit.remoteViews(notice.channelTimes);
         return;
       }
       if (notice.kind === "ownReadChange") {
@@ -3768,6 +3799,10 @@ export function ChannelsWorkspace({
       } else await history;
     },
   );
+  const recheckRemoteUnread = useEffectEvent(() =>
+    channelVisit.recheckRemoteUnread(),
+  );
+  const beginMemberRead = useEffectEvent(() => channelVisit.beginMemberRead());
   const recheckOnReturn = useEffectEvent((signal: AbortSignal) => {
     void reconcileTeamCatalog(
       connection,
@@ -3884,6 +3919,8 @@ export function ChannelsWorkspace({
     const owner = new AbortController();
     const target: OpenEventTarget = {
       channelId: eventChannel,
+      beginMemberRead: () => beginMemberRead(),
+      recheckRemoteUnread: () => recheckRemoteUnread(),
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),

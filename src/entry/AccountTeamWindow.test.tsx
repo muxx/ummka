@@ -815,6 +815,7 @@ test("a reconnect while choosing a team verifies every retained catalog", async 
     expect.any(Function),
     expect.any(Function),
     expect.any(Function),
+    undefined, // The team picker has no open channel.
   );
   expect(
     account.refreshReadSidebars.mock.calls[0][5]?.(first.id),

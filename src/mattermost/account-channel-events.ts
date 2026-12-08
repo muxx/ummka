@@ -4,6 +4,13 @@ import { withAbortSignals } from "../device/abort-signal.ts";
 import type { ChannelPostChange, postActivity } from "./channel-post-event.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
 
+export type IncomingVisitPost = {
+  own: boolean;
+  type: string;
+  fromWebhook: boolean;
+  addedSelf: boolean;
+};
+
 export type {
   ChannelPostChange,
   PostNotificationMetadata,
@@ -65,6 +72,10 @@ export type ChannelEventNotice =
       change: Extract<ChannelPostChange, { kind: "created" }>;
     }
   | ({ kind: "ownReadChange" } & OwnReadChange)
+  | ({ kind: "channelReadIntent" } & Extract<
+      OwnReadChange,
+      { scope: "channelViews" | "channelUnread" }
+    >)
   | ChannelHistoryNotice
   | ChannelReactionNotice
   | {
@@ -81,7 +92,12 @@ export type ChannelEventNotice =
       threadId: string;
       following: boolean;
     }
-  | ReturnType<typeof postActivity>
+  | (ReturnType<typeof postActivity> & {
+      post?: Pick<ChannelPostChange, "postId" | "rootId" | "channelId"> & {
+        kind: "created" | "deleted";
+        visit?: IncomingVisitPost;
+      };
+    })
   | { kind: "channelStateChanged"; channelId: string; archived: boolean }
   | { kind: "threadModeChanged" }
   | { kind: "collapsePreference"; collapsed: boolean }
@@ -128,7 +144,9 @@ type Packet =
       generation: number;
       notice: Extract<
         ChannelEventNotice,
-        { kind: "postActivity" | "followedThreadsChanged" }
+        {
+          kind: "postActivity" | "followedThreadsChanged" | "channelReadIntent";
+        }
       >;
     }
   | { kind: "reader"; generation: number; active: boolean }
@@ -137,7 +155,10 @@ type Packet =
       receipt: string;
       generation: number;
       notice:
-        | Exclude<ChannelEventNotice, { kind: "typing" | "postActivity" }>
+        | Exclude<
+            ChannelEventNotice,
+            { kind: "typing" | "postActivity" | "channelReadIntent" }
+          >
         | (Extract<ChannelEventNotice, { kind: "typing" }> & {
             decodedOffsetMs: number;
           });
@@ -159,6 +180,8 @@ type Packet =
         | { kind: "policyChanged"; freshQueue?: boolean };
       policyGeneration?: number;
     };
+type ActivityMode = "channelVisits" | "workspace";
+
 type Apply = (
   notice: ChannelEventNotice,
   attemptSignal: AbortSignal,
@@ -183,7 +206,7 @@ async function observe(
   onAudience?: (change: ChannelAudienceChange, revision: number) => void,
   onReader?: (active: boolean) => void,
   postedAck?: boolean,
-  liveActivity?: boolean,
+  liveActivity?: ActivityMode,
 ) {
   if (signal.aborted) return;
   let active = available();
@@ -335,7 +358,10 @@ async function observe(
               ? notice.receiptId
               : undefined;
           if (
-            !(liveActivity && notice.kind === "followedThreadsChanged") &&
+            !(
+              liveActivity === "workspace" &&
+              notice.kind === "followedThreadsChanged"
+            ) &&
             (receiptId === undefined || !reminderReceipts.has(receiptId))
           ) {
             await apply(
@@ -345,7 +371,7 @@ async function observe(
                     ageMs:
                       notice.ageMs + Math.trunc(performance.now() - receivedAt),
                   }
-                : liveActivity && notice.kind === "posts"
+                : liveActivity === "workspace" && notice.kind === "posts"
                   ? { ...notice, activityDelivered: true }
                   : notice,
               delivery,
@@ -415,7 +441,7 @@ export function accountChannelEvents(rid: number) {
     onAudience?: (change: ChannelAudienceChange) => void,
     onReader?: (active: boolean) => void,
     postedAck?: boolean,
-    liveActivity?: boolean,
+    liveActivity?: ActivityMode,
   ): Promise<void> {
     if (signal.aborted) return Promise.resolve();
     const previous = current;

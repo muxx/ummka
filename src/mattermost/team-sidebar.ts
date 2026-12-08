@@ -40,6 +40,11 @@ export type ChannelVisitReceipt = {
   };
 };
 
+export type ChannelMemberObservation = {
+  channelId: string;
+  confirm: (mark: ChannelVisitReceipt) => void;
+};
+
 export function projectTeamSidebar({
   channels,
   categories,

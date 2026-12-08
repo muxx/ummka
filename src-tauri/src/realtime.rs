@@ -31,6 +31,7 @@ mod typing;
 pub use connection::{EventConnectionError, EventReader, EventSettings};
 pub use draft_change::OwnDraftChange;
 pub use membership::{ChannelMembershipEvent, MembershipChange};
+pub(crate) use post_change::VisitPost;
 pub use post_change::{ChannelPostChange, PostChangeKind};
 pub use reminder_receipt::OwnPostReminderReceipt;
 pub use scheduled_post_change::OwnScheduledPostChange;

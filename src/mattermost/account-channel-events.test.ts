@@ -58,10 +58,10 @@ test("decoded Android activity reaches the workspace while history keeps its nat
     if (op === "prepare_channel_observer") return "observer";
     if (op === "run_channel_observer") {
       const stream = args as {
-        liveActivity: boolean;
+        liveActivity: string;
         events: { onmessage(packet: unknown): void };
       };
-      expect(stream.liveActivity).toBe(true);
+      expect(stream.liveActivity).toBe("workspace");
       started.resolve(stream.events.onmessage);
       return stopped.promise;
     }
@@ -93,7 +93,7 @@ test("decoded Android activity reaches the workspace while history keeps its nat
         undefined,
         undefined,
         undefined,
-        true,
+        "workspace",
       );
       return observed;
     },
@@ -129,13 +129,29 @@ test("decoded Android activity reaches the workspace while history keeps its nat
       channelIds: [],
       deletedReply: true,
     };
+    const removed = {
+      kind: "postActivity",
+      channelIds: [],
+      deletedReply: false,
+      post: {
+        kind: "deleted",
+        channelId: "general",
+        rootId: null,
+        postId: "pending",
+      },
+    };
     const unfollow = {
       kind: "followedThreadsChanged",
       change: "following",
       threadId: "root",
       following: false,
     };
-    for (const notice of [neighboring, deletion, unfollow])
+    const personal = {
+      scope: "channelViews",
+      channelTimes: { general: 120 },
+    } as const;
+    const intent = { kind: "channelReadIntent", ...personal } as const;
+    for (const notice of [neighboring, deletion, removed, unfollow, intent])
       send({ kind: "activity", generation: 0, notice });
     await vi.waitFor(() => {
       expect(refreshReadSidebars.mock.calls.map((call) => call[1])).toEqual([
@@ -144,7 +160,9 @@ test("decoded Android activity reaches the workspace while history keeps its nat
       expect(apply.mock.calls.map(([n]) => n)).toEqual([
         { ...created, activityDelivered: true },
         deletion,
+        removed,
         unfollow,
+        intent,
       ]);
     });
     expect(receipts).toEqual([]);
@@ -157,15 +175,15 @@ test("decoded Android activity reaches the workspace while history keeps its nat
       notice: unfollow,
     });
     await vi.waitFor(() => expect(receipts).toEqual(["history", "follow"]));
-    expect(apply).toHaveBeenCalledTimes(3);
-    send({ kind: "activity", generation: 1, notice: neighboring });
+    expect(apply).toHaveBeenCalledTimes(5);
+    send({ kind: "activity", generation: 1, notice: intent });
     expect(refreshReadSidebars).toHaveBeenCalledOnce();
-    expect(apply).toHaveBeenCalledTimes(3);
+    expect(apply).toHaveBeenCalledTimes(5);
     owner.abort();
     hook.unmount();
     send({ kind: "activity", generation: 0, notice: neighboring });
     expect(refreshReadSidebars).toHaveBeenCalledOnce();
-    expect(apply).toHaveBeenCalledTimes(3);
+    expect(apply).toHaveBeenCalledTimes(5);
   } finally {
     held.resolve();
     owner.abort();

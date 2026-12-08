@@ -22,6 +22,7 @@ import { customUserStatus } from "../mattermost/custom-user-status.ts";
 import type { ReadStateCheck } from "../mattermost/native-rest.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
 import type { ReadCatalogView } from "../mattermost/reconcile-team-catalog.ts";
+import type { ChannelMemberObservation } from "../mattermost/team-sidebar.ts";
 import { channelVisitsFor } from "./channel-visit.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import {
@@ -47,7 +48,13 @@ type WorkspaceNotice =
   | ChannelReactionNotice
   | Extract<
       ChannelEventNotice,
-      { kind: "ownReadChange" | "followedThreadsChanged" | "postActivity" }
+      {
+        kind:
+          | "ownReadChange"
+          | "followedThreadsChanged"
+          | "postActivity"
+          | "channelReadIntent";
+      }
     >;
 
 function changedChannels(notice: WorkspaceNotice) {
@@ -59,6 +66,8 @@ function changedChannels(notice: WorkspaceNotice) {
 type CatalogTarget = { teamId: string; view: ReadCatalogView };
 export type OpenEventTarget = {
   channelId?: string | null;
+  beginMemberRead?: () => ChannelMemberObservation | undefined;
+  recheckRemoteUnread?: () => Promise<void>;
   signal: AbortSignal;
   suppressDesktopNotification: (address: NotificationReadingAddress) => boolean;
   apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
@@ -125,6 +134,7 @@ export function useAccountPostObserver(
             const target = catalog.current;
             return target?.teamId === id ? target.view : undefined;
           },
+          active.current?.beginMemberRead?.(),
         );
       };
       return ids === null ? visits.afterPending(refresh) : refresh();
@@ -177,9 +187,22 @@ export function useAccountPostObserver(
           const activity =
             notice.kind === "posts" ? postActivity(notice.changes) : notice;
           refreshPostChannels(activity.channelIds);
-          if (activity.deletedReply) await applyWorkspace(activity, delivery);
+          if (
+            notice.kind === "postActivity" &&
+            notice.post &&
+            active.current?.channelId === notice.post.channelId
+          )
+            await active.current.apply(notice, delivery);
+          else if (activity.deletedReply)
+            await applyWorkspace(activity, delivery);
         }
         if (notice.kind === "posts") await applyWorkspace(notice, delivery);
+        return;
+      }
+      if (notice.kind === "channelReadIntent") {
+        const target = active.current;
+        if (target && !target.signal.aborted)
+          await target.apply(notice, delivery);
         return;
       }
       if (notice.kind === "profileStatus") {
@@ -294,7 +317,13 @@ export function useAccountPostObserver(
               case "policyChanged":
                 if (change.policyGeneration <= policyGeneration) break;
                 policyGeneration = change.policyGeneration;
-                if (change.freshQueue) audience.freshQueue();
+                if (change.freshQueue) {
+                  audience.freshQueue();
+                  const target = active.current;
+                  void target?.recheckRemoteUnread?.().catch((error) => {
+                    if (!owner.signal.aborted) readSettings()?.report(error);
+                  });
+                }
                 if (!policyQueued) {
                   policyQueued = true;
                   queueMicrotask(() => {

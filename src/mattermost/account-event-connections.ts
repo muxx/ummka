@@ -254,6 +254,13 @@ function channelViewDelivery(
     start: drain,
     receive(notice: Notice) {
       if (stop.aborted) return;
+      if (
+        notice.kind === "channelReadIntent" ||
+        notice.kind === "postActivity"
+      ) {
+        void apply(notice, stop).catch((error) => recover(error));
+        return;
+      }
       if (notice.kind === "followedThreadsChanged" && viewChannel) {
         threadActivity.set(
           notice.change === "following" ? notice.threadId : "",
@@ -349,7 +356,7 @@ function shareAccountEvents(
           reader = value;
           view?.[4]?.(value);
         },
-        undefined,
+        () => view?.[5]?.() ?? null,
         true,
       )
       .catch((error: unknown) => {

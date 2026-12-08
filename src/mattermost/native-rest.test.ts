@@ -3246,6 +3246,42 @@ test("stores the exact signed unread counters and skips the POST after losing th
   }
 });
 
+test("a lost event queue reads just the signed membership even when the catalog wins in SQLite", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const userId = "u".repeat(26),
+    teamId = "t".repeat(26),
+    channelId = "c".repeat(26);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  const member = vi
+    .spyOn(ChannelsApi.prototype, "getChannelMember")
+    .mockResolvedValue({ userId, channelId, lastViewedAt: 301 });
+  const totals = vi.spyOn(ChannelsApi.prototype, "getChannel");
+  const view = vi.spyOn(ChannelsApi.prototype, "viewChannelRaw");
+  const primary = vi.fn();
+  try {
+    ipc.mockResolvedValueOnce(23).mockResolvedValueOnce(null);
+    const signal = new AbortController().signal;
+    expect(
+      await account.checkChannelMember(teamId, channelId, signal, primary),
+    ).toBeNull();
+    expect(member).toHaveBeenCalledExactlyOnceWith(
+      { userId, channelId },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(primary).toHaveBeenCalledExactlyOnceWith(301);
+    expect(totals).not.toHaveBeenCalled();
+    expect(view).not.toHaveBeenCalled();
+  } finally {
+    member.mockRestore();
+    totals.mockRestore();
+    view.mockRestore();
+    await account.close();
+  }
+});
+
 test("a remote unread observes the addressed channel total and membership without a view or a catalog load", async () => {
   ipc.mockResolvedValueOnce(7);
   const userId = "u".repeat(26),
@@ -3294,6 +3330,7 @@ test("a remote unread observes the addressed channel total and membership withou
   }
   const view = vi.spyOn(ChannelsApi.prototype, "viewChannelRaw");
   const publish = vi.fn();
+  const observation = { channelId: channel, confirm: vi.fn() };
   const signal = new AbortController().signal;
   try {
     ipc
@@ -3310,6 +3347,11 @@ test("a remote unread observes the addressed channel total and membership withou
       signal,
       publish,
       checkScope,
+      undefined,
+      observation,
+    );
+    expect(observation.confirm).toHaveBeenCalledExactlyOnceWith(
+      publish.mock.lastCall?.[0][0],
     );
     expect(channelTotal).toHaveBeenCalledExactlyOnceWith(
       { channelId: channel },
@@ -3355,6 +3397,26 @@ test("a remote unread observes the addressed channel total and membership withou
     expect(read).toHaveBeenCalledOnce();
     expect(list).not.toHaveBeenCalled();
     expect(view).not.toHaveBeenCalled();
+    // Only totals won the SQLite race. The paired member row came from a stale team replica.
+    ipc
+      .mockResolvedValueOnce({ [other]: [channel] })
+      .mockResolvedValueOnce(27)
+      .mockResolvedValueOnce(28)
+      .mockImplementationOnce(async (_op, args) => {
+        const paired = stored("15", args);
+        return { ...paired, channel: { ...paired.channel, lastViewedAt: 90 } };
+      });
+    await account.refreshReadSidebars(
+      team,
+      [channel],
+      signal,
+      publish,
+      checkScope,
+      undefined,
+      observation,
+    );
+    expect(publish.mock.lastCall?.[0][0].counts.lastViewedAt).toBe(90);
+    expect(observation.confirm).toHaveBeenCalledOnce();
     channelTotal.mockRejectedValueOnce(new Error("interrupted total"));
     ipc
       .mockResolvedValueOnce({ [other]: [channel] })

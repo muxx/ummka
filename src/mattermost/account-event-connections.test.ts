@@ -887,6 +887,33 @@ test.each([false, true])(
         expect(apply).toHaveBeenCalledWith(membership, expect.any(AbortSignal)),
       );
       expect(apply).toHaveBeenCalledWith(reply, expect.any(AbortSignal));
+      const removed = {
+        kind: "postActivity",
+        channelIds: [],
+        deletedReply: false,
+        post: {
+          kind: "deleted",
+          channelId: "open",
+          rootId: null,
+          postId: "shown",
+        },
+      } as const;
+      await receive({ ...removed, channelIds: [] }, owner.signal);
+      expect(apply).toHaveBeenCalledWith(removed, expect.any(AbortSignal));
+      const personal = {
+        scope: "channelViews",
+        channelTimes: { open: 120 },
+      } as const;
+      const intent = { kind: "channelReadIntent", ...personal } as const;
+      const receipt = { kind: "ownReadChange", ...personal } as const;
+      await receive(intent, owner.signal);
+      await receive(receipt, owner.signal);
+      expect(apply).toHaveBeenCalledWith(intent, expect.any(AbortSignal));
+      if (busy)
+        expect(apply).not.toHaveBeenCalledWith(
+          receipt,
+          expect.any(AbortSignal),
+        );
       if (busy)
         expect(
           apply.mock.calls.filter(([n]) => n.kind === "posts"),
@@ -900,6 +927,12 @@ test.each([false, true])(
       await vi.waitFor(() =>
         expect(apply).toHaveBeenCalledWith(mixed, expect.any(AbortSignal)),
       );
+      await vi.waitFor(() =>
+        expect(apply).toHaveBeenCalledWith(receipt, expect.any(AbortSignal)),
+      );
+      expect(
+        apply.mock.calls.filter(([n]) => n.kind === "channelReadIntent"),
+      ).toHaveLength(1);
       expect(
         apply.mock.calls.filter(
           ([n]) => n.kind === "postActivity" && n.deletedReply,

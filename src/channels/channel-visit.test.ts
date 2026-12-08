@@ -118,7 +118,7 @@ test("a signed visit updates only its visible row until an equally recent catalo
   };
   const hook = renderHook(
     ({ snapshot, owner }) => {
-      useChannelVisit(owner, "team", "A", true, true, () => {});
+      useChannelVisit(owner, "team", "A", true, true, () => {}, false);
       return useVisitedSidebar(owner, snapshot);
     },
     { initialProps: { snapshot: sidebar, owner: account } },
@@ -288,7 +288,7 @@ test("the confirmed unread on a post survives leaving its channel while the cate
   };
   const hook = renderHook(
     ({ channel }) =>
-      useChannelVisit(account, "team", channel, true, true, vi.fn()),
+      useChannelVisit(account, "team", channel, true, true, vi.fn(), false),
     { initialProps: { channel: "A" } },
   );
   let release!: () => void;
@@ -317,6 +317,392 @@ test("the confirmed unread on a post survives leaving its channel while the cate
   );
   expect(hook.result.current.manual).toBeFalsy();
   hook.unmount();
+});
+
+function receivedPost(id: string) {
+  return { id, kind: "save" as const, type: "", userId: "peer" };
+}
+
+test("arrival cannot renew a background, manually unread, or departed channel", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = {
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn().mockResolvedValue(null),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(
+    ({ channel }) =>
+      useChannelVisit(account, "team", channel, true, true, vi.fn(), false),
+    { initialProps: { channel: "A" } },
+  );
+  try {
+    await act(async () => {});
+    const original = hook.result.current;
+    original.awaitPost("A", "first");
+    original.awaitPost("A", "second");
+    original.confirmPosts(
+      [
+        {
+          ...receivedPost("second"),
+          cachedProjection: true,
+        },
+      ],
+      "me",
+    );
+    await act(async () => original.confirmPosts([receivedPost("first")], "me"));
+    expect(account.recordChannelVisit.mock.calls).toEqual([["team", "A"]]);
+    original.confirmPosts([{ id: "second", kind: "remove" }], "me");
+    await act(async () =>
+      original.confirmPosts([receivedPost("second")], "me"),
+    );
+    expect(account.recordChannelVisit.mock.calls).toEqual([["team", "A"]]);
+    focus.mockReturnValue(false);
+    await act(async () => {
+      original.awaitPost("A", "post");
+      original.confirmPosts([receivedPost("post")], "me");
+    });
+    expect(account.recordChannelVisit.mock.calls).toEqual([["team", "A"]]);
+    focus.mockReturnValue(true);
+    await act(async () => {
+      const manual = original.markUnread({ id: "post", createAt: 100 }, true);
+      original.awaitPost("A", "post");
+      original.confirmPosts([receivedPost("post")], "me");
+      await manual;
+    });
+    hook.result.current.awaitPost("A", "post");
+    hook.result.current.confirmPosts([receivedPost("post")], "me");
+    hook.rerender({ channel: "B" });
+    await act(async () => {
+      original.awaitPost("A", "post");
+      original.confirmPosts([receivedPost("post")], "me");
+    });
+    expect(account.recordChannelVisit.mock.calls).toEqual([
+      ["team", "A"],
+      ["team", null],
+      ["team", "B"],
+    ]);
+  } finally {
+    hook.unmount();
+    focus.mockRestore();
+  }
+});
+
+test.each([
+  "deletion",
+  "a newer arrival",
+  "collapse with reply",
+  "collapse with root",
+])("rechecks a confirmed view before dispatch after %s", async (cause) => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  let release!: () => void;
+  const first = new Promise<null>((resolve) => {
+    release = () => resolve(null);
+  });
+  const account = {
+    recordChannelVisit: vi
+      .fn()
+      .mockResolvedValue(null)
+      .mockReturnValueOnce(first),
+    recordChannelUnread: vi.fn(),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(
+    ({ collapsed }) =>
+      useChannelVisit(account, "team", "A", true, true, vi.fn(), collapsed),
+    { initialProps: { collapsed: false } },
+  );
+  try {
+    await vi.waitFor(() =>
+      expect(account.recordChannelVisit).toHaveBeenCalledOnce(),
+    );
+    const visit = hook.result.current;
+    visit.awaitPost(
+      "A",
+      "first",
+      cause === "collapse with reply" ? "root" : null,
+    );
+    visit.confirmPosts([receivedPost("first")], "me");
+    if (cause === "deletion") visit.cancelPost("A", "first");
+    else if (cause === "a newer arrival") visit.awaitPost("A", "newer");
+    else hook.rerender({ collapsed: true });
+    await act(async () => {
+      release();
+      await channelVisitsFor(account).afterPending(async () => {});
+    });
+    expect(account.recordChannelVisit.mock.calls).toEqual(
+      cause === "collapse with root"
+        ? [
+            ["team", "A"],
+            ["team", "A"],
+          ]
+        : [["team", "A"]],
+    );
+  } finally {
+    release();
+    hook.unmount();
+    focus.mockRestore();
+  }
+});
+
+test("withdrawing a live renewal preserves the queued user selection", async () => {
+  let release!: () => void;
+  const hold = new Promise<null>((resolve) => {
+    release = () => resolve(null);
+  });
+  const recordChannelVisit = vi
+    .fn()
+    .mockReturnValueOnce(hold)
+    .mockResolvedValue(null);
+  const visits = channelVisitQueue({ recordChannelVisit });
+  visits.select("team", "A", true, vi.fn());
+  await vi.waitFor(() => expect(recordChannelVisit).toHaveBeenCalledOnce());
+  visits.select("team", "B", true, vi.fn());
+  let readable = true;
+  visits.select("team", "B", true, vi.fn(), () => readable);
+  readable = false;
+  release();
+  await visits.afterPending(async () => {});
+  expect(recordChannelVisit.mock.calls).toEqual([
+    ["team", "A"],
+    ["team", "B"],
+  ]);
+});
+
+test("signed posts use the account, membership event and webhook origin to renew a visit", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = {
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn(),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(() =>
+    useChannelVisit(account, "team", "A", true, true, vi.fn(), false),
+  );
+  try {
+    await act(async () => {});
+    const visit = hook.result.current;
+    const cases = [
+      { userId: "me", type: "", expected: false },
+      { userId: "me", type: "", fromWebhook: true, expected: true },
+      {
+        userId: "peer",
+        type: "system_add_to_channel",
+        channelEvent: { kind: "member", memberId: "someone" },
+        expected: false,
+      },
+      {
+        userId: "peer",
+        type: "system_add_to_channel",
+        channelEvent: { kind: "member", memberId: "me" },
+        expected: true,
+      },
+      { userId: "me", type: "system_header_change", expected: true },
+      { userId: "peer", type: "system_leave_channel", expected: false },
+    ];
+    for (const [index, row] of cases.entries()) {
+      account.recordChannelVisit.mockClear();
+      const id = String(index);
+      visit.awaitPost("A", id);
+      await act(async () =>
+        visit.confirmPosts([{ id, kind: "save", ...row }], "me"),
+      );
+      expect(account.recordChannelVisit).toHaveBeenCalledTimes(
+        row.expected ? 1 : 0,
+      );
+    }
+    account.recordChannelVisit.mockClear();
+    visit.awaitPost("A", "reply", "root");
+    visit.cancelPost("A", "root");
+    await act(async () => visit.confirmPosts([receivedPost("reply")], "me"));
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
+  } finally {
+    hook.unmount();
+    focus.mockRestore();
+  }
+});
+
+test("a remote manual unread withdraws a failed automatic visit and its old retry", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = {
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn(),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(() =>
+    useChannelVisit(account, "team", "A", true, true, vi.fn(), false),
+  );
+  try {
+    await act(async () => {});
+    account.recordChannelVisit.mockRejectedValueOnce(new Error("network"));
+    await act(async () => {
+      hook.result.current.awaitPost("A", "post");
+      hook.result.current.confirmPosts([receivedPost("post")], "me");
+    });
+    const retry = hook.result.current.retry;
+    expect(retry).toBeTypeOf("function");
+    await act(async () => hook.result.current.remoteUnread("A", 99));
+    expect(hook.result.current.retry).toBeNull();
+    account.recordChannelVisit.mockClear();
+    await act(async () => retry?.());
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
+  } finally {
+    hook.unmount();
+    focus.mockRestore();
+  }
+});
+
+test.each(["before click", "before dispatch", "no later post"])(
+  "a live Retry rechecks its signed post when there is %s",
+  async (arrival) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const account = {
+      recordChannelVisit: vi.fn().mockResolvedValue(null),
+      recordChannelUnread: vi.fn(),
+      readTeamSidebar: vi.fn(),
+      checkChannelMember: vi.fn(),
+    };
+    const hook = renderHook(() =>
+      useChannelVisit(account, "team", "A", true, true, vi.fn(), false),
+    );
+    try {
+      await act(async () => {});
+      account.recordChannelVisit.mockRejectedValueOnce(new Error("network"));
+      await act(async () => {
+        hook.result.current.awaitPost("A", "first");
+        hook.result.current.confirmPosts([receivedPost("first")], "me");
+      });
+      const retry = hook.result.current.retry;
+      expect(retry).toBeTypeOf("function");
+      account.recordChannelVisit.mockClear();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const pending = channelVisitsFor(account).enqueue(() => held);
+      await act(async () => {
+        if (arrival === "before click")
+          hook.result.current.awaitPost("A", "later");
+        retry?.();
+        if (arrival === "before dispatch")
+          hook.result.current.awaitPost("A", "later");
+        release();
+        await pending;
+        await channelVisitsFor(account).afterPending(async () => {});
+      });
+      if (arrival !== "no later post") {
+        expect(account.recordChannelVisit).not.toHaveBeenCalled();
+        await act(async () =>
+          hook.result.current.confirmPosts([receivedPost("later")], "me"),
+        );
+      }
+      expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+        "team",
+        "A",
+      );
+    } finally {
+      hook.unmount();
+      focus.mockRestore();
+    }
+  },
+);
+
+test("only a later confirmed view of the same channel releases its remote manual unread", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = {
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn(),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(() =>
+    useChannelVisit(account, "team", "A", true, true, vi.fn(), false),
+  );
+  try {
+    await act(async () => {});
+    await act(async () => hook.result.current.remoteUnread("A", 99));
+    account.recordChannelVisit.mockClear();
+    await act(async () => {
+      hook.result.current.remoteViews({ B: 200, A: 90 });
+      hook.result.current.awaitPost("A", "post");
+      hook.result.current.confirmPosts([receivedPost("post")], "me");
+    });
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
+    await act(async () => hook.result.current.remoteViews({ A: 150 }));
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
+    await act(async () => {
+      hook.result.current.awaitPost("A", "post");
+      hook.result.current.confirmPosts([receivedPost("post")], "me");
+    });
+    expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+      "team",
+      "A",
+    );
+  } finally {
+    hook.unmount();
+    focus.mockRestore();
+  }
+});
+
+test("only a fresh member read started after the current manual mark releases it", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = {
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn(),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(() =>
+    useChannelVisit(account, "team", "A", true, true, vi.fn(), false),
+  );
+  const visit = hook.result.current;
+  const receipt = (order: string, lastViewedAt: number, channelId = "A") => ({
+    channelId,
+    order,
+    counts: {
+      lastViewedAt,
+      msgCount: 1,
+      msgCountRoot: 1,
+      mentionCount: 0,
+      mentionCountRoot: 0,
+      urgentMentionCount: 0,
+    },
+  });
+  const post = () =>
+    act(async () => {
+      visit.awaitPost("A", "post");
+      visit.confirmPosts([receivedPost("post")], "me");
+    });
+  try {
+    await act(async () => {});
+    const before = visit.beginMemberRead();
+    await act(async () => visit.remoteUnread("A", 99));
+    const replaced = visit.beginMemberRead();
+    await act(async () => visit.remoteUnread("A", 99));
+    account.recordChannelVisit.mockClear();
+    before?.confirm(receipt("20", 150));
+    replaced?.confirm(receipt("21", 150));
+    channelVisitsFor(account).publish(receipt("22", 99));
+    visit.beginMemberRead()?.confirm(receipt("22", 99));
+    visit.beginMemberRead()?.confirm(receipt("23", 150, "B"));
+    visit.beginMemberRead()?.confirm(receipt("21", 150));
+    await post();
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
+    visit.beginMemberRead()?.confirm(receipt("24", 150));
+    await act(async () => {});
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
+    await post();
+    expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+      "team",
+      "A",
+    );
+  } finally {
+    hook.unmount();
+    focus.mockRestore();
+  }
 });
 
 test("a manual mark follows a pending view and departure, before the next channel view", async () => {

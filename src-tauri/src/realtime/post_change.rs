@@ -7,6 +7,8 @@ use serde_json::Value;
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelPostChange {
+    #[serde(skip)]
+    pub(crate) visit: Option<VisitPost>,
     pub kind: PostChangeKind,
     pub channel_id: String,
     pub post_id: String,
@@ -17,6 +19,17 @@ pub struct ChannelPostChange {
     pub notification: Option<PostNotificationMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author_id: Option<String>,
+}
+
+/// Facts needed to decide whether this creation can displace an open-channel visit.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VisitPost {
+    pub(crate) own: bool,
+    #[serde(rename = "type")]
+    pub(crate) post_type: String,
+    pub(crate) from_webhook: bool,
+    pub(crate) added_self: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -82,6 +95,14 @@ struct Address {
     post_type: String,
 }
 
+// Keep values borrowed and opaque. Duplicate object keys use their last value,
+// just as JSON.parse does when the signed history is read.
+fn raw_field<'a>(object: &'a str, field: &str) -> Option<&'a str> {
+    let fields: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
+        serde_json::from_str(object).ok()?;
+    fields.get(field).map(|value| value.get())
+}
+
 fn malformed() -> EventConnectionError {
     EventConnectionError::Protocol(StreamError::InvalidFrame)
 }
@@ -103,6 +124,30 @@ impl ServerEvent {
             image: file_flag(self.data.get("image")),
             other_file: file_flag(self.data.get("otherFile")),
         }
+    }
+
+    fn visit_post(&self, post: &Address, account_user: &str) -> Option<VisitPost> {
+        let own = post.user_id.as_str() == Some(account_user);
+        let system = post.post_type.starts_with("system_");
+        if !own && !system {
+            return None;
+        }
+        let matches_prop = |field: &str, expected: &str| {
+            self.data
+                .get("post")
+                .and_then(Value::as_str)
+                .and_then(|post| raw_field(post, "props"))
+                .and_then(|props| raw_field(props, field))
+                .and_then(|value| serde_json::from_str::<String>(value).ok())
+                .is_some_and(|value| value == expected)
+        };
+        Some(VisitPost {
+            own,
+            post_type: post.post_type.clone(),
+            from_webhook: own && !system && matches_prop("from_webhook", "true"),
+            added_self: post.post_type == "system_add_to_channel"
+                && matches_prop("addedUserId", account_user),
+        })
     }
 
     pub fn channel_post_change(
@@ -142,7 +187,13 @@ impl ServerEvent {
             return Err(malformed());
         }
         let created = kind == PostChangeKind::Created;
+        let visit = if created {
+            self.visit_post(&post, account_user)
+        } else {
+            None
+        };
         Ok(Some(ChannelPostChange {
+            visit,
             kind,
             channel_id: post.channel_id,
             post_id: post.id,
@@ -418,6 +469,16 @@ mod tests {
             value["notification"],
             json!({"image":false,"otherFile":false})
         );
+    }
+
+    #[test]
+    fn an_own_post_without_a_webhook_marker_keeps_its_address_and_own_origin() {
+        let post = json!({"id":POST,"channel_id":CHANNEL,"user_id":USER,"props":"unknown"});
+        let event = frame("posted", post, json!({"channel_id":CHANNEL}));
+        let change = event.channel_post_change(USER).unwrap().unwrap();
+        assert_eq!(change.post_id, POST);
+        let visit = change.visit.unwrap();
+        assert!(visit.own && !visit.from_webhook);
     }
 
     #[test]
