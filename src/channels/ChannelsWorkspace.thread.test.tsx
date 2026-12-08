@@ -10126,7 +10126,110 @@ test("a reconciled reply omitted from the next covered range cannot announce its
   expect(thread.queryByText("New reply below.")).toBeNull();
 });
 
-test("a first confirmed reply count preserves the visible reply at the top of the thread", async () => {
+test.each(["accepted", "refused"] as const)(
+  "the first outgoing reply and its count appear together before it is %s",
+  async (outcome) => {
+    const { account, openThread, target } = liveWorkspace();
+    const empty = {
+      ...page,
+      root: { ...root, replyCount: 0, lastReplyAt: 0 },
+      replies: [],
+    };
+    account.readThreadPage.mockResolvedValue(empty);
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const thread = within(await openThread());
+    const feed = thread.getByRole("region", { name: "Replies" });
+    const replies = within(feed);
+    const count = () => feed.querySelector(".thread-count")?.textContent;
+    await thread.findByText("No replies yet.");
+    expect(count()).toBeUndefined();
+
+    const answer = { ...reply, message: "First outgoing answer" };
+    const pending: PendingPost = {
+      pendingId: "local-first-thread-reply",
+      channelId: general,
+      rootId: root.id,
+      sequence: 1,
+      createdAt: answer.createAt,
+      previousLogin: false,
+      attempt: 1,
+      refusal: null,
+      confirmedPostId: null,
+      files: [],
+      message: answer.message,
+    };
+    const refusal = { status: 403, code: "fixture", message: "Not allowed" };
+    const completion = deferred<
+      | { kind: "accepted"; post: typeof answer; matched: boolean }
+      | { kind: "refused"; refusal: typeof refusal }
+    >();
+    const attempt = {
+      startedAt: performance.now(),
+      finished: new AbortController().signal,
+    };
+    vi.spyOn(
+      account.accountConnection,
+      "getOutgoingPostState",
+    ).mockImplementation((post) => outgoingRowState(post, attempt, true));
+    account.submitDraft.mockImplementation(async () => {
+      account.readPendingPosts.mockResolvedValue([pending]);
+      return {
+        kind: "sending",
+        post: pending,
+        draft: { message: "", revision: "sent", clearedBySubmission: true },
+        completion: completion.promise,
+      };
+    });
+    fireEvent.change(
+      thread.getByRole("textbox", { name: "Reply in thread…" }),
+      {
+        target: { value: answer.message },
+      },
+    );
+    fireEvent.click(thread.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(account.submitDraft).toHaveBeenCalledOnce());
+    fireEvent.focus(window);
+    const row = (await replies.findByText(answer.message)).closest("article");
+    expect(row?.getAttribute("data-outgoing")).toBe("sending");
+    expect(count()).toBe("1 reply");
+
+    account.readPendingPosts.mockResolvedValue([
+      outcome === "accepted"
+        ? { ...pending, confirmedPostId: answer.id }
+        : { ...pending, refusal },
+    ]);
+    await act(async () => {
+      completion.resolve(
+        outcome === "accepted"
+          ? { kind: "accepted", post: answer, matched: true }
+          : { kind: "refused", refusal },
+      );
+      fireEvent.focus(window);
+    });
+    expect(replies.getByText(answer.message).closest("article")).toBe(row);
+    expect(row?.getAttribute("data-outgoing")).toBe(
+      outcome === "accepted" ? "delivered" : "refused",
+    );
+    expect(count()).toBe(outcome === "accepted" ? "1 reply" : undefined);
+
+    if (outcome === "accepted") {
+      account.readThreadPage.mockResolvedValue({
+        ...empty,
+        root: { ...empty.root, replyCount: 1, lastReplyAt: answer.createAt },
+        replies: [answer],
+      });
+      const current = target();
+      await act(async () =>
+        current.apply({ kind: "reconcile" }, current.signal),
+      );
+      expect(replies.getByText(answer.message).closest("article")).toBe(row);
+      expect(row?.hasAttribute("data-outgoing")).toBe(false);
+      expect(count()).toBe("1 reply");
+    }
+  },
+);
+
+test("an updated server reply count preserves the visible reply at the top of the thread", async () => {
   const { account, target } = liveWorkspace();
   const source = inboxRow(account);
   const fixture = (
@@ -10162,6 +10265,7 @@ test("a first confirmed reply count preserves the visible reply at the top of th
   const pane = thread.getByRole("region", { name: "Replies" });
   const row = (await thread.findByText(answer.message)).closest("article");
   if (!row) throw Error("Missing reply row");
+  expect(pane.querySelector(".thread-count")?.textContent).toBe("1 reply");
   Object.defineProperties(pane, {
     clientHeight: { value: 200 },
     scrollHeight: { value: 700 },
@@ -10173,7 +10277,11 @@ test("a first confirmed reply count preserves the visible reply at the top of th
     () =>
       new DOMRect(
         0,
-        90 + (pane.querySelector(".thread-count") ? 26 : 0) - pane.scrollTop,
+        90 +
+          (pane.querySelector(".thread-count")?.textContent === "2 replies"
+            ? 26
+            : 0) -
+          pane.scrollTop,
         390,
         40,
       ),

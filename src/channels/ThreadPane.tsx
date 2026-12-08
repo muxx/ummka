@@ -989,6 +989,21 @@ function ThreadContent({
     (post.rootId ? (savedRoot ?? preparedRoot) : published)?.threadSummary
       ?.replyCount ??
     inboxWindow?.replyCount;
+  // Insert the count and the first reply together, even before the root summary arrives.
+  const shownReplyCount =
+    !replyCount &&
+    collapsedThreads &&
+    messages.some(({ id, outgoing }) => {
+      if (outgoing)
+        return (
+          outgoing.state.kind === "sending" ||
+          outgoing.state.kind === "delivered"
+        );
+      const reading = own?.readings.get(id);
+      return reading?.kind !== "deleted" && reading?.kind !== "unavailable";
+    })
+      ? 1
+      : replyCount;
   const waitingForReplies =
     !deletedRoot &&
     online &&
@@ -1069,7 +1084,7 @@ function ThreadContent({
           placeOpeningAtEnd={reader.opensAtEnd && reader.hasReadPage()}
           liveUnread={liveUnread}
           retainedPlace={post.rootId ? undefined : retained?.place}
-          replyCount={replyCount}
+          replyCount={shownReplyCount}
           messages={messages}
           state={state}
           label={text.replies}
@@ -1124,10 +1139,10 @@ function ThreadContent({
           )}
           {!deletedRoot &&
             collapsedThreads &&
-            replyCount !== undefined &&
-            replyCount > 0 && (
+            shownReplyCount !== undefined &&
+            shownReplyCount > 0 && (
               <p className="thread-count">
-                {formatReplyCount(replyCount, locale)}
+                {formatReplyCount(shownReplyCount, locale)}
               </p>
             )}
           {!deletedRoot && online && waitingForMark && retryObservation ? (
