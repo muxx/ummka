@@ -1009,6 +1009,8 @@ export function AttachmentPreview({
           {video && window.connection.openMessageVideo ? (
             <>
               <VideoPreview
+                closeButton={closeButton}
+                save={save}
                 key={displayed.id}
                 name={name}
                 fileId={displayed.id}

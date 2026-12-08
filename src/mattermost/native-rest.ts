@@ -370,6 +370,8 @@ export function openNativeRestConnection(serverUrl: string) {
   return openConnection(serverUrl);
 }
 
+export type VideoFailure = "wholeFile" | "network" | "unknown";
+
 export type SavedProfiles = {
   ownershipRevision?: string;
   profiles: Record<string, ChannelProfile>;
@@ -2127,7 +2129,11 @@ export async function openAccountRestConnection(
       online: boolean,
       signal: AbortSignal,
       workspace?: number,
-    ) {
+    ): Promise<{
+      url: string;
+      local: boolean;
+      failure?: () => Promise<VideoFailure | null>;
+    }> {
       const deadline = new AbortController();
       const active = AbortSignal.any([accountSignal(signal), deadline.signal]);
       const timer = setTimeout(() => deadline.abort(), MEDIA_OPEN_TIMEOUT_MS);
@@ -2153,6 +2159,8 @@ export async function openAccountRestConnection(
               ? "http://ummka-video.localhost/"
               : "ummka-video://localhost/") + grant.path,
           local: grant.local,
+          failure: () =>
+            invoke<VideoFailure | null>("message_video_failure", lease.owner),
         };
       } catch (error) {
         await close?.();

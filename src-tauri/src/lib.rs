@@ -134,6 +134,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
             rest_ipc::media::save::save_message_media,
             rest_ipc::media::video::open_message_video,
+            rest_ipc::media::video::message_video_failure,
             rest_ipc::media::read_message_document,
             rest_ipc::image_resource::grant_image_source,
             rest_ipc::image_resource::image_source_result,

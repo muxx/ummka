@@ -13,6 +13,7 @@
     "allow-close-message-media",
     "allow-save-message-media",
     "allow-open-message-video",
+    "allow-message-video-failure",
     "allow-read-message-document",
     "allow-grant-image-source",
     "allow-image-source-result",

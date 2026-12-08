@@ -15,6 +15,7 @@ const MAX_TEXT: u64 = 512 * 1024;
 pub(crate) enum Error {
     Unavailable,
     RefreshPost(String),
+    Video(video::VideoFailure),
     Disabled,
     Cancelled,
 }

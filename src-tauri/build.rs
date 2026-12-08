@@ -109,6 +109,7 @@ fn main() {
         "close_message_media",
         "save_message_media",
         "open_message_video",
+        "message_video_failure",
         "read_message_document",
         "prepare_file_export",
         "save_attachment",

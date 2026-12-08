@@ -18,6 +18,25 @@ use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum VideoFailure {
+    WholeFile,
+    Network,
+    Unknown,
+}
+
+impl From<crate::native_http::TransportError> for VideoFailure {
+    fn from(error: crate::native_http::TransportError) -> Self {
+        use crate::native_http::TransportError;
+        match error {
+            TransportError::RangeUnsupported => Self::WholeFile,
+            TransportError::Network => Self::Network,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 enum Source {
     Remote(String),
     Cached(tokio::sync::Mutex<tokio::fs::File>),
@@ -29,6 +48,7 @@ enum Source {
 struct BlockSlot {
     start: u64,
     data: Arc<OnceCell<VideoBlock>>,
+    failure: Option<VideoFailure>,
 }
 
 impl From<VideoBlock> for BlockSlot {
@@ -36,6 +56,7 @@ impl From<VideoBlock> for BlockSlot {
         Self {
             start: block.start,
             data: Arc::new(OnceCell::new_with(Some(block))),
+            failure: None,
         }
     }
 }
@@ -120,7 +141,7 @@ impl Video {
                 .http
                 .video_block(&file, 0)
                 .await
-                .map_err(|_| Error::Unavailable)?;
+                .map_err(|err| Error::Video(err.into()))?;
             let size = block.total;
             (Source::Remote(file), size, Some(block))
         };
@@ -139,11 +160,13 @@ impl Video {
         let size = BLOCK.min(self.size - start) as usize;
         let bytes = match &self.source {
             Source::Remote(id) => {
-                return owner
-                    .http
-                    .video_block(id, start)
-                    .await
-                    .map_err(|_| S::BAD_GATEWAY);
+                let result = owner.http.video_block(id, start).await;
+                // An abandoned request must not replace the cause of the player's later seek.
+                let mut slot = self.block.lock().await;
+                if slot.start == start {
+                    slot.failure = result.as_ref().err().cloned().map(Into::into);
+                }
+                return result.map_err(|_| S::BAD_GATEWAY);
             }
             Source::Cached(file) => {
                 let mut file = file.lock().await;
@@ -350,6 +373,26 @@ pub(super) async fn open_video<R: Runtime>(
     };
     action.video.set(video).map_err(|_| Error::Unavailable)?;
     Ok(grant)
+}
+
+// HTMLMediaElement exposes only a generic playback error for a failed scheme request.
+#[tauri::command]
+pub(crate) async fn message_video_failure<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    operation: ResourceId,
+) -> Result<Option<VideoFailure>, Error> {
+    if webview.label() != "main" {
+        return Err(Error::Unavailable);
+    }
+    let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
+    let action = owner
+        .open_resources()
+        .map_err(|_| Error::Cancelled)?
+        .get::<MediaAction>(operation)
+        .map_err(|_| Error::Cancelled)?;
+    let video = action.video.get().ok_or(Error::Unavailable)?;
+    Ok(video.block.lock().await.failure)
 }
 
 fn fail(status: S) -> Response<Vec<u8>> {

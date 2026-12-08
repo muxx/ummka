@@ -1,3 +1,69 @@
+.media-video-stage:has(.media-video-failure) {
+  background: #20242b;
+}
+.media-video-failure {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  width: min(360px, 100%);
+  max-width: 100%;
+  text-align: center;
+  color: #fff;
+}
+.media-video-failure > svg {
+  width: 26px;
+  height: 26px;
+  color: #c5cbd3;
+}
+.media-video-failure h3 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 620;
+}
+.media-video-failure p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #c5cbd3;
+}
+.media-video-recovery {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 5px 13px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 8px;
+  background: #e8edf3;
+  color: #18222f;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.media-video-recovery > svg {
+  width: 16px;
+  height: 16px;
+}
+.media-video-recovery:hover {
+  background: white;
+}
+.media-video-recovery:active {
+  background: #c5cbd3;
+}
+.media-video-recovery:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 3px;
+}
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .media-video-recovery {
+    min-height: 32px;
+  }
+}
+
 .window-dialog.media-viewer:is([open], [data-preparing]) {
   box-sizing: border-box;
   position: fixed;

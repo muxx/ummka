@@ -2243,9 +2243,7 @@ test.each([
         expect(account.readChannelFile.mock.calls[0][2].aborted).toBe(true);
       else fireEvent.click(tile);
       if (transientError) {
-        expect(
-          await screen.findByText("Couldn’t load the preview."),
-        ).toBeTruthy();
+        expect(await screen.findByText("Couldn’t load the video")).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       }
       const player = await waitFor(() => {
@@ -2381,7 +2379,7 @@ test("an undecodable file-list video can still save the authorized original", as
     selector: "video",
   });
   fireEvent.error(video);
-  await screen.findByText("Couldn’t load the preview.");
+  await screen.findByText("Couldn’t load the video");
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(
     screen.getByRole("button", { name: "Download unplayable.mp4" }),
@@ -2396,4 +2394,82 @@ test("an undecodable file-list video can still save the authorized original", as
       undefined,
     ),
   );
+});
+
+test.each([true, false])(
+  "a server ignoring Range offers only permitted recovery (downloads %s)",
+  async (allowed) => {
+    const post = message({
+      files: [{ id: a, name: "clip.mov", mimeType: "video/quicktime" }],
+    });
+    const save = vi.fn().mockResolvedValue(undefined);
+    setup(
+      [post],
+      "en",
+      true,
+      {
+        openMessageVideo: vi.fn().mockRejectedValue({ video: "wholeFile" }),
+        canDecodeAttachments: true,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+        saveMessageFile: save,
+      },
+      undefined,
+      allowed,
+    );
+    const tile = screen.getByRole("button", {
+      name: "Open attachment clip.mov",
+    });
+    fireEvent.click(tile);
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("Video preview unavailable");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    const button = screen.queryByRole("button", { name: "Download video" });
+    if (allowed) {
+      if (!button) throw Error("Missing download action");
+      fireEvent.click(button);
+      await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    } else {
+      expect(button).toBeNull();
+      expect(error.textContent).toContain(
+        "Downloads are disabled on this device",
+      );
+    }
+  },
+);
+
+test("a failed video seek uses the native cause and keeps keyboard focus through retry", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const failure = vi.fn().mockResolvedValue("network");
+  const open = vi.fn().mockResolvedValue({
+    url: "ummka-video://localhost/movie",
+    local: false,
+    failure,
+  });
+  setup(
+    [message({ files: [{ id: a, name: "clip.mp4", mimeType: "video/mp4" }] })],
+    "en",
+    true,
+    {
+      openMessageVideo: open,
+      canDecodeAttachments: true,
+      observeOriginal: vi.fn(),
+      openCachedPdf: vi.fn(),
+    },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Open attachment clip.mp4" }),
+  );
+  const player = await screen.findByLabelText("clip.mp4", {
+    selector: "video",
+  });
+  player.focus();
+  fireEvent.error(player);
+  await screen.findByText("Check your connection and try again.");
+  const retry = screen.getByRole("button", { name: "Try again" });
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  const next = await screen.findByLabelText("clip.mp4", { selector: "video" });
+  expect(document.activeElement).toBe(next);
+  expect(open).toHaveBeenCalledTimes(2);
 });
