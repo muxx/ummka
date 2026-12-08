@@ -758,17 +758,25 @@ export async function respondToWorkspace(
     update_at: 561,
     message: systemLinks
       ? [
+          "Discuss this in ~design. [Unsupported inline link](/system-post-check/browser/messages/@alice)",
+          "",
           "| Destination |",
           "| :- |",
           `| [Open published root](/system-post-check/browser/pl/${townRoot}) |`,
           ...Array.from({ length: 42 }, (_, index) => `| Example ${index} |`),
-          "| [Unsupported conversation](/system-post-check/browser/channels/town-square) |",
+          "| [Unsupported conversation](/system-post-check/browser/messages/@alice) |",
           `| [Denied published message](/system-post-check/browser/pl/${deniedPost}) |`,
         ].join("\n")
       : "Reply visible only inside Town’s thread\n\n| Reply col |\n| :- |\n| First | **Exact overflow cell** |",
     file_ids: [replyFile],
     ...(systemLinks
-      ? {}
+      ? {
+          props: {
+            channel_mentions: {
+              design: { display_name: "Design", team_name: "browser" },
+            },
+          },
+        }
       : {
           props: {
             attachments: [

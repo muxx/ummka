@@ -13,11 +13,20 @@
   );
 }
 .workspace-feedback {
+  --feedback-stack-bottom: max(
+    var(--feedback-bottom),
+    var(--actionable-feedback-inset, 0px)
+  );
+  --feedback-gap-height: calc(
+    var(--feedback-viewport-height, 100vh) -
+    var(--feedback-stack-bottom) -
+    max(var(--actionable-feedback-top, 8px), env(safe-area-inset-top))
+  );
   position: fixed;
   z-index: 2;
   left: 50%;
   transform: translateX(-50%);
-  bottom: var(--feedback-bottom);
+  bottom: var(--feedback-stack-bottom);
   pointer-events: none;
 }
 .workspace-feedback {
@@ -67,7 +76,27 @@
 }
 /* Keep a short result above the persistent actions while both are present. */
 .workspace-feedback:not([data-actionable]) {
-  bottom: calc(var(--feedback-bottom) + var(--actionable-feedback-offset, 0px));
+  bottom: calc(
+    var(--feedback-stack-bottom) +
+    var(--actionable-feedback-offset, 0px)
+  );
+}
+:root[data-paired-feedback] .workspace-feedback {
+  --feedback-side: max(16px, env(safe-area-inset-left));
+  left: var(--feedback-side);
+  max-width: calc(50vw - var(--feedback-side) - 4px);
+  transform: none;
+}
+:root[data-paired-feedback] .workspace-feedback:not([data-actionable]) {
+  --feedback-side: max(16px, env(safe-area-inset-right));
+  right: var(--feedback-side);
+  bottom: var(--feedback-stack-bottom);
+  left: auto;
+  max-height: var(--feedback-gap-height);
+  overflow: hidden;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  transition-property: opacity;
 }
 .workspace-feedback[data-actionable] {
   z-index: 4;
@@ -99,4 +128,29 @@
   cursor: pointer;
   --keyboard-focus: var(--canvas);
   --focus-offset: -2px;
+}
+.workspace-feedback[data-overlay] {
+  padding-top: 0;
+  padding-bottom: 0;
+  max-height: min(
+    45vh,
+    calc(
+      var(--feedback-gap-height) -
+      var(--actionable-feedback-brief-space, 0px)
+    )
+  );
+}
+.workspace-feedback[data-overlay] p {
+  flex-basis: auto;
+  padding: 8px 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .workspace-feedback[data-overlay] button {
+    min-height: 32px;
+  }
+}
+@media (any-pointer: coarse) {
+  .workspace-feedback[data-overlay] button {
+    min-height: 44px;
+  }
 }

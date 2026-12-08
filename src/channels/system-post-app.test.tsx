@@ -1725,15 +1725,24 @@ test.each([
   },
 );
 
-test.skipIf(isMobile)(
-  "copy feedback gets space while a link error is open",
-  async () => {
+test.skipIf(isMobile).each(["system", "published"] as const)(
+  "copy feedback gets space while a %s link error is open",
+  async (source) => {
     const user = userEvent.setup();
     const { account } = boot();
     const cached = account.readChannelWindow.getMockImplementation();
     account.readChannelWindow.mockImplementation(async (request) => ({
       ...(await cached?.(request)),
-      posts: [{ ...root, channelId: home }],
+      posts: [
+        {
+          ...root,
+          channelId: home,
+          message:
+            source === "published"
+              ? `[Open Threads](${unsupported})`
+              : root.message,
+        },
+      ],
       firstInaccessiblePostTime: 0,
       newer: { kind: "end" },
       older: { kind: "end" },
@@ -1741,30 +1750,88 @@ test.skipIf(isMobile)(
     const opener = await screen.findAllByRole("button", {
       name: /^Message actions/,
     });
-    account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
-    act(() => enqueue("failed", href(root.id)));
-    await screen.findByText(/Couldn’t open the linked message/);
+    const viewport = document.documentElement;
+    const height =
+      source === "published"
+        ? vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(1600)
+        : undefined;
+    if (source === "published") {
+      fireEvent.click(
+        await screen.findByRole("link", { name: "Open Threads" }),
+      );
+      await screen.findByText("This type of link is not supported yet.");
+    } else {
+      account.readPostDestination.mockRejectedValueOnce(
+        new TypeError("offline"),
+      );
+      act(() => enqueue("failed", href(root.id)));
+      await screen.findByText(/Couldn’t open the linked message/);
+    }
     fireEvent.click(opener[0]);
     await user.click(screen.getByRole("button", { name: "Copy link" }));
     const result = await screen.findByText("Message link copied.");
     expect(
       result.closest(".workspace-feedback")?.getAttribute("data-shown"),
     ).toBe("true");
-    expect(
-      document.documentElement.style.getPropertyValue(
-        "--actionable-feedback-offset",
-      ),
-    ).toBe("512px");
-    expect(
-      document.documentElement.hasAttribute("data-actionable-feedback"),
-    ).toBe(true);
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    await waitFor(() => {
+      expect(
+        viewport.style.getPropertyValue("--actionable-feedback-offset"),
+      ).toBe(source === "published" ? "504px" : "512px");
+      expect(
+        viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
+      ).toBe(source === "published" ? "504px" : "");
+    });
+    expect(viewport.hasAttribute("data-actionable-feedback")).toBe(
+      source === "system",
+    );
+    if (height) {
+      const notice = document.querySelector(
+        ".workspace-feedback[data-overlay]",
+      );
+      const composer = document.querySelector(".channels-panes .draft-wrap");
+      const confirmation = result.closest(".workspace-feedback");
+      if (!notice || !composer || !confirmation)
+        throw Error("Missing the composer or its feedback");
+      Object.defineProperty(notice, "scrollHeight", { value: 80 });
+      Object.defineProperty(notice, "getBoundingClientRect", {
+        value: () => new DOMRect(16, 8, 358, 64),
+      });
+      Object.defineProperty(composer, "getBoundingClientRect", {
+        value: () => new DOMRect(12, 88, 366, 235),
+      });
+      Object.defineProperty(confirmation, "getBoundingClientRect", {
+        value: () => new DOMRect(110, 288, 170, 31),
+      });
+      height.mockReturnValue(335);
+      fireEvent.scroll(
+        screen.getByRole("region", { name: "Channel messages" }),
+      );
+      expect(viewport.hasAttribute("data-paired-feedback")).toBe(true);
+      expect(
+        viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
+      ).toBe("0px");
+      const bottom =
+        335 -
+        Number.parseFloat(
+          viewport.style.getPropertyValue("--actionable-feedback-inset"),
+        );
+      expect(bottom).toBeLessThan(composer.getBoundingClientRect().top);
+      expect(
+        screen.getByRole("button", { name: "Don’t open this link" }),
+      ).toBeTruthy();
+    }
+    if (source === "system")
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     closeLink();
     expect(
       document.documentElement.style.getPropertyValue(
         "--actionable-feedback-offset",
       ),
     ).toBe("");
+    expect(
+      viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
+    ).toBe("");
+    expect(viewport.hasAttribute("data-paired-feedback")).toBe(false);
     expect(screen.getByText("Message link copied.")).toBe(result);
   },
 );
@@ -6082,6 +6149,153 @@ test.each([
     expect(available.commit()).toBe(true);
   },
 );
+
+test.each(["winter", "summer"])(
+  "a channel mention opens the channel in %s from a published message",
+  async (teamName) => {
+    const user = userEvent.setup();
+    const { account, destination } = namedPost({
+      cross: teamName === "summer",
+    });
+    const source = {
+      ...originPost,
+      channelId: home,
+      message: "Discuss this in ~design.",
+      channelMentions: { design: { displayName: "Design", teamName } },
+    };
+    account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+      posts: channelId === home ? [source] : [],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+
+    await user.click(await screen.findByRole("link", { name: "~Design" }));
+
+    await screen.findByRole("textbox", { name: "Message #Design…" });
+    expect(
+      screen.getByRole("region", { name: "Channel messages" }).dataset
+        .channelId,
+    ).toBe(design);
+    await waitFor(() =>
+      expect(
+        vi.mocked(useSystemPermalink).mock.results.at(-1)?.value.request,
+      ).toBeUndefined(),
+    );
+    expect(account.selectSidebarChannel).toHaveBeenCalledWith(
+      destination.team.id,
+      design,
+    );
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(queue).toEqual([]);
+  },
+);
+
+test("a link error follows a scrolled suggestion without reserving workspace space", async () => {
+  const { account } = namedPost();
+  account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+    posts:
+      channelId === home
+        ? [
+            {
+              ...originPost,
+              channelId: home,
+              message: `[Open Threads](${unsupported})`,
+            },
+          ]
+        : [],
+    newer: { kind: "end" },
+    older: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  }));
+  const link = await screen.findByRole("link", { name: "Open Threads" });
+  const feed = screen.getByRole("region", { name: "Channel messages" });
+  const composer = document.querySelector(".channels-panes .draft-wrap");
+  if (!composer) throw Error("Missing message composer");
+  let pickerTop = 300;
+  const picker = document.createElement("div");
+  picker.className = "draft-command-popup";
+  const viewport = document.documentElement;
+  vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(500);
+  Object.defineProperty(picker, "getBoundingClientRect", {
+    value: () => new DOMRect(0, pickerTop, 390, 100),
+  });
+  Object.defineProperty(composer, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 400, 390, 100),
+  });
+  feed.style.overflowY = "auto";
+  Object.defineProperty(feed, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 120, 390, 280),
+  });
+  fireEvent.click(link);
+
+  const reason = await screen.findByText(
+    "This type of link is not supported yet.",
+  );
+  const notice = reason.closest(".workspace-feedback");
+  if (!notice) throw Error("Missing link feedback");
+  Object.defineProperty(notice, "scrollHeight", { value: 100 });
+  expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
+  const earlier = document.createTextNode("An earlier message");
+  feed.append(earlier, picker);
+  await waitFor(() =>
+    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+      "208px",
+    ),
+  );
+  pickerTop = 210;
+  earlier.data = "Edited";
+  await waitFor(() =>
+    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+      "298px",
+    ),
+  );
+  pickerTop = 200;
+  fireEvent.scroll(feed);
+  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+    "308px",
+  );
+  pickerTop = 90;
+  fireEvent.scroll(feed);
+  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+    "108px",
+  );
+  expect(viewport.style.getPropertyValue("--actionable-feedback-top")).toBe(
+    "198px",
+  );
+  pickerTop = -60;
+  fireEvent.scroll(feed);
+  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+    "108px",
+  );
+  expect(viewport.style.getPropertyValue("--actionable-feedback-top")).toBe(
+    "8px",
+  );
+  const editor = document.createElement("form");
+  editor.className = "own-post-editor";
+  Object.defineProperty(editor, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 230, 390, 120),
+  });
+  feed.append(editor);
+  await waitFor(() =>
+    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+      "278px",
+    ),
+  );
+  editor.remove();
+  await waitFor(() =>
+    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+      "108px",
+    ),
+  );
+  closeLink();
+  expect(document.activeElement).toBe(link);
+  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+    "",
+  );
+  expect(viewport.style.getPropertyValue("--actionable-feedback-top")).toBe("");
+});
 
 test("a cold channel link confirms the visible empty history in its own team only after loading", async () => {
   queue.push({ id: "room", href: `${base}/summer/channels/design` });
