@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils.ts";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import { useSystemPermalink } from "../entry/use-system-permalink.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
@@ -250,6 +251,12 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
+      if (
+        this.matches(
+          ".channels-bar, .channels-pane-head, .context-panel-header, .panel-heading",
+        )
+      )
+        return new DOMRect();
       return this.dataset.postId
         ? new DOMRect(0, visible ? 20 : 550, 400, 45)
         : new DOMRect(0, 0, 400, 500);
@@ -1751,10 +1758,9 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
       name: /^Message actions/,
     });
     const viewport = document.documentElement;
-    const height =
-      source === "published"
-        ? vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(1600)
-        : undefined;
+    const height = vi
+      .spyOn(viewport, "clientHeight", "get")
+      .mockReturnValue(1600);
     if (source === "published") {
       fireEvent.click(
         await screen.findByRole("link", { name: "Open Threads" }),
@@ -1767,6 +1773,12 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
       act(() => enqueue("failed", href(root.id)));
       await screen.findByText(/Couldn’t open the linked message/);
     }
+    measureFeedbackSafeArea();
+    const notice = document.querySelector(
+      ".workspace-feedback[data-actionable]",
+    );
+    if (!notice) throw Error("Missing link feedback");
+    Object.defineProperty(notice, "scrollHeight", { value: 80 });
     fireEvent.click(opener[0]);
     await user.click(screen.getByRole("button", { name: "Copy link" }));
     const result = await screen.findByText("Message link copied.");
@@ -1776,50 +1788,38 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
     await waitFor(() => {
       expect(
         viewport.style.getPropertyValue("--actionable-feedback-offset"),
-      ).toBe(source === "published" ? "504px" : "512px");
+      ).toBe("504px");
       expect(
         viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
-      ).toBe(source === "published" ? "504px" : "");
+      ).toBe("504px");
     });
-    expect(viewport.hasAttribute("data-actionable-feedback")).toBe(
-      source === "system",
-    );
-    if (height) {
-      const notice = document.querySelector(
-        ".workspace-feedback[data-overlay]",
-      );
-      const composer = document.querySelector(".channels-panes .draft-wrap");
-      const confirmation = result.closest(".workspace-feedback");
-      if (!notice || !composer || !confirmation)
-        throw Error("Missing the composer or its feedback");
-      Object.defineProperty(notice, "scrollHeight", { value: 80 });
-      Object.defineProperty(notice, "getBoundingClientRect", {
-        value: () => new DOMRect(16, 8, 358, 64),
-      });
-      Object.defineProperty(composer, "getBoundingClientRect", {
-        value: () => new DOMRect(12, 88, 366, 235),
-      });
-      Object.defineProperty(confirmation, "getBoundingClientRect", {
-        value: () => new DOMRect(110, 288, 170, 31),
-      });
-      height.mockReturnValue(335);
-      fireEvent.scroll(
-        screen.getByRole("region", { name: "Channel messages" }),
-      );
-      expect(viewport.hasAttribute("data-paired-feedback")).toBe(true);
-      expect(
-        viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
-      ).toBe("0px");
-      const bottom =
-        335 -
-        Number.parseFloat(
-          viewport.style.getPropertyValue("--actionable-feedback-inset"),
-        );
-      expect(bottom).toBeLessThan(composer.getBoundingClientRect().top);
-      expect(
-        screen.getByRole("button", { name: "Don’t open this link" }),
-      ).toBeTruthy();
-    }
+    expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
+    const composer = document.querySelector(".channels-panes .draft-wrap");
+    const confirmation = result.closest(".workspace-feedback");
+    if (!composer || !confirmation)
+      throw Error("Missing the composer or its feedback");
+    Object.defineProperty(notice, "getBoundingClientRect", {
+      value: () => new DOMRect(16, 8, 358, 64),
+    });
+    Object.defineProperty(composer, "getBoundingClientRect", {
+      value: () => new DOMRect(12, 88, 366, 235),
+    });
+    Object.defineProperty(confirmation, "getBoundingClientRect", {
+      value: () => new DOMRect(110, 288, 170, 31),
+    });
+    height.mockReturnValue(335);
+    fireEvent.scroll(screen.getByRole("region", { name: "Channel messages" }));
+    expect(viewport.hasAttribute("data-paired-feedback")).toBe(true);
+    expect(
+      viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
+    ).toBe("0px");
+    const bottom =
+      335 -
+      Number.parseFloat(viewport.style.getPropertyValue("--feedback-inset"));
+    expect(bottom).toBeLessThan(composer.getBoundingClientRect().top);
+    expect(
+      screen.getByRole("button", { name: "Don’t open this link" }),
+    ).toBeTruthy();
     if (source === "system")
       expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     closeLink();
@@ -1866,7 +1866,7 @@ test("link recovery clears a compact reply composer opened from the timeline", a
   await screen.findByText(/Couldn’t open the linked message/);
   expect(
     document.documentElement.hasAttribute("data-actionable-feedback"),
-  ).toBe(true);
+  ).toBe(false);
   fireEvent.change(draft, { target: { value: "Keep typing a reply" } });
   expect(draft.value).toBe("Keep typing a reply");
   const editor = draft.closest(".draft-box");
@@ -6235,43 +6235,30 @@ test("a link error follows a scrolled suggestion without reserving workspace spa
   );
   const notice = reason.closest(".workspace-feedback");
   if (!notice) throw Error("Missing link feedback");
+  measureFeedbackSafeArea();
   Object.defineProperty(notice, "scrollHeight", { value: 100 });
   expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
   const earlier = document.createTextNode("An earlier message");
   feed.append(earlier, picker);
   await waitFor(() =>
-    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
-      "208px",
-    ),
+    expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("208px"),
   );
   pickerTop = 210;
   earlier.data = "Edited";
   await waitFor(() =>
-    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
-      "298px",
-    ),
+    expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("298px"),
   );
   pickerTop = 200;
   fireEvent.scroll(feed);
-  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
-    "308px",
-  );
+  expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("308px");
   pickerTop = 90;
   fireEvent.scroll(feed);
-  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
-    "108px",
-  );
-  expect(viewport.style.getPropertyValue("--actionable-feedback-top")).toBe(
-    "198px",
-  );
+  expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("108px");
+  expect(viewport.style.getPropertyValue("--feedback-top")).toBe("198px");
   pickerTop = -60;
   fireEvent.scroll(feed);
-  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
-    "108px",
-  );
-  expect(viewport.style.getPropertyValue("--actionable-feedback-top")).toBe(
-    "8px",
-  );
+  expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("108px");
+  expect(viewport.style.getPropertyValue("--feedback-top")).toBe("8px");
   const editor = document.createElement("form");
   editor.className = "own-post-editor";
   Object.defineProperty(editor, "getBoundingClientRect", {
@@ -6279,22 +6266,16 @@ test("a link error follows a scrolled suggestion without reserving workspace spa
   });
   feed.append(editor);
   await waitFor(() =>
-    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
-      "278px",
-    ),
+    expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("278px"),
   );
   editor.remove();
   await waitFor(() =>
-    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
-      "108px",
-    ),
+    expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("108px"),
   );
   closeLink();
   expect(document.activeElement).toBe(link);
-  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
-    "",
-  );
-  expect(viewport.style.getPropertyValue("--actionable-feedback-top")).toBe("");
+  expect(viewport.style.getPropertyValue("--feedback-inset")).toBe("");
+  expect(viewport.style.getPropertyValue("--feedback-top")).toBe("");
 });
 
 test("a cold channel link confirms the visible empty history in its own team only after loading", async () => {

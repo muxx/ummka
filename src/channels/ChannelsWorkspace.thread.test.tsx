@@ -26,6 +26,7 @@ import {
 import { CommandResponseFromJSON } from "../../vendor/mattermost/models/CommandResponse.js";
 import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -1047,6 +1048,56 @@ test("keeps the Saved reminder while the return bar moves to the thread", async 
   expect(within(thread).getByRole("button", back)).not.toBe(initial);
   expect(initial.isConnected).toBe(false);
   expect(screen.getByText(copy)).toBe(reminder);
+
+  const panes = thread.closest(".channels-panes");
+  const draft = thread.querySelector(".draft-wrap");
+  if (!panes || !draft) throw Error("Missing thread composer");
+  const suggestions = document.createElement("div");
+  suggestions.className = "draft-command-popup";
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+    275,
+  );
+  vi.spyOn(suggestions, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 79, 390, 127),
+  );
+  vi.spyOn(draft, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 206, 390, 69),
+  );
+  panes.append(suggestions);
+  const replyBox = within(thread).getByRole("textbox");
+  replyBox.focus();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.keyDown(window, {
+      code: "KeyG",
+      metaKey: usesMacOSOverlay,
+      ctrlKey: !usesMacOSOverlay,
+    });
+    measureFeedbackSafeArea(24);
+    const deferredReminder = screen.getByText(copy);
+    vi.spyOn(deferredReminder, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 140, 124),
+    );
+    await act(async () => fireEvent.scroll(draft));
+    expect(
+      document.documentElement.hasAttribute("data-feedback-obscured"),
+    ).toBe(true);
+    expect(document.activeElement).toBe(replyBox);
+    await act(async () => vi.advanceTimersByTime(2700));
+    expect(screen.getByText(copy)).toBe(deferredReminder);
+
+    await act(async () => suggestions.remove());
+    expect(
+      document.documentElement.hasAttribute("data-feedback-obscured"),
+    ).toBe(false);
+    await act(async () => vi.advanceTimersByTime(2599));
+    expect(screen.getByText(copy)).toBe(deferredReminder);
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(screen.queryByText(copy)).toBeNull();
+  } finally {
+    suggestions.remove();
+    vi.useRealTimers();
+  }
   account.setPosition(position);
   expect(screen.queryByText(copy)).toBeNull();
 });
@@ -12540,6 +12591,7 @@ test.each(["received", "disconnected", "absent", "cancelled"])(
 );
 
 test("offline reactions retain the stored count without issuing a request", async () => {
+  fixtureClipboard();
   const account = mount(true, false, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [fixtureReaction(root.id, "heart")],
@@ -12547,10 +12599,22 @@ test("offline reactions retain the stored count without issuing a request", asyn
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing offline message");
   const heart = within(row).getByRole("button", { name: /^Reaction heart, 1/ });
+  const warning = "Offline. The reaction won’t change.";
   fireEvent.click(heart);
-  expect(
-    await screen.findByText("Offline. The reaction won’t change."),
-  ).toBeTruthy();
+  const first = await screen.findByText(warning);
+  expect(first.hasAttribute("data-feedback-covered")).toBe(false);
+  fireEvent.click(await rowActions(root.message));
+  fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+  await screen.findByText("Message link copied.");
+  await waitFor(() =>
+    expect(first.hasAttribute("data-feedback-covered")).toBe(true),
+  );
+  fireEvent.click(heart);
+  await waitFor(() =>
+    expect(
+      screen.getByText(warning).hasAttribute("data-feedback-covered"),
+    ).toBe(false),
+  );
   expect(heart.getAttribute("aria-pressed")).toBe("true");
   expect(account.readPostReactions).not.toHaveBeenCalled();
   expect(account.removeOwnReaction).not.toHaveBeenCalled();

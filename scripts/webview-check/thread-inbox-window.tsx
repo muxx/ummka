@@ -565,11 +565,11 @@ export async function checkThreadInboxWindow(url: string) {
     const thread = within(pane);
     await thread.findByText("Reply visible only inside Town’s thread");
     // Keep the discussion overflowing after WebKit measures its attachments.
-    host.style.setProperty("--feedback-viewport-height", "380px");
+    host.style.setProperty("--app-viewport-height", "380px");
     try {
       await checkThreadScrollViewport(pane, true);
     } finally {
-      host.style.removeProperty("--feedback-viewport-height");
+      host.style.removeProperty("--app-viewport-height");
     }
     click(thread.getByRole("button", { name: "Close thread" }));
   }

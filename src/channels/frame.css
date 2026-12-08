@@ -9,10 +9,7 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  height: calc(
-    var(--feedback-viewport-height, 100vh) -
-    var(--actionable-feedback-space, 0px)
-  );
+  height: var(--app-viewport-height, 100vh);
   min-width: 0;
   --bar-safe-top: 0px;
   padding-block-start: env(safe-area-inset-top);
@@ -399,21 +396,6 @@
   width: var(--pane-action-size);
   height: var(--pane-action-size);
 }
-.pane-width-notice {
-  position: absolute;
-  z-index: 4;
-  inset-block-end: max(16px, env(safe-area-inset-bottom));
-  inset-inline-start: max(16px, env(safe-area-inset-left));
-  max-width: calc(100% - 32px);
-  box-sizing: border-box;
-  margin: 0;
-  padding: 8px 12px;
-  color: var(--text);
-  background: var(--canvas);
-  border: 1px solid var(--divider);
-  border-radius: 7px;
-  font-size: 0.8125rem;
-}
 .channels-pane-body,
 .channels-conversation-body {
   flex: 1;
@@ -740,10 +722,4 @@
   .channels-panes[data-drawer-open] > :not(.channels-sidebar) {
     display: none;
   }
-}
-
-/* Keep overflowing pane content above the reserved footer. */
-:root[data-actionable-feedback] .channels-panes {
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }

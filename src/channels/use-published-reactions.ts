@@ -268,6 +268,7 @@ export function usePublishedReactions({
     (Overlay & { presentation: typeof presentation }) | null
   >(null);
   const [notice, setNotice] = useState<{
+    sequence: number;
     text: string;
     presentation: typeof presentation;
   }>();
@@ -425,7 +426,13 @@ export function usePublishedReactions({
     dispatchBadge(active, post.id);
   }
   function say(message: string) {
-    if (isCurrent()) setNotice({ text: message, presentation });
+    if (isCurrent()) {
+      setNotice((previous) => ({
+        sequence: (previous?.sequence ?? 0) + 1,
+        text: message,
+        presentation,
+      }));
+    }
   }
   function open(
     source:
@@ -837,7 +844,7 @@ export function usePublishedReactions({
           }
         : person && { ...person, initial: person.name };
     },
-    notice: notice?.presentation === presentation ? notice.text : "",
+    notice: notice?.presentation === presentation ? notice : undefined,
     overlay:
       overlay?.presentation === presentation &&
       !account.lifetime.aborted &&

@@ -633,7 +633,9 @@ export function ChannelsFrame({
         lastFocus.current = event.target;
       }}
     >
-      {panes.storageUnavailable && <PaneWidthNotice language={language} />}
+      {panes.storageFailure !== undefined && (
+        <PaneWidthNotice key={panes.storageFailure} language={language} />
+      )}
       <header
         {...workspaceLock}
         className="channels-bar"
