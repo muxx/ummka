@@ -452,6 +452,76 @@ fn saved_session_process() {
             let mut history = sessions.open_history(fresh).await.unwrap();
             assert!(history.read_draft(USER, None).unwrap().message.is_empty());
         }),
+        "retry-draft-reclamation" => tauri::async_runtime::block_on(async {
+            use crate::{authentication::SignOut, rest::RestConnection};
+            let base = "https://chat.example.test/signout-checkpoint";
+            let account = Account::new(base, USER).unwrap();
+            let store = store();
+            sessions
+                .activate(base, USER, "draft-session")
+                .await
+                .unwrap();
+            let connection = RestConnection::new(base)
+                .unwrap()
+                .for_account(&sessions, USER)
+                .await
+                .unwrap();
+            let mut history = connection.open_history(&sessions).await.unwrap();
+            history
+                .save_draft(USER, None, None, "draft before sign-out")
+                .unwrap();
+            let path = history
+                .read(|tx| Ok(PathBuf::from(tx.path().unwrap())))
+                .unwrap();
+            let mut reader = rusqlite::Connection::open(&path).unwrap();
+            let snapshot = reader.transaction().unwrap();
+            let draft: String = snapshot
+                .query_row("SELECT message FROM composer_draft", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(draft, "draft before sign-out");
+            store
+                .keyring
+                .item(&account)
+                .unwrap()
+                .unwrap()
+                .delete()
+                .unwrap();
+            assert!(matches!(
+                connection.sign_out_on_device(&sessions).await,
+                Err(TransportError::HistoryStorageUnavailable)
+            ));
+            assert_eq!(
+                HistoryDatabase::stored_generation(&store.root, &account).unwrap(),
+                None
+            );
+            assert!(matches!(
+                connection.open_history(&sessions).await,
+                Err(TransportError::SessionUnavailable)
+            ));
+            assert_eq!(
+                connection.sign_out(&sessions).await.unwrap(),
+                SignOut::Unconfirmed
+            );
+            assert!(matches!(
+                connection.sign_out_on_device(&sessions).await,
+                Err(TransportError::HistoryStorageUnavailable)
+            ));
+            drop(snapshot);
+            assert_eq!(
+                connection.sign_out_on_device(&sessions).await.unwrap(),
+                Removal::Removed
+            );
+            assert_eq!(
+                std::fs::metadata(path.with_extension("sqlite-wal"))
+                    .unwrap()
+                    .len(),
+                0
+            );
+            assert_eq!(
+                connection.sign_out(&sessions).await.unwrap(),
+                SignOut::Superseded
+            );
+        }),
         "retry-partial-signout" => tauri::async_runtime::block_on(async {
             use crate::{history::originals::OriginalStart, rest::RestConnection};
             use std::os::unix::fs::MetadataExt;

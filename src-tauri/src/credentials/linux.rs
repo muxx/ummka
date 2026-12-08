@@ -151,6 +151,7 @@ impl LinuxCredentialStore {
                     || paths
                         .exists()
                         .map_err(|_| CredentialError::HistoryStorageUnavailable)?
+                    || HistoryDatabase::reclamation_pending(&self.root, account)?
                 {
                     Ok(Cleanup::Current)
                 } else {
@@ -167,13 +168,12 @@ impl LinuxCredentialStore {
     ) -> Result<Removal, CredentialError> {
         let _writer = self.writer()?;
         let item = self.keyring.item(account)?;
-        if let Some(expected) = expected {
-            match self.cleanup_state(account, item.as_ref(), expected)? {
-                Cleanup::Superseded => return Ok(Removal::Superseded),
-                Cleanup::Complete => return Ok(Removal::Removed),
-                Cleanup::Current => {}
-            }
+        if let Some(expected) = expected
+            && self.cleanup_state(account, item.as_ref(), expected)? == Cleanup::Superseded
+        {
+            return Ok(Removal::Superseded);
         }
+        // Even an ownerless database must finish reclamation before explicit removal succeeds.
         files::remove(&self.root, &self.root, account)?;
         if let Some(item) = item {
             item.delete()?;

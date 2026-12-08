@@ -128,6 +128,30 @@ impl HistoryDatabase {
         }
     }
 
+    // A committed owner deletion can precede both incremental vacuum and WAL truncation.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn reclamation_pending(
+        root: &Path,
+        account: &Account,
+    ) -> Result<bool, HistoryError> {
+        let Some(database) = Self::existing(root, account)? else {
+            return Ok(false);
+        };
+        let free: i64 = database
+            .connection
+            .pragma_query_value(None, "freelist_count", |row| row.get(0))?;
+        let path = database
+            .directory
+            .join(filename(account.installation()))
+            .with_extension("sqlite-wal");
+        let wal_size = match std::fs::metadata(path) {
+            Ok(meta) => meta.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(_) => return Err(HistoryError::Storage),
+        };
+        Ok(free > 0 || wal_size > 0)
+    }
+
     pub(crate) fn purge_account(root: &Path, account: &Account) -> Result<(), HistoryError> {
         let Some(mut database) = Self::existing(root, account)? else {
             return Ok(());
