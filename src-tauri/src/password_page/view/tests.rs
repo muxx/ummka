@@ -55,8 +55,50 @@ fn painted_column(style: &gtk::StyleContext, state: gtk::StateFlags, card: &gdk:
         .collect()
 }
 
-fn check_controls(page: &Page, entry: &Entry, card: &gdk::RGBA) {
+async fn check_controls(page: &Page, entry: &Entry, card: &gdk::RGBA) {
     assert!(entry.is_focus());
+    let style = page.root.style_context();
+    let focused = gtk::StateFlags::FOCUSED;
+    let window = page
+        .root
+        .toplevel()
+        .unwrap()
+        .downcast::<gtk::Window>()
+        .unwrap();
+    let surface = window.window().unwrap();
+    surface.focus(gtk::current_event_time());
+    surface.display().sync();
+    let send = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("xdotool")
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    send(&["key", "Tab", "shift+Tab"]);
+    until(|| entry.is_focus() && style.has_class("keyboard-navigation")).await;
+    let (x, y) = entry
+        .translate_coordinates(
+            &window,
+            entry.allocated_width() / 2,
+            entry.allocated_height() / 2,
+        )
+        .unwrap();
+    let (x, y) = surface.root_coords(x, y);
+    send(&["mousemove", &x.to_string(), &y.to_string(), "click", "1"]);
+    until(|| entry.is_focus() && !style.has_class("keyboard-navigation")).await;
+    let plain = painted_column(&entry.style_context(), focused, card);
+    send(&["key", "shift+Tab"]);
+    until(|| style.has_class("keyboard-navigation")).await;
+    entry.grab_focus();
+    let ring = painted_column(&entry.style_context(), focused, card);
+    assert_ne!(
+        plain[..5],
+        ring[..5],
+        "pointer focus must hide the keyboard ring"
+    );
     let back = page.back.style_context();
     for state in [
         gtk::StateFlags::PRELIGHT,
@@ -185,6 +227,7 @@ fn maps_password_and_code_at_full_width_without_resizing() {
                     ldap_only: false,
                     appearance,
                     high_contrast,
+                    keyboard_navigation: false,
                 },
                 form,
                 &window,
@@ -228,7 +271,15 @@ fn maps_password_and_code_at_full_width_without_resizing() {
                 check_label_contrast(page.root.upcast_ref(), luminance(&card_bg)),
                 6
             );
-            check_controls(&page, &page.login, &card_bg);
+            let panel = page.title.parent().unwrap().downcast::<GtkBox>().unwrap();
+            let address = panel
+                .children()
+                .into_iter()
+                .filter_map(|w| w.downcast::<Label>().ok())
+                .find(|label| label.style_context().has_class("password-detail"))
+                .unwrap();
+            assert_eq!(address.text(), "https://chat.example.test/team");
+            check_controls(&page, &page.login, &card_bg).await;
             if matches!(appearance, Appearance::Dark) {
                 let bg = page
                     .login
@@ -298,7 +349,7 @@ fn maps_password_and_code_at_full_width_without_resizing() {
             assert!(page.password.text().is_empty());
             assert!(!page.password.is_mapped());
             assert!(page.code.is_focus());
-            check_controls(&page, &page.code, &card_bg);
+            check_controls(&page, &page.code, &card_bg).await;
             page.code.set_text("1234567");
             changes_theme(&page.code);
             page.stage(false);

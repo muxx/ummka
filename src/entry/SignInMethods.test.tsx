@@ -62,6 +62,7 @@ afterEach(() => {
   cleanup();
   delete document.documentElement.dataset.appearance;
   delete document.documentElement.dataset.appearancePreference;
+  delete document.documentElement.dataset.keyboardNavigation;
 });
 test("renders sign-in methods on WebViews without Intl.ListFormat", () => {
   vi.stubGlobal(
@@ -207,6 +208,7 @@ linux(
         loginLabel: "Email or username",
         appearance: "dark",
         highContrast: false,
+        keyboardNavigation: false,
         language: "en",
         ldapOnly: false,
       },
@@ -257,9 +259,10 @@ linux(
 );
 
 linux(
-  "Linux password form honors the desktop contrast preference",
+  "Linux password form carries keyboard navigation and desktop contrast into GTK",
   async () => {
     document.documentElement.dataset.appearancePreference = "dark";
+    document.documentElement.dataset.keyboardNavigation = "";
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("(prefers-contrast: more)"),
     }));
@@ -276,7 +279,11 @@ linux(
     fireEvent.click(screen.getByRole("button", { name: "Email or username" }));
     await waitFor(() =>
       expect(present).toHaveBeenLastCalledWith(
-        expect.objectContaining({ appearance: "dark", highContrast: true }),
+        expect.objectContaining({
+          appearance: "dark",
+          highContrast: true,
+          keyboardNavigation: true,
+        }),
         expect.any(Function),
       ),
     );

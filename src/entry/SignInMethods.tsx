@@ -203,6 +203,9 @@ export function SignInMethods({
               preference === "dark" || preference === "light"
                 ? preference
                 : "system",
+            keyboardNavigation: document.documentElement.hasAttribute(
+              "data-keyboard-navigation",
+            ),
             highContrast: window.matchMedia(
               "(forced-colors: active), (prefers-contrast: more)",
             ).matches,

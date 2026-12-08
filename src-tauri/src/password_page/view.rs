@@ -63,6 +63,8 @@ pub(super) struct Page {
     form: Arc<PasswordForm>,
     ldap_only: bool,
     back: Button,
+    // GTK 3 widgets hold weak references to their event controllers.
+    _focus_input: (gtk::EventControllerKey, gtk::GestureMultiPress),
     title: Label,
     password_fields: GtkBox,
     login: Entry,
@@ -95,6 +97,24 @@ impl Page {
         let lang = p.language;
         let root = gtk::EventBox::new();
         root.set_widget_name("ummka-password-page");
+        let style = root.style_context();
+        if p.keyboard_navigation {
+            style.add_class("keyboard-navigation");
+        }
+        let keys = gtk::EventControllerKey::new(window);
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            use gdk::keys::constants::{ISO_Left_Tab, KP_Tab, Tab};
+            if [Tab, ISO_Left_Tab, KP_Tab].contains(&gdk::keys::Key::from(key)) {
+                style.add_class("keyboard-navigation");
+            }
+            false
+        });
+        let press = gtk::GestureMultiPress::new(&root);
+        press.set_button(0);
+        press.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let style = root.style_context();
+        press.connect_pressed(move |_, _, _, _| style.remove_class("keyboard-navigation"));
         let body = GtkBox::new(Orientation::Vertical, 4);
         root.add(&body);
         let bar = GtkBox::builder()
@@ -185,15 +205,15 @@ impl Page {
             .password-detail, .password-error { color: @theme_fg_color; opacity: 1; }
             .password-error, .password-submit { font-weight: bold; }
             .password-card entry, .password-card button, .password-card check { border-color: mix(@theme_bg_color, @theme_fg_color, 0.65); }
-            .password-card entry:focus, .password-card button:focus { box-shadow: inset 0 0 0 2px @theme_fg_color; }
-            .password-card checkbutton:focus { outline: 2px solid @theme_fg_color; outline-offset: -2px; }
+            #ummka-password-page:not(.keyboard-navigation) :focus { box-shadow: none; outline-style: none; }
+            #ummka-password-page.keyboard-navigation entry:focus, #ummka-password-page.keyboard-navigation button:focus { box-shadow: inset 0 0 0 2px @theme_fg_color; }
+            #ummka-password-page.keyboard-navigation checkbutton:focus { outline: 2px solid @theme_fg_color; outline-offset: -2px; }
             .password-brand { background: url('resource:///ummka/entry/lockup-small.svg') center / contain no-repeat; }
             .password-back { color: white; transition: none; -gtk-icon-effect: none; }
-            .password-back:hover, .password-back:active, .password-back:focus {
+            .password-back:hover, .password-back:active, #ummka-password-page.keyboard-navigation .password-back:focus {
                 background: @theme_bg_color; color: @theme_fg_color;
             }
             .password-back:active { background-color: mix(@theme_bg_color, @theme_fg_color, 0.15); }
-            .password-back:focus { box-shadow: inset 0 0 0 2px @theme_fg_color; }
             .password-scroll { background: transparent; }
         "#).map_err(|_| OpenError::Unavailable)?;
         let viewport = scroll.child().ok_or(OpenError::Unavailable)?;
@@ -212,13 +232,11 @@ impl Page {
         viewport.style_context().add_class("password-scroll");
         card.style_context().add_class("password-card");
         back.style_context().add_class("password-back");
-        let address = p
-            .server_url
-            .strip_prefix("https://")
-            .unwrap_or(&p.server_url);
         let site = p.site_name.trim();
-        panel.add(&label(if site.is_empty() { address } else { site }));
-        let address = label(address);
+        if !site.is_empty() {
+            panel.add(&label(site));
+        }
+        let address = label(&p.server_url);
         address.set_direction(gtk::TextDirection::Ltr);
         address.style_context().add_class("password-detail");
         address
@@ -320,6 +338,7 @@ impl Page {
             form,
             ldap_only: p.ldap_only,
             back,
+            _focus_input: (keys, press),
             title,
             password_fields,
             login,
