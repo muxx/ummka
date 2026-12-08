@@ -370,6 +370,15 @@ test("server-defined invite arguments take precedence even when a plugin has no 
   );
   await settle();
   expect(mentions.account.readMentionPeople).not.toHaveBeenCalled();
+  expect(screen.queryByRole("listbox")).toBeNull();
+  const back = vi.fn();
+  window.addEventListener("keydown", back);
+  try {
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(back).toHaveBeenCalledOnce();
+  } finally {
+    window.removeEventListener("keydown", back);
+  }
 });
 test("invite keeps outside-channel matches returned for this search only", async () => {
   const mentions = source();

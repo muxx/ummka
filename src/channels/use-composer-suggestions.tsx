@@ -177,7 +177,7 @@ export function useComposerSuggestions({
   const [response, setResponse] = useState<{
     input: Input;
     signal: AbortSignal;
-    rows: AutocompleteSuggestion[];
+    rows: AutocompleteSuggestion[] | null;
   } | null>(null);
 
   const eligible =
@@ -210,10 +210,11 @@ export function useComposerSuggestions({
     argumentsStarted && trigger && online && (command || catalog === null)
       ? beforeCaret
       : null;
-  const rows =
+  const commandResponse =
     query && response?.input === eligible && !response.signal.aborted
-      ? response.rows
+      ? response
       : null;
+  const rows = commandResponse?.rows;
   // The server owns argument suggestions, including plugin overrides of /invite.
   // Built-in /invite returns a successful empty list for a username argument.
   const recipient = useMemo(
@@ -296,7 +297,7 @@ export function useComposerSuggestions({
         (error: unknown) => {
           if (signal.aborted || current.current !== eligible) return;
           issue(error);
-          setResponse(null);
+          setResponse({ input: eligible, signal, rows: null });
         },
       );
     }, 200);
@@ -652,7 +653,7 @@ export function useComposerSuggestions({
       (options.length ||
         hint ||
         missing ||
-        (query && rows === null) ||
+        (query && !commandResponse) ||
         notice ||
         (terms && suggestions.pending))
     ) {
