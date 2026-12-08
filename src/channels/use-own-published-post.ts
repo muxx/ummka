@@ -27,11 +27,11 @@ import type {
 import type { TimelineMessage } from "./conversation-rows.ts";
 import {
   checkedOwnPostAnchor,
-  type OwnPostChannel,
-  ownPostActions,
   type PostContent,
+  type PublishedPostChannel,
   postContent,
   postFileIds,
+  publishedPostActions,
   samePostContent,
 } from "./own-post-presentation.ts";
 import type { ComposerMentionSource } from "./use-composer-mention-choices.ts";
@@ -41,6 +41,8 @@ import { workspaceFailure } from "./workspace-data.ts";
 export type PostSurface = "channel" | "thread";
 export type PostOpening = {
   post: LocalPost;
+  subjectAuthor?: string;
+  reopenMenu?: (anchor: HTMLButtonElement) => boolean;
   surface: PostSurface;
   origin: HTMLElement;
   field?: HTMLTextAreaElement;
@@ -52,6 +54,8 @@ type Problem =
   | "offline"
   | "refused"
   | "expired"
+  | "emptyDenied"
+  | "permission"
   | "changed"
   | "otherWindow"
   | "kept"
@@ -63,6 +67,8 @@ export type PostForm = PostOpening & {
   fromEdit?: true;
   route: string;
   busy: boolean;
+  deletionReplyCount?: number;
+  deletionReplyRevision?: number;
   problem?: Problem;
   focus: { target: Focus; sequence: number };
   versions?: Awaited<ReturnType<WorkspaceConnection["readPostEditHistory"]>>;
@@ -71,7 +77,7 @@ export type PostVerification = {
   opening: PostOpening;
   kind: "edit" | "delete";
   result: "unknown" | "local";
-  submitted?: PostContent;
+  submitted?: PostContent | string;
   reading?: boolean;
   failed?: boolean;
   autoChecked?: boolean;
@@ -99,7 +105,7 @@ type Settings = {
   online: boolean;
   channelIds: readonly string[];
   threadRootId?: string;
-  getChannel: (id: string) => OwnPostChannel | undefined;
+  getChannel: (id: string) => PublishedPostChannel | undefined;
   /** People and groups the edit field may offer after @ in this channel. */
   mentions?: (channelId: string) => ComposerMentionSource | undefined;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -108,6 +114,14 @@ type Settings = {
   composerField: (surface: PostSurface) => HTMLTextAreaElement | null;
   notify: (notice: "edited" | "removed" | "wait") => void;
 };
+
+function confirmsEdit(entry: PostVerification | undefined, post: LocalPost) {
+  if (entry?.kind !== "edit" || entry.submitted === undefined) return false;
+  const observed = postContent(post);
+  return typeof entry.submitted === "string"
+    ? entry.submitted === observed.message
+    : samePostContent(entry.submitted, observed);
+}
 
 function postElement(origin: HTMLElement) {
   return origin.closest<HTMLElement>("article[data-post-id]");
@@ -147,13 +161,16 @@ export function useOwnPublishedPost(settings: Settings) {
     opening: PostOpening;
     route: string;
     row?: boolean;
+    menu?: boolean;
   } | null>(null);
   useLayoutEffect(() => {
     const request = focusReturnRequest.current;
     if (!request || form) return;
     focusReturnRequest.current = null;
-    if (request.route === settings.route)
-      focusReturn(request.opening, request.row);
+    if (request.route !== settings.route) return;
+    const anchor = request.menu ? postMenu(request.opening) : undefined;
+    if (anchor?.isConnected && request.opening.reopenMenu?.(anchor)) return;
+    focusReturn(request.opening, request.row);
   });
   const [verifications, setVerifications] = useState(
     new Map<string, PostVerification>(),
@@ -167,6 +184,7 @@ export function useOwnPublishedPost(settings: Settings) {
     mutation?: PostVerification;
   } | null>(null);
   const reading = useRef(new Map<string, AbortController>());
+  const countedReplyChanges = useRef(new Set<string>());
   const step = useRef(0);
   const writes = useRef(new Set<AbortController>());
   const [asOf, setAsOf] = useState(Date.now);
@@ -191,7 +209,7 @@ export function useOwnPublishedPost(settings: Settings) {
   }
   function controls(post: LocalPost, now = Date.now()) {
     const { getChannel, userId, server } = current.current;
-    return ownPostActions(
+    return publishedPostActions(
       post,
       userId,
       getChannel(post.channelId),
@@ -212,7 +230,7 @@ export function useOwnPublishedPost(settings: Settings) {
       ? next
       : null;
   }
-  function close(value: PostForm, focus: boolean | "row" = true) {
+  function close(value: PostForm, focus: boolean | "row" | "menu" = true) {
     if (!still(value) || (value.busy && value.kind !== "history")) return false;
     operation.current?.controller.abort();
     operation.current = null;
@@ -225,6 +243,7 @@ export function useOwnPublishedPost(settings: Settings) {
           opening: value,
           route: value.route,
           row: focus === "row",
+          menu: focus === "menu",
         };
     }
     return true;
@@ -244,6 +263,16 @@ export function useOwnPublishedPost(settings: Settings) {
     )
       return;
     observe(id, value);
+  }
+  function presentSignedPost(original: LocalPost, post: LocalPost) {
+    const known = availablePost(original);
+    if (!known || post.updateAt < known.updateAt) return known;
+    const latest = {
+      ...post,
+      threadSummary: post.threadSummary ?? known.threadSummary,
+    };
+    present(post.id, { kind: "post", post: latest });
+    return latest;
   }
   function focusAfterRemoval(value: PostOpening) {
     const row = value.row ?? postElement(value.origin);
@@ -319,6 +348,7 @@ export function useOwnPublishedPost(settings: Settings) {
       },
     };
     focusReturnRequest.current = null;
+    countedReplyChanges.current.clear();
     draft.current = post.message;
     show(value);
     if (kind === "history") void readVersions(value);
@@ -356,6 +386,69 @@ export function useOwnPublishedPost(settings: Settings) {
         operation.current = null;
     }
   }
+  function returnToEditWithAttachments(value: PostForm, post: LocalPost) {
+    if (
+      !value.fromEdit ||
+      !(postFileIds(post).length || post.attachments?.redactedFileCount)
+    )
+      return false;
+    revise(
+      value,
+      {
+        kind: "edit",
+        fromEdit: undefined,
+        problem: "otherWindow",
+        deletionReplyCount: undefined,
+      },
+      "field",
+    );
+    return true;
+  }
+  function usesSignedDeletionCount(value: PostForm) {
+    return (
+      value.kind === "delete" &&
+      value.post.rootId === null &&
+      value.post.userId !== current.current.userId &&
+      !availablePost(value.post)?.threadSummary
+    );
+  }
+  function resetDeletionCount() {
+    return {
+      deletionReplyCount: undefined,
+      deletionReplyRevision: ++step.current,
+    };
+  }
+  async function readDeletionReplyCount(value: PostForm, signal: AbortSignal) {
+    const { connection, sessionIssue } = current.current;
+    function currentConfirmation() {
+      const live = still(value);
+      return !signal.aborted &&
+        live?.kind === "delete" &&
+        live.deletionReplyRevision === value.deletionReplyRevision
+        ? live
+        : undefined;
+    }
+    try {
+      const { post, replyCount } = checkedOwnPostAnchor(
+        await connection.readPostAnchor(value.post.id, signal),
+        value.post,
+      );
+      const live = currentConfirmation();
+      if (!live) return;
+      const latest = post && presentSignedPost(live.post, post);
+      if (!latest) return false;
+      if (returnToEditWithAttachments(live, latest)) return;
+      if (replyCount === undefined) return false;
+      revise(live, { deletionReplyCount: replyCount });
+      return true;
+    } catch (error) {
+      if (!currentConfirmation()) return;
+      const failure = workspaceFailure(error, "network");
+      if (failure === "session" || failure === "unauthorized")
+        sessionIssue(failure);
+      return false;
+    }
+  }
   async function submit(value: PostForm, desired?: PostContent) {
     const live = still(value);
     if (
@@ -378,7 +471,7 @@ export function useOwnPublishedPost(settings: Settings) {
           problem:
             rights.edit === "expired" && live.kind === "edit"
               ? "expired"
-              : "refused",
+              : "permission",
         },
         live.kind === "edit" ? "field" : "confirm",
       );
@@ -393,24 +486,38 @@ export function useOwnPublishedPost(settings: Settings) {
       return;
     }
     if (live.kind === "edit" && !desired) return;
+    const latestPost = availablePost(live.post);
+    if (!latestPost) return;
+    const files = rights.own ? desired?.fileIds : postFileIds(latestPost);
+    const redacted = (rights.own ? live.post : latestPost).attachments
+      ?.redactedFileCount;
+    const hasAttachments = Boolean(files?.length || redacted);
     if (
-      desired &&
-      !desired.message &&
-      !desired.fileIds.length &&
-      !live.post.attachments?.redactedFileCount
-    ) {
-      revise(
-        live,
-        { kind: "delete", fromEdit: true, problem: undefined },
-        "cancel",
-      );
+      live.kind === "delete" &&
+      !rights.own &&
+      returnToEditWithAttachments(live, latestPost)
+    )
+      return;
+    if (desired && !desired.message && !hasAttachments) {
+      if (rights.remove)
+        revise(
+          live,
+          {
+            kind: "delete",
+            fromEdit: true,
+            problem: undefined,
+            ...resetDeletionCount(),
+          },
+          "cancel",
+        );
+      else revise(live, { problem: "emptyDenied" }, "field");
       return;
     }
     const controller = new AbortController();
     const mutation: PostVerification = {
       opening: live,
       kind: live.kind,
-      submitted: desired,
+      submitted: rights.own ? desired : desired?.message,
       result: "unknown",
     };
     operation.current = { key: value.key, controller, mutation };
@@ -422,13 +529,10 @@ export function useOwnPublishedPost(settings: Settings) {
     revise(live, { busy: true, problem: undefined });
     try {
       if (live.kind === "edit" && desired) {
-        const initial = postContent(
-          observed.current.get(live.post.id)?.post ?? live.post,
-        );
-        const newFiles = !samePostContent(
-          { ...desired, message: initial.message },
-          initial,
-        );
+        const initial = postContent(latestPost);
+        const newFiles =
+          rights.own &&
+          !samePostContent({ ...desired, message: initial.message }, initial);
         const saved = await connection.editPublishedPostMessage(
           live.post,
           newFiles ? desired : desired.message,
@@ -493,7 +597,14 @@ export function useOwnPublishedPost(settings: Settings) {
       }
       if (failure.kind === "unconfirmed") {
         verify(live.post.id, mutation);
-        revise(now, { busy: false }, "check");
+        revise(
+          now,
+          {
+            busy: false,
+            ...(usesSignedDeletionCount(now) && resetDeletionCount()),
+          },
+          "check",
+        );
       } else {
         if (failure.kind === "unauthorized")
           current.current.sessionIssue("unauthorized");
@@ -521,6 +632,7 @@ export function useOwnPublishedPost(settings: Settings) {
     const pending = explicit ? entry : { ...entry, autoChecked: true };
     const { connection, route } = current.current;
     const { opening } = pending;
+    const checking = foreground.current;
     const owner = new AbortController();
     reading.current.set(id, owner);
     verify(id, { ...pending, reading: true, failed: false });
@@ -587,7 +699,7 @@ export function useOwnPublishedPost(settings: Settings) {
         opening.post,
       );
       if (!applicable()) return;
-      const { post } = anchor;
+      const { post, replyCount } = anchor;
       if (!post) {
         if (confirmedDelete && anchor.deleted) await clearConfirmedDelete();
         else finishUnavailable(Boolean(anchor.deleted));
@@ -599,16 +711,13 @@ export function useOwnPublishedPost(settings: Settings) {
       }
       const value = foreground.current;
       const watching = value?.post.id === id && value.route === route;
-      const confirmed =
-        pending.kind === "edit" &&
-        pending.submitted &&
-        samePostContent(pending.submitted, postContent(post));
+      const confirmed = confirmsEdit(pending, post);
       const previous = samePostContent(
         postContent(opening.post),
         postContent(post),
       );
       verify(id, null);
-      present(id, { kind: "post", post });
+      const latest = presentSignedPost(opening.post, post);
       if (watching && confirmed) {
         close(
           explicit ? { ...value, field: undefined } : value,
@@ -617,9 +726,20 @@ export function useOwnPublishedPost(settings: Settings) {
         );
         current.current.notify("edited");
       } else if (watching) {
+        const signedCount = usesSignedDeletionCount(value);
+        if (signedCount && latest && returnToEditWithAttachments(value, latest))
+          return;
         revise(
           value,
-          { problem: previous ? "kept" : "changed" },
+          {
+            problem: previous ? "kept" : "changed",
+            ...(signedCount &&
+              value.key === checking?.key &&
+              value.deletionReplyRevision ===
+                checking.deletionReplyRevision && {
+                deletionReplyCount: replyCount,
+              }),
+          },
           explicit ? "confirm" : undefined,
         );
       } else if (explicit) {
@@ -646,6 +766,23 @@ export function useOwnPublishedPost(settings: Settings) {
       if (reading.current.get(id) === owner) reading.current.delete(id);
     }
   }
+  const invalidateDeletionCount = useEffectEvent(
+    (channelId: string, rootId: string, replyChanges: string[]) => {
+      const live = foreground.current;
+      if (
+        !live ||
+        live.post.id !== rootId ||
+        live.post.channelId !== channelId ||
+        !usesSignedDeletionCount(live)
+      )
+        return;
+      // The signed notice can arrive before history publishes the same reply.
+      const seen = countedReplyChanges.current;
+      if (replyChanges.every((id) => seen.has(id))) return;
+      for (const id of replyChanges) seen.add(id);
+      revise(live, resetDeletionCount());
+    },
+  );
   const onHistory = useEffectEvent<
     Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[1]
   >((source, changes, _order, signedReadStartedAt) => {
@@ -654,6 +791,18 @@ export function useOwnPublishedPost(settings: Settings) {
       [...writes.current].some(({ signal }) => signal === source)
     )
       return;
+    const root = foreground.current?.post;
+    if (root) {
+      const replies = changes.flatMap((change) =>
+        change.kind === "save" &&
+        !change.cachedProjection &&
+        change.channelId === root.channelId &&
+        change.rootId === root.id
+          ? [change.id]
+          : [],
+      );
+      invalidateDeletionCount(root.channelId, root.id, replies);
+    }
     for (const change of changes) {
       const live =
         foreground.current?.post.id === change.id ? foreground.current : null;
@@ -694,7 +843,12 @@ export function useOwnPublishedPost(settings: Settings) {
         continue;
       if (observedPost?.kind === "deleted" || observedPost?.kind === "removed")
         continue;
-      const { kind: _kind, ...post } = change;
+      const prior = previous ?? initial;
+      const { kind: _kind, ...saved } = change;
+      const post =
+        !saved.threadSummary && prior.threadSummary
+          ? { ...saved, threadSummary: prior.threadSummary }
+          : saved;
       if (observedPost?.kind === "unavailable") {
         // A signed read begun after our denial is evidence that this post is readable again.
         if (
@@ -705,25 +859,26 @@ export function useOwnPublishedPost(settings: Settings) {
           observe(post.id, { kind: "post", post });
         continue;
       }
-      const prior = previous ?? initial;
+      const sameContent =
+        change.editAt <= prior.editAt &&
+        (change.attachments?.redactedFileCount ?? 0) ===
+          (prior.attachments?.redactedFileCount ?? 0) &&
+        samePostContent(postContent(prior), postContent(change));
       if (
         change.updateAt < prior.updateAt ||
-        (change.editAt <= prior.editAt &&
-          samePostContent(postContent(prior), postContent(change)))
+        (sameContent &&
+          post.threadSummary?.replyCount === prior.threadSummary?.replyCount)
       )
         continue;
       present(post.id, { kind: "post", post });
+      if (sameContent) continue;
       if (live && live.kind !== "history") {
         if (live.busy) {
           const mutation =
             operation.current?.key === live.key
               ? operation.current.mutation
               : undefined;
-          if (
-            mutation?.kind === "edit" &&
-            mutation.submitted &&
-            samePostContent(mutation.submitted, postContent(post))
-          ) {
+          if (confirmsEdit(mutation, post)) {
             if (live.problem === "otherWindow")
               revise(live, { problem: undefined });
           } else revise(live, { problem: "otherWindow" });
@@ -734,11 +889,7 @@ export function useOwnPublishedPost(settings: Settings) {
           reading.current.delete(post.id);
           verify(post.id, null);
         }
-        if (
-          pending?.kind === "edit" &&
-          pending.submitted &&
-          samePostContent(pending.submitted, postContent(post))
-        )
+        if (confirmsEdit(pending, post))
           close({ ...live, busy: false, field: undefined });
         else revise(live, { busy: false, problem: "otherWindow" });
       }
@@ -767,13 +918,28 @@ export function useOwnPublishedPost(settings: Settings) {
         void entry.retry?.dispose().catch(() => {});
     };
   }, []);
-  const { connection, route, online } = settings;
+  const { connection, route, online, userId } = settings;
   const channelKey = settings.channelIds.filter(Boolean).join("|");
   useLayoutEffect(() => () => retireRoute(route), [route]);
   useEffect(() => {
     if (!channelKey) return;
     const stops = [...new Set(channelKey.split("|"))].map((id) =>
-      connection.subscribeToChannelHistory(id, onHistory),
+      connection.subscribeToChannelHistory(
+        id,
+        onHistory,
+        undefined,
+        (change) => {
+          if (
+            (change.kind === "created" || change.kind === "deleted") &&
+            change.rootId
+          )
+            invalidateDeletionCount(id, change.rootId, [
+              change.kind === "deleted"
+                ? `deleted:${change.postId}`
+                : change.postId,
+            ]);
+        },
+      ),
     );
     return () => {
       for (const stop of stops) stop();
@@ -825,7 +991,12 @@ export function useOwnPublishedPost(settings: Settings) {
     files: ComposerDraftFiles;
   }>();
   useLayoutEffect(() => {
-    if (!editPost || editKey === undefined || !workspace) {
+    if (
+      !editPost ||
+      editPost.userId !== userId ||
+      editKey === undefined ||
+      !workspace
+    ) {
       setAttachments(undefined);
       return;
     }
@@ -836,7 +1007,7 @@ export function useOwnPublishedPost(settings: Settings) {
     );
     setAttachments({ key: editKey, workspace, files });
     return files.close;
-  }, [editPost, editKey, workspace]);
+  }, [editPost, editKey, workspace, userId]);
   function availablePost(original: LocalPost) {
     const reading = observed.current.get(original.id);
     if (!reading) return original;
@@ -853,7 +1024,7 @@ export function useOwnPublishedPost(settings: Settings) {
       settings.threadRootId === (post.rootId ?? post.id) ? "thread" : "channel",
     route,
     controls: (post: LocalPost) =>
-      ownPostActions(
+      publishedPostActions(
         post,
         settings.userId,
         settings.getChannel(post.channelId),
@@ -885,7 +1056,7 @@ export function useOwnPublishedPost(settings: Settings) {
         presented.problem !== "unavailable"
       )
         revise(presented, { kind: "edit", problem: undefined }, "field");
-      else close(presented);
+      else close(presented, "menu");
     },
     draftText: () => draft.current,
     editMessage(form: PostForm, message: string) {
@@ -897,6 +1068,10 @@ export function useOwnPublishedPost(settings: Settings) {
     submit,
     check,
     readVersions,
+    readDeletionReplyCount,
+    currentDeletionReplyCount: (value: PostForm) =>
+      availablePost(value.post)?.threadSummary?.replyCount ??
+      still(value)?.deletionReplyCount,
   };
 }
 

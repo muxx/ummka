@@ -91,7 +91,14 @@ export async function inspectPostTarget(
       );
     if (!anchor.post)
       return { kind: anchor.deleted ? "deleted" : "unavailable" } as const;
-    return { kind: "ready", teamId: step.teamId, ...anchor } as const;
+    return {
+      kind: "ready",
+      teamId: step.teamId,
+      postId: anchor.postId,
+      channelId: anchor.channelId,
+      rootId: anchor.rootId,
+      post: anchor.post,
+    } as const;
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof ResponseError) {

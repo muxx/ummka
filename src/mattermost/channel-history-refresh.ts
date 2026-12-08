@@ -14,6 +14,7 @@ import {
   assembleFocusedHistory,
   readFocusedNeighbors,
 } from "./focused-history.ts";
+import type { ReactionPublication } from "./live-post-reactions.ts";
 import { type LiveHistoryAccess, withheldBodies } from "./local-history.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
@@ -39,6 +40,29 @@ export type ChannelRefreshResult =
       channelCutoff?: number;
     };
 
+export type ChannelReactionUpdates = { postIds: string[]; observation: string };
+
+export function committedPageReactions(
+  changes: readonly ChannelPostChange[],
+  updates: ChannelReactionUpdates,
+): ReactionPublication[] {
+  const updated = new Set(updates.postIds);
+  return changes.flatMap((change) =>
+    change.kind === "save" &&
+    updated.has(change.id) &&
+    change.reactions !== undefined
+      ? [
+          {
+            channelId: change.channelId,
+            postId: change.id,
+            reactions: change.reactions,
+            observation: updates.observation,
+          },
+        ]
+      : [],
+  );
+}
+
 interface ChannelHistoryWriter {
   publishAfterCommit<T>(operation: () => Promise<T>): Promise<T>;
   begin(channelId: string): Promise<number>;
@@ -48,6 +72,7 @@ interface ChannelHistoryWriter {
   ): Promise<
     ChannelRefreshResult & {
       confirmed: string[];
+      reactionUpdates?: ChannelReactionUpdates;
       withheld?: string[];
       channelMentionSnapshots?: ChannelMentionSnapshots;
     }
@@ -172,6 +197,7 @@ export async function refreshChannelHistory(
     access?: readonly LiveHistoryAccess[],
   ) => void,
   observePosts?: (posts: Iterable<Post>) => void,
+  publishReactions?: (reactions: readonly ReactionPublication[]) => void,
 ): Promise<ChannelRefreshResult> {
   signal?.throwIfAborted();
   const request = { ...input };
@@ -200,8 +226,13 @@ export async function refreshChannelHistory(
       throw signal.reason;
     }
     const { page, source } = snapshot;
-    const { confirmed, withheld, channelMentionSnapshots, ...result } =
-      await writer.store(load, page);
+    const {
+      confirmed,
+      withheld,
+      channelMentionSnapshots,
+      reactionUpdates,
+      ...result
+    } = await writer.store(load, page);
     const accepted = new Set(confirmed);
     const changes = page.changes
       .filter((change) => accepted.has(change.id))
@@ -247,6 +278,8 @@ export async function refreshChannelHistory(
     ) {
       committed?.([]);
     }
+    if (reactionUpdates && publishReactions)
+      publishReactions(committedPageReactions(changes, reactionUpdates));
     if (
       result.kind === "inaccessible" &&
       page.source.kind === "focused" &&

@@ -296,8 +296,13 @@ fn main() {
             )
             .plugin(
                 "system-bars",
-                tauri_build::InlinedPlugin::new()
-                    .commands(&["set_dark_icons", "set_video_fullscreen"]),
+                tauri_build::InlinedPlugin::new().commands(&[
+                    "navigation_insets",
+                    "register_listener",
+                    "remove_listener",
+                    "set_dark_icons",
+                    "set_video_fullscreen",
+                ]),
             )
             .plugin(
                 "clipboard-policy",

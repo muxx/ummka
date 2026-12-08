@@ -5,6 +5,10 @@ import {
   type ChannelPostChange,
   mergePostObservation,
 } from "../mattermost/channel-post-records.ts";
+import {
+  applyReactionPublication,
+  type ReactionPublication,
+} from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
   LocalPost,
@@ -123,13 +127,21 @@ function updatedPost(
   if (change.updateAt === prior.updateAt) {
     const { reactions } = change;
     return allowEqualReactions &&
+      prior.reactionObservation === undefined &&
       reactions !== undefined &&
       reactions !== prior.reactions
       ? { ...prior, reactions }
       : prior;
   }
   const { kind: _kind, ...post } = change;
-  return mergePostObservation(prior, post, "keep");
+  const next = mergePostObservation(prior, post, "keep");
+  return prior.reactionObservation === undefined
+    ? next
+    : {
+        ...next,
+        reactions: prior.reactions,
+        reactionObservation: prior.reactionObservation,
+      };
 }
 
 export function openThreadInbox(
@@ -378,20 +390,14 @@ export function openThreadInbox(
         channelId,
         subscribeToHistory(
           channelId,
-          (
-            _source,
-            changes,
-            _order,
-            signedReadStartedAt,
-            _reaction,
-            access,
-          ) => {
-            if (changes?.length || access?.length)
+          (_source, changes, _order, signedReadStartedAt, reaction, access) => {
+            if (changes?.length || access?.length || reaction)
               observeParkedPosts(
                 channelId,
                 changes ?? [],
                 signedReadStartedAt,
                 access,
+                reaction,
               );
           },
           {
@@ -435,8 +441,10 @@ export function openThreadInbox(
     changes: readonly ChannelPostChange[],
     signedReadStartedAt?: number,
     access: readonly LiveHistoryAccess[] = [],
+    reaction?: ReactionPublication,
   ) {
     function update(prior: LocalPost, change: ChannelPostChange | undefined) {
+      if (reaction) return applyReactionPublication(prior, reaction);
       const priorRead =
         prior.reactions && reactionReadTimes.get(prior.reactions);
       const allowEqualReactions =

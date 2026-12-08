@@ -6,7 +6,7 @@ import type {
 } from "../../vendor/mattermost/index.js";
 import { channelPostChange } from "./channel-post-records.ts";
 import type { LocalPost } from "./local-history.ts";
-import { isMattermostId } from "./model-fields.ts";
+import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { receivedFileDetails } from "./received-file.ts";
 
 export class PostObservationSuperseded extends Error {
@@ -16,8 +16,13 @@ export class PostObservationSuperseded extends Error {
 }
 
 export type PostAnchor = { postId: string; channelId: string } & (
-  | { post: LocalPost; rootId: LocalPost["rootId"]; deleted?: never }
-  | { post: null; rootId?: never; deleted?: true }
+  | {
+      post: LocalPost;
+      rootId: LocalPost["rootId"];
+      replyCount?: number;
+      deleted?: never;
+    }
+  | { post: null; rootId?: never; replyCount?: never; deleted?: true }
 );
 
 export async function retryPostObservation<T>(
@@ -61,7 +66,16 @@ export async function readPostAnchor(
     };
   source?.(response);
   const { kind: _kind, ...post } = change;
-  return { postId, channelId: post.channelId, rootId: post.rootId, post };
+  const replyCount = post.rootId === null ? response.replyCount : undefined;
+  if (replyCount !== undefined && !isMattermostTime(replyCount, 0))
+    throw new TypeError("Invalid Mattermost post reply count.");
+  return {
+    postId,
+    channelId: post.channelId,
+    rootId: post.rootId,
+    post,
+    ...(replyCount !== undefined && { replyCount }),
+  };
 }
 
 export async function readFileAnchor(

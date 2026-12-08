@@ -1,11 +1,19 @@
-import { invoke } from "@tauri-apps/api/core";
+import { addPluginListener, invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, it, vi } from "vitest";
-import { syncAndroidSystemBars } from "./android-system-bars.ts";
+import {
+  type AndroidNavigationInsets,
+  observeAndroidNavigationInsets,
+  syncAndroidSystemBars,
+} from "./android-system-bars.ts";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => {}) }));
+vi.mock("@tauri-apps/api/core", () => ({
+  addPluginListener: vi.fn(),
+  invoke: vi.fn(async () => {}),
+}));
 
 afterEach(() => {
   document.body.replaceChildren();
+  vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -59,4 +67,92 @@ it("uses the visible Android header for icons, including theme changes and Back"
   sync(true);
   drawer.remove();
   sync(false);
+});
+
+function observeInsets() {
+  let dispatch!: (insets: AndroidNavigationInsets) => void;
+  const unregister = vi.fn(async () => {});
+  vi.mocked(addPluginListener, { partial: true }).mockImplementation(
+    async (_plugin, _event, report) => {
+      dispatch = report;
+      return { unregister };
+    },
+  );
+  const controller = new AbortController();
+  return {
+    ready: observeAndroidNavigationInsets(controller.signal),
+    dispatch: (insets: AndroidNavigationInsets) => dispatch(insets),
+    stop() {
+      controller.abort();
+      for (const edge of ["bottom", "left", "right"])
+        document.documentElement.style.removeProperty(
+          `--android-navigation-${edge}`,
+        );
+    },
+    unregister,
+  };
+}
+
+const navigationBottom = () =>
+  document.documentElement.style.getPropertyValue(
+    "--android-navigation-bottom",
+  );
+
+it("updates the inset when Android switches navigation modes at the same window size", async () => {
+  const native = vi.mocked(invoke);
+  native.mockResolvedValueOnce({ bottom: 24, left: 0, right: 0 });
+  const observer = observeInsets();
+  try {
+    await observer.ready;
+    expect(addPluginListener).toHaveBeenCalledExactlyOnceWith(
+      "system-bars",
+      "navigation-insets",
+      expect.any(Function),
+    );
+    expect(native).toHaveBeenCalledExactlyOnceWith(
+      "plugin:system-bars|navigation_insets",
+    );
+    expect(navigationBottom()).toBe("24px");
+    observer.dispatch({ bottom: 48, left: 0, right: 0 });
+    expect(navigationBottom()).toBe("48px");
+    expect(native).toHaveBeenCalledTimes(1);
+  } finally {
+    observer.stop();
+  }
+  expect(observer.unregister).toHaveBeenCalledOnce();
+});
+
+it("uses the next Android inset event when the initial measurement is unavailable", async () => {
+  const failure = new Error("Window insets are not available");
+  vi.mocked(invoke).mockRejectedValueOnce(failure);
+  const report = vi.spyOn(console, "error").mockImplementation(() => {});
+  const observer = observeInsets();
+  try {
+    await observer.ready;
+    expect(report).toHaveBeenCalledWith(
+      "Could not read Android navigation insets",
+      failure,
+    );
+    expect(navigationBottom()).toBe("");
+    observer.dispatch({ bottom: 48, left: 0, right: 0 });
+    expect(navigationBottom()).toBe("48px");
+  } finally {
+    observer.stop();
+    report.mockRestore();
+  }
+});
+
+it("keeps a native inset event that arrives before the initial response", async () => {
+  const native = vi.mocked(invoke);
+  native.mockImplementationOnce(async () => {
+    observer.dispatch({ bottom: 48, left: 0, right: 0 });
+    return { bottom: 24, left: 0, right: 0 };
+  });
+  const observer = observeInsets();
+  try {
+    await observer.ready;
+    expect(navigationBottom()).toBe("48px");
+  } finally {
+    observer.stop();
+  }
 });

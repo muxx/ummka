@@ -42,6 +42,7 @@ import {
   teammateName,
 } from "../mattermost/channel-profiles.ts";
 import { disclosureScope } from "../mattermost/image-disclosure.ts";
+import { applyChannelReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
   LocalPost,
@@ -3503,9 +3504,15 @@ export function ChannelsWorkspace({
     const subscriptions = channels.map((channelId) =>
       connection.subscribeToChannelHistory(
         channelId,
-        (source, rows, order, _dispatch, _reaction, access) => {
+        (source, rows, order, _dispatch, reaction, access) => {
           for (const restriction of access ?? [])
             restrictOpenHistory(channelId, restriction);
+          const retained = retainedChannels.get(channelId);
+          if (retained && reaction)
+            retained.page = applyChannelReactionPublication(
+              retained.page,
+              reaction,
+            );
           const previous = channelHistoryAccess.get(channelId);
           if (previous && rows?.length) {
             const unavailablePosts = new Map(previous.unavailablePosts);
@@ -3550,6 +3557,7 @@ export function ChannelsWorkspace({
     inbox.visible,
     connection,
     channelHistoryAccess,
+    retainedChannels,
   ]);
   const visibleReactionPosts = useEffectEvent(() => {
     if (!eventChannel) return [];
@@ -4559,8 +4567,14 @@ export function ChannelsWorkspace({
       return (
         room && {
           archived: room.deleteAt !== 0,
+          canPost:
+            permission(room, "create_post") === "allowed" ||
+            (room.kind === "O" &&
+              permission("team", "create_post_public") === "allowed"),
           edit: permission(room, "edit_post"),
           remove: permission(room, "delete_post"),
+          editOthers: permission(room, "edit_others_posts"),
+          removeOthers: permission(room, "delete_others_posts"),
         }
       );
     },

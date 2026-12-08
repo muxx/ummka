@@ -58,7 +58,7 @@
   background: transparent;
   cursor: pointer;
 }
-.draft-attachment[data-draft-file] .draft-attachment__name {
+.draft-attachment > .draft-attachment__name {
   display: flex;
   align-items: center;
   gap: 6px;

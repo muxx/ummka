@@ -468,6 +468,8 @@ pub struct PageCommit {
     #[serde(flatten)]
     pub window: PageWrite,
     pub confirmed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reaction_updates: Option<CommittedReactions>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub channel_mention_snapshots: HashMap<String, StoredChannelMentions>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -476,6 +478,13 @@ pub struct PageCommit {
     pub preview_access: Option<PreviewAccess>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub retained_order: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommittedReactions {
+    pub post_ids: Vec<String>,
+    pub observation: String,
 }
 
 /// Checked against the final visibility of the same transaction as the cutoff.
@@ -1554,6 +1563,7 @@ impl AccountHistory {
                 let mut receipt = PageCommit {
                     window: PageWrite::Superseded,
                     confirmed: vec![],
+                    reaction_updates: None,
                     channel_mention_snapshots: HashMap::new(),
                     withheld: vec![],
                     preview_access: None,
@@ -1667,7 +1677,7 @@ fn write_page(
         }
         accepted.push(change);
     }
-    let removed = write_changes(
+    let (removed, reaction_updates) = write_changes(
         tx,
         load,
         accepted.iter().copied(),
@@ -1676,6 +1686,13 @@ fn write_page(
     if let Some(page) = page {
         super::read_access::confirm_bodies(tx, accepted.iter().copied(), load.observation_order)?;
         confirm_visible_changes(tx, accepted, &mut receipt.confirmed)?;
+        if let Some(mut updates) = reaction_updates {
+            let visible: HashSet<_> = receipt.confirmed.iter().map(String::as_str).collect();
+            updates.post_ids.retain(|id| visible.contains(id.as_str()));
+            if !updates.post_ids.is_empty() {
+                receipt.reaction_updates = Some(updates);
+            }
+        }
         if !current {
             return windows::record(
                 tx,
@@ -1828,7 +1845,7 @@ fn write_changes<'a>(
     load: &ChannelPostLoad,
     changes: impl IntoIterator<Item = &'a PostChange>,
     collapsed: bool,
-) -> Result<HashSet<String>, HistoryError> {
+) -> Result<(HashSet<String>, Option<CommittedReactions>), HistoryError> {
     let channel = load.channel_id.as_str();
     let mut previous = tx.prepare_cached(
         "SELECT channel_id, update_at, create_at FROM history_post WHERE id = ?1",
@@ -1836,7 +1853,7 @@ fn write_changes<'a>(
     let mut save = tx.prepare_cached(SAVE)?;
     let mut ids = HashSet::new();
     let mut removals = Vec::new();
-    let mut reactions_changed = false;
+    let mut reaction_posts = Vec::new();
     for change in changes {
         let id = change.checked_id(channel, &mut ids)?;
         let stored = previous
@@ -1978,15 +1995,17 @@ fn write_changes<'a>(
                         &payload,
                     )?;
                 }
-                if let Some(payload) = reactions {
-                    reactions_changed |= reactions::store(
+                if let Some(payload) = reactions
+                    && reactions::store(
                         tx,
                         id,
                         channel,
                         p.update_at,
                         load.observation_order,
                         &payload,
-                    )?;
+                    )?
+                {
+                    reaction_posts.push(id.to_owned());
                 }
                 if let Some(acknowledgements) = &p.acknowledgements {
                     post_acknowledgements::store(
@@ -2007,11 +2026,16 @@ fn write_changes<'a>(
             PostChange::Remove { .. } => removals.push(id),
         }
     }
-    if reactions_changed {
+    let reaction_updates = if reaction_posts.is_empty() {
+        None
+    } else {
         // Readers need a publication order independent of the dispatch order of
         // a REST page. Only a transaction that changed reactions advances it.
-        reserve_observation(tx)?;
-    }
+        Some(CommittedReactions {
+            post_ids: reaction_posts,
+            observation: reserve_observation(tx)?.to_string(),
+        })
+    };
     let mut removed = HashSet::new();
     if !removals.is_empty() {
         // Remember affected IDs only for this transaction, including replies to a deleted root.
@@ -2042,5 +2066,5 @@ fn write_changes<'a>(
         }
         advance_deletion_revision(tx, channel)?;
     }
-    Ok(removed)
+    Ok((removed, reaction_updates))
 }

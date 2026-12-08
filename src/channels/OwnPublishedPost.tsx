@@ -3,6 +3,7 @@ import {
   type Ref,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -196,8 +197,18 @@ export function OwnPostInlineEditor({
       fileView?.syncFailed ||
       fileView?.files.some(({ upload }) => upload.kind !== "ready"),
   );
-  const retained = fileView?.retainedFileIds ?? postFileIds(form.post);
-  const [metadata, setMetadata] = useState(form.post.attachments?.files ?? []);
+  const attachmentPost = actions.controls(form.post).own
+    ? form.post
+    : (actions.availablePost(form.post) ?? form.post);
+  const retained = fileView?.retainedFileIds ?? postFileIds(attachmentPost);
+  const [fileReading, setFileReading] = useState<{
+    post: LocalPost;
+    files: Awaited<ReturnType<WorkspaceConnection["readPostFiles"]>>;
+  }>();
+  const metadata =
+    fileReading?.post === attachmentPost
+      ? fileReading.files
+      : (attachmentPost.attachments?.files ?? []);
   const hidden = form.kind === "delete";
   const canPasteImage = !!(
     files &&
@@ -235,17 +246,24 @@ export function OwnPostInlineEditor({
       control.setSelectionRange(control.value.length, control.value.length);
   }, [focus, hidden, takeEditFocus]);
   useEffect(() => {
-    const known = new Set(post.attachments?.files?.map(({ id }) => id));
-    if (postFileIds(post).every((id) => known.has(id))) return;
+    const known = new Set(
+      attachmentPost.attachments?.files?.map(({ id }) => id),
+    );
+    if (postFileIds(attachmentPost).every((id) => known.has(id))) return;
     const controller = new AbortController();
-    void readFiles(post.channelId, post.id, controller.signal).then(
+    void readFiles(
+      attachmentPost.channelId,
+      attachmentPost.id,
+      controller.signal,
+    ).then(
       (rows) => {
-        if (!controller.signal.aborted) setMetadata(rows);
+        if (!controller.signal.aborted)
+          setFileReading({ post: attachmentPost, files: rows });
       },
       () => {},
     );
     return () => controller.abort();
-  }, [post, readFiles]);
+  }, [attachmentPost, readFiles]);
   useEffect(() => {
     if (!files) return;
     function focused() {
@@ -343,6 +361,8 @@ export function OwnPostInlineEditor({
   const problems = {
     refused: text.editRefused,
     expired: text.editExpired,
+    emptyDenied: text.emptyDenied,
+    permission: text.editPermission,
     offline: text.editOffline,
     kept: text.kept,
     changed: "",
@@ -509,7 +529,7 @@ export function OwnPostInlineEditor({
                 <RetainedFile
                   key={id}
                   id={id}
-                  post={form.post}
+                  post={attachmentPost}
                   file={metadata.find((item) => item.id === id)}
                   language={language}
                   remove={
@@ -686,27 +706,28 @@ function RetainedFile({
   useLayoutEffect(() => () => close?.(row), [close, row]);
   const selected = pane?.selected?.row === row ? pane.selected : undefined;
   const name = file?.name ?? ownPublishedPostCopy[language].file;
+  const size =
+    file?.size === undefined
+      ? undefined
+      : draftFileSize(String(file.size), language);
+  const description = size ? `${row}-size` : undefined;
   return (
     <li
       className="draft-attachment draft-attachment--ready"
       data-retained-file={id}
     >
-      <span className="draft-attachment__icon">
-        <DraftFileIcon
-          name={file?.mimeType?.startsWith("image/") ? "image" : "document"}
-        />
-      </span>
       <button
         type="button"
         className="draft-attachment__name"
         disabled={!pane?.canOpenFile(file ?? { id })}
+        aria-describedby={description}
         dir="auto"
         onClick={(e) => pane?.open(row, id, e.currentTarget)}
       >
+        <DraftFileIcon
+          name={file?.mimeType?.startsWith("image/") ? "image" : "document"}
+        />
         <span>{name}</span>
-        {file?.size !== undefined && (
-          <small>{draftFileSize(String(file.size), language)}</small>
-        )}
       </button>
       {selected && pane && (
         <AttachmentPreview
@@ -737,6 +758,11 @@ function RetainedFile({
         >
           <DraftFileIcon name="close" />
         </button>
+      )}
+      {size && (
+        <small id={description} className="draft-attachment__status">
+          {size}
+        </small>
       )}
     </li>
   );
@@ -798,8 +824,10 @@ function OwnPostDialog({
   const remote = actions.readings.get(post.id);
   const unavailable =
     form.problem === "unavailable" || form.problem === "deleted";
-  const allowDelete =
-    !versions && !unavailable && actions.controls(post).remove;
+  const rights = actions.controls(post);
+  const allowDelete = !versions && !unavailable && rights.remove;
+  const subjectAuthor =
+    unavailable || rights.own ? undefined : form.subjectAuthor;
   useLayoutEffect(() => {
     const target = modal.current;
     target?.showModal();
@@ -835,16 +863,40 @@ function OwnPostDialog({
       active = false;
     };
   }, [connection, post.channelId, post.id, root, versions]);
+  const latest = remote?.kind === "post" ? remote.post : post;
   const excerpt = unavailable
     ? ""
-    : (publishedPostSummary(remote?.kind === "post" ? remote.post : post) ??
-      attachmentExcerpt(post.attachments, language));
-  const count = post.threadSummary?.replyCount ?? 0;
+    : (publishedPostSummary(latest) ??
+      attachmentExcerpt(latest.attachments, language));
+  const count = latest.threadSummary?.replyCount ?? form.deletionReplyCount;
+  const checkingCount =
+    root &&
+    allowDelete &&
+    !rights.own &&
+    count === undefined &&
+    !form.busy &&
+    !held;
+  const countRevision = form.deletionReplyRevision ?? 0;
+  const [failedRevision, setFailedRevision] = useState<number | null>(null);
+  const countFailed = failedRevision === countRevision;
+  const readCount = useEffectEvent((signal: AbortSignal) =>
+    actions.readDeletionReplyCount(form, signal),
+  );
+  useEffect(() => {
+    if (!checkingCount || !actions.online || countFailed) return;
+    const controller = new AbortController();
+    void readCount(controller.signal).then((success) => {
+      if (success === false && !controller.signal.aborted)
+        setFailedRevision(countRevision);
+    });
+    return () => controller.abort();
+  }, [checkingCount, actions.online, countFailed, countRevision]);
   const note = unavailable
     ? ""
     : [
         excerpt?.slice(0, 160),
         root &&
+          count !== undefined &&
           count > 0 &&
           text.repliesWillGo(formatReplyCount(count, language)),
         root && (draft || hasDraftFiles(post)) && text.draftWillGo,
@@ -856,11 +908,15 @@ function OwnPostDialog({
     else actions.cancelDelete();
   }
   function remove() {
-    if (!form.busy && !held && allowDelete) void actions.submit(form);
+    if (form.busy || held || !allowDelete || checkingCount) return;
+    if (root && actions.currentDeletionReplyCount(form) !== count) return;
+    void actions.submit(form);
   }
   const problems = {
     refused: text.deleteRefused,
     expired: text.deleteRefused,
+    emptyDenied: text.deleteRefused,
+    permission: text.deletePermission,
     offline: text.deleteOffline,
     kept: text.keptDelete,
     changed: text.changedDelete,
@@ -964,15 +1020,31 @@ function OwnPostDialog({
           </>
         ) : (
           <>
-            {note && (
+            {(note || subjectAuthor) && (
               <p className="own-post-dialog__note" dir="auto">
+                {subjectAuthor && <bdi>{subjectAuthor}</bdi>}
+                {subjectAuthor && note && " · "}
                 {note}
               </p>
             )}
-            {form.problem && (
+            {(form.problem || (!allowDelete && !unavailable)) && (
               <p className="own-post-dialog__problem" role="status">
-                {problems[form.problem]}
+                {form.problem ? problems[form.problem] : text.deletePermission}
               </p>
+            )}
+            {checkingCount && (
+              <div className="own-post-check">
+                <p id={description} role="status">
+                  {countFailed || !actions.online
+                    ? text.replyCountUnavailable
+                    : text.checkingReplyCount}
+                </p>
+                {countFailed && actions.online && (
+                  <button type="button" onClick={() => setFailedRevision(null)}>
+                    {text.retry}
+                  </button>
+                )}
+              </div>
             )}
             {held && (
               <PostVerificationLine
@@ -1001,8 +1073,10 @@ function OwnPostDialog({
               className="own-post-danger"
               ref={confirm}
               type="button"
-              aria-disabled={Boolean(form.busy || held) || undefined}
-              aria-describedby={held ? description : undefined}
+              aria-disabled={
+                Boolean(form.busy || held || checkingCount) || undefined
+              }
+              aria-describedby={held || checkingCount ? description : undefined}
               onClick={remove}
             >
               {form.busy ? text.deleting : text.remove}

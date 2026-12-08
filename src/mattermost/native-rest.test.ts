@@ -801,6 +801,91 @@ test("an account history listener receives the order from a focused channel tail
   }
 });
 
+test.each([false, true])(
+  "a signed channel refresh publishes only accepted reaction lists (cancelled during commit: %s)",
+  async (cancelled) => {
+    const { channelId, collapsedThreads } = localQuery;
+    const userId = "u".repeat(26);
+    const postId = "p".repeat(26);
+    const newer = "n".repeat(26);
+    const reaction: Reaction = {
+      userId,
+      postId,
+      channelId,
+      emojiName: "wave",
+      createAt: 10,
+      updateAt: 20,
+      deleteAt: 0,
+      remoteId: "",
+    };
+    const post = {
+      userId,
+      channelId,
+      rootId: "",
+      createAt: 10,
+      updateAt: 20,
+      editAt: 0,
+      deleteAt: 0,
+      type: "",
+      message: "Channel post",
+      hashtags: "",
+      isPinned: false,
+    };
+    const get = vi
+      .spyOn(PostsApi.prototype, "getPostsForChannel")
+      .mockResolvedValue({
+        order: [newer, postId],
+        posts: {
+          [postId]: {
+            ...post,
+            id: postId,
+            hasReactions: true,
+            metadata: { reactions: [reaction] },
+          },
+          [newer]: { ...post, id: newer },
+        },
+      });
+    const controller = new AbortController();
+    ipc
+      .mockResolvedValueOnce(27)
+      .mockResolvedValueOnce(18)
+      .mockImplementationOnce(async () => {
+        if (cancelled) controller.abort("left channel");
+        return {
+          kind: "applied",
+          confirmed: [postId, newer],
+          reactionUpdates: { postIds: [postId], observation: "51" },
+        };
+      });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      userId,
+    );
+    const notice = vi.fn();
+    account.subscribeToChannelHistory(channelId, notice);
+    try {
+      await expect(
+        account.refreshChannelHistory(
+          { kind: "latest", channelId, collapsedThreads },
+          controller.signal,
+        ),
+      ).resolves.toEqual({ kind: "applied" });
+      expect(notice.mock.calls.filter((call) => call[4])).toEqual([
+        [
+          account.lifetime,
+          undefined,
+          undefined,
+          expect.any(Number),
+          { channelId, postId, reactions: [reaction], observation: "51" },
+        ],
+      ]);
+    } finally {
+      get.mockRestore();
+      await account.close();
+    }
+  },
+);
+
 test("a local read uses only this account's native resource and keeps an unknown window distinct", async () => {
   ipc.mockResolvedValueOnce(27);
   const account = await openAccountRestConnection(
@@ -4818,7 +4903,9 @@ test("one signed reaction check returns only the projection committed by native 
     .mockResolvedValueOnce({ kind: "needed", load: 73 })
     .mockResolvedValueOnce(winner)
     .mockResolvedValueOnce({ kind: "needed", load: 74 })
-    .mockResolvedValueOnce(null);
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ kind: "needed", load: 75 })
+    .mockResolvedValueOnce({ reactions: [stale], observation: "52" });
   const account = await openAccountRestConnection(
     "https://fixture.test",
     userId,
@@ -4849,6 +4936,17 @@ test("one signed reaction check returns only the projection committed by native 
     );
     expect(get).toHaveBeenCalledTimes(2);
     expect(changed).toHaveBeenCalledOnce();
+
+    await expect(account.verifySelectedPostReactions(address)).resolves.toEqual(
+      [stale],
+    );
+    expect(changed).toHaveBeenLastCalledWith(
+      expect.objectContaining({ aborted: false }),
+      undefined,
+      undefined,
+      expect.any(Number),
+      { ...address, reactions: [stale], observation: "52" },
+    );
   } finally {
     get.mockRestore();
   }
@@ -6816,11 +6914,35 @@ test("the signed account observer publishes closed-channel revocations and confi
       postId,
       rootId: null,
     });
+    const rootId = "r".repeat(26);
+    viewed.mockImplementationOnce(async () => {
+      expect(sourceChanged).toHaveBeenLastCalledWith({
+        kind: "created",
+        postId,
+        rootId,
+      });
+    });
+    await listener(
+      {
+        kind: "posts",
+        changes: [
+          {
+            kind: "created",
+            channelId: source,
+            postId,
+            rootId,
+            audience: { mentioned: false, following: false },
+            notification: {},
+          },
+        ],
+      },
+      account.lifetime,
+    );
     await listener(
       { kind: "ownChannelMembership", change: "left", channelId: source },
       account.lifetime,
     );
-    expect(sourceChanged).toHaveBeenCalledTimes(2);
+    expect(sourceChanged).toHaveBeenCalledTimes(3);
     expect(otherChanged).not.toHaveBeenCalled();
     await listener({ kind: "reconcile" }, account.lifetime);
     expect(sourceChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });

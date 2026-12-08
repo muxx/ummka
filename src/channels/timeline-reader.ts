@@ -1,5 +1,9 @@
 import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
-import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
+import {
+  applyChannelReactionPublication,
+  applyReactionPublication,
+  type ReactionPublication,
+} from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
   LocalChannelWindow,
@@ -705,31 +709,14 @@ export function createTimelineReader(
   }
 
   function applyReactions(reaction: ReactionPublication) {
-    function update(post: LocalPost) {
-      if (
-        post.id !== reaction.postId ||
-        post.channelId !== reaction.channelId ||
-        BigInt(reaction.observation) <= BigInt(post.reactionObservation ?? "0")
-      )
-        return post;
-      return {
-        ...post,
-        reactions: [...reaction.reactions],
-        reactionObservation: reaction.observation,
-      };
-    }
     const { page, focus } = state;
     const reply = focus?.focusedReply;
-    const updatedReply = reply && update(reply);
-    const posts = page?.posts.map(update);
-    if (
-      updatedReply === reply &&
-      !posts?.some((post, index) => post !== page?.posts[index])
-    )
-      return;
+    const updatedReply = reply && applyReactionPublication(reply, reaction);
+    const updatedPage = page && applyChannelReactionPublication(page, reaction);
+    if (updatedReply === reply && updatedPage === page) return;
     publish({
       ...state,
-      page: page && posts ? { ...page, posts } : page,
+      page: updatedPage,
       focus:
         focus && updatedReply
           ? { ...focus, focusedReply: updatedReply }
@@ -1121,6 +1108,10 @@ export function createTimelineReader(
               unavailable,
               confirmedCutoff,
             );
+          if (reaction) {
+            applyReactions(reaction);
+            return;
+          }
           if (source) {
             const ownRead = pending?.controller.signal === source;
             if (ownRead && pending?.request !== "latest") return;
@@ -1135,10 +1126,6 @@ export function createTimelineReader(
               )
             )
               return;
-          }
-          if (reaction) {
-            applyReactions(reaction);
-            return;
           }
           // The phone keeps the timeline mounted underneath the thread. A fresh
           // reading position needs visible geometry, but SQLite has already

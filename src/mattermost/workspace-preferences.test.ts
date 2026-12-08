@@ -261,6 +261,29 @@ test("projects the server's positive post length limit", () => {
   }
 });
 
+test.each([
+  ["10.10.1", true],
+  ["10.11.13", true],
+  ["10.11.14", undefined],
+  ["10.12.4", true],
+  ["11.4.3", true],
+  ["11.4.4", undefined],
+  ["11.5.1", true],
+  ["11.5.2", undefined],
+  ["11.6.0", undefined],
+  ["12.1.0", undefined],
+  ["11.5.1-rc.1", undefined],
+  [42, undefined],
+  [undefined, undefined],
+])(
+  "projects legacy editing without the posting permission for version %s as %s",
+  (Version, expected) => {
+    expect(workspaceServerPolicy({ Version }, {}).postEditWithoutPosting).toBe(
+      expected,
+    );
+  },
+);
+
 test("reads the server's minimum hashtag length as a positive integer", () => {
   expect(workspaceServerPolicy({}, {}).minimumHashtagLength).toBeUndefined();
   expect(

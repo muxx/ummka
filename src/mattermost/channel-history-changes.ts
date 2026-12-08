@@ -22,7 +22,11 @@ type PreviewObserver = {
 };
 type SourceChange =
   | { kind: "roster"; teams: ReadonlySet<string> }
-  | { kind: "deleted" | "edited"; postId: string; rootId?: string | null }
+  | {
+      kind: "created" | "deleted" | "edited";
+      postId: string;
+      rootId?: string | null;
+    }
   | { kind: "joined" | "left" | "reconcile" };
 type Subscription = {
   previews?: PreviewObserver;
@@ -149,12 +153,16 @@ export function createChannelHistoryChanges(account?: string) {
         [access],
       ]);
     },
-    notifyReaction(source: AbortSignal, reaction: ReactionPublication) {
+    notifyReaction(
+      source: AbortSignal,
+      reaction: ReactionPublication,
+      signedReadStartedAt?: number,
+    ) {
       emit(reaction.channelId, [
         source,
         undefined,
         undefined,
-        undefined,
+        signedReadStartedAt,
         reaction,
       ]);
     },
