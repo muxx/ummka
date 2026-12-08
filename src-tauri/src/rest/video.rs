@@ -5,7 +5,7 @@ use reqwest::{StatusCode, header};
 use std::time::Duration;
 
 pub(crate) const BLOCK: u64 = 512 * 1024;
-pub(crate) const RANGE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const VIDEO_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) struct VideoBlock {
     pub start: u64,
@@ -21,7 +21,7 @@ impl RestConnection {
     ) -> Result<VideoBlock, TransportError> {
         let end = start.saturating_add(BLOCK - 1);
         let mut request = FileRepresentation::Original.request(&self.base, file)?;
-        *request.timeout_mut() = Some(RANGE_TIMEOUT);
+        *request.timeout_mut() = Some(VIDEO_TIMEOUT);
         request.headers_mut().insert(
             header::RANGE,
             format!("bytes={start}-{end}").parse().unwrap(),

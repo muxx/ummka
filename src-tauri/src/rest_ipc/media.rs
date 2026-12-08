@@ -15,7 +15,6 @@ const MAX_TEXT: u64 = 512 * 1024;
 pub(crate) enum Error {
     Unavailable,
     RefreshPost(String),
-    #[cfg(target_os = "android")]
     Disabled,
     Cancelled,
 }

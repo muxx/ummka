@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     history::{AttachmentFormat, AttachmentRequest, DocumentAccess, VideoType},
-    rest::video::{BLOCK, VideoBlock},
+    rest::video::{BLOCK, VIDEO_TIMEOUT, VideoBlock},
     rest_ipc::{Session, session},
     sessions::AccountSessions,
 };
@@ -69,12 +69,17 @@ impl Video {
     async fn published(
         owner: &Session,
         accounts: &AccountSessions,
-        post: Option<String>,
-        file: String,
-        mime: VideoType,
-        online: bool,
+        file: VideoFile,
         action: &AttachmentOperation,
+        mobile_policy: bool,
     ) -> Result<Self, Error> {
+        let VideoFile {
+            post_id: post,
+            file_id: file,
+            mime,
+            online,
+            ..
+        } = file;
         let access = authorize_attachment(
             owner,
             accounts,
@@ -102,12 +107,12 @@ impl Video {
             if !online {
                 return Err(Error::Unavailable);
             }
-            #[cfg(target_os = "android")]
-            if !owner
-                .http
-                .mobile_file_download_allowed(&action.cancel)
-                .await
-                .map_err(|_| Error::Unavailable)?
+            if mobile_policy
+                && !owner
+                    .http
+                    .mobile_file_download_allowed(&action.cancel)
+                    .await
+                    .map_err(|_| Error::Unavailable)?
             {
                 return Err(Error::Disabled);
             }
@@ -284,6 +289,16 @@ pub(crate) async fn open_message_video<R: Runtime>(
     operation: ResourceId,
     file: VideoFile,
 ) -> Result<VideoGrant, Error> {
+    open_video(webview, rid, operation, file, cfg!(target_os = "android")).await
+}
+
+pub(super) async fn open_video<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    operation: ResourceId,
+    file: VideoFile,
+    mobile_policy: bool,
+) -> Result<VideoGrant, Error> {
     if webview.label() != "main" {
         return Err(Error::Unavailable);
     }
@@ -293,34 +308,40 @@ pub(crate) async fn open_message_video<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .get::<MediaAction>(operation)
         .map_err(|_| Error::Cancelled)?;
-    let video = if let Some(workspace) = file.workspace {
-        let id = file.file_id.parse().map_err(|_| Error::Unavailable)?;
-        let (source, lifetime) = selected_source(&owner, workspace, id)?;
-        let info = source.info();
-        if !file
-            .mime
-            .matches(info.mime_type.as_deref(), None, Some(&info.name))
-        {
-            return Err(Error::Unavailable);
+    let prepare = async {
+        if let Some(workspace) = file.workspace {
+            let id = file.file_id.parse().map_err(|_| Error::Unavailable)?;
+            let (source, lifetime) = selected_source(&owner, workspace, id)?;
+            let info = source.info();
+            if !file
+                .mime
+                .matches(info.mime_type.as_deref(), None, Some(&info.name))
+            {
+                return Err(Error::Unavailable);
+            }
+            let first = tokio::select! {
+                biased;
+                _ = lifetime.cancelled() => return Err(Error::Cancelled),
+                block = draft_block(&source, 0) => block?,
+            };
+            Ok(Video {
+                key: Uuid::new_v4(),
+                mime: file.mime,
+                size: first.total,
+                source: Source::Draft(source),
+                access: None,
+                lifetime,
+                block: tokio::sync::Mutex::new(first.into()),
+            })
+        } else {
+            let accounts = webview.state::<AccountSessions>();
+            Video::published(&owner, &accounts, file, &action.operation, mobile_policy).await
         }
-        let first = tokio::select! {
-            biased;
-            _ = action.operation.cancel.cancelled() => return Err(Error::Cancelled),
-            _ = lifetime.cancelled() => return Err(Error::Cancelled),
-            block = draft_block(&source, 0) => block?,
-        };
-        Video {
-            key: Uuid::new_v4(),
-            mime: file.mime,
-            size: first.total,
-            source: Source::Draft(source),
-            access: None,
-            lifetime,
-            block: tokio::sync::Mutex::new(first.into()),
-        }
-    } else {
-        let accounts = webview.state::<AccountSessions>();
-        tokio::select! {biased; _=action.operation.cancel.cancelled()=>return Err(Error::Cancelled), result=Video::published(&owner,&accounts,file.post_id,file.file_id,file.mime,file.online,&action.operation)=>result?}
+    };
+    let video = tokio::select! {
+        biased;
+        _ = action.operation.cancel.cancelled() => return Err(Error::Cancelled),
+        result = tokio::time::timeout(VIDEO_TIMEOUT, prepare) => result.map_err(|_| Error::Unavailable)??,
     };
     let grant = VideoGrant {
         path: format!("{rid}/{operation}/{}", video.key),

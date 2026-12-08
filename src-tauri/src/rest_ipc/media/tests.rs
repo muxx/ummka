@@ -879,7 +879,16 @@ async fn video_seeks_with_signed_ranges_and_rechecks_access_to_buffered_bytes() 
 
 #[tokio::test]
 async fn incomplete_first_video_range_returns_an_open_error() {
-    use crate::rest::video::RANGE_TIMEOUT;
+    check_stalled_video_open(false).await;
+}
+
+#[tokio::test]
+async fn incomplete_android_video_policy_returns_an_open_error() {
+    check_stalled_video_open(true).await;
+}
+
+async fn check_stalled_video_open(stall_policy: bool) {
+    use crate::rest::video::VIDEO_TIMEOUT;
     let (f, server) = network_fixture().await;
     f.store_post(
         1,
@@ -892,25 +901,25 @@ async fn incomplete_first_video_range_returns_an_open_error() {
     )
     .unwrap();
     let stalled = async {
-        #[cfg(target_os = "android")]
-        respond(
-            &mut server.request("config/client?format=old").await,
-            r#"{"EnableMobileFileDownload":"true"}"#,
-        )
-        .await;
-        let mut socket = server.request(&format!("files/{FILE}")).await;
-        socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/4\r\nContent-Length: 4\r\n\r\nx").await.unwrap();
+        let mut socket = server.request("config/client?format=old").await;
+        if stall_policy {
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 40\r\n\r\n{").await.unwrap();
+        } else {
+            respond(&mut socket, r#"{"EnableMobileFileDownload":"true"}"#).await;
+            socket = server.request(&format!("files/{FILE}")).await;
+            socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/4\r\nContent-Length: 4\r\n\r\nx").await.unwrap();
+        }
         socket.flush().await.unwrap();
         socket
     };
     let (opened, _held_socket) =
-        tokio::time::timeout(RANGE_TIMEOUT + Duration::from_secs(10), async {
+        tokio::time::timeout(VIDEO_TIMEOUT + Duration::from_secs(10), async {
             tokio::join!(
-                video::open_message_video(f.view(), f.rid, f.operation(), file),
+                video::open_video(f.view(), f.rid, f.operation(), file, true),
                 stalled
             )
         })
         .await
-        .expect("the first range must time out while the server is still connected");
+        .expect("video preparation must time out while the server is still connected");
     assert!(matches!(opened, Err(Error::Unavailable)));
 }
