@@ -1,6 +1,7 @@
 package muxx.ummka
 
 import android.app.Activity
+import android.webkit.WebView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowCompat
@@ -12,6 +13,28 @@ import app.tauri.plugin.Plugin
 
 @TauriPlugin
 class SystemBarsPlugin(private val host: Activity) : Plugin(host) {
+    override fun load(webView: WebView) {
+        host.runOnUiThread {
+            (host as MainActivity).publishNavigationInsets = { insets ->
+                trigger("navigation-insets", navigationInsets(insets))
+            }
+        }
+    }
+
+    private fun navigationInsets(insets: WindowInsetsCompat): JSObject {
+        // Fullscreen video can hide the bars without resizing the window when it exits.
+        val navigation = insets.getInsetsIgnoringVisibility(
+            WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
+        )
+        // MainActivity has already reserved the docked keyboard's height.
+        val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
+        val density = host.resources.displayMetrics.density.toDouble()
+        return JSObject()
+            .put("bottom", (navigation.bottom - keyboard.bottom).coerceAtLeast(0) / density)
+            .put("left", navigation.left / density)
+            .put("right", navigation.right / density)
+    }
+
     @Command
     fun navigationInsets(invoke: Invoke) {
         host.runOnUiThread {
@@ -20,16 +43,7 @@ class SystemBarsPlugin(private val host: Activity) : Plugin(host) {
                 invoke.reject("Android window insets are not available")
                 return@runOnUiThread
             }
-            val navigation = insets.getInsets(
-                WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            // MainActivity has already reserved the docked keyboard's height.
-            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val density = host.resources.displayMetrics.density.toDouble()
-            invoke.resolve(JSObject()
-                .put("bottom", (navigation.bottom - keyboard.bottom).coerceAtLeast(0) / density)
-                .put("left", navigation.left / density)
-                .put("right", navigation.right / density))
+            invoke.resolve(navigationInsets(insets))
         }
     }
 

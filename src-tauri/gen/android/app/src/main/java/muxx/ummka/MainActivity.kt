@@ -20,6 +20,7 @@ import androidx.lifecycle.LifecycleOwner
 
 class MainActivity : TauriActivity() {
   private var content: WebView? = null
+  internal var publishNavigationInsets: ((WindowInsetsCompat) -> Unit)? = null
   private val documents = DocumentPicker(this)
   private val saveDocument = SaveDocument(this)
 
@@ -197,6 +198,7 @@ class MainActivity : TauriActivity() {
       if (view.paddingBottom != bottom) {
         view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom)
       }
+      publishNavigationInsets?.invoke(insets)
       WindowInsetsCompat.Builder(insets).setInsets(ime, Insets.NONE).build()
     }
     lifecycle.addObserver(object : DefaultLifecycleObserver {

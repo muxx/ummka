@@ -41,7 +41,7 @@ function render() {
   if (!navigation.signal.aborted) root.render(<App language={language} />);
 }
 // Measure before the first menu can open, so it has its final position on the
-// first frame. Further measurements follow changes to the window, not taps.
+// first frame. Further measurements follow Android's inset changes.
 if (isAndroid && isTauri()) {
   void observeAndroidNavigationInsets(navigation.signal).then(render);
 } else {

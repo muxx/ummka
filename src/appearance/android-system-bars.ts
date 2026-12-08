@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { addPluginListener, invoke } from "@tauri-apps/api/core";
 import {
   animateAndroidScreen,
   visibleAndroidPane,
@@ -12,25 +12,44 @@ export type AndroidNavigationInsets = {
 };
 
 export async function observeAndroidNavigationInsets(signal: AbortSignal) {
-  let revision = 0;
+  let observed = false;
   const style = document.documentElement.style;
-  async function measure() {
-    const request = ++revision;
-    try {
-      const { bottom, left, right } = await invoke<AndroidNavigationInsets>(
-        "plugin:system-bars|navigation_insets",
-      );
-      if (signal.aborted || request !== revision) return;
-      style.setProperty("--android-navigation-bottom", `${bottom}px`);
-      style.setProperty("--android-navigation-left", `${left}px`);
-      style.setProperty("--android-navigation-right", `${right}px`);
-    } catch (error) {
-      if (!signal.aborted && request === revision)
-        console.error("Could not read Android navigation insets", error);
-    }
+  function apply({ bottom, left, right }: AndroidNavigationInsets) {
+    if (signal.aborted) return;
+    style.setProperty("--android-navigation-bottom", `${bottom}px`);
+    style.setProperty("--android-navigation-left", `${left}px`);
+    style.setProperty("--android-navigation-right", `${right}px`);
   }
-  await measure();
-  window.addEventListener("resize", measure, { signal });
+  try {
+    const listener = await addPluginListener<AndroidNavigationInsets>(
+      "system-bars",
+      "navigation-insets",
+      (insets) => {
+        observed = true;
+        apply(insets);
+      },
+    );
+    const stop = () => {
+      void listener.unregister().catch((error: unknown) => {
+        console.error(
+          "Could not stop observing Android navigation insets",
+          error,
+        );
+      });
+    };
+    if (signal.aborted) {
+      stop();
+      return;
+    }
+    signal.addEventListener("abort", stop, { once: true });
+    const initial = await invoke<AndroidNavigationInsets>(
+      "plugin:system-bars|navigation_insets",
+    );
+    if (!observed) apply(initial);
+  } catch (error) {
+    if (!signal.aborted)
+      console.error("Could not read Android navigation insets", error);
+  }
 }
 
 let lastDark: boolean | undefined;

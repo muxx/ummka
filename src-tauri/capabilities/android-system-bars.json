@@ -4,5 +4,11 @@
   "local": true,
   "webviews": ["main"],
   "platforms": ["android"],
-  "permissions": ["system-bars:allow-navigation-insets", "system-bars:allow-set-dark-icons", "system-bars:allow-set-video-fullscreen"]
+  "permissions": [
+    "system-bars:allow-navigation-insets",
+    "system-bars:allow-register-listener",
+    "system-bars:allow-remove-listener",
+    "system-bars:allow-set-dark-icons",
+    "system-bars:allow-set-video-fullscreen"
+  ]
 }
