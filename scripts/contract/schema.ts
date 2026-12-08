@@ -19,6 +19,7 @@ import {
   correctChannelStatsQuery,
 } from "./channel-audience-corrections.ts";
 import { singleChannelMember } from "./channel-member-correction.ts";
+import { correctChannelPrivacy } from "./channel-privacy-correction.ts";
 import {
   autocompleteCommand,
   checkAutocompleteSuggestion,
@@ -607,6 +608,11 @@ export function buildSpecification(
       paths[path][method] = correctTeamMemberRequest(
         operation,
         read("teams-12.1.0.yaml"),
+      );
+    else if (id === "UpdateChannelPrivacy")
+      paths[path][method] = correctChannelPrivacy(
+        operation,
+        read("channels-12.1.0.yaml"),
       );
     else if (id === "AddChannelMember")
       paths[path][method] = singleChannelMember(

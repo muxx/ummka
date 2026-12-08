@@ -63,6 +63,7 @@ import {
   checkChannelNotifications,
   checkPersonalNotificationUpdate,
 } from "./channel-notifications.ts";
+import { checkChannelPrivacy } from "./channel-privacy.ts";
 import { checkChannelUploadPolicy } from "./channel-upload-policy.ts";
 import { checkCollectionActions } from "./collection-actions.ts";
 import { checkCommands } from "./commands.ts";
@@ -2270,6 +2271,16 @@ await checkChannelMembershipEvents(
   { id: reader.id, token: readerToken },
   { id: observer.id, token: observerToken },
   create,
+  version,
+);
+
+await checkChannelPrivacy(
+  base,
+  team.id,
+  channelId,
+  session,
+  { id: reader.id, token: readerToken },
+  new Configuration({ basePath: base, accessToken: observerToken }),
   version,
 );
 
