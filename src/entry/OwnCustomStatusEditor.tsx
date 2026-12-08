@@ -670,6 +670,10 @@ export function OwnCustomStatusEditor({
               setPicker(undefined);
               if (choice) set({ emoji: choice.reference.name });
               picker.button.focus({ preventScroll: true });
+              picker.button.scrollIntoView({
+                block: "nearest",
+                inline: "nearest",
+              });
               return Boolean(choice);
             }}
           />
