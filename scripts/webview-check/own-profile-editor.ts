@@ -11,6 +11,8 @@ async function nativeInput(
     | "custom-status-start"
     | "custom-status-finish"
     | "custom-status-suggestion"
+    | "custom-status-palette-tap"
+    | "custom-status-palette-back"
     | "own-profile-start"
     | "own-profile-finish"
     | "own-profile-ime"
@@ -252,6 +254,51 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
         throw Error("Tapping a status suggestion should focus Save");
     });
   } else click(preset);
+  const trigger = form.getByRole("button", { name: /Emoji: calendar/ });
+  const geometry = () =>
+    [
+      trigger.closest("dialog"),
+      form.getByRole("textbox", { name: "Status" }),
+      form.getByRole("button", { name: /Clear after/ }),
+      form.getByRole("button", { name: "Save" }),
+    ].map((node) => node?.getBoundingClientRect().toJSON());
+  const before = JSON.stringify(geometry());
+  if (isAndroid) await nativeInput(port, "custom-status-palette-tap", trigger);
+  else click(trigger);
+  const palette = await form.findByRole("group", { name: "Choose emoji" });
+  if (
+    document.querySelectorAll("dialog[open]").length !== 1 ||
+    palette.closest("form") ||
+    palette.closest("dialog") !== trigger.closest("dialog")
+  )
+    throw Error(
+      "Status emoji search must stay in the editor without submitting its form",
+    );
+  if (JSON.stringify(geometry()) !== before)
+    throw Error("The floating palette moved the status form");
+  for (const action of [
+    form.getByRole("button", { name: /Clear after/ }),
+    form.getByRole("button", { name: "Save" }),
+  ]) {
+    const rect = action.getBoundingClientRect();
+    const hit = document.elementFromPoint(
+      rect.right - 22,
+      rect.top + rect.height / 2,
+    );
+    if (!action.contains(hit))
+      throw Error(`The picker covers ${action.textContent}`);
+  }
+  if (isAndroid) await nativeInput(port, "custom-status-palette-back");
+  else
+    fireEvent.keyDown(within(palette).getByRole("combobox"), { key: "Escape" });
+  await waitFor(() => {
+    if (
+      palette.isConnected ||
+      !trigger.isConnected ||
+      document.activeElement !== trigger
+    )
+      throw Error("Back must collapse the picker and focus the status emoji");
+  });
   const field = form.getByRole("textbox", { name: "Status" });
   flushSync(() => fireEvent.change(field, { target: { value: "On duty" } }));
   click(form.getByRole("button", { name: "Save" }));

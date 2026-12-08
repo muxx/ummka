@@ -301,7 +301,7 @@ button.draft-attachment__name:hover span,
 @media (max-width: 740px) {
   .draft-wrap:has(.draft-attach, .draft-attachments, .draft-attachment-hold) {
     padding-inline: 8px;
-    padding-block-end: max(6px, env(safe-area-inset-bottom));
+    padding-block-end: 6px;
   }
   .draft-box:has(.draft-attach, .draft-attachments, .draft-attachment-hold)
     .draft-send-row {

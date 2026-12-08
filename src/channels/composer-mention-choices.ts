@@ -264,6 +264,7 @@ export function mentionAvatarName(person: MentionPerson) {
 export function composerMentionChoices({
   term,
   people,
+  serverMatchedPeople = false,
   groups,
   channelMentions,
   edited,
@@ -274,13 +275,16 @@ export function composerMentionChoices({
     users: readonly MentionPerson[];
     outOfChannel: readonly MentionPerson[];
   } | null;
+  /** These rows belong to the exact invite query and were matched by the server. */
+  serverMatchedPeople?: boolean;
   groups?: readonly SuggestedMentionGroup[] | null;
   channelMentions: boolean;
   edited: boolean;
   language: EntryLanguage;
 }): MentionChoice[] {
   const profileTerm = withoutAccents(term);
-  const keep = (person: MentionPerson) => personMatches(person, profileTerm);
+  const keep = (person: MentionPerson) =>
+    serverMatchedPeople || personMatches(person, profileTerm);
   const person =
     (section: "members" | "outside") =>
     (row: MentionPerson): MentionChoice => ({

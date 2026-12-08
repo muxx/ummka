@@ -63,7 +63,10 @@ pub(crate) fn validate_installation(base: &str) -> Result<(), TransportError> {
 }
 
 #[derive(Clone)]
-pub struct SessionToken(HeaderValue);
+pub struct SessionToken {
+    authorization: HeaderValue,
+    pub(crate) history_generation: Option<[u8; 16]>,
+}
 
 impl SessionToken {
     pub fn new(raw: &str) -> Result<Self, TransportError> {
@@ -78,13 +81,16 @@ impl SessionToken {
         let mut header = HeaderValue::from_str(&format!("Bearer {raw}"))
             .map_err(|_| TransportError::InvalidSession)?;
         header.set_sensitive(true);
-        Ok(Self(header))
+        Ok(Self {
+            authorization: header,
+            history_generation: None,
+        })
     }
 
     pub(crate) fn authorize(&self, request: &mut reqwest::Request) {
         request
             .headers_mut()
-            .insert(reqwest::header::AUTHORIZATION, self.0.clone());
+            .insert(reqwest::header::AUTHORIZATION, self.authorization.clone());
     }
 
     pub(crate) fn appears_in(&self, bytes: &[u8]) -> bool {
@@ -92,7 +98,7 @@ impl SessionToken {
     }
 
     pub(crate) fn secret(&self) -> &[u8] {
-        &self.0.as_bytes()[b"Bearer ".len()..]
+        &self.authorization.as_bytes()[b"Bearer ".len()..]
     }
 }
 
@@ -100,6 +106,7 @@ pub(crate) struct AccountSession {
     pub(crate) profile_writes: Arc<tokio::sync::Mutex<()>>,
     representation_transfers: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     account: Account,
+    history_generation: Option<[u8; 16]>,
     token: RwLock<Option<SessionToken>>,
     end: CancellationToken,
 }
@@ -202,6 +209,7 @@ impl AccountSession {
             account,
             profile_writes: Default::default(),
             representation_transfers: Mutex::default(),
+            history_generation: token.history_generation,
             token: RwLock::new(Some(token)),
             end: CancellationToken::new(),
         })
@@ -258,9 +266,10 @@ impl AccountSessions {
         account: Account,
         token: SessionToken,
     ) -> Result<(), TransportError> {
-        let next = AccountSession::new(account.clone(), token.clone());
         self.change(account.installation().to_owned(), move |state| {
-            (state.open_store)()?.save(&account, &token)?;
+            let mut token = token;
+            token.history_generation = (state.open_store)()?.save(&account, &token)?;
+            let next = AccountSession::new(account.clone(), token);
             state.replace(account, Some(next));
             Ok(())
         })
@@ -308,16 +317,36 @@ impl AccountSessions {
         .await
     }
 
+    pub(crate) async fn has_retired_cleanup(
+        &self,
+        session: Arc<AccountSession>,
+    ) -> Result<bool, TransportError> {
+        let Some(generation) = session.history_generation else {
+            return Ok(false);
+        };
+        self.change(session.account.installation().to_owned(), move |state| {
+            if state.active(&session.account).is_some() {
+                return Ok(false);
+            }
+            Ok((state.open_store)()?.has_retired_cleanup(&session.account, generation)?)
+        })
+        .await
+    }
+
     pub(crate) async fn forget_current(
         &self,
         session: Arc<AccountSession>,
     ) -> Result<Removal, TransportError> {
         self.change(session.account.installation().to_owned(), move |state| {
             let account = &session.account;
-            if !state
-                .active(account)
-                .is_some_and(|current| Arc::ptr_eq(&current, &session))
+            let active = state.active(account);
+            if active.is_none()
+                && let Some(generation) = session.history_generation
             {
+                // A failed history open may already have cleared this connection's bearer token.
+                return Ok((state.open_store)()?.remove_retired(account, generation)?);
+            }
+            if !active.is_some_and(|current| Arc::ptr_eq(&current, &session)) {
                 return Ok(Removal::Superseded);
             }
             let result = {
@@ -332,13 +361,14 @@ impl AccountSessions {
         .await
     }
 
-    /// Observe the saved identity without loading its token or opening an HTTP connection.
+    /// Return the locally restorable account without opening an HTTP connection.
     pub async fn current_account_id(&self, base: &str) -> Result<Option<String>, TransportError> {
-        let mut ids = self.account_ids(base).await?;
-        if ids.len() > 1 {
-            return Err(TransportError::InstallationAccountConflict);
-        }
-        Ok(ids.pop())
+        validate_installation(base)?;
+        let base = base.to_owned();
+        self.change(base.clone(), move |state| {
+            Ok((state.open_store)()?.current_account_id(&base)?)
+        })
+        .await
     }
 
     pub async fn account_ids(&self, base: &str) -> Result<Vec<String>, TransportError> {

@@ -19,10 +19,11 @@ export async function checkArchiveChannelWindow(
   const menu = within(await ui.findByRole("menu"));
   const items = menu.getAllByRole("menuitem");
   const archive = menu.getByRole("menuitem", { name: "Archive channel" });
+  const leave = menu.getByRole("menuitem", { name: "Leave channel" });
   fireEvent.keyDown(items[0], { key: "End" });
-  if (document.activeElement !== archive)
-    throw Error("End did not focus the archive action");
-  fireEvent.keyDown(archive, { key: "ArrowDown" });
+  if (document.activeElement !== leave)
+    throw Error("End did not focus the leave action");
+  fireEvent.keyDown(leave, { key: "ArrowDown" });
   if (document.activeElement !== items[0])
     throw Error("Down did not cycle to the first menu item");
   click(archive);

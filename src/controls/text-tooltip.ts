@@ -8,6 +8,17 @@ const warmDuration = 300;
 const edge = 8;
 const gap = 6;
 const tooltipSources = new WeakMap<Element, HTMLElement>();
+const sourceActivity = new WeakMap<HTMLElement, (active: boolean) => void>();
+
+export function observeTextTooltipActivity(
+  source: HTMLElement,
+  change: (active: boolean) => void,
+) {
+  sourceActivity.set(source, change);
+  return () => {
+    sourceActivity.delete(source);
+  };
+}
 
 export function isTextTooltipWithin(
   target: EventTarget | null,
@@ -27,7 +38,7 @@ function anchor(node: EventTarget | null) {
 
 function hint(source: HTMLElement) {
   const text = source.getAttribute(attribute);
-  if (!text) return null;
+  if (!text) return text;
   const match = source.getAttribute(overflowAttribute);
   if (match === null) return text;
   const clipped = match ? source.querySelector<HTMLElement>(match) : source;
@@ -88,11 +99,14 @@ export function observeTextTooltips(target: Window) {
       hide();
       return;
     }
-    if (shown() && hint(source) !== content.textContent) show(source);
+    if (!pending && hint(source) !== (shown() ? content.textContent : ""))
+      show(source);
   });
 
   function hide() {
+    const previous = source;
     target.clearTimeout(pending);
+    pending = 0;
     target.clearTimeout(leaving);
     if (viewportFrame !== null) {
       target.cancelAnimationFrame(viewportFrame);
@@ -108,13 +122,19 @@ export function observeTextTooltips(target: Window) {
     nativeScrollOrigin = null;
     tip.removeAttribute(triggerAttribute);
     observer.disconnect();
+    if (previous) sourceActivity.get(previous)?.(false);
   }
 
   function show(next: HTMLElement) {
     if (source !== next || !next.isConnected) return;
     const text = hint(next);
-    if (!text) {
+    if (text === null) {
       hide();
+      return;
+    }
+    if (text === "") {
+      tip.hidden = true;
+      tooltipSources.delete(tip);
       return;
     }
     const scrollTop = shown() ? content.scrollTop : 0;
@@ -160,17 +180,20 @@ export function observeTextTooltips(target: Window) {
       tip.setAttribute(triggerAttribute, trigger);
       if (immediate && !shown()) {
         target.clearTimeout(pending);
+        pending = 0;
         show(next);
       }
       return;
     }
-    if (!next || next === suppressed || !hint(next)) {
+    // An empty hint can gain text while its source is still hovered or focused.
+    if (!next || next === suppressed || hint(next) === null) {
       if (shown()) leaving = target.setTimeout(hide, closeDelay);
       else hide();
       return;
     }
     hide();
     source = next;
+    sourceActivity.get(next)?.(true);
     tip.setAttribute(triggerAttribute, trigger);
     observer.observe(document.body, {
       subtree: true,
@@ -179,7 +202,11 @@ export function observeTextTooltips(target: Window) {
       attributeFilter: [attribute, "hidden", "open"],
     });
     if (immediate || target.performance.now() < warmUntil) show(next);
-    else pending = target.setTimeout(() => show(next), openDelay);
+    else
+      pending = target.setTimeout(() => {
+        pending = 0;
+        show(next);
+      }, openDelay);
   }
 
   function containsPoint(node: HTMLElement, { clientX, clientY }: MouseEvent) {
@@ -292,11 +319,13 @@ export function observeTextTooltips(target: Window) {
   document.addEventListener(
     "keydown",
     (event) => {
-      if (!shown()) return;
-      if (event.key === "Escape") {
+      const visible = shown();
+      if (event.key === "Escape" && source) {
         suppressed = source;
         hide();
+        if (!visible) return;
       } else if (
+        visible &&
         document.activeElement === source &&
         content.scrollHeight > content.clientHeight &&
         (event.key === "PageDown" || event.key === "PageUp")

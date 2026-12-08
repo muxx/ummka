@@ -148,10 +148,20 @@ export function OwnCustomStatusEditor({
     else input.current?.focus({ preventScroll: true });
     return () => node?.close();
   }, []);
+  const paletteHost = useRef<HTMLDivElement>(null);
   const emojiButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (model.issue === "emoji") emojiButton.current?.focus();
   }, [model.issue]);
+  function dismissOutsidePalette(target: EventTarget | null) {
+    if (
+      picker &&
+      target instanceof Node &&
+      !paletteHost.current?.contains(target) &&
+      !emojiButton.current?.contains(target)
+    )
+      setPicker(undefined);
+  }
   const primary = useRef<HTMLButtonElement>(null);
   const clearAction = useRef<HTMLButtonElement>(null);
   const submittedFocus = useRef<{
@@ -265,6 +275,7 @@ export function OwnCustomStatusEditor({
       return;
     }
     if (!valid) return;
+    setPicker(undefined);
     const at = Date.now();
     const deadline =
       draft.when === "keep"
@@ -356,6 +367,19 @@ export function OwnCustomStatusEditor({
       presentation="screen"
       className="directory-join-dialog create-channel-dialog own-profile-dialog own-status-editor modal-layout"
       aria-labelledby={id}
+      onClickCapture={(event) => {
+        if (event.target !== event.currentTarget)
+          dismissOutsidePalette(event.target);
+      }}
+      onFocusCapture={(event) => {
+        if (document.documentElement.hasAttribute("data-keyboard-navigation"))
+          dismissOutsidePalette(event.target);
+        if (
+          submittedFocus.current &&
+          document.activeElement !== submittedFocus.current.button
+        )
+          submittedFocus.current = null;
+      }}
       onCancel={(event) => {
         event.preventDefault();
         back();
@@ -371,13 +395,6 @@ export function OwnCustomStatusEditor({
       />
       <form
         className="modal-form"
-        onFocusCapture={() => {
-          if (
-            submittedFocus.current &&
-            document.activeElement !== submittedFocus.current.button
-          )
-            submittedFocus.current = null;
-        }}
         onSubmit={(event) => {
           event.preventDefault();
           save();
@@ -403,14 +420,18 @@ export function OwnCustomStatusEditor({
                     ? c.defaultEmoji
                     : c.emoji
               }
-              aria-haspopup="dialog"
-              aria-expanded={Boolean(picker)}
+              aria-controls={id + "-palette"}
+              aria-expanded={Boolean(picker && editable)}
               disabled={!editable}
               onClick={(event) =>
-                setPicker({
-                  button: event.currentTarget,
-                  keyboard: event.detail === 0,
-                })
+                setPicker(
+                  picker
+                    ? undefined
+                    : {
+                        button: event.currentTarget,
+                        keyboard: event.detail === 0,
+                      },
+                )
               }
             >
               {emoji ? <StatusEmoji name={emoji} /> : <StatusFace />}
@@ -605,6 +626,7 @@ export function OwnCustomStatusEditor({
                   !editable || !workspace.online || model.current === undefined
                 }
                 onClick={() => {
+                  setPicker(undefined);
                   rememberAction(clearAction.current, true);
                   setEdits(draft);
                   void model.submit(null);
@@ -630,22 +652,33 @@ export function OwnCustomStatusEditor({
           </div>
         </footer>
       </form>
-      {picker && (
-        <ComposerEmojiPicker
-          title={c.emoji}
-          account={workspace.connection}
-          anchor={picker.button}
-          keyboard={picker.keyboard}
-          language={language}
-          online={workspace.online}
-          close={(choice) => {
-            setPicker(undefined);
-            if (choice) set({ emoji: choice.reference.name });
-            picker.button.focus({ preventScroll: true });
-            return Boolean(choice);
-          }}
-        />
-      )}
+      <div
+        className="own-status-palette-host"
+        id={id + "-palette"}
+        ref={paletteHost}
+      >
+        {picker && editable && (
+          <ComposerEmojiPicker
+            anchored
+            title={c.emoji}
+            account={workspace.connection}
+            anchor={picker.button}
+            keyboard={picker.keyboard}
+            language={language}
+            online={workspace.online}
+            close={(choice) => {
+              setPicker(undefined);
+              if (choice) set({ emoji: choice.reference.name });
+              picker.button.focus({ preventScroll: true });
+              picker.button.scrollIntoView({
+                block: "nearest",
+                inline: "nearest",
+              });
+              return Boolean(choice);
+            }}
+          />
+        )}
+      </div>
     </WindowDialog>
   );
 }

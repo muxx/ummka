@@ -31,6 +31,7 @@ import {
   user,
   winter,
 } from "./navigation-app.test-utils.tsx";
+import { workspaceFeedbackDuration } from "./WorkspaceFeedback.tsx";
 
 vi.mock("@tauri-apps/api/app", () => ({
   onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
@@ -63,6 +64,10 @@ function start({
   manage = false,
   partial = false,
   group = false,
+  homeKind = "O" as "O" | "P",
+  homeName = "Home",
+  archivedHome = false,
+  groupConstrained = false,
   unreadHome = false,
   separateUnreads = false,
   extra: initialCategories = [] as Category[],
@@ -87,6 +92,9 @@ function start({
   );
   const { account, view } = fixture({
     group,
+    homeKind,
+    homeName,
+    archivedHome,
     preferences: {
       ...sidebarPreferences(
         user,
@@ -139,8 +147,12 @@ function start({
       data: {
         ...snapshot.data,
         channels: snapshot.data.channels.map((channel) =>
-          unreadHome && channel.id === home
-            ? { ...channel, mentionCount: 1, mentionCountRoot: 1 }
+          channel.id === home
+            ? {
+                ...channel,
+                groupConstrained,
+                ...(unreadHome && { mentionCount: 1, mentionCountRoot: 1 }),
+              }
             : channel,
         ),
         categories: [
@@ -224,6 +236,14 @@ const menu = async (name: string) => {
   fireEvent.click(opener);
   return within(screen.getByRole("dialog"));
 };
+async function switchTeam(from: string, to: string) {
+  fireEvent.click(screen.getByRole("button", { name: `Team menu, ${from}` }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: to }),
+  );
+  await screen.findByRole("button", { name: `Team menu, ${to}` });
+}
 const editor = () =>
   within(screen.getByRole("dialog", { name: "New category" }));
 const input = () =>
@@ -1915,9 +1935,13 @@ test("a pending rename reserves its former and proposed names for other categori
   expect(write).toHaveBeenCalledOnce();
 });
 
-test.each([false, true])(
-  "a confirmed leave retires its editor through a failed refresh, newer navigation %s",
-  async (navigate) => {
+test.each([
+  [false, "sidebar"],
+  [true, "sidebar"],
+  [false, "heading"],
+] as const)(
+  "leave retires its editor through a failed refresh, newer navigation %s, from %s",
+  async (navigate, source) => {
     const { account } = start();
     await draft();
     fireEvent.click(await screen.findByRole("button", { name: "Design" }));
@@ -1937,9 +1961,16 @@ test.each([false, true])(
         .mockResolvedValue("member"),
       reconcileChannelMembership: vi.fn().mockResolvedValue(true),
     });
-    fireEvent.click(
-      (await menu("Design")).getByRole("button", { name: "Leave channel" }),
-    );
+    if (source === "heading") {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Channel menu, Design" }),
+      );
+      fireEvent.click(screen.getByRole("menuitem", { name: "Leave channel" }));
+    } else {
+      fireEvent.click(
+        (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+      );
+    }
     account.refreshTeamSidebar.mockRejectedValueOnce(Error("offline"));
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {
@@ -1967,6 +1998,290 @@ test.each([false, true])(
     await screen.findByRole("button", { name: "Actions for Design" });
     expect(screen.getByRole("textbox", { name: destination })).toBe(next);
     expect(account.changeOwnMembership).toHaveBeenCalledOnce();
+  },
+);
+
+test.each([1180, 390])(
+  "cancelling private-channel leave restores the heading menu and draft at %s px",
+  async (width) => {
+    const { account } = start({ width, homeKind: "P" });
+    const opener = await screen.findByRole("button", {
+      name: "Channel menu, Home",
+    });
+    const draft = await screen.findByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(draft, { target: { value: "private draft" } });
+    fireEvent.click(opener);
+    const channelMenu = screen.getByRole("menu", { name: "Channel menu" });
+    const items = within(channelMenu).getAllByRole("menuitem");
+    const leave = within(channelMenu).getByRole("menuitem", {
+      name: "Leave channel",
+    });
+    expect(items.at(-1)).toBe(leave);
+    expect(leave.hasAttribute("data-destructive")).toBe(true);
+    const [first] = items;
+    if (!first) throw Error("No channel menu items");
+    fireEvent.keyDown(first, { key: "End" });
+    expect(document.activeElement).toBe(leave);
+    fireEvent.click(leave);
+    const prompt = screen.getByRole("dialog", {
+      name: "Leave private channel?",
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(within(prompt).getByText(/need another invitation/)).toBeTruthy();
+    expect(document.activeElement).toBe(
+      within(prompt).getByRole("button", { name: "Cancel" }),
+    );
+    fireEvent.keyDown(prompt, { key: "Escape" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: "Leave channel" }),
+    );
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(document.activeElement).toBe(opener);
+    expect(draft.value).toBe("private draft");
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  { channel: "Town Square", homeName: "town-square", canMute: true },
+  { channel: "archived", archivedHome: true, canMute: false },
+  { channel: "group-constrained", groupConstrained: true, canMute: true },
+])(
+  "heading command availability for a $channel channel",
+  async ({ canMute, ...options }) => {
+    start(options);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Channel menu, Home" }),
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: "Leave channel" }),
+    ).toBeNull();
+    expect(Boolean(screen.queryByRole("menuitem", { name: "Mute" }))).toBe(
+      canMute,
+    );
+  },
+);
+
+test("the heading keeps mute and leave unavailable offline", async () => {
+  const { account } = start();
+  await draft();
+  const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  onTestFinished(() => network.mockRestore());
+  onlineChange(false);
+  fireEvent.click(screen.getByRole("button", { name: "Channel menu, Home" }));
+  for (const name of ["Mute", "Leave channel"]) {
+    const item = screen.getByRole("menuitem", { name });
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(item);
+  }
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(account.updateChannelNotifications).not.toHaveBeenCalled();
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
+
+function startMute(width = 1180, applied = true) {
+  const { account } = start({ width });
+  const held = deferred();
+  let muted = false;
+  const baseRead = account.readTeamSidebar.getMockImplementation();
+  if (!baseRead) throw Error("No sidebar fixture");
+  account.readTeamSidebar.mockImplementation(async (id) => {
+    const snapshot = await baseRead(id);
+    return (
+      snapshot && {
+        ...snapshot,
+        data: {
+          ...snapshot.data,
+          channels: snapshot.data.channels.map((room) =>
+            room.id === home ? { ...room, muted } : room,
+          ),
+        },
+      }
+    );
+  });
+  account.updateChannelNotifications.mockImplementation(
+    async (_id, changes) => {
+      await held.promise;
+      if (applied) muted = changes.markUnread === "mention";
+    },
+  );
+  return { account, held };
+}
+
+test("the header and sidebar share a pending mute and the confirmed setting", async () => {
+  const { account, held } = startMute();
+  await draft();
+  const opener = screen.getByRole("button", { name: "Channel menu, Home" });
+  fireEvent.click(opener);
+  const items = screen.getAllByRole("menuitem");
+  const mute = screen.getByRole("menuitem", { name: "Mute" });
+  expect(
+    items[
+      items.indexOf(screen.getByRole("menuitem", { name: "Notifications" })) + 1
+    ],
+  ).toBe(mute);
+  fireEvent.click(mute);
+  expect(document.activeElement).toBe(opener);
+  const rowMenu = await menu("Home");
+  const blocked = rowMenu.getByRole<HTMLButtonElement>("button", {
+    name: "Unmute",
+  });
+  expect(blocked.disabled).toBe(true);
+  await act(async () => held.release());
+  expect(blocked.disabled).toBe(false);
+  fireEvent.click(rowMenu.getByRole("button", { name: "Close" }));
+  fireEvent.click(opener);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Unmute" }));
+  expect(
+    account.updateChannelNotifications.mock.calls.map(([id, changes]) => [
+      id,
+      changes,
+    ]),
+  ).toEqual([
+    [home, { markUnread: "mention" }],
+    [home, { markUnread: "all" }],
+  ]);
+  expect(
+    (await menu("Home")).getByRole("button", { name: "Mute" }),
+  ).toBeTruthy();
+});
+
+test.runIf(isMobile).each([true, false])(
+  "mute feedback after a lost reply waits for the readback, applied=%s",
+  async (applied) => {
+    const { account, held } = startMute(390, applied);
+    const readback = deferred();
+    const write = account.updateChannelNotifications.getMockImplementation();
+    const refresh = account.refreshTeamSidebar.getMockImplementation();
+    if (!write || !refresh) throw Error("No mute fixture");
+    account.updateChannelNotifications.mockImplementationOnce(
+      async (...args) => {
+        await write(...args);
+        throw new TypeError("Network request failed");
+      },
+    );
+    await draft();
+    account.refreshTeamSidebar.mockImplementationOnce(async (...args) => {
+      await readback.promise;
+      return refresh(...args);
+    });
+    const opener = screen.getByRole("button", { name: "Channel menu, Home" });
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
+    await act(async () => held.release());
+    const failure = "Could not confirm the change.";
+    expect(screen.queryByText(failure)).toBeNull();
+    expect(screen.queryByText("Channel muted")).toBeNull();
+    await act(async () => readback.release());
+    expect(screen.getByText(applied ? "Channel muted" : failure)).toBeTruthy();
+    expect(screen.queryByText(applied ? failure : "Channel muted")).toBeNull();
+    fireEvent.click(opener);
+    const mute = screen.getByRole("menuitem", {
+      name: applied ? "Unmute" : "Mute",
+    });
+    expect(mute.getAttribute("aria-disabled")).toBeNull();
+    expect(account.updateChannelNotifications).toHaveBeenCalledOnce();
+  },
+);
+
+test.runIf(isMobile)(
+  "a heading mute with failed readback can be checked without writing again",
+  async () => {
+    const { account, held } = startMute(390);
+    await draft();
+    account.refreshTeamSidebar.mockResolvedValueOnce(false);
+    const opener = screen.getByRole("button", { name: "Channel menu, Home" });
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
+    await act(async () => held.release());
+    expect(screen.queryByText("Channel muted")).toBeNull();
+    fireEvent.click(opener);
+    const check = screen.getByRole("menuitem", { name: "Check mute setting" });
+    expect(check.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(check);
+    await screen.findByText("Channel muted");
+    fireEvent.click(opener);
+    expect(screen.getByRole("menuitem", { name: "Unmute" })).toBeTruthy();
+    expect(account.updateChannelNotifications).toHaveBeenCalledOnce();
+  },
+);
+
+test.runIf(isMobile)(
+  "a pending heading mute is checked on return to the channel team",
+  async () => {
+    vi.stubGlobal("innerWidth", 844);
+    vi.stubGlobal("innerHeight", 390);
+    const { account, held } = startMute(844);
+    await draft();
+    fireEvent.click(screen.getByRole("button", { name: "Channel menu, Home" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
+    await switchTeam("Winter", "Summer");
+    account.refreshTeamSidebar.mockClear();
+    await act(async () => held.release());
+    expect(screen.queryByText("Channel muted")).toBeNull();
+    expect(
+      account.refreshTeamSidebar.mock.calls.some(([team]) => team === winter),
+    ).toBe(false);
+    await switchTeam("Summer", "Winter");
+    await screen.findByText("Channel muted");
+    expect(account.refreshTeamSidebar).toHaveBeenCalledWith(
+      winter,
+      expect.any(AbortSignal),
+    );
+    expect(account.updateChannelNotifications).toHaveBeenCalledOnce();
+  },
+);
+
+test.runIf(isMobile).each([
+  {
+    width: 390,
+    height: 720,
+    applied: true,
+    message: "Channel muted",
+    option: "Unmute",
+  },
+  {
+    width: 390,
+    height: 720,
+    applied: false,
+    message: "Could not confirm the change.",
+    option: "Mute",
+  },
+  {
+    width: 844,
+    height: 390,
+    applied: true,
+    message: "Channel muted",
+    option: "Unmute",
+  },
+])(
+  "mute feedback waits for the reopened sheet at $width × $height, applied=$applied",
+  async ({ width, height, applied, message, option }) => {
+    vi.stubGlobal("innerWidth", width);
+    vi.stubGlobal("innerHeight", height);
+    const { held } = startMute(width, applied);
+    await draft();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const opener = screen.getByRole("button", { name: "Channel menu, Home" });
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mute" }));
+    fireEvent.click(opener);
+    const reopened = screen.getByRole("dialog", { name: "Home" });
+    expect(reopened.getAttribute("data-presentation")).toBe("actions");
+    await act(async () => held.release());
+    expect(screen.queryByText(message)).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(workspaceFeedbackDuration + 1);
+    });
+    expect(screen.getByRole("menuitem", { name: option })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await act(async () => {});
+    expect(
+      screen.getByText(message).closest("[data-shown='true']"),
+    ).toBeTruthy();
   },
 );
 
@@ -2603,18 +2918,6 @@ test.each([false, true])(
         })
         .mockRejectedValue(new Error("offline")),
     });
-    const switchTeam = async (from: string, to: string) => {
-      fireEvent.click(
-        screen.getByRole("button", { name: "Team menu, " + from }),
-      );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Teams and servers" }),
-      );
-      fireEvent.click(
-        within(screen.getByRole("dialog")).getByRole("button", { name: to }),
-      );
-      await screen.findByRole("button", { name: "Team menu, " + to });
-    };
     fireEvent.click(
       (await menu("Design")).getByRole("button", { name: "Leave channel" }),
     );

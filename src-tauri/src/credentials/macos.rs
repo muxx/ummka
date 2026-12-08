@@ -8,8 +8,6 @@ use security_framework::os::macos::keychain::{SecKeychain, SecPreferencesDomain}
 use security_framework_sys::base::{errSecDuplicateItem, errSecItemNotFound, errSecSuccess};
 use security_framework_sys::keychain_item::SecKeychainItemDelete;
 
-use std::fs::{self, File, OpenOptions};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub struct MacCredentialStore {
@@ -64,30 +62,13 @@ impl MacCredentialStore {
             .ok_or(CredentialError::StorageUnavailable)
     }
 
-    // All ummka writers lock the same stable file. Its contents never carry credentials.
-    fn write_guard(&self) -> Result<File, CredentialError> {
-        let unavailable = |_| CredentialError::StorageUnavailable;
-        let directory = self.private_root()?;
-        fs::create_dir_all(directory).map_err(unavailable)?;
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(&self.writer)
-            .map_err(unavailable)?;
-        file.lock().map_err(unavailable)?;
-        Ok(file)
-    }
-
     pub(crate) fn has_other_login(
         &self,
         source: &str,
         installations: impl FnOnce() -> Result<Vec<String>, CredentialError>,
     ) -> Result<bool, CredentialError> {
         // Read registry membership and Keychain attributes as one snapshot of Ummka's saved logins.
-        let _guard = self.write_guard()?;
+        let _guard = super::desktop_write_guard(&self.writer)?;
         for server in installations()? {
             if server != source && !self.account_ids(&server)?.is_empty() {
                 return Ok(true);
@@ -101,7 +82,7 @@ impl MacCredentialStore {
         account: &Account,
         expected: Option<&SessionToken>,
     ) -> Result<Removal, CredentialError> {
-        let _guard = self.write_guard()?;
+        let _guard = super::desktop_write_guard(&self.writer)?;
         let service = self.service(account.installation());
         let status = match self
             .keychain
@@ -137,8 +118,12 @@ impl MacCredentialStore {
 }
 
 impl CredentialStore for MacCredentialStore {
-    fn save(&self, account: &Account, token: &SessionToken) -> Result<(), CredentialError> {
-        let _guard = self.write_guard()?;
+    fn save(
+        &self,
+        account: &Account,
+        token: &SessionToken,
+    ) -> Result<Option<[u8; 16]>, CredentialError> {
+        let _guard = super::desktop_write_guard(&self.writer)?;
         let ids = self.account_ids(account.installation())?;
         super::allow_account(account, &ids)?;
         super::files::prepare_login(self.private_root()?, &self.cache, account, !ids.is_empty())?;
@@ -157,7 +142,8 @@ impl CredentialStore for MacCredentialStore {
                     .map_err(|_| CredentialError::StorageUnavailable)
             }
             Err(_) => Err(CredentialError::StorageUnavailable),
-        }
+        }?;
+        Ok(None)
     }
 
     fn open_history(
@@ -165,7 +151,7 @@ impl CredentialStore for MacCredentialStore {
         account: &Account,
         expected: &SessionToken,
     ) -> Result<AccountHistory, CredentialError> {
-        let _guard = self.write_guard()?;
+        let _guard = super::desktop_write_guard(&self.writer)?;
         super::allow_account(account, &self.account_ids(account.installation())?)?;
         super::bind_history(
             self.private_root()?,

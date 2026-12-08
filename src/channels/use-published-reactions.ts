@@ -8,9 +8,15 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
-import type { NameFormat } from "../mattermost/channel-profiles.ts";
+import {
+  type ChannelProfile,
+  type NameFormat,
+  teammateName,
+} from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import { visibleProfileBatches } from "../mattermost/visible-profiles.ts";
 import { composerEmojiHistory } from "./composer-emoji-history.ts";
 import type { PostReactionAccess } from "./post-reaction-actions.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
@@ -20,6 +26,7 @@ import {
 } from "./submit-selected-post-reaction.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { authorsFor, prepareSavedAuthors } from "./warm-author-profiles.ts";
 import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
 
 type Result = Awaited<ReturnType<typeof submitSelectedPostReaction>>;
@@ -92,12 +99,19 @@ type Overlay = (Source & { key: object }) &
     | { kind: "participants"; name?: string }
   );
 
+type ReactionConnectivity = { account: WorkspaceConnection; online: boolean };
+type ParticipantRead = {
+  pending: Promise<ReactionConnectivity>;
+  channels: Set<string>;
+};
+
 type Owner = {
   account: WorkspaceConnection;
   lifetime: AbortController;
   operations: Map<string, Operation>;
   badges: Map<string, Map<string, BadgeIntent>>;
   names: Map<string, Promise<string | undefined>>;
+  participantReads: Map<string, ParticipantRead>;
 };
 
 const publishedReactionText = {
@@ -211,6 +225,7 @@ export const PublishedReactions = createContext<ReturnType<
 
 export function usePublishedReactions({
   account,
+  online,
   userId,
   language,
   route,
@@ -222,6 +237,7 @@ export function usePublishedReactions({
   sessionIssue,
 }: {
   account: WorkspaceConnection;
+  online: boolean;
   userId: string;
   language: EntryLanguage;
   route: string;
@@ -240,6 +256,8 @@ export function usePublishedReactions({
   const current = useRef<typeof presentation | null>(null);
   const owner = useRef<Owner | null>(null);
   const accessFor = useRef(getAccess);
+  const connectivity = useMemo(() => ({ account, online }), [account, online]);
+  const connectivityFor = useRef(connectivity);
   const [operations, setOperations] = useState<ReadonlyMap<string, Operation>>(
     () => new Map(),
   );
@@ -274,7 +292,8 @@ export function usePublishedReactions({
   );
   useLayoutEffect(() => {
     accessFor.current = getAccess;
-  }, [getAccess]);
+    connectivityFor.current = connectivity;
+  }, [getAccess, connectivity]);
   useLayoutEffect(() => {
     current.current = presentation;
     return () => {
@@ -317,6 +336,7 @@ export function usePublishedReactions({
       operations: new Map<string, Operation>(),
       badges: new Map<string, Map<string, BadgeIntent>>(),
       names: new Map<string, Promise<string | undefined>>(),
+      participantReads: new Map<string, ParticipantRead>(),
     };
     owner.current = active;
     setOperations(active.operations);
@@ -688,8 +708,99 @@ export function usePublishedReactions({
     [account],
   );
 
+  const loadParticipants = useCallback(
+    (channelId: string, ids: readonly string[]) => {
+      const reads = new Map<Promise<ReactionConnectivity>, string[]>();
+      const active = owner.current;
+      if (active?.account !== account || active.lifetime.signal.aborted)
+        return reads;
+      const { signal } = active.lifetime;
+      const authors = authorsFor(account);
+      const selected = authors.select(ids);
+      const missing = (id: string) => !selected().has(id);
+      const requested = ids.filter((id) => isMattermostId(id) && missing(id));
+      const { participantReads } = active;
+      const newIds: string[] = [];
+      for (const id of requested) {
+        const joined = participantReads.get(id);
+        if (joined) joined.channels.add(channelId);
+        else newIds.push(id);
+      }
+      for (const batch of visibleProfileBatches(newIds)) {
+        const pending: Promise<ReactionConnectivity> = (async () => {
+          let dispatched = connectivity;
+          try {
+            await prepareSavedAuthors(
+              account,
+              () => batch.filter(missing),
+              signal,
+            );
+            signal.throwIfAborted();
+            const ids: string[] = [];
+            for (const id of batch) {
+              const joined = participantReads.get(id);
+              if (!joined) continue;
+              if (
+                missing(id) &&
+                [...joined.channels].some(
+                  (channel) => accessFor.current(channel)?.online,
+                )
+              ) {
+                ids.push(id);
+              } else participantReads.delete(id);
+            }
+            if (!ids.length) return dispatched;
+            dispatched = connectivityFor.current;
+            const read = authors.begin(ids);
+            try {
+              const profiles = await account.refreshSavedProfiles(
+                { ids, usernames: [] },
+                signal,
+              );
+              signal.throwIfAborted();
+              const received = new Map(
+                profiles.map((profile) => [profile.id, profile]),
+              );
+              read.publish(
+                ids.filter((id) => received.has(id)),
+                (id) => received.get(id),
+                "server",
+              );
+            } finally {
+              read.stop();
+            }
+          } catch (error) {
+            if (signal.aborted) return dispatched;
+            const issue = workspaceFailure(error, "network");
+            if (issue === "session" || issue === "unauthorized") {
+              authors.close();
+              sessionIssue(issue);
+            }
+          }
+          return dispatched;
+        })().finally(() => {
+          for (const id of batch)
+            if (participantReads.get(id)?.pending === pending)
+              participantReads.delete(id);
+        });
+        for (const id of batch)
+          participantReads.set(id, { pending, channels: new Set([channelId]) });
+      }
+      for (const id of requested) {
+        const pending = participantReads.get(id)?.pending;
+        if (!pending) continue;
+        const covered = reads.get(pending);
+        if (covered) covered.push(id);
+        else reads.set(pending, [id]);
+      }
+      return reads;
+    },
+    [account, connectivity, sessionIssue],
+  );
+
   return {
     userId,
+    connectivity,
     language,
     text,
     account,
@@ -708,8 +819,15 @@ export function usePublishedReactions({
         ? "thread"
         : "channel";
     },
-    participant(id: string) {
-      const person = participant(id);
+    loadParticipants,
+    participant(id: string, observed?: ChannelProfile) {
+      const person = observed
+        ? {
+            name: teammateName(observed, profileDestination.format),
+            username: observed.username,
+            profile: observed,
+          }
+        : participant(id);
       return id === userId
         ? {
             name: text.you,

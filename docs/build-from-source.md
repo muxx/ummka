@@ -11,11 +11,11 @@ Run `make check-js` for Biome, Knip, and the platform-independent UI and REST te
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 
 ```sh
-sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston x11-utils xdotool dbus-x11
+sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston x11-utils xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
 make check-linux
 ```
 
-Saving a file uses a GTK dialog on Linux, including on KDE. CI exercises the dialog on isolated X11 and Wayland displays. Signed account tests use a fixture while Linux credential storage is in development.
+Saving a file uses a GTK dialog on Linux, including on KDE. CI exercises the dialog on isolated X11 and Wayland displays. Session restoration uses the desktop Secret Service. CI checks it against a disposable keyring on a private D-Bus. A separate XDG data profile has separate sessions and cached originals.
 
 **Linux preview package.** On Debian or Ubuntu, run `make package-linux-preview` after installing the Linux build dependencies above. The Linux targets use the Rust host triple for both Cargo and Tauri. The package under `artifacts/` contains the checked development binary, embedded web assets and a desktop launcher. Linux CI installs it on Ubuntu 24.04 amd64 and opens it through the launcher before uploading the artifact for seven days. The preview opens the server address screen. Browser sign-in on Linux is still under development.
 

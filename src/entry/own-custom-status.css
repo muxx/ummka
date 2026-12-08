@@ -131,3 +131,48 @@
 .own-status-card .text-action {
   flex: none;
 }
+
+.own-status-editor.modal-layout {
+  overflow: visible;
+}
+.own-status-palette-host {
+  display: contents;
+}
+.composer-emoji-picker.own-status-palette {
+  display: flex;
+  flex-direction: column;
+  z-index: 4;
+  min-width: 0;
+  padding: 0;
+  border-radius: 12px;
+}
+
+.own-status-palette[data-short] .composer-emoji-picker__body {
+  overflow-y: auto;
+}
+.own-status-palette[data-short] .composer-emoji-scroll {
+  min-block-size: 84px;
+}
+.own-status-palette .composer-emoji-picker__header {
+  flex-wrap: wrap;
+}
+.own-status-palette .composer-emoji-search {
+  flex-basis: 130px;
+}
+/* In a very short panel, show the first emoji before the category bar. */
+.own-status-palette[data-short] .composer-emoji-categories {
+  order: 1;
+}
+
+.own-status-palette[data-short] .composer-emoji-picker__header {
+  margin: 4px;
+  flex-wrap: nowrap;
+}
+.own-status-palette[data-short] .composer-emoji-search {
+  flex-basis: 0;
+  gap: 2px;
+  padding-inline: 4px;
+}
+.own-status-palette[data-short] .composer-emoji-search > svg {
+  display: none;
+}

@@ -20,6 +20,7 @@ export const notificationCopy = {
     ignoreOn: "По умолчанию включено, пока звук выключен.",
     ignoreOff: "По умолчанию выключено, как в настройках аккаунта.",
     muted: "Канал приглушён",
+    unmuted: "Звук включён",
     mutedGroup: "Беседа приглушена",
     mutedHelp:
       "Уведомления об ответах в отслеживаемых тредах могут приходить и при приглушении.",
@@ -92,6 +93,7 @@ export const notificationCopy = {
     ignoreOn: "On by default while muted.",
     ignoreOff: "Off by default, as in your account settings.",
     muted: "Channel muted",
+    unmuted: "Channel unmuted",
     mutedGroup: "Conversation muted",
     mutedHelp: "Replies in followed threads can still notify you while muted.",
     desktop: "On desktop",

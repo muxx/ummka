@@ -2,6 +2,7 @@ use super::*;
 use crate::history::HistoryDatabase;
 use crate::{rest::TransportError, sessions::AccountSessions};
 use security_framework::os::macos::keychain::CreateOptions;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -64,6 +65,7 @@ fn accounts_survive_processes_in_an_explicit_disposable_keychain() {
     run("race-confirm");
     run("held-across-rotation");
     run("held-across-replacement");
+    run("missing-keychain-item");
     keychain_command(&["lock-keychain", keyfile]);
     run("locked");
     keychain_command(&["unlock-keychain", "-p", password, keyfile]);
@@ -145,8 +147,34 @@ fn check_one_process() {
         })
     };
     match phase.as_str() {
+        "missing-keychain-item" => {
+            let base = "https://chat.example.test/missing-keychain-item";
+            let account = Account::new(base, FIRST).unwrap();
+            let token = SessionToken::new("old-grant").unwrap();
+            store.save(&account, &token).unwrap();
+            store
+                .open_history(&account, &token)
+                .unwrap()
+                .save_draft(FIRST, None, None, "draft before key deletion")
+                .unwrap();
+            let (_, item) = store
+                .keychain
+                .find_generic_password(&store.service(base), FIRST)
+                .unwrap();
+            item.delete();
+            assert!(store.read(&account).unwrap().is_none());
+            assert_eq!(
+                store.remove_matching(&account, &token).unwrap(),
+                Removal::Removed
+            );
+            assert_eq!(
+                save(&store, &account, "replacement"),
+                Err(CredentialError::HistoryStorageUnavailable)
+            );
+            assert!(store.read(&account).unwrap().is_none());
+        }
         "cut-first" => {
-            let _guard = store.write_guard().unwrap();
+            let _guard = super::super::desktop_write_guard(&store.writer).unwrap();
             let ids = store.account_ids(BASE).unwrap();
             super::super::allow_account(&first, &ids).unwrap();
             HistoryDatabase::retire_existing(
@@ -425,7 +453,7 @@ fn racing_writer(store: &MacCredentialStore, keyfile: &Path, phase: &str) {
     }
     let account = Account::new(RACE, id).unwrap();
     let result = match store.save(&account, &SessionToken::new(phase).unwrap()) {
-        Ok(()) => "saved",
+        Ok(_) => "saved",
         Err(CredentialError::InstallationAccountConflict) => "conflict",
         Err(error) => panic!("unexpected writer failure: {error}"),
     };
