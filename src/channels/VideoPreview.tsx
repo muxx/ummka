@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { isAndroid } from "../build-platform.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import { MediaMark } from "./MediaViewer.tsx";
 import { attachmentCopy } from "./post-attachment-cards.ts";
 
 type VideoProps = {
@@ -15,6 +17,8 @@ type VideoProps = {
   onPresent?: (failed?: boolean) => void;
   close: () => void;
   active: boolean;
+  fullscreen: boolean;
+  setFullscreen: (on: boolean) => void;
 };
 
 export function VideoPreview(props: VideoProps) {
@@ -41,6 +45,8 @@ function VideoPlayer({
   onPresent,
   close,
   active,
+  fullscreen,
+  setFullscreen,
 }: VideoProps & { retry: () => void }) {
   const [source, setSource] = useState<{
     url: string;
@@ -76,13 +82,24 @@ function VideoPlayer({
       },
       () => {
         if (!request.signal.aborted) {
+          setFullscreen(false);
           setFailed(true);
           onPresent?.(true);
         }
       },
     );
     return () => request.abort();
-  }, [active, open, postId, fileId, mime, workspace, grantOnline, onPresent]);
+  }, [
+    active,
+    open,
+    postId,
+    fileId,
+    mime,
+    workspace,
+    grantOnline,
+    onPresent,
+    setFullscreen,
+  ]);
 
   useEffect(() => {
     const video = player.current;
@@ -139,7 +156,11 @@ function VideoPlayer({
             controls={active}
             playsInline
             preload="metadata"
-            controlsList="nodownload noplaybackrate"
+            controlsList={
+              isAndroid
+                ? "nodownload noplaybackrate nofullscreen"
+                : "nodownload noplaybackrate"
+            }
             disablePictureInPicture
             aria-label={name}
             onLoadedMetadata={() => {
@@ -147,28 +168,53 @@ function VideoPlayer({
             }}
             onError={() => {
               if (!active) return;
+              setFullscreen(false);
               setFailed(true);
               onPresent?.(true);
             }}
             onRateChange={(e) => setRate(e.currentTarget.playbackRate)}
           />
-          <select
-            className="media-video-rate"
-            aria-label={
-              language === "ru" ? "Скорость воспроизведения" : "Playback speed"
-            }
-            value={rate}
-            onChange={(event) => {
-              if (player.current)
-                player.current.playbackRate = Number(event.currentTarget.value);
-            }}
-          >
-            {[0.5, 1, 1.25, 1.5, 2].map((value) => (
-              <option key={value} value={value}>
-                {value.toLocaleString(language)}×
-              </option>
-            ))}
-          </select>
+          <div className="media-video-actions">
+            {isAndroid && (
+              <button
+                type="button"
+                className="media-action"
+                aria-label={
+                  fullscreen
+                    ? language === "ru"
+                      ? "Выйти из полноэкранного режима"
+                      : "Exit full screen"
+                    : language === "ru"
+                      ? "На весь экран"
+                      : "Full screen"
+                }
+                onClick={() => setFullscreen(!fullscreen)}
+              >
+                <MediaMark icon={fullscreen ? "contract" : "expand"} />
+              </button>
+            )}
+            <select
+              className="media-video-rate"
+              aria-label={
+                language === "ru"
+                  ? "Скорость воспроизведения"
+                  : "Playback speed"
+              }
+              value={rate}
+              onChange={(event) => {
+                if (player.current)
+                  player.current.playbackRate = Number(
+                    event.currentTarget.value,
+                  );
+              }}
+            >
+              {[0.5, 1, 1.25, 1.5, 2].map((value) => (
+                <option key={value} value={value}>
+                  {value.toLocaleString(language)}×
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       ) : null}
     </div>

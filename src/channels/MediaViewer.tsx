@@ -14,11 +14,20 @@ import "./media-viewer.css";
 
 export const MediaDownloads = createContext(true);
 
-type Icon = "download" | "close" | "next" | "previous" | "message";
+type Icon =
+  | "download"
+  | "close"
+  | "next"
+  | "previous"
+  | "message"
+  | "expand"
+  | "contract";
 export function MediaMark({ icon }: { icon: Icon }) {
   const paths = {
     message:
       "M20 3H4a1 1 0 0 0-1 1v15l4-3h13a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1ZM7 8h10M7 12h6",
+    expand: "M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",
+    contract: "M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5",
     download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
     close: "m6 6 12 12M18 6 6 18",
     next: "m9 5 7 7-7 7",

@@ -462,9 +462,37 @@ export async function verifyWorkspaceBack(
         },
         { timeout: 8000 },
       );
-      flushSync(() =>
-        fireEvent.click(within(viewer).getByRole("button", { name: "Close" })),
-      );
+      if (!mac) {
+        const expand = within(viewer).getByRole("button", {
+          name: "Full screen",
+        });
+        flushSync(() => fireEvent.click(expand));
+        await waitFor(() => {
+          if (
+            !viewer.hasAttribute("data-video-fullscreen") ||
+            player.clientWidth < viewer.clientWidth - 2
+          )
+            throw Error("Video did not fill the Android viewer");
+        });
+      }
+      await press("video-preview");
+      if (!mac) {
+        await waitFor(() => {
+          if (
+            !viewer.isConnected ||
+            viewer.hasAttribute("data-video-fullscreen") ||
+            player.playbackRate !== 1.5 ||
+            Math.abs(player.currentTime - 2) > 0.1
+          )
+            throw Error("Back did not return to the same video and position");
+        });
+      }
+      if (!mac)
+        flushSync(() =>
+          fireEvent.click(
+            within(viewer).getByRole("button", { name: "Close" }),
+          ),
+        );
       await waitFor(() => {
         if (viewer.isConnected || document.activeElement !== tile)
           throw Error("Video did not restore file focus");

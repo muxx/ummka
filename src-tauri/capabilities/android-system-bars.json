@@ -1,8 +1,8 @@
 {
   "identifier": "android-system-bars",
-  "description": "Set status bar icon contrast from the local application window.",
+  "description": "Control system bar appearance and fullscreen video in the local application window.",
   "local": true,
   "webviews": ["main"],
   "platforms": ["android"],
-  "permissions": ["system-bars:allow-set-dark-icons"]
+  "permissions": ["system-bars:allow-set-dark-icons", "system-bars:allow-set-video-fullscreen"]
 }

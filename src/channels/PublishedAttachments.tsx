@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import {
   type CSSProperties,
   createContext,
@@ -15,6 +16,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { isAndroid } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -591,6 +593,22 @@ export function AttachmentPreview({
   const pdf = kind === "pdf";
   const picture = kind === "picture";
   const video = kind === "video" && displayed && videoMime(displayed);
+  const [fullscreen, setFullscreen] = useState(false);
+  const immersiveVideo =
+    isAndroid && !!video && fullscreen && selection === window.selected;
+  useEffect(() => {
+    if (!immersiveVideo) return;
+    let active = true;
+    const setBars = (fullscreen: boolean) =>
+      invoke("plugin:system-bars|set_video_fullscreen", { fullscreen });
+    void setBars(true).catch(() => {
+      if (active) setFullscreen(false);
+    });
+    return () => {
+      active = false;
+      void setBars(false).catch(console.error);
+    };
+  }, [immersiveVideo]);
   const format = kind === "md" || kind === "csv" ? kind : undefined;
   const readDocument = window.connection.readMessageDocument;
   const [raw, setRaw] = useState(false);
@@ -941,10 +959,12 @@ export function AttachmentPreview({
       }
       aria-labelledby={heading}
       data-file-preview-row={selection.row}
-      onKeyDown={handlePreviewArrow}
+      data-video-fullscreen={immersiveVideo || undefined}
+      onKeyDown={immersiveVideo ? undefined : handlePreviewArrow}
       onCancel={(e) => {
         e.preventDefault();
-        window.close(selection.row);
+        if (immersiveVideo) setFullscreen(false);
+        else window.close(selection.row);
       }}
     >
       {picture || video ? (
@@ -975,6 +995,8 @@ export function AttachmentPreview({
                 online={workspace === undefined && online && !heldDescriptor}
                 workspace={workspace}
                 open={window.connection.openMessageVideo}
+                fullscreen={immersiveVideo}
+                setFullscreen={setFullscreen}
                 active={selection === window.selected}
                 onPresent={onPresent}
                 language={language}

@@ -364,6 +364,7 @@ export function webviewServers(
     "composer-emoji",
     "post-actions",
     "attachment-reply",
+    "video-preview",
     "appearance",
     "dialog",
     "results",
