@@ -1773,6 +1773,49 @@ test("free arguments use a described sample, and the saved example remains avail
   expect(props.sendContext.route).not.toHaveBeenCalled();
 });
 
+test.each([undefined, "thread"])(
+  "Enter waits for server-defined invite arguments (thread %s)",
+  async (rootId) => {
+    const { connection } = storage();
+    const props = inputs(connection);
+    const read = commandRead();
+    let finish!: (rows: Awaited<ReturnType<typeof read>>) => void;
+    read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <DraftComposer
+        {...props}
+        online
+        rootId={rootId}
+        commands={{
+          teamId: "team",
+          catalog: [{ id: "custom", trigger: "invite", autoComplete: true }],
+          read,
+        }}
+      />,
+    );
+    const input = await field();
+    input.focus();
+    typeCommand(input, "/invite   @al");
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    expect(props.sendContext.route).not.toHaveBeenCalled();
+    await act(async () =>
+      finish([{ complete: "invite @alpha", suggestion: "@alpha" }]),
+    );
+    await screen.findByRole("option", { name: /@alpha/ });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("/invite @alpha ");
+    expect(props.sendContext.route).not.toHaveBeenCalled();
+  },
+);
+
 test("a late exact suggestion from another editor or input cannot replace this draft", async () => {
   const { connection } = storage();
   const other = storage(2).connection;

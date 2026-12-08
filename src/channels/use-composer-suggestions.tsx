@@ -218,10 +218,11 @@ export function useComposerSuggestions({
   // The server owns argument suggestions, including plugin overrides of /invite.
   // Built-in /invite returns a successful empty list for a username argument.
   const inviteArgument = useMemo(
-    () => (query && mentions && !command?.id ? inviteRecipient(query) : null),
-    [query, mentions, command?.id],
+    () => (query ? inviteRecipient(query) : null),
+    [query],
   );
-  const recipient = rows?.length === 0 ? inviteArgument : null;
+  const recipient =
+    mentions && !command?.id && rows?.length === 0 ? inviteArgument : null;
   const mentionable = Boolean(mentions) && !commandText;
   const hasChannels = Boolean(mentions?.channels);
   const delayedChannels = mentions?.channels?.delayed === true;
@@ -662,12 +663,12 @@ export function useComposerSuggestions({
     }
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
       return false;
-    const awaitingRecipient =
+    const awaitingInviteSuggestion =
       inviteArgument &&
       (!commandResponse || (recipient && suggestions.pending));
     if (
       event.key === "Enter" &&
-      (selected >= 0 || awaitingRecipient || (slash && event.repeat))
+      (selected >= 0 || awaitingInviteSuggestion || (slash && event.repeat))
     ) {
       event.preventDefault();
       if (!event.repeat && selected >= 0) {
