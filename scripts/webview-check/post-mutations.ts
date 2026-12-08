@@ -162,7 +162,7 @@ export async function checkPostMutations(
     },
   );
   try {
-    const changed = await account.editOwnPostMessage(
+    const changed = await account.editPublishedPostMessage(
       target,
       "Правка **через аккаунт**\nСо второй строки",
     );
@@ -198,7 +198,7 @@ export async function checkPostMutations(
       ["Confirm partial edit", [addedFile, declinedFile], [addedFile]],
       ["Clear published files", [], []],
     ] as const) {
-      const updated = await account.editOwnPostMessage(target, {
+      const updated = await account.editPublishedPostMessage(target, {
         message,
         fileIds: requested,
       });
@@ -228,7 +228,7 @@ export async function checkPostMutations(
     } finally {
       await reopened.close();
     }
-    await account.deleteOwnPost(target);
+    await account.deletePublishedPost(target);
     if (
       (await savedAtNotification[4]) !== null ||
       (await account.readSavedPost(channelId, siblingId))?.message !==
@@ -239,7 +239,7 @@ export async function checkPostMutations(
       throw Error(
         "The reply deletion changed the root or its neighboring reply",
       );
-    await account.deleteOwnPost({
+    await account.deletePublishedPost({
       id: post.id,
       userId,
       channelId,

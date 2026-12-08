@@ -26,6 +26,7 @@ import {
 import { CommandResponseFromJSON } from "../../vendor/mattermost/models/CommandResponse.js";
 import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -51,8 +52,8 @@ import type {
 } from "../mattermost/native-rest.ts";
 import * as accountRest from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
-import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
+import { ConfirmedPostHistoryError } from "../mattermost/published-post-mutation.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
 import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
@@ -483,8 +484,8 @@ function mount(
       .mockResolvedValue({ items: [], nextBefore: null }),
     readPostDestination: vi.fn<Connection["readPostDestination"]>(),
     readPostAnchor: vi.fn<Connection["readPostAnchor"]>(),
-    editOwnPostMessage: vi.fn<Connection["editOwnPostMessage"]>(),
-    deleteOwnPost: vi.fn<Connection["deleteOwnPost"]>(),
+    editPublishedPostMessage: vi.fn<Connection["editPublishedPostMessage"]>(),
+    deletePublishedPost: vi.fn<Connection["deletePublishedPost"]>(),
     readPostEditHistory: vi.fn<Connection["readPostEditHistory"]>(),
     readFollowedThreadState: vi
       .fn<Connection["readFollowedThreadState"]>()
@@ -1047,6 +1048,56 @@ test("keeps the Saved reminder while the return bar moves to the thread", async 
   expect(within(thread).getByRole("button", back)).not.toBe(initial);
   expect(initial.isConnected).toBe(false);
   expect(screen.getByText(copy)).toBe(reminder);
+
+  const panes = thread.closest(".channels-panes");
+  const draft = thread.querySelector(".draft-wrap");
+  if (!panes || !draft) throw Error("Missing thread composer");
+  const suggestions = document.createElement("div");
+  suggestions.className = "draft-command-popup";
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+    275,
+  );
+  vi.spyOn(suggestions, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 79, 390, 127),
+  );
+  vi.spyOn(draft, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 206, 390, 69),
+  );
+  panes.append(suggestions);
+  const replyBox = within(thread).getByRole("textbox");
+  replyBox.focus();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.keyDown(window, {
+      code: "KeyG",
+      metaKey: usesMacOSOverlay,
+      ctrlKey: !usesMacOSOverlay,
+    });
+    measureFeedbackSafeArea(24);
+    const deferredReminder = screen.getByText(copy);
+    vi.spyOn(deferredReminder, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 140, 124),
+    );
+    await act(async () => fireEvent.scroll(draft));
+    expect(
+      document.documentElement.hasAttribute("data-feedback-obscured"),
+    ).toBe(true);
+    expect(document.activeElement).toBe(replyBox);
+    await act(async () => vi.advanceTimersByTime(2700));
+    expect(screen.getByText(copy)).toBe(deferredReminder);
+
+    await act(async () => suggestions.remove());
+    expect(
+      document.documentElement.hasAttribute("data-feedback-obscured"),
+    ).toBe(false);
+    await act(async () => vi.advanceTimersByTime(2599));
+    expect(screen.getByText(copy)).toBe(deferredReminder);
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(screen.queryByText(copy)).toBeNull();
+  } finally {
+    suggestions.remove();
+    vi.useRealTimers();
+  }
   account.setPosition(position);
   expect(screen.queryByText(copy)).toBeNull();
 });
@@ -4670,8 +4721,10 @@ test("the search result keeps one action with the confirmed display name, and hi
   const result = await within(panel).findByRole("button", {
     name: /@Vera Visible, @unknown: winter release/,
   });
-  expect(result.querySelector("button, a, [tabindex]")).toBeNull();
-  expect(result.querySelector("mark")?.textContent).toBe("@Vera Visible");
+  const row = result.closest("li");
+  if (!row) throw Error("Missing message result row");
+  expect([...row.querySelectorAll("button, a, [tabindex]")]).toEqual([result]);
+  expect(row.querySelector("mark")?.textContent).toBe("@Vera Visible");
   expect(
     account.refreshSavedProfiles.mock.calls
       .map(([query]) => query.usernames)
@@ -5859,6 +5912,229 @@ function inboxRow(
   });
   return source;
 }
+
+test("the Threads row and header menus copy the same root permalink", async () => {
+  const write = fixtureClipboard();
+  const account = mount(true);
+  const source = unreadInbox(account);
+  const url = `https://chat.example.test/team/chat/winter/pl/${source.id}`;
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const entry = await screen.findByRole("button", {
+    name: /Review this build/,
+  });
+  const row = entry.closest("li");
+  if (!row) throw Error("Missing discussion row");
+  const rowActions = within(row).getByRole("button", {
+    name: "Discussion actions",
+  });
+  const copyFrom = async (opener: HTMLElement, result: string) => {
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog", { name: "Discussion actions" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Copy link" }));
+    await screen.findByText(result);
+    expect(dialog.isConnected).toBe(false);
+    expect(document.activeElement).toBe(opener);
+  };
+  await copyFrom(rowActions, "Thread link copied.");
+  expect(write).toHaveBeenCalledExactlyOnceWith(url);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+
+  fireEvent.click(entry);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText("Unread proof");
+  const draft = pane.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(draft, { target: { value: "Keep the reply draft" } });
+  const headerActions = pane.getByRole("button", {
+    name: "Discussion actions",
+  });
+  write.mockRejectedValueOnce(Error("Clipboard denied"));
+  await copyFrom(headerActions, "Couldn’t copy the link.");
+  await copyFrom(headerActions, "Thread link copied.");
+  expect(write.mock.calls).toEqual([[url], [url], [url]]);
+  expect(draft.value).toBe("Keep the reply draft");
+});
+
+test("a thread opened from a flat channel copies the root link from its header", async () => {
+  const write = fixtureClipboard();
+  const account = mount(false);
+  const row = (await screen.findByText(reply.message)).closest("article");
+  if (!row) throw Error("Missing reply row");
+  fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const opener = await pane.findByRole("button", {
+    name: "Discussion actions",
+  });
+  const menuName = { name: "Discussion actions" };
+  opener.focus();
+  await userEvent.keyboard("{Enter>2/}");
+  expect(write).not.toHaveBeenCalled();
+  const dialog = within(screen.getByRole("dialog", menuName));
+  const copy = dialog.getByRole("button", { name: "Copy link" });
+  expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+  expect(document.activeElement).toBe(copy);
+  await userEvent.keyboard("{Enter>3/}");
+  await screen.findByText("Thread link copied.");
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    `https://chat.example.test/team/chat/winter/pl/${root.id}`,
+  );
+  expect(account.readFollowedThreadState).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", menuName)).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
+
+test("the thread header copies the root link while a read mark is pending or unavailable", async () => {
+  const write = fixtureClipboard();
+  const account = mount(true);
+  const mark =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValue(mark.promise);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(root.message);
+  const actions = await pane.findByRole("button", {
+    name: "Discussion actions",
+  });
+  await waitFor(() =>
+    expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+  );
+  const copy = async () => {
+    fireEvent.click(actions);
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Discussion actions" }),
+    );
+    expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Copy link" }));
+    await screen.findByText("Thread link copied.");
+    await waitFor(() => expect(document.activeElement).toBe(actions));
+  };
+  await copy();
+  await act(async () => mark.reject(new TypeError("No response")));
+  await copy();
+  const url = `https://chat.example.test/team/chat/winter/pl/${root.id}`;
+  expect(write.mock.calls).toEqual([[url], [url]]);
+});
+
+test.runIf(isAndroid)(
+  "restoring clipboard permission leaves a copy-only discussion menu closed",
+  async () => {
+    let report!: (allowed: boolean) => void;
+    vi.mocked(clipboardPolicy.observeClipboardAllowed).mockImplementation(
+      (changed) => {
+        report = changed;
+        changed(true);
+        return () => {};
+      },
+    );
+    mount(true, false);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const options = { name: "Discussion actions" };
+    fireEvent.click(await pane.findByRole("button", options));
+    const dialog = within(screen.getByRole("dialog", options));
+    expect(dialog.getByRole("button", { name: "Copy link" })).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: /Mark as/ })).toBeNull();
+    act(() => report(false));
+    expect(pane.queryByRole("button", options)).toBeNull();
+    expect(screen.queryByRole("dialog", options)).toBeNull();
+    act(() => report(true));
+    const restored = pane.getByRole("button", options);
+    expect(restored.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("dialog", options)).toBeNull();
+    fireEvent.click(restored);
+    expect(
+      within(screen.getByRole("dialog", options)).getByRole("button", {
+        name: "Copy link",
+      }),
+    ).toBeTruthy();
+  },
+);
+
+test.runIf(isAndroid)(
+  "the Threads row honors Android clipboard policy",
+  async () => {
+    const write = fixtureClipboard();
+    const allow = holdClipboardRead();
+    const account = mount(true);
+    inboxRow(account);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const opener = await screen.findByRole("button", {
+      name: "Discussion actions",
+    });
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    await act(async () => allow(false));
+    await screen.findByText("Couldn’t copy the link.");
+    expect(write).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(opener);
+  },
+);
+
+test
+  .runIf(isAndroid)
+  .each(["reopening the menu", "restoring clipboard access"])(
+  "%s lets the thread menu copy while an earlier policy read is pending",
+  async (change) => {
+    let report!: (allowed: boolean) => void;
+    vi.mocked(clipboardPolicy.observeClipboardAllowed).mockImplementation(
+      (changed) => {
+        report = changed;
+        changed(true);
+        return () => {};
+      },
+    );
+    const write = fixtureClipboard();
+    const releaseFirst = holdClipboardRead();
+    const releaseSecond = holdClipboardRead();
+    const account = mount(true);
+    inboxRow(account);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const options = { name: "Discussion actions" };
+    const opener = await screen.findByRole("button", options);
+    const copy = { name: "Copy link" };
+    fireEvent.click(opener);
+    const first = within(screen.getByRole("dialog", options));
+    fireEvent.click(first.getByRole("button", copy));
+    if (change === "reopening the menu") {
+      fireEvent.click(first.getByRole("button", { name: "Close" }));
+      fireEvent.click(opener);
+    } else {
+      act(() => report(false));
+      expect(first.queryByRole("button", copy)).toBeNull();
+      act(() => report(true));
+    }
+    const second = within(screen.getByRole("dialog", options));
+    const command = second.getByRole("button", copy);
+    fireEvent.click(command);
+    expect(clipboardPolicy.readClipboardAllowed).toHaveBeenCalledTimes(2);
+
+    await act(async () => releaseFirst(true));
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.click(command);
+    expect(clipboardPolicy.readClipboardAllowed).toHaveBeenCalledTimes(2);
+
+    await act(async () => releaseSecond(true));
+    await screen.findByText("Thread link copied.");
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      `https://chat.example.test/team/chat/winter/pl/${secondRoot.id}`,
+    );
+    expect(document.activeElement).toBe(opener);
+  },
+);
 
 test("the thread heading opens its channel from Channels and Threads", async () => {
   const account = mount(true);
@@ -10126,7 +10402,168 @@ test("a reconciled reply omitted from the next covered range cannot announce its
   expect(thread.queryByText("New reply below.")).toBeNull();
 });
 
-test("a first confirmed reply count preserves the visible reply at the top of the thread", async () => {
+test.each(["accepted", "refused"] as const)(
+  "the first outgoing reply and its count appear together before it is %s",
+  async (outcome) => {
+    const { account, openThread, target } = liveWorkspace();
+    const empty = {
+      ...page,
+      root: { ...root, replyCount: 0, lastReplyAt: 0 },
+      replies: [],
+    };
+    account.readThreadPage.mockResolvedValue(empty);
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const thread = within(await openThread());
+    const feed = thread.getByRole("region", { name: "Replies" });
+    const replies = within(feed);
+    const count = () => feed.querySelector(".thread-count")?.textContent;
+    await thread.findByText("No replies yet.");
+    expect(count()).toBeUndefined();
+
+    const answer = { ...reply, message: "First outgoing answer" };
+    const pending: PendingPost = {
+      pendingId: "local-first-thread-reply",
+      channelId: general,
+      rootId: root.id,
+      sequence: 1,
+      createdAt: answer.createAt,
+      previousLogin: false,
+      attempt: 1,
+      refusal: null,
+      confirmedPostId: null,
+      files: [],
+      message: answer.message,
+    };
+    const refusal = { status: 403, code: "fixture", message: "Not allowed" };
+    const completion = deferred<
+      | { kind: "accepted"; post: typeof answer; matched: boolean }
+      | { kind: "refused"; refusal: typeof refusal }
+    >();
+    const attempt = {
+      startedAt: performance.now(),
+      finished: new AbortController().signal,
+    };
+    vi.spyOn(
+      account.accountConnection,
+      "getOutgoingPostState",
+    ).mockImplementation((post) => outgoingRowState(post, attempt, true));
+    account.submitDraft.mockImplementation(async () => {
+      account.readPendingPosts.mockResolvedValue([pending]);
+      return {
+        kind: "sending",
+        post: pending,
+        draft: { message: "", revision: "sent", clearedBySubmission: true },
+        completion: completion.promise,
+      };
+    });
+    const editor = thread.getByRole("textbox", { name: "Reply in thread…" });
+    const send = thread.getByRole("button", { name: "Send message" });
+    fireEvent.change(editor, { target: { value: answer.message } });
+    fireEvent.click(send);
+    await waitFor(() => expect(account.submitDraft).toHaveBeenCalledOnce());
+    fireEvent.focus(window);
+    const row = (await replies.findByText(answer.message)).closest("article");
+    expect(row?.getAttribute("data-outgoing")).toBe("sending");
+    expect(count()).toBe("1 reply");
+
+    account.readPendingPosts.mockResolvedValue([
+      outcome === "accepted"
+        ? { ...pending, confirmedPostId: answer.id }
+        : { ...pending, refusal },
+    ]);
+    await act(async () => {
+      completion.resolve(
+        outcome === "accepted"
+          ? { kind: "accepted", post: answer, matched: true }
+          : { kind: "refused", refusal },
+      );
+      fireEvent.focus(window);
+    });
+    expect(replies.getByText(answer.message).closest("article")).toBe(row);
+    expect(row?.getAttribute("data-outgoing")).toBe(
+      outcome === "accepted" ? "delivered" : "refused",
+    );
+    expect(count()).toBe(outcome === "accepted" ? "1 reply" : undefined);
+
+    if (outcome === "accepted") {
+      const firstReceipt = { ...pending, confirmedPostId: answer.id };
+      const second = {
+        ...answer,
+        id: "j".repeat(26),
+        message: "Second outgoing answer",
+        createAt: answer.createAt + 1,
+      };
+      const nextPending = {
+        ...pending,
+        pendingId: "local-second-thread-reply",
+        sequence: 2,
+        createdAt: second.createAt,
+        message: second.message,
+      };
+      const nextCompletion = deferred<{
+        kind: "accepted";
+        post: typeof second;
+        matched: boolean;
+      }>();
+      account.submitDraft.mockImplementationOnce(async () => {
+        account.readPendingPosts.mockResolvedValue([nextPending, firstReceipt]);
+        return {
+          kind: "sending",
+          post: nextPending,
+          draft: {
+            message: "",
+            revision: "sent-again",
+            clearedBySubmission: true,
+          },
+          completion: nextCompletion.promise,
+        };
+      });
+      fireEvent.change(editor, { target: { value: second.message } });
+      fireEvent.click(send);
+      await waitFor(() => expect(account.submitDraft).toHaveBeenCalledTimes(2));
+      fireEvent.focus(window);
+      const secondRow = (await replies.findByText(second.message)).closest(
+        "article",
+      );
+      expect(secondRow?.getAttribute("data-outgoing")).toBe("sending");
+      expect(count()).toBe("2 replies");
+
+      account.readPendingPosts.mockResolvedValue([
+        { ...nextPending, confirmedPostId: second.id },
+        firstReceipt,
+      ]);
+      await act(async () => {
+        nextCompletion.resolve({
+          kind: "accepted",
+          post: second,
+          matched: true,
+        });
+        fireEvent.focus(window);
+      });
+      expect(secondRow?.getAttribute("data-outgoing")).toBe("delivered");
+      expect(count()).toBe("2 replies");
+
+      account.readThreadPage.mockResolvedValue({
+        ...empty,
+        root: { ...empty.root, replyCount: 1, lastReplyAt: answer.createAt },
+        replies: [second, answer],
+      });
+      const current = target();
+      await act(async () =>
+        current.apply({ kind: "reconcile" }, current.signal),
+      );
+      expect(replies.getByText(answer.message).closest("article")).toBe(row);
+      expect(row?.hasAttribute("data-outgoing")).toBe(false);
+      expect(replies.getByText(second.message).closest("article")).toBe(
+        secondRow,
+      );
+      expect(secondRow?.hasAttribute("data-outgoing")).toBe(false);
+      expect(count()).toBe("2 replies");
+    }
+  },
+);
+
+test("an updated server reply count preserves the visible reply at the top of the thread", async () => {
   const { account, target } = liveWorkspace();
   const source = inboxRow(account);
   const fixture = (
@@ -10162,6 +10599,7 @@ test("a first confirmed reply count preserves the visible reply at the top of th
   const pane = thread.getByRole("region", { name: "Replies" });
   const row = (await thread.findByText(answer.message)).closest("article");
   if (!row) throw Error("Missing reply row");
+  expect(pane.querySelector(".thread-count")?.textContent).toBe("1 reply");
   Object.defineProperties(pane, {
     clientHeight: { value: 200 },
     scrollHeight: { value: 700 },
@@ -10173,7 +10611,11 @@ test("a first confirmed reply count preserves the visible reply at the top of th
     () =>
       new DOMRect(
         0,
-        90 + (pane.querySelector(".thread-count") ? 26 : 0) - pane.scrollTop,
+        90 +
+          (pane.querySelector(".thread-count")?.textContent === "2 replies"
+            ? 26
+            : 0) -
+          pane.scrollTop,
         390,
         40,
       ),
@@ -12149,6 +12591,7 @@ test.each(["received", "disconnected", "absent", "cancelled"])(
 );
 
 test("offline reactions retain the stored count without issuing a request", async () => {
+  fixtureClipboard();
   const account = mount(true, false, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [fixtureReaction(root.id, "heart")],
@@ -12156,10 +12599,22 @@ test("offline reactions retain the stored count without issuing a request", asyn
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing offline message");
   const heart = within(row).getByRole("button", { name: /^Reaction heart, 1/ });
+  const warning = "Offline. The reaction won’t change.";
   fireEvent.click(heart);
-  expect(
-    await screen.findByText("Offline. The reaction won’t change."),
-  ).toBeTruthy();
+  const first = await screen.findByText(warning);
+  expect(first.hasAttribute("data-feedback-covered")).toBe(false);
+  fireEvent.click(await rowActions(root.message));
+  fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+  await screen.findByText("Message link copied.");
+  await waitFor(() =>
+    expect(first.hasAttribute("data-feedback-covered")).toBe(true),
+  );
+  fireEvent.click(heart);
+  await waitFor(() =>
+    expect(
+      screen.getByText(warning).hasAttribute("data-feedback-covered"),
+    ).toBe(false),
+  );
   expect(heart.getAttribute("aria-pressed")).toBe("true");
   expect(account.readPostReactions).not.toHaveBeenCalled();
   expect(account.removeOwnReaction).not.toHaveBeenCalled();
@@ -12945,7 +13400,7 @@ test.skipIf(!isAndroid)(
     expect(document.activeElement).toBe(bear);
     expect(screen.getByRole("textbox", { name: "Edit message" })).toBe(field);
     expect(field.value).toBe("Still editing this message");
-    expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+    expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
   },
 );
 
@@ -13268,8 +13723,8 @@ test("own post mutation follows its menu, accepts a single save and opens signed
   );
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const hold =
-    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
-  account.editOwnPostMessage.mockReturnValue(hold.promise);
+    deferred<Awaited<ReturnType<Connection["editPublishedPostMessage"]>>>();
+  account.editPublishedPostMessage.mockReturnValue(hold.promise);
   const draft = await screen.findByRole("textbox", {
     name: "Message #General…",
   });
@@ -13285,7 +13740,7 @@ test("own post mutation follows its menu, accepts a single save and opens signed
   if (!form) throw Error("Missing inline editor");
   fireEvent.submit(form);
   fireEvent.submit(form);
-  expect(account.editOwnPostMessage).toHaveBeenCalledExactlyOnceWith(
+  expect(account.editPublishedPostMessage).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ id: root.id, rootId: null }),
     "Updated in this window",
     expect.any(AbortSignal),
@@ -13419,7 +13874,7 @@ test.skipIf(!isAndroid).each(["channel", "thread"])(
       expect(screen.getByRole("textbox", { name: "Edit message" })).toBe(edit);
       expect(edit.value).toBe("A newer unsaved edit");
       expect(composer.isConnected).toBe(true);
-      expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+      expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
       // A new explicit choice from the already-open editor can still leave this channel.
       fireEvent.keyDown(document, { code: "KeyK", key: "k", ctrlKey: true });
       const next = within(
@@ -13612,14 +14067,14 @@ test("own post mutation ArrowUp respects the active input before opening the lat
   expect(edit.value).toBe(reply.message);
   fireEvent.keyDown(edit, { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(draft));
-  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
 });
 
 test("own post mutation relays a newer external revision and ignores a late response", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const hold =
-    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
-  account.editOwnPostMessage.mockReturnValue(hold.promise);
+    deferred<Awaited<ReturnType<Connection["editPublishedPostMessage"]>>>();
+  account.editPublishedPostMessage.mockReturnValue(hold.promise);
   await invokeOwnAction(root.message, "Edit");
   const edit = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Edit message",
@@ -13656,7 +14111,7 @@ test("own post mutation relays a newer external revision and ignores a late resp
   fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
   expect(await screen.findByText("Newer external edit")).toBeTruthy();
   expect(screen.queryByText("Late confirmation")).toBeNull();
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
 
 test("own post mutation checks a lost response once and hides published material after 403", async () => {
@@ -13671,7 +14126,9 @@ test("own post mutation checks a lost response once and hides published material
       },
     },
   });
-  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  account.editPublishedPostMessage.mockRejectedValue(
+    new TypeError("response lost"),
+  );
   account.readPostAnchor.mockRejectedValue(
     new ResponseError(new Response(null, { status: 403 })),
   );
@@ -13701,7 +14158,7 @@ test("own post mutation checks a lost response once and hides published material
   expect(screen.queryByText(root.message)).toBeNull();
   expect(screen.queryByText("Private file")).toBeNull();
   expect(screen.queryByRole("button", { name: "Message actions" })).toBeNull();
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
   expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
     root.id,
     expect.any(AbortSignal),
@@ -13716,7 +14173,7 @@ test.each([404, 403] as const)(
       apply: vi.fn(async () => "applied" as const),
       dispose: vi.fn(async () => {}),
     };
-    account.deleteOwnPost.mockRejectedValue(
+    account.deletePublishedPost.mockRejectedValue(
       new ConfirmedPostHistoryError("sqlite", retry),
     );
     account.readPostAnchor.mockRejectedValue(
@@ -13740,7 +14197,7 @@ test.each([404, 403] as const)(
       expect.any(AbortSignal),
     );
     expect(retry.apply).toHaveBeenCalledTimes(status === 404 ? 1 : 0);
-    expect(account.deleteOwnPost).toHaveBeenCalledTimes(1);
+    expect(account.deletePublishedPost).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -13761,7 +14218,7 @@ test("own post mutation enforces the signed edit cutoff at the instant of saving
   fireEvent.submit(form);
   expect(await screen.findByText(/The edit window has expired/)).toBeTruthy();
   expect(input.value).toBe("Just over the limit");
-  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
   const row = form.closest("article");
   if (!row) throw Error("Missing post row");
   fireEvent.click(within(row).getByRole("button", { name: /Message actions/ }));
@@ -13791,7 +14248,9 @@ test("own post mutation rechecks once on reconnect and distinguishes the same te
       },
     },
   });
-  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  account.editPublishedPostMessage.mockRejectedValue(
+    new TypeError("response lost"),
+  );
   account.readPostAnchor.mockRejectedValueOnce(
     new TypeError("temporary read failure"),
   );
@@ -13830,7 +14289,7 @@ test("own post mutation rechecks once on reconnect and distinguishes the same te
     within(form).getByRole("button", { name: "Save my text" }),
   );
   expect(account.readPostAnchor).toHaveBeenCalledTimes(2);
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
 
 async function denyOwnEditCheck(
@@ -13838,7 +14297,9 @@ async function denyOwnEditCheck(
   original: string,
   pane: Pick<typeof screen, "findByText" | "findByRole"> = screen,
 ) {
-  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  account.editPublishedPostMessage.mockRejectedValue(
+    new TypeError("response lost"),
+  );
   account.readPostAnchor.mockRejectedValue(
     new ResponseError(new Response(null, { status: 403 })),
   );
@@ -13920,7 +14381,7 @@ test("own post mutation restores the row after an ordinary signed history refres
   const present = await screen.findByText(restored.message);
   expect(present.closest("article")?.dataset.postId).toBe(root.id);
   expect(screen.queryByText(/Message unavailable/)).toBeNull();
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
   expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
 });
 
@@ -13997,14 +14458,16 @@ test.each(["Edit", "Delete"] as const)(
   async (action) => {
     const account = mount(true, true, { directoryPermissions: ownPostRights });
     const edit =
-      deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
+      deferred<Awaited<ReturnType<Connection["editPublishedPostMessage"]>>>();
     const remove = deferred<void>();
-    account.editOwnPostMessage.mockReturnValue(edit.promise);
-    account.deleteOwnPost.mockReturnValue(remove.promise);
+    account.editPublishedPostMessage.mockReturnValue(edit.promise);
+    account.deletePublishedPost.mockReturnValue(remove.promise);
     const opener = await invokeOwnAction(root.message, action);
     let save: () => void;
     const write =
-      action === "Edit" ? account.editOwnPostMessage : account.deleteOwnPost;
+      action === "Edit"
+        ? account.editPublishedPostMessage
+        : account.deletePublishedPost;
     if (action === "Edit") {
       const field = await screen.findByRole("textbox", {
         name: "Edit message",
@@ -14082,7 +14545,7 @@ test.skipIf(isMobile)(
   async () => {
     const account = mount(true, true, { directoryPermissions: ownPostRights });
     const saved = "Saved from the keyboard";
-    account.editOwnPostMessage.mockResolvedValue({
+    account.editPublishedPostMessage.mockResolvedValue({
       ...localRoot(),
       kind: "save",
       message: saved,
@@ -14106,7 +14569,9 @@ test.skipIf(isMobile)(
 
 test("own post mutation announces an unknown root outcome once across both panes", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
-  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  account.editPublishedPostMessage.mockRejectedValue(
+    new TypeError("response lost"),
+  );
   fireEvent.click(
     await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
   );
@@ -14135,15 +14600,15 @@ test("own post mutation announces an unknown root outcome once across both panes
 test("own post mutation keeps the pending write proof when leaving after a competing edit", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const edit =
-    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
-  account.editOwnPostMessage.mockReturnValue(edit.promise);
+    deferred<Awaited<ReturnType<Connection["editPublishedPostMessage"]>>>();
+  account.editPublishedPostMessage.mockReturnValue(edit.promise);
   await invokeOwnAction(root.message, "Edit");
   const field = await screen.findByRole("textbox", { name: "Edit message" });
   const form = field.closest("form");
   if (!form) throw Error("Missing inline editor");
   fireEvent.change(field, { target: { value: "Typed before leaving" } });
   fireEvent.submit(form);
-  const signal = account.editOwnPostMessage.mock.calls[0]?.[2];
+  const signal = account.editPublishedPostMessage.mock.calls[0]?.[2];
   const observation = {
     ...localRoot(),
     kind: "save" as const,
@@ -14171,7 +14636,7 @@ test("own post mutation keeps the pending write proof when leaving after a compe
   fireEvent.click(screen.getByRole("button", { name: "General" }));
   expect(await screen.findByText(observation.message)).toBeTruthy();
   expect(await screen.findByRole("button", { name: "Check" })).toBeTruthy();
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
 
 test("channel, reply and published edit share only accepted emoji insertions", async () => {
@@ -14319,7 +14784,7 @@ test("channel, reply and published edit share only accepted emoji insertions", a
   await within(picker).findByText("No emoji found.");
   fireEvent.keyDown(search, { key: "Enter" });
   expect(picker.isConnected).toBe(true);
-  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
   fireEvent.change(search, { target: { value: "clap" } });
   const option = await within(picker).findByRole("gridcell", {
     name: "clap_dark_skin_tone",
@@ -14344,7 +14809,7 @@ test("channel, reply and published edit share only accepted emoji insertions", a
     { kind: "standard", name: "clap_dark_skin_tone" },
     standard,
   ]);
-  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
   expect(account.submitDraft).not.toHaveBeenCalled();
 });
 
@@ -14374,15 +14839,15 @@ test("closing an escalated delete after external removal keeps the post unavaila
   expect(screen.queryByRole("dialog", { name: "Delete message?" })).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
   expect(screen.queryByText(root.message)).toBeNull();
-  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
-  expect(account.deleteOwnPost).not.toHaveBeenCalled();
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
+  expect(account.deletePublishedPost).not.toHaveBeenCalled();
 });
 
 test("a matching signed WebSocket edit keeps one submission in progress until its HTTP confirmation", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const hold =
-    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
-  account.editOwnPostMessage.mockReturnValue(hold.promise);
+    deferred<Awaited<ReturnType<Connection["editPublishedPostMessage"]>>>();
+  account.editPublishedPostMessage.mockReturnValue(hold.promise);
   await invokeOwnAction(root.message, "Edit");
   const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Edit message",
@@ -14399,7 +14864,9 @@ test("a matching signed WebSocket edit keeps one submission in progress until it
   fireEvent.change(field, { target: { value: saved.message } });
   fireEvent.submit(form);
   const eventSource = new AbortController().signal;
-  expect(eventSource).not.toBe(account.editOwnPostMessage.mock.lastCall?.[2]);
+  expect(eventSource).not.toBe(
+    account.editPublishedPostMessage.mock.lastCall?.[2],
+  );
   act(() => account.notifyChannelHistoryChanged(general, eventSource, [saved]));
   expect(form.closest("article")?.querySelector(".timeline-edited")).toBeNull();
   expect(field.readOnly).toBe(true);
@@ -14407,14 +14874,14 @@ test("a matching signed WebSocket edit keeps one submission in progress until it
     screen.queryByText(/The message was edited in another window/),
   ).toBeNull();
   fireEvent.submit(form);
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
   await act(async () => hold.resolve(saved));
   expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
   expect(await screen.findByText(saved.message)).toBeTruthy();
   expect(
     screen.queryByText(/The message was edited in another window/),
   ).toBeNull();
-  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
 
 function presenceFixture(initial: string, enabled = true, owner = userId) {
@@ -15864,7 +16331,7 @@ test.skipIf(buildPlatform.targetPlatform !== "linux")(
       fileActions: { openEdit },
     });
     account.readPostFiles.mockResolvedValue(files);
-    account.editOwnPostMessage.mockResolvedValue({
+    account.editPublishedPostMessage.mockResolvedValue({
       ...localRoot(),
       kind: "save",
       message: root.message,
@@ -15899,7 +16366,7 @@ test.skipIf(buildPlatform.targetPlatform !== "linux")(
     expect(document.activeElement).toBe(field);
     fireEvent.click(form.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(account.editOwnPostMessage).toHaveBeenCalledExactlyOnceWith(
+      expect(account.editPublishedPostMessage).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ id: root.id }),
         { message: root.message, fileIds: ["a".repeat(26)] },
         expect.any(AbortSignal),
@@ -20446,6 +20913,24 @@ test.skipIf(!usesMacOSOverlay)(
   },
 );
 
+test.skipIf(buildPlatform.targetPlatform !== "linux")(
+  "Linux opens Channels with decorative desktop and compact marks before search",
+  async () => {
+    mount(true);
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    const bar = document.querySelector(".channels-bar");
+    const logo = bar?.querySelector(".channels-linux-lockup");
+    expect(logo?.getAttribute("src")).toContain("lockup-small.svg");
+    expect(logo?.getAttribute("alt")).toBe("");
+    expect(logo?.nextElementSibling?.getAttribute("src")).toContain(
+      "ummka-small.svg",
+    );
+    expect(logo?.nextElementSibling?.getAttribute("alt")).toBe("");
+    expect(logo?.closest("button, a, [tabindex]")).toBeNull();
+    expect(bar?.hasAttribute("data-tauri-drag-region")).toBe(false);
+  },
+);
+
 test("the desktop Find shortcut focuses the scoped query and preserves its draft", async () => {
   const command = buildPlatform.targetPlatform === "darwin";
   vi.spyOn(buildPlatform, "usesMacOSOverlay", "get").mockReturnValue(!command);
@@ -20742,7 +21227,7 @@ test.each(["channel", "thread"])(
       edit,
     );
     expect(edit.value).toBe("Keep my unsaved edit");
-    expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+    expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
   },
 );
 

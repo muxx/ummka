@@ -14,13 +14,20 @@ button.message-metadata-link {
 :root[data-keyboard-navigation] .message-metadata-link:focus,
 :root[data-keyboard-navigation]
   button:not([aria-disabled="true"]):focus
+  [data-post-timestamp],
+:root[data-keyboard-navigation]
+  .post-excerpt-action:not([aria-disabled="true"]):focus
+  + label
   [data-post-timestamp] {
   text-decoration: underline;
 }
 @media (hover: hover) {
   a.message-metadata-link[href]:hover,
   button.message-metadata-link:hover,
-  button:not([aria-disabled="true"]) [data-post-timestamp]:hover {
+  button:not([aria-disabled="true"]) [data-post-timestamp]:hover,
+  .post-excerpt-action:not([aria-disabled="true"])
+    + label
+    [data-post-timestamp]:hover {
     text-decoration: underline;
   }
 }

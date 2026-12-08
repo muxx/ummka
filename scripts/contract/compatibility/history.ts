@@ -146,6 +146,7 @@ import { checkSyncedDrafts } from "./synced-drafts.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 import { checkTeamChannelSearch } from "./team-channel-search.ts";
 import { checkTeamIcon } from "./team-icon.ts";
+import { checkTeamMemberRoles } from "./team-member-roles.ts";
 import { checkThreadFollow } from "./thread-follow.ts";
 import { checkThreadList } from "./thread-list.ts";
 import { checkThreadObservation } from "./thread-observation.ts";
@@ -2282,7 +2283,30 @@ await checkChannelPrivacy(
   channelId,
   session,
   { id: reader.id, token: readerToken },
-  new Configuration({ basePath: base, accessToken: observerToken }),
+  observerToken,
+  version,
+);
+
+const rolesFixtureTeam = await (
+  await create(
+    "teams",
+    {
+      name: "team-roles-contract",
+      display_name: "Team roles contract",
+      type: "I",
+    },
+    token,
+  )
+).json();
+assert.ok(rolesFixtureTeam.id);
+await checkTeamMemberRoles(
+  session,
+  new Configuration({ basePath: base, accessToken: readerToken }),
+  rolesFixtureTeam.id,
+  reader.id,
+  token,
+  user.id,
+  observer.id,
   version,
 );
 
@@ -2527,7 +2551,7 @@ await checkPostEditHistory(
   channelId,
   version,
   await Promise.all(
-    ["before", "keep", "added"].map((name) =>
+    ["before", "keep", "added", "moderation"].map((name) =>
       uploadFixtureFile(
         base,
         { Authorization: `Bearer ${readerToken}` },
@@ -2537,6 +2561,7 @@ await checkPostEditHistory(
       ),
     ),
   ),
+  { moderator: posts, moderatorId: user.id, peerId: otherSaver.id },
 );
 // Both participants act under their ordinary user sessions in a shared direct channel.
 const collectionPost = await (

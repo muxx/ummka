@@ -1,0 +1,18 @@
+--- a/apis.mustache
++++ b/apis.mustache
+@@ -178,4 +178,15 @@
+         {{/allParams}}
+         {{/hasContentTypeRequestVariants}}
++        {{#vendorExtensions.x-typescript-fetch-enforce-body-min-items}}
++        {{#bodyParams}}
++        {{#minItems}}
++        if (!Array.isArray(requestParameters['{{paramName}}']) || requestParameters['{{paramName}}'].length < {{minItems}}) {
++            throw new runtime.RequiredError(
++                '{{paramName}}', 'Parameter "{{paramName}}" requires at least {{minItems}} item(s).'
++            );
++        }
++        {{/minItems}}
++        {{/bodyParams}}
++        {{/vendorExtensions.x-typescript-fetch-enforce-body-min-items}}
+         {{^hasContentTypeRequestVariants}}
+         {{#allParams}}

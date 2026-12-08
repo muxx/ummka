@@ -14,7 +14,12 @@ import {
   animateAndroidScreen,
   visibleAndroidPane,
 } from "../appearance/android-screen-motion.ts";
-import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  targetPlatform,
+  usesMacOSOverlay,
+} from "../build-platform.ts";
 import { useDeviceSpelling } from "../device/spelling";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -264,7 +269,8 @@ export function ChannelsFrame({
     watchSearchLayout,
     fullScreenSearch,
   );
-  const covered = Boolean(searchDrawer && screenSearch);
+  const searchOpen = Boolean(searchDrawer);
+  const covered = searchOpen && screenSearch;
   const workspaceLock = covered
     ? { ...interactionLock, inert: true, "aria-hidden": true as const }
     : interactionLock;
@@ -489,7 +495,8 @@ export function ChannelsFrame({
       showingPanel,
       inboxSingle,
     };
-    if (showingPanel && !drawerOpen) return;
+    // The results heading owns focus when search replaces a collection or channel details.
+    if (searchOpen || (showingPanel && !drawerOpen)) return;
     function focusNavigation() {
       const current = sidebar.current?.querySelector<HTMLElement>(
         '[aria-current="page"]',
@@ -605,6 +612,7 @@ export function ChannelsFrame({
     focusChannelChange,
     focusChannelHeading,
     replyRef,
+    searchOpen,
     showingPanel,
     retainOpener,
     inboxSingle,
@@ -625,7 +633,9 @@ export function ChannelsFrame({
         lastFocus.current = event.target;
       }}
     >
-      {panes.storageUnavailable && <PaneWidthNotice language={language} />}
+      {panes.storageFailure !== undefined && (
+        <PaneWidthNotice key={panes.storageFailure} language={language} />
+      )}
       <header
         {...workspaceLock}
         className="channels-bar"
@@ -646,6 +656,15 @@ export function ChannelsFrame({
           className="channels-bar-brand"
           data-tauri-drag-region={overlay || undefined}
         >
+          {targetPlatform === "linux" && (
+            <img
+              className="channels-linux-lockup"
+              src={compactLockup}
+              alt=""
+              width="74"
+              height="22"
+            />
+          )}
           {isAndroid && (
             <button
               ref={bearRef}
@@ -662,11 +681,11 @@ export function ChannelsFrame({
               }}
             />
           )}
-          {isMobile && (
+          {(isMobile || targetPlatform === "linux") && (
             <img
               className="channels-brand-mark"
               src={smallMark}
-              alt="Ummka"
+              alt={isMobile ? "Ummka" : ""}
               width="24"
               height="24"
             />

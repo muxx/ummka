@@ -22,11 +22,28 @@ export function reconcileTeamCatalog(
   check: ReadStateCheck,
   publish: (receipts: ReturnType<typeof personalReadReceipts>) => void,
   viewFor?: (id: string) => ReadCatalogView | undefined,
+  privacyChannelId?: string,
 ) {
+  // An unrelated privacy notice must not replace a pending team-wide read.
+  const scope: `team/${string}` = privacyChannelId
+    ? `team/${id}/privacy/${privacyChannelId}`
+    : `team/${id}`;
   return check(
-    `team/${id}`,
+    scope,
     (signal) =>
       sidebarReadsFor(account.lifetime, id).passive(signal, async (current) => {
+        if (privacyChannelId) {
+          const stored = await account.readTeamSidebar(id);
+          current.throwIfAborted();
+          if (
+            !stored?.data.channels.some(
+              (channel) =>
+                channel.id === privacyChannelId &&
+                (channel.kind === "O" || channel.kind === "P"),
+            )
+          )
+            return;
+        }
         const show = viewFor?.(id)?.begin();
         if (!(await account.refreshTeamSidebar(id, current))) {
           current.throwIfAborted();

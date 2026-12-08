@@ -37,7 +37,8 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
   ...(await importOriginal<typeof core>()),
   invoke: vi.fn(),
 }));
-vi.mock("../build-platform", () => ({
+vi.mock("../build-platform", async (original) => ({
+  ...(await original<typeof import("../build-platform")>()),
   isAndroid: true,
   isMobile: true,
   usesMacOSOverlay: true,

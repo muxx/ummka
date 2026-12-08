@@ -124,7 +124,11 @@ import {
   correctTeamIcon,
   correctTeamIconVersion,
 } from "./team-icon-correction.ts";
-import { correctTeamMemberRequest } from "./team-member-correction.ts";
+import {
+  correctTeamMemberBatch,
+  correctTeamMemberRequest,
+  correctTeamMemberSchemeRolesRequest,
+} from "./team-member-correction.ts";
 import {
   correctThreadListModel,
   correctThreadListQuery,
@@ -1444,6 +1448,24 @@ test("retains the catalog operations, security and transitive models", () => {
         ["O", "P"],
       );
     }
+    if (source.operationId === "GetTeamMembersByIds") {
+      expected = correctTeamMemberBatch(source, read("teams-12.1.0.yaml"));
+      assert.equal(
+        at(actual, [
+          "requestBody",
+          "content",
+          "application/json",
+          "schema",
+          "minItems",
+        ]),
+        1,
+      );
+    }
+    if (source.operationId === "UpdateTeamMemberSchemeRoles")
+      expected = correctTeamMemberSchemeRolesRequest(
+        source,
+        read("teams-12.1.0.yaml"),
+      );
     if (source.operationId === "AddChannelMember")
       expected = singleChannelMember(source, read("channels-12.1.0.yaml"));
     if (source.operationId === "SaveReaction")

@@ -14,6 +14,7 @@ import {
 } from "../device/clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { isSavedPostWriteRefused } from "../mattermost/post-collection-actions.ts";
 import { canonicalServerUrl } from "../mattermost/server-url.ts";
@@ -118,6 +119,14 @@ export async function copyToClipboard(value: string, isCurrent: () => boolean) {
   return true;
 }
 
+export function canUsePublishedPostActions(post: LocalPost, userId: string) {
+  return (
+    isMattermostId(post.id) &&
+    !post.type.startsWith("system_") &&
+    (post.type !== "burn_on_read" || post.userId === userId)
+  );
+}
+
 export function usePostActionScope(
   route: string,
   serverUrl: string,
@@ -218,6 +227,14 @@ export function usePostActionScope(
       return () =>
         grant !== null && clipboardGrant.current === grant && isCurrent(origin);
     },
+    copyLink(postId: string, isCurrent: () => boolean) {
+      const base = canonicalServerUrl(serverUrl);
+      const team = encodeURIComponent(teamName);
+      return copyToClipboard(
+        `${base}/${team}/pl/${encodeURIComponent(postId)}`,
+        isCurrent,
+      );
+    },
     notify(origin: HTMLElement, message: string, tone: "success" | "error") {
       if (isCurrent(origin)) reportFeedback(message, { route, tone });
     },
@@ -237,7 +254,6 @@ export function usePostActionScope(
       beforeSend?.();
       void changeSaved(postId, desired);
     },
-    prefix: `${canonicalServerUrl(serverUrl)}/${encodeURIComponent(teamName)}/pl/`,
     userId,
     text,
   };

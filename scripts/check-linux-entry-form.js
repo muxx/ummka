@@ -103,7 +103,7 @@ switch (ARGV[1]) {
     console.log("The packaged server connection form is ready.");
     break;
   case "sign-in": {
-    enter(Atspi.Role.ENTRY, "Server address", "https://mattermost:8065");
+    enter(Atspi.Role.ENTRY, "Server address", "https://lan:8065");
     const method = control(Atspi.Role.PUSH_BUTTON, "Email or username");
     if (!method.do_action(0)) throw new Error("Cannot open the password form");
     enter(Atspi.Role.TEXT, "Email or username", "preview");
@@ -112,9 +112,42 @@ switch (ARGV[1]) {
       "Password",
       GLib.getenv("PREVIEW_PASSWORD"),
     );
-    control(Atspi.Role.LANDMARK, "Town Square");
+    if (Gio.NetworkMonitor.get_default().get_network_available())
+      throw new Error("The LAN fixture still has a default route");
+    const retry = control(Atspi.Role.PUSH_BUTTON, "Retry");
+    if (!retry.get_state_set().contains(Atspi.StateType.FOCUSED))
+      throw new Error("The empty directory did not focus Retry");
+    const [, attempts] = GLib.file_get_contents("/gate/teams.log");
+    if (!new TextDecoder().decode(attempts).split("\n").includes("444"))
+      throw new Error(
+        "The installed account never attempted its first directory read",
+      );
+    if (GLib.unlink("/gate/closed") !== 0 || !retry.do_action(0))
+      throw new Error(
+        "Cannot reopen the directory endpoint and activate Retry",
+      );
+    control(Atspi.Role.PUSH_BUTTON, "Preview");
+    control(Atspi.Role.PUSH_BUTTON, "Local team");
     break;
   }
+  case "saved-teams":
+    control(Atspi.Role.PUSH_BUTTON, "Preview");
+    control(Atspi.Role.PUSH_BUTTON, "Local team");
+    waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.STATUS_BAR &&
+        node.get_state_set().contains(Atspi.StateType.SHOWING) &&
+        node.get_text_iface() &&
+        Atspi.Text.prototype.get_text.call(node, 0, -1) ===
+          "You’re offline. Showing saved teams.",
+      "the offline notice for the saved team list",
+    );
+    break;
+  case "choose-team":
+    if (!control(Atspi.Role.PUSH_BUTTON, "Preview").do_action(0))
+      throw new Error("Cannot choose the preview team");
+    control(Atspi.Role.LANDMARK, "Town Square");
+    break;
   case "restore":
     control(Atspi.Role.LANDMARK, "Town Square");
     break;

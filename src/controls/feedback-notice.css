@@ -1,26 +1,63 @@
 :root {
-  --feedback-bottom: max(16px, env(safe-area-inset-bottom));
+  --feedback-safe-top: 8px;
+  --feedback-bottom: 16px;
 }
-@supports (height: 100dvh) {
+@supports (top: max(8px, env(safe-area-inset-top))) {
   :root {
-    --feedback-viewport-height: 100dvh;
+    --feedback-safe-top: max(8px, env(safe-area-inset-top));
+    --feedback-bottom: max(16px, env(safe-area-inset-bottom));
   }
 }
-:root[data-actionable-feedback] {
-  --actionable-feedback-space: calc(
-    var(--feedback-bottom) +
-    var(--actionable-feedback-offset)
-  );
+.feedback-safe-area {
+  position: fixed;
+  top: var(--feedback-safe-top);
+  right: 0;
+  bottom: var(--feedback-bottom);
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 .workspace-feedback {
-  --feedback-stack-bottom: max(
-    var(--feedback-bottom),
-    var(--actionable-feedback-inset, 0px)
+  --feedback-screen-height: var(--app-viewport-height, 100vh);
+  --feedback-limit-top: max(
+    var(--feedback-safe-top),
+    var(--feedback-bar-bottom, 0px)
   );
-  --feedback-gap-height: calc(
-    var(--feedback-viewport-height, 100vh) -
-    var(--feedback-stack-bottom) -
-    max(var(--actionable-feedback-top, 8px), env(safe-area-inset-top))
+  --feedback-available-height: max(
+    0px,
+    calc(
+      var(--feedback-screen-height) -
+      var(--feedback-limit-top) -
+      var(--feedback-bottom)
+    )
+  );
+  /* Keep brief text and a full action visible inside the safe area. */
+  --feedback-min-height: min(
+    var(--feedback-available-height),
+    max(
+      var(--feedback-brief-height, 0px),
+      calc(
+        var(--feedback-action-target, 0px) +
+        var(--actionable-feedback-brief-space, 0px)
+      )
+    )
+  );
+  --feedback-stack-bottom: clamp(
+    var(--feedback-bottom),
+    var(--feedback-inset, 0px),
+    calc(
+      var(--feedback-screen-height) -
+      var(--feedback-limit-top) -
+      var(--feedback-min-height)
+    )
+  );
+  --feedback-gap-height: max(
+    var(--feedback-min-height),
+    calc(
+      var(--feedback-screen-height) -
+      var(--feedback-stack-bottom) -
+      max(var(--feedback-top, 8px), var(--feedback-limit-top))
+    )
   );
   position: fixed;
   z-index: 2;
@@ -47,19 +84,14 @@
 }
 .workspace-feedback[data-shown] {
   opacity: 0;
-  transform: translate(-50%, 12px);
-  transition:
-    opacity 0.16s ease-out,
-    transform 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.16s ease-out;
 }
 .workspace-feedback[data-shown="true"] {
   opacity: 1;
-  transform: translate(-50%, 0);
 }
 @starting-style {
   .workspace-feedback[data-shown="true"] {
     opacity: 0;
-    transform: translate(-50%, 12px);
   }
 }
 .workspace-feedback-check {
@@ -81,40 +113,62 @@
     var(--actionable-feedback-offset, 0px)
   );
 }
-:root[data-paired-feedback] .workspace-feedback {
-  --feedback-side: max(16px, env(safe-area-inset-left));
-  left: var(--feedback-side);
-  max-width: calc(50vw - var(--feedback-side) - 4px);
-  transform: none;
-}
-:root[data-paired-feedback] .workspace-feedback:not([data-actionable]) {
-  --feedback-side: max(16px, env(safe-area-inset-right));
-  right: var(--feedback-side);
-  bottom: var(--feedback-stack-bottom);
-  left: auto;
-  max-height: var(--feedback-gap-height);
-  overflow: hidden;
-  padding-top: 3px;
-  padding-bottom: 3px;
-  transition-property: opacity;
+.workspace-feedback[data-feedback-covered] {
+  opacity: 0;
+  transition: none;
 }
 .workspace-feedback[data-actionable] {
   z-index: 4;
   flex-wrap: wrap;
   max-width: min(32rem, calc(100vw - 32px));
-  max-height: 45vh;
+  max-height: min(
+    max(45vh, var(--feedback-action-target, 0px)),
+    calc(
+      var(--feedback-gap-height) -
+      var(--actionable-feedback-brief-space, 0px)
+    )
+  );
+  padding-top: 0;
+  padding-bottom: 0;
   overflow: auto;
   pointer-events: auto;
 }
+/* Keep the action width stable while measuring the brief notice. */
+:root[data-feedback-coexisting] .workspace-feedback[data-actionable] {
+  --feedback-side: max(16px, env(safe-area-inset-left));
+  max-width: min(32rem, calc(50vw - var(--feedback-side) - 4px));
+}
+:root[data-paired-feedback] .workspace-feedback[data-actionable] {
+  left: var(--feedback-side);
+  transform: none;
+}
+:root[data-paired-feedback] .workspace-feedback:not([data-actionable]) {
+  --feedback-side: max(16px, env(safe-area-inset-right));
+  max-width: calc(50vw - var(--feedback-side) - 4px);
+  right: var(--feedback-side);
+  bottom: var(--feedback-stack-bottom);
+  left: auto;
+  transform: none;
+}
 .workspace-feedback[data-actionable] p {
-  flex: 1 1 12rem;
+  flex: 1 1 auto;
   min-width: 0;
   margin: 0;
+  padding: 8px 0;
 }
 .workspace-feedback__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
+}
+:root[data-feedback-obscured] .workspace-feedback:not([data-actionable]),
+:root[data-feedback-action-deferred] .workspace-feedback[data-actionable] {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+:root[data-feedback-action-deferred] .workspace-feedback__actions {
+  visibility: hidden;
 }
 .workspace-feedback__actions button {
   min-height: 44px;
@@ -129,28 +183,13 @@
   --keyboard-focus: var(--canvas);
   --focus-offset: -2px;
 }
-.workspace-feedback[data-overlay] {
-  padding-top: 0;
-  padding-bottom: 0;
-  max-height: min(
-    45vh,
-    calc(
-      var(--feedback-gap-height) -
-      var(--actionable-feedback-brief-space, 0px)
-    )
-  );
-}
-.workspace-feedback[data-overlay] p {
-  flex-basis: auto;
-  padding: 8px 0;
-}
 @media (hover: hover) and (pointer: fine) {
-  .workspace-feedback[data-overlay] button {
+  .workspace-feedback[data-actionable] button {
     min-height: 32px;
   }
 }
 @media (any-pointer: coarse) {
-  .workspace-feedback[data-overlay] button {
+  .workspace-feedback[data-actionable] button {
     min-height: 44px;
   }
 }

@@ -389,14 +389,17 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 json!({"rid":0,"channelId":"c".repeat(26)}),
             ),
             (
-                "begin_own_post_history_change",
+                "begin_published_post_history_change",
                 json!({"rid":0,"target":{"id":"p".repeat(26),"channelId":"c".repeat(26),"userId":"a".repeat(26),"rootId":null}}),
             ),
             (
-                "store_own_post_history_change",
+                "store_published_post_history_change",
                 json!({"rid":0,"load":0,"change":null}),
             ),
-            ("retry_own_post_history_change", json!({"rid":0,"load":0})),
+            (
+                "retry_published_post_history_change",
+                json!({"rid":0,"load":0}),
+            ),
             (
                 "store_channel_history_page",
                 json!({"rid":0,"load":0,"page":null}),

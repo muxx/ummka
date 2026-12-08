@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import {
-  deleteOwnPost,
-  editOwnPostMessage,
-} from "../../../src/mattermost/own-post.ts";
 import { readPostEditHistory } from "../../../src/mattermost/post-edit-history.ts";
+import {
+  deletePublishedPost,
+  editPublishedPostMessage,
+} from "../../../src/mattermost/published-post-mutation.ts";
 import {
   type Post,
   type PostsApi,
@@ -18,6 +18,7 @@ export async function checkPostEditHistory(
   channelId: string,
   version: string,
   files: readonly string[],
+  moderation: { moderator: PostsApi; moderatorId: string; peerId: string },
 ) {
   const texts = [
     "history-fixture first version",
@@ -46,7 +47,7 @@ export async function checkPostEditHistory(
     postId: root.id,
     patchPostRequest: { props: { fixture_label: true } },
   });
-  const editedRoot = await editOwnPostMessage(
+  const editedRoot = await editPublishedPostMessage(
     author,
     authorId,
     rootTarget,
@@ -76,10 +77,10 @@ export async function checkPostEditHistory(
   const unavailableFileId = "z".repeat(26);
   for (const [message, fileIds, expected] of [
     [texts[1], undefined, initial],
-    [texts[2], [...files.slice(1), unavailableFileId], files.slice(1)],
+    [texts[2], [...files.slice(1, 3), unavailableFileId], files.slice(1, 3)],
     [texts[3], [], []],
   ] as const) {
-    const edited = await editOwnPostMessage(
+    const edited = await editPublishedPostMessage(
       author,
       authorId,
       target,
@@ -144,11 +145,55 @@ export async function checkPostEditHistory(
     (error) => error instanceof ResponseError && error.response.status === 403,
   );
   assert.equal((await peer.getPost(query)).message, current.message);
-  await deleteOwnPost(author, authorId, target);
+  await deletePublishedPost(author, target);
   const thread = await peer.getPostThread({ postId: root.id });
   assert.ok(!thread.posts?.[reply.id]);
   assert.equal(thread.posts?.[root.id]?.message, rootMessage);
   await expectUnavailable(author, 403);
+  const moderationFile = files[3];
+  const subject = await author.createPost({
+    createPostRequest: {
+      channelId,
+      rootId: root.id,
+      message: "Moderation target",
+      fileIds: [moderationFile],
+    },
+  });
+  assert.ok(subject.id);
+  const subjectTarget = { ...target, id: subject.id };
+  const forbidden = (error: unknown) =>
+    error instanceof ResponseError && error.response.status === 403;
+  await assert.rejects(
+    editPublishedPostMessage(peer, moderation.peerId, subjectTarget, "Denied"),
+    forbidden,
+  );
+  await assert.rejects(deletePublishedPost(peer, subjectTarget), forbidden);
+  const moderated = await editPublishedPostMessage(
+    moderation.moderator,
+    moderation.moderatorId,
+    subjectTarget,
+    "Moderated reply",
+  );
+  assert.equal(moderated.userId, authorId);
+  assert.equal(moderated.rootId, root.id);
+  assert.deepEqual(moderated.attachments?.fileIds, [moderationFile]);
+  assert.equal(
+    (await author.getPost({ postId: subject.id })).message,
+    "Moderated reply",
+  );
+  await assert.rejects(
+    moderation.moderator.getEditHistoryForPost({ postId: subject.id }),
+    forbidden,
+  );
+  await deletePublishedPost(moderation.moderator, rootTarget);
+  for (const postId of [root.id, subject.id]) {
+    await assert.rejects(
+      author.getPost({ postId }),
+      (error) =>
+        error instanceof ResponseError &&
+        [403, 404].includes(error.response.status),
+    );
+  }
   console.log(
     `Mattermost ${version} verified the author's edit history and permissions, and the peer observed preserved, partially accepted, and cleared reply attachments.`,
   );

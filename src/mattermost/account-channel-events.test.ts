@@ -348,6 +348,78 @@ test("a replayed reconciliation is acknowledged when the typing writer becomes r
   }
 });
 
+test("a local privacy roster failure is reported and the same subscription delivers the next post", async () => {
+  const owner = new AbortController();
+  const started = deferred<(packet: unknown) => void>();
+  const stopped = deferred<void>();
+  const receipts: string[] = [];
+  const close = vi.fn(() => stopped.resolve());
+  vi.mocked(invoke).mockImplementation(async (op, args) => {
+    if (op === "prepare_channel_observer") return "observer";
+    if (op === "run_channel_observer") {
+      started.resolve(
+        (args as { events: { onmessage(packet: unknown): void } }).events
+          .onmessage,
+      );
+      return stopped.promise;
+    }
+    if (op === "acknowledge_channel_notice")
+      receipts.push((args as { receipt: string }).receipt);
+    if (op === "close_channel_observer") close();
+  });
+  const teamId = "t".repeat(26);
+  const channelId = "c".repeat(26);
+  const report = vi.fn();
+  const check = createReadStateChecks(owner.signal, (task) => task(), report);
+  const readTeamSidebar = vi
+    .fn()
+    .mockRejectedValueOnce("history_storage_unavailable");
+  const refreshTeamSidebar = vi.fn();
+  const apply = vi.fn().mockResolvedValue(undefined);
+  const account = {
+    ...accountChannelEvents(7),
+    lifetime: owner.signal,
+    readTeamSidebar,
+    refreshTeamSidebar,
+    refreshReadSidebars: vi.fn().mockResolvedValue(undefined),
+  } as unknown as WorkspaceConnection;
+  const { result, unmount } = renderHook(() =>
+    useAccountPostObserver(account, vi.fn(), undefined, {
+      preferredTeam: teamId,
+      check,
+      report,
+    }),
+  );
+  result.current.active.current = {
+    signal: owner.signal,
+    apply,
+    suppressDesktopNotification: () => false,
+  };
+  try {
+    const send = await started.promise;
+    send({
+      kind: "notice",
+      generation: 0,
+      receipt: "privacy",
+      notice: { kind: "channelPrivacyChanged", teamId, channelId },
+    });
+    await vi.waitFor(() =>
+      expect(report).toHaveBeenCalledExactlyOnceWith(
+        "history_storage_unavailable",
+      ),
+    );
+    expect(readTeamSidebar).toHaveBeenCalledExactlyOnceWith(teamId);
+    expect(refreshTeamSidebar).not.toHaveBeenCalled();
+    send({ kind: "notice", generation: 0, receipt: "post", notice: created });
+    await vi.waitFor(() => expect(receipts).toEqual(["privacy", "post"]));
+    expect(apply).toHaveBeenCalledWith(created, expect.any(AbortSignal));
+    expect(close).not.toHaveBeenCalled();
+  } finally {
+    unmount();
+    owner.abort();
+  }
+});
+
 test.each([403, 404, 503])(
   "denied channel and background team reads (%s) keep the account observer delivering events",
   async (status) => {

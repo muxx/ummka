@@ -1,4 +1,5 @@
 import {
+  type FocusEvent,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -143,6 +144,13 @@ export function ChannelQuickActionsButton({
   );
 }
 
+function restoreTopicStart({
+  currentTarget,
+  relatedTarget,
+}: FocusEvent<HTMLElement>) {
+  if (!currentTarget.contains(relatedTarget)) currentTarget.scrollLeft = 0;
+}
+
 function ChannelTopicButton({
   id,
   topic,
@@ -172,7 +180,7 @@ function ChannelTopicButton({
         aria-controls={openInfoId}
         onClick={(event) => activate(event.currentTarget)}
       />
-      <bdi ref={ref}>
+      <bdi ref={ref} onBlurCapture={restoreTopicStart}>
         <PublishedCompactText content={topic} interactive={language} />
       </bdi>
     </span>
@@ -610,6 +618,7 @@ export function CollectionChannelMenu({
     <span
       className="conversation-heading-description"
       id={descriptionId}
+      onBlurCapture={topic ? restoreTopicStart : undefined}
       data-tooltip={topic ? undefined : subtitle}
       data-tooltip-overflow={topic ? undefined : ""}
     >

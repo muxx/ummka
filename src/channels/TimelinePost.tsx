@@ -10,7 +10,6 @@ import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { ActivePostAttempt } from "../mattermost/post-activity.ts";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import type { TimelineMessage } from "./conversation-rows.ts";
@@ -34,7 +33,10 @@ import {
 import { PublishedPostActions } from "./PublishedPostActions.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedPostReactions } from "./PublishedPostReactions.tsx";
-import { PostActionScope } from "./post-action-scope.ts";
+import {
+  canUsePublishedPostActions,
+  PostActionScope,
+} from "./post-action-scope.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { initials } from "./profile-initials.ts";
 import { formatReplyCount } from "./reply-count.ts";
@@ -439,11 +441,7 @@ export function TimelinePost({
       : undefined;
   const hasMenu = Boolean(
     actionScope &&
-      (post.outgoing ||
-        (isMattermostId(post.id) &&
-          !post.type.startsWith("system_") &&
-          (post.type !== "burn_on_read" ||
-            post.userId === actionScope.userId))),
+      (post.outgoing || canUsePublishedPostActions(post, actionScope.userId)),
   );
   // Reserve the same width before and after the canonical post gains its buttons.
   const toolbarButtons =

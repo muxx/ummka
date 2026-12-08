@@ -6,12 +6,12 @@ import { channelPostChange } from "./channel-post-records.ts";
 import type { LocalPost } from "./local-history.ts";
 import { isMattermostId } from "./model-fields.ts";
 
-export type OwnPostTarget = Pick<
+export type PublishedPostTarget = Pick<
   LocalPost,
   "id" | "userId" | "channelId" | "rootId"
 >;
 
-export type OwnPostEdit =
+export type PublishedPostEdit =
   | string
   | { message: string; fileIds: readonly string[] };
 
@@ -32,17 +32,27 @@ export class ConfirmedPostHistoryError extends Error {
   }
 }
 
-export function assertOwnPostTarget(
-  accountId: string,
-  { id, userId, channelId, rootId }: OwnPostTarget,
-) {
+export function assertPublishedPostTarget({
+  id,
+  userId,
+  channelId,
+  rootId,
+}: PublishedPostTarget) {
   if (
     !isMattermostId(id) ||
     !isMattermostId(userId) ||
-    userId !== accountId ||
     !isMattermostId(channelId) ||
     (rootId !== null && (!isMattermostId(rootId) || rootId === id))
   )
+    throw new TypeError("Invalid published post target for this account.");
+}
+
+export function assertOwnPostTarget(
+  accountId: string,
+  target: PublishedPostTarget,
+) {
+  assertPublishedPostTarget(target);
+  if (target.userId !== accountId)
     throw new TypeError("Invalid published post target for this account.");
 }
 
@@ -56,10 +66,10 @@ function requirePostConfirmation(
   throw new TypeError(`Mattermost did not confirm the post ${action}.`);
 }
 
-export function prepareOwnPostEdit(
+export function preparePublishedPostEdit(
   posts: PostsApi,
   accountId: string,
-  edit: OwnPostEdit,
+  edit: PublishedPostEdit,
 ) {
   const message = typeof edit === "string" ? edit : edit?.message;
   if (typeof message !== "string") {
@@ -75,10 +85,12 @@ export function prepareOwnPostEdit(
       throw new TypeError("Invalid Mattermost post file IDs.");
     patchPostRequest.fileIds = chosen;
   }
-  return async (target: OwnPostTarget, signal?: AbortSignal) => {
+  return async (target: PublishedPostTarget, signal?: AbortSignal) => {
     signal?.throwIfAborted();
-    assertOwnPostTarget(accountId, target);
-    const { id, channelId, rootId } = target;
+    assertPublishedPostTarget(target);
+    if (patchPostRequest.fileIds && target.userId !== accountId)
+      throw new TypeError("Editing attachments requires the original author.");
+    const { id, channelId, rootId, userId } = target;
     const response = await posts.patchPostRaw(
       { postId: id, patchPostRequest },
       { signal },
@@ -86,35 +98,30 @@ export function prepareOwnPostEdit(
     requirePostConfirmation(response.raw, "edit");
     const row = channelPostChange(channelId, id, await response.value());
     signal?.throwIfAborted();
-    if (
-      row.kind !== "save" ||
-      row.userId !== accountId ||
-      row.rootId !== rootId
-    )
+    if (row.kind !== "save" || row.userId !== userId || row.rootId !== rootId)
       throw new TypeError("Mattermost confirmed a different published post.");
     return row;
   };
 }
 
-export async function editOwnPostMessage(
+export async function editPublishedPostMessage(
   posts: PostsApi,
   accountId: string,
-  target: OwnPostTarget,
-  edit: OwnPostEdit,
+  target: PublishedPostTarget,
+  edit: PublishedPostEdit,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
-  return prepareOwnPostEdit(posts, accountId, edit)(target, signal);
+  return preparePublishedPostEdit(posts, accountId, edit)(target, signal);
 }
 
-export async function deleteOwnPost(
+export async function deletePublishedPost(
   posts: PostsApi,
-  accountId: string,
-  target: OwnPostTarget,
+  target: PublishedPostTarget,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
-  assertOwnPostTarget(accountId, target);
+  assertPublishedPostTarget(target);
   const response = await posts.deletePostRaw({ postId: target.id }, { signal });
   requirePostConfirmation(response.raw, "deletion");
   if ((await response.value())?.status !== "OK")

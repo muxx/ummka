@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { ChannelFieldText } from "./ChannelFieldText.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
+import { HashtagSearch } from "./PublishedHashtag.tsx";
 import {
   type MentionProfiles,
   PublishedMentionProfiles,
@@ -536,4 +537,27 @@ test("only the opened mobile table exposes links and their destination", () => {
   expect(link.querySelector("strong")?.textContent).toBe("Read note");
   fireEvent.click(link);
   expect(open).toHaveBeenCalledExactlyOnceWith(serverUrl + "/note", link);
+});
+
+test("an Android table searches for the full hashtag after dismissing its reader", async () => {
+  resize(390);
+  const open = vi.fn(() => expect(screen.queryByRole("dialog")).toBeNull());
+  render(
+    <HashtagSearch value={{ minimumLength: 5, open }}>
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.test", open: vi.fn() }}
+      >
+        <Workspace
+          message={large.replace("1 | 2", "#roadmap | #next")}
+          inThread
+        />
+      </PublishedLinkNavigation>
+    </HashtagSearch>,
+  );
+  expect(screen.queryByRole("link")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Open table/ }));
+  const table = within(await screen.findByRole("dialog"));
+  expect(table.queryByRole("link", { name: "#next" })).toBeNull();
+  fireEvent.click(table.getByRole("link", { name: "#roadmap" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith("#roadmap");
 });

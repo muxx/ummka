@@ -78,15 +78,19 @@ npm run contract:build -- "$work/sources" "$work/openapi.json" "$work/native-aut
     --type-mappings 'string+password=models::SecretInput'
 rustfmt --edition 2024 "$work/native/src/models/login_request.rs"
 mkdir "$work/templates"
-for template in apis.mustache apisReturnType.mustache modelGeneric.mustache; do
+for template in apis.mustache apisReturnType.mustache modelGeneric.mustache modelGenericInterfaces.mustache; do
     unzip -p "$cache/$generator" "typescript-fetch/$template" > "$work/templates/$template"
 done
 # Pinned typescript-fetch otherwise drops nullable on a top-level response.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/nullable-response.patch
 # Convert the models inside array-valued response dictionaries in both directions.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/model-array-map.patch
+# Preserve constrained request declarations and codecs.
+patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/boolean-literal.patch
 # Enforce the schema's minimum length before sending a required string query.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/query-min-length.patch
+# Enforce the minimum length of selected REST body arrays.
+patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/body-min-items.patch
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" generate -g typescript-fetch \
     -i "$work/openapi.json" -o "$work/client" -t "$work/templates" --additional-properties=importFileExtension=.js
 strict_tsc() {
@@ -390,7 +394,19 @@ teamChannels[0]?.totalMsgCountRoot satisfies number | undefined;
 teamChannels[0]?.lastRootPostAt satisfies number | undefined;
 const members = await channels.getChannelMembersForUser({ userId: "me", teamId: "team" });
 import type { TeamsApi } from "./compiled/index.js";
+import { UpdateTeamMemberSchemeRolesRequestToJSON } from "./compiled/index.js";
 declare const teams: TeamsApi;
+const teamMember = { teamId: "team", userId: "member" };
+teams.updateTeamMemberSchemeRoles({ ...teamMember, updateTeamMemberSchemeRolesRequest: { schemeAdmin: true, schemeUser: true } });
+teams.updateTeamMemberSchemeRoles({ ...teamMember, updateTeamMemberSchemeRolesRequest: { schemeAdmin: true, schemeUser: true, schemeGuest: false } });
+const wireTeamRole = UpdateTeamMemberSchemeRolesRequestToJSON({ schemeAdmin: false, schemeUser: true });
+wireTeamRole satisfies { scheme_admin: boolean; scheme_user: true; scheme_guest?: false };
+// @ts-expect-error The operation serializes its model and requires camelCase keys.
+teams.updateTeamMemberSchemeRoles({ ...teamMember, updateTeamMemberSchemeRolesRequest: wireTeamRole });
+// @ts-expect-error The team member operation cannot assign the guest role.
+teams.updateTeamMemberSchemeRoles({ ...teamMember, updateTeamMemberSchemeRolesRequest: { schemeAdmin: false, schemeUser: true, schemeGuest: true } });
+// @ts-expect-error The team member operation cannot unset the member flag.
+teams.updateTeamMemberSchemeRoles({ ...teamMember, updateTeamMemberSchemeRolesRequest: { schemeAdmin: false, schemeUser: false } });
 (await teams.getTeamsForUser({ userId: "me" }))[0]?.lastTeamIconUpdate satisfies number | undefined;
 (await teams.getTeamIcon({ teamId: "team", u: 1577934245000 })) satisfies Blob;
 // @ts-expect-error An icon belongs to one team.

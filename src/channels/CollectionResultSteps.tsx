@@ -115,7 +115,7 @@ export function CollectionResultSteps({
 )) {
   const text = copy[language];
   const saved = collectionCopy[language];
-  const [notice, setNotice] = useState<{ text: string }>();
+  const [notice, setNotice] = useState<{ text: string; sequence: number }>();
   const controls = useRef<HTMLFieldSetElement>(null);
   const focusedStep = useRef<{
     rowId: string;
@@ -151,9 +151,10 @@ export function CollectionResultSteps({
         focusedStep.current = { rowId, control };
       steps.open(delta, control, button);
     } else if (rowId) {
-      setNotice({
+      setNotice((previous) => ({
         text: next < 0 ? text.first : steps.partial ? text.more : text.last,
-      });
+        sequence: (previous?.sequence ?? 0) + 1,
+      }));
     }
   }
   const onStepKey = useEffectEvent((event: KeyboardEvent) => {
@@ -334,7 +335,9 @@ export function CollectionResultSteps({
         <PaneActionIcon name="close" />
       </button>
       {!search && notice && (
-        <FeedbackNotice role="status">{notice.text}</FeedbackNotice>
+        <FeedbackNotice key={notice.sequence} role="status">
+          {notice.text}
+        </FeedbackNotice>
       )}
       {children}
     </fieldset>

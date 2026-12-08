@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import {
   devicePaneWidths,
   type PaneWidthChoices,
@@ -17,7 +17,8 @@ export function usePaneWidths(
     key: PaneWidthKey;
     width: number;
   }>();
-  const [storageUnavailable, setStorageUnavailable] = useState(false);
+  const storageSequence = useRef(0);
+  const [storageFailure, setStorageFailure] = useState<number>();
   const [expanded, setExpanded] = useState({ right: false, thread: true });
 
   useLayoutEffect(() => {
@@ -27,9 +28,9 @@ export function usePaneWidths(
       if (event?.key && !event.key.startsWith("ummka.layout.width.")) return;
       try {
         setChoices(devicePaneWidths(window.localStorage).read());
-        setStorageUnavailable(false);
+        setStorageFailure(undefined);
       } catch {
-        setStorageUnavailable(true);
+        setStorageFailure(++storageSequence.current);
       }
     }
     const measure = () => setWidth(node.clientWidth);
@@ -60,15 +61,15 @@ export function usePaneWidths(
     });
     try {
       devicePaneWidths(window.localStorage).set(key, width);
-      setStorageUnavailable(false);
+      setStorageFailure(undefined);
     } catch {
-      setStorageUnavailable(true);
+      setStorageFailure(++storageSequence.current);
     }
   }
   return {
     geometry,
     panelKey,
-    storageUnavailable,
+    storageFailure,
     expanded: expanded[panelKey],
     toggleExpanded: () =>
       setExpanded((old) => ({ ...old, [panelKey]: !old[panelKey] })),
