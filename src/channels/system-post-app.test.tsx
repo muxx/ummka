@@ -6157,9 +6157,18 @@ test("a link error follows a scrolled suggestion without reserving workspace spa
   Object.defineProperty(composer, "getBoundingClientRect", {
     value: () => new DOMRect(0, 400, 390, 100),
   });
+  feed.style.overflowY = "auto";
+  Object.defineProperty(feed, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 120, 390, 280),
+  });
   fireEvent.click(link);
 
-  await screen.findByText("This type of link is not supported yet.");
+  const reason = await screen.findByText(
+    "This type of link is not supported yet.",
+  );
+  const notice = reason.closest(".workspace-feedback");
+  if (!notice) throw Error("Missing link feedback");
+  Object.defineProperty(notice, "scrollHeight", { value: 100 });
   expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
   feed.append(picker);
   await waitFor(() =>
@@ -6172,11 +6181,28 @@ test("a link error follows a scrolled suggestion without reserving workspace spa
   expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
     "308px",
   );
+  pickerTop = 90;
+  fireEvent.scroll(feed);
+  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+    "108px",
+  );
+  expect(viewport.style.getPropertyValue("--actionable-feedback-top")).toBe(
+    "198px",
+  );
+  pickerTop = -60;
+  fireEvent.scroll(feed);
+  expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+    "108px",
+  );
+  expect(viewport.style.getPropertyValue("--actionable-feedback-top")).toBe(
+    "8px",
+  );
   closeLink();
   expect(document.activeElement).toBe(link);
   expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
     "",
   );
+  expect(viewport.style.getPropertyValue("--actionable-feedback-top")).toBe("");
 });
 
 test("a cold channel link confirms the visible empty history in its own team only after loading", async () => {

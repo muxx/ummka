@@ -114,7 +114,7 @@
     calc(
       var(--feedback-viewport-height, 100vh) -
       var(--feedback-stack-bottom) -
-      max(8px, env(safe-area-inset-top))
+      max(var(--actionable-feedback-top, 8px), env(safe-area-inset-top))
     )
   );
 }

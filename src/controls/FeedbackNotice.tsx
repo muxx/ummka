@@ -1,6 +1,52 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import "./feedback-notice.css";
 
+type VerticalSpan = { top: number; bottom: number };
+
+function feedbackGap(notice: HTMLElement, controls: Set<Element>) {
+  const document = notice.ownerDocument;
+  const viewportBottom = document.documentElement.clientHeight;
+  const occupied: VerticalSpan[] = [];
+  for (const control of controls) {
+    const rect = control.getBoundingClientRect();
+    let top = Math.max(0, rect.top);
+    let bottom = Math.min(viewportBottom, rect.bottom);
+    for (
+      let ancestor = control.parentElement;
+      ancestor && top < bottom;
+      ancestor = ancestor.parentElement
+    ) {
+      const { overflowY } = getComputedStyle(ancestor);
+      if (!["auto", "scroll", "overlay", "hidden", "clip"].includes(overflowY))
+        continue;
+      const edge = ancestor.getBoundingClientRect();
+      top = Math.max(top, edge.top);
+      bottom = Math.min(bottom, edge.bottom);
+    }
+    if (top < bottom)
+      occupied.push({ top: Math.max(8, top - 8), bottom: bottom + 8 });
+  }
+  occupied.sort((a, b) => b.bottom - a.bottom);
+
+  const gaps: VerticalSpan[] = [];
+  let bottom = Math.max(8, viewportBottom - 16);
+  for (const span of occupied) {
+    if (bottom > span.bottom) gaps.push({ top: span.bottom, bottom });
+    bottom = Math.min(bottom, span.top);
+  }
+  gaps.push({ top: 8, bottom });
+
+  // Prefer the lowest gap that fits. The notice can scroll in a shorter gap.
+  const height = ({ top, bottom }: VerticalSpan) => bottom - top;
+  const desired = Math.min(notice.scrollHeight, viewportBottom * 0.45);
+  const chosen =
+    gaps.find((gap) => height(gap) >= desired) ??
+    gaps.reduce((largest, gap) =>
+      height(gap) > height(largest) ? gap : largest,
+    );
+  return { inset: viewportBottom - chosen.bottom, top: chosen.top };
+}
+
 export function FeedbackNotice({
   children,
   label,
@@ -70,16 +116,9 @@ function ActionableFeedback({
         `${element.getBoundingClientRect().height + 12}px`,
       );
       if (above) {
-        const viewportBottom = root.clientHeight;
-        let boundary = viewportBottom;
-        for (const control of protectedElements) {
-          const box = control.getBoundingClientRect();
-          if (box.height > 0) boundary = Math.min(boundary, box.top);
-        }
-        root.style.setProperty(
-          "--actionable-feedback-inset",
-          `${viewportBottom - boundary + 8}px`,
-        );
+        const { inset, top } = feedbackGap(element, protectedElements);
+        root.style.setProperty("--actionable-feedback-inset", `${inset}px`);
+        root.style.setProperty("--actionable-feedback-top", `${top}px`);
       }
     };
     const observer = new ResizeObserver(update);
@@ -108,7 +147,10 @@ function ActionableFeedback({
       if (above) document.removeEventListener("scroll", update, true);
       if (reserveSpace) root.removeAttribute("data-actionable-feedback");
       root.style.removeProperty("--actionable-feedback-offset");
-      if (above) root.style.removeProperty("--actionable-feedback-inset");
+      if (above) {
+        root.style.removeProperty("--actionable-feedback-inset");
+        root.style.removeProperty("--actionable-feedback-top");
+      }
     };
   }, [above, reserveSpace]);
   return (
