@@ -6197,6 +6197,23 @@ test("a link error follows a scrolled suggestion without reserving workspace spa
   expect(viewport.style.getPropertyValue("--actionable-feedback-top")).toBe(
     "8px",
   );
+  const editor = document.createElement("form");
+  editor.className = "own-post-editor";
+  Object.defineProperty(editor, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 230, 390, 120),
+  });
+  feed.append(editor);
+  await waitFor(() =>
+    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+      "278px",
+    ),
+  );
+  editor.remove();
+  await waitFor(() =>
+    expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(
+      "108px",
+    ),
+  );
   closeLink();
   expect(document.activeElement).toBe(link);
   expect(viewport.style.getPropertyValue("--actionable-feedback-inset")).toBe(

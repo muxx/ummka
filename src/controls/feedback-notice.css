@@ -122,10 +122,13 @@
   flex-basis: auto;
   padding-block: 8px;
 }
-@media (min-width: 741px) and (hover: hover) and (pointer: fine) and (
-    not (any-pointer: coarse)
-  ) {
+@media (hover: hover) and (pointer: fine) {
   .workspace-feedback[data-overlay] button {
     min-height: 32px;
+  }
+}
+@media (any-pointer: coarse) {
+  .workspace-feedback[data-overlay] button {
+    min-height: 44px;
   }
 }

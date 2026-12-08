@@ -519,17 +519,17 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
       throw Error("The link error shifted the workspace");
     const dismiss = page.getByRole("button", { name: "Don’t open this link" });
     const notice = reason.closest(".workspace-feedback");
-    const compact = window.matchMedia(
-      "(min-width: 741px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse))",
-    ).matches;
+    const compact =
+      matchMedia("(pointer: fine)").matches &&
+      matchMedia("(hover: hover)").matches &&
+      !matchMedia("(any-pointer: coarse)").matches;
+    const actionHeight = dismiss.getBoundingClientRect().height;
+    if (!notice || actionHeight !== (compact ? 32 : 44))
+      throw Error("The link error did not use the expected action height");
     if (
-      !notice ||
-      (compact &&
-        notice.getBoundingClientRect().height >
-          Math.max(
-            reason.getBoundingClientRect().height,
-            dismiss.getBoundingClientRect().height,
-          ))
+      compact &&
+      notice.getBoundingClientRect().height >
+        Math.max(reason.getBoundingClientRect().height, actionHeight)
     )
       throw Error("The workspace link error is taller than its contents");
     dismiss.click();

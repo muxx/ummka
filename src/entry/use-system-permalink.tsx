@@ -945,7 +945,7 @@ export function useSystemPermalink(
         reserveSpace={!source}
         above={
           source
-            ? ".channels-panes :is(.draft-wrap, .draft-command-popup)"
+            ? ".channels-panes :is(.draft-wrap, .own-post-editor, .draft-command-popup)"
             : undefined
         }
       >
