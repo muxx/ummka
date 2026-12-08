@@ -169,6 +169,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_signed_membership_read_projects_only_an_exact_missing_member_error() {
+        let sessions = crate::sessions::AccountSessions::default();
+        let base = "https://chat.example.test/team";
+        let user = "u".repeat(26);
+        let channel = "c".repeat(26);
+        sessions
+            .activate(base, &user, "synthetic-account")
+            .await
+            .unwrap();
+        let account = sessions.restore(base, &user).await.unwrap();
+        let token = SessionToken::new("synthetic-account").unwrap();
+        let connection = crate::rest::RestConnection::new(base).unwrap();
+        let url = reqwest::Url::parse(&format!("{base}/api/v4/channels/{channel}/members/{user}"))
+            .unwrap();
+        let policy = connection
+            .check_request(&reqwest::Request::new(reqwest::Method::GET, url))
+            .unwrap();
+        let missing = "app.channel.get_member.missing.app_error";
+        for (code, expected) in [(None, false), (Some(403), false), (Some(404), true)] {
+            let mut upstream = serde_json::json!({"id": missing});
+            if let Some(code) = code {
+                upstream["status_code"] = code.into();
+            }
+            let response = Response::from(
+                tauri::http::Response::builder()
+                    .status(404)
+                    .header("Content-Type", "application/json")
+                    .body(upstream.to_string())
+                    .unwrap(),
+            );
+            let (head, mut body) = split(response, Some((&account, &token)), policy);
+            let projected: serde_json::Value =
+                serde_json::from_slice(&body.next().await.unwrap()).unwrap();
+            assert_eq!(head.status, 404);
+            assert_eq!(projected["status_code"], 404);
+            assert_eq!(projected["id"].as_str(), expected.then_some(missing));
+        }
+    }
+
+    #[tokio::test]
     async fn forwards_only_the_exact_retention_marker_on_a_signed_forbidden_response() {
         let sessions = crate::sessions::AccountSessions::default();
         let base = "https://chat.example.test";

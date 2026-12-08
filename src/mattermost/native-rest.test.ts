@@ -60,6 +60,39 @@ beforeEach(() => {
   ipc.mockReset();
 });
 
+test("releases a denied signed channel membership read before returning its status", async () => {
+  const accountId = "a".repeat(26);
+  const channelId = "c".repeat(26);
+  const userId = "b".repeat(26);
+  const base = "https://chat.example.test/team";
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 9;
+      case "prepare_rest_request":
+        return 27;
+      case "send_rest_request":
+        expect(args).toMatchObject({
+          method: "GET",
+          url: `${base}/api/v4/channels/${channelId}/members/${userId}`,
+        });
+        return { status: 403, headers: [], hasBody: true };
+      case "cancel_rest_request":
+        return;
+      default:
+        throw Error(command);
+    }
+  });
+  const account = await openAccountRestConnection(base, accountId);
+  await expect(
+    account.readChannelMemberState({ channelId, userId }),
+  ).rejects.toMatchObject({ response: { status: 403 } });
+  expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+    connection: 9,
+    exchange: 27,
+  });
+});
+
 const localQuery = {
   kind: "latest",
   channelId: "c".repeat(26),

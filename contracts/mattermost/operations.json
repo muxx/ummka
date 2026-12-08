@@ -192,7 +192,8 @@
     "file": "channels.yaml",
     "method": "GET",
     "path": "/api/v4/channels/{channel_id}/members/{user_id}",
-    "id": "GetChannelMember"
+    "id": "GetChannelMember",
+    "errorBody": "confirmMutationRefusal"
   },
   {
     "file": "channels.yaml",

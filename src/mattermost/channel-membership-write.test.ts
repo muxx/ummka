@@ -120,3 +120,19 @@ test("checks exact membership after a lost response and distinguishes denial fro
     "different channel member",
   );
 });
+
+test("keeps a confirmed false role distinct from missing or malformed role fields", async () => {
+  const { channels, fetchApi } = setup();
+  fetchApi
+    .mockResolvedValueOnce(Response.json({ ...member, scheme_admin: false }))
+    .mockResolvedValueOnce(Response.json(member))
+    .mockResolvedValueOnce(Response.json({ ...member, scheme_admin: "false" }));
+  await expect(readChannelMemberState(channels, address)).resolves.toEqual({
+    kind: "member",
+    admin: false,
+  });
+  for (let i = 0; i < 2; i++)
+    await expect(readChannelMemberState(channels, address)).rejects.toThrow(
+      "did not confirm",
+    );
+});

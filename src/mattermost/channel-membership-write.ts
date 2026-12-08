@@ -2,6 +2,7 @@ import {
   type ChannelsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import { releaseErrorBody } from "./account-directory-error.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { mutationFailure, readMutationRefusal } from "./mutation-error.ts";
 
@@ -62,11 +63,16 @@ export async function readChannelMemberState(
   signal?.throwIfAborted();
   try {
     const member = await readAddressedMember(channels, address, signal);
-    return { kind: "member", admin: member.schemeAdmin === true } as const;
+    if (typeof member.schemeAdmin !== "boolean")
+      throw TypeError("Mattermost did not confirm the channel member's role.");
+    return { kind: "member", admin: member.schemeAdmin } as const;
   } catch (error) {
-    signal?.throwIfAborted();
-    if (!(error instanceof ResponseError) || error.response.status !== 404)
+    if (!(error instanceof ResponseError)) throw error;
+    if (signal?.aborted || error.response.status !== 404) {
+      await releaseErrorBody(error);
+      signal?.throwIfAborted();
       throw error;
+    }
     const refusal = await readMutationRefusal(error.response);
     signal?.throwIfAborted();
     if (refusal?.code !== "app.channel.get_member.missing.app_error")
