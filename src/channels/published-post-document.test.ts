@@ -608,6 +608,33 @@ test("projects authored Mattermost hashtags without swallowing punctuation or ot
   ]);
 });
 
+test("a bare email prefixed with a hash is one search term in published text", () => {
+  for (const address of [
+    "test@example.com",
+    "first+last@example.com",
+    "почта@домен.рф",
+  ]) {
+    const tag = "#" + address;
+    expect(doc("See " + tag + ".")).toEqual([
+      paragraph(text("See "), { kind: "hashtag", text: tag }, text(".")),
+    ]);
+    expect(publishedHeadingDocument("See " + tag + ".")).toEqual([
+      text("See "),
+      { kind: "hashtag", text: tag },
+      text("."),
+    ]);
+  }
+  for (const source of [
+    "\\#test@example.com",
+    "word#test@example.com",
+    "#<test@example.com>",
+    "`#test@example.com`",
+    "[#test@example.com](https://example.test)",
+  ]) {
+    expect(JSON.stringify(doc(source))).not.toContain('"kind":"hashtag"');
+  }
+});
+
 test("links only whole authored hashtags at visible text boundaries", () => {
   expect(doc("#road\\-map #road\\_map &#65;#hidden &#x41;#hidden")).toEqual([
     paragraph(text("#road-map #road_map A#hidden A#hidden")),

@@ -6869,10 +6869,10 @@ test.each(["Escape", "Collapse"])(
 test("opens an exact current-team message search from a channel's Markdown topic and purpose", async () => {
   resizeWorkspace(1180);
   const { account } = fixture({
-    homeHeader: "Тема #Релиз и #ab",
+    homeHeader: "Тема #test@example.com и #ab",
     homePurpose: "План #Этап-2",
   });
-  const tag = await screen.findByRole("link", { name: "#Релиз" });
+  const tag = await screen.findByRole("link", { name: "#test@example.com" });
   expect(screen.queryByRole("link", { name: "#ab" })).toBeNull();
   fireEvent.click(
     screen.getByRole("button", { name: /About this channel · Тема/ }),
@@ -6915,7 +6915,7 @@ test("opens an exact current-team message search from a channel's Markdown topic
       ]),
     ).toEqual([
       [winter, "#Этап-2", 0],
-      [winter, "#Релиз", 0],
+      [winter, "#test@example.com", 0],
     ]),
   );
   expect(account.readFileSearchPage).not.toHaveBeenCalled();

@@ -60,8 +60,12 @@ const channelMentionEnd = new RegExp(
   `(?<![A-Za-z0-9_])~(${channelNameCharacter}+)$`,
   "u",
 );
+// The WebApp treats a bare email address starting with # as one search term.
+const hashtagEmail =
+  /(?<![\p{L}\p{Nd}.!#$%&'*+/=?^_`{|}~-])#(?:[\p{L}\p{Nd}!#$%&'*+/=?^_`{|}~-]|\.(?!\.|@))*@[\p{L}\d.-]+\.\p{L}{2,5}(?!\p{L})/u;
+const endsInHashtagEmail = new RegExp(`${hashtagEmail.source}$`, "u");
 const authoredPattern = new RegExp(
-  `${emojiShortcodePattern.source}|${authoredMention.source}|~(${channelNameCharacter}+)|(#\\p{L}[\\p{L}\\d._-]*[\\p{L}\\d])`,
+  `${emojiShortcodePattern.source}|${authoredMention.source}|~(${channelNameCharacter}+)|(${hashtagEmail.source}|#\\p{L}[\\p{L}\\d._-]*[\\p{L}\\d])`,
   "gu",
 );
 
@@ -317,20 +321,34 @@ function inline(
   const nodes: PublishedInline[] = [];
   const inlines = tokens as MarkedToken[];
   let rawLink = false;
-  for (const [index, token] of inlines.entries()) {
+  for (let index = 0; index < inlines.length; index++) {
+    const token = inlines[index];
     const linked = insideLink || rawLink;
     const previous = inlines[index - 1];
     // Escapes can split visible words across lexer tokens. Only plain text
     // supplies those boundaries, and only authored text supplies mentions.
     if (token.type === "text") {
       if (token.escaped) appendText(nodes, token.raw);
-      else
+      else {
+        const next = inlines[index + 1];
+        let source = token.raw;
+        if (
+          !linked &&
+          source.includes("#") &&
+          next?.type === "link" &&
+          next.autolink &&
+          next.href === `mailto:${next.raw}` &&
+          endsInHashtagEmail.test(source + next.raw)
+        ) {
+          source += next.raw;
+          index++;
+        }
         appendAuthoredText(
           nodes,
-          token.raw,
+          source,
           linked,
           (end, hashtag) =>
-            continuesMention(token.raw, end, inlines, index + 1, hashtag),
+            continuesMention(source, end, inlines, index + 1, hashtag),
           (index) => inQuotedEmail?.(token, index) ?? false,
           previous?.type === "text"
             ? previous.raw
@@ -339,6 +357,7 @@ function inline(
               : "",
           channelMentions,
         );
+      }
       continue;
     }
     if (token.type === "escape") {
