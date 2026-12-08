@@ -698,13 +698,11 @@ export function usePublishedReactions({
   );
 
   const loadParticipants = useCallback(
-    (
-      channelId: string,
-      ids: readonly string[],
-      settled: (ids: readonly string[]) => void,
-    ) => {
+    (channelId: string, ids: readonly string[]) => {
+      const reads = new Map<Promise<void>, string[]>();
       const active = owner.current;
-      if (active?.account !== account || active.lifetime.signal.aborted) return;
+      if (active?.account !== account || active.lifetime.signal.aborted)
+        return reads;
       const { signal } = active.lifetime;
       const authors = authorsFor(account);
       const selected = authors.select(ids);
@@ -754,7 +752,6 @@ export function usePublishedReactions({
         });
         for (const id of batch) participantReads.set(id, pending);
       }
-      const reads = new Map<Promise<void>, string[]>();
       for (const id of requested) {
         const pending = participantReads.get(id);
         if (!pending) continue;
@@ -762,8 +759,7 @@ export function usePublishedReactions({
         if (covered) covered.push(id);
         else reads.set(pending, [id]);
       }
-      for (const [pending, covered] of reads)
-        void pending.then(() => settled(covered));
+      return reads;
     },
     [account, sessionIssue],
   );

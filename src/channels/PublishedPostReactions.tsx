@@ -80,7 +80,11 @@ function useReactionParticipants(
   const { channelId, id: postId, reactions } = post;
   const online = scope.getAccess(channelId)?.online === true;
   const authors = authorsFor(account);
-  const [pinOwner] = useState(() => ({}));
+  const view = useMemo(
+    () => ({ account, postId, open, pending: new Set<string>() }),
+    [account, postId, open],
+  );
+  const activeView = useRef<typeof view | null>(null);
   const ids = useMemo(
     () => [
       ...new Set(
@@ -97,8 +101,8 @@ function useReactionParticipants(
   const select = useMemo(() => authors.select(lookupIds), [authors, lookupIds]);
   const profiles = useSyncExternalStore(authors.subscribe, select);
   const query = useMemo(
-    () => ({ account, channelId, name, online, postId }),
-    [account, channelId, name, online, postId],
+    () => ({ channelId, name, online, view }),
+    [channelId, name, online, view],
   );
   const [unresolved, setUnresolved] = useState<{
     account: typeof account;
@@ -110,7 +114,7 @@ function useReactionParticipants(
       ? unresolved.ids
       : undefined;
   const rememberUnavailable = useEffectEvent((covered: readonly string[]) => {
-    const loaded = select();
+    const loaded = authors.select(covered)();
     const present = new Set((reactions ?? empty).map((row) => row.userId));
     setUnresolved((current) => {
       const ids = new Set(
@@ -119,32 +123,40 @@ function useReactionParticipants(
           : [],
       );
       for (const id of covered) {
-        if (loaded.has(id)) ids.delete(id);
+        if (loaded.has(id) || !present.has(id)) ids.delete(id);
         else ids.add(id);
       }
       return { account, postId, ids };
     });
   });
-  useLayoutEffect(() => () => authors.pin(pinOwner, []), [authors, pinOwner]);
   useLayoutEffect(() => {
-    authors.pin(pinOwner, open ? lookupIds : []);
-    if (!open || viewingProfile || query.name === undefined) return;
-    const known = select();
-    const missing = lookupIds.filter((id) => id !== userId && !known.has(id));
-    if (!missing.length) return;
-    let active = true;
-    loadParticipants(query.channelId, missing, (covered) => {
-      if (active) rememberUnavailable(covered);
-    });
+    activeView.current = view.open ? view : null;
     return () => {
-      active = false;
+      activeView.current = null;
+      authors.pin(view, []);
     };
+  }, [authors, view]);
+  useLayoutEffect(() => {
+    if (!query.view.open) return;
+    authors.pin(query.view, lookupIds);
+    if (viewingProfile || query.name === undefined) return;
+    const known = select();
+    const { pending } = query.view;
+    const missing = lookupIds.filter(
+      (id) => id !== userId && !known.has(id) && !pending.has(id),
+    );
+    if (!missing.length) return;
+    for (const [read, covered] of loadParticipants(query.channelId, missing)) {
+      for (const id of covered) pending.add(id);
+      void read.then(() => {
+        for (const id of covered) pending.delete(id);
+        if (activeView.current === query.view) rememberUnavailable(covered);
+      });
+    }
   }, [
     authors,
     loadParticipants,
     lookupIds,
-    open,
-    pinOwner,
     query,
     select,
     userId,
