@@ -206,21 +206,23 @@ export function useComposerSuggestions({
     [catalog],
   );
   const command = commands?.find((entry) => entry.trigger === trigger);
-  const recipient = useMemo(
-    () =>
-      mentions && argumentsStarted && (command || catalog === null)
-        ? inviteRecipient(beforeCaret)
-        : null,
-    [mentions, argumentsStarted, command, catalog, beforeCaret],
-  );
   const query =
-    !recipient &&
-    argumentsStarted &&
-    trigger &&
-    online &&
-    (command || catalog === null)
+    argumentsStarted && trigger && online && (command || catalog === null)
       ? beforeCaret
       : null;
+  const rows =
+    query && response?.input === eligible && !response.signal.aborted
+      ? response.rows
+      : null;
+  // The server owns argument suggestions, including plugin overrides of /invite.
+  // Built-in /invite returns a successful empty list for a username argument.
+  const recipient = useMemo(
+    () =>
+      mentions && !command?.id && rows?.length === 0
+        ? inviteRecipient(beforeCaret)
+        : null,
+    [mentions, command?.id, rows, beforeCaret],
+  );
   const mentionable = Boolean(mentions) && !commandText;
   const hasChannels = Boolean(mentions?.channels);
   const delayedChannels = mentions?.channels?.delayed === true;
@@ -294,7 +296,7 @@ export function useComposerSuggestions({
         (error: unknown) => {
           if (signal.aborted || current.current !== eligible) return;
           issue(error);
-          setResponse({ input: eligible, signal, rows: [] });
+          setResponse(null);
         },
       );
     }, 200);
@@ -305,10 +307,6 @@ export function useComposerSuggestions({
     };
   }, [eligible, read, query, teamId, channelId, rootId]);
 
-  const rows =
-    query && response?.input === eligible && !response.signal.aborted
-      ? response.rows
-      : null;
   let options = noOptions;
   let hint: Hint | undefined;
   let missing = "";

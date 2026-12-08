@@ -322,7 +322,10 @@ test("invite completes people in and outside the channel without running a comma
   expect(field.value).toBe("/invite   @orpheus ");
   expect(screen.queryByRole("option")).toBeNull();
   expect(mentions.account.searchMentionGroups).not.toHaveBeenCalled();
-  expect(commands.read).not.toHaveBeenCalled();
+  expect(commands.read).toHaveBeenCalledWith(
+    expect.objectContaining({ userInput: "/invite   @ORP" }),
+    expect.any(AbortSignal),
+  );
   typeAt(
     field,
     "/INVITE   @alice    ＠orpheus ~room",
@@ -335,6 +338,39 @@ test("invite completes people in and outside the channel without running a comma
   expect(field.selectionStart).toBe("/INVITE   @alice    @orpheus ".length);
 });
 
+test("server-defined invite arguments take precedence even when a plugin has no command ID", async () => {
+  const mentions = source();
+  const read = vi
+    .fn<ComposerCommandSource["read"]>()
+    .mockResolvedValue([{ complete: "invite @alpha", suggestion: "@alpha" }]);
+  render(
+    <Editor
+      mentions={mentions}
+      commands={{
+        teamId: id(2),
+        catalog: [{ id: "", trigger: "invite", autoComplete: true }],
+        read,
+      }}
+    />,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "/invite @al");
+  await screen.findByRole("option", { name: /@alpha/ });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("/invite @alpha ");
+  expect(mentions.account.readMentionPeople).not.toHaveBeenCalled();
+  read.mockRejectedValueOnce(new Error("offline"));
+  typeAt(field, "/invite @bob");
+  await waitFor(() =>
+    expect(read).toHaveBeenLastCalledWith(
+      expect.objectContaining({ userInput: "/invite @bob" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  await settle();
+  expect(mentions.account.readMentionPeople).not.toHaveBeenCalled();
+});
 test("invite keeps outside-channel matches returned for this search only", async () => {
   const mentions = source();
   const read = mentions.account.readMentionPeople;
@@ -369,6 +405,7 @@ test("invite yields non-user arguments to command suggestions and ignores a late
   );
   const read = vi
     .fn<ComposerCommandSource["read"]>()
+    .mockResolvedValueOnce([])
     .mockResolvedValue([{ complete: "invite ~room", suggestion: "~room" }]);
   render(
     <Editor

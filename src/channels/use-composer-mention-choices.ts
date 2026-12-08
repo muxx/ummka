@@ -180,29 +180,32 @@ export function useComposerMentionChoices({
               : rows,
         }));
     }
-    const timer = window.setTimeout(() => {
-      void read(
-        () => account.readMentionPeople(teamId, channel.id, prefix, signal),
-        setPeople,
-        { users: [], outOfChannel: [] },
-        scope.recipientQuery === null ? mergeRefinedMembers : undefined,
-      );
-      void read(
-        () =>
-          policy.canMentionGroups
-            ? readSuggestedMentionGroups(
-                account,
-                channel,
-                team,
-                prefix,
-                policy,
-                signal,
-              )
-            : Promise.resolve([]),
-        setGroups,
-        [],
-      );
-    }, delay);
+    const timer = window.setTimeout(
+      () => {
+        void read(
+          () => account.readMentionPeople(teamId, channel.id, prefix, signal),
+          setPeople,
+          { users: [], outOfChannel: [] },
+          scope.recipientQuery === null ? mergeRefinedMembers : undefined,
+        );
+        void read(
+          () =>
+            policy.canMentionGroups
+              ? readSuggestedMentionGroups(
+                  account,
+                  channel,
+                  team,
+                  prefix,
+                  policy,
+                  signal,
+                )
+              : Promise.resolve([]),
+          setGroups,
+          [],
+        );
+      },
+      scope.recipientQuery === null ? delay : 0,
+    );
     return () => {
       window.clearTimeout(timer);
       controller.abort();
