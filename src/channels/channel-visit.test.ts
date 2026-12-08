@@ -524,6 +524,37 @@ test("signed posts use the account, membership event and webhook origin to renew
   }
 });
 
+test("a remote manual unread withdraws a failed automatic visit and its old retry", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = {
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn(),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(() =>
+    useChannelVisit(account, "team", "A", true, true, vi.fn(), false),
+  );
+  try {
+    await act(async () => {});
+    account.recordChannelVisit.mockRejectedValueOnce(new Error("network"));
+    await act(async () => {
+      hook.result.current.awaitPost("A", "post");
+      hook.result.current.confirmPosts([receivedPost("post")], "me");
+    });
+    const retry = hook.result.current.retry;
+    expect(retry).toBeTypeOf("function");
+    await act(async () => hook.result.current.remoteUnread("A", 99));
+    expect(hook.result.current.retry).toBeNull();
+    account.recordChannelVisit.mockClear();
+    await act(async () => retry?.());
+    expect(account.recordChannelVisit).not.toHaveBeenCalled();
+  } finally {
+    hook.unmount();
+    focus.mockRestore();
+  }
+});
+
 test("only a later confirmed view of the same channel releases its remote manual unread", async () => {
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = {

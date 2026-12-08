@@ -476,8 +476,11 @@ export function useChannelVisit(
     failed.channel === channel &&
     channel &&
     online &&
-    focused
+    focused &&
+    !scope.remoteUnread &&
+    !scope.held
       ? () => {
+          if (!canViewPost(channel)) return;
           queue.select(teamId, null, online, receive);
           queue.select(teamId, channel, online, receive);
           setFailed(null);
@@ -552,6 +555,7 @@ export function useChannelVisit(
       if (current.current !== scope || channel !== channelId) return;
       scope.awaitingPost = null;
       scope.remoteUnread = { at: lastViewedAt };
+      setFailed(null);
       if (queue.intended === teamId + "/" + channelId)
         queue.select(teamId, null, connected.current, receive);
     },

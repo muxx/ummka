@@ -91,10 +91,20 @@ struct Address {
     user_id: Value,
     #[serde(default)]
     root_id: String,
-    #[serde(default)]
-    props: Value,
     #[serde(default, rename = "type")]
     post_type: String,
+}
+
+#[derive(Default, Deserialize)]
+struct VisitProps {
+    from_webhook: Option<String>,
+    #[serde(rename = "addedUserId")]
+    added_user_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PostVisitFields {
+    props: Option<VisitProps>,
 }
 
 fn malformed() -> EventConnectionError {
@@ -118,6 +128,30 @@ impl ServerEvent {
             image: file_flag(self.data.get("image")),
             other_file: file_flag(self.data.get("otherFile")),
         }
+    }
+
+    fn visit_post(&self, post: &Address, account_user: &str) -> Option<VisitPost> {
+        let own = post.user_id.as_str() == Some(account_user);
+        let system = post.post_type.starts_with("system_");
+        if !own && !system {
+            return None;
+        }
+        // Only these two decisions depend on props. Optional hints do not
+        // participate in validating the address for ordered history.
+        let props = if (own && !system) || post.post_type == "system_add_to_channel" {
+            self.decode_object::<PostVisitFields>("post")
+                .ok()?
+                .props
+                .unwrap_or_default()
+        } else {
+            VisitProps::default()
+        };
+        Some(VisitPost {
+            own,
+            post_type: post.post_type.clone(),
+            from_webhook: props.from_webhook.as_deref() == Some("true"),
+            added_self: props.added_user_id.as_deref() == Some(account_user),
+        })
     }
 
     pub fn channel_post_change(
@@ -157,18 +191,11 @@ impl ServerEvent {
             return Err(malformed());
         }
         let created = kind == PostChangeKind::Created;
-        let own = post.user_id.as_str() == Some(account_user);
-        // An ordinary peer post needs no extra facts. Its address still waits
-        // for the signed history row before the workspace may acknowledge it.
-        let visit =
-            (created && (own || post.post_type.starts_with("system_"))).then(|| VisitPost {
-                own,
-                post_type: post.post_type,
-                from_webhook: post.props.get("from_webhook").and_then(Value::as_str)
-                    == Some("true"),
-                added_self: post.props.get("addedUserId").and_then(Value::as_str)
-                    == Some(account_user),
-            });
+        let visit = if created {
+            self.visit_post(&post, account_user)
+        } else {
+            None
+        };
         Ok(Some(ChannelPostChange {
             visit,
             kind,
@@ -446,6 +473,15 @@ mod tests {
             value["notification"],
             json!({"image":false,"otherFile":false})
         );
+    }
+
+    #[test]
+    fn unavailable_optional_visit_details_still_deliver_an_own_post_for_signed_history() {
+        let post = json!({"id":POST,"channel_id":CHANNEL,"user_id":USER,"props":"unknown"});
+        let event = frame("posted", post, json!({"channel_id":CHANNEL}));
+        let change = event.channel_post_change(USER).unwrap().unwrap();
+        assert_eq!(change.post_id, POST);
+        assert!(change.visit.is_none());
     }
 
     #[test]
