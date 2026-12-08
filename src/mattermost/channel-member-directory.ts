@@ -87,7 +87,8 @@ async function readChannelProfiles(
       : profiles,
     ids,
     nextPage,
-    nextCursor: nextPage !== null ? profiles.at(-1)?.id : undefined,
+    nextCursor:
+      nextPage !== null ? profiles[profiles.length - 1].id : undefined,
   };
 }
 

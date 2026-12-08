@@ -39,13 +39,22 @@ const membership = (n: number) => ({
   roles: "channel_user",
   scheme_admin: n === 2,
 });
+async function withoutArrayAt<T>(operation: () => Promise<T>) {
+  const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, "at");
+  Reflect.deleteProperty(Array.prototype, "at");
+  try {
+    return await operation();
+  } finally {
+    if (descriptor) Object.defineProperty(Array.prototype, "at", descriptor);
+  }
+}
+
 test("uses server order and confirmed channel membership, paging from the original page length", async () => {
   const all = Array.from({ length: 100 }, (_, i) => profile(i));
   const { api, fetchApi } = config(all, [membership(2), membership(0)]);
-  const result = await readChannelMemberDirectory(api, channel, {
-    kind: "page",
-    page: 4,
-  });
+  const result = await withoutArrayAt(() =>
+    readChannelMemberDirectory(api, channel, { kind: "page", page: 4 }),
+  );
   expect(result.nextPage).toBe(5);
   expect(result.members.map((m) => [m.profile.id, m.schemeAdmin])).toEqual([
     [id(0), false],
@@ -117,10 +126,9 @@ test("filters profiles without active status and applies the exact channel's gro
   ];
   const { api, fetchApi } = config(full, []);
   const team = id(4);
-  const result = await readChannelMemberCandidates(api, team, channel, {
-    kind: "page",
-    page: 0,
-  });
+  const result = await withoutArrayAt(() =>
+    readChannelMemberCandidates(api, team, channel, { kind: "page", page: 0 }),
+  );
   expect(result.profiles.map(({ id }) => id)).toEqual(
     active.map(({ id }) => id),
   );
