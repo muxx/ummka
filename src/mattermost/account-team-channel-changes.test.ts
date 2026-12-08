@@ -212,7 +212,6 @@ test.each([
 test.each([
   () => Response.json({ ...channel, type: "O" }),
   () => Response.json({ ...channel, id: otherId }),
-  () => Response.json({ ...channel, team_id: otherId }),
   () => {
     throw "network";
   },
@@ -229,6 +228,21 @@ test.each([
     expect(writes.map(({ method }) => method)).toEqual(["GET", "PUT"]);
   },
 );
+
+test("reports a signed conversion after the same channel moved to another team", async () => {
+  const writes = fixture(({ method }) =>
+    Response.json(
+      method === "GET" ? openPrivacyChannel : { ...channel, team_id: otherId },
+    ),
+  );
+  const account = await openAccountRestConnection(server, user);
+  await expect(account.makeTeamChannelPrivate(target)).resolves.toEqual({
+    kind: "moved",
+    channelId,
+    teamId: otherId,
+  });
+  expect(writes.map(({ method }) => method)).toEqual(["GET", "PUT"]);
+});
 
 test.each([
   ["wrong creation status", "create", () => Response.json(channel)],

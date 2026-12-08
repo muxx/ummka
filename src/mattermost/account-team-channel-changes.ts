@@ -160,21 +160,31 @@ export function accountTeamChannelChanges(
           if (current.kind === "P")
             return { kind: "applied", channelId } as const;
           if (current.kind !== "O") return { kind: "unconfirmed" } as const;
-          return confirmChannelChange(
+          let confirmedTeam = teamId;
+          const receipt = await confirmChannelChange(
             () =>
               api.updateChannelPrivacyRaw(
                 { channelId, updateChannelPrivacyRequest: { privacy: "P" } },
                 { signal: active },
               ),
             200,
-            (channel) =>
-              activeTeamChannel(channel, teamId) &&
-              channel.id === channelId &&
-              channel.type === "P"
-                ? channelId
-                : undefined,
+            (channel) => {
+              const actualTeam = channel?.teamId;
+              if (
+                !isMattermostId(actualTeam) ||
+                !activeTeamChannel(channel, actualTeam) ||
+                channel.id !== channelId ||
+                channel.type !== "P"
+              )
+                return;
+              confirmedTeam = actualTeam;
+              return channelId;
+            },
             active,
           );
+          return receipt.kind === "applied" && confirmedTeam !== teamId
+            ? ({ kind: "moved", channelId, teamId: confirmedTeam } as const)
+            : receipt;
         } catch (error) {
           active.throwIfAborted();
           return mutationFailure(error);
