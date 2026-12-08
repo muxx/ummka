@@ -380,6 +380,51 @@ test("arrival cannot renew a background, manually unread, or departed channel", 
   }
 });
 
+test.each(["deletion", "a newer arrival"])(
+  "%s withdraws a confirmed view before dispatch",
+  async (cause) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    let release!: () => void;
+    const first = new Promise<null>((resolve) => {
+      release = () => resolve(null);
+    });
+    const account = {
+      recordChannelVisit: vi
+        .fn()
+        .mockResolvedValue(null)
+        .mockReturnValueOnce(first),
+      recordChannelUnread: vi.fn(),
+      readTeamSidebar: vi.fn(),
+      checkChannelMember: vi.fn(),
+    };
+    const hook = renderHook(() =>
+      useChannelVisit(account, "team", "A", true, true, vi.fn()),
+    );
+    try {
+      await vi.waitFor(() =>
+        expect(account.recordChannelVisit).toHaveBeenCalledOnce(),
+      );
+      const visit = hook.result.current;
+      visit.awaitPost("A", "first");
+      visit.confirmPosts([{ id: "first", kind: "save" }]);
+      if (cause === "deletion") visit.cancelPost("A", "first");
+      else visit.awaitPost("A", "newer");
+      await act(async () => {
+        release();
+        await channelVisitsFor(account).afterPending(async () => {});
+      });
+      expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+        "team",
+        "A",
+      );
+    } finally {
+      release();
+      hook.unmount();
+      focus.mockRestore();
+    }
+  },
+);
+
 test("only a later confirmed view of the same channel releases its remote manual unread", async () => {
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = {

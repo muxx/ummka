@@ -100,7 +100,7 @@ async fn fixture() -> (WindowSink, TypingSlot, Arc<Mutex<Vec<Value>>>) {
         Ok(())
     });
     let sink = WindowSink {
-        live_activity: false,
+        live_activity: None,
         started: Instant::now(),
         account,
         sessions,
@@ -470,8 +470,7 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
             .unwrap()
     })
     .collect();
-    let activity = packets.lock().unwrap().pop().unwrap();
-    assert_eq!(activity["notice"]["post"], json!({"kind":"created","postId":post,"rootId":first_root,"channelId":channel}));
+    assert_eq!(packets.lock().unwrap().len(), 1, "plain history readers only receive ordered posts");
     let mut applying = std::pin::pin!(sink.apply(addresses));
     for (index, mut notice) in [
         json!({"kind":"typing","channelId":channel,"userId":user,"rootId":null}),
@@ -557,7 +556,7 @@ async fn disabling_a_replay_before_pong_retires_the_published_reader() {
 #[tokio::test]
 async fn live_projection_keeps_history_and_follow_addresses_for_ordered_application() {
     let (mut sink, _, packets) = fixture().await;
-    sink.live_activity = true;
+    sink.live_activity = Some(ActivityMode::Workspace);
     packets.lock().unwrap().clear();
     let channel = "c".repeat(26);
     let root = "r".repeat(26);
@@ -606,8 +605,8 @@ async fn personal_channel_marks_reach_both_readers_before_ordered_reconciliation
     let user = "u".repeat(26);
     let channel = "c".repeat(26);
     let post = "p".repeat(26);
-    for direct_mobile in [false, true] {
-        sink.live_activity = direct_mobile;
+    for mode in [ActivityMode::ChannelVisits, ActivityMode::Workspace] {
+        sink.live_activity = Some(mode);
         packets.lock().unwrap().clear();
         let unread = |recipient: &str| {
             frame(

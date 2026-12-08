@@ -2019,7 +2019,11 @@ export async function openAccountRestConnection(
               if (!active) incomingTyping.clear();
             },
             postedAck,
-            isAndroid && viewChannel !== undefined,
+            viewChannel
+              ? isAndroid
+                ? "workspace"
+                : "channelVisits"
+              : undefined,
           ),
         ),
       ).finally(() =>

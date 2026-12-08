@@ -356,7 +356,7 @@ function shareAccountEvents(
           reader = value;
           view?.[4]?.(value);
         },
-        undefined,
+        () => view?.[5]?.() ?? null,
         true,
       )
       .catch((error: unknown) => {

@@ -133,7 +133,7 @@ export function channelVisitQueue(account: View) {
       channel: string | null,
       online: boolean,
       receipt: Receipt,
-      reason: "selection" | "newPost" = "selection",
+      consumeConfirmedPost?: () => boolean,
     ) {
       const target = channel === null ? null : teamId + "/" + channel;
       if (!online) {
@@ -143,7 +143,7 @@ export function channelVisitQueue(account: View) {
         intended = null;
         return;
       }
-      if (reason === "newPost") {
+      if (consumeConfirmedPost) {
         // A delivery can complete after navigation or a manual unread.
         if (!channel || (intended !== null && intended !== target)) return;
       } else if (intended === target && (channel !== null || active === null)) {
@@ -157,6 +157,7 @@ export function channelVisitQueue(account: View) {
         async () => {
           if (generation !== request || (channel === null && active === null))
             return;
+          if (consumeConfirmedPost && !consumeConfirmedPost()) return;
           // A lost response can still have changed the server's active channel.
           if (channel !== null) active = channel;
           try {
@@ -480,9 +481,15 @@ export function useChannelVisit(
             row.id === expected && row.kind === "save" && !row.cachedProjection,
         )
       ) {
-        scope.awaitingPost = null;
-        if (channel && canViewPost(channel))
-          queue.select(teamId, channel, true, receive, "newPost");
+        if (!channel || !canViewPost(channel)) {
+          scope.awaitingPost = null;
+          return;
+        }
+        queue.select(teamId, channel, true, receive, () => {
+          if (scope.awaitingPost !== expected) return false;
+          scope.awaitingPost = null;
+          return canViewPost(channel);
+        });
       }
     },
     markUnread,

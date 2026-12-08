@@ -558,8 +558,15 @@ enum Address {
     Reconcile,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ActivityMode {
+    ChannelVisits,
+    Workspace,
+}
+
 struct WindowSink {
-    live_activity: bool,
+    live_activity: Option<ActivityMode>,
     started: Instant,
     account: Account,
     sessions: AccountSessions,
@@ -707,7 +714,7 @@ impl crate::realtime::EventConsumer for WindowSink {
             return Ok(Some(Address::Reconcile));
         }
         if let Some(change) = event.followed_thread_change(self.account.user_id())? {
-            if self.live_activity {
+            if self.live_activity == Some(ActivityMode::Workspace) {
                 self.workspace_activity(WorkspaceActivity::FollowedThreadsChanged {
                     change: change.clone(),
                 })?;
@@ -774,10 +781,12 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(change) = event.own_read_change(self.account.user_id())? {
             // Both the pooled desktop reader and the direct mobile reader can
             // have an earlier history receipt in flight when the user marks unread.
-            if matches!(
-                change,
-                OwnReadChange::ChannelUnread { .. } | OwnReadChange::ChannelViews { .. }
-            ) {
+            if self.live_activity.is_some()
+                && matches!(
+                    change,
+                    OwnReadChange::ChannelUnread { .. } | OwnReadChange::ChannelViews { .. }
+                )
+            {
                 self.workspace_activity(WorkspaceActivity::ChannelReadIntent {
                     change: change.clone(),
                 })?;
@@ -823,16 +832,17 @@ impl crate::realtime::EventConsumer for WindowSink {
             )));
         }
         use crate::realtime::PostChangeKind;
-        if change.kind != PostChangeKind::Edited {
+        if self.live_activity.is_some() && change.kind != PostChangeKind::Edited {
+            let workspace = self.live_activity == Some(ActivityMode::Workspace);
             // The desktop pool derives sidebar activity from its ordered post batch.
             // Both readers report the address immediately to the open channel.
             self.workspace_activity(WorkspaceActivity::PostActivity {
-                channel_ids: if self.live_activity && change.kind == PostChangeKind::Created {
+                channel_ids: if workspace && change.kind == PostChangeKind::Created {
                     vec![change.channel_id.clone()]
                 } else {
                     Vec::new()
                 },
-                deleted_reply: self.live_activity
+                deleted_reply: workspace
                     && change.kind == PostChangeKind::Deleted
                     && change.root_id.is_some(),
                 post: ActivityPost {
@@ -978,7 +988,7 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
     observer: String,
     events: Channel<EventPacket>,
     posted_ack: Option<bool>,
-    live_activity: Option<bool>,
+    live_activity: Option<ActivityMode>,
 ) -> Result<(), ExchangeError> {
     let owner = session(&webview, rid)?;
     let active = owner
@@ -993,7 +1003,7 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
         .account()
         .ok_or(ExchangeError::InvalidExchangeState)?;
     let sink = WindowSink {
-        live_activity: live_activity == Some(true),
+        live_activity,
         started: Instant::now(),
         account: account.clone(),
         sessions: webview.state::<AccountSessions>().inner().clone(),

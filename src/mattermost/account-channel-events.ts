@@ -172,6 +172,8 @@ type Packet =
         | { kind: "policyChanged"; freshQueue?: boolean };
       policyGeneration?: number;
     };
+type ActivityMode = "channelVisits" | "workspace";
+
 type Apply = (
   notice: ChannelEventNotice,
   attemptSignal: AbortSignal,
@@ -196,7 +198,7 @@ async function observe(
   onAudience?: (change: ChannelAudienceChange, revision: number) => void,
   onReader?: (active: boolean) => void,
   postedAck?: boolean,
-  liveActivity?: boolean,
+  liveActivity?: ActivityMode,
 ) {
   if (signal.aborted) return;
   let active = available();
@@ -348,7 +350,10 @@ async function observe(
               ? notice.receiptId
               : undefined;
           if (
-            !(liveActivity && notice.kind === "followedThreadsChanged") &&
+            !(
+              liveActivity === "workspace" &&
+              notice.kind === "followedThreadsChanged"
+            ) &&
             (receiptId === undefined || !reminderReceipts.has(receiptId))
           ) {
             await apply(
@@ -358,7 +363,7 @@ async function observe(
                     ageMs:
                       notice.ageMs + Math.trunc(performance.now() - receivedAt),
                   }
-                : liveActivity && notice.kind === "posts"
+                : liveActivity === "workspace" && notice.kind === "posts"
                   ? { ...notice, activityDelivered: true }
                   : notice,
               delivery,
@@ -428,7 +433,7 @@ export function accountChannelEvents(rid: number) {
     onAudience?: (change: ChannelAudienceChange) => void,
     onReader?: (active: boolean) => void,
     postedAck?: boolean,
-    liveActivity?: boolean,
+    liveActivity?: ActivityMode,
   ): Promise<void> {
     if (signal.aborted) return Promise.resolve();
     const previous = current;

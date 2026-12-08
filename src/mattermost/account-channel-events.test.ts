@@ -58,10 +58,10 @@ test("decoded Android activity reaches the workspace while history keeps its nat
     if (op === "prepare_channel_observer") return "observer";
     if (op === "run_channel_observer") {
       const stream = args as {
-        liveActivity: boolean;
+        liveActivity: string;
         events: { onmessage(packet: unknown): void };
       };
-      expect(stream.liveActivity).toBe(true);
+      expect(stream.liveActivity).toBe("workspace");
       started.resolve(stream.events.onmessage);
       return stopped.promise;
     }
@@ -93,7 +93,7 @@ test("decoded Android activity reaches the workspace while history keeps its nat
         undefined,
         undefined,
         undefined,
-        true,
+        "workspace",
       );
       return observed;
     },
