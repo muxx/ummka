@@ -166,14 +166,16 @@ test("placement keeps the suggestion available with or without room for the acti
   );
   measureFeedbackSafeArea(32);
   const suggestions = screen.getByRole("listbox", { name: "Suggestions" });
-  vi.spyOn(suggestions, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 65, 390, 141),
-  );
+  const suggestionBounds = vi
+    .spyOn(suggestions, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 65, 390, 141));
   const notice = screen.getByRole("complementary", { name: "Message link" });
   const retry = screen.getByRole("button", { name: "Retry" });
   const brief = screen.getByText("Couldn’t copy the link.");
-  vi.spyOn(brief, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 140, 52),
+  vi.spyOn(brief, "getBoundingClientRect").mockImplementation(() =>
+    viewport.hasAttribute("data-feedback-action-deferred")
+      ? new DOMRect(0, 0, 170, 31)
+      : new DOMRect(0, 0, 140, 52),
   );
   Object.defineProperty(notice, "scrollHeight", { value: 120 });
   Object.defineProperty(retry, "offsetHeight", { value: 44 });
@@ -192,6 +194,12 @@ test("placement keeps the suggestion available with or without room for the acti
   await waitFor(() =>
     expect(viewport.hasAttribute("data-feedback-action-deferred")).toBe(true),
   );
+  expect(viewport.hasAttribute("data-feedback-obscured")).toBe(true);
+
+  suggestionBounds.mockReturnValue(new DOMRect(0, 78, 390, 128));
+  fireEvent.scroll(suggestions);
+  expect(viewport.hasAttribute("data-feedback-action-deferred")).toBe(true);
+  expect(viewport.hasAttribute("data-feedback-obscured")).toBe(false);
 
   suggestions.remove();
   await waitFor(() =>

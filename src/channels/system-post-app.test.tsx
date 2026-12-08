@@ -1768,6 +1768,11 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
       await screen.findByText(/Couldn’t open the linked message/);
     }
     measureFeedbackSafeArea();
+    const notice = document.querySelector(
+      ".workspace-feedback[data-actionable]",
+    );
+    if (!notice) throw Error("Missing link feedback");
+    Object.defineProperty(notice, "scrollHeight", { value: 80 });
     fireEvent.click(opener[0]);
     await user.click(screen.getByRole("button", { name: "Copy link" }));
     const result = await screen.findByText("Message link copied.");
@@ -1783,14 +1788,10 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
       ).toBe("504px");
     });
     expect(viewport.hasAttribute("data-actionable-feedback")).toBe(false);
-    const notice = document.querySelector(
-      ".workspace-feedback[data-actionable]",
-    );
     const composer = document.querySelector(".channels-panes .draft-wrap");
     const confirmation = result.closest(".workspace-feedback");
-    if (!notice || !composer || !confirmation)
+    if (!composer || !confirmation)
       throw Error("Missing the composer or its feedback");
-    Object.defineProperty(notice, "scrollHeight", { value: 80 });
     Object.defineProperty(notice, "getBoundingClientRect", {
       value: () => new DOMRect(16, 8, 358, 64),
     });

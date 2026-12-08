@@ -3,7 +3,7 @@ import "./feedback-notice.css";
 
 type VerticalSpan = { top: number; bottom: number };
 const clearOf =
-  ".entry-bar, .entry-card :is(button, input:not([type=hidden]), select, textarea, a[href], label), .channels-panes .draft-wrap, .channels-panes .own-post-editor, .channels-panes .draft-command-popup";
+  ".entry-bar, .entry-card button, .entry-card input:not([type=hidden]), .entry-card select, .entry-card textarea, .entry-card a[href], .entry-card label, .channels-panes .draft-wrap, .channels-panes .own-post-editor, .channels-panes .draft-command-popup";
 const deferredAttribute = "data-feedback-obscured";
 const actionDeferredAttribute = "data-feedback-action-deferred";
 
@@ -21,13 +21,10 @@ export function useFeedbackDeferral() {
   );
 }
 
-function feedbackGap(
+function feedbackGaps(
   controls: Set<Element>,
   safeArea: VerticalSpan,
   viewportHeight: number,
-  actionHeight: number,
-  actionTarget: number,
-  briefHeight: number,
 ) {
   const occupied: VerticalSpan[] = [];
   for (const control of controls) {
@@ -66,26 +63,10 @@ function feedbackGap(
     bottom = Math.min(bottom, span.top);
   }
   gaps.push({ top: safeArea.top, bottom });
-
-  const height = ({ top, bottom }: VerticalSpan) => bottom - top;
-  const largest = gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
-  const actionDeferred = actionTarget > height(largest);
-  const briefDeferred = briefHeight > height(largest);
-  const showAction = Boolean(actionHeight && !actionDeferred);
-  const showBrief = Boolean(briefHeight && !briefDeferred);
-  // Give the full message room when possible. A short gap still shows a full button.
-  const action = showAction
-    ? Math.max(actionTarget, Math.min(actionHeight, viewportHeight * 0.45))
-    : 0;
-  const briefSpace = showBrief ? briefHeight + (showAction ? 4 : 0) : 0;
-  const gap = gaps.find((gap) => height(gap) >= action + briefSpace) ?? largest;
-  const paired =
-    showAction &&
-    showBrief &&
-    height(gap) < Math.max(44, actionTarget) + briefSpace;
-  return { gap, paired, briefSpace, briefDeferred, actionDeferred };
+  return gaps;
 }
 
+const height = ({ top, bottom }: VerticalSpan) => bottom - top;
 const layouts = new WeakMap<Document, ReturnType<typeof windowFeedback>>();
 
 function windowFeedback(document: Document) {
@@ -134,7 +115,6 @@ function windowFeedback(document: Document) {
       ?.getBoundingClientRect();
     const entryTop = entryBar?.height ? entryBar.bottom : 0;
     root.style.setProperty("--feedback-entry-top", `${entryTop}px`);
-    const briefHeight = brief?.getBoundingClientRect().height ?? 0;
     const target = Math.max(
       0,
       ...Array.from(
@@ -142,15 +122,29 @@ function windowFeedback(document: Document) {
         (button) => button.offsetHeight,
       ),
     );
-    const { gap, paired, briefSpace, briefDeferred, actionDeferred } =
-      feedbackGap(
-        controls,
-        { top: Math.max(safeBounds.top, entryTop), bottom: safeBounds.bottom },
-        viewport,
-        action?.scrollHeight ?? 0,
-        target,
-        briefHeight,
-      );
+    const gaps = feedbackGaps(
+      controls,
+      { top: Math.max(safeBounds.top, entryTop), bottom: safeBounds.bottom },
+      viewport,
+    );
+    const largest = gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
+    const actionDeferred = target > height(largest);
+    root.toggleAttribute(actionDeferredAttribute, actionDeferred);
+    // Measure brief feedback at its full width when the action cannot fit.
+    const briefHeight = brief?.getBoundingClientRect().height ?? 0;
+    const briefDeferred = briefHeight > height(largest);
+    const actionHeight =
+      action && !actionDeferred
+        ? Math.max(target, Math.min(action.scrollHeight, viewport * 0.45))
+        : 0;
+    const briefSpace =
+      briefHeight && !briefDeferred ? briefHeight + (actionHeight ? 4 : 0) : 0;
+    const gap =
+      gaps.find((gap) => height(gap) >= actionHeight + briefSpace) ?? largest;
+    const paired =
+      actionHeight &&
+      briefSpace &&
+      height(gap) < Math.max(44, target) + briefSpace;
     root.style.setProperty(
       "--feedback-brief-height",
       `${briefDeferred ? 0 : briefHeight}px`,
@@ -158,7 +152,6 @@ function windowFeedback(document: Document) {
     root.style.setProperty("--feedback-inset", `${viewport - gap.bottom}px`);
     root.style.setProperty("--feedback-top", `${gap.top}px`);
     root.toggleAttribute(deferredAttribute, briefDeferred);
-    root.toggleAttribute(actionDeferredAttribute, actionDeferred);
     if (paired) root.setAttribute("data-paired-feedback", "");
     else root.removeAttribute("data-paired-feedback");
     if (action && !actionDeferred) {
