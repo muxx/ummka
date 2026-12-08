@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readTeamMemberDirectory } from "../../../src/mattermost/team-member-directory.ts";
 import {
   type Configuration,
   ResponseError,
   TeamsApi,
   type UpdateTeamMemberSchemeRolesOperationRequest,
+  UsersApi,
 } from "../../../vendor/mattermost/index.js";
 
 export async function checkTeamMemberRoles(
@@ -92,6 +94,37 @@ export async function checkTeamMemberRoles(
     await ordinary.getTeamMembersByIds({ teamId, requestBody: [outsideId] }),
     [],
   );
+  const roster = await readTeamMemberDirectory(member, teamId, {
+    kind: "page",
+    page: 0,
+  });
+  assert.equal(roster.nextPage, null);
+  const knownAdmin = { kind: "known", schemeAdmin: true, schemeGuest: false };
+  const expectedAdminRole =
+    version === "10.10.1" ? knownAdmin : { kind: "hidden" };
+  const adminRow = roster.members.find(({ profile }) => profile.id === adminId);
+  assert.ok(adminRow);
+  assert.deepEqual(adminRow.role, expectedAdminRole);
+  assert.deepEqual(
+    roster.members.find(({ profile }) => profile.id === userId)?.role,
+    { kind: "known", schemeAdmin: false, schemeGuest: false },
+  );
+  assert.equal(roster.members.length, 2);
+  const search = await readTeamMemberDirectory(member, teamId, {
+    kind: "search",
+    term: adminRow.profile.username,
+  });
+  assert.deepEqual(
+    search.members.map(({ profile, role }) => [profile.id, role]),
+    [[adminId, expectedAdminRole]],
+  );
+  const outside = await new UsersApi(admin).getUser({ userId: outsideId });
+  assert.ok(outside.username);
+  const outsideSearch = await readTeamMemberDirectory(member, teamId, {
+    kind: "search",
+    term: outside.username,
+  });
+  assert.equal(outsideSearch.members.length, 0);
   const target = (
     admin: boolean,
   ): UpdateTeamMemberSchemeRolesOperationRequest => ({
@@ -146,6 +179,6 @@ export async function checkTeamMemberRoles(
     );
   }
   console.log(
-    `Mattermost ${version} verified exact and batch team membership reads, permitted promotion and demotion, and denial without a role change.`,
+    `Mattermost ${version} verified exact and batch team membership reads, scoped roster and search with version-specific role visibility, permitted promotion and demotion, and denial without a role change.`,
   );
 }

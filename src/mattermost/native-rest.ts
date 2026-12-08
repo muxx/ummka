@@ -313,6 +313,10 @@ import { storedConversationVisibility } from "./stored-conversation-visibility.t
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
+  readTeamMemberDirectory,
+  type TeamMemberQuery,
+} from "./team-member-directory.ts";
+import {
   type ChannelMemberObservation,
   type ChannelVisitReceipt,
   channelReadReceipt,
@@ -3032,6 +3036,25 @@ export async function openAccountRestConnection(
               refreshAccountProfiles({ ids }, active, fetchProfiles),
             observeAliases,
           ),
+        signal,
+      );
+    },
+    readTeamMemberDirectory(
+      teamId: string,
+      query: TeamMemberQuery,
+      signal?: AbortSignal,
+    ) {
+      const read = (active: AbortSignal) =>
+        readStatusPeople(
+          () => readTeamMemberDirectory(config, teamId, query, active),
+          ({ members }) => members.map(({ profile }) => profile),
+          active,
+        );
+      return readWhileOpen(
+        () =>
+          signal
+            ? withAbortSignals([signal, accountLifetime.signal], read)
+            : read(accountLifetime.signal),
         signal,
       );
     },
