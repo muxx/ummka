@@ -34,7 +34,7 @@
   display: block;
   white-space: normal;
   overflow: visible;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 @media (hover: hover) {
   .collection-result:not([data-current]):not([data-disabled]):hover {

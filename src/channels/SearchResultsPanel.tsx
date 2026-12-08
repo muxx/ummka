@@ -96,6 +96,7 @@ export function SearchResultsPanel({
   language,
   edit,
   editButton,
+  heading,
   dismiss,
   channelName,
   readFile,
@@ -107,6 +108,7 @@ export function SearchResultsPanel({
   fold,
   place,
 }: {
+  heading: RefObject<HTMLHeadingElement | null>;
   fold: () => void;
   place: RefObject<
     | (() => {
@@ -167,7 +169,6 @@ export function SearchResultsPanel({
   const screen = useContext(SearchDrawerScreen);
   const text = searchCopy[language];
   const id = useId();
-  const heading = useRef<HTMLHeadingElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const retryControl = useRef<HTMLButtonElement>(null);
@@ -183,7 +184,7 @@ export function SearchResultsPanel({
         pane,
         opening.current.restore ? "back" : "forward",
       );
-  }, []);
+  }, [heading]);
   const lastRow = useRef("");
   function rememberRow(event: { target: EventTarget | null }) {
     const row =
@@ -277,7 +278,7 @@ export function SearchResultsPanel({
     } else {
       heading.current?.focus({ preventScroll: true });
     }
-  }, [editButton]);
+  }, [editButton, heading]);
   useLayoutEffect(() => {
     if (!retrying || pending) return;
     if (!issue && document.activeElement === retryControl.current)

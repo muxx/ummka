@@ -7003,7 +7003,7 @@ test("cached Markdown waits for the signed hashtag length on warm startup", asyn
 
 test("an authored hashtag stays one link when only part of it matches the previous search", async () => {
   const { account } = fixture();
-  account.readPostSearchPage.mockResolvedValueOnce({
+  account.readPostSearchPage.mockResolvedValue({
     items: [
       {
         id: root.id,
@@ -7027,6 +7027,21 @@ test("an authored hashtag stays one link when only part of it matches the previo
       terms: "#MoonRoadmap",
       page: 0,
     }),
+  );
+  const results = within(
+    await screen.findByRole("complementary", { name: /Search results/i }),
+  );
+  const same = await results.findByRole("link", { name: "#MoonRoadmap" });
+  same.focus();
+  expect(document.activeElement).toBe(same);
+  const requests = account.readPostSearchPage.mock.calls.length;
+  fireEvent.click(same);
+  await waitFor(() =>
+    expect(account.readPostSearchPage).toHaveBeenCalledTimes(requests + 1),
+  );
+  await results.findByRole("link", { name: "#MoonRoadmap" });
+  expect(document.activeElement).toBe(
+    results.getByRole("heading", { name: /Search results/i }),
   );
   expect(account.readPostAnchor).not.toHaveBeenCalled();
 });

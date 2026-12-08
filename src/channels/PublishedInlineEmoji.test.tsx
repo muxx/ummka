@@ -165,7 +165,7 @@ test("matches authored names and boundaries before decoding entities once", asyn
   }
 });
 
-test("keeps a matched emoji, rich styling and passive link labels inside a result button", async () => {
+test("keeps a matched emoji, rich styling and passive link labels in a message search row", async () => {
   const { container } = render(
     <SearchPostResult
       row={{
@@ -182,19 +182,19 @@ test("keeps a matched emoji, rich styling and passive link labels inside a resul
   );
   const button = container.querySelector("button");
   if (!button) throw Error("Missing search result button");
-  expect(button?.getAttribute("aria-label")).toBe(
+  const row = button.closest("li");
+  if (!row) throw Error("Missing message result row");
+  expect(button.getAttribute("aria-label")).toBe(
     "Status Guide :wave: · :wave:",
   );
-  expect(button?.querySelector("a")).toBeNull();
-  expect(
-    button?.querySelector(".search-result-excerpt strong")?.textContent,
-  ).toBe("Status");
+  expect(row.querySelector("a")).toBeNull();
+  expect(row.querySelector(".search-result-excerpt strong")?.textContent).toBe(
+    "Status",
+  );
   await waitFor(() => {
     expect(
-      [...button.querySelectorAll("mark")].map((node) => node.textContent),
+      [...row.querySelectorAll("mark")].map((node) => node.textContent),
     ).toEqual(["👋", "wave"]);
   });
-  expect(button?.querySelector("code mark, mark code")?.textContent).toBe(
-    "wave",
-  );
+  expect(row.querySelector("code mark, mark code")?.textContent).toBe("wave");
 });
