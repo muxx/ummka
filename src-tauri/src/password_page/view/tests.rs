@@ -203,11 +203,36 @@ fn maps_password_and_code_at_full_width_without_resizing() {
     window.show();
     context.block_on(async {
         until(|| window.is_mapped() && window.allocated_width() == 540).await;
-        for (appearance, desktop_theme, high_contrast) in [
-            (Appearance::Dark, "Raleigh", false),
-            (Appearance::Light, "Adwaita", false),
-            (Appearance::System, "Adwaita", false),
-            (Appearance::System, "HighContrast", true),
+        use LoginIdentifier::{Email, Ldap, Username};
+        for (appearance, desktop_theme, high_contrast, ids, purpose) in [
+            (
+                Appearance::Dark,
+                "Raleigh",
+                false,
+                vec![Email],
+                gtk::InputPurpose::Email,
+            ),
+            (
+                Appearance::Light,
+                "Adwaita",
+                false,
+                vec![Email, Username],
+                gtk::InputPurpose::Email,
+            ),
+            (
+                Appearance::System,
+                "Adwaita",
+                false,
+                vec![Username],
+                gtk::InputPurpose::FreeForm,
+            ),
+            (
+                Appearance::System,
+                "HighContrast",
+                true,
+                vec![Email, Ldap],
+                gtk::InputPurpose::FreeForm,
+            ),
         ] {
             let system_theme = matches!(appearance, Appearance::System);
             let settings = gtk::Settings::default().unwrap();
@@ -224,7 +249,7 @@ fn maps_password_and_code_at_full_width_without_resizing() {
                     site_name: "Test".into(),
                     login_label: "Email or username".into(),
                     language: Language::En,
-                    ldap_only: false,
+                    password_identifiers: ids,
                     appearance,
                     high_contrast,
                     keyboard_navigation: false,
@@ -234,6 +259,12 @@ fn maps_password_and_code_at_full_width_without_resizing() {
             )
             .ok()
             .unwrap();
+            assert_eq!(page.login.input_purpose(), purpose);
+            assert!(
+                page.login
+                    .input_hints()
+                    .contains(gtk::InputHints::NO_SPELLCHECK)
+            );
             // The preview package supplies the SVG decoder used by the GTK artwork.
             assert!(
                 gtk::gdk_pixbuf::Pixbuf::from_resource("/ummka/entry/lockup-small.svg").is_ok()

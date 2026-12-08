@@ -214,7 +214,7 @@ linux(
         highContrast: false,
         keyboardNavigation: false,
         language: "en",
-        ldapOnly: false,
+        passwordIdentifiers: ["email", "username"],
       },
       expect.any(Function),
     );
@@ -258,7 +258,33 @@ linux(
       expect(present).toHaveBeenLastCalledWith(
         expect.objectContaining({
           loginLabel: "Username or Employee number",
-          ldapOnly: false,
+          passwordIdentifiers: ["username", "ldap"],
+        }),
+        expect.any(Function),
+      ),
+    );
+  },
+);
+
+linux(
+  "Linux passes an email-only installation profile to the native form",
+  async () => {
+    const present = vi
+      .mocked(presentPasswordSignIn)
+      .mockResolvedValue({ status: "back", keyboard_navigation: false });
+    render(
+      <SignInMethods
+        profile={{ ...profile, passwordIdentifiers: ["email"] }}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email" }));
+    await waitFor(() =>
+      expect(present).toHaveBeenCalledWith(
+        expect.objectContaining({
+          loginLabel: "Email",
+          passwordIdentifiers: ["email"],
         }),
         expect.any(Function),
       ),

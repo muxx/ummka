@@ -209,9 +209,7 @@ export function SignInMethods({
             highContrast: window.matchMedia(
               "(forced-colors: active), (prefers-contrast: more)",
             ).matches,
-            ldapOnly:
-              profile.passwordIdentifiers.length === 1 &&
-              profile.passwordIdentifiers[0] === "ldap",
+            passwordIdentifiers: profile.passwordIdentifiers,
           },
           started,
         );

@@ -1,12 +1,15 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Appearance } from "../appearance/device";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { inspectInstallation } from "./inspect-installation";
 
 type Presentation = {
   serverUrl: string;
   siteName: string;
   loginLabel: string;
-  ldapOnly: boolean;
+  passwordIdentifiers: Awaited<
+    ReturnType<typeof inspectInstallation>
+  >["passwordIdentifiers"];
   appearance: Appearance;
   highContrast: boolean;
   keyboardNavigation: boolean;

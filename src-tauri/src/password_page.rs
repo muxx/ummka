@@ -50,6 +50,14 @@ pub(super) enum Appearance {
     Dark,
 }
 
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LoginIdentifier {
+    Email,
+    Username,
+    Ldap,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Presentation {
@@ -59,7 +67,7 @@ pub(super) struct Presentation {
     appearance: Appearance,
     high_contrast: bool,
     keyboard_navigation: bool,
-    ldap_only: bool,
+    password_identifiers: Vec<LoginIdentifier>,
     language: Language,
 }
 

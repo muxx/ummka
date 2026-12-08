@@ -1,4 +1,4 @@
-use super::{Appearance, Language, OpenError, Outcome, Presentation};
+use super::{Appearance, Language, LoginIdentifier, OpenError, Outcome, Presentation};
 use crate::authentication::{
     AuthError, Revocation, SignInError,
     form::{PasswordForm, PasswordFormError, PasswordResult, PasswordStage},
@@ -251,11 +251,16 @@ impl Page {
         panel.add(&error);
 
         let password_fields = GtkBox::new(Orientation::Vertical, 10);
-        let (login, login_error) = field(
-            &password_fields,
-            &p.login_label,
-            gtk::InputPurpose::FreeForm,
-        );
+        let identifiers = &p.password_identifiers;
+        let purpose = if identifiers.contains(&LoginIdentifier::Email)
+            && !identifiers.contains(&LoginIdentifier::Ldap)
+        {
+            gtk::InputPurpose::Email
+        } else {
+            gtk::InputPurpose::FreeForm
+        };
+        let (login, login_error) = field(&password_fields, &p.login_label, purpose);
+        login.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
         let (password, password_error) = field(
             &password_fields,
             lang.text("Password", "Пароль"),
@@ -336,7 +341,7 @@ impl Page {
             root,
             language: lang,
             form,
-            ldap_only: p.ldap_only,
+            ldap_only: matches!(identifiers.as_slice(), [LoginIdentifier::Ldap]),
             back,
             _focus_input: (keys, press),
             title,
