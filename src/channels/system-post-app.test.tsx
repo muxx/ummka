@@ -1785,7 +1785,28 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
       source === "system",
     );
     if (height) {
-      height.mockReturnValue(545);
+      const notice = document.querySelector(
+        ".workspace-feedback[data-overlay]",
+      );
+      const composer = document.querySelector(".channels-panes .draft-wrap");
+      const toolbar = composer?.querySelector(".draft-send-row");
+      const confirmation = result.closest(".workspace-feedback");
+      if (!notice || !composer || !toolbar || !confirmation)
+        throw Error("Missing the composer or its feedback");
+      Object.defineProperty(notice, "scrollHeight", { value: 80 });
+      Object.defineProperty(notice, "getBoundingClientRect", {
+        value: () => new DOMRect(16, 8, 358, 64),
+      });
+      Object.defineProperty(composer, "getBoundingClientRect", {
+        value: () => new DOMRect(12, 88, 366, 235),
+      });
+      Object.defineProperty(toolbar, "getBoundingClientRect", {
+        value: () => new DOMRect(12, 265, 366, 58),
+      });
+      Object.defineProperty(confirmation, "getBoundingClientRect", {
+        value: () => new DOMRect(110, 288, 170, 31),
+      });
+      height.mockReturnValue(335);
       fireEvent.scroll(
         screen.getByRole("region", { name: "Channel messages" }),
       );
@@ -1793,6 +1814,15 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
       expect(
         viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
       ).toBe("0px");
+      const bottom =
+        335 -
+        Number.parseFloat(
+          viewport.style.getPropertyValue("--separate-feedback-inset"),
+        );
+      expect(bottom).toBeLessThan(toolbar.getBoundingClientRect().top);
+      expect(bottom - 31).toBeGreaterThan(
+        notice.getBoundingClientRect().bottom,
+      );
       expect(
         screen.getByRole("button", { name: "Don’t open this link" }),
       ).toBeTruthy();

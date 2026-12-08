@@ -761,19 +761,28 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
       document.elementFromPoint(left + width / 2, top + height / 2),
     );
   }
-  if (
-    inlineNotice.getBoundingClientRect().bottom >
-      composer.getBoundingClientRect().top ||
-    workspaceBottoms().join() !== workspaceBeforeInlineNotice ||
-    !reachable(editor) ||
-    !reachable(formatting) ||
-    !reachable(inlineDismiss) ||
-    (matchMedia("(any-pointer: coarse)").matches &&
-      inlineDismiss.getBoundingClientRect().height < 44)
-  )
-    throw Error(
-      "The inline link error blocked the reply composer or its actions",
-    );
+  await waitFor(() => {
+    const noticeBottom = inlineNotice.getBoundingClientRect().bottom;
+    const composerTop = composer.getBoundingClientRect().top;
+    const before = workspaceBeforeInlineNotice;
+    const after = workspaceBottoms().join();
+    const editorReachable = reachable(editor);
+    const formattingReachable = reachable(formatting);
+    const dismissReachable = reachable(inlineDismiss);
+    const coarse = matchMedia("(any-pointer: coarse)").matches;
+    const dismissHeight = inlineDismiss.getBoundingClientRect().height;
+    if (
+      noticeBottom > composerTop ||
+      before !== after ||
+      !editorReachable ||
+      !formattingReachable ||
+      !dismissReachable ||
+      (coarse && dismissHeight < 44)
+    )
+      throw Error(
+        `Inline link error: notice bottom ${noticeBottom}, composer top ${composerTop}, workspace ${before} → ${after}, reachable editor=${editorReachable} formatting=${formattingReachable} dismiss=${dismissReachable}, dismiss height=${dismissHeight} coarse=${coarse}`,
+      );
+  });
   const setValue = Object.getOwnPropertyDescriptor(
     HTMLTextAreaElement.prototype,
     "value",

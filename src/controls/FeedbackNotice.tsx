@@ -3,13 +3,11 @@ import "./feedback-notice.css";
 
 type VerticalSpan = { top: number; bottom: number };
 
-function feedbackGap(
-  notice: HTMLElement,
-  controls: Set<Element>,
-  briefSpace: number,
+function feedbackGaps(
+  controls: Iterable<Element>,
+  viewportBottom: number,
+  clearance: number,
 ) {
-  const document = notice.ownerDocument;
-  const viewportBottom = document.documentElement.clientHeight;
   const occupied: VerticalSpan[] = [];
   for (const control of controls) {
     const rect = control.getBoundingClientRect();
@@ -28,7 +26,10 @@ function feedbackGap(
       bottom = Math.min(bottom, edge.bottom);
     }
     if (top < bottom)
-      occupied.push({ top: Math.max(8, top - 8), bottom: bottom + 8 });
+      occupied.push({
+        top: Math.max(8, top - clearance),
+        bottom: bottom + clearance,
+      });
   }
   occupied.sort((a, b) => b.bottom - a.bottom);
 
@@ -39,11 +40,23 @@ function feedbackGap(
     bottom = Math.min(bottom, span.top);
   }
   gaps.push({ top: 8, bottom });
+  return gaps;
+}
 
+const height = ({ top, bottom }: VerticalSpan) => bottom - top;
+const largestGap = (gaps: VerticalSpan[]) =>
+  gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
+
+function feedbackGap(
+  notice: HTMLElement,
+  controls: Set<Element>,
+  briefSpace: number,
+) {
+  const viewportBottom = notice.ownerDocument.documentElement.clientHeight;
+  const gaps = feedbackGaps(controls, viewportBottom, 8);
   // Prefer the lowest gap that fits. The notice can scroll in a shorter gap.
-  const height = ({ top, bottom }: VerticalSpan) => bottom - top;
   const desired = Math.min(notice.scrollHeight, viewportBottom * 0.45);
-  const largest = gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
+  const largest = largestGap(gaps);
   const stack =
     gaps.find((gap) => height(gap) >= desired + briefSpace) ?? largest;
   const shared =
@@ -52,6 +65,31 @@ function feedbackGap(
     ? stack
     : (gaps.find((gap) => height(gap) >= desired) ?? largest);
   return { inset: viewportBottom - chosen.bottom, top: chosen.top, shared };
+}
+
+function briefInset(
+  notice: HTMLElement,
+  controls: Set<Element>,
+  briefHeight: number,
+) {
+  const viewportBottom = notice.ownerDocument.documentElement.clientHeight;
+  const protectedElements: Element[] = [notice];
+  for (const control of controls) {
+    if (control.matches(".draft-command-popup")) {
+      protectedElements.push(control);
+      continue;
+    }
+    // The brief result may cover blank composer space. Keep the toolbars clear.
+    protectedElements.push(
+      ...control.querySelectorAll(
+        ".composer-format-row, .draft-send-row, .own-post-editor__tools, .own-post-editor__footer",
+      ),
+    );
+  }
+  const gaps = feedbackGaps(protectedElements, viewportBottom, 4);
+  const gap =
+    gaps.find((gap) => height(gap) >= briefHeight) ?? largestGap(gaps);
+  return viewportBottom - gap.bottom;
 }
 
 export function FeedbackNotice({
@@ -119,7 +157,6 @@ function ActionableFeedback({
     let protectedElements = new Set<Element>();
     const update = () => {
       let separation = 12;
-      let separateBrief = false;
       if (above) {
         const briefHeight = Math.max(
           0,
@@ -143,15 +180,18 @@ function ActionableFeedback({
           "--actionable-feedback-brief-space",
           `${shared ? briefSpace : 0}px`,
         );
-        separateBrief = !shared;
+        if (shared) {
+          root.removeAttribute("data-separated-feedback");
+          root.style.removeProperty("--separate-feedback-inset");
+        } else {
+          root.setAttribute("data-separated-feedback", "");
+          root.style.setProperty(
+            "--separate-feedback-inset",
+            `${briefInset(element, protectedElements, briefHeight)}px`,
+          );
+        }
       }
       const bounds = element.getBoundingClientRect();
-      if (separateBrief)
-        root.setAttribute(
-          "data-separated-feedback",
-          bounds.top + bounds.bottom <= root.clientHeight ? "bottom" : "top",
-        );
-      else if (above) root.removeAttribute("data-separated-feedback");
       root.style.setProperty(
         "--actionable-feedback-offset",
         `${bounds.height + separation}px`,
@@ -196,6 +236,7 @@ function ActionableFeedback({
         root.style.removeProperty("--actionable-feedback-inset");
         root.style.removeProperty("--actionable-feedback-top");
         root.style.removeProperty("--actionable-feedback-brief-space");
+        root.style.removeProperty("--separate-feedback-inset");
         root.removeAttribute("data-separated-feedback");
       }
     };

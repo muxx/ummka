@@ -76,14 +76,10 @@
     var(--actionable-feedback-offset, 0px)
   );
 }
-:root[data-separated-feedback="bottom"]
-  .workspace-feedback:not([data-actionable]) {
-  bottom: var(--feedback-bottom);
-}
-:root[data-separated-feedback="top"]
-  .workspace-feedback:not([data-actionable]) {
-  top: max(8px, env(safe-area-inset-top));
-  bottom: auto;
+:root[data-separated-feedback] .workspace-feedback:not([data-actionable]) {
+  bottom: var(--separate-feedback-inset);
+  transform: translateX(-50%);
+  transition-property: opacity;
 }
 .workspace-feedback[data-actionable] {
   z-index: 4;
