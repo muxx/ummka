@@ -105,6 +105,18 @@ function fieldInput(field: HTMLTextAreaElement): Input {
   };
 }
 
+// /invite parses space-separated arguments. Match only a username argument at the caret.
+function inviteRecipient(
+  before: string,
+): ReturnType<typeof composerMentionTerm> {
+  if (!/^\/invite /iu.test(before) || /[\r\n]/u.test(before)) return null;
+  const from = before.lastIndexOf(" ") + 1;
+  const match = /^[@＠]([\p{L}\p{M}\p{N}._:-]{0,64})$/u.exec(
+    before.slice(from),
+  );
+  return match && { from, term: match[1] };
+}
+
 function sample(
   trigger: string,
   hint: string | undefined,
@@ -194,14 +206,26 @@ export function useComposerSuggestions({
     [catalog],
   );
   const command = commands?.find((entry) => entry.trigger === trigger);
+  const recipient = useMemo(
+    () =>
+      mentions && argumentsStarted && (command || catalog === null)
+        ? inviteRecipient(beforeCaret)
+        : null,
+    [mentions, argumentsStarted, command, catalog, beforeCaret],
+  );
   const query =
-    argumentsStarted && trigger && online && (command || catalog === null)
+    !recipient &&
+    argumentsStarted &&
+    trigger &&
+    online &&
+    (command || catalog === null)
       ? beforeCaret
       : null;
   const mentionable = Boolean(mentions) && !commandText;
   const hasChannels = Boolean(mentions?.channels);
   const delayedChannels = mentions?.channels?.delayed === true;
   const terms = useMemo(() => {
+    if (recipient) return { kind: "mention", term: recipient } as const;
     if (!mentionable || !eligible) return null;
     // A valid @ term cannot contain a tilde. If both would match, @ is later.
     const person = composerMentionTerm(eligible.message, eligible.start);
@@ -222,7 +246,14 @@ export function useComposerSuggestions({
     )
       return null;
     return { kind: channel ? "channel" : "mention", term } as const;
-  }, [mentionable, eligible, pickedMention, hasChannels, delayedChannels]);
+  }, [
+    recipient,
+    mentionable,
+    eligible,
+    pickedMention,
+    hasChannels,
+    delayedChannels,
+  ]);
   const mentionTerm = terms?.kind === "mention" ? terms.term : null;
   const channelTerm = terms?.kind === "channel" ? terms.term : null;
   const mentioned = useComposerMentionChoices({
@@ -230,6 +261,7 @@ export function useComposerSuggestions({
     term: mentionTerm?.term ?? null,
     online,
     edited,
+    peopleOnly: Boolean(recipient),
     language,
     sessionIssue,
   });
@@ -291,7 +323,7 @@ export function useComposerSuggestions({
         description: entry.autoCompleteDesc ?? "",
       }));
     if (!options.length) missing = beforeCaret;
-  } else if (argumentsStarted) {
+  } else if (argumentsStarted && !recipient) {
     const name = `/${trigger}`;
     if (!command && commands) missing = name;
     else if (!online && command) {
@@ -521,7 +553,10 @@ export function useComposerSuggestions({
     // Keep mention results available while the IME owns keyboard events.
     if (
       enabled &&
-      (commandInput ? !composing.current : mentions && /[@＠~]/u.test(value))
+      (commandInput
+        ? !composing.current ||
+          (mentions && inviteRecipient(value.slice(0, node.selectionStart)))
+        : mentions && /[@＠~]/u.test(value))
     )
       retain(fieldInput(node));
     else dismiss();
@@ -569,7 +604,12 @@ export function useComposerSuggestions({
         suffix = suffix.slice(0, close) + stars + suffix.slice(close + width);
       }
     }
-    if (option.channel && completion.endsWith(" ") && suffix.startsWith(" "))
+    if (recipient) suffix = suffix.replace(/^[\p{L}\p{M}\p{N}._:-]* ?/u, "");
+    else if (
+      option.channel &&
+      completion.endsWith(" ") &&
+      suffix.startsWith(" ")
+    )
       suffix = suffix.slice(1);
     const next = {
       message: prefix + completion + suffix,

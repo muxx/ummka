@@ -2351,68 +2351,93 @@ test("the composer describes a suppressed broadcast before send and removes the 
   expect(post.account.readChannelMemberCount).not.toHaveBeenCalled();
 });
 
-test("the channel composer completes @ from its signed scope without sending", async () => {
-  const { connection } = storage();
-  const readMentionPeople = vi.fn().mockResolvedValue({
-    users: [
-      {
-        id: "u".repeat(26),
-        username: "alice",
-        firstName: "Алиса",
-        lastName: "",
-        nickname: "",
-        remoteUsername: "",
-      },
-    ],
-    outOfChannel: [],
-  });
-  const props = {
-    ...inputs(connection),
-    online: true,
-    mentions: {
-      teamId: "t".repeat(26),
-      account: {
-        readMentionPeople,
-        searchMentionGroups: vi.fn(),
-        readAssociatedMentionGroups: vi.fn(),
-        readMentionGroupCounts: vi.fn(),
-      },
-      channel: { id: "c".repeat(26) },
-      team: null,
-      groups: undefined,
-      channelPermission: "denied" as const,
-      groupPermission: "denied" as const,
-    },
-  };
-  render(<DraftComposer {...props} />);
-  const input = await field();
-  input.focus();
-  fireEvent.change(input, { target: { value: "Привет @al" } });
-  await screen.findByRole("option", { name: "@alice. Алиса" });
-  fireEvent.keyDown(input, { key: "Enter" });
-  expect(input.value).toBe("Привет @alice ");
-  const now = vi
-    .spyOn(performance, "now")
-    .mockReturnValue(performance.now() + 1500);
-  try {
-    await act(async () => {
-      fireEvent.keyDown(input, { key: "Enter", repeat: true });
+test.each([
+  ["Привет ", undefined],
+  ["/invite ", undefined],
+  ["/invite ", "thread"],
+])(
+  "the composer completes %s@ from its signed scope without sending (thread %s)",
+  async (prefix, rootId) => {
+    const { connection } = storage();
+    const readMentionPeople = vi.fn().mockResolvedValue({
+      users: [
+        {
+          id: "u".repeat(26),
+          username: "alice",
+          firstName: "Алиса",
+          lastName: "",
+          nickname: "",
+          remoteUsername: "",
+        },
+      ],
+      outOfChannel: [],
     });
-  } finally {
-    now.mockRestore();
-  }
-  fireEvent.keyUp(input, { key: "Enter" });
-  expect(input.value).toBe("Привет @alice ");
-  expect(readMentionPeople).toHaveBeenCalledExactlyOnceWith(
-    "t".repeat(26),
-    "c".repeat(26),
-    "al",
-    expect.any(AbortSignal),
-  );
-  expect(props.mentions.account.searchMentionGroups).not.toHaveBeenCalled();
-  expect(props.sendContext.route).not.toHaveBeenCalled();
-  expect(connection.submitDraft).not.toHaveBeenCalled();
-});
+    const props = {
+      ...inputs(connection),
+      online: true,
+      commands: {
+        teamId: "team",
+        catalog: [{ trigger: "invite", autoComplete: true }],
+        read: commandRead(),
+      },
+      mentions: {
+        teamId: "t".repeat(26),
+        account: {
+          readMentionPeople,
+          searchMentionGroups: vi.fn(),
+          readAssociatedMentionGroups: vi.fn(),
+          readMentionGroupCounts: vi.fn(),
+        },
+        channel: { id: "c".repeat(26) },
+        team: null,
+        groups: undefined,
+        channelPermission: "denied" as const,
+        groupPermission: "denied" as const,
+      },
+    };
+    render(<DraftComposer {...props} rootId={rootId} />);
+    const input = await field();
+    input.focus();
+    fireEvent.change(input, { target: { value: prefix + "@al" } });
+    await screen.findByRole("option", { name: "@alice. Алиса" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe(prefix + "@alice ");
+    const now = vi
+      .spyOn(performance, "now")
+      .mockReturnValue(performance.now() + 1500);
+    try {
+      await act(async () => {
+        fireEvent.keyDown(input, { key: "Enter", repeat: true });
+      });
+    } finally {
+      now.mockRestore();
+    }
+    fireEvent.keyUp(input, { key: "Enter" });
+    expect(input.value).toBe(prefix + "@alice ");
+    expect(readMentionPeople).toHaveBeenCalledExactlyOnceWith(
+      "t".repeat(26),
+      "c".repeat(26),
+      "al",
+      expect.any(AbortSignal),
+    );
+    expect(props.mentions.account.searchMentionGroups).not.toHaveBeenCalled();
+    expect(props.sendContext.route).not.toHaveBeenCalled();
+    expect(connection.submitDraft).not.toHaveBeenCalled();
+    if (prefix === "/invite ") {
+      props.sendContext.route.mockResolvedValue({ kind: "command" });
+      props.sendContext.performOther.mockResolvedValue({ kind: "search" });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Выполнить команду" }),
+      );
+      await waitFor(() =>
+        expect(props.sendContext.performOther).toHaveBeenCalledOnce(),
+      );
+      expect(
+        props.sendContext.performOther.mock.calls[0][1].message.trimEnd(),
+      ).toBe("/invite @alice");
+    }
+  },
+);
 
 test("selection link, history browsing and the length warning preserve the draft", async () => {
   const { connection } = storage();

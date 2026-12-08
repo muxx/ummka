@@ -302,6 +302,73 @@ test("code, addresses, IME and commands keep their own input", async () => {
   expect(labels()).toContain("@here. Те, кто в сети");
 });
 
+test("invite completes people in and outside the channel without running a command", async () => {
+  const mentions = source([alice], [person(21, "orpheus", "Орфей")]);
+  const commands = {
+    teamId: id(2),
+    catalog: [{ trigger: "invite", autoComplete: true }],
+    read: vi.fn<ComposerCommandSource["read"]>().mockResolvedValue([]),
+  };
+  render(<Editor mentions={mentions} commands={commands} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "/invite @");
+  await waitFor(() =>
+    expect(labels()).toEqual(["@alice. Алиса", "@orpheus. Орфей"]),
+  );
+  typeAt(field, "/invite @orp");
+  await screen.findByRole("option", { name: "@orpheus. Орфей" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("/invite @orpheus ");
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(mentions.account.searchMentionGroups).not.toHaveBeenCalled();
+  expect(commands.read).not.toHaveBeenCalled();
+  typeAt(
+    field,
+    "/INVITE @alice ＠orpheus ~room",
+    "/INVITE @alice ＠orp".length,
+  );
+  fireEvent.click(
+    await screen.findByRole("option", { name: "@orpheus. Орфей" }),
+  );
+  expect(field.value).toBe("/INVITE @alice @orpheus ~room");
+  expect(field.selectionStart).toBe("/INVITE @alice @orpheus ".length);
+});
+
+test("invite yields non-user arguments to command suggestions and ignores a late user search", async () => {
+  const mentions = source();
+  let resolve!: (value: {
+    users: (typeof alice)[];
+    outOfChannel: (typeof alice)[];
+  }) => void;
+  mentions.account.readMentionPeople.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  const read = vi
+    .fn<ComposerCommandSource["read"]>()
+    .mockResolvedValue([{ complete: "invite ~room", suggestion: "~room" }]);
+  render(
+    <Editor
+      mentions={mentions}
+      commands={{ teamId: id(2), catalog: null, read }}
+    />,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "/invite @al");
+  await waitFor(() =>
+    expect(mentions.account.readMentionPeople).toHaveBeenCalledOnce(),
+  );
+  typeAt(field, "/invite ~ro");
+  await screen.findByRole("option", { name: /~room/ });
+  await act(async () => resolve({ users: [alice], outOfChannel: [] }));
+  expect(options()).toHaveLength(1);
+  expect(options()[0].textContent).toContain("~room");
+});
+
 test("a late answer for an old term, channel or policy never reaches the list", async () => {
   const mentions = source([alice, mallory]);
   const read = mentions.account.readMentionPeople;

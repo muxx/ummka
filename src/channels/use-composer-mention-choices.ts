@@ -58,7 +58,10 @@ type Reading<T> = {
 
 const delay = 150;
 
-function useMentionScope(source: ComposerMentionSource | undefined) {
+function useMentionScope(
+  source: ComposerMentionSource | undefined,
+  peopleOnly: boolean,
+) {
   const teamId = source?.teamId;
   const channelId = source?.channel.id;
   const channelConstraint = source?.channel.groupConstrained;
@@ -67,7 +70,9 @@ function useMentionScope(source: ComposerMentionSource | undefined) {
   const ldapGroups = source?.groups?.ldapGroups ?? false;
   const customGroups = source?.groups?.customGroups ?? false;
   const canMentionGroups =
-    source?.groupPermission === "allowed" && (ldapGroups || customGroups);
+    !peopleOnly &&
+    source?.groupPermission === "allowed" &&
+    (ldapGroups || customGroups);
   return useMemo<Scope | null>(() => {
     if (!teamId || !channelId) return null;
     return {
@@ -99,6 +104,7 @@ export function useComposerMentionChoices({
   term,
   online,
   edited,
+  peopleOnly,
   language,
   sessionIssue,
 }: {
@@ -106,11 +112,12 @@ export function useComposerMentionChoices({
   term: string | null;
   online: boolean;
   edited: boolean;
+  peopleOnly: boolean;
   language: EntryLanguage;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const account = source?.account;
-  const scope = useMentionScope(source);
+  const scope = useMentionScope(source, peopleOnly);
   const [attempt, setAttempt] = useState(0);
   const retry = () => setAttempt((n) => n + 1);
   const [people, setPeople] = useState<Reading<People> | null>(null);
@@ -212,7 +219,7 @@ export function useComposerMentionChoices({
     term,
     people: currentPeople?.rows,
     groups: currentGroups?.rows,
-    channelMentions: source.channelPermission === "allowed",
+    channelMentions: !peopleOnly && source.channelPermission === "allowed",
     edited,
     language,
   });
