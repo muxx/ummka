@@ -109,6 +109,14 @@
 }
 .workspace-feedback[data-overlay] {
   padding-block: 0;
+  max-height: min(
+    45vh,
+    calc(
+      var(--feedback-viewport-height, 100vh) -
+      var(--feedback-stack-bottom) -
+      max(8px, env(safe-area-inset-top))
+    )
+  );
 }
 .workspace-feedback[data-overlay] p {
   flex-basis: auto;

@@ -943,7 +943,11 @@ export function useSystemPermalink(
         actions={actions()}
         role={role}
         reserveSpace={!source}
-        above={source ? ".channels-panes .draft-wrap" : undefined}
+        above={
+          source
+            ? ".channels-panes :is(.draft-wrap, .draft-command-popup)"
+            : undefined
+        }
       >
         {content}
       </FeedbackNotice>

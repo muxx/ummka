@@ -746,7 +746,9 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
   const inlineDismiss = await page.findByRole("button", {
     name: "Don’t open this link",
   });
-  const editor = page.getByRole("textbox", { name: "Reply in thread…" });
+  const editor = page.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
   const composer = editor.closest<HTMLElement>(".draft-wrap");
   const inlineNotice = inlineDismiss.closest(".workspace-feedback");
   if (!composer || !inlineNotice) throw Error("Missing inline notice layout");
@@ -772,6 +774,30 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
     throw Error(
       "The inline link error blocked the reply composer or its actions",
     );
+  const setValue = Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )?.set;
+  function type(value: string) {
+    setValue?.call(editor, value);
+    editor.setSelectionRange(value.length, value.length);
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  editor.focus({ preventScroll: true });
+  type("@fixture");
+  const option = await page.findByRole("option", { name: /fixture-peer/i });
+  await waitFor(() => {
+    if (!reachable(option) || !reachable(inlineDismiss))
+      throw Error(
+        "The link error blocked a mention suggestion or its own action",
+      );
+  });
+  option.click();
+  await waitFor(() => {
+    if (editor.value !== "@fixture-peer ")
+      throw Error("The mention suggestion was not inserted into the reply");
+  });
+  type("");
   inlineDismiss.click();
   await waitFor(() => {
     if (document.activeElement !== inlineRefusal)
