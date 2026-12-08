@@ -98,19 +98,22 @@
   opacity: 0;
   transition: none;
 }
-:root[data-paired-feedback] .workspace-feedback {
+:root[data-paired-feedback] .workspace-feedback[data-actionable] {
   --feedback-side: max(16px, env(safe-area-inset-left));
   left: var(--feedback-side);
   max-width: calc(50vw - var(--feedback-side) - 4px);
   transform: none;
 }
-:root[data-paired-feedback] .workspace-feedback:not([data-actionable]) {
+/* A brief notice keeps the same width and padding in both layouts. */
+:root[data-feedback-actions] .workspace-feedback:not([data-actionable]) {
   --feedback-side: max(16px, env(safe-area-inset-right));
+  max-width: calc(50vw - var(--feedback-side) - 4px);
+}
+:root[data-paired-feedback] .workspace-feedback:not([data-actionable]) {
   right: var(--feedback-side);
   bottom: var(--feedback-stack-bottom);
   left: auto;
-  padding-top: 3px;
-  padding-bottom: 3px;
+  transform: none;
 }
 .workspace-feedback[data-actionable] {
   z-index: 4;

@@ -9,6 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
+import { FeedbackNotice } from "../controls/FeedbackNotice";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { ChannelsFrame, ConversationPaneVisible } from "./ChannelsFrame";
 import {
@@ -22,6 +23,7 @@ beforeEach(() => {
     "ResizeObserver",
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -458,6 +460,46 @@ test("reserves the inbox size button for a selected discussion", () => {
       selected().getByRole("button", { name: "Restore narrow panel" }),
     ).toBe(document.activeElement);
   } finally {
+    width.mockRestore();
+  }
+});
+
+test("another failed resize publishes the storage warning again", () => {
+  const width = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockReturnValue(1440);
+  const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Pane width storage is unavailable");
+  });
+  try {
+    const layout = (copied: boolean) => (
+      <>
+        <ChannelsFrame {...frame()} />
+        {copied && <FeedbackNotice>Message link copied.</FeedbackNotice>}
+      </>
+    );
+    const { rerender } = render(layout(false));
+    const resize = () =>
+      fireEvent.keyDown(
+        screen.getByRole("separator", { name: "Navigation pane width" }),
+        { key: "ArrowRight" },
+      );
+    const warning = () =>
+      screen.getByText("Couldn’t save or load pane widths on this device.");
+    resize();
+    const first = warning();
+    expect(first.hasAttribute("data-feedback-covered")).toBe(false);
+    rerender(layout(true));
+    expect(first.hasAttribute("data-feedback-covered")).toBe(true);
+    rerender(layout(false));
+    expect(first.hasAttribute("data-feedback-covered")).toBe(true);
+
+    resize();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(warning()).not.toBe(first);
+    expect(warning().hasAttribute("data-feedback-covered")).toBe(false);
+  } finally {
+    save.mockRestore();
     width.mockRestore();
   }
 });

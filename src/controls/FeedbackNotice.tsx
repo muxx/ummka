@@ -44,14 +44,12 @@ function feedbackGap(
   // In a short gap the action can scroll. Brief feedback stays beside it.
   const height = ({ top, bottom }: VerticalSpan) => bottom - top;
   const action = Math.min(actionHeight, viewportBottom * 0.45);
-  const briefSpace = briefHeight ? Math.max(34, briefHeight) + 4 : 0;
+  const briefSpace = briefHeight ? briefHeight + 4 : 0;
   const gap =
     gaps.find((gap) => height(gap) >= action + briefSpace) ??
     gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
   const paired = Boolean(
-    actionHeight &&
-      briefSpace &&
-      height(gap) < Math.min(action, 44) + briefSpace,
+    actionHeight && briefSpace && height(gap) < 44 + briefSpace,
   );
   return { gap, paired, briefSpace };
 }
@@ -89,6 +87,9 @@ function windowFeedback(document: Document) {
       }
     }
     const viewport = root.clientHeight;
+    if (action && !root.hasAttribute("data-feedback-actions"))
+      root.setAttribute("data-feedback-actions", "");
+    else if (!action) root.removeAttribute("data-feedback-actions");
     const briefHeight = brief?.getBoundingClientRect().height ?? 0;
     const { gap, paired, briefSpace } = feedbackGap(
       controls,
@@ -190,6 +191,7 @@ function windowFeedback(document: Document) {
       root.style.removeProperty("--feedback-top");
       root.style.removeProperty("--actionable-feedback-brief-space");
       root.removeAttribute("data-paired-feedback");
+      root.removeAttribute("data-feedback-actions");
       layouts.delete(document);
     };
   };
