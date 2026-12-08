@@ -1,4 +1,12 @@
-import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   type NameFormat,
@@ -6,9 +14,12 @@ import {
 } from "../mattermost/channel-profiles.ts";
 import { MembersIcon } from "./ChannelInformationPanel.tsx";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
+import { ChannelMemberActionDialog } from "./ChannelMemberActionDialog.tsx";
+import { ChannelMemberPicker } from "./ChannelMemberPicker.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import type { Member, PageReading } from "./channel-list-reading.ts";
+import { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
@@ -46,15 +57,29 @@ const copy = {
     more: "Показать ещё участников",
   },
 };
+type Management = {
+  account: Pick<
+    WorkspaceConnection,
+    | "readChannelMemberCandidates"
+    | "readChannelMemberState"
+    | "changeChannelMember"
+  >;
+  teamId: string;
+  viewer: string;
+  members: boolean;
+  roles: boolean;
+};
 type Props = {
   account: Pick<WorkspaceConnection, "readChannelMemberDirectory">;
   channelId: string;
+  management?: Management;
   history?: Map<string, PageReading<Member>>;
   name: string;
   language: EntryLanguage;
   nameFormat: NameFormat;
   online: boolean;
   back?: () => void;
+  manageBack?: RefObject<(() => void) | null>;
   direct?: boolean;
   close: () => void;
   sessionIssue: (reason: "session" | "unauthorized") => void;
@@ -64,12 +89,14 @@ const memberId = (row: Member) => row.profile.id;
 export function ChannelMembersPanel({
   account,
   channelId,
+  management,
   history,
   language,
   nameFormat,
   sessionIssue,
   online,
   back,
+  manageBack,
   close,
   name,
   direct,
@@ -83,6 +110,7 @@ export function ChannelMembersPanel({
   const stateId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const manageButton = useRef<HTMLButtonElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const reading = useChannelListPages({
     history,
@@ -120,6 +148,56 @@ export function ChannelMembersPanel({
     (rows.length || (term && state.pages.length))
   )
     setCanFilter(true);
+  const memberText = channelMemberManagementCopy[language];
+  const [managing, setManaging] = useState(false);
+  const [picker, setPicker] = useState<HTMLButtonElement>();
+  const [selection, setSelection] = useState<{
+    row: Member;
+    origin: HTMLButtonElement;
+  }>();
+  const [notice, setNotice] = useState("");
+  const focusAfterDialog = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (picker || selection || !focusAfterDialog.current) return;
+    const target = focusAfterDialog.current;
+    focusAfterDialog.current = null;
+    (target.isConnected ? target : heading.current)?.focus({
+      preventScroll: true,
+    });
+  }, [picker, selection]);
+  function closePicker() {
+    focusAfterDialog.current = picker ?? null;
+    setPicker(undefined);
+  }
+  function closeSelection(removed = false) {
+    if (!selection) return;
+    const item = selection.origin.closest("li");
+    focusAfterDialog.current = removed
+      ? ((item?.nextElementSibling as HTMLElement | null) ??
+        (item?.previousElementSibling as HTMLElement | null) ??
+        heading.current)
+      : selection.origin;
+    setSelection(undefined);
+  }
+  function changeRoster(message?: string) {
+    reading.refresh();
+    if (message) setNotice(message);
+  }
+  const canManage = Boolean(
+    !denied && (management?.members || management?.roles),
+  );
+  const activeManagement = canManage && managing;
+  const finishManaging = useCallback(() => {
+    setManaging(false);
+    manageButton.current?.focus({ preventScroll: true });
+  }, []);
+  useLayoutEffect(() => {
+    if (!manageBack || !activeManagement) return;
+    manageBack.current = finishManaging;
+    return () => {
+      manageBack.current = null;
+    };
+  }, [manageBack, activeManagement, finishManaging]);
   const fieldLocked = !online || !canFilter;
   const controls = useChannelListControls({
     reading,
@@ -155,7 +233,7 @@ export function ChannelMembersPanel({
             channelPanelBack[language][
               direct || !back ? "conversation" : "info"
             ],
-          run: back ?? close,
+          run: activeManagement ? finishManaging : (back ?? close),
           compactOnly: direct || !back,
         }}
         close={{ label: t.close, run: close }}
@@ -165,6 +243,30 @@ export function ChannelMembersPanel({
         className="channel-member-body"
         aria-busy={controls.loading || undefined}
       >
+        {canManage && (
+          <div className="channel-member-management">
+            {management?.members && (
+              <button
+                type="button"
+                disabled={!online}
+                onClick={(event) => setPicker(event.currentTarget)}
+              >
+                {memberText.add}
+              </button>
+            )}
+            <button
+              type="button"
+              ref={manageButton}
+              aria-pressed={activeManagement}
+              onClick={() => setManaging(!activeManagement)}
+            >
+              {activeManagement ? memberText.done : memberText.manage}
+            </button>
+          </div>
+        )}
+        <span className="draft-announcement" role="status">
+          {notice}
+        </span>
         {(!controls.empty || term) && (
           <label className="channel-member-search">
             <svg
@@ -222,6 +324,16 @@ export function ChannelMembersPanel({
                     row={row}
                     language={language}
                     nameFormat={nameFormat}
+                    onManage={
+                      activeManagement &&
+                      row.profile.id !== management?.viewer &&
+                      (management?.members ||
+                        (management?.roles &&
+                          !row.schemeGuest &&
+                          !row.profile.isGuest))
+                        ? (origin) => setSelection({ row, origin })
+                        : undefined
+                    }
                   />
                 ))}
               </ul>
@@ -230,6 +342,45 @@ export function ChannelMembersPanel({
           </div>
         </ChannelListPosition>
       </div>
+      {picker && management && (
+        <ChannelMemberPicker
+          account={management.account}
+          channelId={channelId}
+          teamId={management.teamId}
+          language={language}
+          nameFormat={nameFormat}
+          allowed={!denied && management.members}
+          online={online}
+          close={closePicker}
+          changed={changeRoster}
+          sessionIssue={sessionIssue}
+        />
+      )}
+      {selection && management && (
+        <ChannelMemberActionDialog
+          account={management.account}
+          channelId={channelId}
+          userId={selection.row.profile.id}
+          name={teammateName(selection.row.profile, nameFormat)}
+          room={name}
+          admin={selection.row.schemeAdmin}
+          canRole={
+            !denied &&
+            management.roles &&
+            !selection.row.schemeGuest &&
+            !selection.row.profile.isGuest
+          }
+          canRemove={!denied && management.members}
+          online={online}
+          language={language}
+          close={() => closeSelection()}
+          changed={(removed) => {
+            closeSelection(removed);
+            changeRoster(memberText.changed);
+          }}
+          sessionIssue={sessionIssue}
+        />
+      )}
     </aside>
   );
 }
@@ -238,10 +389,12 @@ function MemberRow({
   row,
   language,
   nameFormat,
+  onManage,
 }: {
   row: Member;
   language: EntryLanguage;
   nameFormat: NameFormat;
+  onManage?: (origin: HTMLButtonElement) => void;
 }) {
   const scope = useContext(PublishedMentionProfiles);
   const element = useRef<HTMLButtonElement>(null);
@@ -266,12 +419,22 @@ function MemberRow({
         {(row.schemeGuest || row.profile.isGuest) && (
           <small className="channel-member-guest">{copy[language].guest}</small>
         )}
+        {row.schemeAdmin && (
+          <small className="channel-member-guest">
+            {channelMemberManagementCopy[language].admin}
+          </small>
+        )}
         <span className="channel-member-handle">@{row.profile.username}</span>
       </span>
     </>
   );
   return (
-    <li ref={item} data-channel-list-row={row.profile.id} tabIndex={-1}>
+    <li
+      ref={item}
+      className={onManage ? "channel-member-managed-row" : undefined}
+      data-channel-list-row={row.profile.id}
+      tabIndex={-1}
+    >
       {open ? (
         <button
           className="channel-member-row"
@@ -284,6 +447,27 @@ function MemberRow({
         </button>
       ) : (
         <span className="channel-member-row">{content}</span>
+      )}
+      {onManage && (
+        <button
+          type="button"
+          className="channels-icon-action channel-member-action"
+          aria-haspopup="dialog"
+          aria-label={channelMemberManagementCopy[language].actions(name)}
+          onClick={(event) => onManage(event.currentTarget)}
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <circle cx="5" cy="12" r="1.5" />
+            <circle cx="12" cy="12" r="1.5" />
+            <circle cx="19" cy="12" r="1.5" />
+          </svg>
+        </button>
       )}
       {card}
     </li>

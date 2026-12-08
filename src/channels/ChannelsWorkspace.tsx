@@ -523,6 +523,7 @@ export function ChannelsWorkspace({
   const draftAddress = openedDraft?.address ?? null;
   const draftPlace = useRef<CollectionReadingPlace | undefined>(undefined);
   const draftViewport = useRef<HTMLDivElement>(null);
+  const manageMembersBack = useRef<(() => void) | null>(null);
   const cancelDraftChoice = useRef<((mode?: "pending") => boolean) | null>(
     null,
   );
@@ -4156,7 +4157,11 @@ export function ChannelsWorkspace({
     if (infoOpen) {
       const stage = infoChannel.stage;
       return stage === "members" || stage === "files" || stage === "bookmarks"
-        ? () => backToInfo(stage)
+        ? () => {
+            if (stage === "members" && manageMembersBack.current)
+              manageMembersBack.current();
+            else backToInfo(stage);
+          }
         : closeInfo;
     }
     if (fileDestination && chosen) return () => returnToFiles(chosen);
@@ -5733,6 +5738,13 @@ export function ChannelsWorkspace({
               key={channel.id}
               history={rememberedInfo?.members}
               account={connection}
+              management={{
+                account: connection,
+                teamId: team.id,
+                viewer: userId,
+                members: channelManagement.members === "allowed",
+                roles: channelManagement.memberRoles === "allowed",
+              }}
               channelId={channel.id}
               name={
                 channel.kind === "O" || channel.kind === "P"
@@ -5743,6 +5755,7 @@ export function ChannelsWorkspace({
               online={online}
               nameFormat={settings?.nameFormat ?? "username"}
               back={membersFromHeader ? undefined : () => backToInfo("members")}
+              manageBack={manageMembersBack}
               direct={Boolean(infoChannel.direct)}
               close={closeInfo}
               sessionIssue={sessionIssue}

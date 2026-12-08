@@ -39,6 +39,8 @@ const room = {
   deleteAt: 0,
 };
 const deniedChannelActions = {
+  members: "denied",
+  memberRoles: "denied",
   editProperties: "denied",
   archive: "denied",
   restore: "denied",
@@ -147,6 +149,8 @@ test("missing role evidence remains unknown only for applicable actions", () => 
   expect(channelManagementAccess(check, room)).toEqual({
     createPublic: "unknown",
     createPrivate: "unknown",
+    members: "unknown",
+    memberRoles: "unknown",
     editProperties: "unknown",
     archive: "unknown",
     restore: "denied",

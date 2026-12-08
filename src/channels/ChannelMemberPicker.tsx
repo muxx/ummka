@@ -1,0 +1,254 @@
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  useDialogViewport,
+  useModalDialog,
+  WindowDialog,
+} from "../controls/WindowDialog.tsx";
+import type { EntryLanguage } from "../entry/language.ts";
+import {
+  type ChannelProfile,
+  type NameFormat,
+  teammateName,
+} from "../mattermost/channel-profiles.ts";
+import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
+import { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { initials } from "./profile-initials.ts";
+import { useChannelListPages } from "./use-channel-list-pages.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { workspaceFailure } from "./workspace-data.ts";
+
+type Account = Pick<
+  WorkspaceConnection,
+  | "readChannelMemberCandidates"
+  | "changeChannelMember"
+  | "readChannelMemberState"
+>;
+const candidateId = (profile: ChannelProfile) => profile.id;
+
+export function ChannelMemberPicker({
+  account,
+  channelId,
+  teamId,
+  language,
+  nameFormat,
+  allowed,
+  online,
+  close,
+  changed,
+  sessionIssue,
+}: {
+  account: Account;
+  channelId: string;
+  teamId: string;
+  language: EntryLanguage;
+  nameFormat: NameFormat;
+  allowed: boolean;
+  online: boolean;
+  close: () => void;
+  changed: (message?: string) => void;
+  sessionIssue: (issue: "session" | "unauthorized") => void;
+}) {
+  const t = channelMemberManagementCopy[language];
+  const title = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const operation = useRef<AbortController | null>(null);
+  const access = useRef({ allowed, online });
+  useLayoutEffect(() => {
+    access.current = { allowed, online };
+  }, [allowed, online]);
+  useLayoutEffect(() => () => operation.current?.abort(), []);
+  useModalDialog(dialog, field);
+  useDialogViewport(dialog);
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState(new Map<string, ChannelProfile>());
+  const [added, setAdded] = useState(new Set<string>());
+  const [unknown, setUnknown] = useState(new Set<string>());
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const term = query.trim();
+  const reading = useChannelListPages({
+    channelId,
+    query: term,
+    online: online && allowed,
+    id: candidateId,
+    sessionIssue,
+    async load(page, signal) {
+      const result = await account.readChannelMemberCandidates(
+        teamId,
+        channelId,
+        term ? { kind: "search", term } : { kind: "page", page },
+        signal,
+      );
+      return { page, rows: result.profiles, next: result.nextPage };
+    },
+  });
+  const held = unknown.size > 0;
+  function dismiss() {
+    if (!operation.current) close();
+  }
+  async function submit() {
+    if (operation.current || !selected.size || !allowed || !online) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    operation.current = controller;
+    setBusy(true);
+    const targets = held ? [...unknown] : [...selected.keys()];
+    const confirmed = new Set<string>();
+    const unresolved = new Set(unknown);
+    let stopped = "";
+    try {
+      for (const userId of targets) {
+        if (signal.aborted || !access.current.allowed || !access.current.online)
+          break;
+        const address = { channelId, userId };
+        if (held) {
+          const state = await account.readChannelMemberState(address, signal);
+          if (state.kind === "member") confirmed.add(userId);
+          else stopped = t.notApplied;
+          unresolved.delete(userId);
+          continue;
+        }
+        const result = await account.changeChannelMember(
+          address,
+          { kind: "add" },
+          signal,
+        );
+        if (result.kind === "applied") confirmed.add(userId);
+        else if (result.kind === "unconfirmed") {
+          unresolved.add(userId);
+          stopped = t.unconfirmed;
+          break;
+        } else if (result.kind === "unauthorized") {
+          sessionIssue("unauthorized");
+          stopped = t.permission;
+          break;
+        } else if (result.refusal.status === 403) {
+          stopped = t.permission;
+          break;
+        } else stopped = t.failed;
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      const failure = workspaceFailure(error, "network");
+      if (failure === "unauthorized" || failure === "session")
+        sessionIssue(failure);
+      stopped = held ? t.unconfirmed : t.failed;
+    } finally {
+      if (operation.current === controller) operation.current = null;
+      if (!signal.aborted) setBusy(false);
+    }
+    if (signal.aborted) return;
+    const result = t.added(confirmed.size, targets.length);
+    if (confirmed.size)
+      changed(confirmed.size === selected.size ? result : undefined);
+    if (confirmed.size === selected.size) {
+      close();
+      return;
+    }
+    setSelected(new Map([...selected].filter(([id]) => !confirmed.has(id))));
+    setAdded(new Set([...added, ...confirmed]));
+    setUnknown(unresolved);
+    setStatus(
+      confirmed.size ? [result, stopped].filter(Boolean).join(" ") : stopped,
+    );
+  }
+  const visible = reading.rows.filter((profile) => !added.has(profile.id));
+  return createPortal(
+    <WindowDialog
+      ref={dialog}
+      presentation="screen"
+      className="modal-layout recipient-picker"
+      aria-labelledby={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+      onBackdropDismiss={dismiss}
+    >
+      <ContextPanelHeader
+        id={title}
+        title={t.add}
+        dialog
+        close={{ label: t.cancel, run: dismiss, disabled: busy }}
+      />
+      <label className="recipient-picker__search">
+        <input
+          ref={field}
+          type="search"
+          aria-label={t.search}
+          placeholder={t.search}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </label>
+      <div className="recipient-picker__list">
+        {visible.map((profile) => {
+          const name = teammateName(profile, nameFormat);
+          return (
+            <label key={profile.id} className="channel-member-row">
+              <input
+                type="checkbox"
+                checked={selected.has(profile.id)}
+                disabled={busy || held || !allowed}
+                onChange={(event) => {
+                  const next = new Map(selected);
+                  if (event.target.checked) next.set(profile.id, profile);
+                  else next.delete(profile.id);
+                  setSelected(next);
+                }}
+              />
+              <span className="timeline-avatar" aria-hidden="true">
+                <ProfileAvatar profile={profile}>
+                  {initials(name)}
+                </ProfileAvatar>
+              </span>
+              <span>
+                {name}
+                <span className="channel-member-handle">
+                  @{profile.username}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+        {reading.state.status === "ready" && !visible.length && (
+          <p>{t.noCandidates}</p>
+        )}
+        {(reading.state.status === "failed" ||
+          reading.state.status === "denied") && <p>{t.loadError}</p>}
+        {reading.state.status === "failed" && (
+          <button type="button" onClick={reading.retry}>
+            {t.retry}
+          </button>
+        )}
+        {reading.next !== null && (
+          <button
+            type="button"
+            onClick={() => {
+              if (reading.next !== null) reading.more(reading.next);
+            }}
+          >
+            {t.more}
+          </button>
+        )}
+      </div>
+      <footer className="recipient-picker__footer">
+        <span role="status">
+          {!allowed ? t.permission : status || t.selected(selected.size)}
+        </span>
+        <button
+          type="button"
+          className="own-post-primary"
+          disabled={busy || !allowed || !online || !selected.size}
+          onClick={() => void submit()}
+        >
+          {busy ? t.working : held ? t.check : status ? t.retry : t.add}
+        </button>
+      </footer>
+    </WindowDialog>,
+    document.body,
+  );
+}

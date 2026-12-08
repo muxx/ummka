@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { ChannelMembersPanel } from "./ChannelMembersPanel.tsx";
+import "./workspace-dom.test-utils.ts";
 
 type Props = ComponentProps<typeof ChannelMembersPanel>;
 const member = (username: string, guest = false) => ({
@@ -42,6 +43,35 @@ function setup() {
   };
   return { props, read };
 }
+function management() {
+  const members =
+    vi.fn<NonNullable<Props["management"]>["account"]["changeChannelMember"]>();
+  const check =
+    vi.fn<
+      NonNullable<Props["management"]>["account"]["readChannelMemberState"]
+    >();
+  const candidates =
+    vi.fn<
+      NonNullable<Props["management"]>["account"]["readChannelMemberCandidates"]
+    >();
+  return {
+    api: {
+      account: {
+        changeChannelMember: members,
+        readChannelMemberState: check,
+        readChannelMemberCandidates: candidates,
+      },
+      teamId: "t".repeat(26),
+      viewer: "v".repeat(26),
+      members: true,
+      roles: true,
+    },
+    members,
+    check,
+    candidates,
+  };
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -241,3 +271,74 @@ test.each([true, false])(
     ]);
   },
 );
+
+test("shows role and removal based on their independent channel grants", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  read
+    .mockResolvedValueOnce({ members: [ada, lin], nextPage: null })
+    .mockResolvedValueOnce({
+      members: [{ ...ada, schemeAdmin: true }, lin],
+      nextPage: null,
+    });
+  members.mockResolvedValue({ kind: "applied" });
+  render(
+    <ChannelMembersPanel {...props} management={{ ...api, members: false }} />,
+  );
+  await screen.findByText("ada Example");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  expect(screen.queryByRole("button", { name: "Add members" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Actions for lin Example" }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  );
+  expect(
+    screen.queryByRole("button", { name: "Remove from channel" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Make channel admin" }));
+  await screen.findByText("Admin");
+  expect(members).toHaveBeenCalledExactlyOnceWith(
+    { channelId: props.channelId, userId: ada.profile.id },
+    { kind: "role", admin: true },
+    expect.any(AbortSignal),
+  );
+});
+
+test("keeps the failed candidates selected after a partial add", async () => {
+  const { props, read } = setup();
+  const { api, members, check, candidates } = management();
+  const other = member("eve").profile;
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates.mockResolvedValue({
+    profiles: [lin.profile, other],
+    nextPage: null,
+  });
+  members
+    .mockResolvedValueOnce({ kind: "applied" })
+    .mockResolvedValueOnce({ kind: "unconfirmed" });
+  check.mockResolvedValue({ kind: "absent" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add members" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /lin Example/ }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /eve Example/ }));
+  const picker = await screen.findByRole("dialog", { name: "Add members" });
+  const button = () => picker.querySelector<HTMLButtonElement>("footer button");
+  const add = button();
+  if (!add) throw Error("Missing add action");
+  fireEvent.click(add);
+  await screen.findByText(/Added 1 of 2/);
+  expect(screen.queryByRole("checkbox", { name: /lin Example/ })).toBeNull();
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", { name: /eve Example/ })
+      .checked,
+  ).toBe(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+  await screen.findByText("The change wasn’t applied.");
+  expect(members).toHaveBeenCalledTimes(2);
+  expect(check).toHaveBeenCalledExactlyOnceWith(
+    { channelId: props.channelId, userId: other.id },
+    expect.any(AbortSignal),
+  );
+});

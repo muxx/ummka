@@ -3,7 +3,7 @@ import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 
 type Channel = Pick<
   TeamSidebar["data"]["channels"][number],
-  "kind" | "roles" | "name" | "deleteAt"
+  "kind" | "roles" | "name" | "deleteAt" | "groupConstrained"
 >;
 
 export function channelManagementAccess(
@@ -17,6 +17,18 @@ export function channelManagementAccess(
   return {
     createPublic: permission("team", "create_public_channel"),
     createPrivate: permission("team", "create_private_channel"),
+    members:
+      active && !isDefault && !channel.groupConstrained
+        ? permission(
+            channel,
+            isPublic
+              ? "manage_public_channel_members"
+              : "manage_private_channel_members",
+          )
+        : "denied",
+    memberRoles: active
+      ? permission(channel, "manage_channel_roles")
+      : "denied",
     editProperties: active
       ? permission(
           channel,

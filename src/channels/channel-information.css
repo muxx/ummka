@@ -180,3 +180,36 @@ button.channel-member-row {
   height: 44px;
   margin: 0;
 }
+
+.channel-member-management {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px 0;
+}
+
+.channel-member-management > button {
+  min-height: 32px;
+  padding-inline: 8px;
+  color: inherit;
+}
+
+.channel-member-list > .channel-member-managed-row {
+  display: flex;
+  align-items: center;
+}
+
+.channel-member-action {
+  flex: none;
+  margin-inline-end: 8px;
+}
+
+.channel-member-action-dialog .own-post-dialog__footer {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 740px) {
+  .channel-member-management > button,
+  .channel-member-action {
+    min-height: 44px;
+  }
+}

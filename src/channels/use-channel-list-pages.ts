@@ -203,6 +203,16 @@ export function useChannelListPages<Row>({
         : old,
     );
   }
+  function refresh() {
+    setState((old) => ({
+      ...old,
+      status: "loading",
+      request: {
+        kind: "refresh",
+        pages: old.pages.length ? old.pages.map(({ page }) => page) : [0],
+      },
+    }));
+  }
   function retry() {
     setState((old) =>
       old.status === "failed"
@@ -237,6 +247,7 @@ export function useChannelListPages<Row>({
     next,
     more,
     retry,
+    refresh,
     remember,
     start: start?.place,
     acrossBefore: request?.kind === "edge" && request.pages[0] < first,
