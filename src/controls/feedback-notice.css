@@ -76,6 +76,15 @@
     var(--actionable-feedback-offset, 0px)
   );
 }
+:root[data-separated-feedback="bottom"]
+  .workspace-feedback:not([data-actionable]) {
+  bottom: var(--feedback-bottom);
+}
+:root[data-separated-feedback="top"]
+  .workspace-feedback:not([data-actionable]) {
+  top: max(8px, env(safe-area-inset-top));
+  bottom: auto;
+}
 .workspace-feedback[data-actionable] {
   z-index: 4;
   flex-wrap: wrap;

@@ -42,14 +42,16 @@ function feedbackGap(
 
   // Prefer the lowest gap that fits. The notice can scroll in a shorter gap.
   const height = ({ top, bottom }: VerticalSpan) => bottom - top;
-  const desired =
-    Math.min(notice.scrollHeight, viewportBottom * 0.45) + briefSpace;
-  const chosen =
-    gaps.find((gap) => height(gap) >= desired) ??
-    gaps.reduce((largest, gap) =>
-      height(gap) > height(largest) ? gap : largest,
-    );
-  return { inset: viewportBottom - chosen.bottom, top: chosen.top };
+  const desired = Math.min(notice.scrollHeight, viewportBottom * 0.45);
+  const largest = gaps.reduce((a, b) => (height(b) > height(a) ? b : a));
+  const stack =
+    gaps.find((gap) => height(gap) >= desired + briefSpace) ?? largest;
+  const shared =
+    !briefSpace || height(stack) >= Math.min(desired, 44) + briefSpace;
+  const chosen = shared
+    ? stack
+    : (gaps.find((gap) => height(gap) >= desired) ?? largest);
+  return { inset: viewportBottom - chosen.bottom, top: chosen.top, shared };
 }
 
 export function FeedbackNotice({
@@ -117,6 +119,7 @@ function ActionableFeedback({
     let protectedElements = new Set<Element>();
     const update = () => {
       let separation = 12;
+      let separateBrief = false;
       if (above) {
         const briefHeight = Math.max(
           0,
@@ -129,7 +132,7 @@ function ActionableFeedback({
         );
         if (briefHeight) separation = 4;
         const briefSpace = briefHeight ? briefHeight + separation : 0;
-        const { inset, top } = feedbackGap(
+        const { inset, top, shared } = feedbackGap(
           element,
           protectedElements,
           briefSpace,
@@ -138,12 +141,20 @@ function ActionableFeedback({
         root.style.setProperty("--actionable-feedback-top", `${top}px`);
         root.style.setProperty(
           "--actionable-feedback-brief-space",
-          `${briefSpace}px`,
+          `${shared ? briefSpace : 0}px`,
         );
+        separateBrief = !shared;
       }
+      const bounds = element.getBoundingClientRect();
+      if (separateBrief)
+        root.setAttribute(
+          "data-separated-feedback",
+          bounds.top + bounds.bottom <= root.clientHeight ? "bottom" : "top",
+        );
+      else if (above) root.removeAttribute("data-separated-feedback");
       root.style.setProperty(
         "--actionable-feedback-offset",
-        `${element.getBoundingClientRect().height + separation}px`,
+        `${bounds.height + separation}px`,
       );
     };
     const observer = new ResizeObserver(update);
@@ -185,6 +196,7 @@ function ActionableFeedback({
         root.style.removeProperty("--actionable-feedback-inset");
         root.style.removeProperty("--actionable-feedback-top");
         root.style.removeProperty("--actionable-feedback-brief-space");
+        root.removeAttribute("data-separated-feedback");
       }
     };
   }, [above, reserveSpace]);

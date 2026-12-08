@@ -1750,6 +1750,11 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
     const opener = await screen.findAllByRole("button", {
       name: /^Message actions/,
     });
+    const viewport = document.documentElement;
+    const height =
+      source === "published"
+        ? vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(1600)
+        : undefined;
     if (source === "published") {
       fireEvent.click(
         await screen.findByRole("link", { name: "Open Threads" }),
@@ -1768,7 +1773,6 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
     expect(
       result.closest(".workspace-feedback")?.getAttribute("data-shown"),
     ).toBe("true");
-    const viewport = document.documentElement;
     await waitFor(() => {
       expect(
         viewport.style.getPropertyValue("--actionable-feedback-offset"),
@@ -1780,6 +1784,19 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
     expect(viewport.hasAttribute("data-actionable-feedback")).toBe(
       source === "system",
     );
+    if (height) {
+      height.mockReturnValue(545);
+      fireEvent.scroll(
+        screen.getByRole("region", { name: "Channel messages" }),
+      );
+      expect(viewport.hasAttribute("data-separated-feedback")).toBe(true);
+      expect(
+        viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
+      ).toBe("0px");
+      expect(
+        screen.getByRole("button", { name: "Don’t open this link" }),
+      ).toBeTruthy();
+    }
     if (source === "system")
       expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     closeLink();
@@ -1791,6 +1808,7 @@ test.skipIf(isMobile).each(["system", "published"] as const)(
     expect(
       viewport.style.getPropertyValue("--actionable-feedback-brief-space"),
     ).toBe("");
+    expect(viewport.hasAttribute("data-separated-feedback")).toBe(false);
     expect(screen.getByText("Message link copied.")).toBe(result);
   },
 );
