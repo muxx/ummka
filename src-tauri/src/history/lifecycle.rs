@@ -128,20 +128,6 @@ impl HistoryDatabase {
         }
     }
 
-    // An already completed purge may be retried under the same writer.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn can_remove_generation(
-        root: &Path,
-        account: &Account,
-        expected: [u8; 16],
-    ) -> Result<bool, HistoryError> {
-        match Self::stored_generation(root, account) {
-            Ok(generation) => Ok(generation.is_none_or(|value| value == expected)),
-            Err(HistoryError::OwnerConflict) => Ok(false),
-            Err(error) => Err(error),
-        }
-    }
-
     pub(crate) fn purge_account(root: &Path, account: &Account) -> Result<(), HistoryError> {
         let Some(mut database) = Self::existing(root, account)? else {
             return Ok(());

@@ -560,6 +560,16 @@ fn saved_session_process() {
                 former.open_history(&sessions).await,
                 Err(TransportError::SessionUnavailable)
             ));
+            use crate::authentication::SignOut;
+            assert_eq!(
+                former.sign_out(&sessions).await.unwrap(),
+                SignOut::Superseded
+            );
+            assert_eq!(
+                resumed.sign_out(&resumed_sessions).await.unwrap(),
+                SignOut::Unconfirmed
+            );
+            assert_eq!(original.metadata().unwrap().nlink(), 1);
             assert_eq!(
                 former.sign_out_on_device(&sessions).await.unwrap(),
                 Removal::Superseded
@@ -574,6 +584,10 @@ fn saved_session_process() {
                 Removal::Removed
             );
             assert_eq!(original.metadata().unwrap().nlink(), 0);
+            assert_eq!(
+                resumed.sign_out(&resumed_sessions).await.unwrap(),
+                SignOut::Superseded
+            );
             assert!(matches!(
                 history.read_draft(USER, None),
                 Err(crate::history::HistoryError::StaleOwner)

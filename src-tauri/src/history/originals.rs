@@ -71,6 +71,11 @@ impl OriginalLocations {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn exists(&self) -> io::Result<bool> {
+        Ok(self.cache.try_exists()? || self.locks.try_exists()?)
+    }
+
     pub(crate) fn purge(&self) -> io::Result<()> {
         remove_directory(&self.cache)?;
         remove_directory(&self.locks)

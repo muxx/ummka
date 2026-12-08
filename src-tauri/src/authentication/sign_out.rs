@@ -30,7 +30,13 @@ impl NativeAuthentication {
                 )
                 .await;
             match confirmation {
-                Err(TransportError::SessionUnavailable) => return Ok(SignOut::Superseded),
+                Err(TransportError::SessionUnavailable) => {
+                    return Ok(if sessions.has_retired_cleanup(session).await? {
+                        SignOut::Unconfirmed
+                    } else {
+                        SignOut::Superseded
+                    });
+                }
                 Err(error) => return Err(error),
                 Ok(false) => return Ok(SignOut::Unconfirmed),
                 Ok(true) => {}

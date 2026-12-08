@@ -16,6 +16,13 @@ pub(super) struct LinuxCredentialStore {
     root: PathBuf,
 }
 
+#[derive(PartialEq)]
+enum Cleanup {
+    Current,
+    Superseded,
+    Complete,
+}
+
 struct ExpectedLogin<'a> {
     bearer: Option<&'a SessionToken>,
     generation: [u8; 16],
@@ -115,6 +122,44 @@ impl LinuxCredentialStore {
         Ok(Some(token))
     }
 
+    // Called with the profile writer held both when offering device sign-out and when confirming it.
+    fn cleanup_state(
+        &self,
+        account: &Account,
+        item: Option<&secret_service::blocking::Item<'_>>,
+        expected: ExpectedLogin<'_>,
+    ) -> Result<Cleanup, CredentialError> {
+        if let Some(item) = item {
+            let stored = Keyring::token(item)?;
+            if stored.history_generation != Some(expected.generation)
+                || expected
+                    .bearer
+                    .is_some_and(|bearer| bearer.secret() != stored.secret())
+            {
+                return Ok(Cleanup::Superseded);
+            }
+        } else if !self.account_ids(account.installation())?.is_empty() {
+            return Ok(Cleanup::Superseded);
+        }
+        match HistoryDatabase::stored_generation(&self.root, account) {
+            Ok(Some(value)) if value == expected.generation => Ok(Cleanup::Current),
+            Ok(Some(_)) | Err(HistoryError::OwnerConflict) => Ok(Cleanup::Superseded),
+            Err(error) => Err(error.into()),
+            Ok(None) => {
+                let paths = OriginalLocations::new(&self.root, &self.root, account);
+                if item.is_some()
+                    || paths
+                        .exists()
+                        .map_err(|_| CredentialError::HistoryStorageUnavailable)?
+                {
+                    Ok(Cleanup::Current)
+                } else {
+                    Ok(Cleanup::Complete)
+                }
+            }
+        }
+    }
+
     fn remove_entry(
         &self,
         account: &Account,
@@ -123,20 +168,10 @@ impl LinuxCredentialStore {
         let _writer = self.writer()?;
         let item = self.keyring.item(account)?;
         if let Some(expected) = expected {
-            if let Some(current) = &item {
-                let stored = Keyring::token(current)?;
-                if stored.history_generation != Some(expected.generation)
-                    || expected
-                        .bearer
-                        .is_some_and(|bearer| bearer.secret() != stored.secret())
-                {
-                    return Ok(Removal::Superseded);
-                }
-            } else if !self.account_ids(account.installation())?.is_empty() {
-                return Ok(Removal::Superseded);
-            }
-            if !HistoryDatabase::can_remove_generation(&self.root, account, expected.generation)? {
-                return Ok(Removal::Superseded);
+            match self.cleanup_state(account, item.as_ref(), expected)? {
+                Cleanup::Superseded => return Ok(Removal::Superseded),
+                Cleanup::Complete => return Ok(Removal::Removed),
+                Cleanup::Current => {}
             }
         }
         files::remove(&self.root, &self.root, account)?;
@@ -218,6 +253,23 @@ impl CredentialStore for LinuxCredentialStore {
                 generation,
             }),
         )
+    }
+
+    fn has_retired_cleanup(
+        &self,
+        account: &Account,
+        generation: [u8; 16],
+    ) -> Result<bool, CredentialError> {
+        let _writer = self.writer()?;
+        let item = self.keyring.item(account)?;
+        Ok(self.cleanup_state(
+            account,
+            item.as_ref(),
+            ExpectedLogin {
+                bearer: None,
+                generation,
+            },
+        )? == Cleanup::Current)
     }
 
     fn remove_retired(

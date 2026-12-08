@@ -164,6 +164,14 @@ pub trait CredentialStore {
         account: &Account,
         expected: &SessionToken,
     ) -> Result<Removal, CredentialError>;
+    /// Whether a retired connection still has local data to sign out of on this device.
+    fn has_retired_cleanup(
+        &self,
+        _account: &Account,
+        _generation: [u8; 16],
+    ) -> Result<bool, CredentialError> {
+        Ok(false)
+    }
     /// A store that issued a local history generation can complete cleanup after bearer retirement.
     fn remove_retired(
         &self,

@@ -317,6 +317,22 @@ impl AccountSessions {
         .await
     }
 
+    pub(crate) async fn has_retired_cleanup(
+        &self,
+        session: Arc<AccountSession>,
+    ) -> Result<bool, TransportError> {
+        let Some(generation) = session.history_generation else {
+            return Ok(false);
+        };
+        self.change(session.account.installation().to_owned(), move |state| {
+            if state.active(&session.account).is_some() {
+                return Ok(false);
+            }
+            Ok((state.open_store)()?.has_retired_cleanup(&session.account, generation)?)
+        })
+        .await
+    }
+
     pub(crate) async fn forget_current(
         &self,
         session: Arc<AccountSession>,
