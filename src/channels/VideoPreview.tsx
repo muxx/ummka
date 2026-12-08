@@ -46,6 +46,7 @@ function VideoPlayer({
   const [failed, setFailed] = useState(false);
   const [rate, setRate] = useState(1);
   const player = useRef<HTMLVideoElement>(null);
+  const backdropPress = useRef<{ id: number; released: boolean } | null>(null);
   const text = attachmentCopy[language];
   useEffect(() => {
     if (!active) return;
@@ -78,8 +79,29 @@ function VideoPlayer({
     // biome-ignore lint/a11y/noStaticElementInteractions: The header provides the keyboard-accessible close action.
     <div
       className="media-stage media-video-stage"
+      onPointerDown={(event) => {
+        backdropPress.current =
+          event.isPrimary &&
+          event.button === 0 &&
+          event.target === event.currentTarget
+            ? { id: event.pointerId, released: false }
+            : null;
+      }}
+      onPointerUp={(event) => {
+        const press = backdropPress.current;
+        if (press?.id === event.pointerId) {
+          press.released =
+            document.elementFromPoint(event.clientX, event.clientY) ===
+            event.currentTarget;
+        }
+      }}
+      onPointerCancel={() => {
+        backdropPress.current = null;
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) close();
+        const complete = backdropPress.current?.released;
+        backdropPress.current = null;
+        if (complete && event.target === event.currentTarget) close();
       }}
       role="presentation"
     >

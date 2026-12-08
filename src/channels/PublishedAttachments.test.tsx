@@ -2056,6 +2056,12 @@ test("a video opens on demand, keeps player arrow keys, and stops when the galle
     );
     expect(player.controls).toBe(true);
     expect(player.autoplay).toBe(false);
+    const stage = player.closest<HTMLElement>(".media-stage");
+    if (!stage) throw Error("Missing video stage");
+    fireEvent.pointerDown(player, { pointerId: 1, button: 0, isPrimary: true });
+    fireEvent.pointerUp(stage, { pointerId: 1, button: 0, isPrimary: true });
+    fireEvent.click(stage);
+    expect(screen.getByRole("dialog", { name: "clip.mp4" })).toBe(dialog);
     expect(open.mock.calls[0].slice(0, 4)).toEqual([
       post.id,
       a,
@@ -2135,64 +2141,77 @@ test("stepping to a pending file revokes the playing video and disables its cont
   }
 });
 
-test("offline Channel Files opens a retained video through its post grant and cached original", async () => {
-  const pause = vi
-    .spyOn(HTMLMediaElement.prototype, "pause")
-    .mockImplementation(() => {});
-  try {
-    const file = { id: a, name: "Movie.mp4", channelId: room, postId: b };
-    const account = {
-      readFileSearchPage: vi
-        .fn()
-        .mockResolvedValue({
+test.each([false, true])(
+  "offline Channel Files opens the cached original, pending online lookup: %s",
+  async (pending) => {
+    const pause = vi
+      .spyOn(HTMLMediaElement.prototype, "pause")
+      .mockImplementation(() => {});
+    try {
+      const file = { id: a, name: "Movie.mp4", channelId: room, postId: b };
+      const account = {
+        readFileSearchPage: vi.fn().mockResolvedValue({
           items: [file],
           isEnd: true,
           firstInaccessibleFileTime: 0,
         }),
-      readChannelIdentity: vi.fn(),
-      readChannelFile: vi.fn(),
-    };
-    const open = vi.fn(async () => "ummka-video://localhost/cached");
-    const connection = {
-      openMessageVideo: open,
-      readPostFiles: vi.fn(),
-      canDecodeAttachments: true,
-      observeOriginal: vi.fn(),
-      openCachedPdf: vi.fn(),
-    };
-    const list = (online: boolean) => (
-      <ChannelFileListing
-        connection={connection}
-        account={account}
-        online={online}
-      />
-    );
-    const view = render(list(true));
-    await screen.findByRole("button", { name: /Open attachment Movie.mp4/ });
-    view.rerender(list(false));
-    fireEvent.click(
-      screen.getByRole("button", { name: /Open attachment Movie.mp4/ }),
-    );
-    const player = await waitFor(() => {
-      const video = document.querySelector("video");
-      if (!video) throw Error("Waiting for cached video");
-      return video;
-    });
-    expect(open).toHaveBeenCalledWith(
-      b,
-      a,
-      "video/mp4",
-      false,
-      expect.any(AbortSignal),
-      undefined,
-    );
-    expect(account.readChannelFile).not.toHaveBeenCalled();
-    fireEvent.loadedMetadata(player);
-    expect(
-      await screen.findByRole("dialog", { name: "Movie.mp4" }),
-    ).toBeTruthy();
-  } finally {
-    cleanup();
-    pause.mockRestore();
-  }
-});
+        readChannelIdentity: vi.fn(),
+        readChannelFile: vi.fn(
+          (_channel: string, _file: string, _signal: AbortSignal) =>
+            new Promise<never>(() => {}),
+        ),
+      };
+      const open = vi.fn(async () => "ummka-video://localhost/cached");
+      const connection = {
+        openMessageVideo: open,
+        readPostFiles: vi.fn(),
+        canDecodeAttachments: true,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+      };
+      const list = (online: boolean) => (
+        <ChannelFileListing
+          connection={connection}
+          account={account}
+          online={online}
+        />
+      );
+      const view = render(list(true));
+      await screen.findByRole("button", { name: /Open attachment Movie.mp4/ });
+      const tile = screen.getByRole("button", {
+        name: /Open attachment Movie.mp4/,
+      });
+      if (pending) {
+        fireEvent.click(tile);
+        await waitFor(() =>
+          expect(account.readChannelFile).toHaveBeenCalledTimes(1),
+        );
+      }
+      view.rerender(list(false));
+      if (pending)
+        expect(account.readChannelFile.mock.calls[0][2].aborted).toBe(true);
+      else fireEvent.click(tile);
+      const player = await waitFor(() => {
+        const video = document.querySelector("video");
+        if (!video) throw Error("Waiting for cached video");
+        return video;
+      });
+      expect(open).toHaveBeenCalledWith(
+        b,
+        a,
+        "video/mp4",
+        false,
+        expect.any(AbortSignal),
+        undefined,
+      );
+      expect(account.readChannelFile).toHaveBeenCalledTimes(pending ? 1 : 0);
+      fireEvent.loadedMetadata(player);
+      expect(
+        await screen.findByRole("dialog", { name: "Movie.mp4" }),
+      ).toBeTruthy();
+    } finally {
+      cleanup();
+      pause.mockRestore();
+    }
+  },
+);

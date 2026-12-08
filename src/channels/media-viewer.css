@@ -31,9 +31,6 @@
   background: rgb(12 16 22 / 86%);
   backdrop-filter: blur(3px);
 }
-.media-gallery .media-header {
-  background: #15181e;
-}
 .media-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -43,6 +40,9 @@
   min-height: 48px;
   padding: 3px 8px;
   box-sizing: border-box;
+}
+.media-gallery .media-header {
+  background: #15181e;
 }
 .media-header h2 {
   min-width: 0;

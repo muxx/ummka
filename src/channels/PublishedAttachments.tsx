@@ -504,16 +504,9 @@ export function AttachmentPreview({
   const { online, activeScope } = window;
   const known = postId !== undefined && hasDetails(file);
   const [cachedDescriptor, setCachedDescriptor] = useState<{
-    file: PublishedFile & { postId?: string | null };
+    file: PublishedFile;
     postId: string | null;
-  } | null>(() =>
-    !online &&
-    !known &&
-    !file.archived &&
-    (file.hasPreviewImage || (file.postId && videoMime(file)))
-      ? { file, postId: file.postId ?? null }
-      : null,
-  );
+  } | null>(null);
   const [cachedAccessRevoked, setCachedAccessRevoked] = useState(false);
   const load = useEffectEvent(read);
   const failedSession = useEffectEvent((issue: "session" | "unauthorized") =>
@@ -528,6 +521,16 @@ export function AttachmentPreview({
   ) {
     setCachedDescriptor(state);
     setState({ kind: "loading" });
+  } else if (
+    !online &&
+    !known &&
+    !cachedDescriptor &&
+    !cachedAccessRevoked &&
+    (state.kind === "loading" || state.kind === "failure") &&
+    !file.archived &&
+    (file.hasPreviewImage || (file.postId && videoMime(file)))
+  ) {
+    setCachedDescriptor({ file, postId: file.postId ?? null });
   }
   useEffect(() => {
     if (known || (!attempt && !cachedDescriptor) || !online) return;
