@@ -15,6 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { targetPlatform } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { eventProfileIds } from "../mattermost/channel-event-details.ts";
 import {
@@ -1401,6 +1402,8 @@ class ThreadFeed extends Component<FeedProps> {
   private readingPlace?: FeedPlace;
   private lastViewport?: ReturnType<typeof recordTimelineScroll>;
 
+  private followOnReturn = false;
+
   private rememberPlace = () => {
     const pane = this.pane.current;
     if (!pane?.clientHeight || !isReadingVisible(pane)) return;
@@ -1410,6 +1413,9 @@ class ThreadFeed extends Component<FeedProps> {
         ? this.lastViewport?.withinFollowDistance
         : undefined,
     );
+    this.followOnReturn =
+      this.props.state.down.status === "end" &&
+      this.lastViewport.withinFollowDistance;
     if (this.lastCorrection?.top === pane.scrollTop) return;
     this.lastCorrection = undefined;
     this.readingPlace = this.capturePlace() ?? undefined;
@@ -1636,6 +1642,7 @@ class ThreadFeed extends Component<FeedProps> {
             previous.messages,
             this.props.messages,
             compareReplies,
+            targetPlatform === "darwin" ? this.followOnReturn : undefined,
           )
         : undefined;
     return {
@@ -1794,6 +1801,11 @@ class ThreadFeed extends Component<FeedProps> {
       place.atEnd;
     if (isReadingVisible(pane)) {
       this.restorePlace(pane, place, liveEnd || followsReply);
+    } else if (targetPlatform === "darwin") {
+      // WebKit can suspend layout in a covered window. Apply the saved intent on return.
+      if (previous.state.down.status !== "end" || state.down.status !== "end")
+        this.followOnReturn = false;
+      this.readingPlace = { ...place, atEnd: liveEnd };
     } else if (place.atEnd) {
       // Reflow while hidden keeps the end. A new tail remains below the reader.
       const rows = this.props.messages;

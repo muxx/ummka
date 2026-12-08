@@ -173,13 +173,14 @@ export function appendedMessagePosition(
   next: readonly RowIdentity[],
   compareMissingTail = (a: RowIdentity, b: RowIdentity) =>
     a.createAt - b.createAt,
+  followWhileHidden?: boolean,
 ) {
   const prior = previous.at(-1),
     tail = next.at(-1);
   if (
     !tail ||
     previous === next ||
-    !isReadingVisible(pane) ||
+    (!isReadingVisible(pane) && followWhileHidden === undefined) ||
     (prior && !prior.outgoing && !tail.outgoing && sameRow(prior, tail))
   )
     return;
@@ -205,7 +206,10 @@ export function appendedMessagePosition(
         !(row.localId && known.has(row.localId)),
     );
   if (!added) return;
-  return followsLiveEnd(pane) ? "end" : "anchor";
+  const follow = isReadingVisible(pane)
+    ? followsLiveEnd(pane)
+    : followWhileHidden;
+  return follow ? "end" : "anchor";
 }
 
 export function measureTimeline(

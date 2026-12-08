@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { fireEvent, within } from "@testing-library/dom";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { waitForNativeMinimize } from "./visible-window.ts";
 
 export async function checkDesktopBackground(
@@ -71,6 +71,8 @@ export async function checkDesktopBackground(
   await new Promise<void>((done) =>
     requestAnimationFrame(() => requestAnimationFrame(() => done())),
   );
+  replies.scrollTop = replies.scrollHeight;
+  fireEvent.scroll(replies);
   const before = offset();
   if (
     before >= replies.clientHeight ||
@@ -84,9 +86,7 @@ export async function checkDesktopBackground(
     Object.defineProperty(navigator, "onLine", { configurable: true, value });
     window.dispatchEvent(new Event(value ? "online" : "offline"));
   }
-  function checkReading(phase: string) {
-    if (!replies.contains(previous) || Math.abs(offset() - before) > 1)
-      throw Error(`The visible reply moved ${offset() - before}px ${phase}`);
+  function checkDrafts() {
     if (
       draft.value !== "Keep the channel draft" ||
       replyDraft.value !== "Keep the reply draft"
@@ -107,7 +107,9 @@ export async function checkDesktopBackground(
     )
       throw Error("The hidden reply did not keep its unread boundary");
     await waitForNativeMinimize(native, true);
-    checkReading("while minimized");
+    if (!replies.contains(previous) || Math.abs(offset() - before) > 1)
+      throw Error("The reading line moved while minimized");
+    checkDrafts();
     await control("background-hidden-applied");
     try {
       online(false);
@@ -126,7 +128,12 @@ export async function checkDesktopBackground(
     }
     return { newReply, divider };
   });
-  checkReading("after restore");
+  await waitFor(() => {
+    const gap = replies.scrollHeight - replies.clientHeight - replies.scrollTop;
+    if (Math.abs(gap) > 1)
+      throw Error(`The restored thread is ${gap}px above the newest reply`);
+  }, options);
+  checkDrafts();
   if (
     thread.getByRole("separator", { name: "Unread replies" }) !== divider ||
     thread.getAllByText(/^Reply received while minimized/).length !== 1 ||
