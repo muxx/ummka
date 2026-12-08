@@ -3,6 +3,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -63,6 +64,55 @@ function useReactionScope(post: Post) {
   return post.type.startsWith("system_") || post.type === "burn_on_read"
     ? null
     : scope;
+}
+
+function useReactionParticipants(scope: Reactions, post: Post, name?: string) {
+  const { account, loadParticipants, userId } = scope;
+  const { channelId, reactions } = post;
+  const online = scope.getAccess(channelId)?.online === true;
+  const authors = authorsFor(account);
+  const ids = useMemo(
+    () => [
+      ...new Set(
+        (reactions ?? empty)
+          .filter((row) => row.emojiName === name)
+          .map((row) => row.userId),
+      ),
+    ],
+    [reactions, name],
+  );
+  const select = useMemo(() => authors.select(ids), [authors, ids]);
+  const profiles = useSyncExternalStore(authors.subscribe, select);
+  const query = useMemo(
+    () => ({ channelId, online, select }),
+    [channelId, online, select],
+  );
+  const [attempt, setAttempt] = useState<{
+    query: typeof query;
+    done: boolean;
+  }>();
+  const load = useCallback(() => {
+    const known = select();
+    const missing = ids.filter((id) => id !== userId && !known.has(id));
+    if (!missing.length) return;
+    const pending = { query, done: false };
+    setAttempt(pending);
+    void loadParticipants(channelId, missing).then(() => {
+      setAttempt((current) =>
+        current === pending ? { query, done: true } : current,
+      );
+    });
+  }, [channelId, ids, loadParticipants, query, select, userId]);
+
+  return {
+    ids,
+    load,
+    showUnknown: attempt?.query === query ? attempt.done : !online,
+    person(id: string) {
+      const observed = profiles.get(id);
+      return observed === null ? null : scope.participant(id, observed);
+    },
+  };
 }
 
 function ReactionIcon({ add = false }: { add?: boolean }) {
@@ -334,24 +384,26 @@ function Badge({
   const consumed = useRef(false);
   const node = useRef<HTMLButtonElement>(null);
   const current = useRef(scope.isCurrent);
-  const actors = new Set(
-    (post.reactions ?? empty)
-      .filter((row) => row.emojiName === name && row.userId !== scope.userId)
-      .map((row) => row.userId),
-  );
-  const names = [...actors].flatMap((id) => scope.participant(id)?.name || []);
-  if (own) names.unshift(scope.text.you);
-  const totalParticipants = actors.size + Number(own);
-  const otherCount = totalParticipants - names.length;
+  const participants = useReactionParticipants(scope, post, name);
+  const names = own ? [scope.text.you] : [];
+  let otherCount = 0;
+  for (const id of participants.ids) {
+    if (id === scope.userId) continue;
+    const person = participants.person(id);
+    if (person) names.push(person.name);
+    else if (person === null || participants.showUnknown) otherCount++;
+  }
   const people = [
     ...names,
     ...(otherCount ? [scope.text.others(otherCount)] : []),
   ].join(", ");
   const label = scope.text.reaction(name, count, people);
   const visibleNames = names.slice(0, 32);
-  const remaining = totalParticipants - visibleNames.length;
+  const remaining = names.length - visibleNames.length + otherCount;
   const participantHint = !visibleNames.length
-    ? scope.text.participantCount(totalParticipants)
+    ? remaining
+      ? scope.text.participantCount(remaining)
+      : ""
     : remaining > 0
       ? `${visibleNames.join(", ")} ${scope.text.andOthers(remaining)}`
       : formatList(scope.language, visibleNames);
@@ -382,7 +434,7 @@ function Badge({
     };
   }, []);
 
-  function participants(anchor: HTMLElement) {
+  function openParticipants(anchor: HTMLElement) {
     scope.open({ kind: "participants", post, surface, anchor, name });
   }
   function pointerDown(event: PointerEvent<HTMLElement>) {
@@ -395,11 +447,15 @@ function Badge({
       y,
       timer: window.setTimeout(() => {
         consumed.current = true;
-        participants(currentTarget);
+        openParticipants(currentTarget);
       }, 350),
     };
   }
   const handlers = {
+    onPointerEnter(event: PointerEvent<HTMLElement>) {
+      if (event.pointerType === "mouse") participants.load();
+    },
+    onFocus: participants.load,
     onPointerDown: pointerDown,
     onPointerMove(event: PointerEvent<HTMLElement>) {
       const press = touch.current;
@@ -413,13 +469,13 @@ function Badge({
     onPointerCancel: clearHold,
     onContextMenu(event: MouseEvent<HTMLElement>) {
       event.preventDefault();
-      if (!consumed.current) participants(event.currentTarget);
+      if (!consumed.current) openParticipants(event.currentTarget);
     },
     onKeyDown(event: KeyboardEvent<HTMLElement>) {
       if (event.shiftKey && event.key === "F10") {
         event.preventDefault();
         event.stopPropagation();
-        participants(event.currentTarget);
+        openParticipants(event.currentTarget);
       } else if (
         (blocked || event.repeat) &&
         (event.key === " " || event.key === "Enter")
@@ -816,21 +872,29 @@ function ReactionPeople({
   );
   const names = [...badges.keys()];
   const name = selected && badges.has(selected) ? selected : names[0];
-  const rows = (post.reactions ?? empty).filter(
-    (row) => row.emojiName === name,
-  );
   const authors = authorsFor(scope.account);
-  const participants = rows
-    .map(({ userId: id }) => ({
-      id,
-      person: authors.isDenied(id) ? null : scope.participant(id),
-    }))
+  const { ids, load, person, showUnknown } = useReactionParticipants(
+    scope,
+    post,
+    name,
+  );
+  const participants = ids
+    .map((id) => ({ id, person: person(id) }))
     .filter(({ person }) => person !== undefined)
     .sort(
       (a, b) => Number(b.id === scope.userId) - Number(a.id === scope.userId),
     );
   const { anchor } = overlay;
   const { account, dismiss } = scope;
+  const unknown = showUnknown ? ids.length - participants.length : 0;
+  useLayoutEffect(() => {
+    const roster = {};
+    authors.pin(roster, ids);
+    return () => authors.pin(roster, []);
+  }, [authors, ids]);
+  useLayoutEffect(() => {
+    if (!profile) load();
+  }, [load, profile]);
   function findSource() {
     const article = sourcePane.current?.querySelector<HTMLElement>(
       `article[data-post-id="${CSS.escape(post.id)}"]`,
@@ -884,9 +948,12 @@ function ReactionPeople({
       anchor.focus({ preventScroll: true });
     register?.(element);
     element.showModal();
+    const size = new ResizeObserver(reflow);
+    size.observe(element);
     window.addEventListener("resize", reflow);
     account.lifetime.addEventListener("abort", revoke, { once: true });
     return () => {
+      size.disconnect();
       element.close();
       register?.(null);
       window.removeEventListener("resize", reflow);
@@ -1115,7 +1182,7 @@ function ReactionPeople({
                   </li>
                 );
               })}
-              {rows.length > participants.length && (
+              {unknown > 0 && (
                 <li>
                   <svg
                     aria-hidden="true"
@@ -1129,9 +1196,7 @@ function ReactionPeople({
                     <path d="M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0m-2 14v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3a4 4 0 0 1 0 8m5 10v-2a4 4 0 0 0-3-4" />
                   </svg>
                   <span>
-                    <strong>
-                      {scope.text.others(rows.length - participants.length)}
-                    </strong>
+                    <strong>{scope.text.others(unknown)}</strong>
                     <small>{scope.text.unknownProfiles}</small>
                   </span>
                 </li>
