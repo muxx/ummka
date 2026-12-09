@@ -390,7 +390,7 @@ test("the live result announces a later refusal with the unresolved count", asyn
   expect(document.activeElement).toBe(add);
 });
 
-test("an abandoned refused batch cannot clear an unrelated unresolved invitation", async () => {
+test("an abandoned guest permission refusal cannot clear an unrelated unresolved invitation", async () => {
   const { open, account } = show();
   let refuse!: () => void;
   account.addTeamMembers
@@ -401,7 +401,11 @@ test("an abandoned refused batch cannot clear an unrelated unresolved invitation
           refuse = () =>
             resolve({
               kind: "refused",
-              refusal: { status: 400, code: "fixture.refused", message: null },
+              refusal: {
+                status: 403,
+                code: "api.context.permissions.app_error",
+                message: null,
+              },
             });
         }),
     );
@@ -422,11 +426,72 @@ test("an abandoned refused batch cannot clear an unrelated unresolved invitation
   await act(async () => refuse());
   await reopened.findByRole("checkbox", { name: /Mark.*Couldn’t add/ });
   await reopened.findByRole("checkbox", { name: /Anna.*Result unconfirmed/ });
+  expect(reopened.getByRole<HTMLInputElement>("searchbox").readOnly).toBe(
+    false,
+  );
   expect(account.readTeamInviteMemberships).toHaveBeenCalledExactlyOnceWith(
     teamId,
     [anna.id],
     expect.any(AbortSignal),
   );
+});
+
+test("announces the final confirmation and moves focus to Add for the retained selection", async () => {
+  const { open, account } = show();
+  account.addTeamMembers.mockResolvedValue({ kind: "unconfirmed" });
+  account.readTeamInviteMemberships.mockResolvedValue(new Set([anna.id]));
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  const add = dialog.getByRole("button", { name: "Add" });
+  fireEvent.click(add);
+  await dialog.findByText("Unconfirmed: 1");
+  const markRow = dialog.getByRole<HTMLInputElement>("checkbox", {
+    name: /Mark/,
+  });
+  fireEvent.click(markRow);
+  const check = dialog.getByRole("button", { name: "Check" });
+  check.focus();
+  fireEvent.click(check);
+  const receipt = await dialog.findByText("Added to the team: 1.");
+  expect(receipt.closest('[role="status"]')?.textContent).toBe(
+    "Added to the team: 1. Selected: 1",
+  );
+  expect(markRow.checked && !markRow.disabled).toBe(true);
+  expect(dialog.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(document.activeElement).toBe(add);
+});
+
+test("a whole-batch permission refusal leaves a granted picker usable", async () => {
+  const { open, account } = show();
+  account.addTeamMembers
+    .mockResolvedValueOnce({
+      kind: "refused",
+      refusal: {
+        status: 403,
+        code: "api.context.permissions.app_error",
+        message: null,
+      },
+    })
+    .mockResolvedValueOnce({
+      kind: "results",
+      results: new Map([[mark.id, { kind: "added" }]]),
+    });
+  const dialog = open();
+  const search = dialog.getByRole<HTMLInputElement>("searchbox");
+  fireEvent.change(search, { target: { value: "a" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  const add = dialog.getByRole("button", { name: "Add" });
+  fireEvent.click(add);
+  await dialog.findByRole("checkbox", { name: /Anna.*Couldn’t add/ });
+  expect(search.readOnly).toBe(false);
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
+  fireEvent.click(add);
+  await dialog.findByRole("checkbox", { name: /Mark.*In the team/ });
+  expect(account.addTeamMembers.mock.calls.map(([, ids]) => ids)).toEqual([
+    [anna.id],
+    [mark.id],
+  ]);
 });
 
 test("closing the signed account during Check cannot report a partial result as success", async () => {

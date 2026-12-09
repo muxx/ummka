@@ -137,6 +137,8 @@ export function TeamInvitePeopleDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const operation = useRef<AbortController | null>(null);
   const [query, setQuery] = useState("");
@@ -147,12 +149,11 @@ export function TeamInvitePeopleDialog({
   const [latestResult, setLatestResult] = useState({ added: 0, failed: 0 });
   const [submitted, setSubmitted] = useState(() => new Map<string, Profile>());
   const [working, setWorking] = useState<"add" | "check" | null>(null);
-  const [refused, setRefused] = useState(false);
   const [policyUnavailable, setPolicyUnavailable] = useState(false);
   const teamInvites = pendingTeamInvites(account.lifetime, teamId);
   const { pending } = teamInvites;
   const term = query.trim().replace(/^@/u, "").trim();
-  const canAdd = allowed && !refused && !policyUnavailable;
+  const canAdd = allowed && !policyUnavailable;
   const notice = !canAdd
     ? policyUnavailable
       ? text.policyUnavailable
@@ -224,9 +225,6 @@ export function TeamInvitePeopleDialog({
     lifetime.addEventListener("abort", close);
     return () => lifetime.removeEventListener("abort", close);
   }, [account.lifetime]);
-  useLayoutEffect(() => {
-    if (allowed) setRefused(false);
-  }, [allowed]);
 
   function dismiss() {
     operation.current?.abort();
@@ -280,8 +278,6 @@ export function TeamInvitePeopleDialog({
           sessionIssue("unauthorized");
           return;
         }
-        if (receipt?.kind === "refused" && receipt.refusal.status === 403)
-          setRefused(true);
         const unresolved: string[] = [];
         for (const userId of recipients.keys()) {
           const result =
@@ -330,7 +326,6 @@ export function TeamInvitePeopleDialog({
             verified.set(userId, outcome.kind === "added" ? "added" : "failed");
           }
         } else if (result.kind === "refused") {
-          if (result.refusal.status === 403) setRefused(true);
           for (const userId of recipients.keys())
             verified.set(userId, "failed");
         }
@@ -364,6 +359,14 @@ export function TeamInvitePeopleDialog({
       report(text.added(added), true);
       finish();
     } else {
+      if (
+        checking &&
+        !pending.size &&
+        document.activeElement === checkButton.current
+      ) {
+        const target = remaining.size ? addButton.current : heading.current;
+        target?.focus({ preventScroll: true });
+      }
       setOutcomes(next);
       setLatestResult(result);
       setSelected(remaining);
@@ -378,13 +381,14 @@ export function TeamInvitePeopleDialog({
     ...submitted,
     ...pending,
   ]);
-  const added = [...outcomes.values()].filter(
-    (value) => value === "added",
-  ).length;
-  const failed = [...outcomes.values()].filter(
-    (value) => value === "failed",
-  ).length;
   const atLimit = selected.size >= teamMemberAdditionLimit;
+  const countMessage = pending.size
+    ? text.unknown(pending.size)
+    : atLimit
+      ? text.limit
+      : selected.size
+        ? text.selected(selected.size)
+        : "";
   const receiptMessage = latestResult.failed
     ? text.mixed(latestResult.added, latestResult.failed)
     : latestResult.added
@@ -392,6 +396,7 @@ export function TeamInvitePeopleDialog({
       : "";
   const primary = (
     <button
+      ref={addButton}
       type="button"
       className="form-action invite-people-dialog__primary"
       data-tone="primary"
@@ -416,23 +421,17 @@ export function TeamInvitePeopleDialog({
           ) : (
             text.sending
           )
-        ) : pending.size ? (
-          <>
-            {receiptMessage && `${receiptMessage} `}
-            <span>{text.unknown(pending.size)}</span>
-          </>
-        ) : atLimit ? (
-          text.limit
-        ) : failed ? (
-          text.mixed(added, failed)
-        ) : selected.size ? (
-          text.selected(selected.size)
         ) : (
-          ""
+          <>
+            {receiptMessage && <span>{receiptMessage}</span>}
+            {receiptMessage && countMessage && " "}
+            {countMessage && <span>{countMessage}</span>}
+          </>
         )}
       </p>
       {showCheck && (
         <button
+          ref={checkButton}
           type="button"
           className="form-action"
           aria-disabled={checkBlocked}
