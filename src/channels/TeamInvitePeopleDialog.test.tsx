@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { TeamCandidatePolicyUnavailable } from "../mattermost/team-member-addition.ts";
 import { TeamInvitePeopleDialog } from "./TeamInvitePeopleDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./workspace-dom.test-utils.ts";
@@ -150,4 +151,29 @@ test("checks only the original team's pending batch after reopening", async () =
     { teamId, userId: anna.id },
     { teamId, userId: anna.id },
   ]);
+});
+
+test("policy-managed teams keep the permitted invite link available", async () => {
+  const { open, account } = show();
+  const link =
+    "https://mattermost.example.test/signup_user_complete/?id=invite";
+  account.readTeamInviteLink.mockResolvedValue(link);
+  account.searchTeamMemberCandidates.mockRejectedValue(
+    new TeamCandidatePolicyUnavailable(),
+  );
+  const dialog = open(teamId, true);
+  const search = dialog.getByRole<HTMLInputElement>("searchbox");
+  fireEvent.change(search, { target: { value: "anna" } });
+  await dialog.findByText("Use Mattermost Web to find people for this team.");
+  expect(search.readOnly).toBe(true);
+  expect(dialog.queryByRole("checkbox")).toBeNull();
+  expect(dialog.getByText(link)).toBeTruthy();
+  expect(
+    dialog
+      .getByRole("button", { name: "Copy link" })
+      .getAttribute("aria-disabled"),
+  ).toBe("false");
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  expect(account.addTeamMembers).not.toHaveBeenCalled();
+  expect(account.searchTeamMemberCandidates).toHaveBeenCalledOnce();
 });

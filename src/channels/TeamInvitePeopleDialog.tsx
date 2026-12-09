@@ -13,7 +13,10 @@ import {
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
-import { teamMemberAdditionLimit } from "../mattermost/team-member-addition.ts";
+import {
+  TeamCandidatePolicyUnavailable,
+  teamMemberAdditionLimit,
+} from "../mattermost/team-member-addition.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import { SearchMark } from "./SearchMark.tsx";
@@ -35,6 +38,7 @@ const invitePeopleCopy = {
     prompt: "Find people who aren’t in the team yet.",
     empty: "No matching people outside the team.",
     denied: "You don’t have permission to add people to this team.",
+    policyUnavailable: "Use Mattermost Web to find people for this team.",
     offline: "Connect to the internet to find people.",
     loading: "Searching…",
     more: "Show more",
@@ -59,6 +63,7 @@ const invitePeopleCopy = {
     prompt: "Найдите людей, которых нет в команде.",
     empty: "Нет подходящих людей вне команды.",
     denied: "У вас нет права добавлять людей в эту команду.",
+    policyUnavailable: "Ищите людей для этой команды в веб-версии Mattermost.",
     offline: "Подключитесь к сети, чтобы найти людей.",
     loading: "Ищем…",
     more: "Показать ещё",
@@ -135,9 +140,10 @@ export function TeamInvitePeopleDialog({
   const [submitted, setSubmitted] = useState(() => new Map<string, Profile>());
   const [working, setWorking] = useState<"add" | "check" | null>(null);
   const [refused, setRefused] = useState(false);
+  const [policyUnavailable, setPolicyUnavailable] = useState(false);
   const pending = pendingTeamInvites(account.lifetime, teamId);
   const term = query.trim().replace(/^@/u, "").trim();
-  const canAdd = allowed && !refused;
+  const canAdd = allowed && !refused && !policyUnavailable;
   const link = useTeamInviteLink({
     account,
     teamId,
@@ -152,12 +158,19 @@ export function TeamInvitePeopleDialog({
     owner: account,
     id: ({ id: userId }: Profile) => userId,
     async load(page, signal) {
-      const rows = await account.searchTeamMemberCandidates(
-        teamId,
-        term,
-        signal,
-      );
-      return { page, rows, next: null };
+      try {
+        const rows = await account.searchTeamMemberCandidates(
+          teamId,
+          term,
+          signal,
+        );
+        return { page, rows, next: null };
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!(error instanceof TeamCandidatePolicyUnavailable)) throw error;
+        setPolicyUnavailable(true);
+        return { page, rows: [], next: null };
+      }
     },
     sessionIssue,
   });
@@ -485,7 +498,7 @@ export function TeamInvitePeopleDialog({
           })}
         {!canAdd ? (
           <p className="invite-people-dialog__status" role="status">
-            {text.denied}
+            {policyUnavailable ? text.policyUnavailable : text.denied}
           </p>
         ) : !online ? (
           <p className="invite-people-dialog__status" role="status">
