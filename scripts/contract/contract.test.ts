@@ -1473,6 +1473,19 @@ test("the email invitation contract describes the rate limit without promising r
   });
 });
 
+test("the guest invitation contract declares the unlicensed refusal as 501", () => {
+  assert.deepEqual(
+    at(contract, [
+      "paths",
+      "/api/v4/teams/{team_id}/invite-guests/email",
+      "post",
+      "responses",
+      "501",
+    ]),
+    { $ref: "#/components/responses/NotImplemented" },
+  );
+});
+
 test("retains the catalog operations, security and transitive models", () => {
   for (const { file, path, method } of catalog) {
     const key = [path, method.toLowerCase()];

@@ -137,7 +137,8 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
   const body = object(result.requestBody, id);
   const media = object(object(body.content, id)["application/json"], id);
   const schema = object(media.schema, id);
-  const response = object(object(result.responses, id)["200"], id);
+  const responses = object(result.responses, id);
+  const response = object(responses["200"], id);
   const responseMedia = object(
     object(response.content, id)["application/json"],
     id,
@@ -179,10 +180,13 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
     ...graceful,
     required: true,
     schema: { type: "boolean", enum: [true] },
+    "x-typescript-boolean-literal": "true",
   });
   responseMedia.schema = {
     type: "array",
     items: { $ref: "#/components/schemas/EmailInviteWithError" },
   };
+  // The handlers return 501 when the license or guest invitations are absent.
+  responses["501"] = { $ref: "#/components/responses/NotImplemented" };
   return result;
 }
