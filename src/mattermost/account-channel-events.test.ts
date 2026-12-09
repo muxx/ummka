@@ -79,6 +79,12 @@ test("decoded Android activity reaches the workspace while history keeps its nat
     },
   );
   const native = accountChannelEvents(7);
+  const journal = vi
+    .fn<
+      NonNullable<Parameters<typeof native.observeChannelEvents>[7]>["notice"]
+    >()
+    .mockResolvedValue(undefined);
+  const online = vi.fn();
   const refreshReadSidebars = vi.fn().mockResolvedValue(undefined);
   let observed!: Promise<void>;
   const account = {
@@ -94,6 +100,7 @@ test("decoded Android activity reaches the workspace while history keeps its nat
         undefined,
         undefined,
         "workspace",
+        { online, notice: journal },
       );
       return observed;
     },
@@ -166,6 +173,8 @@ test("decoded Android activity reaches the workspace while history keeps its nat
       ]);
     });
     expect(receipts).toEqual([]);
+    expect(online).toHaveBeenCalledWith(true);
+    expect(journal.mock.calls.map(([notice]) => notice)).toEqual([created]);
     held.resolve();
     await vi.waitFor(() => expect(receipts).toEqual(["history"]));
     send({
@@ -175,6 +184,10 @@ test("decoded Android activity reaches the workspace while history keeps its nat
       notice: unfollow,
     });
     await vi.waitFor(() => expect(receipts).toEqual(["history", "follow"]));
+    expect(journal.mock.calls.map(([notice]) => notice)).toEqual([
+      created,
+      unfollow,
+    ]);
     expect(apply).toHaveBeenCalledTimes(5);
     send({ kind: "activity", generation: 1, notice: intent });
     expect(refreshReadSidebars).toHaveBeenCalledOnce();
@@ -1957,6 +1970,9 @@ test("an unopened background account confirms the native route before receipts, 
         return held.promise;
       case "close_channel_observer":
         held.resolve();
+        return;
+      case "history_sync":
+        expect(args).toMatchObject({ rid: 7, operation: { kind: "queue" } });
         return;
       case "cancel_workspace_policy_load":
       case "acknowledge_channel_notice":

@@ -1,0 +1,103 @@
+import type {
+  applyPostEventHistory,
+  HistoryPostAddress,
+} from "./channel-post-event-history.ts";
+
+type Projection = Awaited<ReturnType<typeof applyPostEventHistory>>;
+type Receipt = {
+  channelId: string;
+  revision?: string;
+  result: Promise<Projection>;
+  resolve: (value: Projection) => void;
+  reject: (error: unknown) => void;
+};
+
+// The native observer and its attached view use different account connections.
+// The receipt follows the original decoded event even if the view regroups it.
+const published = new WeakMap<HistoryPostAddress, Promise<Projection>>();
+export function accountPostReceipts() {
+  const waiting = new Map<string, Receipt>();
+  function track(events: HistoryPostAddress[]) {
+    return events.map((event) => {
+      let receipt = waiting.get(event.postId);
+      if (!receipt) {
+        let resolve!: Receipt["resolve"], reject!: Receipt["reject"];
+        const result = new Promise<Projection>((ok, fail) => {
+          resolve = ok;
+          reject = fail;
+        });
+        // Most events have no attached view.
+        void result.catch(() => {});
+        receipt = { channelId: event.channelId, result, resolve, reject };
+        waiting.set(event.postId, receipt);
+      }
+      receipt.revision = undefined;
+      published.set(event, receipt.result);
+      return receipt;
+    });
+  }
+  return {
+    track,
+    commit(
+      rows: (HistoryPostAddress & { revision: string })[],
+      result: Projection,
+    ) {
+      for (const row of rows) {
+        const receipt = waiting.get(row.postId);
+        if (!receipt || receipt.revision !== row.revision) continue;
+        receipt.resolve(result);
+        waiting.delete(row.postId);
+      }
+    },
+    retain(channels: ReadonlyMap<string, string>) {
+      for (const [postId, receipt] of waiting) {
+        if (channels.has(receipt.channelId)) continue;
+        receipt.resolve({
+          result: { kind: "applied" },
+          changes: [],
+          refused: [postId],
+        });
+        waiting.delete(postId);
+      }
+    },
+    cancel(error: unknown) {
+      for (const receipt of waiting.values()) receipt.reject(error);
+      waiting.clear();
+    },
+  };
+}
+
+export function readEventReceipt(
+  rows: readonly HistoryPostAddress[],
+  signal: AbortSignal,
+) {
+  const results = new Set(rows.map((row) => published.get(row)));
+  if (!results.size || results.has(undefined)) return;
+  return (async (): Promise<Projection> => {
+    signal.throwIfAborted();
+    let cancel!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+    });
+    try {
+      const commits = await Promise.race([Promise.all(results), cancelled]);
+      signal.throwIfAborted();
+      const wanted = new Set(rows.map((row) => row.postId));
+      const changes: Projection["changes"] = [];
+      const refused: string[] = [],
+        archived: string[] = [];
+      for (const commit of commits) {
+        if (!commit) throw Error("Missing channel event receipt");
+        changes.push(...commit.changes.filter((row) => wanted.has(row.id)));
+        refused.push(...(commit.refused ?? []).filter((id) => wanted.has(id)));
+        archived.push(
+          ...(commit.archived ?? []).filter((id) => wanted.has(id)),
+        );
+      }
+      return { result: { kind: "applied" }, changes, refused, archived };
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  })();
+}

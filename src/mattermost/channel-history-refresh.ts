@@ -40,6 +40,20 @@ export type ChannelRefreshResult =
       channelCutoff?: number;
     };
 
+export type HistoryPageReceipt = {
+  order: string[];
+  changes: {
+    id: string;
+    rootId: string;
+    version: number;
+    createAt: number;
+    deleted?: boolean;
+  }[];
+  updated: number;
+  oldest: number;
+  limited: boolean;
+};
+
 export type ChannelReactionUpdates = { postIds: string[]; observation: string };
 
 export function committedPageReactions(
@@ -198,6 +212,7 @@ export async function refreshChannelHistory(
   ) => void,
   observePosts?: (posts: Iterable<Post>) => void,
   publishReactions?: (reactions: readonly ReactionPublication[]) => void,
+  onReceipt?: (receipt: HistoryPageReceipt) => void,
 ): Promise<ChannelRefreshResult> {
   signal?.throwIfAborted();
   const request = { ...input };
@@ -239,6 +254,43 @@ export async function refreshChannelHistory(
       .map((change) =>
         attachChannelMentionSnapshot(change, channelMentionSnapshots),
       );
+    if (onReceipt && result.kind === "applied") {
+      const wire = source[0]?.posts ?? {};
+      let updated = 0;
+      let oldest = Infinity;
+      const revisions: HistoryPageReceipt["changes"] = [];
+      for (const id of page.order) {
+        const post = wire[id];
+        if (!post || post.channelId !== page.channelId)
+          throw TypeError("Invalid history revision in signed page.");
+        if (!accepted.has(id)) continue;
+        const version = Math.max(post.updateAt ?? 0, post.deleteAt ?? 0);
+        if (
+          !isMattermostTime(version, 1) ||
+          !isMattermostTime(post.createAt, 1)
+        )
+          throw TypeError("Invalid signed post revision.");
+        updated = Math.max(updated, version);
+        oldest = Math.min(oldest, post.createAt);
+        revisions.push({
+          id,
+          rootId: post.rootId || id,
+          version,
+          createAt: post.createAt,
+          ...(post.deleteAt && { deleted: true }),
+        });
+      }
+      onReceipt({
+        order: page.order,
+        changes: revisions,
+        updated,
+        oldest,
+        limited:
+          !!page.firstInaccessiblePostTime ||
+          revisions.length !== page.order.length ||
+          (page.source.kind === "since" && page.order.length >= 1000),
+      });
+    }
     if (!signal?.aborted && changes.length && observePosts)
       observePosts(currentPosts(changes, source));
     const forward =

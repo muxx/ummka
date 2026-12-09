@@ -17,10 +17,7 @@ import {
 import { isAndroid, targetPlatform } from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import { accountBookmarkChanges } from "./account-bookmark-changes.ts";
-import {
-  accountChannelEvents,
-  type ChannelPostChange,
-} from "./account-channel-events.ts";
+import { accountChannelEvents } from "./account-channel-events.ts";
 import { accountChannelJoinRequests } from "./account-channel-join-request.ts";
 import { accountChannelReadState } from "./account-channel-read-state.ts";
 import { accountCommandSuggestions } from "./account-command-suggestions.ts";
@@ -59,6 +56,7 @@ import {
   type FormattingBarContext,
   updateFormattingBarPreference,
 } from "./account-formatting-bar.ts";
+import { accountHistorySync } from "./account-history-sync.ts";
 import {
   accountImageSources,
   prepareProfileImage,
@@ -112,6 +110,7 @@ import {
   readChannelDirectoryPage,
   searchChannelDirectory,
 } from "./channel-directory-page.ts";
+import { readEventReceipt } from "./channel-event-receipts.ts";
 import {
   type CheckedThreadPreviews,
   createChannelHistoryChanges,
@@ -360,6 +359,7 @@ import {
 } from "./visible-profiles.ts";
 
 import {
+  effectiveWorkspacePreferences,
   type SavedWorkspaceSettings,
   type ServerPolicy,
   signedSidebarPreferences,
@@ -1344,6 +1344,8 @@ export async function openAccountRestConnection(
   }
   let latestPolicyRead: symbol | undefined;
   let policyGeneration = 0;
+  let workspaceConfirmed = false;
+  let historyAvailable = false;
   let liveServerSettings: Pick<
     ServerPolicy,
     | "maxPostSize"
@@ -2351,7 +2353,7 @@ export async function openAccountRestConnection(
       return readWhileOpen(() =>
         withAbortSignals([signal, accountLifetime.signal], (active) =>
           channelEvents.observeChannelEvents(
-            (notice, delivery) => {
+            async (notice, delivery) => {
               if (
                 notice.kind === "threadModeChanged" ||
                 notice.kind === "reconcile" ||
@@ -2424,6 +2426,15 @@ export async function openAccountRestConnection(
               ? isAndroid
                 ? "workspace"
                 : "channelVisits"
+              : undefined,
+            postedAck
+              ? {
+                  notice: historySync.notice,
+                  online(ready) {
+                    historyAvailable = ready;
+                    historySync.online(ready && workspaceConfirmed);
+                  },
+                }
               : undefined,
           ),
         ),
@@ -3986,6 +3997,8 @@ export async function openAccountRestConnection(
       );
       if (!published || generation !== policyGeneration) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
+        workspaceConfirmed = true;
+        if (historyAvailable) historySync.online(true);
         liveServerSettings = published.liveSettings;
         liveSyncedDrafts = published.syncedDraftsAllowed;
         liveOwnProfilePolicy = published.ownProfilePolicy;
@@ -4144,9 +4157,11 @@ export async function openAccountRestConnection(
     },
     async applyChannelPostEvents(
       channelId: string,
-      addresses: readonly ChannelPostChange[],
+      addresses: readonly import("./channel-post-event-history.ts").HistoryPostAddress[],
       signal: AbortSignal,
     ) {
+      const receipt = readEventReceipt(addresses, signal);
+      if (receipt) return receipt;
       const deletedReplyRoots = [
         ...new Set(
           addresses.flatMap((row) =>
@@ -4220,6 +4235,9 @@ export async function openAccountRestConnection(
       query: ChannelRefreshRequest,
       signal?: AbortSignal,
       onConfirmedCount?: (postId: string) => void,
+      onReceipt?: (
+        receipt: import("./channel-history-refresh.ts").HistoryPageReceipt,
+      ) => void,
     ) {
       if (retired) return Promise.reject<ChannelRefreshResult>(retired);
       const signedReadStartedAt = performance.now();
@@ -4245,6 +4263,7 @@ export async function openAccountRestConnection(
         },
         publishedEmoji.observePosts,
         (reactions) => publishPageReactions(reactions, signedReadStartedAt),
+        onReceipt,
       );
     },
     close() {
@@ -4331,6 +4350,128 @@ export async function openAccountRestConnection(
       return result;
     },
   };
+  const syncState = <T>(operation: Record<string, unknown>) =>
+    invoke<T>("history_sync", { rid, operation });
+  const historySync = accountHistorySync(
+    {
+      queue: (changes) => syncState({ kind: "queue", changes }),
+      pending: (except) => syncState({ kind: "pending", except }),
+      finish: ({ channelId, postId, revision }) =>
+        syncState({ kind: "finish", channelId, postId, revision }),
+      forget: (channelId) => syncState({ kind: "forget", channelId }),
+      retain: (channels) => syncState({ kind: "retain", channels }),
+    },
+    {
+      async catalog(signal) {
+        if (!(await api.refreshJoinedTeams(signal, "passive")))
+          throw new PostObservationSuperseded();
+        const [roster, settings] = await Promise.all([
+          readJoinedTeams(),
+          readWorkspaceSettings(),
+        ]);
+        if (!roster || !settings.server || !settings.preferences)
+          throw Error("Missing signed workspace settings or team roster");
+        const { collapsedThreads: collapsed } = effectiveWorkspacePreferences(
+          settings.preferences,
+          settings.server,
+        );
+        const channels = new Map<string, string>();
+        const threads = new Map<
+          string,
+          import("./thread-history-sync.ts").ThreadHistoryAddress
+        >();
+        for (const team of roster.teams) {
+          if (!(await refreshTeamSidebar(team.id, signal)))
+            throw new PostObservationSuperseded();
+          const sidebar = await readTeamSidebar(team.id);
+          if (!sidebar) throw Error("Missing signed sidebar");
+          for (const c of sidebar.data.channels)
+            if (!c.deleteAt && !channels.has(c.id)) channels.set(c.id, team.id);
+          if (!collapsed) continue;
+          let before: string | undefined;
+          do {
+            const page = await readCheckedThreadPage(
+              { teamId: team.id, unread: false, before },
+              signal,
+            );
+            for (const row of page.items)
+              if (row.post && channels.has(row.post.channelId))
+                threads.set(row.id, {
+                  teamId: team.id,
+                  channelId: row.post.channelId,
+                  rootId: row.id,
+                  collapsedThreads: collapsed,
+                });
+            if (before && before === page.nextBefore)
+              throw Error("Followed thread list did not advance");
+            before = page.nextBefore ?? undefined;
+          } while (before);
+        }
+        return { collapsed, channels, threads };
+      },
+      async following(address, signal) {
+        try {
+          const page = await sharedThreadPage(
+            { ...address, direction: "up", perPage: 1 },
+            signal,
+          );
+          return page.kind === "page" && page.root.isFollowing === true;
+        } catch (error) {
+          if (!(error instanceof ResponseError) || !deniesPost(error))
+            throw error;
+          await releaseErrorBody(error);
+          return false;
+        }
+      },
+      async page(query, signal) {
+        let receipt:
+          | import("./channel-history-refresh.ts").HistoryPageReceipt
+          | undefined;
+        const result = await api.refreshChannelHistory(
+          query,
+          signal,
+          undefined,
+          (r) => {
+            receipt = r;
+          },
+        );
+        if (result.kind === "inaccessible")
+          return {
+            order: [],
+            changes: [],
+            updated: 0,
+            oldest: Infinity,
+            limited: true,
+          };
+        if (!receipt || result.kind === "superseded")
+          throw new PostObservationSuperseded();
+        return receipt;
+      },
+      async post(channel, changes, signal) {
+        const result = await api.applyChannelPostEvents(
+          channel,
+          changes,
+          signal,
+        );
+        if (result.result.kind === "superseded")
+          throw new PostObservationSuperseded();
+        for (const postId of result.refused ?? []) {
+          await this.verifyPost(postId, signal);
+        }
+        return result;
+      },
+      async verifyPost(postId, signal) {
+        try {
+          await api.readPostAnchor(postId, signal);
+        } catch (error) {
+          if (!deniesPost(error)) throw error;
+        }
+      },
+      thread: threadHistorySync.ensure,
+      cancel: threadHistorySync.cancel,
+    },
+    accountLifetime.signal,
+  );
   return api;
 }
 

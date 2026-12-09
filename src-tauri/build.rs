@@ -264,6 +264,7 @@ fn main() {
         "check_thread_previews",
         "read_channel_window",
         "read_thread_window",
+        "history_sync",
         "begin_cached_post_observation",
         "finish_cached_post_observation",
         "discard_channel_history",

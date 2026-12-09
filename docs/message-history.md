@@ -46,6 +46,10 @@ Opening a thread starts a fill from the newest confirmed window to the earliest 
 
 The fill worker rotates between threads after every page. A visit can promote its thread for the next turn. When the pane and worker need the same page, they share the signed request. Closing the pane releases its interest while the account can continue. SQLite commits each page separately, so a restart resumes from the remaining boundaries. The mounted reader holds a bounded slice and its reading position. [Thread worker](../src/mattermost/thread-history-sync.ts) · [Shared requests](../src/mattermost/shared-thread-page.ts)
 
+## Keeping history up to date from account events
+
+A full post event enters the SQLite work queue before the native observer acknowledges it. Entries record the channel, root, post, operation and revision. A later delete supersedes a pending edit. The worker applies the signed change and removes only the revision it actually processed. The open workspace can consume that commit even when it receives the event through another account connection. The fast activity notification can update a badge independently. Read receipts remain owned by the active reader. [Account events](../src/mattermost/account-channel-events.ts) · [Work journal](../src-tauri/src/history/sync.rs) · [Workspace receipts](../src/mattermost/channel-event-receipts.ts)
+
 ## Tracing a visible reload
 
 Check the selected RID, team, channel, root, collapsed-threads mode and requested position. Distinguish the local `read_thread_window` result from the network destination check and the signed page request. A network request during a warm switch is expected. The regression is a saved, permitted window disappearing while that request is pending. Exercise a return with the network held, a fresh connection, a known empty page, a gap and a revoked root. [Reply reader](../src/channels/thread-reply-window.ts) · [Workspace integration tests](../src/channels/ChannelsWorkspace.thread.test.tsx) · [Native window tests](../src-tauri/src/history/checks/windows.rs)

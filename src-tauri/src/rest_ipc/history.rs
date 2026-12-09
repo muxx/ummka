@@ -671,6 +671,19 @@ pub(crate) async fn has_cached_original<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn history_sync<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    operation: crate::history::sync::Operation,
+) -> Result<crate::history::sync::State, ExchangeError> {
+    super::session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |history| {
+            operation.apply(history)
+        })
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn read_thread_window<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,

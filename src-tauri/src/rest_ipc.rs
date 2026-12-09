@@ -434,6 +434,11 @@ pub(crate) fn seed_check_sessions(
                 "fixture-reminder-receipt-peer",
             ),
             (
+                &format!("{root}/account-history"),
+                "ffffffffffffffffffffffffff",
+                "fixture-browser-action",
+            ),
+            (
                 &format!("{root}/inbox-window"),
                 "ffffffffffffffffffffffffff",
                 "fixture-browser-action",
