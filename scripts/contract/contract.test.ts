@@ -120,11 +120,11 @@ import {
 } from "./sidebar-corrections.ts";
 import { correctSinglePost } from "./single-post-correction.ts";
 import { readSource, snapshotSources } from "./sources.ts";
+import { correctTeamEmailInvite } from "./team-email-invite-correction.ts";
 import {
   correctTeamIcon,
   correctTeamIconVersion,
 } from "./team-icon-correction.ts";
-import { correctTeamEmailInvite } from "./team-email-invite-correction.ts";
 import {
   correctTeamMemberAddition,
   correctTeamMemberBatch,
