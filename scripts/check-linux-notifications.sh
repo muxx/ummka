@@ -2,7 +2,7 @@
 set -eu
 
 check() {
-    dbus-run-session -- sh -ec '
+    dbus-run-session -- sh -es -- "$@" <<'SESSION'
         name=$1
         shift
         "$@" &
@@ -11,7 +11,7 @@ check() {
         gdbus wait --session --timeout 15 org.freedesktop.Notifications
         cargo test --manifest-path src-tauri/Cargo.toml --locked --lib \
             "rest_ipc::linux_notifications::service_tests::$name" -- --exact --ignored
-    ' sh "$@"
+SESSION
 }
 
 check two_recipients_can_replace_read_and_activate_one_post_independently dunst
