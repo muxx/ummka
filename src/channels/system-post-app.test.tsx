@@ -1231,11 +1231,36 @@ test.each([false, true])(
     ).toBeNull();
     expect(screen.getByRole("button", method)).toBe(button);
     expect(acks).toEqual([]);
+    if (fromSaved) {
+      fireEvent.click(screen.getByRole("button", { name: "Another server" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Server address" }),
+        { target: { value: "unsaved.example.test" } },
+      );
+      pressBack();
+      fireEvent.click(screen.getByRole("button", { name: "Back to sign-in" }));
+      await screen.findByRole("heading", {
+        name: "Sign in to open the message",
+      });
+    }
+    const beforeDismiss = screen.getByRole("button", method);
     closeLink();
     await screen.findByRole("heading", {
       name: "How would you like to sign in?",
     });
-    expect(screen.getByRole("button", method)).toBe(button);
+    expect(screen.getByRole("button", method)).toBe(beforeDismiss);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change server address" }),
+    );
+    expect(
+      screen.getByRole<HTMLInputElement>("textbox", { name: "Server address" })
+        .value,
+    ).toBe(target);
+    if (fromSaved) {
+      pressBack();
+      await screen.findByRole("heading", { name: "Servers on this device" });
+    }
     await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["warm"]));
   },
 );
