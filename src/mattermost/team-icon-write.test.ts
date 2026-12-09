@@ -1,6 +1,13 @@
+import { invoke } from "@tauri-apps/api/core";
 import { expect, test, vi } from "vitest";
 import { Configuration, TeamsApi } from "../../vendor/mattermost/index.js";
-import { readTeamIconVersion, removeTeamIcon } from "./team-icon-write.ts";
+import {
+  chooseTeamIcon,
+  readTeamIconVersion,
+  removeTeamIcon,
+} from "./team-icon-write.ts";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 const teamId = "t".repeat(26);
 const address = `https://chat.example.test/install/api/v4/teams/${teamId}`;
@@ -86,4 +93,37 @@ test("removes only the selected icon and distinguishes refusal from an unconfirm
       "Bearer signed-account",
     );
   }
+});
+
+test("cancels the owned native picker when the team settings close", async () => {
+  const native = vi.mocked(invoke);
+  const controller = new AbortController();
+  let dismissed!: (reason: unknown) => void;
+  const chooser = new Promise((_, reject) => {
+    dismissed = reject;
+  });
+  native.mockImplementation(async (command) => {
+    if (command === "prepare_rest_request") return 23;
+    if (command === "choose_team_icon") return chooser;
+    if (command === "cancel_rest_request") return dismissed("cancelled");
+    throw Error(`Unexpected native command ${command}`);
+  });
+  const result = chooseTeamIcon(17, teamId, "65536", controller.signal);
+  await vi.waitFor(() =>
+    expect(native).toHaveBeenCalledWith("choose_team_icon", {
+      connection: 17,
+      exchange: 23,
+      teamId,
+      maxFileBytes: "65536",
+    }),
+  );
+  const reason = new Error("Team settings closed");
+  const observed = expect(result).rejects.toBe(reason);
+  controller.abort(reason);
+  await observed;
+  expect(native).toHaveBeenLastCalledWith("cancel_rest_request", {
+    connection: 17,
+    exchange: 23,
+  });
+  expect(native).toHaveBeenCalledTimes(3);
 });

@@ -1,7 +1,70 @@
+import { invoke } from "@tauri-apps/api/core";
 import { ResponseError, type TeamsApi } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "./account-directory-error.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
+
+type TeamIconSelection = {
+  kind:
+    | "applied"
+    | "cancelled"
+    | "refused"
+    | "tooLarge"
+    | "unauthorized"
+    | "unavailable"
+    | "unconfirmed"
+    | "unsupportedImage";
+};
+
+export async function chooseTeamIcon(
+  connection: number,
+  teamId: string,
+  maxFileBytes: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  if (!isMattermostId(teamId))
+    throw new TypeError("Invalid Mattermost team ID.");
+  const exchange = await invoke<number>("prepare_rest_request", {
+    connection,
+  }).catch((error: unknown) => {
+    signal.throwIfAborted();
+    throw error;
+  });
+  const address = { connection, exchange };
+  let release: Promise<void> | undefined;
+  function cancel() {
+    release ??= invoke<void>("cancel_rest_request", address).catch(
+      (error: unknown) => {
+        if (error !== "unknown_exchange" && error !== "unknown_connection")
+          throw error;
+      },
+    );
+    return release;
+  }
+  function onAbort() {
+    void cancel().catch(() => {});
+  }
+  signal.addEventListener("abort", onAbort, { once: true });
+  let completed = false;
+  try {
+    signal.throwIfAborted();
+    const result = await invoke<TeamIconSelection>("choose_team_icon", {
+      ...address,
+      teamId,
+      maxFileBytes,
+    });
+    completed = true;
+    signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    if (!completed || release) await cancel();
+  }
+}
 
 export async function readTeamIconVersion(
   teams: TeamsApi,

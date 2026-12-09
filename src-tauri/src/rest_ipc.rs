@@ -198,6 +198,25 @@ pub(crate) fn prepare_rest_request<R: Runtime>(
     session(&webview, connection)?.prepare(composer_preference_reservation)
 }
 
+#[cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))]
+#[tauri::command]
+pub(crate) async fn choose_team_icon<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    connection: ResourceId,
+    exchange: ResourceId,
+    team_id: String,
+    max_file_bytes: String,
+) -> Result<crate::rest::team_icon::TeamIconWrite, ExchangeError> {
+    let size = max_file_bytes
+        .parse::<u64>()
+        .ok()
+        .filter(|value| *value <= i64::MAX as u64 && value.to_string() == max_file_bytes)
+        .ok_or(ExchangeError::Transport(TransportError::OperationDenied))?;
+    session(window.as_ref(), connection)?
+        .choose_team_icon(&window, exchange, &team_id, size)
+        .await
+}
+
 #[tauri::command]
 pub(crate) async fn send_rest_request<R: Runtime>(
     webview: Webview<R>,

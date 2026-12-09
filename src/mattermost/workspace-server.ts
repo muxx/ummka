@@ -152,6 +152,9 @@ export function loadWorkspaceConfiguration(
     ]);
     return {
       server: workspaceServerPolicy(settings.policy, license, platform),
+      ...(settings.policy.MaxFileSize !== undefined && {
+        teamIconMaxBytes: settings.policy.MaxFileSize,
+      }),
       ...((settings.allowPostUsernameOverride || settings.siteName) && {
         desktopPresentation: {
           allowPostUsernameOverride: settings.allowPostUsernameOverride,

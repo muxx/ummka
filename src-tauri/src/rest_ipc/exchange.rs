@@ -249,6 +249,59 @@ impl Session {
         Ok(head)
     }
 
+    #[cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))]
+    pub(super) async fn choose_team_icon<R: tauri::Runtime>(
+        &self,
+        window: &tauri::WebviewWindow<R>,
+        id: ResourceId,
+        team_id: &str,
+        max_bytes: u64,
+    ) -> Result<crate::rest::team_icon::TeamIconWrite, ExchangeError> {
+        use crate::{device_document::picker, rest::team_icon::TeamIconWrite};
+
+        let exchange = self.exchange(id)?;
+        let phase = exchange
+            .phase
+            .try_lock()
+            .map_err(|_| ExchangeError::InvalidExchangeState)?;
+        if !matches!(*phase, Phase::Prepared) || exchange.composer_preference_reservation.is_some()
+        {
+            return Err(ExchangeError::InvalidExchangeState);
+        }
+        if !self.http.has_account() || !crate::rest::is_mattermost_id(team_id) {
+            return self.complete(
+                id,
+                &exchange,
+                Err(ExchangeError::Transport(TransportError::OperationDenied)),
+                true,
+            );
+        }
+        let cancel = &exchange.cancel;
+        let select = async {
+            let mut selected = match picker::pick(window, picker::SelectionMode::One, cancel).await
+            {
+                Ok(selected) => selected,
+                Err(picker::PresentationError::Cancelled) => return TeamIconWrite::Cancelled,
+                Err(_) => return TeamIconWrite::Unavailable,
+            };
+            let Some(picked) = selected.pop() else {
+                return TeamIconWrite::Unavailable;
+            };
+            let Ok(source) = picked.into_source().await else {
+                return TeamIconWrite::Unavailable;
+            };
+            self.http
+                .upload_team_icon(team_id, max_bytes, source, cancel)
+                .await
+        };
+        let outcome = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(ExchangeError::Cancelled),
+            outcome = select => Ok(outcome),
+        };
+        self.complete(id, &exchange, outcome, true)
+    }
+
     pub(super) async fn read(&self, id: ResourceId) -> Result<Vec<u8>, ExchangeError> {
         let exchange = self.exchange(id)?;
         let mut phase = exchange

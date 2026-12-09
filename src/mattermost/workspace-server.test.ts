@@ -11,6 +11,26 @@ import {
 } from "./workspace-server.ts";
 
 const basePath = "https://chat.example.test/teams/north";
+
+test("keeps the signed team icon size limit independent of chat attachments", async () => {
+  const fetchApi = vi.fn<typeof fetch>(async (url, init) => {
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      "Bearer signed-account",
+    );
+    return Response.json(
+      String(url).includes("/config/")
+        ? { EnableFileAttachments: "false", MaxFileSize: "65536" }
+        : {},
+    );
+  });
+  const settings = await loadWorkspaceConfiguration(
+    new Configuration({ basePath, accessToken: "signed-account", fetchApi }),
+  );
+  expect(settings.teamIconMaxBytes).toBe("65536");
+  expect(settings.server.fileUpload).toEqual({ kind: "disabled" });
+  expect(fetchApi).toHaveBeenCalledTimes(2);
+});
+
 test("projects workspace policy from the old config and license endpoints", async () => {
   const fetchApi = vi.fn<typeof fetch>(async (input) => {
     const url = new URL(String(input));

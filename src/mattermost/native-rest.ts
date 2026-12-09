@@ -14,7 +14,11 @@ import {
   UserNotifyPropsFromJSON,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
-import { isAndroid, targetPlatform } from "../build-platform.ts";
+import {
+  hasDocumentPicker,
+  isAndroid,
+  targetPlatform,
+} from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import { accountBookmarkChanges } from "./account-bookmark-changes.ts";
 import { accountChannelEvents } from "./account-channel-events.ts";
@@ -328,7 +332,11 @@ import { storedConversationVisibility } from "./stored-conversation-visibility.t
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import { inviteTeamEmails, inviteTeamGuests } from "./team-email-invite.ts";
-import { readTeamIconVersion, removeTeamIcon } from "./team-icon-write.ts";
+import {
+  chooseTeamIcon,
+  readTeamIconVersion,
+  removeTeamIcon,
+} from "./team-icon-write.ts";
 import { readTeamInviteLink } from "./team-invite-link.ts";
 import {
   addTeamMembers,
@@ -1392,6 +1400,7 @@ export async function openAccountRestConnection(
   > = {};
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
+  let liveTeamIconMaxBytes: string | undefined;
   let liveTyping: ChannelTypingPolicy | null = null;
   const channelEvents = accountChannelEvents(rid);
   function refreshEventAfterDeletion(commit: { eventRoot?: string }) {
@@ -2460,6 +2469,7 @@ export async function openAccountRestConnection(
                 if (change.policyGeneration > policyGeneration) {
                   policyGeneration = change.policyGeneration;
                   liveTyping = null;
+                  liveTeamIconMaxBytes = undefined;
                   incomingTyping.clear();
                 }
               }
@@ -3401,6 +3411,13 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    chooseTeamIcon(teamId: string, signal?: AbortSignal) {
+      return runAccountRequest((active) => {
+        if (!hasDocumentPicker || liveTeamIconMaxBytes === undefined)
+          return Promise.resolve({ kind: "unavailable" } as const);
+        return chooseTeamIcon(rid, teamId, liveTeamIconMaxBytes, active);
+      }, signal);
+    },
     removeTeamIcon(teamId: string, signal?: AbortSignal) {
       return runAccountRequest(
         (active) => removeTeamIcon(teamsApi, teamId, active),
@@ -4063,6 +4080,7 @@ export async function openAccountRestConnection(
       const generation = policyGeneration;
       latestPolicyRead = read;
       liveOwnProfilePolicy = undefined;
+      liveTeamIconMaxBytes = undefined;
       liveTyping = null;
       incomingTyping.clear();
       const published = await readWhileOpen(
@@ -4099,6 +4117,7 @@ export async function openAccountRestConnection(
                 eventAddress,
                 typing,
                 ownProfilePolicy,
+                teamIconMaxBytes,
               },
             ) => {
               // These settings govern live server requests. Keep them out of the stored policy.
@@ -4140,6 +4159,7 @@ export async function openAccountRestConnection(
                   syncedDraftsAllowed,
                   typing,
                   ownProfilePolicy,
+                  teamIconMaxBytes,
                 }
               );
             },
@@ -4155,6 +4175,7 @@ export async function openAccountRestConnection(
         liveServerSettings = published.liveSettings;
         liveSyncedDrafts = published.syncedDraftsAllowed;
         liveOwnProfilePolicy = published.ownProfilePolicy;
+        liveTeamIconMaxBytes = published.teamIconMaxBytes;
         liveTyping =
           published.route === "sameInstallation" ? published.typing : null;
         onEventRoute?.(published.route, published.typing);
