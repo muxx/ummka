@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { inviteTeamEmails } from "../../../src/mattermost/team-email-invite.ts";
+import {
+  inviteTeamEmails,
+  inviteTeamGuests,
+} from "../../../src/mattermost/team-email-invite.ts";
 import {
   AppErrorFromJSON,
   type Configuration,
@@ -13,25 +16,26 @@ export async function checkTeamGuestInvite(
   channelId: string,
   version: string,
 ) {
-  const operation = new TeamsApi(admin).inviteGuestsToTeam({
-    teamId,
-    graceful: true,
-    inviteGuestsToTeamRequest: {
-      emails: ["guest-receipt@example.test"],
-      channels: [channelId],
-    },
+  const responses: Response[] = [];
+  const api = new TeamsApi(admin).withPostMiddleware(async ({ response }) => {
+    responses.push(response);
   });
-  try {
-    await operation;
-    throw Error("The unlicensed fixture accepted a guest invitation");
-  } catch (error) {
-    if (!(error instanceof ResponseError)) throw error;
-    assert.equal(error.response.status, 501);
-    const body = await error.response.json();
-    assert.equal(body.id, "api.team.invite_guests_to_channels.license.error");
-  }
+  const outcome = await inviteTeamGuests(
+    api,
+    teamId,
+    [channelId],
+    ["guest-receipt@example.test"],
+    new AbortController().signal,
+  );
+  assert.deepEqual(outcome, { kind: "disabled" });
+  assert.equal(responses.length, 1);
+  const [response] = responses;
+  assert.equal(response.status, 501);
+  const body = AppErrorFromJSON(await response.json());
+  assert.equal(body.id, "api.team.invite_guests_to_channels.license.error");
+  assert.equal(body.statusCode, 501);
   console.log(
-    `Mattermost ${version} verified the signed guest invitation and its Team Edition license refusal.`,
+    `Mattermost ${version} verified one signed guest invitation returned disabled after a Team Edition license refusal.`,
   );
 }
 
