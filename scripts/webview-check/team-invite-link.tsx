@@ -114,9 +114,11 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
     retry.click();
     const address = await screen.findByText(url);
     const details = screen.getByRole("region", { name: text.link });
+    // WKWebView exposes this computed value through the prefixed property.
     if (
       details.scrollHeight <= details.clientHeight ||
-      getComputedStyle(address).userSelect !== "text"
+      getComputedStyle(address).getPropertyValue("-webkit-user-select") !==
+        "text"
     )
       throw Error("The long invite link must scroll and remain selectable");
     const textRange = document.createRange();
