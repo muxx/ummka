@@ -388,7 +388,7 @@ export function ChannelMembersPanel({
                     onManage={
                       activeManagement &&
                       row.profile.id !== management?.viewer &&
-                      !row.profile.isRemote &&
+                      !row.isRemote &&
                       (canRemove(row) ||
                         (management?.roles &&
                           !row.schemeGuest &&

@@ -1030,8 +1030,8 @@ test("keeps a federated member visible without offering roster actions", async (
       id: "f".repeat(26),
       username: "remote",
       firstName: "Remote",
-      remoteId: "r".repeat(26),
     }),
+    isRemote: true as const,
   };
   read.mockResolvedValue({ members: [remote, ada], nextPage: null });
   render(<ChannelMembersPanel {...props} management={api} />);

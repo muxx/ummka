@@ -86,6 +86,9 @@ async function readChannelProfiles(
       ? profiles.filter(({ deleteAt }) => deleteAt === 0)
       : profiles,
     ids,
+    remoteIds: new Set(
+      rows.filter((user) => user.remoteId).map((user) => user.id),
+    ),
     nextPage,
     nextCursor:
       nextPage !== null ? profiles[profiles.length - 1].id : undefined,
@@ -144,7 +147,7 @@ export async function readChannelMemberDirectory(
   signal?: AbortSignal,
 ) {
   try {
-    const { profiles, ids, nextPage } = await readChannelProfiles(
+    const { profiles, ids, remoteIds, nextPage } = await readChannelProfiles(
       config,
       channelId,
       { ...query },
@@ -185,7 +188,15 @@ export async function readChannelMemberDirectory(
     // An account can leave after the profile query. Only return confirmed members.
     const members = profiles.flatMap((profile) => {
       const membership = roles.get(profile.id);
-      return membership ? [{ profile, ...membership }] : [];
+      return membership
+        ? [
+            {
+              profile,
+              ...membership,
+              ...(remoteIds.has(profile.id) && { isRemote: true as const }),
+            },
+          ]
+        : [];
     });
     return { members, nextPage };
   } catch (error) {

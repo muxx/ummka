@@ -95,9 +95,9 @@ test("keeps signed federated membership even when the profile has no remote alia
     kind: "page",
     page: 0,
   });
-  expect(members[0]?.profile).toMatchObject({
+  expect(members[0]).toMatchObject({
     isRemote: true,
-    remoteUsername: "",
+    profile: { remoteUsername: "" },
   });
 });
 test.each([
