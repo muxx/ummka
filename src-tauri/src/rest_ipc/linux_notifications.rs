@@ -18,6 +18,7 @@ use tokio::sync::oneshot;
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
+const PROBE_TIMEOUT_MS: i32 = 1_000;
 const WITHDRAW_BUDGET: Duration = Duration::from_secs(3);
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -26,7 +27,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 type Job = Box<dyn FnOnce(&mut Center) + Send>;
 struct Sender {
     jobs: mpsc::Sender<Job>,
-    probes: gio::Cancellable,
+    service: DesktopService,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -90,16 +91,21 @@ impl Card {
 }
 
 struct Center {
-    probes: gio::Cancellable,
+    service: DesktopService,
     deliveries: Deliveries,
     receipts: Receipts,
     resources: PathBuf,
-    bus: gio::DBusConnection,
     // Both names and card numbers are local to this specific bus connection.
     cards: BTreeMap<(String, u32), Card>,
 }
 
-impl Center {
+#[derive(Clone)]
+struct DesktopService {
+    bus: gio::DBusConnection,
+    probes: gio::Cancellable,
+}
+
+impl DesktopService {
     fn call(
         &self,
         owner: &str,
@@ -117,7 +123,11 @@ impl Center {
                 params,
                 Some(glib::VariantTy::new(reply).expect("static D-Bus type")),
                 gio::DBusCallFlags::NO_AUTO_START,
-                -1,
+                if cancel.is_some() {
+                    PROBE_TIMEOUT_MS
+                } else {
+                    -1
+                },
                 cancel,
             )
             .map_err(|_| "notification_service_unavailable")
@@ -148,11 +158,22 @@ impl Center {
             .ok_or("invalid_notification_reply")
     }
 
+    fn available(&self) -> Result<bool> {
+        let owner = self.server()?;
+        Ok(self.banners_allowed(&owner)?
+            && self
+                .capabilities(&owner)?
+                .iter()
+                .any(|name| name == "actions"))
+    }
+}
+
+impl Center {
     fn post(&mut self, account: Account, notice: PostNotice) -> Result<bool> {
         let href = notice.href(&account)?;
-        let owner = self.server()?;
-        let caps = self.capabilities(&owner)?;
-        if !caps.iter().any(|name| name == "actions") || !self.banners_allowed(&owner)? {
+        let owner = self.service.server()?;
+        let caps = self.service.capabilities(&owner)?;
+        if !caps.iter().any(|name| name == "actions") || !self.service.banners_allowed(&owner)? {
             return Ok(false);
         }
         let body = if caps.iter().any(|name| name == "body-markup") {
@@ -191,6 +212,7 @@ impl Center {
         )
             .to_variant();
         let (id,) = self
+            .service
             .call(&owner, "Notify", Some(&params), "(u)", None)?
             .get::<(u32,)>()
             .ok_or("invalid_notification_reply")?;
@@ -244,7 +266,7 @@ impl Center {
     }
 
     fn close_keys(&mut self, keys: Vec<(String, u32)>) -> Result<()> {
-        let cancelled = self.probes.future();
+        let cancelled = self.service.probes.future();
         glib::MainContext::new().block_on(async {
             tokio::select! {
                 biased;
@@ -255,7 +277,7 @@ impl Center {
     }
 
     async fn withdraw_keys(&mut self, keys: Vec<(String, u32)>) -> Result<()> {
-        let bus = self.bus.clone();
+        let bus = self.service.bus.clone();
         let mut pending = keys
             .into_iter()
             .map(|(owner, id)| {
@@ -279,7 +301,7 @@ impl Center {
     }
 
     fn close_card(&self, owner: &str, id: u32) -> Result<()> {
-        glib::MainContext::new().block_on(Self::withdraw(&self.bus, owner, id))
+        glib::MainContext::new().block_on(Self::withdraw(&self.service.bus, owner, id))
     }
 
     async fn withdraw(bus: &gio::DBusConnection, owner: &str, id: u32) -> Result<()> {
@@ -423,29 +445,31 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
         .resource_dir()
         .expect("missing application resources");
     let application = app.config().identifier.clone();
-    let probes = gio::Cancellable::new();
-    let worker_probes = probes.clone();
+    let service = DesktopService {
+        bus,
+        probes: gio::Cancellable::new(),
+    };
+    let worker_service = service.clone();
     let worker = std::thread::spawn(move || {
         let receipts = crate::linux_profile::LinuxProfile::open(&application)
             .map_err(|_| "notification_profile_unavailable")
-            .and_then(|profile| Receipts::open(&profile.root, bus_id(&bus)?));
+            .and_then(|profile| Receipts::open(&profile.root, bus_id(&worker_service.bus)?));
         let Ok(receipts) = receipts else {
             eprintln!("Could not open Linux notification receipts");
             return;
         };
         let mut center = Center {
-            probes: worker_probes,
+            service: worker_service,
             deliveries,
             receipts,
             resources,
-            bus,
             cards: BTreeMap::new(),
         };
         center.run(receive);
     });
     app.manage(Sender {
         jobs: send,
-        probes,
+        service,
         worker: Mutex::new(Some(worker)),
     });
 }
@@ -456,7 +480,7 @@ impl Center {
             eprintln!("Could not withdraw all notifications from the previous process");
         }
         for job in jobs {
-            if self.probes.is_cancelled() {
+            if self.service.probes.is_cancelled() {
                 break;
             }
             job(self);
@@ -480,7 +504,7 @@ impl Sender {
         };
         // Cancel reads, wake the receiver, and leave the one in-flight Notify
         // uninterrupted until the worker has its ID and can withdraw it.
-        self.probes.cancel();
+        self.service.probes.cancel();
         let _ = self.jobs.send(Box::new(|_| {}));
         if worker.join().is_err() {
             eprintln!("The notification worker stopped before cleanup completed");
@@ -513,25 +537,30 @@ async fn with_center<R: Runtime, T: Send + 'static>(
         .map_err(|_| "notification_service_unavailable")?
 }
 
-#[tauri::command]
-pub(crate) async fn linux_notification_audio_allowed<R: Runtime>(app: AppHandle<R>) -> bool {
-    with_center(&app, |center| center.app_audio_allowed())
+// Read-only desktop queries do not need the ordered card and receipt queue.
+async fn check_service<R: Runtime>(
+    app: &AppHandle<R>,
+    check: fn(&DesktopService) -> Result<bool>,
+) -> bool {
+    let Some(sender) = app.try_state::<Sender>() else {
+        return false;
+    };
+    let service = sender.service.clone();
+    tokio::task::spawn_blocking(move || check(&service))
         .await
+        .ok()
+        .and_then(Result::ok)
         .unwrap_or(false)
 }
 
 #[tauri::command]
+pub(crate) async fn linux_notification_audio_allowed<R: Runtime>(app: AppHandle<R>) -> bool {
+    check_service(&app, DesktopService::app_audio_allowed).await
+}
+
+#[tauri::command]
 pub(crate) async fn linux_notifications_available<R: Runtime>(app: AppHandle<R>) -> bool {
-    with_center(&app, |center| {
-        let owner = center.server()?;
-        Ok(center.banners_allowed(&owner)?
-            && center
-                .capabilities(&owner)?
-                .iter()
-                .any(|name| name == "actions"))
-    })
-    .await
-    .unwrap_or(false)
+    check_service(&app, DesktopService::available).await
 }
 
 #[tauri::command]
@@ -648,34 +677,50 @@ mod service_tests {
     #[test]
     #[ignore = "runs with a stalled capability probe on a private bus"]
     fn quitting_cancels_the_probe_before_withdrawing_a_delivered_card() {
-        quit_during_request(false);
+        during_stalled_request(Stall::ProbeAtQuit);
     }
 
     #[test]
     #[ignore = "runs with a stalled close on a private bus"]
     fn quitting_during_withdrawal_spends_one_budget_and_preserves_receipts() {
-        quit_during_request(true);
+        during_stalled_request(Stall::WithdrawalAtQuit);
     }
 
-    fn quit_during_request(stalled_close: bool) {
+    #[test]
+    #[ignore = "runs with a stalled capability probe on a private bus"]
+    fn signout_withdraws_while_the_notification_service_withholds_capabilities() {
+        during_stalled_request(Stall::ProbeAtSignout);
+    }
+
+    #[derive(Copy, Clone)]
+    enum Stall {
+        ProbeAtQuit,
+        WithdrawalAtQuit,
+        ProbeAtSignout,
+    }
+
+    fn during_stalled_request(stall: Stall) {
+        let stalled_close = matches!(stall, Stall::WithdrawalAtQuit);
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
         let profile = tempfile::tempdir().unwrap();
         let bus_id = bus_id(&bus).unwrap();
-        let probes = gio::Cancellable::new();
-        let mut center = Center {
-            probes: probes.clone(),
-            receipts: Receipts::open(profile.path(), bus_id.clone()).unwrap(),
+        let service = DesktopService {
             bus: bus.clone(),
+            probes: gio::Cancellable::new(),
+        };
+        let mut center = Center {
+            service: service.clone(),
+            receipts: Receipts::open(profile.path(), bus_id.clone()).unwrap(),
             cards: BTreeMap::new(),
             resources: PathBuf::new(),
             deliveries: Deliveries::default(),
         };
-        let owner = center.server().unwrap();
+        let owner = center.service.server().unwrap();
         let (jobs, receive) = mpsc::channel::<Job>();
         let worker = std::thread::spawn(move || center.run(receive));
         let queue = Sender {
             jobs,
-            probes,
+            service,
             worker: Mutex::new(Some(worker)),
         };
         queue
@@ -692,7 +737,10 @@ mod service_tests {
                 let pending = if stalled_close {
                     center.withdraw_pending()
                 } else {
-                    center.capabilities(&center.server().unwrap()).map(|_| ())
+                    center
+                        .service
+                        .capabilities(&center.service.server().unwrap())
+                        .map(|_| ())
                 };
                 assert!(pending.is_err());
             }))
@@ -723,6 +771,24 @@ mod service_tests {
         }
         let receipts = Receipts::open(profile.path(), bus_id).unwrap();
         assert_eq!(receipts.pending().unwrap(), vec![(owner, 10)]);
+        if matches!(stall, Stall::ProbeAtSignout) {
+            let (done, withdrawn) = mpsc::channel();
+            queue
+                .jobs
+                .send(Box::new(move |center| {
+                    let filter = serde_json::from_value(json!({
+                        "server": "https://north.example", "user": "dddddddddddddddddddddddddd"
+                    }))
+                    .unwrap();
+                    done.send(center.clear(&filter)).unwrap();
+                }))
+                .unwrap();
+            withdrawn
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap();
+            assert!(receipts.pending().unwrap().is_empty());
+        }
         let start = std::time::Instant::now();
         queue.shutdown();
         // Allow scheduler overhead, but not a second three-second sweep.
@@ -740,14 +806,16 @@ mod service_tests {
         let profile = tempfile::tempdir().unwrap();
         let bus_id = bus_id(&bus).unwrap();
         let mut center = Center {
-            probes: gio::Cancellable::new(),
+            service: DesktopService {
+                bus,
+                probes: gio::Cancellable::new(),
+            },
             receipts: Receipts::open(profile.path(), bus_id.clone()).unwrap(),
-            bus,
             cards: BTreeMap::new(),
             deliveries: Deliveries::default(),
             resources: PathBuf::new(),
         };
-        let owner = center.server().unwrap();
+        let owner = center.service.server().unwrap();
         for id in 1..=4 {
             center.receipts.replace(&owner, 0, id).unwrap();
         }
@@ -769,20 +837,22 @@ mod service_tests {
         let profile = tempfile::tempdir().unwrap();
         let receipts = Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap();
         let mut center = Center {
-            probes: gio::Cancellable::new(),
+            service: DesktopService {
+                bus,
+                probes: gio::Cancellable::new(),
+            },
             deliveries: Deliveries::default(),
             receipts,
-            bus,
             cards: BTreeMap::new(),
             resources: PathBuf::new(),
         };
         let (signals, received) = mpsc::channel();
         center
             .deliveries
-            .listen(&center.bus, move |owner, name, params, order| {
+            .listen(&center.service.bus, move |owner, name, params, order| {
                 let _ = signals.send((owner, name, params, order));
             });
-        let owner = center.server().unwrap();
+        let owner = center.service.server().unwrap();
         let north = Account::new("https://north.example", "dddddddddddddddddddddddddd").unwrap();
         let south = Account::new("https://south.example", "eeeeeeeeeeeeeeeeeeeeeeeeee").unwrap();
         let mut north_notice = notice();

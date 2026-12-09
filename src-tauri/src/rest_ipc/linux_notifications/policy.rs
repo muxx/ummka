@@ -1,8 +1,8 @@
-use super::{Center, PATH, Result, SERVICE};
+use super::{DesktopService, PATH, PROBE_TIMEOUT_MS, Result, SERVICE};
 use gtk::gio;
 use gtk::prelude::*;
 
-impl Center {
+impl DesktopService {
     pub(super) fn app_audio_allowed(&self) -> Result<bool> {
         let owner = self.server()?;
         match self.service_kind(&owner)? {
@@ -17,7 +17,7 @@ impl Center {
                         Some(&(SERVICE, "Inhibited").to_variant()),
                         None,
                         gio::DBusCallFlags::NO_AUTO_START,
-                        -1,
+                        PROBE_TIMEOUT_MS,
                         Some(&self.probes),
                     )
                     .map_err(|_| "notification_service_unavailable")?;
