@@ -143,6 +143,17 @@ test.each([
   },
 );
 
+test.each(["alice,bob@example.test", "alice@first,second.test"])(
+  "rejects a batch with a comma in an address before dispatch (%s)",
+  async (malformed) => {
+    const { api, fetchApi, signal } = account(null);
+    await expect(
+      inviteTeamEmails(api, teamId, [good, malformed], signal),
+    ).rejects.toThrow(TypeError);
+    expect(fetchApi).not.toHaveBeenCalled();
+  },
+);
+
 test("validates addresses before dispatch and respects account cancellation", async () => {
   const { api, fetchApi, signal } = account(null);
   await expect(inviteTeamEmails(api, teamId, [], signal)).rejects.toThrow(

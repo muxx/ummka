@@ -4,7 +4,7 @@ import { mutationFailure, readMutationRefusal } from "./mutation-error.ts";
 
 function teamInviteEmail(value: string) {
   const email = value.trim().toLowerCase();
-  return /^[^\s@<>]+@[^\s@<>]+$/u.test(email) ? email : null;
+  return /^[^\s,@<>]+@[^\s,@<>]+$/u.test(email) ? email : null;
 }
 
 type EmailResult = "accepted" | "refused" | "unconfirmed";
