@@ -57,10 +57,10 @@ impl ProfileWindow {
         });
         registration.add_action(&present);
         registration.register(gio::Cancellable::NONE)?;
-        let bus = registration.dbus_connection().ok_or_else(|| {
-            glib::Error::new(gio::IOErrorEnum::NotConnected, "missing session bus")
-        })?;
         if registration.is_remote() {
+            let bus = registration
+                .dbus_connection()
+                .expect("remote application bus");
             let path = registration
                 .dbus_object_path()
                 .expect("registered application path");

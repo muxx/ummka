@@ -4,7 +4,7 @@ set -eu
 
 fixture=$(mktemp -d)
 cleanup() {
-    for pid in ${closing_pid:-} ${contender_pid:-} ${peer_pid:-} ${main_pid:-} ${wm_pid:-}; do
+    for pid in ${standalone_pid:-} ${closing_pid:-} ${contender_pid:-} ${peer_pid:-} ${main_pid:-} ${wm_pid:-}; do
         kill "$pid" 2>/dev/null || true
     done
     rm -rf "$fixture"
@@ -91,3 +91,10 @@ wait "$closing_pid"
 closing_pid=
 wait_active "$restored"
 echo "The launcher took over when its previous owner exited."
+
+# Opening the first window did not require a live session bus before profile activation.
+DBUS_SESSION_BUS_ADDRESS="unix:path=$fixture/missing-bus" XDG_DATA_HOME="$fixture/standalone" /usr/bin/ummka &
+standalone_pid=$!
+standalone=$(timeout 30 xdotool search --sync --onlyvisible --all --pid "$standalone_pid" --name '^Ummka$' | head -n 1)
+test -n "$standalone"
+echo "The first window opened with the session bus unavailable."
