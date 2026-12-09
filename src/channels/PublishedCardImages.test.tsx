@@ -584,8 +584,9 @@ test("signed post denial revokes every painted image in both mounted copies of t
   const timeline = render(view(account, cards));
   const thread = render(view(account, cards));
   show(true);
-  await within(thread.container).findByRole("button", {
-    name: "Open image: Second",
+  await waitFor(() => {
+    expect(timeline.container.querySelectorAll("img")).toHaveLength(2);
+    expect(thread.container.querySelectorAll("img")).toHaveLength(2);
   });
   fireEvent.click(
     await within(timeline.container).findByRole("button", {
@@ -597,10 +598,12 @@ test("signed post denial revokes every painted image in both mounted copies of t
   );
   readImage.mockRejectedValueOnce(new CardImagePostUnavailable());
   timeline.rerender(view(account, cards, 401));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(timeline.container.querySelector("img")).toBeNull();
-  expect(thread.container.querySelector("img")).toBeNull();
-  expect(originalViews.every((signal) => signal.aborted)).toBe(true);
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(timeline.container.querySelector("img")).toBeNull();
+    expect(thread.container.querySelector("img")).toBeNull();
+    expect(originalViews.every((signal) => signal.aborted)).toBe(true);
+  });
   timeline.rerender(view(account, cards, 402));
   await within(timeline.container).findByRole("button", {
     name: "Open image: First",

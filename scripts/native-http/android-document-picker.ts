@@ -370,10 +370,12 @@ export async function checkDocumentPicker(
     await chooseMedia("gallery");
     await waitStage("take-photo");
     await chooseMedia("camera");
+    await waitStage("select-gallery-pair");
+    await chooseMedia("gallery", performance.now() + mediaDriverTimeout);
     await waitStage("checked");
     await waitUi(returnedToApp, "return to ummka after reopening");
     console.log(
-      "Android DocumentsUI returned one and multiple readable documents, survived rotation and closed on Back and owner cancellation. Gallery and camera returned readable image bytes.",
+      "Android DocumentsUI returned readable documents, survived rotation and closed on Back and owner cancellation. Gallery and camera returned readable image bytes. Gallery returned the photo and video within the two-item limit.",
     );
   } finally {
     await adb("shell", "wm", "user-rotation", "lock", "0");

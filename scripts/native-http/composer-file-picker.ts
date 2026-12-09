@@ -111,13 +111,9 @@ export function composerFilePickerFixture(
     assert(file instanceof File);
     const name = file.name.startsWith("composer-")
       ? file.name.slice(0, -4)
-      : !android()
-        ? "composer-paste"
-        : /\.jpe?g$/iu.test(file.name)
-          ? "composer-camera"
-          : /\.mp4$/iu.test(file.name)
-            ? "composer-video"
-            : "composer-gallery";
+      : android()
+        ? "composer-camera"
+        : "composer-paste";
     const slot = /^composer-slot([1-8])$/u.exec(name);
     assert(slot || Object.hasOwn(composerFileIds, name));
     const id = slot
@@ -126,10 +122,7 @@ export function composerFilePickerFixture(
     if (name === "composer-gallery" || name === "composer-camera") {
       const bytes = Buffer.from(await file.arrayBuffer());
       if (name === "composer-gallery") {
-        const image = PNG.sync.read(bytes);
-        assert.equal(image.width, 32);
-        assert.equal(image.height, 32);
-        assert(image.data.every((byte) => byte === 0));
+        assert.deepEqual(bytes, pixels);
       } else {
         assert.match(file.name, /^IMG_.*\.jpg$/u);
         const dimensions = imageSize(bytes);

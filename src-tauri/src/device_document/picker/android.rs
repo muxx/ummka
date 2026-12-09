@@ -48,6 +48,10 @@ pub(super) async fn pick_media<R: Runtime>(
             } else {
                 SelectionMode::Multiple
             };
+            #[cfg(feature = "webview-check")]
+            if super::bridge_check::gallery_prepared() {
+                return pick_with(window, mode, owner, super::bridge_check::show).await;
+            }
             pick_with(window, mode, owner, |win, id, _| {
                 present(win, id, "gallery", String::new(), limit)
             })
