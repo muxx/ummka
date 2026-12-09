@@ -273,6 +273,7 @@ async function observe(
   }
 
   let applying = Promise.resolve();
+  let projecting = Promise.resolve();
   let observerStart = 0;
   function receive(packet: Packet) {
     if (packet.kind === "cancel") {
@@ -368,6 +369,22 @@ async function observe(
               ? notice.receiptId
               : undefined;
           if (
+            history &&
+            liveActivity === "workspace" &&
+            notice.kind === "posts"
+          ) {
+            // The journal now owns recovery. Preserve projection order without
+            // holding the native cursor on a foreground REST read.
+            const active = activityScope.signal;
+            projecting = projecting
+              .then(async () => {
+                if (!active.aborted)
+                  await apply({ ...notice, activityDelivered: true }, active);
+              })
+              .catch((error) => {
+                if (!active.aborted) fail(error);
+              });
+          } else if (
             !(
               liveActivity === "workspace" &&
               notice.kind === "followedThreadsChanged"

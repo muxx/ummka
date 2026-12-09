@@ -1,5 +1,7 @@
-import { ResponseError } from "../../vendor/mattermost/index.js";
+import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
+import { releaseErrorBody } from "./account-directory-error.ts";
 import type { LocalThreadWindow, ThreadWindowQuery } from "./local-history.ts";
+import { PostObservationSuperseded } from "./message-anchors.ts";
 import type { ThreadPageRequest } from "./thread-page.ts";
 
 export type ThreadHistoryAddress = Omit<
@@ -7,7 +9,9 @@ export type ThreadHistoryAddress = Omit<
   "position" | "limit"
 >;
 type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
-type Page = { kind: "inaccessible" } | { kind: "page"; next: Cursor | null };
+type Page =
+  | { kind: "inaccessible" }
+  | { kind: "page"; next: Cursor | null; updated?: number };
 type Job = {
   address: ThreadHistoryAddress;
   signal: AbortController;
@@ -17,6 +21,9 @@ type Job = {
   previous?: string;
   verify?: boolean;
   older?: Cursor;
+  headUpdated?: number;
+  retryAt: number;
+  backoff: number;
   promise: Promise<void>;
   resolve: () => void;
   reject: (error: unknown) => void;
@@ -68,7 +75,10 @@ export function accountThreadHistorySync(
         position: { kind: refresh ? "latest" : "oldestInLatest" },
       });
       signal.throwIfAborted();
-      if (snapshot.kind === "unavailable") return true;
+      if (snapshot.kind === "unavailable") {
+        job.headUpdated = undefined;
+        return true;
+      }
       if (snapshot.kind === "missing") {
         query = { ...address, direction: "up" };
       } else if (refresh) {
@@ -110,7 +120,16 @@ export function accountThreadHistorySync(
     job.previous = token;
     const page = await fetch(query, signal);
     signal.throwIfAborted();
-    if (page.kind === "inaccessible") return true;
+    if (page.kind === "inaccessible") {
+      job.headUpdated = undefined;
+      return true;
+    }
+    if (
+      query.direction === "up" &&
+      !query.cursor &&
+      query.fromCreateAt === undefined
+    )
+      job.headUpdated = page.updated;
     // A verification joining an in-flight older page still needs the signed head.
     if (
       verifying ||
@@ -133,26 +152,57 @@ export function accountThreadHistorySync(
     running = true;
     try {
       while (jobs.size) {
-        const wait = resumeAt - Date.now();
-        if (wait > 0) {
-          resumeTimer ??= setTimeout(() => {
+        const now = Date.now();
+        const eligible = [...jobs.entries()].filter(
+          ([, job]) => job.retryAt <= now,
+        );
+        const first = eligible.find(([key]) => key === opening) ?? eligible[0];
+        if (!first || resumeAt > now) {
+          const earliest = [...jobs.values()].reduce(
+            (min, job) => Math.min(min, job.retryAt),
+            Infinity,
+          );
+          clearTimeout(resumeTimer);
+          resumeTimer = setTimeout(() => {
             resumeTimer = undefined;
             void drain();
-          }, wait);
+          }, Math.max(resumeAt, earliest) - now);
           break;
         }
-        const first = jobs.entries().next();
-        if (first.done) break;
-        const key = opening && jobs.has(opening) ? opening : first.value[0];
-        opening = undefined;
-        const job = jobs.get(key);
-        if (!job) continue;
+        const [key, job] = first;
+        if (key === opening) opening = undefined;
+        const refresh = job.refresh;
         let complete: boolean;
         try {
           complete = await step(job);
+          job.backoff = 1000;
         } catch (error) {
           resumeAt = Math.max(resumeAt, Date.now() + historyRetryAfter(error));
-          if (jobs.get(key) === job) jobs.delete(key);
+          if (error instanceof ResponseError) await releaseErrorBody(error);
+          if (jobs.get(key) !== job) continue;
+          const transient =
+            error instanceof PostObservationSuperseded ||
+            (error instanceof FetchError &&
+              ![
+                "cancelled",
+                "unknown_connection",
+                "session_unavailable",
+                "operation_denied",
+                "outside_installation",
+                "cleartext_denied",
+              ].includes(String(error.cause?.cause))) ||
+            (error instanceof ResponseError &&
+              (error.response.status === 408 ||
+                error.response.status === 429 ||
+                error.response.status >= 500));
+          if (job.fromVisit && transient && !job.signal.signal.aborted) {
+            job.retryAt = Date.now() + job.backoff;
+            job.backoff = Math.min(job.backoff * 2, 60000);
+            job.previous = undefined;
+            job.refresh ||= refresh;
+            continue;
+          }
+          jobs.delete(key);
           job.reject(error);
           continue;
         }
@@ -184,42 +234,51 @@ export function accountThreadHistorySync(
     },
     { once: true },
   );
-  return {
-    ensure(
-      address: ThreadHistoryAddress,
-      refresh = true,
-      verify = false,
-      visit = false,
-    ) {
-      lifetime.throwIfAborted();
-      const key = keyOf(address);
-      if (visit) opening = key;
-      const existing = jobs.get(key);
-      if (existing) {
-        if (visit) existing.fromVisit = true;
-        if (verify) existing.verify = true;
-        if (refresh) {
-          existing.refresh = true;
-          existing.previous = undefined;
-        }
-        return existing.promise;
+  function ensure(
+    address: ThreadHistoryAddress,
+    refresh = true,
+    verify = false,
+    visit = false,
+  ) {
+    lifetime.throwIfAborted();
+    const key = keyOf(address);
+    if (visit) opening = key;
+    const existing = jobs.get(key);
+    if (existing) {
+      if (visit) existing.fromVisit = true;
+      if (verify) existing.verify = true;
+      if (refresh) {
+        existing.refresh = true;
+        existing.previous = undefined;
       }
-      const promise: Promise<void> = new Promise<void>((resolve, reject) => {
-        jobs.set(key, {
-          address,
-          refresh,
-          fromVisit: visit,
-          verify,
-          signal: new AbortController(),
-          resolve,
-          reject,
-          get promise() {
-            return promise;
-          },
-        });
+      return existing.promise;
+    }
+    const promise: Promise<void> = new Promise<void>((resolve, reject) => {
+      jobs.set(key, {
+        address,
+        refresh,
+        backoff: 1000,
+        retryAt: 0,
+        fromVisit: visit,
+        verify,
+        signal: new AbortController(),
+        resolve,
+        reject,
+        get promise() {
+          return promise;
+        },
       });
-      void drain();
-      return promise;
+    });
+    void drain();
+    return promise;
+  }
+  return {
+    ensure,
+    async verify(address: ThreadHistoryAddress) {
+      const completed = ensure(address, false, true);
+      const job = jobs.get(keyOf(address));
+      await completed;
+      return job?.headUpdated;
     },
     cancel,
   };

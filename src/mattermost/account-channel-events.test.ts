@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelsApi, ResponseError } from "../../vendor/mattermost/index.js";
+import { targetPlatform } from "../build-platform.ts";
 import { channelVisitsFor } from "../channels/channel-visit.ts";
 import {
   createAccountRosterCheck,
@@ -48,7 +49,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("decoded Android activity reaches the workspace while history keeps its native receipt", async () => {
+test("Android acknowledges journaled posts while the workspace is still loading history", async () => {
   const started = deferred<(packet: unknown) => void>(),
     stopped = deferred<void>();
   const entered = deferred<void>(),
@@ -172,11 +173,10 @@ test("decoded Android activity reaches the workspace while history keeps its nat
         intent,
       ]);
     });
-    expect(receipts).toEqual([]);
+    await vi.waitFor(() => expect(receipts).toEqual(["history"]));
     expect(online).toHaveBeenCalledWith(true);
     expect(journal.mock.calls.map(([notice]) => notice)).toEqual([created]);
-    held.resolve();
-    await vi.waitFor(() => expect(receipts).toEqual(["history"]));
+
     send({
       kind: "notice",
       generation: 0,
@@ -184,6 +184,7 @@ test("decoded Android activity reaches the workspace while history keeps its nat
       notice: unfollow,
     });
     await vi.waitFor(() => expect(receipts).toEqual(["history", "follow"]));
+    held.resolve();
     expect(journal.mock.calls.map(([notice]) => notice)).toEqual([
       created,
       unfollow,
@@ -389,8 +390,27 @@ test("a local privacy roster failure is reported and the same subscription deliv
     .mockRejectedValueOnce("history_storage_unavailable");
   const refreshTeamSidebar = vi.fn();
   const apply = vi.fn().mockResolvedValue(undefined);
+  const native = accountChannelEvents(7);
+  const observe: WorkspaceConnection["observeChannelEvents"] = (
+    apply,
+    signal,
+    socket,
+    audience,
+    reader,
+    channel,
+    owner,
+  ) =>
+    native.observeChannelEvents(
+      apply,
+      signal,
+      socket,
+      audience,
+      reader,
+      owner === "desktop",
+      channel && owner === "workspace" ? "workspace" : undefined,
+    );
   const account = {
-    ...accountChannelEvents(7),
+    observeChannelEvents: observe,
     lifetime: owner.signal,
     readTeamSidebar,
     refreshTeamSidebar,
@@ -425,7 +445,12 @@ test("a local privacy roster failure is reported and the same subscription deliv
     expect(refreshTeamSidebar).not.toHaveBeenCalled();
     send({ kind: "notice", generation: 0, receipt: "post", notice: created });
     await vi.waitFor(() => expect(receipts).toEqual(["privacy", "post"]));
-    expect(apply).toHaveBeenCalledWith(created, expect.any(AbortSignal));
+    expect(apply).toHaveBeenCalledWith(
+      targetPlatform === "android"
+        ? { ...created, activityDelivered: true }
+        : created,
+      expect.any(AbortSignal),
+    );
     expect(close).not.toHaveBeenCalled();
   } finally {
     unmount();

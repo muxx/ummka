@@ -67,7 +67,7 @@ function fixture(initial: number | null = null) {
         limited: false,
       }),
     ),
-    prime: vi.fn(async () => ({ updated: initial ?? 100, verify: false })),
+    verifyThread: vi.fn(async (_address: typeof address) => initial ?? 100),
     tail: vi.fn(async (): Promise<string | undefined> => undefined),
     post: vi.fn(async () => ({
       result: { kind: "applied" as const },
@@ -102,7 +102,7 @@ test("a cold account prepares its followed threads and channel head before the f
   const { sync, owner, store, lifetime, address, channelId } = fixture();
   sync.online(true);
   await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
-  expect(owner.thread).toHaveBeenCalledExactlyOnceWith(address, false);
+  expect(owner.verifyThread).toHaveBeenCalledExactlyOnceWith(address);
   expect(owner.page.mock.calls.map(([q]) => q)).toEqual([
     { channelId, collapsedThreads: true, kind: "latest" },
     {
@@ -132,7 +132,7 @@ test("disconnected receipts survive until the channel and subscription catalog i
     change: "updated",
     address: { channelId, threadId: address.rootId },
   });
-  await vi.waitFor(() => expect(owner.thread.mock.calls.length).toBe(3));
+  await vi.waitFor(() => expect(owner.thread.mock.calls.length).toBe(2));
   lifetime.abort();
 });
 
@@ -235,20 +235,36 @@ test.each(["old tail", "head saved before interruption"])(
 );
 
 test("the open channel shares the signed head for the announced root and receives its cutoff", async () => {
-  const { sync, owner, created, lifetime } = fixture(100);
+  const { sync, owner, created, lifetime, pending } = fixture(100);
   const event = { ...created("3"), rootId: null };
   const { readEventReceipt } = await import("./channel-event-receipts.ts");
-  owner.page.mockResolvedValue({
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const response = {
     order: [],
     changes: [],
     oldest: 100,
     updated: 100,
     limited: true,
     cutoff: 75,
-  } as HistoryPageReceipt & { cutoff: number });
+  } as HistoryPageReceipt & { cutoff: number };
+  owner.page.mockImplementation(async (q) => {
+    if (q.kind === "latest") await held;
+    return response;
+  });
   await sync.notice({ kind: "posts", changes: [event] });
   const result = readEventReceipt([event], lifetime.signal, true);
   sync.online(true);
+  await vi.waitFor(() =>
+    expect(owner.page).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "latest" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(pending.has(event.postId)).toBe(true);
+  release();
   await expect(result).resolves.toMatchObject({
     head: { collapsed: true, cutoff: 75 },
   });
@@ -308,9 +324,9 @@ test("62 changes at the same millisecond keep the old mark until every live ID i
 test("returning online resumes a partially filled followed thread without a new event", async () => {
   const { sync, owner, store, lifetime, address } = fixture(100);
   let stop!: (error: Error) => void;
-  owner.thread.mockImplementationOnce(
+  owner.verifyThread.mockImplementationOnce(
     () =>
-      new Promise<void>((_, reject) => {
+      new Promise<number>((_, reject) => {
         stop = reject;
       }),
   );
@@ -323,10 +339,7 @@ test("returning online resumes a partially filled followed thread without a new 
   await Promise.resolve();
   sync.online(true);
   await vi.waitFor(() =>
-    expect(owner.thread.mock.calls).toEqual([
-      [address, false],
-      [address, false],
-    ]),
+    expect(owner.verifyThread.mock.calls).toEqual([[address], [address]]),
   );
   lifetime.abort();
 });
@@ -363,7 +376,7 @@ test("leaving a channel stops its visited threads and preserves a visit elsewher
 
 test("upgrading a complete older followed thread reconciles its edit before publishing channel and thread marks", async () => {
   const { sync, owner, store, channelId, address, lifetime } = fixture();
-  owner.prime.mockResolvedValue({ updated: 100, verify: true });
+  owner.verifyThread.mockResolvedValue(100);
   owner.page.mockImplementation(async (q) => {
     const changes =
       q.kind === "since"
@@ -386,7 +399,7 @@ test("upgrading a complete older followed thread reconciles its edit before publ
   });
   sync.online(true);
   await vi.waitFor(() => expect(store.advance).toHaveBeenCalledTimes(2));
-  expect(owner.thread).toHaveBeenCalledWith(address, false, true);
+  expect(owner.verifyThread).toHaveBeenCalledWith(address);
   expect(owner.page).toHaveBeenCalledWith(
     expect.objectContaining({ kind: "since", since: 99 }),
     expect.any(AbortSignal),
@@ -470,5 +483,33 @@ test("the foreground receives each post only from its accepted journal revision"
     refused: events.slice(0, 2).map((e) => e.postId),
     archived: [updated.postId],
   });
+  lifetime.abort();
+});
+
+test("a cold restricted channel still prepares accessible followed threads", async () => {
+  const { sync, owner, store, address, lifetime } = fixture();
+  owner.page.mockResolvedValue({
+    order: [address.rootId],
+    changes: [],
+    updated: 200,
+    oldest: 200,
+    limited: true,
+  });
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(owner.verifyThread).toHaveBeenCalledExactlyOnceWith(address),
+  );
+  expect(store.advance.mock.calls.at(-1)?.[3]).toEqual({
+    updated: 0,
+    incomplete: true,
+    ids: [],
+  });
+  sync.online(false);
+  sync.online(true);
+  await vi.waitFor(() => expect(owner.verifyThread).toHaveBeenCalledTimes(2));
+  expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([
+    "latest",
+    "latest",
+  ]);
   lifetime.abort();
 });

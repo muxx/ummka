@@ -126,8 +126,12 @@ test("a thread-page rate limit pauses other queued fills for Retry-After", async
   vi.useFakeTimers();
   const lifetime = new AbortController();
   try {
+    const cancel = vi.fn();
     const limited = new ResponseError(
-      new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+      new Response(new ReadableStream({ cancel }), {
+        status: 429,
+        headers: { "retry-after": "120" },
+      }),
     );
     const page = vi
       .fn()
@@ -141,6 +145,7 @@ test("a thread-page rate limit pauses other queued fills for Retry-After", async
     const first = worker.ensure(address);
     const other = worker.ensure({ ...address, rootId: "other" });
     await expect(first).rejects.toBe(limited);
+    expect(cancel).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(119999);
     expect(page).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1);
@@ -192,3 +197,69 @@ test.each(["stored end", "older page"] as const)(
     );
   },
 );
+
+test("an open unfollowed thread survives transient failure and retries its committed cursor", async () => {
+  vi.useFakeTimers();
+  const lifetime = new AbortController();
+  try {
+    let edge = 61;
+    const fetch = vi.fn(async (q: ThreadPageRequest) => {
+      if (fetch.mock.calls.length === 1)
+        throw new ResponseError(new Response(null, { status: 503 }));
+      expect(q.cursor?.id).toBe("61");
+      edge = 0;
+      return { kind: "page" as const, next: null };
+    });
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async () => ({
+        kind: "ready",
+        root: row(0),
+        replies: [row(edge)],
+        up: edge ? { kind: "remote", cursor: cursor(edge) } : { kind: "end" },
+        down: { kind: "end" },
+      }),
+      fetch,
+    );
+    const completion = worker.ensure(address, false, false, true);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await completion;
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("cold verification shares the background page slot and keeps each first head revision", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (q: ThreadPageRequest) => {
+    if (q.rootId === address.rootId && !q.cursor) await held;
+    return {
+      kind: "page" as const,
+      next: q.cursor ? null : cursor(60),
+      updated: q.cursor ? 999 : q.rootId === address.rootId ? 101 : 202,
+    };
+  });
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({ kind: "missing" }),
+    fetch,
+  );
+  const a = worker.verify(address);
+  const b = worker.verify({ ...address, rootId: "second" });
+  expect(fetch).toHaveBeenCalledOnce();
+  release();
+  expect(await Promise.all([a, b])).toEqual([101, 202]);
+  expect(fetch.mock.calls.map(([q]) => q.rootId)).toEqual([
+    address.rootId,
+    "second",
+    address.rootId,
+    "second",
+  ]);
+});

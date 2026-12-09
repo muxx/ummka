@@ -2294,7 +2294,18 @@ export async function openAccountRestConnection(
   const threadHistorySync = accountThreadHistorySync(
     accountLifetime.signal,
     readStoredThreadWindow,
-    sharedThreadPage,
+    async (query, signal) => {
+      const page = await sharedThreadPage(query, signal);
+      if (page.kind !== "page") return page;
+      return {
+        kind: page.kind,
+        next: page.next,
+        updated: [page.root, ...page.replies].reduce(
+          (max, row) => Math.max(max, row.updateAt ?? row.createAt),
+          0,
+        ),
+      };
+    },
   );
   const api = {
     ...connection,
@@ -4502,26 +4513,7 @@ export async function openAccountRestConnection(
         }
         return result;
       },
-      async prime(address, signal) {
-        const prior = await readStoredThreadWindow({
-          ...address,
-          position: { kind: "latest" },
-          limit: 1,
-        });
-        const page = await sharedThreadPage(
-          { ...address, direction: "up" },
-          signal,
-        );
-        if (page.kind !== "page") return null;
-        const updated = [page.root, ...page.replies].reduce(
-          (max, row) => Math.max(max, row.updateAt ?? row.createAt),
-          0,
-        );
-        return {
-          updated,
-          verify: prior.kind === "ready" && Boolean(page.next),
-        };
-      },
+      verifyThread: threadHistorySync.verify,
       async tail(channelId, collapsedThreads) {
         const page = await api.readChannelWindow({
           kind: "latest",
@@ -4536,6 +4528,7 @@ export async function openAccountRestConnection(
           await api.readPostAnchor(postId, signal);
         } catch (error) {
           if (!deniesPost(error)) throw error;
+          if (error instanceof ResponseError) await releaseErrorBody(error);
         }
       },
       thread: threadHistorySync.ensure,

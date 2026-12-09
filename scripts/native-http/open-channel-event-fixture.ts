@@ -1012,14 +1012,14 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         );
         assert.equal(socketConnects.length, 2);
         const from = socketConnects[1];
-        // The visible channel may paint before the ordered native batch is acknowledged.
-        // Every reconnect must replay the held frame, even when it also replays earlier ones.
+        // The SQLite journal owns an acknowledged post even when Home cancels
+        // its signed read. Older acknowledgements still require socket replay.
         assert(
-          from > 0 && from <= checkpoint,
-          `Skipped the held post on Android resume from ${from} (held frame ${checkpoint})`,
+          from > 0 && from <= checkpoint + 1,
+          `Skipped the next post on Android resume from ${from} (held frame ${checkpoint})`,
         );
         console.log(
-          `Signed Android Home cancelled the held read and resumed at sequence ${from}, replaying held frame ${checkpoint}`,
+          `Signed Android Home cancelled the held read and resumed at sequence ${from}, after holding frame ${checkpoint}`,
         );
       } else if (op === "background-baseline") {
         assert.deepEqual(socketConnects, [0]);
