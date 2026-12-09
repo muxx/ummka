@@ -2233,7 +2233,7 @@ function signInForPendingPost(options: Parameters<typeof boot>[0] = {}) {
     serverUrl: base,
     siteName: "Winter",
     version: "10.10.1",
-    passwordIdentifiers: ["email"],
+    passwordIdentifiers: desktopPassword ? ["email"] : [],
     ssoProviders: ["gitlab"],
     guestMagicLink: false,
   });
@@ -2602,7 +2602,7 @@ test("choosing a neighboring installation leaves the original target pending unt
     serverUrl,
     siteName: "Fixture",
     version: "10.10.1",
-    passwordIdentifiers: ["email"],
+    passwordIdentifiers: desktopPassword ? ["email"] : [],
     ssoProviders: ["gitlab"],
     guestMagicLink: false,
   }));
