@@ -175,7 +175,11 @@ export function TeamInvitePeopleDialog({
     showMembers ? "members" : "guests",
   );
   const invitingGuests = mode === "guests";
-  const showTabs = showMembers && (guest?.allowed || invitingGuests);
+  const [openedWithoutMemberAdd] = useState(showLink && !allowed);
+  const memberLinkOnly = openedWithoutMemberAdd && !allowed && !invitingGuests;
+  const [offeredGuests, setOfferedGuests] = useState(guest?.allowed === true);
+  if (guest?.allowed && !offeredGuests) setOfferedGuests(true);
+  const showTabs = showMembers && offeredGuests;
   const [choosingChannels, setChoosingChannels] = useState(false);
   const [guestChannelIds, setGuestChannelIds] = useState(
     () => new Set(guest?.currentChannel ? [guest.currentChannel] : []),
@@ -191,9 +195,7 @@ export function TeamInvitePeopleDialog({
   const [pickedEmails, setPickedEmails] = invitingGuests
     ? [guestEmails, setGuestEmails]
     : [memberEmails, setMemberEmails];
-  const [mailResults, setMailResults] = invitingGuests
-    ? [guestMail, setGuestMail]
-    : [memberMail, setMemberMail];
+  const mailResults = invitingGuests ? guestMail : memberMail;
   const [guestUnavailable, setGuestUnavailable] = useState(false);
   const [guestRecipientChannels, setGuestRecipientChannels] = useState(
     () => new Map<string, number>(),
@@ -254,6 +256,8 @@ export function TeamInvitePeopleDialog({
     confirmingResend,
   ]);
   const guestAllowed = guest?.allowed === true && !guestUnavailable;
+  const guestChannelsFailed =
+    guest?.status === "network" || guest?.status === "storage";
   const guestChannels =
     guest?.channels.filter(({ id: channelId }) =>
       guestChannelIds.has(channelId),
@@ -340,7 +344,13 @@ export function TeamInvitePeopleDialog({
     online: online && canAdd && Boolean(term),
     empty: { title: text.empty },
   });
-  useModalDialog(dialog, isMobile ? heading : search, { preventScroll: true });
+  useModalDialog(
+    dialog,
+    isMobile || openedWithoutMemberAdd ? heading : search,
+    {
+      preventScroll: true,
+    },
+  );
   useDialogViewport(dialog);
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -829,6 +839,7 @@ export function TeamInvitePeopleDialog({
       type="button"
       className="form-action invite-people-dialog__primary"
       data-tone="primary"
+      hidden={memberLinkOnly}
       aria-disabled={addBlocked}
       aria-busy={working === "add" || undefined}
       onKeyDown={(event) => guardButtonActivation(event, addBlocked)}
@@ -944,7 +955,7 @@ export function TeamInvitePeopleDialog({
           </button>
         </div>
       )}
-      <label className="recipient-picker__search">
+      <label className="recipient-picker__search" hidden={memberLinkOnly}>
         <SearchMark />
         <input
           ref={search}
@@ -987,9 +998,10 @@ export function TeamInvitePeopleDialog({
           }}
         />
       </label>
-      {isMobile && status}
+      {isMobile && !memberLinkOnly && status}
       <div
         className="recipient-picker__results"
+        hidden={memberLinkOnly}
         aria-busy={controls.loading || undefined}
       >
         {!invitingGuests && canAdd && online && controls.headerStatus && (
@@ -1021,8 +1033,10 @@ export function TeamInvitePeopleDialog({
                 <small>
                   {invitingGuests
                     ? guestText.recipient(
-                        guestRecipientChannels.get(email) ??
-                          guestChannels.length,
+                        picked
+                          ? guestChannels.length
+                          : (guestRecipientChannels.get(email) ??
+                              guestChannels.length),
                       )
                     : emailText.email}
                 </small>
@@ -1151,7 +1165,7 @@ export function TeamInvitePeopleDialog({
           >
             {guestText.channels}
           </h3>
-          {guest.status === "network" || guest.status === "storage" ? (
+          {guestAllowed && online && guestChannelsFailed && (
             <div className="invite-people-dialog__status" role="status">
               <p>{guestText.failed}</p>
               <button
@@ -1165,7 +1179,8 @@ export function TeamInvitePeopleDialog({
                 {linkText.retry}
               </button>
             </div>
-          ) : !guestAllowed || !online ? (
+          )}
+          {!guestAllowed || !online ? (
             <p className="invite-people-dialog__status" role="status">
               {online ? guestText.denied : text.offline}
             </p>
@@ -1174,7 +1189,7 @@ export function TeamInvitePeopleDialog({
             <p className="invite-people-dialog__status" role="status">
               {guestText.loading}
             </p>
-          ) : !guest.channels.length ? (
+          ) : !guest.channels.length && !guestChannelsFailed ? (
             <p className="invite-people-dialog__status" role="status">
               {guestText.empty}
             </p>
@@ -1260,7 +1275,7 @@ export function TeamInvitePeopleDialog({
           </div>
         </>
       )}
-      {!isMobile && (
+      {!isMobile && !memberLinkOnly && (
         <footer className="recipient-picker__footer">
           {status}
           {primary}

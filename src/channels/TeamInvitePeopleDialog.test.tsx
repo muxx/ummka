@@ -106,10 +106,13 @@ function show() {
           confirmedEmailPolicy = confirmation;
           view.rerender(picker());
         },
-        setGuestChannels(channels: { id: string; displayName: string }[]) {
+        setGuestChannels(
+          channels: { id: string; displayName: string }[],
+          status: "ready" | "network" = "ready",
+        ) {
           if (!guestState)
             throw new Error("This dialog has no guest invitation mode");
-          guestState = { ...guestState, channels, status: "ready" };
+          guestState = { ...guestState, channels, status };
           view.rerender(picker());
         },
       };
@@ -1544,6 +1547,7 @@ test("keeps member invitations available after the guest license is refused", as
 
 test("waits for the initial guest channel and asks for a new selection if eligibility later changes", async () => {
   const { open, account } = show();
+  const retry = vi.fn();
   const channel = { id: "p".repeat(26), displayName: "Town Square" };
   const other = { id: "q".repeat(26), displayName: "Support" };
   const dialog = open(teamId, false, false, {
@@ -1551,7 +1555,7 @@ test("waits for the initial guest channel and asks for a new selection if eligib
     channels: [],
     currentChannel: channel.id,
     status: "loading",
-    retry: vi.fn(),
+    retry,
   });
   const search = dialog.getByRole("searchbox");
   fireEvent.change(search, { target: { value: "guest@example.test" } });
@@ -1561,7 +1565,15 @@ test("waits for the initial guest channel and asks for a new selection if eligib
   dialog.setGuestChannels([channel, other]);
   await dialog.findByText("Town Square", { exact: true });
   expect(submit.getAttribute("aria-disabled")).toBe("false");
+  dialog.setGuestChannels([channel, other], "network");
   fireEvent.click(dialog.getByRole("button", { name: "Change" }));
+  expect(dialog.getByText("Couldn’t load channels.")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+  expect(retry).toHaveBeenCalledOnce();
+  expect(
+    dialog.getByRole<HTMLInputElement>("checkbox", { name: "Town Square" })
+      .checked,
+  ).toBe(true);
   fireEvent.click(dialog.getByRole("checkbox", { name: "Support" }));
   fireEvent.click(dialog.getByRole("button", { name: "Back" }));
   dialog.setGuestChannels([channel]);
@@ -1574,4 +1586,51 @@ test("waits for the initial guest channel and asks for a new selection if eligib
   fireEvent.click(dialog.getByRole("button", { name: "Change" }));
   fireEvent.click(dialog.getByRole("button", { name: "Back" }));
   expect(submit.getAttribute("aria-disabled")).toBe("false");
+});
+
+test("shows the currently selected channel count before resending a guest invitation", async () => {
+  const { open, account } = show();
+  const channel = { id: "p".repeat(26), displayName: "Town Square" };
+  const other = { id: "q".repeat(26), displayName: "Support" };
+  const address = "guest@example.test";
+  account.inviteTeamGuests.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([[address, "unconfirmed"]]),
+  });
+  const dialog = open(teamId, false, false, {
+    only: true,
+    channels: [channel, other],
+    currentChannel: channel.id,
+    status: "ready",
+    retry: vi.fn(),
+  });
+  const change = () =>
+    fireEvent.click(dialog.getByRole("button", { name: "Change" }));
+  const back = () =>
+    fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+  change();
+  fireEvent.click(dialog.getByRole("checkbox", { name: "Support" }));
+  back();
+  const search = dialog.getByRole("searchbox", { name: "Guest email address" });
+  fireEvent.change(search, { target: { value: address } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  const invite = dialog.getByRole("button", { name: "Invite" });
+  fireEvent.click(invite);
+  const previousName = /guest@example.*channels: 2.*Result unconfirmed/;
+  await dialog.findByRole("checkbox", { name: previousName });
+  change();
+  fireEvent.click(dialog.getByRole("checkbox", { name: "Support" }));
+  back();
+  fireEvent.click(dialog.getByRole("checkbox", { name: previousName }));
+  expect(
+    dialog.getByRole("checkbox", { name: /guest@example.*channels: 1/ }),
+  ).toBeTruthy();
+  fireEvent.click(invite);
+  const confirm = screen.getByRole("dialog", {
+    name: "Send another invitation?",
+  });
+  dialog.setGuestChannels([other]);
+  fireEvent.click(within(confirm).getByRole("button", { name: "Send again" }));
+  expect(account.inviteTeamGuests).toHaveBeenCalledOnce();
+  expect(invite.getAttribute("aria-disabled")).toBe("true");
 });

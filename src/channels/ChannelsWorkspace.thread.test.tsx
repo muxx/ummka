@@ -3789,6 +3789,45 @@ test("the open team invite follows the confirmed guest invitation setting", asyn
   expect(invite.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(invite);
   expect(account.inviteTeamGuests).not.toHaveBeenCalled();
+  guestTab.focus();
+  fireEvent.keyDown(guestTab, { key: "ArrowLeft" });
+  const memberTab = picker.getByRole("tab", { name: "Members" });
+  expect(document.activeElement).toBe(memberTab);
+  expect(memberTab.getAttribute("aria-selected")).toBe("true");
+  fireEvent.keyDown(memberTab, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(guestTab);
+  expect(
+    picker.getByRole<HTMLInputElement>("checkbox", { name: /guest@example/ })
+      .checked,
+  ).toBe(true);
+});
+
+test("the team menu picker offers the link and guests without member-add permission", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["invite_user", "invite_guest"],
+  });
+  const link = "https://chat.example.test/join";
+  account.readTeamInviteLink.mockResolvedValue(link);
+  account.setServerPolicy({
+    status: "ready",
+    value: workspaceServerPolicy(
+      { EnableEmailInvitations: "true", EnableGuestAccounts: "true" },
+      { IsLicensed: "true", GuestAccounts: "true" },
+    ),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Invite people" }),
+  );
+  expect(await picker.findByDisplayValue(link)).toBeTruthy();
+  expect(picker.queryByRole("searchbox")).toBeNull();
+  expect(picker.queryByRole("button", { name: "Add" })).toBeNull();
+  fireEvent.click(picker.getByRole("tab", { name: "Guests" }));
+  expect(
+    picker.getByRole("searchbox", { name: "Guest email address" }),
+  ).toBeTruthy();
+  expect(picker.queryByDisplayValue(link)).toBeNull();
 });
 
 test.each(["open", "reopened"])(

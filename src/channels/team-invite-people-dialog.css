@@ -187,3 +187,7 @@
   flex-direction: column;
   min-block-size: 0;
 }
+.invite-people-dialog
+  :is(.recipient-picker__search, .invite-people-dialog__primary)[hidden] {
+  display: none;
+}
