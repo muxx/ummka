@@ -49,6 +49,7 @@ type SavedRefusal = Extract<
 export type ThreadPage =
   | (NativeThreadPage & {
       stored?: StoredThreadSeed;
+      signedReplyIds?: ReadonlySet<string>;
       recheckPlace?: () => Promise<ThreadPage> | undefined;
     })
   | { kind: "unavailable"; reason: Exclude<SavedRefusal["reason"], "reply"> }
@@ -60,7 +61,7 @@ type Account = Pick<NativeAccount, "lifetime" | "readSavedProfiles"> & {
   readThreadPage(
     query: ThreadPageRequest,
     signal?: AbortSignal,
-    keepPlace?: boolean | "restoredUnread",
+    keepPlace?: boolean | "openingUnread",
   ): Promise<ThreadPage>;
 };
 export type ReplyPageObserver = (
@@ -285,7 +286,6 @@ export function openThreadReplyWindow(
   let readReplies = false;
   let readForwardPage = false;
   let openingAtUnread = false;
-  let keepOpeningPlace = false;
   const edges = unread && boundaryEdges(unread.lastViewedAt);
   let state: ReplyWindow = {
     root: saved?.root ?? initialRoot ?? null,
@@ -776,7 +776,9 @@ export function openThreadReplyWindow(
       const page = await account.readThreadPage(
         query,
         signal,
-        kind === "initial" && keepOpeningPlace ? "restoredUnread" : quietly,
+        kind === "initial" && openingAtUnread && retained
+          ? "openingUnread"
+          : quietly,
       );
       if (signal.aborted) return;
       const visible = await prepareVisiblePage(page, direction, signal);
@@ -1048,7 +1050,8 @@ export function openThreadReplyWindow(
     const merged = new Map(state.replies.map((row) => [row.id, row]));
     const removed: string[] = [];
     if (reconcile) {
-      const returned = new Set(received.map((row) => row.id));
+      const returned =
+        page.signedReplyIds ?? new Set(page.replies.map((row) => row.id));
       for (const row of prior) {
         if (
           (!cursor || compareReplies(row, cursor) > 0) &&
@@ -1372,7 +1375,7 @@ export function openThreadReplyWindow(
         if (observeReplyPage === observer) observeReplyPage = undefined;
       };
     },
-    open(boundary?: ReadBoundary, restoredPlace = false) {
+    open(boundary?: ReadBoundary) {
       if (boundary && !validBoundary(boundary))
         throw new TypeError("Invalid Mattermost thread boundary.");
       if (
@@ -1389,7 +1392,6 @@ export function openThreadReplyWindow(
       ) {
         unread = { ...boundary };
         openingAtUnread = true;
-        keepOpeningPlace = restoredPlace;
         opensAtEnd = false;
         cursors.up = cursors.down = undefined;
         delete localEdges.up;

@@ -24712,3 +24712,110 @@ test("a later refusal cannot leave a retry button for a deleted live reply", asy
   expect(pane.queryByText("Couldn’t mark this discussion as read.")).toBeNull();
   expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
 });
+
+test.each([true, false])(
+  "a distant delayed mark keeps the warm tail only after user scrolling (%s)",
+  async (scrolled) => {
+    const account = mount(true);
+    const mark =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    account.readFollowedThreadState.mockReturnValue(mark.promise);
+    const rows = Array.from({ length: 420 }, (_, i) => ({
+      ...reply,
+      id: String(i + 1).padStart(26, "p"),
+      rootId: root.id,
+      userId: foreign,
+      createAt: root.createAt + i + 1,
+      updateAt: root.createAt + i + 1,
+      message: "Numbered reply " + (i + 1),
+    }));
+    const windowRows = (tail: boolean) =>
+      (tail ? rows.slice(300) : rows.slice(0, 120)).map((r) => ({
+        ...r,
+        messageSource: null,
+      }));
+    account.readThreadWindow.mockImplementation(async ({ position }) => {
+      const tail =
+        position.kind === "latest" ||
+        (position.kind === "around" && position.postId === rows[330].id);
+      return {
+        kind: "ready",
+        root: localRoot(),
+        replies: windowRows(tail),
+        up: tail ? { kind: "local", cursor: rows[300] } : { kind: "end" },
+        down: tail ? { kind: "end" } : { kind: "local", cursor: rows[119] },
+      };
+    });
+    account.readThreadPage.mockImplementation(async ({ direction }) => ({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies:
+        direction === "up" ? rows.slice(0, 20).reverse() : rows.slice(20, 80),
+      next: direction === "up" ? null : rows[79],
+    }));
+    const rect = Element.prototype.getBoundingClientRect;
+    const geometry = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        if (this.matches(".thread-feed")) return new DOMRect(0, 0, 400, 300);
+        const feed = this.closest<HTMLElement>(".thread-feed");
+        if (feed && this.matches(".thread-reply [data-post-id]")) {
+          const index =
+            Number(this.getAttribute("data-post-id")?.replace(/^p+/, "")) - 1;
+          return new DOMRect(
+            0,
+            20 * (index >= 300 ? index - 300 : index) - feed.scrollTop,
+            400,
+            20,
+          );
+        }
+        if (feed && this.matches("[data-live-unread]"))
+          return new DOMRect(0, 400 - feed.scrollTop, 400, 20);
+        return rect.call(this);
+      });
+    const height = vi
+      .spyOn(Element.prototype, "scrollHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.matches(".thread-feed") ? 2400 : 0;
+      });
+    const client = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.matches(".thread-feed") ? 300 : 0;
+      });
+    try {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+      const pane = within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      );
+      await pane.findByText(rows[330].message);
+      const feed = pane.getByLabelText("Replies");
+      if (scrolled) {
+        fireEvent.wheel(feed);
+        feed.scrollTop = 600;
+        fireEvent.scroll(feed);
+      }
+      await act(async () =>
+        mark.resolve({
+          id: root.id,
+          lastViewedAt: rows[19].createAt,
+          unreadReplies: 400,
+          unreadMentions: 0,
+          following: true,
+        }),
+      );
+      await waitFor(() =>
+        expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+      );
+      await pane.findByText(rows[scrolled ? 330 : 20].message);
+      expect(pane.queryByText(rows[scrolled ? 20 : 330].message)).toBeNull();
+      expect(feed.scrollTop).toBe(scrolled ? 600 : 340);
+    } finally {
+      geometry.mockRestore();
+      height.mockRestore();
+      client.mockRestore();
+    }
+  },
+);

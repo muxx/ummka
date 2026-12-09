@@ -155,11 +155,12 @@ export function threadHistoryAccount(
     async readThreadPage(
       query: Parameters<WorkspaceConnection["readThreadPage"]>[0],
       signal?: AbortSignal,
-      keepPlace: boolean | "restoredUnread" = false,
+      keepPlace: boolean | "openingUnread" = false,
     ): Promise<ThreadPage> {
       const page = await connection.readThreadPage(query, signal);
       if (page.kind !== "page") return page;
       const signed = page;
+      const signedReplyIds = new Set(page.replies.map((row) => row.id));
       const middle = page.replies[Math.floor(page.replies.length / 2)];
       let position: ThreadWindowQuery["position"];
       if (middle) position = { kind: "around", postId: middle.id };
@@ -193,10 +194,11 @@ export function threadHistoryAccount(
       function lookup(): ThreadWindowQuery["position"] | undefined {
         if (!keepPlace || snapshot.kind !== "ready") return;
         const place = currentPlace?.();
-        if (!place) return;
+        if (!place || (keepPlace === "openingUnread" && place.pendingUnread))
+          return;
         if (place.atEnd) {
           if (
-            keepPlace === "restoredUnread" &&
+            keepPlace === "openingUnread" &&
             !checkedLatest &&
             snapshot.down.kind !== "end"
           )
@@ -255,6 +257,7 @@ export function threadHistoryAccount(
         const bodies = new Map(snapshot.replies.map((row) => [row.id, row]));
         return {
           ...signed,
+          signedReplyIds,
           recheckPlace,
           stored: threadHistorySeed(snapshot, (direction, cursor) =>
             connection.readThreadWindow({

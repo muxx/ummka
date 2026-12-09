@@ -874,7 +874,6 @@ function ThreadContent({
           openingBoundary === undefined
             ? undefined
             : { lastViewedAt: openingBoundary, userId },
-          Boolean(retained && !retained.place.pendingUnread),
         )
         .then(() => {
           if (active) reportOpen();
@@ -883,15 +882,7 @@ function ThreadContent({
     return () => {
       active = false;
     };
-  }, [
-    online,
-    reader,
-    confirmedRoot,
-    mayOpen,
-    openingBoundary,
-    userId,
-    retained,
-  ]);
+  }, [online, reader, confirmedRoot, mayOpen, openingBoundary, userId]);
   const published = "deleted" in post ? undefined : post;
   const candidate = state.root ?? (post.rootId ? savedRoot : published);
   const rootCreatedAt = "deleted" in post ? post.createAt : candidate?.createAt;

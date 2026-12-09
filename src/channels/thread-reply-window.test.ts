@@ -2224,7 +2224,7 @@ test("returning to reply 211 keeps its window while the unread boundary before r
     parent,
     seed,
   );
-  const opening = view.open({ lastViewedAt: 20, userId: "u".repeat(26) }, true);
+  const opening = view.open({ lastViewedAt: 20, userId: "u".repeat(26) });
   expect(view.getSnapshot().replies).toContain(rows[60]);
   await Promise.resolve();
   expect(readThreadPage).toHaveBeenCalledTimes(2);
@@ -2235,7 +2235,7 @@ test("returning to reply 211 keeps its window while the unread boundary before r
     expect(readThreadPage).toHaveBeenCalledWith(
       expect.objectContaining({ direction, fromCreateAt }),
       expect.any(AbortSignal),
-      "restoredUnread",
+      "openingUnread",
     );
   }
   release();

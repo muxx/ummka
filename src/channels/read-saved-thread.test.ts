@@ -271,7 +271,7 @@ test.each(["server", "SQLite", "profiles", "prepared return", "restored end"])(
         cursor: rows[119],
       },
       undefined,
-      atEnd ? "restoredUnread" : true,
+      atEnd ? "openingUnread" : true,
     );
     if (stage === "server")
       expect(account.readThreadWindow).not.toHaveBeenCalled();
@@ -337,4 +337,88 @@ test("restores the pixel position within a root and selects its adjacent reply w
       new AbortController().signal,
     ),
   ).toEqual({ snapshot, place: { top: 43, atEnd: false } });
+});
+
+function numberedReplies(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    ...reply,
+    id: String(i + 1).padStart(26, "p"),
+    createAt: root.createAt + i + 1,
+    updateAt: root.createAt + i + 1,
+  }));
+}
+const scope = {
+  channelId: root.channelId,
+  rootId: root.id,
+  collapsedThreads: true,
+};
+
+test("reconciliation removes only genuine omissions when the reader scrolls outside the signed page", async () => {
+  const rows = numberedReplies(180);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const absent = rows[150].id;
+  const account = {
+    lifetime: new AbortController().signal,
+    readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+    readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(async () => {
+      await held;
+      return {
+        kind: "page",
+        root: { ...root, rootId: "", messageSource: undefined },
+        replies: rows
+          .slice(120)
+          .filter((r) => r.id !== absent)
+          .map((r) => ({ ...r, rootId: root.id, messageSource: undefined })),
+        next: null,
+      };
+    }),
+    readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async ({ position }) => ({
+        kind: "ready",
+        root,
+        replies:
+          position.kind === "around" && position.postId === rows[60].id
+            ? rows.slice(0, 120)
+            : rows.slice(120).filter((r) => r.id !== absent),
+        up: { kind: "end" },
+        down: { kind: "end" },
+      }),
+    ),
+  };
+  const reader = openThreadReplyWindow(
+    threadHistoryAccount(account, "t".repeat(26)),
+    scope,
+    undefined,
+    root,
+    {
+      root,
+      replies: rows.slice(60),
+      up: { status: "ready", cursor: rows[60] },
+      down: { status: "end" },
+      cardRevisions: new Map(),
+    },
+  );
+  let visible = rows[120].id;
+  reader.observeReadingPlace?.(() => ({ id: visible, top: 30, atEnd: false }));
+  const observed = vi.fn();
+  const reading = reader.refreshEvents(
+    true,
+    [],
+    [],
+    account.lifetime,
+    visible,
+    observed,
+  );
+  await vi.waitFor(() => expect(account.readThreadPage).toHaveBeenCalledOnce());
+  visible = rows[60].id;
+  release();
+  await reading;
+  expect(observed.mock.calls[0]?.[3]).toEqual([absent]);
+  expect(reader.getSnapshot().replies.map((r) => r.id)).toEqual(
+    rows.slice(0, 120).map((r) => r.id),
+  );
+  reader.close();
 });
