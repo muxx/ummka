@@ -706,6 +706,33 @@ test("correlates mixed member and email outcomes without looking up membership f
   expect(account.readTeamInviteMemberships).not.toHaveBeenCalled();
 });
 
+test("keeps enabled email invitations available when member search is policy-managed", async () => {
+  const { open, account } = show();
+  const address = "lin@example.test";
+  account.searchTeamMemberCandidates.mockRejectedValue(
+    new TeamCandidatePolicyUnavailable(),
+  );
+  account.inviteTeamEmails.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([[address, "sent"]]),
+  });
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole<HTMLInputElement>("searchbox");
+  fireEvent.change(search, { target: { value: "lin" } });
+  await dialog.findByText("Use Mattermost Web to find people for this team.");
+  expect(search.readOnly).toBe(false);
+  fireEvent.change(search, { target: { value: address } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  expect(account.inviteTeamEmails).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    [address],
+    expect.any(AbortSignal),
+  );
+  expect(account.addTeamMembers).not.toHaveBeenCalled();
+  expect(account.searchTeamMemberCandidates).toHaveBeenCalledOnce();
+});
+
 test("warns before resending an unconfirmed email and clears it on a fresh opening", async () => {
   const { open, account, report } = show();
   const address = "lin@example.test";
