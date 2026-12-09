@@ -10,7 +10,8 @@ use receipts::Receipts;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::{Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 use tauri::{AppHandle, Manager, ResourceId, Runtime, Webview};
 use tokio::sync::oneshot;
 
@@ -21,7 +22,10 @@ type Result<T> = std::result::Result<T, &'static str>;
 // Commands and daemon signals share one queue. A click received while Notify is
 // waiting for its reply is dispatched only after its assigned ID is recorded.
 type Job = Box<dyn FnOnce(&mut Center) + Send>;
-struct Sender(Mutex<Option<mpsc::Sender<Job>>>);
+struct Sender {
+    jobs: mpsc::Sender<Job>,
+    accepting_posts: Arc<Mutex<bool>>,
+}
 
 struct Card {
     account: Account,
@@ -417,18 +421,22 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
             }
         }
     });
-    app.manage(Sender(Mutex::new(Some(send))));
+    app.manage(Sender {
+        jobs: send,
+        accepting_posts: Arc::new(Mutex::new(true)),
+    });
 }
 
 pub(crate) fn shutdown(app: &AppHandle) {
     let Some(sender) = app.try_state::<Sender>() else {
         return;
     };
-    let Some(sender) = sender.0.lock().unwrap().take() else {
-        return;
-    };
+    // A post holds this guard through receipt persistence. Once acquired, every
+    // displayed card with a known ID can be recovered even if withdrawal stalls.
+    *sender.accepting_posts.lock().unwrap() = false;
     let (done, finished) = mpsc::sync_channel(1);
     if sender
+        .jobs
         .send(Box::new(move |center| {
             center.stopping = true;
             let result = center
@@ -438,7 +446,7 @@ pub(crate) fn shutdown(app: &AppHandle) {
             let _ = done.send(result);
         }))
         .is_ok()
-        && !matches!(finished.recv(), Ok(Ok(())))
+        && !matches!(finished.recv_timeout(Duration::from_secs(3)), Ok(Ok(())))
     {
         eprintln!("Notification cleanup will resume on the next launch");
     }
@@ -453,11 +461,7 @@ async fn with_center<R: Runtime, T: Send + 'static>(
         .ok_or("notification_service_unavailable")?;
     let (reply, result) = oneshot::channel();
     sender
-        .0
-        .lock()
-        .unwrap()
-        .as_ref()
-        .ok_or("notification_service_unavailable")?
+        .jobs
         .send(Box::new(move |center| {
             let _ = reply.send(operation(center));
         }))
@@ -493,7 +497,16 @@ pub(crate) async fn post_linux_notification<R: Runtime>(
     notice: PostNotice,
 ) -> Result<bool> {
     let owner = signed_owner(&webview, rid)?;
+    let accepting = webview
+        .try_state::<Sender>()
+        .ok_or("notification_service_unavailable")?
+        .accepting_posts
+        .clone();
     with_center(webview.app_handle(), move |center| {
+        let accepting = accepting.lock().unwrap();
+        if !*accepting {
+            return Err("notification_service_unavailable");
+        }
         center.post(owner, notice)
     })
     .await

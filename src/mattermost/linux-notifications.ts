@@ -3,6 +3,7 @@ import { desktopNotificationAccounts } from "./desktop-notification-accounts.ts"
 import type { DesktopNotificationPlatform } from "./desktop-notifications.ts";
 
 export const linuxNotificationCenter: DesktopNotificationPlatform = {
+  titleSource: "address",
   ...desktopNotificationAccounts,
   authorize: () => invoke("linux_notifications_available"),
   canPlayAudio: () => invoke<boolean>("linux_notification_audio_allowed"),

@@ -6,7 +6,10 @@ import {
   desktopNotifications,
 } from "./desktop-notifications.ts";
 
+import { linuxNotificationCenter } from "./linux-notifications.ts";
+
 const platform: DesktopNotificationPlatform = {
+  ...linuxNotificationCenter,
   authorize: async () => true,
   badgesEnabled: async () => false,
   setBadgeLabel: async () => {},
@@ -52,8 +55,9 @@ test("switching readers and signing out only affects that recipient's notificati
           mentions: 0,
           unread: false,
         }),
-        prepareDesktopPost: async () => ({
+        prepareDesktopPost: async ({ postId }: { postId: string }) => ({
           ...change,
+          postId,
           title: "Hi",
           siteName: "Shared company",
         }),
@@ -92,6 +96,27 @@ test("switching readers and signing out only affects that recipient's notificati
       1,
       expect.objectContaining({ title: "north.test · Hi", postId: "post" }),
     );
+    currentReader();
+    for (const account of [north, south]) {
+      notifications.listener.notice(
+        account,
+        { kind: "posts", changes: [{ ...change, postId: "another" }] },
+        account.connection.lifetime,
+      );
+    }
+    await vi.waitFor(() => {
+      for (const [rid, address] of [
+        [1, "north.test"],
+        [2, "south.test"],
+      ] as const)
+        expect(post).toHaveBeenCalledWith(
+          rid,
+          expect.objectContaining({
+            title: `${address} · Hi`,
+            postId: "another",
+          }),
+        );
+    });
   } finally {
     currentReader();
     notifications.listener.closed(south.serverUrl, south.userId, true);

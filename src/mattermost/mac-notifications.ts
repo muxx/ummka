@@ -4,6 +4,7 @@ import { desktopNotificationAccounts } from "./desktop-notification-accounts.ts"
 import type { DesktopNotificationPlatform } from "./desktop-notifications.ts";
 
 export const macNotificationCenter: DesktopNotificationPlatform = {
+  titleSource: "siteName",
   authorize: () => invoke("authorize_mac_notifications"),
   badgesEnabled: () => invoke("mac_badges_enabled"),
   setBadgeLabel: (label) => getCurrentWindow().setBadgeLabel(label),

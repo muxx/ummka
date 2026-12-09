@@ -57,6 +57,7 @@ type Card = Exclude<
 type Thread = Parameters<Connection["readFollowedThreadState"]>[0];
 
 export type DesktopNotificationPlatform = {
+  titleSource: "siteName" | "address";
   authorize(): Promise<boolean>;
   badgesEnabled(): Promise<boolean>;
   setBadgeLabel(label: string | undefined): Promise<void>;
@@ -84,10 +85,18 @@ async function bannerTitle(
   platform: DesktopNotificationPlatform,
   account: AccountEventSource,
   title: string,
+  siteName: string,
 ) {
   if (!(await platform.hasOtherLogin(account.connection.rid))) return title;
   const server = new URL(account.serverUrl);
-  const label = server.host + server.pathname.replace(/\/$/u, "");
+  const address = server.host + server.pathname.replace(/\/$/u, "");
+  const name = siteName?.trim();
+  const label =
+    platform.titleSource === "siteName" &&
+    name &&
+    name.toLowerCase() !== "mattermost"
+      ? name
+      : address;
   return `${label} · ${title}`;
 }
 
@@ -344,7 +353,12 @@ function observeAccount(
           },
           async () => {
             signal.throwIfAborted();
-            title = await bannerTitle(platform, account, content.title);
+            title = await bannerTitle(
+              platform,
+              account,
+              content.title,
+              content.siteName,
+            );
             if (content.sound) playInApp = await platform.canPlayAudio();
           },
         );
