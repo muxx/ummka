@@ -128,6 +128,7 @@ function colorsFor(
 ) {
   const surface = surfaces[mode];
   const navText = foreground(navigation);
+  const selectedText = foreground(selected);
   const weight = mode === "light" ? 0.36 : 0.26;
   return {
     ...surface,
@@ -139,12 +140,14 @@ function colorsFor(
     navigation,
     selected,
     presence,
+    "selected-presence":
+      contrast(presence, selected) >= 3 ? presence : selectedText,
     notification,
     "on-navigation": navText,
     "on-topbar": white,
     "navigation-muted": mix(navText, 0.78, navigation),
     "navigation-hover": mix(navText, 0.08, navigation),
-    "on-selected": foreground(selected),
+    "on-selected": selectedText,
     "on-notification": foreground(notification),
     "on-accent": foreground(surface.accent),
     "on-danger": foreground(surface["danger-fill"]),

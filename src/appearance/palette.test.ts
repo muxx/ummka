@@ -17,6 +17,20 @@ describe.each(["light", "dark"] as const)("Aurora %s", (mode) => {
     }
   });
 
+  test("online presence remains legible over a selected conversation", () => {
+    const palette = resolvePalette(mode);
+    expect(
+      contrast(palette["selected-presence"], palette.selected),
+    ).toBeGreaterThanOrEqual(3);
+    const themed = resolvePalette(mode, {
+      ...auroraColors[mode],
+      presence: "#ffffff",
+    });
+    expect(
+      contrast(themed["selected-presence"], themed.selected),
+    ).toBeGreaterThanOrEqual(3);
+  });
+
   test("keeps reading text, links, focus and essential outlines legible", () => {
     const p = resolvePalette(mode);
     for (const background of [

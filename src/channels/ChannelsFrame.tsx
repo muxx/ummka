@@ -29,7 +29,6 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { SaveUpdateDrafts } from "../updates/AppUpdates";
 import { UpdateNotice, useUpdateInteractionLock } from "../updates/AppUpdates";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
-import { MessagePresenceScope } from "./MessageAuthorAvatar.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelState } from "./PanelState.tsx";
 import {
@@ -51,6 +50,7 @@ import {
   useOwnPresence,
 } from "./use-own-presence.ts";
 import { usePaneWidths } from "./use-pane-widths.ts";
+import { AvatarPresenceScope } from "./use-visible-avatar-presence.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./frame.css";
 import "./message-metadata-link.css";
@@ -280,7 +280,7 @@ export function ChannelsFrame({
     watchDialogs,
     hasOpenScreenDialog,
   );
-  const authorPresenceVisible = !readingObscured && !covered;
+  const presenceVisible = !readingObscured && !covered;
   const [searchCoveredAreas, setSearchCoveredAreas] = useState<
     readonly HTMLElement[]
   >(uncoveredReadingAreas);
@@ -824,7 +824,17 @@ export function ChannelsFrame({
               </svg>
             </button>
           )}
-          <div className="channels-pane-body">{navigation}</div>
+          <div className="channels-pane-body">
+            <AvatarPresenceScope
+              value={
+                presenceVisible && (!compact || visiblePage === "navigation")
+                  ? searchCoveredAreas
+                  : false
+              }
+            >
+              {navigation}
+            </AvatarPresenceScope>
+          </div>
         </nav>
         {geometry && (
           <PaneResizer
@@ -887,15 +897,15 @@ export function ChannelsFrame({
             {!returnInThread && resultReturn}
             <div className="channels-conversation-body">
               <ConversationPaneVisible value={conversationVisible}>
-                <MessagePresenceScope
+                <AvatarPresenceScope
                   value={
-                    authorPresenceVisible && conversationVisible
+                    presenceVisible && conversationVisible
                       ? searchCoveredAreas
                       : false
                   }
                 >
                   {children}
-                </MessagePresenceScope>
+                </AvatarPresenceScope>
               </ConversationPaneVisible>
             </div>
             {composer}
@@ -931,9 +941,9 @@ export function ChannelsFrame({
                 : null
             }
           >
-            <MessagePresenceScope
+            <AvatarPresenceScope
               value={
-                authorPresenceVisible &&
+                presenceVisible &&
                 !sidePanelHidden &&
                 (!compact || visiblePage === "details")
                   ? searchCoveredAreas
@@ -941,7 +951,7 @@ export function ChannelsFrame({
               }
             >
               {sidePanel}
-            </MessagePresenceScope>
+            </AvatarPresenceScope>
           </PublishedMentionProfiles>
           {inboxPlaceholder && !showingPanel && !thread && (
             <aside
@@ -1016,16 +1026,15 @@ export function ChannelsFrame({
                 <PublishedMentionProfiles
                   value={!compact || visiblePage === "thread" ? mentions : null}
                 >
-                  <MessagePresenceScope
+                  <AvatarPresenceScope
                     value={
-                      authorPresenceVisible &&
-                      (!compact || visiblePage === "thread")
+                      presenceVisible && (!compact || visiblePage === "thread")
                         ? searchCoveredAreas
                         : false
                     }
                   >
                     {thread.content}
-                  </MessagePresenceScope>
+                  </AvatarPresenceScope>
                 </PublishedMentionProfiles>
               </div>
             </aside>
@@ -1048,11 +1057,11 @@ export function ChannelsFrame({
           collapse={searchDrawer.collapse}
         >
           <PublishedMentionProfiles value={mentions}>
-            <MessagePresenceScope
+            <AvatarPresenceScope
               value={readingObscured ? false : uncoveredReadingAreas}
             >
               {searchDrawer.content}
-            </MessagePresenceScope>
+            </AvatarPresenceScope>
           </PublishedMentionProfiles>
         </SearchDrawerLayer>
       )}

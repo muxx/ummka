@@ -951,11 +951,30 @@ async function checkBrowserSearchAndChannels(
   flushSync(() => fireEvent.click(ui.getByRole("button", { name: "Design" })));
   await ui.findByRole("heading", { name: "Design" });
   openChannelNavigation(host, "Channels");
-  await channelNavigation.findByRole(
+  const personalRow = await channelNavigation.findByRole(
     "button",
     { name: "fixture-author" },
     { timeout: 10000 },
   );
+  const directAvatar = personalRow.querySelector(
+    ".sidebar-conversation-row__initial",
+  );
+  if (!directAvatar) throw Error("Missing direct conversation avatar");
+  directAvatar.scrollIntoView({ block: "nearest" });
+  await waitFor(() => {
+    const status = host
+      .querySelector(".channels-account-glyph")
+      ?.getAttribute("data-presence");
+    if (!status || directAvatar.getAttribute("data-presence") !== status)
+      throw Error(
+        "The direct conversation lost presence when post badges were disabled",
+      );
+    const mark = getComputedStyle(directAvatar, "::after");
+    if (mark.right !== "-1px" || mark.bottom !== "-1px")
+      throw Error(
+        "The presence mark does not sit on the corner of the sidebar avatar",
+      );
+  });
   flushSync(() =>
     fireEvent.click(ui.getByRole("button", { name: "Find a channel" })),
   );
