@@ -41,13 +41,7 @@ impl DesktopService {
     }
 
     fn service_kind(&self, owner: &str) -> Result<Service> {
-        let info = self.call(
-            owner,
-            "GetServerInformation",
-            None,
-            "(ssss)",
-            Some(&self.probes),
-        )?;
+        let info = self.probe(owner, "GetServerInformation", "(ssss)")?;
         let (name, vendor, _, _) = info
             .get::<(String, String, String, String)>()
             .ok_or("invalid_notification_reply")?;

@@ -22,8 +22,7 @@ const PROBE_TIMEOUT_MS: i32 = 1_000;
 const WITHDRAW_BUDGET: Duration = Duration::from_secs(3);
 type Result<T> = std::result::Result<T, &'static str>;
 
-// Commands and daemon signals share one queue. A click received while Notify is
-// waiting for its reply is dispatched only after its assigned ID is recorded.
+// One worker owns the cards, receipts and the single in-flight delivery.
 type Job = Box<dyn FnOnce(&mut Center) + Send>;
 struct Sender {
     jobs: mpsc::Sender<Job>,
@@ -98,8 +97,14 @@ impl Card {
     }
 }
 
+struct CardSignal {
+    key: (String, u32),
+    delivered: u64,
+    dispatch: Job,
+}
+
 struct Center {
-    signals: mpsc::Receiver<Job>,
+    signals: tokio::sync::mpsc::UnboundedReceiver<CardSignal>,
     service: DesktopService,
     deliveries: Deliveries,
     receipts: Receipts,
@@ -115,29 +120,18 @@ struct DesktopService {
 }
 
 impl DesktopService {
-    fn call(
-        &self,
-        owner: &str,
-        method: &str,
-        params: Option<&glib::Variant>,
-        reply: &str,
-        cancel: Option<&gio::Cancellable>,
-    ) -> Result<glib::Variant> {
+    fn probe(&self, owner: &str, method: &str, reply: &str) -> Result<glib::Variant> {
         self.bus
             .call_sync(
                 Some(owner),
                 PATH,
                 SERVICE,
                 method,
-                params,
+                None,
                 Some(glib::VariantTy::new(reply).expect("static D-Bus type")),
                 gio::DBusCallFlags::NO_AUTO_START,
-                if cancel.is_some() {
-                    PROBE_TIMEOUT_MS
-                } else {
-                    -1
-                },
-                cancel,
+                PROBE_TIMEOUT_MS,
+                Some(&self.probes),
             )
             .map_err(|_| "notification_service_unavailable")
     }
@@ -171,7 +165,7 @@ impl DesktopService {
     }
 
     fn capabilities(&self, owner: &str) -> Result<Vec<String>> {
-        self.call(owner, "GetCapabilities", None, "(as)", Some(&self.probes))?
+        self.probe(owner, "GetCapabilities", "(as)")?
             .get::<(Vec<String>,)>()
             .map(|(names,)| names)
             .ok_or("invalid_notification_reply")
@@ -232,45 +226,95 @@ impl Center {
             -1i32,
         )
             .to_variant();
-        let (id,) = self
-            .service
-            .call(&owner, "Notify", Some(&params), "(u)", None)?
-            .get::<(u32,)>()
-            .ok_or("invalid_notification_reply")?;
-        if id == 0 {
-            return Err("invalid_notification_reply");
+        let card = Card {
+            delivery: notice.delivery,
+            account,
+            href,
+            channel: notice.channel_id,
+            post: notice.post_id,
+            root: notice.root_id.unwrap_or_default(),
+            team: notice.delivery_team_id,
+            created: notice.create_at,
+            threshold: notice.clear_on_read_at,
+            action: Action::default(),
+            replaced_at: 0,
+        };
+        let mut deferred = Vec::new();
+        let result = self
+            .notify(&owner, previous, &params, &mut deferred)
+            .and_then(|id| self.record_card(owner, previous, id, card));
+        if !self.service.probes.is_cancelled() {
+            for signal in deferred {
+                (signal.dispatch)(self);
+            }
         }
+        result.map(|()| true)
+    }
+
+    fn record_card(&mut self, owner: String, previous: u32, id: u32, mut card: Card) -> Result<()> {
         if let Err(problem) = self.receipts.replace(&owner, previous, id) {
             self.close_card(&owner, id)?;
             return Err(problem);
         }
-        let action = self
-            .cards
-            .remove(&(owner.clone(), previous))
-            .filter(|_| previous == id)
-            .map(|card| card.action)
-            .unwrap_or_default();
-        self.cards.insert(
-            (owner, id),
-            Card {
-                delivery: notice.delivery,
-                account,
-                href,
-                channel: notice.channel_id,
-                post: notice.post_id,
-                root: notice.root_id.unwrap_or_default(),
-                team: notice.delivery_team_id,
-                created: notice.create_at,
-                threshold: notice.clear_on_read_at,
-                action,
-                replaced_at: if id == previous {
-                    self.deliveries.confirmed()
-                } else {
-                    0
-                },
-            },
-        );
-        Ok(true)
+        if let Some(old) = self.cards.remove(&(owner.clone(), previous))
+            && previous == id
+        {
+            card.action = old.action;
+            card.replaced_at = self.deliveries.confirmed();
+        }
+        self.cards.insert((owner, id), card);
+        Ok(())
+    }
+
+    fn notify(
+        &mut self,
+        owner: &str,
+        previous: u32,
+        params: &glib::Variant,
+        deferred: &mut Vec<CardSignal>,
+    ) -> Result<u32> {
+        let bus = self.service.bus.clone();
+        let before = self.deliveries.confirmed();
+        let reply = glib::MainContext::new()
+            .block_on(async {
+                let mut reply = bus.call_future(
+                    Some(owner),
+                    PATH,
+                    SERVICE,
+                    "Notify",
+                    Some(params),
+                    Some(glib::VariantTy::new("(u)").unwrap()),
+                    gio::DBusCallFlags::NO_AUTO_START,
+                    -1,
+                );
+                loop {
+                    tokio::select! {
+                        biased;
+                        result = &mut reply => return result,
+                        signal = self.signals.recv() => {
+                            let Some(signal) = signal else { return reply.await };
+                            if self.service.probes.is_cancelled() {
+                                continue;
+                            }
+                            let unresolved = signal.key.0 == owner
+                                && (signal.delivered > before || signal.key.1 == previous
+                                    || !self.cards.contains_key(&signal.key));
+                            if unresolved {
+                                // Only the reply identifies a new or replaced card.
+                                deferred.push(signal);
+                            } else {
+                                (signal.dispatch)(self);
+                            }
+                        }
+                    }
+                }
+            })
+            .map_err(|_| "notification_service_unavailable")?;
+        reply
+            .get::<(u32,)>()
+            .map(|(id,)| id)
+            .filter(|id| *id != 0)
+            .ok_or("invalid_notification_reply")
     }
 
     fn clear(&mut self, filter: &ClearFilter) -> Result<()> {
@@ -415,16 +459,33 @@ fn listen_for_actions(
     deliveries: &Deliveries,
     wake: mpsc::Sender<Job>,
     open: impl Fn(Account, String, String) + Send + Sync + 'static,
-) -> mpsc::Receiver<Job> {
-    let (signals, pending) = mpsc::channel::<Job>();
+) -> tokio::sync::mpsc::UnboundedReceiver<CardSignal> {
+    let (signals, pending) = tokio::sync::mpsc::unbounded_channel();
     let open = std::sync::Arc::new(open);
     deliveries.listen(bus, move |owner, name, params, delivered| {
+        if !matches!(
+            name.as_str(),
+            "NotificationClosed" | "ActivationToken" | "ActionInvoked"
+        ) {
+            return;
+        }
+        let Some(id) = params
+            .try_child_value(0)
+            .and_then(|value| value.get::<u32>())
+        else {
+            return;
+        };
         let open = open.clone();
-        let _ = signals.send(Box::new(move |center| {
-            if let Some((account, href, token)) = center.signal(owner, &name, params, delivered) {
-                open(account, href, token);
-            }
-        }));
+        let _ = signals.send(CardSignal {
+            key: (owner.clone(), id),
+            delivered,
+            dispatch: Box::new(move |center| {
+                if let Some((account, href, token)) = center.signal(owner, &name, params, delivered)
+                {
+                    open(account, href, token);
+                }
+            }),
+        });
         let _ = wake.send(Box::new(Center::dispatch_signals));
     });
     pending
@@ -523,7 +584,7 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
 impl Center {
     fn dispatch_signals(&mut self) {
         while let Ok(signal) = self.signals.try_recv() {
-            signal(self);
+            (signal.dispatch)(self);
         }
     }
 
@@ -733,7 +794,7 @@ mod service_tests {
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
         let profile = tempfile::tempdir().unwrap();
         let mut center = Center {
-            signals: mpsc::channel().1,
+            signals: tokio::sync::mpsc::unbounded_channel().1,
             receipts: Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap(),
             service: DesktopService {
                 bus,
@@ -775,7 +836,7 @@ mod service_tests {
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
         let profile = tempfile::tempdir().unwrap();
         let mut center = Center {
-            signals: mpsc::channel().1,
+            signals: tokio::sync::mpsc::unbounded_channel().1,
             receipts: Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap(),
             service: DesktopService {
                 bus,
@@ -842,6 +903,154 @@ mod service_tests {
     }
 
     #[test]
+    #[ignore = "runs with a gated Notify reply on a private session bus"]
+    fn delivered_action_opens_before_the_next_delivery_reply() {
+        during_held_delivery(Held::New);
+    }
+
+    #[test]
+    #[ignore = "runs with a gated replacement on a private session bus"]
+    fn replacing_card_waits_for_its_reply_while_another_action_opens() {
+        during_held_delivery(Held::Replacement);
+    }
+
+    #[test]
+    #[ignore = "runs with a gated delivery during quit on a private session bus"]
+    fn quit_during_notify_waits_and_withdraws_both_confirmed_cards() {
+        during_held_delivery(Held::Quit);
+    }
+
+    #[derive(Copy, Clone)]
+    enum Held {
+        New,
+        Replacement,
+        Quit,
+    }
+
+    fn during_held_delivery(held: Held) {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let deliveries = Deliveries::default();
+        let (jobs, receive) = mpsc::channel::<Job>();
+        let (open, opened) = mpsc::channel();
+        let signals = listen_for_actions(
+            &bus,
+            &deliveries,
+            jobs.clone(),
+            move |account, href, token| {
+                open.send((account, href, token)).unwrap();
+            },
+        );
+        let mut center = Center {
+            signals,
+            deliveries,
+            receipts: Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap(),
+            cards: BTreeMap::new(),
+            resources: PathBuf::new(),
+            service: DesktopService {
+                bus: bus.clone(),
+                probes: gio::Cancellable::new(),
+            },
+        };
+        let queue = Sender {
+            jobs,
+            service: center.service.clone(),
+            worker: Mutex::new(Some(std::thread::spawn(move || center.run(receive)))),
+        };
+        let north = Account::new("https://north.example", "dddddddddddddddddddddddddd").unwrap();
+        let south = Account::new("https://south.example", "eeeeeeeeeeeeeeeeeeeeeeeeee").unwrap();
+        let (posted, results) = mpsc::channel();
+        let timeout = Duration::from_secs(5);
+        let post = |recipient| {
+            let posted = posted.clone();
+            queue
+                .jobs
+                .send(Box::new(move |center| {
+                    posted.send(center.post(recipient, notice())).unwrap();
+                }))
+                .unwrap();
+        };
+        post(north.clone());
+        assert!(results.recv_timeout(timeout).unwrap().unwrap());
+        if matches!(held, Held::Replacement) {
+            post(south.clone());
+            assert!(results.recv_timeout(timeout).unwrap().unwrap());
+        }
+        post(south.clone());
+        let (recipient, href, token) = opened
+            .recv_timeout(timeout)
+            .expect("click waited for the held Notify");
+        assert!(recipient == north);
+        assert_eq!(href, notice().href(&north).unwrap());
+        assert_eq!(token, "already-delivered");
+        assert!(results.try_recv().is_err());
+        assert!(opened.try_recv().is_err());
+
+        let release = || {
+            bus.call_sync(
+                Some(SERVICE),
+                PATH,
+                SERVICE,
+                "ReleaseDelivery",
+                None,
+                None,
+                gio::DBusCallFlags::NO_AUTO_START,
+                1000,
+                gio::Cancellable::NONE,
+            )
+            .unwrap();
+        };
+        if matches!(held, Held::Quit) {
+            // Cancellation marks entry into shutdown before the worker join.
+            let (started, stopping) = mpsc::channel();
+            let _cancel = queue.service.probes.connect_cancelled(move |_| {
+                started.send(()).unwrap();
+            });
+            std::thread::scope(|scope| {
+                let quit = scope.spawn(|| queue.shutdown());
+                stopping.recv_timeout(timeout).unwrap();
+                assert!(!quit.is_finished());
+                assert!(results.try_recv().is_err());
+                release();
+                quit.join().unwrap();
+            });
+            assert!(results.recv_timeout(timeout).unwrap().unwrap());
+        } else {
+            release();
+            assert!(results.recv_timeout(timeout).unwrap().unwrap());
+            let (recipient, href, token) = opened.recv_timeout(timeout).unwrap();
+            assert!(recipient == south);
+            assert_eq!(href, notice().href(&south).unwrap());
+            assert_eq!(token, "awaiting-reply");
+            queue.shutdown();
+        }
+        let mut closed = bus
+            .call_sync(
+                Some(SERVICE),
+                PATH,
+                SERVICE,
+                "Withdrawn",
+                None,
+                None,
+                gio::DBusCallFlags::NO_AUTO_START,
+                1000,
+                gio::Cancellable::NONE,
+            )
+            .unwrap()
+            .child_get::<Vec<u32>>(0);
+        closed.sort_unstable();
+        assert_eq!(closed, [10, 11]);
+        assert!(opened.try_recv().is_err());
+        assert!(
+            Receipts::open(profile.path(), bus_id(&bus).unwrap())
+                .unwrap()
+                .pending()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     #[ignore = "runs with a stalled capability probe on a private bus"]
     fn quitting_cancels_the_probe_before_withdrawing_a_delivered_card() {
         during_stalled_request(Stall::ProbeAtQuit);
@@ -876,7 +1085,7 @@ mod service_tests {
             probes: gio::Cancellable::new(),
         };
         let mut center = Center {
-            signals: mpsc::channel().1,
+            signals: tokio::sync::mpsc::unbounded_channel().1,
             service: service.clone(),
             receipts: Receipts::open(profile.path(), bus_id.clone()).unwrap(),
             cards: BTreeMap::new(),
@@ -974,7 +1183,7 @@ mod service_tests {
         let profile = tempfile::tempdir().unwrap();
         let bus_id = bus_id(&bus).unwrap();
         let mut center = Center {
-            signals: mpsc::channel().1,
+            signals: tokio::sync::mpsc::unbounded_channel().1,
             service: DesktopService {
                 bus,
                 probes: gio::Cancellable::new(),
@@ -1006,7 +1215,7 @@ mod service_tests {
         let profile = tempfile::tempdir().unwrap();
         let receipts = Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap();
         let mut center = Center {
-            signals: mpsc::channel().1,
+            signals: tokio::sync::mpsc::unbounded_channel().1,
             service: DesktopService {
                 bus,
                 probes: gio::Cancellable::new(),
