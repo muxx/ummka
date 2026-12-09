@@ -11,6 +11,8 @@ import { type MutationRefusal, mutationFailure } from "./mutation-error.ts";
 
 const candidateLimit = 100;
 const teamBatchLimit = 256;
+const concurrentAddition =
+  "app.team.join_user_to_team.save_member.conflict.app_error";
 
 export class TeamCandidatePolicyUnavailable extends Error {
   constructor() {
@@ -140,7 +142,8 @@ export async function addTeamMembers(
         typeof status === "number" &&
         Number.isInteger(status) &&
         status >= 400 &&
-        status < 500
+        status < 500 &&
+        !(status === 400 && code === concurrentAddition)
       ) {
         results.set(userId, {
           kind: "refused",

@@ -84,7 +84,8 @@ test("a private team with a policy marker stops before an unverified candidate r
   ]);
 });
 
-test("submits one graceful batch and reports the addressed success and refusal separately", async () => {
+test("reports success, refusal and a concurrent addition conflict separately", async () => {
+  const third = "c".repeat(26);
   const fetchApi = vi.fn<typeof fetch>().mockResolvedValue(
     Response.json(
       [
@@ -98,6 +99,14 @@ test("submits one graceful batch and reports the addressed success and refusal s
           member: { team_id: teamId, user_id: first, delete_at: -1 },
           error: null,
         },
+        {
+          user_id: third,
+          member: null,
+          error: {
+            id: "app.team.join_user_to_team.save_member.conflict.app_error",
+            status_code: 400,
+          },
+        },
       ],
       { status: 201 },
     ),
@@ -106,7 +115,7 @@ test("submits one graceful batch and reports the addressed success and refusal s
     new Configuration({ basePath: endpoint, accessToken: "signed", fetchApi }),
   );
   await expect(
-    addTeamMembers(teams, viewer, teamId, [first, second], signal),
+    addTeamMembers(teams, viewer, teamId, [first, second, third], signal),
   ).resolves.toEqual({
     kind: "results",
     results: new Map([
@@ -118,6 +127,7 @@ test("submits one graceful batch and reports the addressed success and refusal s
           refusal: { code: "fixture.denied", status: 400, message: null },
         },
       ],
+      [third, { kind: "unconfirmed" }],
     ]),
   });
   expect(fetchApi).toHaveBeenCalledOnce();
@@ -129,6 +139,7 @@ test("submits one graceful batch and reports the addressed success and refusal s
   expect(JSON.parse(request?.body as string)).toEqual([
     { team_id: teamId, user_id: first },
     { team_id: teamId, user_id: second },
+    { team_id: teamId, user_id: third },
   ]);
 });
 
