@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import { json } from "node:stream/consumers";
 import { expect, test, vi } from "vitest";
 import { Configuration, TeamsApi } from "../../vendor/mattermost/index.js";
 import {
@@ -128,6 +130,47 @@ test("submits one graceful batch and reports the addressed success and refusal s
     { team_id: teamId, user_id: first },
     { team_id: teamId, user_id: second },
   ]);
+});
+
+test("keeps a dispatched batch unconfirmed when the server closes before replying", async () => {
+  const requests: unknown[] = [];
+  const server = createServer(async (request, response) => {
+    requests.push({
+      method: request.method,
+      path: request.url,
+      authorization: request.headers.authorization,
+      body: await json(request),
+    });
+    response.destroy();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("The test server has no TCP address.");
+    const teams = new TeamsApi(
+      new Configuration({
+        basePath: `http://127.0.0.1:${address.port}/work`,
+        accessToken: "signed",
+      }),
+    );
+    await expect(
+      addTeamMembers(teams, viewer, teamId, [first], signal),
+    ).resolves.toEqual({ kind: "unconfirmed" });
+    expect(requests).toEqual([
+      {
+        method: "POST",
+        path: `/work/api/v4/teams/${teamId}/members/batch?graceful=true`,
+        authorization: "Bearer signed",
+        body: [{ team_id: teamId, user_id: first }],
+      },
+    ]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
 });
 
 test("rejects an invalid selection without signing and treats contradictory receipt addresses as unconfirmed", async () => {
