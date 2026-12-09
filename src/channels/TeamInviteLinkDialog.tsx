@@ -249,13 +249,15 @@ export function TeamInviteLinkDialog({
             />
           )}
         </section>
-        <p
+        <div
           className="team-invite-link-feedback"
-          role="status"
           data-error={feedback === "copyFailed" || undefined}
         >
-          {feedback && allowed && online ? text[feedback] : null}
-        </p>
+          <span aria-hidden="true">{text.copyFailed}</span>
+          <span role="status">
+            {feedback && allowed && online ? text[feedback] : null}
+          </span>
+        </div>
       </div>
     </PromptDialog>
   );

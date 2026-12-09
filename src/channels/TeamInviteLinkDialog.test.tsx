@@ -134,7 +134,9 @@ test("retry re-reads the exact team and a clipboard failure stays in the dialog"
     teamId,
   ]);
   fireEvent.click(copy);
-  await dialog.findByText("Couldn’t copy the link.");
+  await within(dialog.getByRole("status")).findByText(
+    "Couldn’t copy the link.",
+  );
   expect(copyButton(dialog)).toBe(copy);
   expect(dialog.getByText(url)).toBeTruthy();
 });

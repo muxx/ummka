@@ -118,7 +118,8 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
     });
     try {
       copy.click();
-      const feedback = await screen.findByText(text.copyFailed);
+      const feedback = screen.getByRole("status");
+      await within(feedback).findByText(text.copyFailed);
       if (feedback.scrollHeight > feedback.clientHeight)
         throw Error("Invite copy feedback must fit without scrolling");
       expectStableControls();
@@ -136,6 +137,8 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
 function checkToolbarText(title: HTMLElement, buttons: HTMLElement[]) {
   const bounds = title.getBoundingClientRect();
   const actions = buttons.map((button) => button.getBoundingClientRect());
+  if (actions[0].right > actions[1].left)
+    throw Error("The iPhone invite actions overlap");
   const range = document.createRange();
   for (const part of title.querySelectorAll("span, small")) {
     range.selectNodeContents(part);
@@ -163,13 +166,21 @@ function checkToolbarText(title: HTMLElement, buttons: HTMLElement[]) {
     range.selectNodeContents(label);
     const button = action.getBoundingClientRect();
     const text = range.getBoundingClientRect();
+    const target = [button.left + 2, button.right - 2].every((x) =>
+      action.contains(
+        document.elementFromPoint(x, button.top + button.height / 2),
+      ),
+    );
     if (
+      button.width < 44 ||
+      button.height < 44 ||
+      !target ||
       text.width === 0 ||
       text.left < button.left ||
       text.right > button.right ||
       text.top < button.top ||
       text.bottom > button.bottom
     )
-      throw Error("The iPhone invite action label is clipped");
+      throw Error("The iPhone invite action label or target is clipped");
   }
 }

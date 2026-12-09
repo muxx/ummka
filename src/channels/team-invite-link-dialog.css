@@ -81,11 +81,15 @@
   -webkit-user-select: text;
 }
 .team-invite-link-feedback {
-  height: 2.8em;
-  margin: 0;
-  overflow: auto;
+  display: grid;
   color: var(--muted);
   line-height: 1.4;
+}
+.team-invite-link-feedback > span {
+  grid-area: 1 / 1;
+}
+.team-invite-link-feedback > [aria-hidden="true"] {
+  visibility: hidden;
 }
 .team-invite-link-feedback[data-error] {
   color: var(--error);
@@ -115,23 +119,30 @@
 .team-invite-link-dialog[data-platform="ios"] > .team-invite-link-content {
   padding-block-end: 16px;
 }
-.team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
+.window-dialog.team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
   > .window-dialog__heading[data-confirmation-toolbar] {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
-.team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
+.window-dialog.team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
+  > .window-dialog__heading[data-confirmation-toolbar]
+  > button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.window-dialog.team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
   > .window-dialog__heading[data-confirmation-toolbar]
   > h2 {
   grid-area: 1 / 1 / 2 / -1;
   overflow-wrap: anywhere;
 }
-.team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
+.window-dialog.team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
   > .window-dialog__heading[data-confirmation-toolbar]
   > button:first-child {
   grid-area: 2 / 1;
   justify-self: start;
 }
-.team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
+.window-dialog.team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
   > .window-dialog__heading[data-confirmation-toolbar]
   > h2
   + button {
