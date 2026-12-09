@@ -57,6 +57,23 @@ test("correlates mixed invitation receipts by address through one signed request
   );
 });
 
+test("keeps an omitted receipt error unconfirmed without retrying the batch", async () => {
+  const { api, fetchApi, signal } = account([
+    { email: good, error: null },
+    { email: rejected },
+  ]);
+  await expect(
+    inviteTeamEmails(api, teamId, addresses, signal),
+  ).resolves.toEqual({
+    kind: "results",
+    results: new Map([
+      [good, "accepted"],
+      [rejected, "unconfirmed"],
+    ]),
+  });
+  expect(fetchApi).toHaveBeenCalledOnce();
+});
+
 test.each([undefined, 500])(
   "keeps a refusal receipt unconfirmed with AppError status %s",
   async (statusCode) => {
