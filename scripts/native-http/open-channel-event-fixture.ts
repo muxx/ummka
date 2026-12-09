@@ -1178,11 +1178,12 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           () => Boolean(respond),
           "The original channel read never started",
         );
-      } else if (op === "navigate-cancelled") {
-        await until(
-          () => cancelled,
-          "Switching channel left the old request open",
+      } else if (op === "navigate-release") {
+        assert(
+          respond && !cancelled,
+          "Leaving the view cancelled the joined channel’s background read",
         );
+        respond();
         respond = undefined;
       } else if (op === "reply") {
         const post = row(reply, "Live event reply", one);

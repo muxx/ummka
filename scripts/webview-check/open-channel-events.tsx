@@ -724,7 +724,27 @@ export async function checkOpenChannelEvents(
               await room.findByRole("button", { name: "Other room" }, options),
             );
             await room.findByText("Independent channel position", {}, options);
-            await control("navigate-cancelled");
+            await control("navigate-release");
+            const background = await openAccountRestConnection(
+              server,
+              "b".repeat(26),
+            );
+            try {
+              await waitFor(async () => {
+                const latest = await background.readChannelWindow({
+                  channelId,
+                  collapsedThreads: false,
+                  kind: "latest",
+                  limit: 120,
+                });
+                if (!latest?.posts.some((row) => row.id === "x".repeat(26)))
+                  throw Error(
+                    "The confirmed post did not reach the previous channel’s saved window",
+                  );
+              }, options);
+            } finally {
+              await background.close();
+            }
             if (
               item("x") ||
               room.queryByRole("separator", { name: "Unread messages" })
