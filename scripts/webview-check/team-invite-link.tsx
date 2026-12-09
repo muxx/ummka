@@ -18,12 +18,17 @@ export async function checkTeamInviteLinkLayouts() {
   if (!isMobile) return;
   const html = document.documentElement;
   const fontSize = html.style.fontSize;
+  const inset = "--android-navigation-bottom";
+  const previousInset = html.style.getPropertyValue(inset);
   html.style.fontSize = "200%";
+  if (isAndroid) html.style.setProperty(inset, "48px");
   try {
     await checkTeamInviteLinkLayout("en");
     await checkTeamInviteLinkLayout("ru");
   } finally {
     html.style.fontSize = fontSize;
+    if (previousInset) html.style.setProperty(inset, previousInset);
+    else html.style.removeProperty(inset);
   }
 }
 
@@ -73,6 +78,9 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
     const controls = [title, copy];
     const before = controls.map((control) => control.getBoundingClientRect());
     const expectStableControls = () => {
+      const { top, bottom } = title.getBoundingClientRect();
+      if (top < 0 || bottom > document.documentElement.clientHeight)
+        throw Error("The invite heading is outside the viewport");
       controls.forEach((control, index) => {
         const { x, y } = control.getBoundingClientRect();
         if (
@@ -111,6 +119,26 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
       getComputedStyle(address).userSelect !== "text"
     )
       throw Error("The long invite link must scroll and remain selectable");
+    const textRange = document.createRange();
+    textRange.selectNodeContents(address);
+    const bounds = details.getBoundingClientRect();
+    const visibleLine = [...textRange.getClientRects()].some(
+      (line) =>
+        line.top >= bounds.top &&
+        line.bottom <= bounds.bottom &&
+        address.contains(
+          document.elementFromPoint(
+            line.left + line.width / 2,
+            line.top + line.height / 2,
+          ),
+        ),
+    );
+    details.scrollTop = 16;
+    if (!visibleLine || details.scrollTop === 0)
+      throw Error(
+        "The invite URL does not expose a selectable, scrollable line",
+      );
+    details.scrollTop = 0;
     expectStableControls();
     const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     const writes: string[] = [];
