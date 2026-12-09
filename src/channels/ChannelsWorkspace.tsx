@@ -211,6 +211,10 @@ import {
   type DirectoryFocus,
   TeamChannelDirectory,
 } from "./TeamChannelDirectory.tsx";
+import {
+  TeamInviteLinkDialog,
+  teamInviteCopy,
+} from "./TeamInviteLinkDialog.tsx";
 import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
@@ -306,7 +310,12 @@ type AccountOverlay =
   | { kind: "account" }
   | { kind: "menu"; opener: HTMLButtonElement; focusTeamChoice?: boolean }
   | {
-      kind: "team" | "team-from-menu" | "create" | "team-members";
+      kind:
+        | "team"
+        | "team-from-menu"
+        | "create"
+        | "team-members"
+        | "team-invite";
       opener: HTMLButtonElement;
     };
 
@@ -920,6 +929,8 @@ export function ChannelsWorkspace({
   const directoryDenied = ["forbidden", "session", "unauthorized"].includes(
     status,
   );
+  const canInvite =
+    !directoryDenied && permission("team", "invite_user") === "allowed";
   const positionRequest = position?.request;
   const focusRequest =
     positionRequest?.kind === "focus" ? positionRequest : undefined;
@@ -6851,6 +6862,15 @@ export function ChannelsWorkspace({
               }
             />
           )}
+          {canInvite && (
+            <SidebarMenuItem
+              icon="send"
+              label={teamInviteCopy[language].title}
+              onClick={() =>
+                setAccountOverlay({ ...accountOverlay, kind: "team-invite" })
+              }
+            />
+          )}
           {!directoryDenied &&
             (createPublic === "allowed" || createPrivate === "allowed") && (
               <SidebarMenuItem
@@ -6905,6 +6925,19 @@ export function ChannelsWorkspace({
           chooseConversation={(room, origin) =>
             chooseKnownConversation(room.id, origin, room, true)
           }
+          sessionIssue={sessionIssue}
+        />
+      )}
+      {accountOverlay?.kind === "team-invite" && (
+        <TeamInviteLinkDialog
+          account={connection}
+          teamId={team.id}
+          name={teamName}
+          language={language}
+          allowed={canInvite}
+          online={online}
+          opener={accountOverlay.opener}
+          close={() => setAccountOverlay(null)}
           sessionIssue={sessionIssue}
         />
       )}
