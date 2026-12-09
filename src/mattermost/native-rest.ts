@@ -1373,6 +1373,7 @@ export async function openAccountRestConnection(
     | "emojiPickerEnabled"
     | "notificationDelivery"
     | "emailInvitationsEnabled"
+    | "guestInvitationsEnabled"
     | "customUserStatusesEnabled"
     | "postEditWithoutPosting"
   > = {};
@@ -3987,6 +3988,7 @@ export async function openAccountRestConnection(
                   customUserStatusesEnabled,
                   notificationDelivery,
                   emailInvitationsEnabled,
+                  guestInvitationsEnabled,
                   emojiPickerEnabled,
                   linkPreviewsEnabled,
                   minimumHashtagLength,
@@ -4029,6 +4031,7 @@ export async function openAccountRestConnection(
                     }),
                     ...(notificationDelivery && { notificationDelivery }),
                     ...(emailInvitationsEnabled && { emailInvitationsEnabled }),
+                    ...(guestInvitationsEnabled && { guestInvitationsEnabled }),
                     ...(customUserStatusesEnabled && {
                       customUserStatusesEnabled,
                     }),

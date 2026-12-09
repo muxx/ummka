@@ -176,6 +176,31 @@ test("keeps a missing guest-tag flag unknown and accepts only exact wire boolean
   }
 });
 
+test("enables guest invitations only with both server flags and the licensed feature", async () => {
+  let settings = {
+    EnableEmailInvitations: "true",
+    EnableGuestAccounts: "true",
+  };
+  let license = { IsLicensed: "true", GuestAccounts: "true" };
+  const config = new Configuration({
+    basePath,
+    fetchApi: async (url) =>
+      Response.json(String(url).includes("/config/") ? settings : license),
+  });
+  expect(
+    (await loadWorkspaceServerPolicy(config)).guestInvitationsEnabled,
+  ).toBe(true);
+  settings = { ...settings, EnableGuestAccounts: "false" };
+  expect(await loadWorkspaceServerPolicy(config)).not.toHaveProperty(
+    "guestInvitationsEnabled",
+  );
+  settings = { ...settings, EnableGuestAccounts: "true" };
+  license = { ...license, GuestAccounts: "false" };
+  expect(await loadWorkspaceServerPolicy(config)).not.toHaveProperty(
+    "guestInvitationsEnabled",
+  );
+});
+
 test("publishes a zero limit, distinguishes disabled uploads and isolates invalid upload settings", async () => {
   let settings: Record<string, unknown> = {
     EnableFileAttachments: "true",

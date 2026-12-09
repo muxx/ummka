@@ -67,6 +67,7 @@ export function loadWorkspaceConfiguration(
           "SendPushNotifications",
           "SendEmailNotifications",
           "EnableEmailInvitations",
+          "EnableGuestAccounts",
           "EnableUserStatuses",
           "EnableCustomUserStatuses",
           "EnableLastActiveTime",
@@ -137,6 +138,7 @@ export function loadWorkspaceConfiguration(
         return {
           ...selectStringFields(data, [
             "IsLicensed",
+            "GuestAccounts",
             "LDAPGroups",
             "LockTeammateNameDisplay",
           ] as const),

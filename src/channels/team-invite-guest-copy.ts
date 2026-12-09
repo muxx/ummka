@@ -1,0 +1,38 @@
+export const teamInviteGuestCopy = {
+  en: {
+    members: "Members",
+    guests: "Guests",
+    channels: "Channels for the guest",
+    choose: "Choose",
+    change: "Change",
+    back: "Back",
+    missingChannels:
+      "A selected channel is no longer available. Review your selection.",
+    noChannels: "Choose at least one channel.",
+    empty: "No channels available for guest invitations.",
+    loading: "Loading channels…",
+    failed: "Couldn’t load channels.",
+    denied: "Guest invitations are unavailable for this team.",
+    placeholder: "Guest email address",
+    recipient: (count: number) => `Guest · channels: ${count}`,
+    completed: (count: number) => `Guest invitations accepted: ${count}.`,
+  },
+  ru: {
+    members: "Участники",
+    guests: "Гости",
+    channels: "Каналы для гостя",
+    choose: "Выбрать",
+    change: "Изменить",
+    back: "Назад",
+    missingChannels:
+      "Выбранный канал больше недоступен. Проверьте список каналов.",
+    noChannels: "Выберите хотя бы один канал.",
+    empty: "Нет каналов, в которые можно пригласить гостей.",
+    loading: "Загружаем каналы…",
+    failed: "Не удалось загрузить каналы.",
+    denied: "Приглашения гостей недоступны для этой команды.",
+    placeholder: "Адрес почты гостя",
+    recipient: (count: number) => `Гость · каналов: ${count}`,
+    completed: (count: number) => `Принято приглашений для гостей: ${count}.`,
+  },
+};

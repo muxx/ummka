@@ -575,6 +575,7 @@ function mount(
       .fn<Connection["searchTeamMemberCandidates"]>()
       .mockResolvedValue([]),
     inviteTeamEmails: vi.fn<Connection["inviteTeamEmails"]>(),
+    inviteTeamGuests: vi.fn<Connection["inviteTeamGuests"]>(),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({
       profiles: Object.fromEntries(
@@ -3743,6 +3744,51 @@ test("the open team invite follows the confirmed email invitation setting", asyn
   expect(
     picker.getByText("Email invitations are turned off on this server."),
   ).toBeTruthy();
+});
+
+test("the open team invite follows the confirmed guest invitation setting", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_user_to_team", "invite_guest"],
+  });
+  account.setServerPolicy({ status: "loading", value: null });
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
+  const dialog = await screen.findByRole("dialog", { name: "Invite people" });
+  const picker = within(dialog);
+  expect(picker.queryByRole("tab", { name: "Guests" })).toBeNull();
+  const memberSearch = picker.getByRole("searchbox");
+  memberSearch.focus();
+
+  account.setServerPolicy({
+    status: "ready",
+    value: workspaceServerPolicy(
+      { EnableEmailInvitations: "true", EnableGuestAccounts: "true" },
+      { IsLicensed: "true", GuestAccounts: "true" },
+    ),
+  });
+  const guestTab = await picker.findByRole("tab", { name: "Guests" });
+  expect(document.activeElement).toBe(memberSearch);
+  fireEvent.click(guestTab);
+  const search = picker.getByRole("searchbox", { name: "Guest email address" });
+  fireEvent.change(search, { target: { value: "guest@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+
+  account.setServerPolicy({
+    status: "ready",
+    value: workspaceServerPolicy({ EnableGuestAccounts: "false" }, {}),
+  });
+  expect(screen.getByRole("dialog", { name: "Invite people" })).toBe(dialog);
+  expect(
+    picker.getByRole<HTMLInputElement>("checkbox", { name: /guest@example/ })
+      .checked,
+  ).toBe(true);
+  expect(
+    picker.getByText("Guest invitations are unavailable for this team."),
+  ).toBeTruthy();
+  const invite = picker.getByRole("button", { name: "Invite" });
+  expect(invite.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(invite);
+  expect(account.inviteTeamGuests).not.toHaveBeenCalled();
 });
 
 test.each(["open", "reopened"])(

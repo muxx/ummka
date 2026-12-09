@@ -10,6 +10,7 @@ import {
 type LicenseSettings = {
   LockTeammateNameDisplay?: string;
   IsLicensed?: string;
+  GuestAccounts?: string;
   LDAPGroups?: string;
   Compliance?: unknown;
 };
@@ -21,6 +22,7 @@ type Settings = {
   SendPushNotifications?: string;
   SendEmailNotifications?: string;
   EnableEmailInvitations?: string;
+  EnableGuestAccounts?: string;
   EnableUserStatuses?: string;
   EnableCustomUserStatuses?: string;
   EnableLastActiveTime?: string;
@@ -306,6 +308,7 @@ export type ServerPolicy = {
   emojiPickerEnabled?: boolean;
   notificationDelivery?: { push?: boolean; email?: boolean };
   emailInvitationsEnabled?: true;
+  guestInvitationsEnabled?: true;
   scheduledPostsEnabled?: boolean;
   recurringScheduledPostsEnabled?: boolean;
   syncedDraftsAllowed?: boolean;
@@ -398,6 +401,12 @@ export function workspaceServerPolicy(
     ...(config.EnableEmailInvitations === "true" && {
       emailInvitationsEnabled: true,
     }),
+    ...(config.EnableEmailInvitations === "true" &&
+      config.EnableGuestAccounts === "true" &&
+      license.IsLicensed === "true" &&
+      license.GuestAccounts === "true" && {
+        guestInvitationsEnabled: true,
+      }),
     userStatusesEnabled: config.EnableUserStatuses !== "false",
     ...(config.EnableCustomUserStatuses === "true" && {
       customUserStatusesEnabled: true,

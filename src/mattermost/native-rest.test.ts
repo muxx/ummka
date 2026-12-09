@@ -5717,11 +5717,12 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
               ...(limit !== undefined && { MinimumHashtagLength: "5" }),
               EnableMobileFileUpload: mobile,
               EnableEmailInvitations: mobile,
+              EnableGuestAccounts: "true",
               MaxFileSize: limit,
               WebsocketURL: "",
               WebsocketSecurePort: "443",
             }
-          : { IsLicensed: "true", Compliance: "true" };
+          : { IsLicensed: "true", Compliance: "true", GuestAccounts: "true" };
         const bytes = new TextEncoder().encode(JSON.stringify(response));
         const body = new ArrayBuffer(bytes.length);
         new Uint8Array(body).set(bytes);
@@ -5781,6 +5782,9 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
       const { server } = await account.readWorkspaceSettings();
       expect(server?.minimumHashtagLength).toBe(bytes === undefined ? 3 : 5);
       expect(server?.emailInvitationsEnabled).toBe(
+        flag === "true" ? true : undefined,
+      );
+      expect(server?.guestInvitationsEnabled).toBe(
         flag === "true" ? true : undefined,
       );
       const kind = !bytes

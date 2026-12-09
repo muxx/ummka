@@ -314,6 +314,7 @@ type AccountOverlay =
       kind: "team-invite-people";
       opener: HTMLButtonElement;
       showLink: boolean;
+      showMembers: boolean;
     }
   | {
       kind:
@@ -939,6 +940,11 @@ export function ChannelsWorkspace({
     canInvite && canAddTeamMember && policy.server.value
       ? policy.server.value.emailInvitationsEnabled === true
       : undefined;
+  const canInviteGuests =
+    !directoryDenied &&
+    !team.groupConstrained &&
+    policy.server.value?.guestInvitationsEnabled === true &&
+    permission("team", "invite_guest") === "allowed";
   const positionRequest = position?.request;
   const focusRequest =
     positionRequest?.kind === "focus" ? positionRequest : undefined;
@@ -6894,17 +6900,18 @@ export function ChannelsWorkspace({
               }
             />
           )}
-          {(canInvite || canAddTeamMember) && (
+          {(canInvite || canAddTeamMember || canInviteGuests) && (
             <SidebarMenuItem
               icon="send"
               label={teamInviteCopy[language].title}
               onClick={() =>
                 setAccountOverlay(
-                  canAddTeamMember
+                  canAddTeamMember || canInviteGuests
                     ? {
                         kind: "team-invite-people",
                         opener: accountOverlay.opener,
                         showLink: canInvite,
+                        showMembers: canInvite || canAddTeamMember,
                       }
                     : { kind: "team-invite", opener: accountOverlay.opener },
                 )
@@ -6993,6 +7000,30 @@ export function ChannelsWorkspace({
           linkAllowed={canInvite}
           emailAllowed={canInviteByEmail}
           confirmedEmailPolicy={policy.confirmedServerPolicy}
+          showMembers={accountOverlay.showMembers}
+          guest={{
+            allowed: canInviteGuests,
+            channels: canInviteGuests
+              ? (stored?.data.channels
+                  .filter(
+                    (room) =>
+                      room.deleteAt === 0 &&
+                      (room.kind === "O" || room.kind === "P") &&
+                      permission(
+                        room,
+                        room.kind === "P"
+                          ? "manage_private_channel_members"
+                          : "manage_public_channel_members",
+                      ) === "allowed",
+                  )
+                  .sort((a, b) =>
+                    a.displayName.localeCompare(b.displayName, language),
+                  ) ?? [])
+              : [],
+            currentChannel: chosen,
+            status,
+            retry: storedDirectory.retry,
+          }}
           online={online}
           opener={accountOverlay.opener}
           close={() => setAccountOverlay(null)}
