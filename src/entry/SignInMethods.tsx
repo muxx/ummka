@@ -39,7 +39,7 @@ export type SignedInPresentation = {
   siteName: string;
 };
 type Text = (typeof sessionText)[EntryLanguage];
-function explain(
+export function explainSignInError(
   error: unknown,
   text: Text,
   unavailable: string = text.exchange,
@@ -47,16 +47,14 @@ function explain(
   if (!error || typeof error !== "object" || !("kind" in error))
     return unavailable;
   if (error.kind === "failed" && "reason" in error) {
-    const reasons = {
-      verify: text.resetVerify,
-      keyring: text.resetLocked,
-      storage: text.resetStorage,
-      cleanup: text.resetCleanup,
-      revoke: "",
-    };
-    const detail = Object.hasOwn(reasons, String(error.reason))
-      ? reasons[error.reason as keyof typeof reasons]
-      : unavailable;
+    const reasons = new Map([
+      ["verify", text.resetVerify],
+      ["keyring", text.resetLocked],
+      ["storage", text.resetStorage],
+      ["cleanup", text.resetCleanup],
+      ["revoke", ""],
+    ]);
+    const detail = reasons.get(String(error.reason)) ?? unavailable;
     return [
       detail,
       "revocation_confirmed" in error &&
@@ -240,7 +238,7 @@ export function SignInMethods({
       operation.current = null;
       setCancelling(false);
       setReset(undefined);
-      const detail = explain(error, labels);
+      const detail = explainSignInError(error, labels);
       if (
         request.login !== undefined &&
         error &&
@@ -321,15 +319,17 @@ export function SignInMethods({
           },
           started,
         );
+        if (operation.current === request) {
+          document.documentElement.toggleAttribute(
+            "data-keyboard-navigation",
+            outcome.keyboard_navigation,
+          );
+        }
         if (outcome.status === "reset_required") {
           presentReset(request, outcome.prompt, outcome.login);
           return;
         }
         if (operation.current !== request) return;
-        document.documentElement.toggleAttribute(
-          "data-keyboard-navigation",
-          outcome.keyboard_navigation,
-        );
         if (outcome.status !== "signed_in") {
           operation.current = null;
           if (outcome.status === "cancelled") {
@@ -367,7 +367,7 @@ export function SignInMethods({
       ) {
         onAccountChanged();
       } else {
-        const detail = explain(
+        const detail = explainSignInError(
           error,
           labels,
           provider === "password" ? text.passwordUnavailable : labels.exchange,

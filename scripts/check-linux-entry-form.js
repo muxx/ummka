@@ -130,6 +130,7 @@ switch (ARGV[1]) {
     control(Atspi.Role.PUSH_BUTTON, "Local team");
     break;
   }
+  case "history-reset-close":
   case "history-reset": {
     const method = control(Atspi.Role.PUSH_BUTTON, "Email or username");
     if (!method.do_action(0)) throw new Error("Cannot reopen password sign-in");
@@ -145,6 +146,7 @@ switch (ARGV[1]) {
     const cancel = control(Atspi.Role.PUSH_BUTTON, "Cancel");
     if (!cancel.get_state_set().contains(Atspi.StateType.FOCUSED))
       throw new Error("Cancel did not receive focus on the reset screen");
+    if (ARGV[1] === "history-reset-close") break;
     Gio.Subprocess.new(
       ["xdotool", "key", "Escape"],
       Gio.SubprocessFlags.NONE,

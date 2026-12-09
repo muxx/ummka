@@ -533,6 +533,10 @@ pub fn run() {
         return;
     };
     app.run(move |app, event| {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if matches!(event, tauri::RunEvent::Exit) {
+            authentication::history_reset::finish_before_exit(app);
+        }
         #[cfg(target_os = "linux")]
         match event {
             tauri::RunEvent::Ready => profile_window.ready(app),

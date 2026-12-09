@@ -14,11 +14,13 @@ import {
   signInWithBrowser,
 } from "../mattermost/browser-sign-in";
 import { resolveHistoryReset } from "../mattermost/history-reset";
+import { selectStringFields } from "../mattermost/installation-profile";
 import {
   dismissPasswordSignIn,
   presentPasswordSignIn,
 } from "../mattermost/password-sign-in";
-import { SignInMethods } from "./SignInMethods";
+import { explainSignInError, SignInMethods } from "./SignInMethods";
+import { sessionText } from "./session-text";
 
 vi.mock("@tauri-apps/api/app", () => ({
   onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
@@ -551,3 +553,63 @@ linux(
     expect(changed).not.toHaveBeenCalled();
   },
 );
+
+linux.each([true, false])(
+  "Linux carries GTK keyboard mode %s to the reset prompt",
+  async (keyboard) => {
+    document.documentElement.toggleAttribute(
+      "data-keyboard-navigation",
+      !keyboard,
+    );
+    vi.mocked(presentPasswordSignIn)
+      .mockReset()
+      .mockResolvedValueOnce({
+        status: "reset_required",
+        prompt: { rid: 32, username: "anna" },
+        login: "anna",
+        keyboard_navigation: keyboard,
+      });
+    resolve.mockResolvedValue({ status: "cancelled" });
+    const page = render(
+      <SignInMethods
+        profile={passwordProfile}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    try {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Email or username" }),
+      );
+      const neutral = await screen.findByRole("button", { name: "Cancel" });
+      expect(document.activeElement).toBe(neutral);
+      expect(
+        document.documentElement.hasAttribute("data-keyboard-navigation"),
+      ).toBe(keyboard);
+    } finally {
+      page.unmount();
+      document.documentElement.removeAttribute("data-keyboard-navigation");
+    }
+  },
+);
+
+test("reads server sign-in settings and explains a failed reset on older macOS WebKit", () => {
+  const hasOwn = Object.hasOwn;
+  let fields: Partial<Record<"SiteName", string>>;
+  let detail: string;
+  try {
+    // Limit the simulated engine floor to these synchronous application calls.
+    Object.hasOwn = undefined as unknown as typeof Object.hasOwn;
+    fields = selectStringFields({ SiteName: "Example" }, ["SiteName"]);
+    detail = explainSignInError(
+      { kind: "failed", reason: "verify", revocation_confirmed: false },
+      sessionText.en,
+    );
+  } finally {
+    Object.hasOwn = hasOwn;
+  }
+  expect(fields).toEqual({ SiteName: "Example" });
+  expect(detail).toBe(
+    [sessionText.en.resetVerify, sessionText.en.resetRevoke].join(" "),
+  );
+});

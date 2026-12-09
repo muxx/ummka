@@ -2,10 +2,33 @@
 use super::{AuthError, LoginGrant, NativeAuthentication, Revocation};
 use crate::credentials::LoginHistory;
 use crate::sessions::AccountSessions;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{Manager, Resource, Runtime, Webview};
+use tokio_util::task::{TaskTracker, task_tracker::TaskTrackerToken};
+
+// A process may exit with its last window. Account for both the open prompt and the
+// native operation completing it, including a logout that outlives the document.
+static UNPUBLISHED: LazyLock<TaskTracker> = LazyLock::new(TaskTracker::new);
+
+pub(crate) fn finish_before_exit<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let webview: &Webview<R> = window.as_ref();
+        let mut table = webview.resources_table();
+        let ids: Vec<_> = table.names().map(|(rid, _)| rid).collect();
+        for rid in ids {
+            clear(&mut table, rid);
+        }
+    }
+    UNPUBLISHED.close();
+    if !UNPUBLISHED.is_empty() {
+        tauri::async_runtime::block_on(async {
+            let _ = tokio::time::timeout(super::AUTH_REQUEST_TIMEOUT, UNPUBLISHED.wait()).await;
+        });
+    }
+}
 
 pub struct PendingReset {
+    lifetime: TaskTrackerToken,
     client: NativeAuthentication,
     grant: Mutex<Option<LoginGrant>>,
     generation: [u8; 16],
@@ -28,8 +51,10 @@ impl Drop for PendingReset {
     fn drop(&mut self) {
         if let Some(grant) = self.grant.get_mut().expect("pending login poisoned").take() {
             let client = self.client.clone();
+            let lifetime = self.lifetime.clone();
             tauri::async_runtime::spawn(async move {
                 client.revoke(&grant).await;
+                drop(lifetime);
             });
         }
     }
@@ -114,6 +139,7 @@ impl PendingReset {
         generation: [u8; 16],
     ) -> Arc<Self> {
         Arc::new(Self {
+            lifetime: UNPUBLISHED.token(),
             client,
             grant: Mutex::new(Some(grant)),
             generation,
