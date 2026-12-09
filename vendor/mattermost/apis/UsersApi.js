@@ -235,6 +235,12 @@ export class UsersApi extends runtime.BaseAPI {
         if (requestParameters['cursorId'] != null) {
             queryParameters['cursor_id'] = requestParameters['cursorId'];
         }
+        if (requestParameters['abacMatchOnly'] != null) {
+            queryParameters['abac_match_only'] = requestParameters['abacMatchOnly'];
+        }
+        if (requestParameters['term'] != null) {
+            queryParameters['term'] = requestParameters['term'];
+        }
         const headerParameters = {};
         if (this.configuration && this.configuration.accessToken) {
             const token = this.configuration.accessToken;

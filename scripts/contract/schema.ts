@@ -124,9 +124,12 @@ import {
   correctTeamIconVersion,
 } from "./team-icon-correction.ts";
 import {
+  correctTeamMemberAddition,
   correctTeamMemberBatch,
   correctTeamMemberRequest,
   correctTeamMemberSchemeRolesRequest,
+  teamMemberAdditionRequest,
+  teamMemberAdditionResult,
 } from "./team-member-correction.ts";
 import {
   correctThreadListModel,
@@ -246,6 +249,15 @@ export function buildSpecification(
     }
     if (kind === "schemas" && name === "PostInfo") {
       group[name] = postInfoSchema(upstream, read("definitions-12.1.0.yaml"));
+      visit(group[name]);
+      return;
+    }
+    if (kind === "schemas" && name === "AddTeamMemberRequest") {
+      group[name] = teamMemberAdditionRequest;
+      return;
+    }
+    if (kind === "schemas" && name === "TeamMemberWithError") {
+      group[name] = teamMemberAdditionResult;
       visit(group[name]);
       return;
     }
@@ -555,27 +567,45 @@ export function buildSpecification(
     );
     if (id === "GetUsers") {
       // Both pinned handlers use a cursor for policy-enforced channel candidates.
+      // 12.1 also parses abac_match_only and term for policy-enforced teams.
       // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/user.go#L837-L849
-      // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/user.go#L1024-L1061
+      // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/user.go#L1024-L1096
       const newerPath = object(read("users-12.1.0.yaml")[path], path);
-      for (const source of [operation, object(newerPath[method], id)]) {
+      const newerOperation = object(newerPath[method], id);
+      for (const source of [operation, newerOperation]) {
         const parameters = source.parameters;
         if (
           source.operationId !== id ||
           !Array.isArray(parameters) ||
-          parameters.some(
-            (parameter) => object(parameter, id).name === "cursor_id",
+          parameters.some((parameter) =>
+            ["cursor_id", "term"].includes(String(object(parameter, id).name)),
           )
         )
           throw Error(
-            "Review GetUsers cursor pagination against the pinned sources",
+            "Review GetUsers candidate pagination and search against the pinned sources",
           );
       }
+      const policyFlag = (newerOperation.parameters as unknown[])
+        .map((parameter) => object(parameter, id))
+        .find((parameter) => parameter.name === "abac_match_only");
+      if (
+        policyFlag?.in !== "query" ||
+        !isDeepStrictEqual(policyFlag.schema, { type: "boolean" })
+      )
+        throw Error(
+          "Review GetUsers ABAC candidate filtering against the pinned sources",
+        );
       paths[path][method] = {
         ...operation,
         parameters: [
           ...(operation.parameters as unknown[]),
           { name: "cursor_id", in: "query", schema: { type: "string" } },
+          {
+            ...policyFlag,
+            description:
+              "Return users matching the access policy for the requested team or channel.",
+          },
+          { name: "term", in: "query", schema: { type: "string" } },
         ],
       };
     } else if (id === "GetPostsForChannel")
@@ -635,6 +665,11 @@ export function buildSpecification(
       );
     else if (id === "AddTeamMember")
       paths[path][method] = correctTeamMemberRequest(
+        operation,
+        read("teams-12.1.0.yaml"),
+      );
+    else if (id === "AddTeamMembers")
+      paths[path][method] = correctTeamMemberAddition(
         operation,
         read("teams-12.1.0.yaml"),
       );

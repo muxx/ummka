@@ -14,6 +14,7 @@ export interface Team {
     policyId?: string;
     lastTeamIconUpdate?: number;
     groupConstrained?: boolean | null;
+    policyEnforced?: boolean;
 }
 export declare function instanceOfTeam(value: object): value is Team;
 export declare function TeamFromJSON(json: any): Team;

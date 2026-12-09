@@ -3,10 +3,16 @@ import { type AddTeamMemberRequest } from '../models/AddTeamMemberRequest.js';
 import { type StatusOK } from '../models/StatusOK.js';
 import { type Team } from '../models/Team.js';
 import { type TeamMember } from '../models/TeamMember.js';
+import { type TeamMemberWithError } from '../models/TeamMemberWithError.js';
 import { type UpdateTeamMemberSchemeRolesRequest } from '../models/UpdateTeamMemberSchemeRolesRequest.js';
 export interface AddTeamMemberOperationRequest {
     teamId: string;
     addTeamMemberRequest: AddTeamMemberRequest;
+}
+export interface AddTeamMembersRequest {
+    teamId: string;
+    graceful: boolean;
+    addTeamMemberRequest: Array<AddTeamMemberRequest>;
 }
 export interface GetTeamRequest {
     teamId: string;
@@ -45,6 +51,9 @@ export declare class TeamsApi extends runtime.BaseAPI {
     addTeamMemberRequestOpts(requestParameters: AddTeamMemberOperationRequest): Promise<runtime.RequestOpts>;
     addTeamMemberRaw(requestParameters: AddTeamMemberOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<TeamMember>>;
     addTeamMember(requestParameters: AddTeamMemberOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<TeamMember>;
+    addTeamMembersRequestOpts(requestParameters: AddTeamMembersRequest): Promise<runtime.RequestOpts>;
+    addTeamMembersRaw(requestParameters: AddTeamMembersRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<TeamMemberWithError>>>;
+    addTeamMembers(requestParameters: AddTeamMembersRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<TeamMemberWithError>>;
     getTeamRequestOpts(requestParameters: GetTeamRequest): Promise<runtime.RequestOpts>;
     getTeamRaw(requestParameters: GetTeamRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Team>>;
     getTeam(requestParameters: GetTeamRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Team>;

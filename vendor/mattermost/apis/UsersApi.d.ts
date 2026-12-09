@@ -40,6 +40,8 @@ export interface GetUsersRequest {
     channelRoles?: string;
     teamRoles?: string;
     cursorId?: string;
+    abacMatchOnly?: boolean;
+    term?: string;
 }
 export interface GetUsersByIdsRequest {
     requestBody: Array<string>;

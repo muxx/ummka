@@ -30,6 +30,88 @@ export function correctTeamMemberRequest(
   return result;
 }
 
+// Both pinned handlers accept a batch of up to 256 and return per-user results
+// when graceful is present. Use that single mode in the client contract.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L860-L980
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1127-L1259
+export function correctTeamMemberAddition(source: Fields, newer: Fields) {
+  const path = "/api/v4/teams/{team_id}/members/batch";
+  const id = "AddTeamMembers";
+  const reference = object(object(newer[path], path).post, id);
+  const result = structuredClone(source);
+  const body = object(result.requestBody, id);
+  const content = object(body.content, id);
+  const media = object(content["application/json"], id);
+  const response = object(object(result.responses, id)["201"], id);
+  const responseMedia = object(
+    object(response.content, id)["application/json"],
+    id,
+  );
+  const parameters = result.parameters;
+  const teamMember = { $ref: "#/components/schemas/TeamMember" };
+  const members = { type: "array", items: teamMember };
+  if (
+    source.operationId !== id ||
+    reference.operationId !== id ||
+    !isDeepStrictEqual(source.parameters, reference.parameters) ||
+    !isDeepStrictEqual(source.requestBody, reference.requestBody) ||
+    !isDeepStrictEqual(source.responses, reference.responses) ||
+    body.required !== true ||
+    !isDeepStrictEqual(media.schema, members) ||
+    !isDeepStrictEqual(responseMedia.schema, members) ||
+    !Array.isArray(parameters)
+  )
+    throw Error("Review the pinned AddTeamMembers contract on both servers");
+  const graceful = parameters
+    .map((item) => object(item, id))
+    .find((item) => item.name === "graceful");
+  if (
+    graceful?.in !== "query" ||
+    !isDeepStrictEqual(graceful.schema, { type: "boolean" })
+  )
+    throw Error("Review the graceful team member addition parameter");
+  graceful.required = true;
+  graceful.schema = { type: "boolean", enum: [true] };
+  media.schema = {
+    type: "array",
+    minItems: 1,
+    maxItems: 256,
+    items: { $ref: "#/components/schemas/AddTeamMemberRequest" },
+  };
+  responseMedia.schema = {
+    type: "array",
+    items: { $ref: "#/components/schemas/TeamMemberWithError" },
+  };
+  result["x-typescript-fetch-enforce-body-min-items"] = true;
+  return result;
+}
+
+export const teamMemberAdditionRequest = {
+  type: "object",
+  required: ["team_id", "user_id"],
+  properties: { team_id: { type: "string" }, user_id: { type: "string" } },
+};
+
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/team_member.go#L65-L69
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/team_member.go#L65-L69
+export const teamMemberAdditionResult = {
+  type: "object",
+  required: ["user_id", "member", "error"],
+  properties: {
+    user_id: { type: "string" },
+    member: {
+      type: "object",
+      nullable: true,
+      allOf: [{ $ref: "#/components/schemas/TeamMember" }],
+    },
+    error: {
+      type: "object",
+      nullable: true,
+      allOf: [{ $ref: "#/components/schemas/AppError" }],
+    },
+  },
+};
+
 // The pinned API tests reject an empty list and return only existing memberships.
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team_test.go#L2442-L2463
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team_test.go#L2952-L2973

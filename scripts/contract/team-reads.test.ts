@@ -11,6 +11,7 @@ import {
   TeamsApi,
   UpdateTeamMemberSchemeRolesRequestFromJSON,
   UpdateTeamMemberSchemeRolesRequestToJSON,
+  UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { listen } from "./test-server.ts";
 
@@ -208,6 +209,40 @@ test("changes a single team membership under the installation prefix", async (t)
   assert.deepEqual(
     [remove.method, remove.path, remove.auth, remove.body],
     ["DELETE", route + "/" + userId, "Bearer synthetic-session", ""],
+  );
+});
+
+test("requests only policy-matched candidates for the selected team and term", async (t) => {
+  const { base } = await listen(t, (req, res) => {
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.authorization, "Bearer synthetic-session");
+    const url = new URL(req.url ?? "", "https://example.test");
+    assert.equal(url.pathname, "/team/chat/api/v4/users");
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      not_in_team: teamId,
+      per_page: "20",
+      abac_match_only: "true",
+      term: "Vera Test",
+    });
+    res
+      .writeHead(200, { "Content-Type": "application/json" })
+      .end(JSON.stringify([{ id: userId }]));
+  });
+  const api = new UsersApi(
+    new Configuration({
+      ...createRestTransport(base + "/team/chat", fetch),
+      accessToken: "synthetic-session",
+    }),
+  );
+  const candidates = await api.getUsers({
+    notInTeam: teamId,
+    perPage: 20,
+    abacMatchOnly: true,
+    term: "Vera Test",
+  });
+  assert.deepEqual(
+    candidates.map(({ id }) => id),
+    [userId],
   );
 });
 
