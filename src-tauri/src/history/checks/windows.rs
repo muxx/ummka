@@ -460,6 +460,19 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
         Ok(())
     })?;
     v3.read(|tx| {
+        let oldest_sql = crate::history::sync::OLDEST_MEMBER;
+        let oldest: Option<i64> =
+            tx.query_row(oldest_sql, params![CHANNEL, false], |r| r.get(0))?;
+        assert_eq!(oldest, Some(1));
+        let steps = tx
+            .prepare(&format!("EXPLAIN QUERY PLAN {oldest_sql}"))?
+            .query_map(params![CHANNEL, false], |r| r.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(
+            steps.contains("history_window_order") && !steps.contains("SCAN history_window_post"),
+            "{steps}"
+        );
         let mut lookup = tx.prepare(&format!(
             "EXPLAIN QUERY PLAN {}",
             crate::history::posts::VISIBLE_VERSION_AT_LEAST
@@ -1865,6 +1878,38 @@ fn an_exact_denial_inside_a_signed_page_preserves_the_readable_sequence() -> Res
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn the_signed_body_writer_updates_an_old_window_without_replacing_the_latest_page()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    apply(&mut store, &page(focus(A), &[(A, 10)]))?;
+    apply(&mut store, &page(WindowSource::Latest, &[(B, 200)]))?;
+    let load = store.begin_channel_load(CHANNEL)?;
+    let PostChange::Save(mut edited) = save(A, 10) else {
+        unreachable!()
+    };
+    edited.update_at = 150;
+    edited.message = "edit outside the signed head".into();
+    store.apply_channel_events(load, vec![PostChange::Save(edited)], vec![], &[])?;
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    assert_eq!(
+        store
+            .read_window_around(CHANNEL, false, A, 0, 0)?
+            .unwrap()
+            .posts[0]
+            .message,
+        "edit outside the signed head"
+    );
+    assert_eq!(
+        ids(&store.read_latest_window(CHANNEL, false, 1)?.unwrap()),
+        [B]
+    );
     Ok(())
 }
 

@@ -351,7 +351,10 @@ import {
   type SidebarSelectionReceipt,
   type StoredTeamSidebar,
 } from "./team-sidebar.ts";
-import { accountThreadHistorySync } from "./thread-history-sync.ts";
+import {
+  accountBackgroundPages,
+  accountThreadHistorySync,
+} from "./thread-history-sync.ts";
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
 import {
   loadVisibleProfiles,
@@ -2291,11 +2294,17 @@ export async function openAccountRestConnection(
     fetchThreadHistoryPage,
     accountLifetime.signal,
   );
+  const backgroundPage = accountBackgroundPages(
+    canonicalServerUrl(serverUrl),
+    userId,
+  );
   const threadHistorySync = accountThreadHistorySync(
     accountLifetime.signal,
     readStoredThreadWindow,
     async (query, signal) => {
-      const page = await sharedThreadPage(query, signal);
+      const page = await backgroundPage(signal, () =>
+        sharedThreadPage(query, signal),
+      );
       if (page.kind !== "page") return page;
       return {
         kind: page.kind,
@@ -4407,12 +4416,31 @@ export async function openAccountRestConnection(
     invoke<T>("history_sync", { rid, operation });
   const historySync = accountHistorySync(
     {
-      queue: (changes) => syncState({ kind: "queue", changes }),
+      queue: (changes) =>
+        historyChanges.publishAfterCommit(async () => {
+          const queued = await syncState<
+            import("./account-history-sync.ts").QueuedHistory
+          >({ kind: "queue", changes });
+          for (const [channelId, result] of Object.entries(queued.deletions))
+            if (result.kind === "applied")
+              historyChanges.notify(
+                channelId,
+                accountLifetime.signal,
+                result.changes.map((row) =>
+                  row.kind === "save" && !result.confirmed.includes(row.id)
+                    ? { ...row, cachedProjection: true }
+                    : row,
+                ),
+              );
+          return queued;
+        }),
       pending: (except) => syncState({ kind: "pending", except }),
       finish: ({ channelId, postId, revision }) =>
         syncState({ kind: "finish", channelId, postId, revision }),
       forget: (channelId) => syncState({ kind: "forget", channelId }),
       retain: (channels) => syncState({ kind: "retain", channels }),
+      oldestMember: (channelId, collapsed) =>
+        syncState({ kind: "oldestMember", channelId, collapsed }),
       members: (channelId, collapsed, after) =>
         syncState({ kind: "members", channelId, collapsed, after }),
       checkpoint: (channelId, collapsed) =>
@@ -4470,9 +4498,11 @@ export async function openAccountRestConnection(
       },
       async following(address, signal) {
         try {
-          const page = await sharedThreadPage(
-            { ...address, direction: "up", perPage: 1 },
-            signal,
+          const page = await backgroundPage(signal, () =>
+            sharedThreadPage(
+              { ...address, direction: "up", perPage: 1 },
+              signal,
+            ),
           );
           return page.kind === "page" && page.root.isFollowing === true;
         } catch (error) {
@@ -4486,13 +4516,10 @@ export async function openAccountRestConnection(
         let receipt:
           | import("./channel-history-refresh.ts").HistoryPageReceipt
           | undefined;
-        const result = await api.refreshChannelHistory(
-          query,
-          signal,
-          undefined,
-          (r) => {
+        const result = await backgroundPage(signal, () =>
+          api.refreshChannelHistory(query, signal, undefined, (r) => {
             receipt = r;
-          },
+          }),
         );
         if (result.kind === "inaccessible")
           return {
@@ -4516,7 +4543,12 @@ export async function openAccountRestConnection(
         if (result.result.kind === "superseded")
           throw new PostObservationSuperseded();
         for (const postId of result.refused ?? []) {
-          await this.verifyPost(postId, signal);
+          try {
+            await api.readPostAnchor(postId, signal);
+          } catch (error) {
+            if (!deniesPost(error)) throw error;
+            if (error instanceof ResponseError) await releaseErrorBody(error);
+          }
         }
         return result;
       },
@@ -4530,14 +4562,13 @@ export async function openAccountRestConnection(
         });
         return page?.posts[0]?.id;
       },
-      async verifyPost(postId, signal) {
-        try {
-          await api.readPostAnchor(postId, signal);
-        } catch (error) {
-          if (!deniesPost(error)) throw error;
-          if (error instanceof ResponseError) await releaseErrorBody(error);
-        }
+      async verifyPost(channelId, postId, signal) {
+        await backgroundPage(signal, () =>
+          refreshStoredPost(channelId, postId, signal),
+        );
       },
+      resumeVisit: (address) =>
+        threadHistorySync.ensure(address, false, false, true),
       thread: threadHistorySync.ensure,
       cancel: threadHistorySync.cancel,
     },

@@ -788,7 +788,7 @@ pub(super) fn reserve_observation(tx: &Transaction<'_>) -> rusqlite::Result<i64>
 }
 
 impl ChannelPostLoad {
-    fn begin(
+    pub(super) fn begin(
         tx: &Transaction<'_>,
         owner: HistoryOwner,
         channel_id: String,
@@ -801,6 +801,91 @@ impl ChannelPostLoad {
             observed_attachments: tx
                 .query_row(attachments::LAST_OBSERVATION, [], |row| row.get(0))?,
             observation_order: reserve_observation(tx)?,
+        })
+    }
+
+    pub(super) fn commit_events(
+        &self,
+        tx: &Transaction<'_>,
+        changes: Vec<PostChange>,
+        archived: Vec<String>,
+        deleted_reply_roots: &[String],
+    ) -> Result<PostEventWrite, HistoryError> {
+        if !self.is_current(tx)? {
+            return Ok(PostEventWrite::Superseded);
+        }
+        let mut denied = Vec::new();
+        for id in archived {
+            if !is_mattermost_id(&id)
+                || known_post_channel(tx, &id)?.is_some_and(|channel| channel.id != self.channel_id)
+            {
+                return Err(HistoryError::InvalidPost);
+            }
+            if super::read_access::archive_body(
+                tx,
+                Some(&self.channel_id),
+                &id,
+                self.observation_order,
+            )? {
+                denied.push(id);
+            }
+        }
+        let mut accepted = Vec::with_capacity(changes.len());
+        let mut seen = HashSet::new();
+        for change in &changes {
+            change.checked_id(&self.channel_id, &mut seen)?;
+        }
+        for change in changes {
+            if let PostChange::Save(post) = &change {
+                if known_post_channel(tx, &post.id)?
+                    .is_some_and(|channel| channel.id != self.channel_id)
+                {
+                    return Err(HistoryError::InvalidPost);
+                }
+                if !super::read_access::observe_edit(tx, post, self.observation_order)? {
+                    if super::read_access::known_hidden(tx, &post.id)? {
+                        denied.push(post.id.clone());
+                    }
+                    continue;
+                }
+            }
+            accepted.push(change);
+        }
+        write_changes(tx, self, &accepted, false, None)?;
+        super::read_access::confirm_bodies(tx, &accepted, self.observation_order)?;
+        let mut read = tx.prepare_cached(READ)?;
+        let mut confirmed = Vec::new();
+        confirm_visible_changes(tx, &accepted, &mut confirmed)?;
+        let mut committed = Vec::with_capacity(accepted.len());
+        for change in accepted {
+            match change {
+                PostChange::Save(post) => {
+                    if !super::read_access::visible(tx, &post.id)? {
+                        denied.push(post.id);
+                    } else if let Some(current) =
+                        read.query_row([post.id], StoredPost::from_row).optional()?
+                    {
+                        committed.push(PostChange::Save(Box::new(current)));
+                    }
+                }
+                change @ PostChange::Remove { .. } => committed.push(change),
+            }
+        }
+        // The signed removal advances the channel deletion revision, so an
+        // older in-flight page cannot restore this event's previous count.
+        for root in deleted_reply_roots {
+            if !is_mattermost_id(root) {
+                return Err(HistoryError::InvalidPost);
+            }
+            if ThreadSummary::invalidate_event(tx, &self.channel_id, root)? {
+                let current = read.query_row([root], StoredPost::from_row)?;
+                committed.push(PostChange::Save(Box::new(current)));
+            }
+        }
+        Ok(PostEventWrite::Applied {
+            changes: committed,
+            confirmed,
+            archived: denied,
         })
     }
 
@@ -1626,83 +1711,7 @@ impl AccountHistory {
         }
         self.database
             .access(&self.owner, TransactionBehavior::Immediate, |tx| {
-                if !load.is_current(tx)? {
-                    return Ok(PostEventWrite::Superseded);
-                }
-                let mut denied = Vec::new();
-                for id in archived {
-                    if !is_mattermost_id(&id)
-                        || known_post_channel(tx, &id)?
-                            .is_some_and(|channel| channel.id != load.channel_id)
-                    {
-                        return Err(HistoryError::InvalidPost);
-                    }
-                    if super::read_access::archive_body(
-                        tx,
-                        Some(&load.channel_id),
-                        &id,
-                        load.observation_order,
-                    )? {
-                        denied.push(id);
-                    }
-                }
-                let mut accepted = Vec::with_capacity(changes.len());
-                let mut seen = HashSet::new();
-                for change in &changes {
-                    change.checked_id(&load.channel_id, &mut seen)?;
-                }
-                for change in changes {
-                    if let PostChange::Save(post) = &change {
-                        if known_post_channel(tx, &post.id)?
-                            .is_some_and(|channel| channel.id != load.channel_id)
-                        {
-                            return Err(HistoryError::InvalidPost);
-                        }
-                        if !super::read_access::observe_edit(tx, post, load.observation_order)? {
-                            if super::read_access::known_hidden(tx, &post.id)? {
-                                denied.push(post.id.clone());
-                            }
-                            continue;
-                        }
-                    }
-                    accepted.push(change);
-                }
-                write_changes(tx, &load, &accepted, false, None)?;
-                super::read_access::confirm_bodies(tx, &accepted, load.observation_order)?;
-                let mut read = tx.prepare_cached(READ)?;
-                let mut confirmed = Vec::new();
-                confirm_visible_changes(tx, &accepted, &mut confirmed)?;
-                let mut committed = Vec::with_capacity(accepted.len());
-                for change in accepted {
-                    match change {
-                        PostChange::Save(post) => {
-                            if !super::read_access::visible(tx, &post.id)? {
-                                denied.push(post.id);
-                            } else if let Some(current) =
-                                read.query_row([post.id], StoredPost::from_row).optional()?
-                            {
-                                committed.push(PostChange::Save(Box::new(current)));
-                            }
-                        }
-                        change @ PostChange::Remove { .. } => committed.push(change),
-                    }
-                }
-                // The signed removal advances the channel deletion revision, so an
-                // older in-flight page cannot restore this event's previous count.
-                for root in deleted_reply_roots {
-                    if !is_mattermost_id(root) {
-                        return Err(HistoryError::InvalidPost);
-                    }
-                    if ThreadSummary::invalidate_event(tx, &load.channel_id, root)? {
-                        let current = read.query_row([root], StoredPost::from_row)?;
-                        committed.push(PostChange::Save(Box::new(current)));
-                    }
-                }
-                Ok(PostEventWrite::Applied {
-                    changes: committed,
-                    confirmed,
-                    archived: denied,
-                })
+                load.commit_events(tx, changes, archived, deleted_reply_roots)
             })
     }
 

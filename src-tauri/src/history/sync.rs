@@ -1,9 +1,16 @@
 use std::collections::BTreeMap;
 
-use super::{AccountHistory, HistoryError, posts::reserve_observation};
+use super::{
+    AccountHistory, ChannelPostLoad, HistoryError, PostChange, PostEventWrite,
+    posts::reserve_observation,
+};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+
+pub(super) const OLDEST_MEMBER: &str =
+    "SELECT min((SELECT min(created) FROM history_window_post WHERE window_id=w.id))
+       FROM history_window w WHERE channel_id=?1 AND collapsed=?2";
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -65,6 +72,10 @@ pub(crate) enum Operation {
         #[serde(default)]
         except: Vec<String>,
     },
+    OldestMember {
+        channel_id: String,
+        collapsed: bool,
+    },
     Members {
         channel_id: String,
         collapsed: bool,
@@ -97,9 +108,13 @@ pub(crate) enum Operation {
 pub(crate) enum State {
     Work(Vec<Work>),
     Members(Vec<Member>),
+    Oldest(Option<i64>),
     Checkpoint(Option<Boundary>),
     Changed(bool),
-    Revision(String),
+    Queued {
+        revision: String,
+        deletions: BTreeMap<String, PostEventWrite>,
+    },
 }
 
 #[derive(Serialize)]
@@ -133,17 +148,66 @@ impl Operation {
                         }
                     }
                 }
-                history.write(|tx|{
-                    let revision=reserve_observation(tx)?;
-                    let mut insert=tx.prepare_cached("INSERT INTO history_sync_work(channel_id,post_id,root_id,operation,revision)
-                        VALUES(?1,?2,?3,?4,?5) ON CONFLICT(channel_id,post_id) DO UPDATE SET
-                        root_id=excluded.root_id,operation=CASE WHEN history_sync_work.operation='deleted' THEN 'deleted'
-                        WHEN history_sync_work.operation='created' AND excluded.operation='edited' THEN 'created'
-                        ELSE excluded.operation END,revision=excluded.revision")?;
-                    for c in changes {
-                        insert.execute(params![c.channel_id,c.post_id,c.root_id,c.kind.name(),revision])?;
-                    }
-                    Ok(State::Revision(revision.to_string()))
+                let owner = history.owner.clone();
+                history.database.access(
+                    &owner,
+                    rusqlite::TransactionBehavior::Immediate,
+                    |tx| {
+                        let revision = reserve_observation(tx)?;
+                        let mut deleted = BTreeMap::<String, BTreeMap<String, Option<String>>>::new();
+                        for change in &changes {
+                            if matches!(change.kind, Change::Deleted) {
+                                deleted.entry(change.channel_id.clone()).or_default()
+                                    .insert(change.post_id.clone(), change.root_id.clone());
+                            }
+                        }
+                        let mut insert = tx.prepare_cached(
+                            "INSERT INTO history_sync_work(channel_id,post_id,root_id,operation,revision)
+                             VALUES(?1,?2,?3,?4,?5) ON CONFLICT(channel_id,post_id) DO UPDATE SET
+                             root_id=excluded.root_id,operation=CASE WHEN history_sync_work.operation='deleted' THEN 'deleted'
+                             WHEN history_sync_work.operation='created' AND excluded.operation='edited' THEN 'created'
+                             ELSE excluded.operation END,revision=excluded.revision",
+                        )?;
+                        for change in changes {
+                            if !deleted.get(&change.channel_id)
+                                .is_some_and(|ids| ids.contains_key(&change.post_id)) {
+                                insert.execute(params![
+                                    change.channel_id, change.post_id, change.root_id,
+                                    change.kind.name(), revision
+                                ])?;
+                            }
+                        }
+                        let mut deletions = BTreeMap::new();
+                        for (channel, ids) in deleted {
+                            let load = ChannelPostLoad::begin(tx, owner.clone(), channel.clone())?;
+                            let mut removals = Vec::new();
+                            let mut reply_roots = std::collections::BTreeSet::new();
+                            for (id, root) in ids {
+                                tx.execute(
+                                    "DELETE FROM history_sync_work WHERE channel_id=?1 AND post_id=?2",
+                                    params![channel, id],
+                                )?;
+                                removals.push(PostChange::Remove { id, channel_id: channel.clone() });
+                                if let Some(root) = root {
+                                    reply_roots.insert(root);
+                                }
+                            }
+                            let roots: Vec<_> = reply_roots.into_iter().collect();
+                            deletions.insert(channel, load.commit_events(tx, removals, vec![], &roots)?);
+                        }
+                        Ok(State::Queued {revision: revision.to_string(), deletions})
+                    },
+                )
+            }
+            Self::OldestMember {
+                channel_id,
+                collapsed,
+            } => {
+                validate(&channel_id)?;
+                history.read(|tx| {
+                    tx.prepare_cached(OLDEST_MEMBER)?
+                        .query_row(params![channel_id, collapsed], |r| r.get(0))
+                        .map(State::Oldest)
                 })
             }
             Self::Members {
@@ -315,6 +379,42 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
+    fn mixed_notice_removes_the_body_before_the_edit_is_fetched_and_rejects_an_older_page()
+    -> Result<(), HistoryError> {
+        use crate::history::checks::posts::{CHANNEL, ROOT, fixture};
+        let path = tempfile::tempdir().unwrap();
+        let owner =
+            Account::new("https://sync.example.test", "aaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+        let mut history = AccountHistory::open(path.path(), &owner)?;
+        let load = history.begin_channel_load(CHANNEL)?;
+        let changes: Vec<_> = fixture()
+            .into_iter()
+            .filter(|c| matches!(c, PostChange::Save(p) if p.id == ROOT))
+            .collect();
+        assert_eq!(changes.len(), 1);
+        history.apply_channel_page(load, &changes)?;
+        assert!(history.read_post(ROOT)?.is_some());
+        let stale_page = history.begin_channel_load(CHANNEL)?;
+        let edit = "eeeeeeeeeeeeeeeeeeeeeeeeee";
+        let op: Operation = serde_json::from_value(json!({"kind":"queue","changes":[
+            {"kind":"edited","postId":edit,"rootId":null,"channelId":CHANNEL},
+            {"kind":"deleted","postId":ROOT,"rootId":null,"channelId":CHANNEL}]}))
+        .unwrap();
+        op.apply(&mut history)?;
+        let mut reader = AccountHistory::open(path.path(), &owner)?;
+        assert!(reader.read_post(ROOT)?.is_none());
+        let pending = Operation::Pending { except: vec![] }.apply(&mut reader)?;
+        let rows = serde_json::to_value(pending).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["postId"], edit);
+        assert_eq!(
+            history.apply_channel_page(stale_page, &changes)?,
+            crate::history::PageWrite::Superseded
+        );
+        Ok(())
+    }
+
+    #[test]
     fn restart_replay_cannot_ack_a_newer_deletion_or_advance_another_accounts_watermark()
     -> Result<(), HistoryError> {
         let path = tempfile::tempdir().unwrap();
@@ -339,7 +439,8 @@ mod tests {
             run(&mut own, json!({"kind":"pending"}))?[0]["kind"],
             "created"
         );
-        run(&mut own, queue("deleted"))?;
+        let deletion = run(&mut own, queue("deleted"))?;
+        assert_eq!(deletion["deletions"][channel]["changes"][0]["id"], post);
         assert_eq!(run(&mut own, advance(Value::Null, 123))?, true);
         let before_gap = json!({"updated":123,"ids":[]});
         let gap = json!({"updated":123,"ids":[],"incomplete":true});
@@ -350,7 +451,7 @@ mod tests {
         let mut own = AccountHistory::open(path.path(), &owner)?;
         assert_eq!(run(&mut own, finish(&initial))?, false);
         let pending = run(&mut own, json!({"kind":"pending"}))?;
-        assert_eq!(pending[0]["kind"], "deleted");
+        assert_eq!(pending, json!([]));
         assert_eq!(run(&mut own, advance(Value::Null, 999))?, false);
         assert_eq!(run(&mut own, checkpoint.clone())?, gap);
         assert_eq!(run(&mut own, advance(before_gap, 456))?, false);
@@ -364,7 +465,7 @@ mod tests {
         let mut stale = saved.clone();
         stale["threads"][post] = json!(399);
         assert_eq!(run(&mut own, advance(stale, 501))?, false);
-        assert_eq!(run(&mut own, finish(&pending))?, true);
+        assert_eq!(run(&mut own, finish(&initial))?, false);
         assert!(matches!(
             AccountHistory::open(path.path(), &peer),
             Err(HistoryError::OwnerConflict)

@@ -3,6 +3,7 @@ import { releaseErrorBody } from "./account-directory-error.ts";
 import { temporaryHistoryFailure } from "./history-read-failure.ts";
 import type { LocalThreadWindow, ThreadWindowQuery } from "./local-history.ts";
 import { PostObservationSuperseded } from "./message-anchors.ts";
+import { waitForActiveRead } from "./read-reconciliation.ts";
 import type { ThreadPageRequest } from "./thread-page.ts";
 
 export type ThreadHistoryAddress = Omit<
@@ -41,6 +42,28 @@ export function historyRetryAfter(error: unknown) {
       ? Number(value) * 1000
       : Date.parse(value) - Date.now() || 0,
   );
+}
+
+const backgroundPages = new Map<string, Promise<void>>();
+
+// The workspace and account observer can own different REST connections to
+// one login. Interactive positioning still goes directly through shareThreadPage.
+export function accountBackgroundPages(server: string, user: string) {
+  const account = JSON.stringify([server, user]);
+  return <T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> => {
+    const previous = backgroundPages.get(account) ?? Promise.resolve();
+    const page = previous.then(() => {
+      signal.throwIfAborted();
+      return read();
+    });
+    const release = () => {
+      if (backgroundPages.get(account) === tail)
+        backgroundPages.delete(account);
+    };
+    const tail: Promise<void> = page.then(release, release);
+    backgroundPages.set(account, tail);
+    return waitForActiveRead(signal, page);
+  };
 }
 
 // Each turn commits at most one REST page. Jobs rotate between turns; navigation
@@ -208,12 +231,15 @@ export function accountThreadHistorySync(
   function cancel(
     matches: (address: ThreadHistoryAddress, fromVisit: boolean) => boolean,
   ) {
+    const visits: ThreadHistoryAddress[] = [];
     for (const [key, job] of jobs) {
       if (!matches(job.address, job.fromVisit)) continue;
+      if (job.fromVisit) visits.push(job.address);
       jobs.delete(key);
       job.signal.abort();
       job.reject(job.signal.signal.reason);
     }
+    return visits;
   }
   lifetime.addEventListener(
     "abort",

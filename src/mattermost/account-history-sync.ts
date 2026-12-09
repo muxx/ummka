@@ -10,6 +10,7 @@ import type {
 import type {
   applyPostEventHistory,
   HistoryPostAddress,
+  PostEventWrite,
 } from "./channel-post-event-history.ts";
 import {
   historyRetryAfter,
@@ -29,8 +30,12 @@ type Boundary = {
   incomplete?: boolean;
   threads?: Record<string, number>;
 };
+export type QueuedHistory = {
+  revision: string;
+  deletions: Record<string, PostEventWrite>;
+};
 type Store = {
-  queue(changes: HistoryPostAddress[]): Promise<string>;
+  queue(changes: HistoryPostAddress[]): Promise<QueuedHistory>;
   pending(except: string[]): Promise<Work[]>;
   finish(row: Work): Promise<unknown>;
   forget(channelId: string): Promise<unknown>;
@@ -42,6 +47,7 @@ type Store = {
     expected: Boundary | null,
     next: Boundary,
   ): Promise<boolean>;
+  oldestMember(channelId: string, collapsed: boolean): Promise<number | null>;
   members(
     channelId: string,
     collapsed: boolean,
@@ -65,15 +71,20 @@ type Owner = {
   ): ReturnType<typeof applyPostEventHistory>;
   verifyThread(address: ThreadHistoryAddress): Promise<number | undefined>;
   tail(channelId: string, collapsed: boolean): Promise<string | undefined>;
-  verifyPost(postId: string, signal: AbortSignal): Promise<void>;
+  verifyPost(
+    channelId: string,
+    postId: string,
+    signal: AbortSignal,
+  ): Promise<void>;
   thread(
     address: ThreadHistoryAddress,
     refresh: boolean,
     verify?: boolean,
   ): Promise<void>;
+  resumeVisit(address: ThreadHistoryAddress): Promise<void>;
   cancel(
     test: (address: ThreadHistoryAddress, fromVisit: boolean) => boolean,
-  ): void;
+  ): ThreadHistoryAddress[];
 };
 
 export function accountHistorySync(
@@ -92,6 +103,7 @@ export function accountHistorySync(
   let queueGeneration: number | undefined;
   let requested = false;
   let recover = false;
+  const interruptedVisits = new Map<string, ThreadHistoryAddress>();
   const refreshRoots = new Set<string>();
   const activeFills = new Map<string, Promise<void>>();
   function prepare(
@@ -123,6 +135,21 @@ export function accountHistorySync(
       });
     return pending;
   }
+  async function visitMembers(
+    channelId: string,
+    collapsed: boolean,
+    signal: AbortSignal,
+    visit: (rows: SavedMember[]) => Promise<void> | void,
+  ) {
+    let after = "";
+    for (;;) {
+      signal.throwIfAborted();
+      const rows = await store.members(channelId, collapsed, after);
+      if (!rows.length) return;
+      await visit(rows);
+      after = rows[rows.length - 1].id;
+    }
+  }
   async function refreshChannel(
     channelId: string,
     state: Catalog,
@@ -147,6 +174,9 @@ export function accountHistorySync(
       return next;
     };
     if (!boundary?.updated) {
+      // Format 89 can already have disjoint windows. Changes to any of those
+      // bodies may predate the first signed head read by this installation.
+      const earliest = await store.oldestMember(channelId, collapsedThreads);
       const first = await owner.page({ ...scope, kind: "latest" }, signal);
       if (first.limited) {
         signal.throwIfAborted();
@@ -154,7 +184,17 @@ export function accountHistorySync(
         if (!(await store.advance(channelId, collapsedThreads, boundary, open)))
           throw Error("History checkpoint changed during recovery");
         boundary = open;
-      } else boundary = await checkpoint(first, boundary?.threads);
+      } else
+        boundary = await checkpoint(
+          {
+            ...first,
+            updated:
+              earliest === null
+                ? first.updated
+                : Math.min(first.updated || earliest, earliest),
+          },
+          boundary?.threads,
+        );
     }
     const threadMarks: Record<string, number> = Object.create(null);
     const fills: Promise<void>[] = [];
@@ -248,13 +288,10 @@ export function accountHistorySync(
       }
     }
     if (delta.limited) {
-      let after = "";
-      for (;;) {
-        const rows = await store.members(channelId, collapsedThreads, after);
-        if (!rows.length) break;
-        for (const row of rows) await owner.verifyPost(row.id, signal);
-        after = rows[rows.length - 1].id;
-      }
+      await visitMembers(channelId, collapsedThreads, signal, async (rows) => {
+        for (const row of rows)
+          await owner.verifyPost(channelId, row.id, signal);
+      });
       for (const address of state.threads.values())
         if (address.channelId === channelId)
           await owner.thread(address, false, true);
@@ -275,6 +312,7 @@ export function accountHistorySync(
   }
   async function drain(signal: AbortSignal) {
     while (requested) {
+      signal.throwIfAborted();
       requested = false;
       const checking = recover;
       recover = false;
@@ -305,6 +343,14 @@ export function accountHistorySync(
         receipts.retain(state.channels);
         signal.throwIfAborted();
         catalog = state;
+        for (const [rootId, address] of interruptedVisits) {
+          interruptedVisits.delete(rootId);
+          if (
+            address.collapsedThreads === state.collapsed &&
+            state.channels.has(address.channelId)
+          )
+            void owner.resumeVisit(address).catch(() => {});
+        }
       }
       const state = catalog;
       for (const id of [...refreshRoots]) {
@@ -441,7 +487,8 @@ export function accountHistorySync(
   }
   function disconnect() {
     stopDrain();
-    owner.cancel(() => true);
+    for (const address of owner.cancel(() => true))
+      interruptedVisits.set(address.rootId, address);
   }
   lifetime.addEventListener("abort", disconnect, { once: true });
   return {
@@ -473,8 +520,29 @@ export function accountHistorySync(
         );
         const awaiting = receipts.track(notice.changes);
         const saving = store.queue(changes).then(
-          (revision) => {
+          ({ revision, deletions }) => {
             for (const receipt of awaiting) receipt.revision = revision;
+            for (const [channelId, commit] of Object.entries(deletions)) {
+              const rows = changes
+                .filter(
+                  (r) => r.channelId === channelId && r.kind === "deleted",
+                )
+                .map((r) => ({ ...r, revision }));
+              receipts.commit(
+                rows,
+                commit.kind === "applied"
+                  ? { result: { kind: "applied" }, changes: commit.changes }
+                  : {
+                      result: { kind: "applied" },
+                      changes: [],
+                      refused: rows.map((r) => r.postId),
+                      channelDenied: true,
+                    },
+              );
+              for (const r of rows)
+                if (r.rootId && catalog?.threads.has(r.rootId))
+                  refreshRoots.add(r.rootId);
+            }
           },
           (error) => {
             receipts.cancel(error);
@@ -484,8 +552,10 @@ export function accountHistorySync(
         registration = saving.catch(() => {});
         await saving;
         for (const r of changes)
-          if (r.kind === "deleted" && !r.rootId)
+          if (r.kind === "deleted" && !r.rootId) {
+            interruptedVisits.delete(r.postId);
             owner.cancel((a) => a.rootId === r.postId);
+          }
       } else if (
         notice.kind === "ownChannelMembership" ||
         notice.kind === "threadModeChanged" ||
@@ -496,6 +566,9 @@ export function accountHistorySync(
           stopDrain();
           if (notice.change === "left") {
             catalog?.channels.delete(notice.channelId);
+            for (const [id, address] of interruptedVisits)
+              if (address.channelId === notice.channelId)
+                interruptedVisits.delete(id);
             owner.cancel((a) => a.channelId === notice.channelId);
             await store.forget(notice.channelId);
           }

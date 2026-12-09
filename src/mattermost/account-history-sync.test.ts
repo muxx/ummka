@@ -1,11 +1,22 @@
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { accountHistorySync } from "./account-history-sync.ts";
+import {
+  accountHistorySync,
+  type QueuedHistory,
+} from "./account-history-sync.ts";
 import type {
   ChannelRefreshRequest,
   HistoryPageReceipt,
 } from "./channel-history-refresh.ts";
 import type { HistoryPostAddress } from "./channel-post-event-history.ts";
+
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { resolve, promise };
+}
 
 function fixture(initial: number | null = null) {
   const lifetime = new AbortController();
@@ -18,12 +29,14 @@ function fixture(initial: number | null = null) {
   let version = 0,
     mark = initial === null ? null : { updated: initial, ids: [] as string[] };
   const store = {
-    queue: vi.fn(async (changes: HistoryPostAddress[]) => {
-      version++;
-      for (const r of changes)
-        pending.set(r.postId, { ...r, revision: String(version) });
-      return String(version);
-    }),
+    queue: vi.fn(
+      async (changes: HistoryPostAddress[]): Promise<QueuedHistory> => {
+        version++;
+        for (const r of changes)
+          pending.set(r.postId, { ...r, revision: String(version) });
+        return { revision: String(version), deletions: {} };
+      },
+    ),
     pending: vi.fn(async (except: string[]) =>
       [...pending.values()].filter((r) => !except.includes(r.channelId)),
     ),
@@ -49,7 +62,18 @@ function fixture(initial: number | null = null) {
         return true;
       },
     ),
-    members: vi.fn(async () => []),
+    oldestMember: vi.fn(
+      async (_channel: string, _mode: boolean): Promise<number | null> => null,
+    ),
+    members: vi.fn(
+      async (
+        _channel: string,
+        _collapsed: boolean,
+        _after: string,
+      ): Promise<
+        { id: string; createAt: number; rootId: string | null }[]
+      > => [],
+    ),
   };
   const owner = {
     following: vi.fn(async () => false),
@@ -75,7 +99,12 @@ function fixture(initial: number | null = null) {
     })),
     verifyPost: vi.fn(async () => {}),
     thread: vi.fn(async () => {}),
-    cancel: vi.fn(),
+    resumeVisit: vi.fn(async (_address: typeof address) => {}),
+    cancel: vi.fn(
+      (
+        _matches: (a: typeof address, visit: boolean) => boolean,
+      ): (typeof address)[] => [],
+    ),
   };
   const sync = accountHistorySync(store, owner, lifetime.signal);
   const created = (id: string) => ({
@@ -330,9 +359,10 @@ test("returning online resumes a partially filled followed thread without a new 
         stop = reject;
       }),
   );
-  owner.cancel.mockImplementation(() =>
-    stop?.(new DOMException("Offline", "AbortError")),
-  );
+  owner.cancel.mockImplementation(() => {
+    stop?.(new DOMException("Offline", "AbortError"));
+    return [];
+  });
   sync.online(true);
   await vi.waitFor(() => expect(store.checkpoint).toHaveBeenCalledOnce());
   sync.online(false);
@@ -512,4 +542,169 @@ test("a cold restricted channel still prepares accessible followed threads", asy
     "latest",
   ]);
   lifetime.abort();
+});
+
+test("the first channel watermark includes edits to pre-upgrade windows", async () => {
+  const { sync, owner, store, lifetime, channelId } = fixture();
+  const id = "o".repeat(26);
+  store.oldestMember.mockResolvedValue(100);
+  const edited = { id, rootId: id, createAt: 100, version: 150 };
+  const head = Array.from({ length: 60 }, (_, i) => {
+    const id = String(i).padStart(26, "0");
+    return { id, rootId: id, createAt: 200 - i, version: 200 - i };
+  });
+  owner.page.mockImplementation(async (q) => {
+    const changes =
+      q.kind === "since"
+        ? [...head, edited]
+        : q.kind === "before"
+          ? [edited]
+          : head;
+    return {
+      order: changes.map((r) => r.id),
+      changes,
+      updated: Math.max(...changes.map((r) => r.version)),
+      oldest: Math.min(...changes.map((r) => r.createAt)),
+      limited: false,
+    };
+  });
+  const catalog = await owner.catalog();
+  catalog.threads.clear();
+  owner.catalog.mockResolvedValue(catalog);
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledTimes(2));
+  expect(owner.page.mock.calls[1][0]).toMatchObject({
+    kind: "since",
+    since: 99,
+  });
+  expect(store.advance.mock.calls[0][3].updated).toBe(100);
+  expect(owner.page.mock.calls.some(([q]) => q.kind === "before")).toBe(true);
+  expect(store.advance.mock.calls[1][3].updated).toBe(200);
+  expect(store.oldestMember).toHaveBeenCalledWith(channelId, true);
+  lifetime.abort();
+});
+
+test("a replacement queue takes the next sweep after a held final SQLite checkpoint", async () => {
+  const { sync, owner, store, lifetime } = fixture(100);
+  const started = pending<void>(),
+    finish = pending<boolean>();
+  store.advance.mockImplementationOnce(async () => {
+    started.resolve();
+    return finish.promise;
+  });
+  sync.online(true);
+  await started.promise;
+  await sync.notice({ kind: "reconcile" });
+  finish.resolve(true);
+  await vi.waitFor(() => expect(owner.catalog).toHaveBeenCalledTimes(2));
+  const signals = vi.mocked(owner.catalog).mock.calls as unknown as [
+    AbortSignal,
+  ][];
+  expect(signals[0][0].aborted).toBe(true);
+  expect(signals[1][0].aborted).toBe(false);
+  lifetime.abort();
+});
+
+test("a replaced queue resumes a visited unfollowed thread only after confirming its channel", async () => {
+  const { sync, owner, store, address, lifetime } = fixture(100);
+  const visit = { ...address, rootId: "v".repeat(26) };
+  const missing = {
+    ...visit,
+    channelId: "x".repeat(26),
+    rootId: "z".repeat(26),
+  };
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalled());
+  owner.cancel.mockReturnValueOnce([visit, missing]);
+  await sync.notice({ kind: "reconcile" });
+  await vi.waitFor(() =>
+    expect(owner.resumeVisit).toHaveBeenCalledExactlyOnceWith(visit),
+  );
+  lifetime.abort();
+});
+
+test("capped recovery rechecks the signed bodies outside the channel head", async () => {
+  const { sync, owner, store, channelId, lifetime } = fixture(100);
+  const id = "o".repeat(26);
+  store.members.mockImplementation(async (_c, _m, after) =>
+    after ? [] : [{ id, createAt: 10, rootId: null }],
+  );
+  owner.page.mockImplementation(async (q) => ({
+    changes: [],
+    order: [],
+    oldest: 200,
+    updated: 200,
+    limited: q.kind === "since",
+  }));
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(owner.verifyPost).toHaveBeenCalledWith(
+      channelId,
+      id,
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(store.advance.mock.calls.at(-1)?.[3]).toMatchObject({
+    updated: 100,
+    incomplete: true,
+  });
+  lifetime.abort();
+});
+
+test("a deleted event publishes its local removal while another post waits for REST", async () => {
+  const { sync, owner, store, created, channelId, lifetime } = fixture(100);
+  const begun = pending<void>(),
+    release = pending<void>();
+  owner.post.mockImplementationOnce(async () => {
+    begun.resolve();
+    await release.promise;
+    return { result: { kind: "applied" }, changes: [] };
+  });
+  const first = created("7");
+  await sync.notice({ kind: "posts", changes: [first] });
+  sync.online(true);
+  await begun.promise;
+  const deleted = {
+    channelId,
+    rootId: first.rootId,
+    postId: created("8").postId,
+    kind: "deleted" as const,
+  };
+  const removed = { kind: "remove" as const, id: deleted.postId, channelId };
+  store.queue.mockResolvedValueOnce({
+    revision: "2",
+    deletions: {
+      [channelId]: { kind: "applied", confirmed: [], changes: [removed] },
+    },
+  });
+  await sync.notice({ kind: "posts", changes: [deleted] });
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  await expect(
+    readEventReceipt([deleted], lifetime.signal),
+  ).resolves.toMatchObject({ changes: [removed] });
+  expect(owner.post).toHaveBeenCalledOnce();
+  release.resolve();
+  lifetime.abort();
+});
+
+test("connections to one account share a background slot and another account can proceed", async () => {
+  const { accountBackgroundPages } = await import("./thread-history-sync.ts");
+  const thread = accountBackgroundPages("https://chat.test", "reader");
+  const channel = accountBackgroundPages("https://chat.test", "reader");
+  const peer = accountBackgroundPages("https://chat.test", "other");
+  const started = pending<void>(),
+    release = pending<void>();
+  const signal = new AbortController().signal;
+  const filling = thread(signal, async () => {
+    started.resolve();
+    await release.promise;
+  });
+  await started.promise;
+  const page = vi.fn(async () => 42);
+  const next = channel(signal, page);
+  await expect(peer(signal, async () => 7)).resolves.toBe(7);
+  expect(page).not.toHaveBeenCalled();
+  release.resolve();
+  await filling;
+  await expect(next).resolves.toBe(42);
 });

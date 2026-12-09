@@ -1998,7 +1998,7 @@ test("an unopened background account confirms the native route before receipts, 
         return;
       case "history_sync":
         expect(args).toMatchObject({ rid: 7, operation: { kind: "queue" } });
-        return;
+        return { revision: "1", deletions: {} };
       case "cancel_workspace_policy_load":
       case "acknowledge_channel_notice":
       case "close_rest_connection":
