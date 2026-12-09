@@ -708,3 +708,28 @@ test("connections to one account share a background slot and another account can
   await filling;
   await expect(next).resolves.toBe(42);
 });
+
+test("a rate-limited thread delays a channel page for the same login", async () => {
+  vi.useFakeTimers();
+  try {
+    const { accountBackgroundPages } = await import("./thread-history-sync.ts");
+    const queue = accountBackgroundPages("https://chat.test", "limited");
+    const signal = new AbortController().signal;
+    const limited = new ResponseError(
+      new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+    );
+    await expect(
+      queue(signal, async () => {
+        throw limited;
+      }),
+    ).rejects.toBe(limited);
+    const read = vi.fn(async () => 42);
+    const channel = queue(signal, read);
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(read).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(channel).resolves.toBe(42);
+  } finally {
+    vi.useRealTimers();
+  }
+});

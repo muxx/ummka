@@ -60,7 +60,12 @@ export function accountBackgroundPages(server: string, user: string) {
       if (backgroundPages.get(account) === tail)
         backgroundPages.delete(account);
     };
-    const tail: Promise<void> = page.then(release, release);
+    const tail: Promise<void> = page.then(release, async (error) => {
+      const delay = historyRetryAfter(error);
+      if (delay)
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      release();
+    });
     backgroundPages.set(account, tail);
     return waitForActiveRead(signal, page);
   };
