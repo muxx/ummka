@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { inviteTeamEmails } from "../../../src/mattermost/team-email-invite.ts";
 import {
-  AppErrorFromJSON,
   type Configuration,
-  type InviteUsersToTeamOperationRequest,
   ResponseError,
   TeamsApi,
 } from "../../../vendor/mattermost/index.js";
@@ -23,11 +21,7 @@ export async function checkTeamEmailInvite(
   const enteredAddress = "Team-invite-Receipt@Example.test";
   const goodAddress = enteredAddress.toLowerCase();
   const rejectedAddress = "team-invite-rejected@blocked.example.test";
-  const request = {
-    teamId,
-    graceful: true,
-    inviteUsersToTeamRequest: { emails: [enteredAddress, rejectedAddress] },
-  } satisfies InviteUsersToTeamOperationRequest;
+  const addresses = [enteredAddress, rejectedAddress];
 
   async function recipients() {
     const response = await fetch("http://smtp:8099/recipients");
@@ -46,23 +40,6 @@ export async function checkTeamEmailInvite(
     assert.equal(response.status, 200);
     await response.body?.cancel();
   }
-  async function requireError(
-    operation: Promise<unknown>,
-    status: number,
-    id: string,
-  ) {
-    const response = await operation.catch((error: unknown) => {
-      assert.ok(error instanceof ResponseError);
-      return error.response;
-    });
-    assert.ok(response instanceof Response);
-    assert.equal(response.status, status);
-    const body = AppErrorFromJSON(await response.json());
-    assert.equal(body.statusCode, status);
-    assert.equal(body.id, id);
-    return { headers: response.headers, message: body.message ?? "" };
-  }
-
   const config = await fetch(`${admin.basePath}/api/v4/config`, { headers });
   assert.equal(config.status, 200);
   const original = await config.json();
@@ -72,40 +49,51 @@ export async function checkTeamEmailInvite(
   assert.equal(typeof domains, "string");
   const before = await recipients();
   try {
+    const signal = new AbortController().signal;
     await configure(false, "example.test");
-    await requireError(
-      users.inviteUsersToTeam(request),
-      501,
-      "api.team.invite_members.disabled.app_error",
-    );
+    assert.deepEqual(await inviteTeamEmails(users, teamId, addresses, signal), {
+      kind: "disabled",
+    });
     await configure(true, "example.test");
-    await requireError(
-      users.inviteUsersToTeam({
-        ...request,
+    const empty = await users
+      .inviteUsersToTeam({
+        teamId,
+        graceful: true,
         inviteUsersToTeamRequest: { emails: [] },
-      }),
-      400,
+      })
+      .catch((error: unknown) => {
+        assert.ok(error instanceof ResponseError);
+        return error.response;
+      });
+    assert.ok(empty instanceof Response);
+    assert.equal(empty.status, 400);
+    assert.equal(
+      (await empty.json()).id,
       "api.context.invalid_body_param.app_error",
     );
-    const missingTeam = "z".repeat(26);
-    await requireError(
-      users.inviteUsersToTeam({ ...request, teamId: missingTeam }),
-      404,
+    const missing = await inviteTeamEmails(
+      users,
+      "z".repeat(26),
+      addresses,
+      signal,
+    );
+    assert.equal(missing.kind, "refused");
+    assert.equal(missing.refusal.status, 404);
+    assert.equal(
+      missing.refusal.code,
       "app.team.get_by_invite_id.finding.app_error",
     );
-    await requireError(
-      new TeamsApi(outsider).inviteUsersToTeam(request),
-      403,
-      "api.context.permissions.app_error",
+    const denied = await inviteTeamEmails(
+      new TeamsApi(outsider),
+      teamId,
+      addresses,
+      signal,
     );
+    assert.equal(denied.kind, "refused");
+    assert.equal(denied.refusal.status, 403);
     assert.deepEqual(await recipients(), before);
 
-    const result = await inviteTeamEmails(
-      users,
-      teamId,
-      request.inviteUsersToTeamRequest.emails,
-      new AbortController().signal,
-    );
+    const result = await inviteTeamEmails(users, teamId, addresses, signal);
     assert.deepEqual(result, {
       kind: "results",
       results: new Map([
@@ -160,13 +148,9 @@ export async function checkTeamEmailInvite(
     ]);
 
     const reminderFailure = "team-invite-reminder-failure@example.test";
-    await requireError(
-      users.inviteUsersToTeam({
-        ...request,
-        inviteUsersToTeamRequest: { emails: [reminderFailure] },
-      }),
-      500,
-      "app.job.save.app_error",
+    assert.deepEqual(
+      await inviteTeamEmails(users, teamId, [reminderFailure], signal),
+      { kind: "unconfirmed" },
     );
     assert.deepEqual(await recipients(), [
       ...before,

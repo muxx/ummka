@@ -70,11 +70,16 @@ export async function inviteTeamEmails(
     const result = await mutationFailure(error);
     signal.throwIfAborted();
     // The endpoint may fail while scheduling a reminder after sending the mail.
-    if (
-      result.kind === "refused" &&
-      result.refusal.code !== "api.context.permissions.app_error"
-    )
+    if (result.kind === "refused") {
+      const { status, code } = result.refusal;
+      if (
+        (status === 403 && code === "api.context.permissions.app_error") ||
+        (status === 404 &&
+          code === "app.team.get_by_invite_id.finding.app_error")
+      )
+        return result;
       return { kind: "unconfirmed" } as const;
+    }
     return result;
   }
 }
