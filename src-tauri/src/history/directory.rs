@@ -218,6 +218,21 @@ impl AccountHistory {
             return Err(HistoryError::InvalidDirectory);
         }
         self.write(|tx| {
+            // The roster is one snapshot. A newer signed point can disprove
+            // membership of one team without supplying a new full directory.
+            let mut newer = tx.prepare_cached(
+                "SELECT id,joined FROM history_destination_proof WHERE scope='team' AND observation>?1",
+            )?;
+            let proof = newer.query_map([load.observation], |row| {
+                Ok((row.get::<_,String>(0)?, row.get::<_,bool>(1)?))
+            })?;
+            for row in proof {
+                let (team, joined) = row?;
+                if ids.contains(&team) != joined {
+                    tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1 AND pending=?1", [&load.id])?;
+                    return Ok(false);
+                }
+            }
             let changed = tx.execute(
                 "UPDATE team_directory SET pending = NULL, published = 1 WHERE owner = 1 AND pending = ?1",
                 [load.id],
@@ -247,7 +262,7 @@ impl AccountHistory {
             for team in previous.query_map([], |row| row.get::<_, String>(0))? {
                 let team = team?;
                 if !ids.contains(&team) {
-                    record_team_departure(tx, &team, super::posts::reserve_observation(tx)?)?;
+                    record_team_departure(tx, &team, load.observation)?;
                 }
             }
             tx.execute("DELETE FROM joined_team", [])?;

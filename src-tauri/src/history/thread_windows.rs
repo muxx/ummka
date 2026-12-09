@@ -261,6 +261,30 @@ pub(super) fn record(
     let mut joined = Vec::new();
     let mut newest = observation;
     for (id, lo, hi, stamp, shared) in old {
+        let touch = if hi == page_lo {
+            Some(&hi)
+        } else if lo == page_hi {
+            Some(&lo)
+        } else {
+            None
+        };
+        if let Some(key) = touch
+            && is_mattermost_id(&key.id)
+            && (super::posts::channel_post_revoked(tx, channel, &key.id, Some(root))?
+                || super::read_access::known_hidden(tx, &key.id)?
+                || super::read_access::document_cutoff(
+                    tx,
+                    channel,
+                    &key.id,
+                    Some(root),
+                    key.create_at,
+                    stamp.min(observation),
+                )?)
+        {
+            // The cursor is excluded from both responses and cannot connect
+            // them across an exact refusal, even when its ID still matches.
+            continue;
+        }
         if shared || hi == page_lo || lo == page_hi {
             let mut proven_lo = lo;
             let mut proven_hi = hi;

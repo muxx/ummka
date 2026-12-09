@@ -1123,7 +1123,10 @@ impl AccountHistory {
                 return Ok(CachedPostRead::Superseded);
             }
             if let Some((id,joined))=&team && (newer("team",id,*joined)? ||
-                tx.prepare_cached("SELECT 1 FROM history_roster_observation WHERE observation>?1 UNION ALL SELECT 1 FROM permalink_team_departure WHERE team_id=?2 AND observation>?1")?.exists(params![order,id])?) {
+                tx.prepare_cached("SELECT 1 FROM history_roster_observation WHERE observation>?1
+                      AND (EXISTS(SELECT 1 FROM joined_team WHERE team_id=?2))<>?3
+                      UNION ALL SELECT 1 FROM permalink_team_departure WHERE team_id=?2 AND observation>?1 AND ?3
+                        AND NOT EXISTS(SELECT 1 FROM joined_team WHERE team_id=?2)")?.exists(params![order,id,joined])?) {
                 return Ok(CachedPostRead::Superseded);
             }
             let mut proof=tx.prepare_cached("INSERT INTO history_destination_proof(scope,id,observation,joined) VALUES(?1,?2,?3,?4)

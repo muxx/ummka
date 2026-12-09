@@ -2711,3 +2711,93 @@ fn destination_departure_closes_sibling_threads_and_cutoff_drops_unconfirmed_nei
     }
     Ok(())
 }
+
+#[test]
+fn signed_team_proofs_and_rosters_agree_across_reordered_requests() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let team = "tttttttttttttttttttttttttt";
+    let teams =
+        [
+            serde_json::from_value(serde_json::json!({"id":team,"name":"dev","displayName":"Dev"}))
+                .unwrap(),
+        ];
+    let initial = store.begin_team_directory_load()?;
+    assert!(store.store_team_directory(initial, &teams, None)?);
+    let held = store.begin_team_directory_load()?;
+    let rejoined = store.begin_cached_post_observation(A.into())?;
+    store.observe_destination(rejoined, CHANNEL.into(), true, Some((team.into(), true)))?;
+    assert!(!store.store_team_directory(held, &[], None)?);
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    assert_eq!(store.read_team_directory()?.unwrap().teams, teams);
+    let point = store.begin_cached_post_observation(A.into())?;
+    let newer = store.begin_team_directory_load()?;
+    assert!(store.store_team_directory(newer, &teams, None)?);
+    assert!(matches!(
+        store.observe_destination(point, CHANNEL.into(), true, Some((team.into(), true)))?,
+        crate::history::CachedPostRead::Uncached
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_denied_shared_cursor_keeps_readable_thread_pages_apart_after_restart()
+-> Result<(), HistoryError> {
+    use crate::history::thread_windows::read::{Edge, Query, Slice};
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let team = "tttttttttttttttttttttttttt";
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    db.write(|tx| {
+        tx.execute(
+            "INSERT INTO team_directory(owner,published) VALUES(1,1)",
+            [],
+        )?;
+        tx.execute(
+            "INSERT INTO joined_team(position,team_id,name,display_name) VALUES(0,?1,'dev','Dev')",
+            [team],
+        )?;
+        tx.execute(
+            "INSERT INTO channel_team_observation(channel_id,team_id,observation) VALUES(?1,?2,1)",
+            params![CHANNEL, team],
+        )?;
+        Ok(())
+    })?;
+    let make = |direction: &str, id: &str, created, anchored: bool| {
+        let cursor = anchored.then(|| serde_json::json!({"id":C,"createAt":120}));
+        let source=serde_json::from_value(serde_json::json!({"kind":"thread","rootId":A,"page":{"collapsed":true,"direction":direction,"cursor":cursor,"limit":60,"next":null}})).unwrap();
+        let mut batch = page(source, &[(A, 100)]);
+        batch.order.clear();
+        let PostChange::Save(mut post) = save(id, created) else {
+            unreachable!()
+        };
+        post.root_id = Some(A.into());
+        batch.changes.push(PostChange::Save(post));
+        batch
+    };
+    apply(&mut db, &make("up", C, 120, false))?;
+    let older = db.begin_channel_load(CHANNEL)?;
+    let newer = db.begin_channel_load(CHANNEL)?;
+    let refusal = db.begin_cached_post_observation(C.into())?;
+    db.archive_cached_post(refusal)?;
+    db.commit_channel_window(older, &make("up", B, 110, true))?;
+    db.commit_channel_window(newer, &make("down", D, 130, true))?;
+    drop(db);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let query:Query=serde_json::from_value(serde_json::json!({"teamId":team,"channelId":CHANNEL,"rootId":A,"collapsedThreads":true,"position":{"kind":"latest"},"limit":10})).unwrap();
+    let Slice::Ready {
+        replies,
+        up: Edge::Restricted,
+        ..
+    } = query.read(&mut db)?
+    else {
+        panic!("expected a restricted bound")
+    };
+    assert_eq!(
+        replies.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        [D]
+    );
+    Ok(())
+}
