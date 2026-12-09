@@ -905,6 +905,29 @@ mod service_tests {
     #[test]
     #[ignore = "runs with a gated Notify reply on a private session bus"]
     fn delivered_action_opens_before_the_next_delivery_reply() {
+        during_held_delivery(Held::New);
+    }
+
+    #[test]
+    #[ignore = "runs with a gated replacement on a private session bus"]
+    fn replacing_card_waits_for_its_reply_while_another_action_opens() {
+        during_held_delivery(Held::Replacement);
+    }
+
+    #[test]
+    #[ignore = "runs with a gated delivery during quit on a private session bus"]
+    fn quit_during_notify_waits_and_withdraws_both_confirmed_cards() {
+        during_held_delivery(Held::Quit);
+    }
+
+    #[derive(Copy, Clone)]
+    enum Held {
+        New,
+        Replacement,
+        Quit,
+    }
+
+    fn during_held_delivery(held: Held) {
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
         let profile = tempfile::tempdir().unwrap();
         let deliveries = Deliveries::default();
@@ -937,7 +960,8 @@ mod service_tests {
         let north = Account::new("https://north.example", "dddddddddddddddddddddddddd").unwrap();
         let south = Account::new("https://south.example", "eeeeeeeeeeeeeeeeeeeeeeeeee").unwrap();
         let (posted, results) = mpsc::channel();
-        for recipient in [north.clone(), south.clone()] {
+        let timeout = Duration::from_secs(5);
+        let post = |recipient| {
             let posted = posted.clone();
             queue
                 .jobs
@@ -945,9 +969,14 @@ mod service_tests {
                     posted.send(center.post(recipient, notice())).unwrap();
                 }))
                 .unwrap();
-        }
-        let timeout = Duration::from_secs(5);
+        };
+        post(north.clone());
         assert!(results.recv_timeout(timeout).unwrap().unwrap());
+        if matches!(held, Held::Replacement) {
+            post(south.clone());
+            assert!(results.recv_timeout(timeout).unwrap().unwrap());
+        }
+        post(south.clone());
         let (recipient, href, token) = opened
             .recv_timeout(timeout)
             .expect("click waited for the held Notify");
@@ -957,24 +986,60 @@ mod service_tests {
         assert!(results.try_recv().is_err());
         assert!(opened.try_recv().is_err());
 
-        bus.call_sync(
-            Some(SERVICE),
-            PATH,
-            SERVICE,
-            "ReleaseDelivery",
-            None,
-            None,
-            gio::DBusCallFlags::NO_AUTO_START,
-            1000,
-            gio::Cancellable::NONE,
-        )
-        .unwrap();
-        assert!(results.recv_timeout(timeout).unwrap().unwrap());
-        let (recipient, href, token) = opened.recv_timeout(timeout).unwrap();
-        assert!(recipient == south);
-        assert_eq!(href, notice().href(&south).unwrap());
-        assert_eq!(token, "awaiting-reply");
-        queue.shutdown();
+        let release = || {
+            bus.call_sync(
+                Some(SERVICE),
+                PATH,
+                SERVICE,
+                "ReleaseDelivery",
+                None,
+                None,
+                gio::DBusCallFlags::NO_AUTO_START,
+                1000,
+                gio::Cancellable::NONE,
+            )
+            .unwrap();
+        };
+        if matches!(held, Held::Quit) {
+            // Cancellation marks entry into shutdown before the worker join.
+            let (started, stopping) = mpsc::channel();
+            let _cancel = queue.service.probes.connect_cancelled(move |_| {
+                started.send(()).unwrap();
+            });
+            std::thread::scope(|scope| {
+                let quit = scope.spawn(|| queue.shutdown());
+                stopping.recv_timeout(timeout).unwrap();
+                assert!(!quit.is_finished());
+                assert!(results.try_recv().is_err());
+                release();
+                quit.join().unwrap();
+            });
+            assert!(results.recv_timeout(timeout).unwrap().unwrap());
+        } else {
+            release();
+            assert!(results.recv_timeout(timeout).unwrap().unwrap());
+            let (recipient, href, token) = opened.recv_timeout(timeout).unwrap();
+            assert!(recipient == south);
+            assert_eq!(href, notice().href(&south).unwrap());
+            assert_eq!(token, "awaiting-reply");
+            queue.shutdown();
+        }
+        let mut closed = bus
+            .call_sync(
+                Some(SERVICE),
+                PATH,
+                SERVICE,
+                "Withdrawn",
+                None,
+                None,
+                gio::DBusCallFlags::NO_AUTO_START,
+                1000,
+                gio::Cancellable::NONE,
+            )
+            .unwrap()
+            .child_get::<Vec<u32>>(0);
+        closed.sort_unstable();
+        assert_eq!(closed, [10, 11]);
         assert!(opened.try_recv().is_err());
         assert!(
             Receipts::open(profile.path(), bus_id(&bus).unwrap())

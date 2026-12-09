@@ -21,6 +21,8 @@ check quitting_cancels_the_probe_before_withdrawing_a_delivered_card gjs scripts
 check quitting_during_withdrawal_spends_one_budget_and_preserves_receipts gjs scripts/check-linux-notification-stall.js
 check signout_withdraws_while_the_notification_service_withholds_capabilities gjs scripts/check-linux-notification-stall.js probe
 check delivered_action_opens_before_the_next_delivery_reply gjs scripts/check-linux-notification-stall.js delivery
+check replacing_card_waits_for_its_reply_while_another_action_opens gjs scripts/check-linux-notification-stall.js replace
+check quit_during_notify_waits_and_withdraws_both_confirmed_cards gjs scripts/check-linux-notification-stall.js delivery
 check read_withdrawal_routes_the_click_that_preceded_its_reply gjs scripts/check-linux-notification-stall.js click
 
 # A marker distinguishes a real bus activation from an ordinary missing owner.
