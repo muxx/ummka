@@ -2,7 +2,7 @@
 
 For standard HTTPS links that open Ummka directly, see [App Links](app-links.md).
 
-ummka opens GitLab and other configured SSO providers in the system browser. After sign-in, Mattermost returns the session to `io.github.muxx.ummka.auth://callback`. An administrator must allow the ummka scheme on each Mattermost installation where people use browser sign-in.
+On macOS and Android, Ummka opens GitLab and other configured SSO providers in the system browser. After sign-in, Mattermost returns the session to `io.github.muxx.ummka.auth://callback`. An administrator must allow the ummka scheme on each Mattermost installation where people use browser sign-in. The Linux preview supports password sign-in on servers that enable it.
 
 ## Allow the return to ummka
 
@@ -28,4 +28,4 @@ A Mattermost page saying **Invalid custom url scheme has been provided** means t
 
 To link to a conversation or message from another app or an internal web page, replace `https://` in the Mattermost link with `ummka://`. For example, `https://chat.example.com/mm/team/channels/town-square` becomes `ummka://chat.example.com/mm/team/channels/town-square`. Preserve the installation path and any explicit port. Use links without query parameters or fragments.
 
-The scheme works on macOS and Android and requires no `/.well-known` files or changes to Mattermost's sign-in settings. A custom **Open in Ummka** button can use these links directly.
+The scheme works on macOS, Android and the Linux package built with `make package-linux-preview-with-links`. It requires no `/.well-known` files or changes to Mattermost's sign-in settings. A custom **Open in Ummka** button can use these links directly.
