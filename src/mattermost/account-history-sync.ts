@@ -383,15 +383,35 @@ export function accountHistorySync(
                     r.kind === "created" && (!state.collapsed || !r.rootId),
                 )
               ) {
-                const page = await owner.page(
-                  {
-                    kind: "latest",
-                    channelId,
-                    collapsedThreads: state.collapsed,
-                  },
-                  signal,
-                );
-                head = { collapsed: state.collapsed, cutoff: page.cutoff };
+                try {
+                  const page = await owner.page(
+                    {
+                      kind: "latest",
+                      channelId,
+                      collapsedThreads: state.collapsed,
+                    },
+                    signal,
+                  );
+                  head = { collapsed: state.collapsed, cutoff: page.cutoff };
+                } catch (error) {
+                  signal.throwIfAborted();
+                  // A refusal from the channel head applies to this workspace
+                  // immediately, even while the remaining account sweep is busy.
+                  if (
+                    !(error instanceof ResponseError) ||
+                    ![403, 404].includes(error.response.status)
+                  )
+                    throw error;
+                  await releaseErrorBody(error);
+                  receipts.commit(rows, {
+                    result: { kind: "applied" },
+                    changes: [],
+                    refused: rows.map((r) => r.postId),
+                    channelDenied: true,
+                  });
+                  for (const row of rows) await store.finish(row);
+                  continue;
+                }
               }
               receipts.commit(rows, { ...written, head });
               for (const id of new Set(rows.map((r) => r.rootId ?? r.postId))) {

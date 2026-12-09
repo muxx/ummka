@@ -2400,7 +2400,10 @@ export async function openAccountRestConnection(
                 });
               } else if (notice.kind === "posts") {
                 for (const change of notice.changes) {
-                  if (change.kind !== "created" || change.rootId)
+                  if (
+                    (change.kind !== "created" || change.rootId) &&
+                    !(observesHistory && change.kind === "deleted")
+                  )
                     historyChanges.sourceChanged(change.channelId, {
                       kind: change.kind,
                       postId: change.postId,
@@ -4421,6 +4424,17 @@ export async function openAccountRestConnection(
           const queued = await syncState<
             import("./account-history-sync.ts").QueuedHistory
           >({ kind: "queue", changes });
+          for (const change of changes) {
+            if (
+              change.kind === "deleted" &&
+              queued.deletions[change.channelId]?.kind === "applied"
+            )
+              historyChanges.sourceChanged(change.channelId, {
+                kind: "deleted",
+                postId: change.postId,
+                rootId: change.rootId,
+              });
+          }
           for (const [channelId, result] of Object.entries(queued.deletions))
             if (result.kind === "applied")
               historyChanges.notify(

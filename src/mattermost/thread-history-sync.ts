@@ -209,6 +209,17 @@ export function accountThreadHistorySync(
           resumeAt = Math.max(resumeAt, Date.now() + historyRetryAfter(error));
           if (error instanceof ResponseError) await releaseErrorBody(error);
           if (jobs.get(key) !== job) continue;
+          // The signed page reader has already committed the loss of access.
+          // This root is finished for this sweep and has no verified watermark.
+          if (
+            error instanceof ResponseError &&
+            [403, 404].includes(error.response.status)
+          ) {
+            jobs.delete(key);
+            job.headUpdated = undefined;
+            job.resolve();
+            continue;
+          }
           const transient =
             error instanceof PostObservationSuperseded ||
             temporaryHistoryFailure(error);

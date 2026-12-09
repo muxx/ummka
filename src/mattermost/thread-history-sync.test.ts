@@ -75,6 +75,26 @@ test("ends work on lost access and rejects a repeated continuation", async () =>
   await expect(sync.ensure(address)).resolves.toBeUndefined();
 });
 
+test.each([403, 404])(
+  "a signed %i ends verification without delaying other followed threads",
+  async (status) => {
+    const page = vi
+      .fn()
+      .mockRejectedValueOnce(new ResponseError(new Response(null, { status })))
+      .mockResolvedValue({ kind: "page", next: null, updated: 73 });
+    const worker = accountThreadHistorySync(
+      new AbortController().signal,
+      async () => ({ kind: "missing" }),
+      page,
+    );
+    const first = worker.verify(address);
+    const next = worker.verify({ ...address, rootId: "another" });
+    await expect(first).resolves.toBeUndefined();
+    await expect(next).resolves.toBe(73);
+    expect(page).toHaveBeenCalledTimes(2);
+  },
+);
+
 test("retiring the account cancels a page before another page can start", async () => {
   const owner = new AbortController();
   let notifyStarted = () => {};

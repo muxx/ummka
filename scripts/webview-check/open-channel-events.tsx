@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
@@ -649,7 +650,32 @@ export async function checkOpenChannelEvents(
                   throw Error(
                     "The revoked channel still shows the reply draft",
                   );
-              }, options);
+              }, options).catch(async (error: Error) => {
+                const pending = await invoke("history_sync", {
+                  rid: saved.rid,
+                  operation: { kind: "pending" },
+                });
+                const window = await saved.readThreadWindow({
+                  teamId: "t".repeat(26),
+                  channelId,
+                  rootId: "a".repeat(26),
+                  collapsedThreads: true,
+                  position: { kind: "latest" },
+                  limit: 1,
+                });
+                throw Error(
+                  "Channel refusal did not close the draft: " +
+                    JSON.stringify({
+                      pending,
+                      local:
+                        window.kind === "unavailable"
+                          ? window.reason
+                          : window.kind,
+                      pane: inspectThreadPane(reopenedPane),
+                    }),
+                  { cause: error },
+                );
+              });
             } else {
               const close = reopened.getByRole("button", {
                 name: "Close thread",

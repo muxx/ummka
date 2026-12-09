@@ -168,7 +168,8 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   let releaseMissingEmoji: (() => void) | undefined;
   let channelDenied = false;
   let threadReads: { query: string; root: boolean; reply: boolean }[] = [];
-  let pendingRootDeletion = false;
+  let pendingRootDeletion: Promise<void> | undefined;
+  let releaseRootRefusal: (() => void) | undefined;
   let holdUnreadOwn = false;
   let releaseUnreadOwn: (() => void) | undefined;
   let installationBase = base;
@@ -424,7 +425,9 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         separateLatest = false;
         channelDenied = false;
         threadReads = [];
-        pendingRootDeletion = false;
+        releaseRootRefusal?.();
+        releaseRootRefusal = undefined;
+        pendingRootDeletion = undefined;
         emojiReady = false;
         socketConnects = [];
         backgroundEditReads = 0;
@@ -1223,7 +1226,9 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         // A new channel or thread page must already omit the deleted bodies.
         // Release a concurrent exact refusal only after the editor has seen
         // the signed deletion, so the two transitions are tested in order.
-        pendingRootDeletion = true;
+        pendingRootDeletion = new Promise((resolve) => {
+          releaseRootRefusal = resolve;
+        });
         remove(post);
         for (const child of rows.values()) {
           if (child.root_id === one) remove(child);
@@ -1231,7 +1236,9 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         emit("post_deleted", post);
       } else if (op === "root-deletion-observed") {
         assert(pendingRootDeletion);
-        pendingRootDeletion = false;
+        releaseRootRefusal?.();
+        releaseRootRefusal = undefined;
+        pendingRootDeletion = undefined;
       } else if (op === "delete-reply" || op === "delete-second") {
         const id = op === "delete-reply" ? reply : two;
         const post = rows.get(id);
@@ -1242,7 +1249,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         channelDenied = true;
         emit("posted", row("k".repeat(26), "Now outside the old membership"));
       } else if (op === "complete") {
-        assert.equal(pendingRootDeletion, false);
+        assert.equal(pendingRootDeletion, undefined);
         assert.equal(
           submitAttempts,
           0,
@@ -1541,6 +1548,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       }
       if (path === `channels/${channel}/posts`) {
         if (channelDenied) {
+          console.log("Signed channel history refusal", url.search);
           res.writeHead(403, { "content-type": "application/json" }).end(
             JSON.stringify({
               status_code: 403,
@@ -1602,12 +1610,9 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       }
       if (
         pendingRootDeletion &&
-        (path === "posts/" + one || path === "posts/" + one + "/thread")
+        (path === `posts/${one}` || path === `posts/${one}/thread`)
       ) {
-        await until(
-          () => !pendingRootDeletion,
-          "The editor did not consume the signed root deletion",
-        );
+        await pendingRootDeletion;
       }
       const threadRoot = scenario === "typing" ? typingRoot : one;
       if (path === `posts/${threadRoot}/thread`) {

@@ -306,6 +306,53 @@ test("the open channel shares the signed head for the announced root and receive
   lifetime.abort();
 });
 
+test("a signed channel refusal reaches the open draft before an unrelated channel finishes", async () => {
+  const { sync, owner, created, channelId, address, lifetime } = fixture(100);
+  const other = "b".repeat(26);
+  owner.catalog.mockResolvedValue({
+    collapsed: true,
+    channels: new Map([
+      [channelId, address.teamId],
+      [other, address.teamId],
+    ]),
+    threads: new Map(),
+  });
+  const hold = pending<void>();
+  const started = pending<void>();
+  owner.page.mockImplementation(async (q) => {
+    if (q.kind === "latest" && q.channelId === channelId)
+      throw new ResponseError(new Response(null, { status: 403 }));
+    if (q.kind === "latest" && q.channelId === other) {
+      started.resolve();
+      await hold.promise;
+    }
+    return {
+      order: [],
+      changes: [],
+      updated: 100,
+      oldest: 100,
+      limited: false,
+    };
+  });
+  const root = { ...created("1"), rootId: null };
+  const peer = { ...created("2"), rootId: null, channelId: other };
+  await sync.notice({ kind: "posts", changes: [root, peer] });
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  sync.online(true);
+  try {
+    await started.promise;
+    await expect(
+      readEventReceipt([root], lifetime.signal, true),
+    ).resolves.toMatchObject({
+      channelDenied: true,
+      refused: [root.postId],
+    });
+  } finally {
+    hold.resolve();
+    lifetime.abort();
+  }
+});
+
 test("62 changes at the same millisecond keep the old mark until every live ID is accounted for", async () => {
   const { sync, owner, store, lifetime, channelId } = fixture(100);
   const changes = Array.from({ length: 62 }, (_, index) => {

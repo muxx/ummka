@@ -87,11 +87,12 @@ test("keeps the signed root deletion ahead of an overlapping thread read in the 
 
   await step("delete-root");
   // HTTP can reach the app while its WebSocket notice is still in flight.
-  const overlap = await read(exact);
-  assert.equal(overlap.status, 200);
-  assert.deepEqual((await overlap.json()).order, [root, reply]);
-
+  const overlap = read(exact);
+  const channel = await read(`channels/${"c".repeat(26)}/posts`);
+  const page = await channel.json();
+  assert(!page.posts[root] && !page.posts[reply]);
   await step("root-deletion-observed");
+  assert.equal((await overlap).status, 404);
   assert.equal((await read(exact)).status, 404);
   assert.equal((await read(`posts/${reply}`)).status, 404);
 });
