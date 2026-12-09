@@ -55,6 +55,7 @@ export * from './Reaction.js';
 export * from './Role.js';
 export * from './SaveReactionRequest.js';
 export * from './ScheduledPost.js';
+export * from './SearchChannelsRequest.js';
 export * from './SearchEmojiRequest.js';
 export * from './SearchFilesInAllTeamsRequest.js';
 export * from './SearchFilesRequest.js';

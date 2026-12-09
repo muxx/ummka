@@ -18,6 +18,10 @@ export interface Channel {
     shared?: boolean | null;
     groupConstrained?: boolean | null;
     discoverable?: boolean;
+    policyEnforced?: boolean;
+    policyActions?: {
+        [key: string]: boolean;
+    };
 }
 export declare function instanceOfChannel(value: object): value is Channel;
 export declare function ChannelFromJSON(json: any): Channel;

@@ -204,6 +204,13 @@
   },
   {
     "file": "channels.yaml",
+    "method": "POST",
+    "path": "/api/v4/teams/{team_id}/channels/search",
+    "id": "SearchChannels",
+    "body": "json"
+  },
+  {
+    "file": "channels.yaml",
     "method": "GET",
     "path": "/api/v4/teams/{team_id}/channels/search_autocomplete",
     "id": "AutocompleteChannelsForTeamForSearch"

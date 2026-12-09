@@ -119,6 +119,7 @@ import {
 } from "./sidebar-corrections.ts";
 import { correctSinglePost } from "./single-post-correction.ts";
 import { snapshotSources } from "./sources.ts";
+import { correctTeamChannelSearch } from "./team-channel-search-correction.ts";
 import {
   correctTeamEmailInvite,
   correctTeamGuestInvite,
@@ -818,6 +819,11 @@ export function buildSpecification(
       );
     else if (id === "GetSidebarCategoriesForTeamForUser")
       paths[path][method] = correctSidebarResponse(operation);
+    else if (id === "SearchChannels")
+      paths[path][method] = correctTeamChannelSearch(
+        operation,
+        object(object(read("channels-12.1.0.yaml")[path], path)[method], id),
+      );
     else if (id === "CanUserDirectMessage")
       paths[path][method] = correctDmCapability(
         operation,
