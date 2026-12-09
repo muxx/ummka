@@ -117,6 +117,10 @@
   min-height: 0;
   padding: 0;
 }
+.invite-people-dialog footer .invite-people-dialog__primary[data-email] {
+  align-self: flex-end;
+  margin-inline-start: auto;
+}
 .invite-people-dialog__feedback .invite-people-dialog__status {
   margin: 0;
 }

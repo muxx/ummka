@@ -313,9 +313,7 @@ export function TeamInvitePeopleDialog({
   function invite() {
     if (addBlocked || operation.current) return;
     if (
-      [...pickedEmails].some(
-        (email) => mailResults.get(email) === "unconfirmed",
-      )
+      [...pickedEmails].some((email) => mayHaveSent(mailResults.get(email)))
     ) {
       setConfirmingResend(true);
       return;
@@ -342,6 +340,13 @@ export function TeamInvitePeopleDialog({
     const verified = new Map<string, "added" | "failed">();
     const remaining = new Map(selected);
     const nextMail = new Map(mailResults);
+    function recordMail(email: string, outcome: MailOutcome) {
+      const prior = mailResults.get(email);
+      nextMail.set(
+        email,
+        outcome === "refused" && mayHaveSent(prior) ? "retryRefused" : outcome,
+      );
+    }
     for (const address of addresses) nextMail.set(address, "unconfirmed");
     setSubmitted(new Map([...submitted, ...recipients]));
     // Record the write before dispatch so leaving the team cannot replay it.
@@ -416,20 +421,16 @@ export function TeamInvitePeopleDialog({
         if (delivery.status === "fulfilled" && delivery.value) {
           const result = delivery.value;
           if (result.kind === "unauthorized") sessionIssue("unauthorized");
-          if (
-            result.kind === "disabled" ||
-            (result.kind === "refused" && result.refusal.status !== 413)
-          )
-            setMailUnavailable(true);
+          if (result.kind === "disabled") setMailUnavailable(true);
           if (result.kind === "results") {
             for (const [email, outcome] of result.results)
-              nextMail.set(email, outcome);
+              recordMail(email, outcome);
           } else if (
             result.kind === "refused" ||
             result.kind === "disabled" ||
             result.kind === "unauthorized"
           ) {
-            for (const email of addresses) nextMail.set(email, "refused");
+            for (const email of addresses) recordMail(email, "refused");
           }
         }
         const result =
@@ -500,7 +501,7 @@ export function TeamInvitePeopleDialog({
         ...result,
         revealPending: !checking && verified.size < recipients.size,
       });
-      setSelected(remaining);
+      if (!checking) setSelected(remaining);
       setMailResults(nextMail);
     }
   }
@@ -845,7 +846,11 @@ export function TeamInvitePeopleDialog({
   );
 }
 
-type MailOutcome = "accepted" | "refused" | "unconfirmed";
+type MailOutcome = "accepted" | "refused" | "unconfirmed" | "retryRefused";
+
+function mayHaveSent(outcome: MailOutcome | undefined) {
+  return outcome === "unconfirmed" || outcome === "retryRefused";
+}
 
 function TeamInviteEmailConfirmation({
   text,
@@ -866,6 +871,10 @@ function TeamInviteEmailConfirmation({
       presentation="alert"
       className="own-post-dialog"
       aria-labelledby={title}
+      onKeyDown={(event) => {
+        if (event.target instanceof HTMLButtonElement)
+          guardButtonActivation(event);
+      }}
       onCancel={(event) => {
         event.preventDefault();
         close();
