@@ -247,3 +247,53 @@ pub(super) async fn check(
     originals::check(client, base, &root).await?;
     crate::realtime::checks::posted_delivery(&client.http, &first, base).await
 }
+
+// Run last in the macOS wire fixture: this requests the same process-wide shutdown as Quit.
+#[cfg(target_os = "macos")]
+pub(crate) async fn quit_during_identity(
+    http: &crate::native_http::NativeHttp,
+    base: &str,
+    fixtures: &Path,
+) -> CheckResult {
+    use crate::authentication::browser::{BrowserProvider, BrowserSignIn};
+    use std::os::unix::fs::MetadataExt;
+    let root = fixtures.join("quit-during-identity");
+    std::fs::create_dir(&root)?;
+    vault(&root, "create-keychain")?;
+    let _vault = DisposableVault(&root);
+    let _interaction =
+        security_framework::os::macos::keychain::SecKeychain::disable_user_interaction()?;
+    let client = NativeAuthentication::with_client(&format!("{base}/Login%20Site//Blue"), || {
+        Ok(http.clone())
+    })?;
+    let (mut history, original) = reset::seed(&client, &root).await?;
+    let accounts = sessions(&root);
+    let browser = BrowserSignIn::new(client.clone(), BrowserProvider::GitLab);
+    let callback = "io.github.muxx.ummka.auth://callback?MMAUTHTOKEN=fixture-grant-browser-quitting&MMCSRF=fixture-csrf".to_owned();
+    let pending = tokio::spawn(async move { browser.complete(&accounts, callback).await });
+    let received = reqwest::Request::new(
+        reqwest::Method::GET,
+        format!("{base}/auth-check/browser-identity-received").parse()?,
+    );
+    let response =
+        tokio::time::timeout(std::time::Duration::from_secs(8), http.send(received)).await??;
+    assert!(response.status().is_success());
+    tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        tokio::task::spawn_blocking(crate::authentication::history_reset::finish_before_exit),
+    )
+    .await??;
+    assert!(matches!(
+        pending.await?,
+        Err(SignInError::Authentication(AuthError::Transport(
+            TransportError::SessionUnavailable
+        )))
+    ));
+    assert_eq!(
+        history.read_draft(USER, None)?.message,
+        "only on this computer"
+    );
+    assert_eq!(original.metadata()?.nlink(), 1);
+    assert!(sessions(&root).account_ids(&client.base).await?.is_empty());
+    Ok(())
+}

@@ -152,7 +152,27 @@ impl NativeAuthentication {
         if values.next().is_some() {
             return Err(AuthError::InvalidResponse);
         }
-        self.read_grant(response, token).await
+        let identity = self.read_grant(response, token.clone());
+        self.identify_issued_session(&token, identity).await
+    }
+
+    // The verified login response or the active system browser attempt selects the installation.
+    // Once we have its token, quitting can revoke it even if the identity body never arrives.
+    async fn identify_issued_session(
+        &self,
+        _token: &SessionToken,
+        identity: impl Future<Output = Result<LoginGrant, AuthError>>,
+    ) -> Result<LoginGrant, AuthError> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            if let Some(result) = history_reset::until_exit(identity).await {
+                return result;
+            }
+            self.logout_token(_token).await?;
+            Err(TransportError::SessionUnavailable.into())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        identity.await
     }
 
     async fn read_grant(
@@ -187,14 +207,18 @@ impl NativeAuthentication {
         account: &Account,
         token: &SessionToken,
     ) -> Result<(), AuthError> {
+        if account.installation() != self.base {
+            return Err(TransportError::OutsideInstallation.into());
+        }
+        self.logout_token(token).await
+    }
+
+    async fn logout_token(&self, token: &SessionToken) -> Result<(), AuthError> {
         #[derive(Deserialize)]
         struct Acknowledgment {
             status: String,
         }
 
-        if account.installation() != self.base {
-            return Err(TransportError::OutsideInstallation.into());
-        }
         let mut request = self.request(Operation::Logout);
         token.authorize(&mut request);
         let response = self.send(request, |bytes| token.appears_in(bytes)).await?;

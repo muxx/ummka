@@ -290,6 +290,8 @@ export function checkAuthVisits(visits: string[], android: boolean) {
           "logout-reset-stale",
           "me-reset-stale-expired",
           "logout-reset-stale-expired",
+          "me-browser-quitting",
+          "logout-browser-quitting",
         ]),
   ]);
 }

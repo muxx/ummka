@@ -458,10 +458,10 @@
 .entry-reset-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
   margin-top: 20px;
 }
 .entry-reset-actions .entry-primary {
+  margin-inline-start: 8px;
   width: auto;
   font-weight: inherit;
   background: var(--danger-fill);
@@ -474,5 +474,9 @@
 @media (max-width: 480px) {
   .entry-reset-actions {
     flex-direction: column;
+  }
+  .entry-reset-actions .entry-primary {
+    margin-inline-start: 0;
+    margin-block-start: 8px;
   }
 }

@@ -64,18 +64,22 @@ impl BrowserSignIn {
         super::sign_in::finish_handoff(async move {
             // GetUser("me") uses the existing verified GetUser route. The destination always
             // comes from this attempt, including the installation's reverse-proxy prefix.
-            let mut request = self.client.request_at(Method::GET, "/api/v4/users/me");
-            returned.token.authorize(&mut request);
-            let response = self
-                .client
-                .send(request, |bytes| {
-                    returned.token.appears_in(bytes) || returned.csrf.appears_in(bytes)
-                })
-                .await
-                .map_err(SignInError::Authentication)?;
+            let identity = async {
+                let mut request = self.client.request_at(Method::GET, "/api/v4/users/me");
+                returned.token.authorize(&mut request);
+                let response = self
+                    .client
+                    .send(request, |bytes| {
+                        returned.token.appears_in(bytes) || returned.csrf.appears_in(bytes)
+                    })
+                    .await?;
+                self.client
+                    .read_grant(response, returned.token.clone())
+                    .await
+            };
             let grant = self
                 .client
-                .read_grant(response, returned.token)
+                .identify_issued_session(&returned.token, identity)
                 .await
                 .map_err(SignInError::Authentication)?;
             self.client.activate_grant(&sessions, grant).await

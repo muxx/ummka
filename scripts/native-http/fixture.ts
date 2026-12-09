@@ -158,6 +158,7 @@ export async function startFixture(
       await gate.release;
     }
   };
+  const browserIdentityReceived = once(events, "browser-identity-received");
   const detachedRevoked = once(events, "detached-revoked");
   const receivedHeaders = once(events, "received-headers");
   const closedHeaders = once(events, "closed-headers");
@@ -205,8 +206,23 @@ export async function startFixture(
       }
       return;
     }
+    if (path === "/auth-check/browser-identity-received") {
+      void browserIdentityReceived.then(() => ok(response));
+      return;
+    }
     if (path === "/auth-check/detached-revoked") {
       void detachedRevoked.then(() => ok(response));
+      return;
+    }
+    if (
+      path === `${authPrefix}me` &&
+      request.headers.authorization === "Bearer fixture-grant-browser-quitting"
+    ) {
+      assert.equal(request.method, "GET");
+      authVisits.push("me-browser-quitting");
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.write('{"id":');
+      events.emit("browser-identity-received");
       return;
     }
     if (path?.startsWith(authPrefix)) {

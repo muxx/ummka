@@ -14,6 +14,14 @@ pub(super) fn track<F: Future>(action: F) -> impl Future<Output = F::Output> {
     HANDOFFS.track_future(action)
 }
 
+pub(super) async fn until_exit<F: Future>(action: F) -> Option<F::Output> {
+    tokio::select! {
+        biased;
+        _ = EXITING.cancelled() => None,
+        result = action => Some(result),
+    }
+}
+
 pub(super) async fn publish(
     sessions: &AccountSessions,
     grant: &LoginGrant,
@@ -211,12 +219,7 @@ impl NativeAuthentication {
     ) -> Result<Resolution, ResetError> {
         use crate::credentials::CredentialError;
         let result = if let Some(sessions) = decision {
-            let verified = tokio::select! {
-                biased;
-                _ = EXITING.cancelled() => false,
-                result = self.verify_reset(&grant) => result.is_ok(),
-            };
-            if !verified {
+            if !matches!(until_exit(self.verify_reset(&grant)).await, Some(Ok(()))) {
                 Err(Failure::Verify)
             } else {
                 match publish(&sessions, &grant, LoginHistory::reset(generation)).await {

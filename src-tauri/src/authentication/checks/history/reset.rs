@@ -26,7 +26,11 @@ async fn browser(
     pending
 }
 
-pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckResult {
+pub(super) async fn seed(
+    client: &NativeAuthentication,
+    root: &Path,
+) -> Result<(crate::history::AccountHistory, std::fs::File), Box<dyn std::error::Error + Send + Sync>>
+{
     let accounts = sessions(root);
     accounts
         .activate(&client.base, USER, "former-login")
@@ -47,6 +51,11 @@ pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckRe
         client.base
     );
     keychain.find_generic_password(&service, USER)?.1.delete();
+    Ok((history, original))
+}
+
+pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckResult {
+    let (mut history, original) = seed(client, root).await?;
     let accounts = sessions(root);
     let cancelled = browser(client, &accounts, "cancel").await;
     assert_eq!(
