@@ -46,7 +46,7 @@ test("switching readers and signing out only affects that recipient's notificati
   } as const;
   const open = (server: string, rid: number) => {
     const account = {
-      serverUrl: `https://${server}.test`,
+      serverUrl: server,
       userId: "same-user",
       connection: {
         rid,
@@ -68,8 +68,8 @@ test("switching readers and signing out only affects that recipient's notificati
     notifications.listener.opened(account);
     return account;
   };
-  const north = open("north", 1),
-    south = open("south", 2);
+  const north = open("https://chat.test/team", 1),
+    south = open("http://chat.test/team", 2);
   const oldReader = notifications.registerReading(
     north.serverUrl,
     north.userId,
@@ -96,7 +96,7 @@ test("switching readers and signing out only affects that recipient's notificati
     });
     expect(post).toHaveBeenCalledWith(
       1,
-      expect.objectContaining({ title: "north.test · Hi", postId: "post" }),
+      expect.objectContaining({ title: "chat.test/team · Hi", postId: "post" }),
     );
     currentReader();
     for (const account of [north, south]) {
@@ -108,8 +108,8 @@ test("switching readers and signing out only affects that recipient's notificati
     }
     await vi.waitFor(() => {
       for (const [rid, address] of [
-        [1, "north.test"],
-        [2, "south.test"],
+        [1, "chat.test/team"],
+        [2, "http://chat.test/team"],
       ] as const)
         expect(post).toHaveBeenCalledWith(
           rid,

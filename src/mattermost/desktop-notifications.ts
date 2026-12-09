@@ -90,7 +90,11 @@ async function bannerTitle(
 ) {
   if (!(await platform.hasOtherLogin(account.connection.rid))) return title;
   const server = new URL(account.serverUrl);
-  const address = server.host + server.pathname.replace(/\/$/u, "");
+  const origin =
+    platform.titleSource === "address" && server.protocol === "http:"
+      ? server.origin
+      : server.host;
+  const address = origin + server.pathname.replace(/\/$/u, "");
   const name = siteName?.trim();
   const label =
     platform.titleSource === "siteName" &&
