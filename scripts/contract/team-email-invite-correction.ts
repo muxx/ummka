@@ -198,7 +198,10 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
   // Both guest handlers lowercase addresses before building receipts in order.
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1572-L1592
   // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1833-L1853
-  response.description = emailInviteReceiptDescription;
+  // Both handlers filter requested channels by the inviter's channel membership permissions.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/channel.go#L2887-L2906
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/channel.go#L3254-L3280
+  response.description = `${emailInviteReceiptDescription} Mattermost removes channels the inviter cannot manage. A receipt can acknowledge an invitation for a subset of the submitted channels. Each receipt contains the address and error fields.`;
   responseMedia.schema = {
     type: "array",
     items: { $ref: "#/components/schemas/EmailInviteWithError" },
@@ -216,7 +219,16 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
       "application/json": { schema: { $ref: "#/components/schemas/AppError" } },
     },
   };
-  // The handlers return 501 when the license or guest invitations are absent.
-  responses["501"] = { $ref: "#/components/responses/NotImplemented" };
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1532-L1542
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1520-L1524
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1783-L1794
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1833-L1837
+  responses["501"] = {
+    description:
+      "The server has no license (`api.team.invite_guests_to_channels.license.error`), guest accounts are switched off (`api.team.invite_guests_to_channels.disabled.error`), or email invitations are switched off (`api.team.invite_members.disabled.app_error`).",
+    content: {
+      "application/json": { schema: { $ref: "#/components/schemas/AppError" } },
+    },
+  };
   return result;
 }

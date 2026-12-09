@@ -1477,7 +1477,7 @@ test("the email invitation contract describes the rate limit without promising r
   }
 });
 
-test("the guest invitation contract limits request fields and declares the license refusal", () => {
+test("the guest invitation contract describes the request, receipt, and refusals", () => {
   const operation = at(contract, [
     "paths",
     "/api/v4/teams/{team_id}/invite-guests/email",
@@ -1497,14 +1497,24 @@ test("the guest invitation contract limits request fields and declares the licen
     ).sort(),
     ["channels", "emails"],
   );
-  for (const [status, response] of [
-    ["404", "NotFound"],
-    ["501", "NotImplemented"],
-  ]) {
-    assert.deepEqual(at(operation, ["responses", status]), {
-      $ref: `#/components/responses/${response}`,
-    });
-  }
+  assert.match(
+    String(at(operation, ["responses", "200", "description"])),
+    /removes channels the inviter cannot manage.*subset of the submitted channels/u,
+  );
+  assert.deepEqual(at(operation, ["responses", "404"]), {
+    $ref: "#/components/responses/NotFound",
+  });
+  const unavailable = at(operation, ["responses", "501"]);
+  const unavailableDescription = String(at(unavailable, ["description"]));
+  for (const code of [
+    "api.team.invite_guests_to_channels.license.error",
+    "api.team.invite_guests_to_channels.disabled.error",
+    "api.team.invite_members.disabled.app_error",
+  ])
+    assert.ok(unavailableDescription.includes(code));
+  assert.deepEqual(at(unavailable, ["content", "application/json", "schema"]), {
+    $ref: "#/components/schemas/AppError",
+  });
   const internalError = at(operation, ["responses", "500"]);
   assert.match(
     String(at(internalError, ["description"])),
