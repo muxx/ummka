@@ -56,6 +56,7 @@ function Sidebar({
   children: ReactNode;
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
+  const [results, setResults] = useState<string>();
   const anchor = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const closeChoices = useRef<(() => boolean) | null>(null);
@@ -83,7 +84,7 @@ function Sidebar({
   return (
     <>
       <ChannelsFrame
-        compact
+        compact={platform.isMobile}
         labels={{
           navigation: "Channels",
           chooseTeam: "Switch team",
@@ -107,6 +108,15 @@ function Sidebar({
             Search
           </button>
         }
+        searchDrawer={
+          results
+            ? {
+                queryKey: results,
+                content: <aside aria-label="Search results">{results}</aside>,
+                collapse: () => setResults(undefined),
+              }
+            : undefined
+        }
         navigation={
           <>
             {finder.trigger}
@@ -129,7 +139,10 @@ function Sidebar({
           initial={{ terms: "", scope: team, kind: "posts" }}
           language="en"
           close={() => setSearchOpen(false)}
-          submit={() => {}}
+          submit={({ terms }) => {
+            setResults(terms);
+            setSearchOpen(false);
+          }}
           retainedDraft={retainedDraft}
           anchor={anchor}
           input={input}
@@ -334,6 +347,23 @@ test("shares the avatar setting and pauses a visible peer behind full-screen nav
     await waitFor(() => expect(visibility.has(avatar)).toBe(true));
     await act(async () => visibility.get(avatar)?.(true));
     expect(avatar.getAttribute("data-presence")).toBe("away");
+
+    resize(960);
+    fireEvent.click(view.getByRole("button", { name: "Search" }));
+    const query = within(view.getByRole("dialog"));
+    fireEvent.change(query.getByRole("combobox"), {
+      target: { value: "Find a message" },
+    });
+    fireEvent.click(query.getByRole("button", { name: "Search" }));
+    const results = view.getByRole("complementary", { name: "Search results" });
+    expect(results.closest('[data-layout="anchored"]')).not.toBeNull();
+    expect(avatar.getAttribute("data-presence")).toBe("away");
+    expect(stop).toHaveBeenCalledTimes(3);
+    fireEvent.pointerDown(row);
+    expect(results.isConnected).toBe(false);
+    expect(avatar.getAttribute("data-presence")).toBe("away");
+    expect(watch).toHaveBeenCalledTimes(4);
+    expect(stop).toHaveBeenCalledTimes(3);
 
     view.rerender(sidebar(false));
     expect(stop).toHaveBeenNthCalledWith(4, [peer]);

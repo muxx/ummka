@@ -828,7 +828,7 @@ export function ChannelsFrame({
             <AvatarPresenceScope
               value={
                 presenceVisible && (!compact || visiblePage === "navigation")
-                  ? searchCoveredAreas
+                  ? uncoveredReadingAreas
                   : false
               }
             >
