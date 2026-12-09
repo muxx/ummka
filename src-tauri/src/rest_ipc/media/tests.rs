@@ -370,6 +370,17 @@ impl Server {
         socket
     }
 
+    async fn png(&self, route: &str, bytes: &[u8]) {
+        let mut socket = self.plugin_get(route).await;
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            bytes.len()
+        );
+        socket.write_all(head.as_bytes()).await.unwrap();
+        socket.write_all(bytes).await.unwrap();
+        socket.shutdown().await.unwrap();
+    }
+
     async fn describe(&self, post: &str) {
         let metadata = json!({"id":FILE,"post_id":post,"channel_id":CHANNEL,
                               "name":"notes.md","mime_type":"text/markdown"});
@@ -421,7 +432,7 @@ async fn published_plugin_images_use_only_the_installation_cookie_and_refuse_red
         .append_pair("url", other.trim_start_matches('/'));
     let post = json!({
         "id": POST, "channel_id": CHANNEL, "update_at": 101, "delete_at": 0,
-        "props": { "attachments": [ {"text": "Sprint"}, {"image_url": format!("{base}{hours}")}, {"image_url": proxy.as_str()}, {"image_url": redirect} ] },
+        "props": { "attachments": [ {"text": "Sprint"}, {"image_url": format!("{base}{hours}")}, {"image_url": proxy.as_str()}, {"image_url": redirect}, {"image_url": other.trim_start_matches('/')} ] },
         "metadata": { "embeds": [{ "type": "message_attachment" }] }
     }).to_string();
     let charts = [
@@ -439,14 +450,7 @@ async fn published_plugin_images_use_only_the_installation_cookie_and_refuse_red
     let send = async {
         respond(&mut server.request(&format!("posts/{POST}")).await, &post).await;
         for (route, bytes) in charts {
-            let mut socket = server.plugin_get(route).await;
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                bytes.len()
-            );
-            socket.write_all(head.as_bytes()).await.unwrap();
-            socket.write_all(bytes).await.unwrap();
-            socket.shutdown().await.unwrap();
+            server.png(route, bytes).await;
         }
         let mut socket = server.plugin_get(redirect).await;
         let response = format!(
@@ -454,6 +458,12 @@ async fn published_plugin_images_use_only_the_installation_cookie_and_refuse_red
         );
         socket.write_all(response.as_bytes()).await.unwrap();
         socket.shutdown().await.unwrap();
+
+        let mut config = server.request("config/client?format=old").await;
+        respond(&mut config, r#"{"HasImageProxy":"true"}"#).await;
+        server.png(other, charts[1].1).await;
+        let mut config = server.request("config/client?format=old").await;
+        respond(&mut config, r#"{"HasImageProxy":"false"}"#).await;
     };
     let read = async {
         let cancel = CancellationToken::new();
@@ -473,6 +483,11 @@ async fn published_plugin_images_use_only_the_installation_cookie_and_refuse_red
         assert!(matches!(
             image(3).await,
             Err(CardImageDeliveryError::Redirect)
+        ));
+        assert_eq!(image(4).await.unwrap().as_deref(), Some(charts[1].1));
+        assert!(matches!(
+            image(4).await,
+            Err(CardImageDeliveryError::InvalidSource)
         ));
     };
     tokio::time::timeout(Duration::from_secs(8), async {
