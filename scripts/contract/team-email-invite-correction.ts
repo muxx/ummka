@@ -4,6 +4,8 @@ import { nullableReceiptField } from "./team-member-correction.ts";
 
 const emailInviteReceiptDescription =
   "Invitation receipts in request order. Mattermost lowercases each submitted address. Multiple inputs can produce the same receipt email. An `error` of `null` means Mattermost reported no error for the address. It does not confirm SMTP handoff because Mattermost can skip an address after a token write fails. A batch SMTP failure can attach `api.team.invite_members.unable_to_send_email.app_error` or `api.team.invite_members.unable_to_send_email_with_defaults.app_error` to every address that passed validation, including addresses already delivered to SMTP. Treat delivery for those addresses as unknown and avoid automatic retries.";
+const emailInviteRateLimit =
+  "A rate-limited batch returns HTTP 413 with `app.email.rate_limit_exceeded.app_error` before sending any mail. The AppError leaves retry and reset times unspecified.";
 
 // Both handlers decode a MemberInvite and return per-address results in graceful mode.
 // Preset profiles are outside the common request shape.
@@ -65,8 +67,7 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1443-L1445
   // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/email/email.go#L451-L462
   // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1745-L1747
-  result.description =
-    "Invites new users to a team by email. Requires `invite_user` and `add_user_to_team` for the team. A rate-limited batch returns HTTP 413 with `app.email.rate_limit_exceeded.app_error` before sending any mail. The AppError leaves retry and reset times unspecified.";
+  result.description = `Invites new users to a team by email. Requires \`invite_user\` and \`add_user_to_team\` for the team. ${emailInviteRateLimit}`;
   result.parameters.push({
     ...graceful,
     description:
@@ -179,6 +180,10 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
     !isDeepStrictEqual(graceful.schema, { type: "boolean" })
   )
     throw Error("Review the graceful guest invitation parameter");
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1569-L1571
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1886-L1888
+  result.description = `Invites guests by email to selected channels in a team. Requires \`invite_guest\` for the team. ${emailInviteRateLimit}`;
+  body.description = "Email addresses and channels for guest invitations.";
   result.parameters.push({
     ...graceful,
     description:
@@ -188,8 +193,8 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
     "x-typescript-boolean-literal": "true",
   });
   // The guest senders also skip failed token writes and attach SMTP errors to the batch.
-  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/email/email.go#L509-L544
-  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/email/email.go#L551-L590
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/email/email.go#L557-L596
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/email/email.go#L603-L647
   response.description = emailInviteReceiptDescription;
   responseMedia.schema = {
     type: "array",
