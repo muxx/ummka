@@ -118,6 +118,30 @@ pub(crate) fn deliver<R: Runtime>(
     }
 }
 
+// A system notification carries its original login even when the main window has switched accounts.
+#[cfg(any(target_os = "macos", all(test, desktop)))]
+pub(crate) fn open_notification<R: Runtime>(
+    app: &AppHandle<R>,
+    server: &str,
+    user: &str,
+    href: &str,
+) {
+    let Ok(owner) = Account::new(server, user) else {
+        return;
+    };
+    let Ok(url) = Url::parse(href) else {
+        return;
+    };
+    deliver(app, [url], Some(&owner), || {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window
+                .unminimize()
+                .and_then(|()| window.show())
+                .and_then(|()| window.set_focus());
+        }
+    });
+}
+
 pub(crate) fn receive<R: Runtime>(_app: &AppHandle<R>, _event: RunEvent) {
     #[cfg(any(target_os = "android", target_os = "macos", target_os = "ios"))]
     if let RunEvent::Opened { urls } = _event {

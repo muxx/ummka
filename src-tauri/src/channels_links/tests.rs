@@ -210,19 +210,28 @@ fn only_local_main_can_inspect_or_acknowledge_the_first_delivery() {
 }
 
 #[test]
-fn a_notification_queued_before_the_webview_retains_its_server_and_user() {
+fn notification_clicks_before_the_window_exists_keep_each_recipient_of_the_same_post() {
     let app = crate::build(mock_builder(), crate::context()).unwrap();
     let inbox = app.state::<ChannelsLinks>();
-    let server = "https://south.example.test/prefix";
-    let user = "a".repeat(26);
-    let account = crate::sessions::Account::new(server, &user).unwrap();
-    let href = format!("{server}/garden/pl/{}", "b".repeat(26));
-    let url = Url::parse(&href).unwrap();
-    super::deliver(app.handle(), [url], Some(&account), || {});
+    let north = "https://chat.example.test";
+    let south = "https://chat.example.test/south";
+    let anna = "a".repeat(26);
+    let boris = "b".repeat(26);
+    let href = format!("{south}/garden/pl/{}", "p".repeat(26));
+    // The team path of one server may also be another installation. Only the recorded
+    // recipient can disambiguate a notification when parsing its link.
+    let north_href = format!("{north}/south/pl/{}", "p".repeat(26));
+    super::open_notification(app.handle(), north, "invalid", &north_href);
+    super::open_notification(app.handle(), north, &anna, &north_href);
+    super::open_notification(app.handle(), south, &boris, &href);
+
     let state = inbox.0.lock().unwrap();
-    let delivery = serde_json::to_value(state.links.front().unwrap()).unwrap();
+    let deliveries = serde_json::to_value(&state.links).unwrap();
     assert_eq!(
-        delivery,
-        json!({"id":"1","href":href,"recipient":{"serverUrl":server,"userId":user}})
+        deliveries,
+        json!([
+            {"id":"1","href":north_href,"recipient":{"serverUrl":north,"userId":anna}},
+            {"id":"2","href":href,"recipient":{"serverUrl":south,"userId":boris}}
+        ])
     );
 }

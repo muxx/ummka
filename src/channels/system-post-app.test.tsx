@@ -8029,7 +8029,48 @@ test("adding a favorite after a cross-team system reply link preserves the ancho
   expect(acks).toEqual([{ id: "favorite-link", row: reply.id, thread: true }]);
 });
 
-test("a Mac banner opens the post under the recorded login when the team path is another saved installation", async () => {
+test("a desktop banner received in another open account fetches the post only for its recipient", async () => {
+  const { account } = boot();
+  const readAnchor = account.readPostAnchor.getMockImplementation();
+  if (!readAnchor) throw Error("missing post fixture");
+  const peer = {
+    ...account,
+    rid: 10,
+    lifetime: new AbortController().signal,
+    readPostAnchor: vi.fn(readAnchor),
+  };
+  type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+  vi.mocked(openAccountRestConnection).mockImplementation(
+    async (server, id) => {
+      if (server === base && id === user)
+        return account as unknown as Connection;
+      if (server === nested && id === otherUser)
+        return peer as unknown as Connection;
+      throw Error("unexpected notification recipient");
+    },
+  );
+
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  expect(selected).toBe(base);
+  act(() => {
+    queue.push({
+      id: "peer-card",
+      href: href(root.id, nested),
+      recipient: { serverUrl: nested, userId: otherUser },
+    });
+    wake?.();
+  });
+  await waitFor(() =>
+    expect(acks).toEqual([{ id: "peer-card", row: root.id, thread: false }]),
+  );
+  expect(selected).toBe(nested);
+  expect(peer.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
+    root.id,
+    expect.anything(),
+  );
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+});
+test("a desktop banner opens the post under the recorded login when the team path is another saved installation", async () => {
   saved = [base, base + "/winter"];
   queue.push({
     id: "notification",
@@ -8045,7 +8086,7 @@ test("a Mac banner opens the post under the recorded login when the team path is
     expect.anything(),
   );
 });
-test("a Mac banner for a former login is rejected before fetching a post", async () => {
+test("a desktop banner for a former login is rejected before fetching a post", async () => {
   queue.push({
     id: "stale",
     href: href(root.id),

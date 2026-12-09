@@ -45,20 +45,7 @@ extern "C" fn open_post(server: *const c_char, user: *const c_char, href: *const
     let (Ok(server), Ok(user), Ok(href)) = values else {
         return;
     };
-    let Ok(owner) = crate::sessions::Account::new(server, user) else {
-        return;
-    };
-    let Ok(url) = tauri::Url::parse(href) else {
-        return;
-    };
-    crate::channels_links::deliver(app, [url], Some(&owner), || {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window
-                .unminimize()
-                .and_then(|()| window.show())
-                .and_then(|()| window.set_focus());
-        }
-    });
+    crate::channels_links::open_notification(app, server, user, href);
 }
 extern "C" fn complete(context: *mut c_void, ok: bool) {
     // Each native completion consumes exactly one sender, even if its IPC caller has gone.
