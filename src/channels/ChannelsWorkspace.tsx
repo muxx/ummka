@@ -59,7 +59,6 @@ import {
   unreadVisitTime,
   visibleSidebar,
 } from "../mattermost/sidebar-rows.ts";
-import type { TeamMemberAction } from "../mattermost/team-membership-write.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import {
   effectiveWorkspacePreferences,
@@ -216,6 +215,7 @@ import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
+import { teamMemberChecksFor } from "./team-member-checks.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import type { openThreadReplyWindow } from "./thread-reply-window.ts";
@@ -544,9 +544,6 @@ export function ChannelsWorkspace({
   const [accountOverlay, setAccountOverlay] = useState<AccountOverlay | null>(
     null,
   );
-  const [teamMemberChecks, setTeamMemberChecks] = useState<
-    ReadonlyMap<string, TeamMemberAction>
-  >(() => new Map());
   const [presenceAnnouncement, setPresenceAnnouncement] = useState<{
     rid: number;
     value: string;
@@ -6895,15 +6892,7 @@ export function ChannelsWorkspace({
             roles: permission("team", "manage_team_roles") === "allowed",
             removal: permission("team", "remove_user_from_team") === "allowed",
             groupConstrained: team.groupConstrained,
-            checks: teamMemberChecks,
-            remember(id, action) {
-              setTeamMemberChecks((current) => {
-                const next = new Map(current);
-                if (action) next.set(id, action);
-                else next.delete(id);
-                return next;
-              });
-            },
+            checks: teamMemberChecksFor(connection.lifetime, team.id),
           }}
           teamId={team.id}
           name={teamName}

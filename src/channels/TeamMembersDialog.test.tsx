@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import type { TeamMemberAction } from "../mattermost/team-membership-write.ts";
 import { TeamMembersDialog } from "./TeamMembersDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./workspace-dom.test-utils.ts";
@@ -219,20 +220,13 @@ function management(
     .mockResolvedValue({ kind: "applied" });
   const check = vi.fn<WorkspaceConnection["readTeamMemberState"]>();
   const viewer = "a".repeat(26);
-  const checks = new Map<
-    string,
-    NonNullable<Parameters<TeamManagement["remember"]>[1]>
-  >();
+  const checks = new Map<string, TeamMemberAction>();
   const api: TeamManagement = {
     account: { changeTeamMember: change, readTeamMemberState: check },
     viewer,
     roles: true,
     removal: true,
     checks,
-    remember(id, action) {
-      if (action) checks.set(id, action);
-      else checks.delete(id);
-    },
     ...grants,
   };
   return { api, change, check, viewer };

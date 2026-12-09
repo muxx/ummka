@@ -140,8 +140,10 @@ export function MemberActionDialog({
         else setStatus(t.notApplied);
         return;
       }
+      recovery?.remember(target);
       const result = await change(target, signal);
       signal.throwIfAborted();
+      if (result.kind !== "unconfirmed") recovery?.remember(undefined);
       if (result.kind === "applied")
         changed(
           target.kind === "remove",
@@ -150,7 +152,6 @@ export function MemberActionDialog({
       else if (result.kind === "ineligible") ineligible();
       else if (result.kind === "absent") departed();
       else if (result.kind === "unconfirmed") {
-        recovery?.remember(target);
         setHold(true);
         setStatus(t.unconfirmed);
       } else if (result.kind === "unauthorized") sessionIssue("unauthorized");
@@ -160,7 +161,8 @@ export function MemberActionDialog({
       const failure = workspaceFailure(error, "network");
       if (failure === "unauthorized" || failure === "session")
         sessionIssue(failure);
-      setStatus(hold ? t.unconfirmed : t.failed);
+      if (recovery) setHold(true);
+      setStatus(hold || recovery ? t.unconfirmed : t.failed);
     } finally {
       if (operation.current === controller) operation.current = null;
       if (!signal.aborted) setBusy(false);

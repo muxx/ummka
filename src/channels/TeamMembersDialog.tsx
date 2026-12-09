@@ -83,8 +83,7 @@ type TeamManagement = {
   roles: boolean;
   removal: boolean;
   groupConstrained?: boolean;
-  checks: ReadonlyMap<string, TeamMemberAction>;
-  remember: (userId: string, action?: TeamMemberAction) => void;
+  checks: Map<string, TeamMemberAction>;
 };
 
 function teamMemberActions(member: Member, management?: TeamManagement) {
@@ -375,8 +374,11 @@ export function TeamMembersDialog({
           recovery={{
             action: management.checks.get(selectedMember.profile.id),
             status: memberText.hidden,
-            remember: (action) =>
-              management.remember(selectedMember.profile.id, action),
+            remember(action) {
+              const { id } = selectedMember.profile;
+              if (action) management.checks.set(id, action);
+              else management.checks.delete(id);
+            },
           }}
           sessionIssue={sessionIssue}
         />
