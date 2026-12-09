@@ -224,7 +224,7 @@ fn single_account(mut ids: Vec<String>) -> Result<Option<String>, CredentialErro
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 struct ResetConsent {
     generation: [u8; 16],
-    verify: Box<dyn FnOnce() -> Result<(), CredentialError> + Send>,
+    verify: Box<dyn Fn() -> Result<(), CredentialError> + Send>,
 }
 
 pub struct LoginHistory {
@@ -260,7 +260,7 @@ impl LoginPublication {
 impl LoginHistory {
     pub(crate) fn reset(
         generation: [u8; 16],
-        verify: impl FnOnce() -> Result<(), CredentialError> + Send + 'static,
+        verify: impl Fn() -> Result<(), CredentialError> + Send + 'static,
     ) -> Self {
         Self {
             reset: Some(ResetConsent {
@@ -294,9 +294,14 @@ impl LoginHistory {
 
     pub(crate) fn check(
         &self,
-        observed: Result<bool, CredentialError>,
+        observe: impl FnOnce() -> Result<bool, CredentialError>,
     ) -> Result<bool, CredentialError> {
-        match (self.reset.as_ref(), observed) {
+        // Both stores hold the profile writer. Read the OS credential state after
+        // the HTTP response, since the OS can lock its collection independently.
+        if let Some(reset) = &self.reset {
+            (reset.verify)()?;
+        }
+        match (self.reset.as_ref(), observe()) {
             (None, result) => result,
             (Some(expected), Err(CredentialError::MissingHistoryCredential { generation }))
                 if generation == expected.generation =>
@@ -311,21 +316,18 @@ impl LoginHistory {
     }
 
     fn publish<T>(
-        mut self,
+        self,
         root: &std::path::Path,
         cache: &std::path::Path,
         account: &Account,
         save: impl FnOnce() -> Result<T, CredentialError>,
     ) -> Result<T, CredentialError> {
-        if let Some(reset) = self.reset.take() {
-            // The profile writer and the installation lock are already held here.
-            (reset.verify)()?;
-            self.claim_publication()?;
+        self.claim_publication()?;
+        if self.is_reset() {
             files::remove(root, cache, account)
                 .and_then(|()| save())
                 .map_err(|_| CredentialError::ResetIncomplete)
         } else {
-            self.claim_publication()?;
             save()
         }
     }

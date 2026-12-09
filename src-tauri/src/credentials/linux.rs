@@ -62,13 +62,15 @@ impl LinuxCredentialStore {
         write: impl FnOnce(keyring::Destination<'_>, [u8; 16]) -> Result<(), CredentialError>,
     ) -> Result<[u8; 16], CredentialError> {
         let _writer = self.writer()?;
-        let observed = super::has_login_for_save(
-            &self.root,
-            account,
-            || self.account_ids(account.installation()),
-            || self.keyring.ensure_searchable(),
-        );
-        history.check(observed)?;
+        let observe = || {
+            super::has_login_for_save(
+                &self.root,
+                account,
+                || self.account_ids(account.installation()),
+                || self.keyring.ensure_searchable(),
+            )
+        };
+        history.check(observe)?;
         let destination = self.keyring.destination(account)?;
         let previous = match &destination {
             keyring::Destination::Existing(item) => Some(item.get_secret()?),

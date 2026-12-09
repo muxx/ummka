@@ -140,13 +140,15 @@ impl CredentialStore for MacCredentialStore {
     ) -> Result<Option<[u8; 16]>, CredentialError> {
         let _guard = super::desktop_write_guard(&self.writer)?;
         let root = self.private_root()?;
-        let observed = super::has_login_for_save(
-            root,
-            account,
-            || self.account_ids(account.installation()),
-            || self.ensure_unlocked(),
-        );
-        let present = history.check(observed)?;
+        let observe = || {
+            super::has_login_for_save(
+                root,
+                account,
+                || self.account_ids(account.installation()),
+                || self.ensure_unlocked(),
+            )
+        };
+        let present = history.check(observe)?;
         history.publish(root, &self.cache, account, || {
             super::files::prepare_login(root, &self.cache, account, present)?;
             let service = self.service(account.installation());

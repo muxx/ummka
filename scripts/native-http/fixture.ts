@@ -145,6 +145,7 @@ export async function startFixture(
       "history-rejected",
       "history-old-out",
       "late-login",
+      "lock-during-verification",
       "password-quitting",
     ].map((name) => {
       const events = new EventEmitter();

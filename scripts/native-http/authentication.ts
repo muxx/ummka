@@ -40,6 +40,8 @@ export async function handleAuth(
         ].some((name) => auth === `Bearer fixture-grant-${name}`),
     );
     visits.push(`me-${auth.slice("Bearer fixture-grant-".length)}`);
+    if (auth === "Bearer fixture-grant-reset-locked")
+      await waitForGate("lock-during-verification");
     if (
       auth === "Bearer fixture-grant-browser-expired" ||
       (auth === "Bearer fixture-grant-reset-expired" &&
@@ -286,6 +288,7 @@ export function checkAuthVisits(visits: string[], android: boolean) {
           "me-reset-cancel",
           "logout-reset-cancel",
           "login-reset-locked",
+          "me-reset-locked",
           "logout-reset-locked",
           "login-reset-expired",
           "expire-waiting-reset",

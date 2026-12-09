@@ -101,17 +101,18 @@ pub(super) async fn check(client: &NativeAuthentication, base: &str, root: &Path
         else {
             return Err("missing native confirmation".into());
         };
-        if name == "reset-locked" {
-            refuse_write(root, true)?;
-        }
         let result = if name == "reset-expired" {
             expire_at_writer(client, root, base, attempt).await?
         } else {
-            attempt.resolve(&accounts, true).await
-        };
-        if name == "reset-locked" {
+            let accounts = accounts.clone();
+            let confirmation = tokio::spawn(async move { attempt.resolve(&accounts, true).await });
+            sign_out::control(client, base, "lock-during-verification", "received").await?;
+            refuse_write(root, true)?;
+            sign_out::control(client, base, "lock-during-verification", "release").await?;
+            let result = confirmation.await?;
             refuse_write(root, false)?;
-        }
+            result
+        };
         assert_eq!(
             result,
             Err(ResetError::Failed {

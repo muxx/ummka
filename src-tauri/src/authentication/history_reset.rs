@@ -231,16 +231,18 @@ impl NativeAuthentication {
     ) -> Result<Resolution, ResetError> {
         use crate::credentials::CredentialError;
         let grant = Arc::new(grant);
-        let mut username = None;
+        let (send_name, verified_name) = std::sync::mpsc::channel();
         let result = if let Some(sessions) = decision {
             let client = self.clone();
             let issued = grant.clone();
             let history = LoginHistory::reset(generation, move || {
-                // Storage invokes this on its blocking writer immediately before removal.
-                tauri::async_runtime::block_on(until_exit(client.verify_reset(&issued)))
-                    .and_then(Result::ok)
-                    .map(|_| ())
-                    .ok_or(CredentialError::ResetVerificationFailed)
+                // The profile writer is held across verification and the final Keyring check.
+                let username =
+                    tauri::async_runtime::block_on(until_exit(client.verify_reset(&issued)))
+                        .and_then(Result::ok)
+                        .ok_or(CredentialError::ResetVerificationFailed)?;
+                let _ = send_name.send(username);
+                Ok(())
             });
             match publish(&sessions, &grant, history).await {
                 Ok(()) => {
@@ -251,20 +253,15 @@ impl NativeAuthentication {
                 Err(
                     CredentialError::SessionUnavailable
                     | CredentialError::InstallationAccountConflict,
-                ) => match until_exit(self.verify_reset(&grant)).await {
+                ) => match until_exit(sessions.current_account_id(grant.account.installation()))
+                    .await
+                {
                     None => Ok(None),
-                    Some(Err(_)) => Err(Failure::Verify),
-                    Some(Ok(name)) => {
-                        username = name;
-                        match until_exit(sessions.current_account_id(grant.account.installation()))
-                            .await
-                        {
-                            None => Ok(None),
-                            Some(current) => current
-                                .map(|id| Some(id.as_deref() == Some(grant.account.user_id())))
-                                .map_err(|_| Failure::Storage),
-                        }
-                    }
+                    Some(Err(_)) => Err(Failure::Storage),
+                    Some(Ok(id)) => verified_name
+                        .try_recv()
+                        .map(|name| Some((id.as_deref() == Some(grant.account.user_id()), name)))
+                        .map_err(|_| Failure::Verify),
                 },
                 Err(CredentialError::ResetVerificationFailed) => Err(Failure::Verify),
                 Err(CredentialError::StorageUnavailable) => Err(Failure::Keyring),
@@ -276,7 +273,7 @@ impl NativeAuthentication {
         };
         let revocation_confirmed = self.revoke(&grant).await == Revocation::Confirmed;
         match result {
-            Ok(Some(same_user)) => Ok(Resolution::Superseded {
+            Ok(Some((same_user, username))) => Ok(Resolution::Superseded {
                 same_user,
                 username: username.filter(|_| same_user),
                 revocation_confirmed,
