@@ -1368,6 +1368,17 @@ test("team batch receipts allow each required member or error field to be null",
   }
 });
 
+test("the required email invite receipt error accepts explicit null", () => {
+  const receipt = ["components", "schemas", "EmailInviteWithError"];
+  assert.deepEqual(at(contract, [...receipt, "required"]), ["email", "error"]);
+  assert.deepEqual(at(contract, [...receipt, "properties", "error"]), {
+    oneOf: [
+      { $ref: "#/components/schemas/AppError" },
+      { type: "object", nullable: true, enum: [null] },
+    ],
+  });
+});
+
 test("retains the catalog operations, security and transitive models", () => {
   for (const { file, path, method } of catalog) {
     const key = [path, method.toLowerCase()];

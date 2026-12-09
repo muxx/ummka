@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { type Fields, object } from "./objects.ts";
+import { nullableReceiptField } from "./team-member-correction.ts";
 
 // Both handlers decode a MemberInvite and return per-address results in graceful mode.
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1419-L1530
@@ -56,6 +57,7 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
     ...graceful,
     required: true,
     schema: { type: "boolean", enum: [true] },
+    "x-typescript-boolean-literal": "true",
   });
   media.schema = {
     type: "object",
@@ -76,10 +78,6 @@ export const teamEmailInviteResult = {
   required: ["email", "error"],
   properties: {
     email: { type: "string" },
-    error: {
-      type: "object",
-      nullable: true,
-      allOf: [{ $ref: "#/components/schemas/AppError" }],
-    },
+    error: nullableReceiptField("AppError"),
   },
 };

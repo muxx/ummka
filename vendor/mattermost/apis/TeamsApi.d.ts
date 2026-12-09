@@ -42,7 +42,7 @@ export interface GetTeamsForUserRequest {
 }
 export interface InviteUsersToTeamOperationRequest {
     teamId: string;
-    graceful: boolean;
+    graceful: true;
     inviteUsersToTeamRequest: InviteUsersToTeamRequest;
 }
 export interface RemoveTeamMemberRequest {
