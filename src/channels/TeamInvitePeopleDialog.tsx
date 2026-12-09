@@ -211,6 +211,9 @@ export function TeamInvitePeopleDialog({
     (value) => value === "refused",
   ).length;
   const unknownMail = mailResults.size - acceptedMail - failedMail;
+  const mailMessage = mailResults.size
+    ? emailText.outcome(acceptedMail, failedMail, unknownMail)
+    : "";
   const link = useTeamInviteLink({
     account,
     teamId,
@@ -290,11 +293,19 @@ export function TeamInvitePeopleDialog({
   function dismiss() {
     if (working === "add" && pickedEmails.size) return;
     operation.current?.abort();
-    if (unknownMail || pending.size)
+    const mailFeedback =
+      working === "add" && mailMessage
+        ? mailMessage
+        : unknownMail
+          ? emailText.outstanding(unknownMail)
+          : "";
+    if (mailFeedback || pending.size)
       report(
         [
-          pending.size ? text.unknown(pending.size) : "",
-          unknownMail ? emailText.outstanding(unknownMail) : "",
+          pending.size
+            ? `${text.unknown(pending.size)}${mailFeedback ? "." : ""}`
+            : "",
+          mailFeedback,
         ]
           .filter(Boolean)
           .join(" "),
@@ -564,13 +575,15 @@ export function TeamInvitePeopleDialog({
         : text.sending;
   const messages = (
     working
-      ? [progress, disabledMessage]
+      ? [
+          progress,
+          disabledMessage,
+          working === "add" && pickedEmails.size ? "" : mailMessage,
+        ]
       : [
           receiptMessage,
           disabledMessage,
-          mailResults.size
-            ? emailText.outcome(acceptedMail, failedMail, unknownMail)
-            : "",
+          mailMessage,
           checkFailed ? text.checkFailed : "",
           countMessage,
         ]

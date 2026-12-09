@@ -925,6 +925,45 @@ test("a disabled email result survives a team switch during a mixed submission",
   await act(async () => finishMember({ kind: "unconfirmed" }));
 });
 
+test("announces the email receipt before and after closing during member addition", async () => {
+  const { open, account, report, opener } = show();
+  let finishMember!: (result: { kind: "unconfirmed" }) => void;
+  account.addTeamMembers.mockReturnValueOnce(
+    new Promise((resolve) => (finishMember = resolve)),
+  );
+  account.inviteTeamEmails.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([
+      ["lin@example.test", "accepted"],
+      ["mark@example.test", "refused"],
+    ]),
+  });
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  for (const address of ["lin@example.test", "mark@example.test"]) {
+    fireEvent.change(search, { target: { value: address } });
+    fireEvent.keyDown(search, { key: "Enter" });
+  }
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  const receipt = "Accepted: 1. Failed: 1. Unconfirmed: 0.";
+  const liveReceipt = await dialog.findByText(receipt);
+  expect(liveReceipt.closest('[role="status"]')?.textContent).toBe(
+    `Adding… ${receipt}`,
+  );
+
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog", { name: "Invite people" })).toBeNull();
+  expect(document.activeElement).toBe(opener);
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    `Unconfirmed: 1. ${receipt}`,
+    false,
+  );
+  await act(async () => finishMember({ kind: "unconfirmed" }));
+  expect(report).toHaveBeenCalledTimes(1);
+});
+
 test.each([true, false])(
   "checking membership respects the current selection after team policy changes (email selected: %s)",
   async (mailSelected) => {
