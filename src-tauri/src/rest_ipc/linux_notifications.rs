@@ -210,11 +210,43 @@ impl Center {
             .filter(|(_, card)| card.matches(filter))
             .map(|(key, _)| key.clone())
             .collect();
+        let mut result = Ok(());
         for (owner, id) in keys {
-            self.call(&owner, "CloseNotification", Some(&(id,).to_variant()), "()")?;
-            self.cards.remove(&(owner, id));
+            match self.close_card(&owner, id) {
+                Ok(()) => {
+                    self.cards.remove(&(owner, id));
+                }
+                Err(problem) => result = Err(problem),
+            }
         }
-        Ok(())
+        result
+    }
+
+    fn close_card(&self, owner: &str, id: u32) -> Result<()> {
+        match self.bus.call_sync(
+            Some(owner),
+            PATH,
+            SERVICE,
+            "CloseNotification",
+            Some(&(id,).to_variant()),
+            Some(glib::VariantTy::UNIT),
+            gio::DBusCallFlags::NO_AUTO_START,
+            -1,
+            gio::Cancellable::NONE,
+        ) {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                let name = crate::linux_launch::remote_error_name(&error);
+                match name.as_deref() {
+                    Some(
+                        "org.freedesktop.Notifications.Error.UnknownNotification"
+                        | "org.freedesktop.DBus.Error.NameHasNoOwner"
+                        | "org.freedesktop.DBus.Error.ServiceUnknown",
+                    ) => Ok(()),
+                    _ => Err("notification_service_unavailable"),
+                }
+            }
+        }
     }
 
     fn signal(
@@ -476,12 +508,24 @@ mod service_tests {
             assert_eq!(center.cards.len(), 2);
             assert!(center.cards.contains_key(&key));
         }
+        // A dismissed card's closed signal can already be queued behind a read sweep.
+        let mut earlier = notice();
+        earlier.post_id = "ffffffffffffffffffffffffff".into();
+        assert!(center.post(north.clone(), earlier).unwrap());
+        let stale = center
+            .cards
+            .iter()
+            .find(|(_, card)| card.account == north && card.post == POST)
+            .unwrap()
+            .0
+            .clone();
+        center.close_card(&stale.0, stale.1).unwrap();
         let mut filter: ClearFilter = serde_json::from_value(json!({
-            "server": north.installation(), "user": north.user_id(), "post": POST, "through": 25
+            "server": north.installation(), "user": north.user_id(), "through": 25
         }))
         .unwrap();
         center.clear(&filter).unwrap();
-        assert_eq!(center.cards.len(), 2);
+        assert_eq!(center.cards.len(), 3);
         filter.through = Some(30);
         center.clear(&filter).unwrap();
         assert_eq!(center.cards.len(), 1);

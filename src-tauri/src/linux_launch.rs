@@ -105,12 +105,7 @@ impl ProfileWindow {
 }
 
 fn owner_disappeared(error: &glib::Error) -> bool {
-    // gio 0.18 exposes the D-Bus error name through its C binding.
-    let name: Option<glib::GString> = unsafe {
-        from_glib_full(gio::ffi::g_dbus_error_get_remote_error(
-            error.to_glib_none().0,
-        ))
-    };
+    let name = remote_error_name(error);
     matches!(
         name.as_deref(),
         Some(
@@ -119,4 +114,13 @@ fn owner_disappeared(error: &glib::Error) -> bool {
                 | "org.freedesktop.DBus.Error.NoReply"
         )
     )
+}
+
+pub(crate) fn remote_error_name(error: &glib::Error) -> Option<glib::GString> {
+    // gio 0.18 exposes the D-Bus error name through its C binding.
+    unsafe {
+        from_glib_full(gio::ffi::g_dbus_error_get_remote_error(
+            error.to_glib_none().0,
+        ))
+    }
 }
