@@ -1,5 +1,6 @@
-import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "./account-directory-error.ts";
+import { temporaryHistoryFailure } from "./history-read-failure.ts";
 import type { LocalThreadWindow, ThreadWindowQuery } from "./local-history.ts";
 import { PostObservationSuperseded } from "./message-anchors.ts";
 import type { ThreadPageRequest } from "./thread-page.ts";
@@ -182,19 +183,7 @@ export function accountThreadHistorySync(
           if (jobs.get(key) !== job) continue;
           const transient =
             error instanceof PostObservationSuperseded ||
-            (error instanceof FetchError &&
-              ![
-                "cancelled",
-                "unknown_connection",
-                "session_unavailable",
-                "operation_denied",
-                "outside_installation",
-                "cleartext_denied",
-              ].includes(String(error.cause?.cause))) ||
-            (error instanceof ResponseError &&
-              (error.response.status === 408 ||
-                error.response.status === 429 ||
-                error.response.status >= 500));
+            temporaryHistoryFailure(error);
           if (job.fromVisit && transient && !job.signal.signal.aborted) {
             job.retryAt = Date.now() + job.backoff;
             job.backoff = Math.min(job.backoff * 2, 60000);
