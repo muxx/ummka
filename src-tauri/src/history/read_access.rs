@@ -30,7 +30,7 @@ impl super::AccountHistory {
             )?;
             let order = super::posts::reserve_observation(tx)?;
             for (channel, post, is_root) in deleted {
-                record_post_deletion(tx, channel, post, *is_root, order)?;
+                record_post_deletion(tx, channel, post, *is_root, order, order)?;
                 deny.execute(params![channel, post])?;
             }
             Ok(())
@@ -56,22 +56,23 @@ pub(super) fn record_post_deletion(
     post: &str,
     is_root: bool,
     order: i64,
+    confirmed: i64,
 ) -> rusqlite::Result<()> {
     if is_root {
         tx.prepare_cached(
-            "INSERT INTO history_post_deletion(channel_id,post_id,observation,is_root)
-            SELECT channel_id,id,?3,0 FROM history_post WHERE channel_id=?1 AND root_id=?2
-            ON CONFLICT(channel_id,post_id) DO NOTHING",
+            "INSERT INTO history_post_deletion(channel_id,post_id,observation,is_root,confirmed_at)
+            SELECT channel_id,id,?3,0,?4 FROM history_post WHERE channel_id=?1 AND root_id=?2
+            ON CONFLICT(channel_id,post_id) DO UPDATE SET confirmed_at=max(confirmed_at,excluded.confirmed_at)",
         )?
-        .execute(params![channel, post, order])?;
+        .execute(params![channel, post, order, confirmed])?;
     }
-    tx.prepare_cached("INSERT INTO history_post_deletion(channel_id,post_id,created,observation,is_root)
+    tx.prepare_cached("INSERT INTO history_post_deletion(channel_id,post_id,created,observation,is_root,confirmed_at)
         VALUES(?1,?2,coalesce(
             (SELECT create_at FROM history_post WHERE channel_id=?1 AND id=?2 AND root_id IS NULL),
-            (SELECT point_created FROM history_body_access WHERE channel_id=?1 AND post_id=?2 AND point_root_id IS NULL)),?3,?4)
+            (SELECT point_created FROM history_body_access WHERE channel_id=?1 AND post_id=?2 AND point_root_id IS NULL)),?3,?4,?5)
         ON CONFLICT(channel_id,post_id) DO UPDATE SET is_root=max(is_root,excluded.is_root),
-            observation=min(observation,excluded.observation),created=coalesce(created,excluded.created)")?
-        .execute(params![channel, post, order, is_root])?;
+            observation=min(observation,excluded.observation),confirmed_at=max(confirmed_at,excluded.confirmed_at),created=coalesce(created,excluded.created)")?
+        .execute(params![channel, post, order, is_root, confirmed])?;
     Ok(())
 }
 

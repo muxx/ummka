@@ -1025,7 +1025,13 @@ impl AccountHistory {
                         return Ok(PublishedPostWrite::Unavailable);
                     }
                 }
-                write_changes(tx, &load.history, std::slice::from_ref(change), false)?;
+                write_changes(
+                    tx,
+                    &load.history,
+                    std::slice::from_ref(change),
+                    false,
+                    target.root_id.is_none().then_some(target.id.as_str()),
+                )?;
                 match change {
                     PostChange::Save(_) => {
                         super::read_access::confirm_bodies(
@@ -1045,13 +1051,6 @@ impl AccountHistory {
                             ThreadSummary::invalidate_event(tx, channel, root)?
                                 .then(|| root.clone())
                         } else {
-                            super::read_access::record_post_deletion(
-                                tx,
-                                channel,
-                                &target.id,
-                                true,
-                                load.history.observation_order,
-                            )?;
                             // Even an unsaved editor needs a new revision after this deletion.
                             super::drafts::write_draft(
                                 tx,
@@ -1142,7 +1141,7 @@ impl AccountHistory {
             let current = known_post_channel(tx, &ticket.post_id)?;
             let current_root = current.as_ref().and_then(|post| post.root_id.as_deref());
             let target_changed = tx.prepare_cached(
-                "SELECT 1 FROM history_post_deletion WHERE channel_id=?1 AND post_id IN (?2,?3,?4) AND observation>?5
+                "SELECT 1 FROM history_post_deletion WHERE channel_id=?1 AND post_id IN (?2,?3,?4) AND confirmed_at>?5
                  UNION ALL SELECT 1 FROM history_body_access WHERE post_id IN (?2,?3,?4) AND denied_at>?5",
             )?.exists(params![channel, ticket.post_id, prior_root, current_root, order])?;
             if sidebar_disagrees
@@ -1604,7 +1603,7 @@ impl AccountHistory {
                     }
                     accepted.push(change);
                 }
-                write_changes(tx, &load, &accepted, false)?;
+                write_changes(tx, &load, &accepted, false, None)?;
                 super::read_access::confirm_bodies(tx, &accepted, load.observation_order)?;
                 let mut read = tx.prepare_cached(READ)?;
                 let mut confirmed = Vec::new();
@@ -1802,6 +1801,7 @@ fn write_page(
         load,
         accepted.iter().copied(),
         page.is_some_and(|p| p.collapsed_threads),
+        None,
     )?;
     if let Some(page) = page {
         super::read_access::confirm_bodies(tx, accepted.iter().copied(), load.observation_order)?;
@@ -1979,6 +1979,7 @@ fn write_changes<'a>(
     load: &ChannelPostLoad,
     changes: impl IntoIterator<Item = &'a PostChange>,
     collapsed: bool,
+    signed_root: Option<&str>,
 ) -> Result<(HashSet<String>, Option<CommittedReactions>), HistoryError> {
     let channel = load.channel_id.as_str();
     let mut previous = tx.prepare_cached(
@@ -2209,8 +2210,12 @@ fn write_changes<'a>(
             "UPDATE history_body_access SET point_at=NULL
              WHERE channel_id=?1 AND point_root_id=?2 AND point_at IS NOT NULL",
         )?;
+        // The server can apply a deletion after a later GET has already started.
+        // Fence the pending destination at commit, but preserve the request
+        // observation for ordering competing evidence about the readonly draft.
+        let confirmed = advance_deletion_revision(tx, channel)?;
         for &id in &removals {
-            let is_root = tx
+            let is_root = signed_root == Some(id) || tx
                 .prepare_cached(
                     "SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2 AND root_id IS NULL",
                 )?
@@ -2221,6 +2226,7 @@ fn write_changes<'a>(
                 id,
                 is_root,
                 load.observation_order,
+                confirmed,
             )?;
             removed.insert(id.to_owned());
             for affected_id in affected.query_map(params![channel, id], |r| r.get(0))? {
@@ -2234,7 +2240,6 @@ fn write_changes<'a>(
             forget_reply_points.execute(params![channel, id])?;
             super::confirmation::remove_confirmed(tx, channel, id)?;
         }
-        advance_deletion_revision(tx, channel)?;
     }
     Ok((removed, reaction_updates))
 }

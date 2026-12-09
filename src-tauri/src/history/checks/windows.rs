@@ -2821,11 +2821,11 @@ fn team_denials_and_agreeing_sidebar_reads_keep_request_order() -> Result<(), Hi
     store.observe_destination(newer, E.into(), true, Some((team.into(), false)))?;
     let departure = |store: &mut AccountHistory| {
         store.read(|tx| {
-            Ok(tx.query_row(
+            tx.query_row(
                 "SELECT observation FROM permalink_team_departure WHERE team_id=?1",
                 [team],
                 |row| row.get::<_, i64>(0),
-            )?)
+            )
         })
     };
     let stamp = departure(&mut store)?;
@@ -2869,11 +2869,11 @@ fn a_new_body_revision_retires_a_later_requests_stale_sort_key() -> Result<(), H
     apply(&mut store, &snapshot)?;
     let windows = |store: &mut AccountHistory| {
         store.read(|tx| {
-            Ok(tx.query_row(
+            tx.query_row(
                 "SELECT count(*) FROM thread_window WHERE root_id=?1",
                 [A],
                 |row| row.get::<_, i64>(0),
-            )?)
+            )
         })
     };
     assert_eq!(windows(&mut store)?, 1);
@@ -2918,6 +2918,73 @@ mod thread_evidence {
             batch.changes.push(PostChange::Save(post));
         }
         batch
+    }
+
+    #[test]
+    fn confirmed_api_deletions_order_pending_links_and_survive_offline_reads()
+    -> Result<(), HistoryError> {
+        use crate::history::{CachedPostRead, PublishedPostTarget, PublishedPostWrite};
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[(C, 30), (B, 10)]))?;
+        let target = |id: &str, root: Option<&str>| PublishedPostTarget {
+            id: id.into(),
+            channel_id: CHANNEL.into(),
+            user_id: ALICE.into(),
+            root_id: root.map(str::to_owned),
+        };
+        let remove = |id: &str| PostChange::Remove {
+            id: id.into(),
+            channel_id: CHANNEL.into(),
+        };
+        let delete_reply = db.begin_published_post_change(target(B, Some(A)))?;
+        assert!(matches!(
+            db.store_published_post_change(&delete_reply, &remove(B))?,
+            PublishedPostWrite::Removed { .. }
+        ));
+        drop(db);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        for position in [
+            json!({"kind":"around","postId":B}),
+            json!({"kind":"before","cursor":{"id":B,"createAt":10}}),
+            json!({"kind":"after","cursor":{"id":B,"createAt":10}}),
+        ] {
+            assert!(matches!(
+                read(&mut db, position, 3)?,
+                Slice::Unavailable {
+                    reason: Denial::Reply
+                }
+            ));
+        }
+        assert!(matches!(
+            read(&mut db, json!({"kind":"around","postId":D}), 3)?,
+            Slice::Missing
+        ));
+        assert!(matches!(
+            read(&mut db, json!({"kind":"around","postId":C}), 3)?,
+            Slice::Ready { .. }
+        ));
+        let delete_root = db.begin_published_post_change(target(A, None))?;
+        let pending_root = db.begin_cached_post_observation(A.into())?;
+        let pending_reply = db.begin_cached_post_observation(C.into())?;
+        let other = db.begin_cached_post_observation(E.into())?;
+        assert!(matches!(
+            db.store_published_post_change(&delete_root, &remove(A))?,
+            PublishedPostWrite::Removed { .. }
+        ));
+        for pending in [pending_root, pending_reply] {
+            assert!(matches!(
+                db.observe_destination(pending, CHANNEL.into(), true, Some((TEAM.into(), true)))?,
+                CachedPostRead::Superseded
+            ));
+        }
+        assert!(matches!(
+            db.observe_destination(other, CHANNEL.into(), true, Some((TEAM.into(), true)))?,
+            CachedPostRead::Uncached
+        ));
+        Ok(())
     }
 
     #[test]

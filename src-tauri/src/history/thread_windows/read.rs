@@ -248,7 +248,12 @@ impl Query {
             _ => None,
         };
         if let Some(id) = target
-            && (posts::channel_post_revoked(tx, channel, id, Some(root))?
+            && (tx
+                .prepare_cached(
+                    "SELECT 1 FROM history_post_deletion WHERE channel_id=?1 AND post_id=?2",
+                )?
+                .exists(params![channel, id])?
+                || posts::channel_post_revoked(tx, channel, id, Some(root))?
                 || read_access::known_hidden(tx, id)?)
         {
             return Ok(Slice::Unavailable {

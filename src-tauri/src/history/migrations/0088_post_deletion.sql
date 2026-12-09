@@ -5,5 +5,6 @@ CREATE TABLE history_post_deletion (
     is_root INTEGER NOT NULL CHECK (is_root IN (0,1)),
     created INTEGER CHECK (created > 0),
     observation INTEGER NOT NULL CHECK (observation > 0),
+    confirmed_at INTEGER NOT NULL CHECK (confirmed_at >= observation),
     PRIMARY KEY (channel_id,post_id)
 ) STRICT, WITHOUT ROWID;
