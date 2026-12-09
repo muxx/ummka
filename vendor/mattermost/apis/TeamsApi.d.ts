@@ -43,7 +43,7 @@ export interface GetTeamsForUserRequest {
 }
 export interface InviteGuestsToTeamOperationRequest {
     teamId: string;
-    graceful: boolean;
+    graceful: true;
     inviteGuestsToTeamRequest: InviteGuestsToTeamRequest;
 }
 export interface InviteUsersToTeamOperationRequest {

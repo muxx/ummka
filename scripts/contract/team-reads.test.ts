@@ -492,7 +492,9 @@ test("reads both DM decisions without treating an unavailable operation as a ref
 test("invites guests with fixed channels and decodes each signed result", async (t) => {
   const invited = "anna@example.test";
   const refused = "mark@blocked.example.test";
+  let requests = 0;
   const { base } = await listen(t, async (req, res) => {
+    requests++;
     assert.equal(req.method, "POST");
     assert.equal(
       req.url,
@@ -524,14 +526,20 @@ test("invites guests with fixed channels and decodes each signed result", async 
       accessToken: "synthetic-session",
     }),
   );
-  const rows = await api.inviteGuestsToTeam({
+  const request = {
     teamId,
-    graceful: true,
     inviteGuestsToTeamRequest: {
       emails: [invited, refused],
       channels: [channelId],
     },
-  });
+  };
+  await assert.rejects(
+    api.inviteGuestsToTeam({ ...request, graceful: false as unknown as true }),
+    RequiredError,
+  );
+  assert.equal(requests, 0);
+  const rows = await api.inviteGuestsToTeam({ ...request, graceful: true });
+  assert.equal(requests, 1);
   assert.equal(rows[0]?.email, invited);
   assert.equal(rows[0]?.error, null);
   assert.equal(rows[1]?.email, refused);

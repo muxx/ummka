@@ -336,6 +336,9 @@ export class TeamsApi extends runtime.BaseAPI {
             throw new runtime.RequiredError('inviteGuestsToTeamRequest', 'Required parameter "inviteGuestsToTeamRequest" was null or undefined when calling inviteGuestsToTeam().');
         }
         const queryParameters = {};
+        if (requestParameters['graceful'] !== true) {
+            throw new runtime.RequiredError('graceful', 'Parameter "graceful" must be true.');
+        }
         if (requestParameters['graceful'] != null) {
             queryParameters['graceful'] = requestParameters['graceful'];
         }
