@@ -396,19 +396,22 @@ async function displaySettings(host: HTMLElement) {
   return settings;
 }
 
-async function saveAvatarPresence(
+async function saveDisplayCheckbox(
   settings: Awaited<ReturnType<typeof displaySettings>>,
+  name: string,
   checked: boolean,
 ) {
   const toggle = await settings.findByRole<HTMLInputElement>("checkbox", {
-    name: postPresenceLabel,
+    name,
   });
   if (toggle.checked === checked)
-    throw Error("The avatar setting already had the requested value");
+    throw Error(
+      `The display setting “${name}” already had the requested value`,
+    );
   flushSync(() => fireEvent.click(toggle));
-  await settings.findByText(`Saved “${postPresenceLabel}”.`);
+  await settings.findByText(`Saved “${name}”.`);
   if (toggle.checked !== checked)
-    throw Error("The avatar presence setting was not saved");
+    throw Error(`The display setting “${name}” was not saved`);
   flushSync(() =>
     fireEvent.click(settings.getByRole("button", { name: "Close" })),
   );
@@ -418,7 +421,22 @@ export async function setAvatarPresence(host: HTMLElement, checked: boolean) {
   flushSync(() =>
     fireEvent.click(within(host).getByRole("button", { name: "Settings" })),
   );
-  await saveAvatarPresence(await displaySettings(host), checked);
+  await saveDisplayCheckbox(
+    await displaySettings(host),
+    postPresenceLabel,
+    checked,
+  );
+}
+
+export async function setClickToReply(host: HTMLElement, checked: boolean) {
+  flushSync(() =>
+    fireEvent.click(within(host).getByRole("button", { name: "Settings" })),
+  );
+  await saveDisplayCheckbox(
+    await displaySettings(host),
+    "Open threads by clicking a message",
+    checked,
+  );
 }
 
 export async function checkPostPresenceSetting(host: HTMLElement) {
@@ -534,7 +552,7 @@ export async function checkPostPresenceSetting(host: HTMLElement) {
   } finally {
     copy.style.removeProperty("display");
   }
-  await saveAvatarPresence(settings, false);
+  await saveDisplayCheckbox(settings, postPresenceLabel, false);
   await waitFor(() => {
     const current = authorAvatar();
     if (current.portrait.hasAttribute("data-presence"))

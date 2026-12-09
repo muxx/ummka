@@ -995,24 +995,238 @@ test("a later person trigger takes over after a channel, including after selecti
   typeAt(field, "See ~qa (@ali");
   expect(await screen.findByRole("option", { name: /@alice/ })).toBeTruthy();
 });
-test("a channel after punctuation stays completed as the caret advances", async () => {
+test("replacing a completed channel's separator with a comma keeps prose out of directory searches", async () => {
   const mentions = channelSource();
   render(<Editor mentions={mentions} />);
   const field = input();
   field.focus();
-  typeAt(field, "See:~диз—next", 8);
-  expect(
-    await screen.findByRole("option", { name: /~design-review/ }),
-  ).toBeTruthy();
+  typeAt(field, "Перейдём в ~диз");
   fireEvent.keyDown(field, { key: "Enter" });
-  expect(field.value).toBe("See:~design-review—next");
-  typeAt(field, field.value, "See:~design-review—".length);
+  expect(field.value).toBe("Перейдём в ~design-review ");
+
+  const address = field.value.trimEnd();
+  typeAt(field, field.value, address.indexOf("-review"));
   expect(screen.queryByRole("listbox")).toBeNull();
-  typeAt(field, field.value + " ~диз");
-  expect(
-    await screen.findByRole("option", { name: /~design-review/ }),
-  ).toBeTruthy();
+  typeAt(field, address);
+  typeAt(field, address + ",");
+  typeAt(field, address + ", там продолжим разговор");
+  expect(field.getAttribute("aria-describedby")).toBeNull();
+  expect(screen.queryByRole("listbox")).toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  expect(mentions.channels.search).not.toHaveBeenCalled();
+
+  typeAt(field, field.value + " ~qa");
+  await screen.findByRole("option", { name: /~qa/ });
+  await waitFor(() =>
+    expect(mentions.channels.search.mock.lastCall?.[1]).toBe("qa"),
+  );
 });
+test.each(["_", "-", "-ops"])(
+  "extending the selected slug by %s searches the new address",
+  async (extension) => {
+    const mentions = channelSource();
+    const address = "design-review" + extension;
+    mentions.channels.joined.push(channelRoom(49, address, "Second channel"));
+    render(<Editor mentions={mentions} />);
+    const field = input();
+    field.focus();
+    typeAt(field, "~диз");
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe("~design-review ");
+    for (const suffix of ["", " ", ", next"]) {
+      const caret = address.length + 1;
+      fireEvent.change(field, {
+        target: {
+          value: "~" + address + suffix,
+          selectionStart: caret,
+          selectionEnd: caret,
+        },
+      });
+      await screen.findByRole("option", { name: new RegExp(address) });
+      await waitFor(() =>
+        expect(mentions.channels.search.mock.lastCall?.[1]).toBe(address),
+      );
+    }
+  },
+);
+test.each(["—", "-"])(
+  "a channel before %s stays completed as the caret advances",
+  async (separator) => {
+    const mentions = channelSource();
+    render(<Editor mentions={mentions} />);
+    const field = input();
+    field.focus();
+    typeAt(field, `See:~диз${separator}next`, 8);
+    expect(
+      await screen.findByRole("option", { name: /~design-review/ }),
+    ).toBeTruthy();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe(`See:~design-review${separator}next`);
+    typeAt(field, field.value, `See:~design-review${separator}`.length);
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeAt(field, field.value + "word");
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    if (separator === "-") {
+      const prefix = "See:~design-review-ops";
+      fireEvent.change(field, {
+        target: {
+          value: prefix + "-nextword",
+          selectionStart: prefix.length,
+          selectionEnd: prefix.length,
+        },
+      });
+      await waitFor(() =>
+        expect(mentions.channels.search.mock.lastCall?.[1]).toBe(
+          "design-review-ops",
+        ),
+      );
+    }
+    typeAt(field, "See:~design-review- next steps");
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeAt(field, field.value + " ~диз");
+    expect(
+      await screen.findByRole("option", { name: /~design-review/ }),
+    ).toBeTruthy();
+  },
+);
+test.each([1, 2])(
+  "replacing a retained dash and moving across %i characters keeps the picker closed",
+  async (count) => {
+    const mentions = channelSource();
+    render(<Editor mentions={mentions} />);
+    const field = input();
+    field.focus();
+    typeAt(field, "~диз— next steps", 4);
+    fireEvent.keyDown(field, { key: "Enter" });
+    const slug = "~design-review";
+    expect(field.value).toBe(slug + "— next steps");
+    fireEvent.change(field, {
+      target: {
+        value: slug + "- next steps",
+        selectionStart: slug.length + count,
+        selectionEnd: slug.length + count,
+      },
+    });
+    typeAt(field, field.value, slug.length + 1);
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  },
+);
+test.each(["", "-"])(
+  "replacing the inserted space with '%s' joins the adjacent slug for lookup",
+  async (separator) => {
+    const mentions = channelSource();
+    render(<Editor mentions={mentions} />);
+    const field = input();
+    field.focus();
+    typeAt(field, "~диз");
+    fireEvent.keyDown(field, { key: "Enter" });
+    const slug = "~design-review";
+    typeAt(field, slug + " ops");
+    const joined = slug + separator + "ops";
+    fireEvent.change(field, {
+      target: {
+        value: joined,
+        selectionStart: slug.length + separator.length,
+        selectionEnd: slug.length + separator.length,
+      },
+    });
+    typeAt(field, field.value, field.value.length);
+    await waitFor(() =>
+      expect(mentions.channels.search.mock.lastCall?.[1]).toBe(joined.slice(1)),
+    );
+  },
+);
+test("consuming retained punctuation can start a slug edit, while a surviving dash stays a separator", async () => {
+  const mentions = channelSource();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  const slug = "~design-review";
+  typeAt(field, "~диз-- next steps", 4);
+  fireEvent.keyDown(field, { key: "Enter" });
+  fireEvent.change(field, {
+    target: {
+      value: slug + "- next steps",
+      selectionStart: slug.length,
+      selectionEnd: slug.length,
+    },
+  });
+  typeAt(field, field.value, slug.length + 1);
+  expect(field.getAttribute("aria-describedby")).toBeNull();
+  expect(screen.queryByRole("listbox")).toBeNull();
+  typeAt(field, "~диз,", 4);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe(slug + ",");
+  typeAt(field, slug + "-ops");
+  await waitFor(() =>
+    expect(mentions.channels.search.mock.lastCall?.[1]).toBe(
+      "design-review-ops",
+    ),
+  );
+});
+test.each([
+  ["ops", "-"],
+  ["", "_"],
+  ["", "-"],
+])(
+  "replacing a retained comma before '%s' with '%s' searches the resulting slug",
+  async (suffix, replacement) => {
+    const mentions = channelSource();
+    render(<Editor mentions={mentions} />);
+    const field = input();
+    field.focus();
+    typeAt(field, "~диз," + suffix, 4);
+    fireEvent.keyDown(field, { key: "Enter" });
+    const slug = "~design-review";
+    expect(field.value).toBe(slug + "," + suffix);
+    const joined = slug + replacement + suffix;
+    fireEvent.change(field, {
+      target: {
+        value: joined,
+        selectionStart: slug.length + 1,
+        selectionEnd: slug.length + 1,
+      },
+    });
+    typeAt(field, field.value, joined.length);
+    await waitFor(() =>
+      expect(mentions.channels.search.mock.lastCall?.[1]).toBe(joined.slice(1)),
+    );
+  },
+);
+test.each([
+  ["—", "-"],
+  ["— ", "-"],
+  ["—\u00a0", "-"],
+  ["— ", "-next steps"],
+])(
+  "restyling the dash %j with a paste of %j before adjacent prose keeps the selected link closed",
+  async (separator, pasted) => {
+    const mentions = channelSource();
+    render(<Editor mentions={mentions} />);
+    const field = input();
+    field.focus();
+    typeAt(field, "~диз" + separator + "next steps", 4);
+    fireEvent.keyDown(field, { key: "Enter" });
+    const slug = "~design-review";
+    expect(field.value).toBe(slug + separator + "next steps");
+    fireEvent.change(field, {
+      target: {
+        value: slug + "-next steps",
+        selectionStart: slug.length + pasted.length,
+        selectionEnd: slug.length + pasted.length,
+      },
+    });
+    typeAt(field, field.value, slug.length + 5);
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await settle();
+    expect(mentions.channels.search).not.toHaveBeenCalled();
+  },
+);
 test("stale signed matches disappear on term or permission changes; archives belong only to members", async () => {
   const mentions = channelSource();
   mentions.channels.archives = true;

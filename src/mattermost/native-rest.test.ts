@@ -2656,6 +2656,7 @@ test("opens a native account by installation and user ID", async () => {
     "hasCachedOriginal",
     "imageSources",
     "incomingTyping",
+    "inviteTeamEmails",
     "isPostSending",
     "isSavedPostPending",
     "lifetime",
@@ -5610,6 +5611,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
               EnableFileSearch: "false",
               ...(limit !== undefined && { MinimumHashtagLength: "5" }),
               EnableMobileFileUpload: mobile,
+              EnableEmailInvitations: mobile,
               MaxFileSize: limit,
               WebsocketURL: "",
               WebsocketSecurePort: "443",
@@ -5673,6 +5675,9 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
       ).resolves.toBe(true);
       const { server } = await account.readWorkspaceSettings();
       expect(server?.minimumHashtagLength).toBe(bytes === undefined ? 3 : 5);
+      expect(server?.emailInvitationsEnabled).toBe(
+        flag === "true" ? true : undefined,
+      );
       const kind = !bytes
         ? "unknown"
         : platform === "android" && flag === "false"
@@ -6384,61 +6389,86 @@ test("switching the signed account off cancels the scoped team candidate read an
   }
 });
 
-test("caller cancellation releases one dispatched signed team addition", async () => {
-  const teamId = "t".repeat(26);
-  const userId = "a".repeat(26);
-  const base = "https://chat.example.test/team";
-  const caller = new AbortController();
-  const reason = new Error("team addition dismissed");
-  let release!: (response: unknown) => void;
-  const held = new Promise((resolve) => {
-    release = resolve;
-  });
-  ipc.mockImplementation(async (command) => {
-    switch (command) {
-      case "open_rest_connection":
-        return 9;
-      case "prepare_rest_request":
-        return 27;
-      case "send_rest_request":
-        return held;
-      case "cancel_rest_request":
-      case "close_rest_connection":
-        return;
-      default:
-        throw Error(command);
-    }
-  });
-  const account = await openAccountRestConnection(base, "v".repeat(26));
-  const pending = account.addTeamMembers(teamId, [userId], caller.signal);
-  void pending.catch(() => {});
-  try {
-    await vi.waitFor(() =>
-      expect(ipc).toHaveBeenCalledWith(
-        "send_rest_request",
-        expect.objectContaining({
+test.each([
+  ["caller", "member addition"],
+  ["caller", "email invitation"],
+  ["account closure", "email invitation"],
+  ["account closure without a caller signal", "email invitation"],
+] as const)(
+  "%s cancels one dispatched signed team %s",
+  async (action, kind) => {
+    const teamId = "t".repeat(26);
+    const userId = "a".repeat(26);
+    const base = "https://chat.example.test/team";
+    const caller = new AbortController();
+    const reason = new Error("team invitation dismissed");
+    let release!: (response: unknown) => void;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    ipc.mockImplementation(async (command) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 9;
+        case "prepare_rest_request":
+          return 27;
+        case "send_rest_request":
+          return held;
+        case "cancel_rest_request":
+        case "close_rest_connection":
+          return;
+        default:
+          throw Error(command);
+      }
+    });
+    const account = await openAccountRestConnection(base, "v".repeat(26));
+    const pending =
+      kind === "member addition"
+        ? account.addTeamMembers(teamId, [userId], caller.signal)
+        : account.inviteTeamEmails(
+            teamId,
+            ["anna@example.test"],
+            action === "account closure without a caller signal"
+              ? undefined
+              : caller.signal,
+          );
+    const route = kind === "member addition" ? "members/batch" : "invite/email";
+    void pending.catch(() => {});
+    try {
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith(
+          "send_rest_request",
+          expect.objectContaining({
+            exchange: 27,
+            method: "POST",
+            url: `${base}/api/v4/teams/${teamId}/${route}?graceful=true`,
+          }),
+        ),
+      );
+      if (action === "caller") caller.abort(reason);
+      else await account.close();
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+          connection: 9,
           exchange: 27,
-          method: "POST",
-          url: `${base}/api/v4/teams/${teamId}/members/batch?graceful=true`,
         }),
-      ),
-    );
-    caller.abort(reason);
-    await vi.waitFor(() =>
-      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
-        connection: 9,
-        exchange: 27,
-      }),
-    );
-    await expect(pending).rejects.toBe(reason);
-    expect(
-      ipc.mock.calls.filter(([command]) => command === "send_rest_request"),
-    ).toHaveLength(1);
-  } finally {
-    release({ status: 201, headers: [], hasBody: false });
-    await account.close();
-  }
-});
+      );
+      await expect(pending).rejects.toBe(
+        action === "caller" ? reason : "cancelled",
+      );
+      expect(
+        ipc.mock.calls.filter(([command]) => command === "send_rest_request"),
+      ).toHaveLength(1);
+    } finally {
+      release({
+        status: kind === "member addition" ? 201 : 200,
+        headers: [],
+        hasBody: false,
+      });
+      await account.close();
+    }
+  },
+);
 
 test("closing an account aborts a pending private roster before the next request", async () => {
   ipc.mockResolvedValueOnce(45);

@@ -4859,6 +4859,10 @@ test.each([false, true])(
     if (!display) throw Error("Missing Display");
     fireEvent.click(display);
     await dialog.findByText("People and time");
+    const clickToReply = dialog.queryByRole<HTMLInputElement>("checkbox", {
+      name: "Open threads by clicking a message",
+    });
+    expect(clickToReply?.checked).toBe(isMobile ? undefined : true);
     expect(Boolean(dialog.queryByRole("button", { name: /^Images / }))).toBe(
       !isMobile,
     );
@@ -4873,6 +4877,99 @@ test.each([false, true])(
     ).toBe(linkPreviewsEnabled);
   },
 );
+
+test("the saved click-to-reply preference applies to the desktop message gesture", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Click settings message");
+  const settings = await account.readWorkspaceSettings();
+  const set = (clickToReply: boolean) =>
+    account.readWorkspaceSettings.mockResolvedValue({
+      ...settings,
+      preferences: {
+        ...settings.preferences,
+        display: { ...settings.preferences.display, clickToReply },
+      },
+    });
+  const write = vi.fn(async (setting: { value: boolean }) => {
+    set(setting.value);
+    return true;
+  });
+  Object.assign(account, { updateAccountDisplaySetting: write });
+  if (isMobile) set(false);
+  await openSyntheticDesign();
+  const message = () => screen.getByText("Click settings message");
+  await screen.findByText("Click settings message");
+  const open = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Display" }) ??
+        dialog.getByRole("button", { name: "Display" }),
+    );
+    return dialog;
+  };
+  const name = "Open threads by clicking a message";
+  const closeThread = () =>
+    screen.queryByRole("button", { name: "Close thread" });
+  async function tap(target: HTMLElement) {
+    const hit = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    Object.defineProperty(document, "elementFromPoint", {
+      value: () => target,
+      configurable: true,
+    });
+    try {
+      await userEvent.setup().pointer({ keys: "[TouchA]", target });
+    } finally {
+      if (hit) Object.defineProperty(document, "elementFromPoint", hit);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  }
+  const dialog = await open();
+  if (isMobile) {
+    expect(dialog.queryByRole("checkbox", { name })).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    await tap(message());
+    await screen.findByRole("button", { name: "Close thread" });
+    expect(write).not.toHaveBeenCalled();
+    return;
+  }
+  const toggle = dialog.getByRole<HTMLInputElement>("checkbox", { name });
+  expect(toggle.checked).toBe(true);
+  fireEvent.click(toggle);
+  await dialog.findByText(`Saved “${name}”.`);
+  expect(write).toHaveBeenLastCalledWith(
+    { kind: "clickToReply", value: false },
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  fireEvent.click(message(), { detail: 1 });
+  expect(closeThread()).toBeNull();
+  await tap(message());
+  expect(closeThread()).toBeNull();
+  const row = message().closest("article");
+  if (!row) throw Error("Missing message row");
+  const replyButton = within(row).getByRole("button", { name: /Open thread/ });
+  replyButton.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  fireEvent.click(await screen.findByRole("button", { name: "Close thread" }));
+
+  const reopened = await open();
+  const saved = reopened.getByRole<HTMLInputElement>("checkbox", { name });
+  expect(saved.checked).toBe(false);
+  fireEvent.click(saved);
+  await reopened.findByText(`Saved “${name}”.`);
+  expect(write).toHaveBeenLastCalledWith(
+    { kind: "clickToReply", value: true },
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(reopened.getByRole("button", { name: "Close" }));
+  fireEvent.click(message(), { detail: 1 });
+  await screen.findByRole("button", { name: "Close thread" });
+});
 
 test.each([
   "refusal",
