@@ -49,13 +49,18 @@
   font-weight: 600;
 }
 .team-invite-link-details {
-  min-block-size: 76px;
+  block-size: 76px;
+  overflow: auto;
 }
 .team-invite-link-details .panel-state {
   min-block-size: 0;
   align-items: flex-start;
   padding: 0;
   text-align: start;
+}
+.team-invite-link-dialog[data-platform] .panel-state .panel-state__action {
+  min-inline-size: 44px;
+  min-block-size: 44px;
 }
 .team-invite-link-address {
   margin: 0;

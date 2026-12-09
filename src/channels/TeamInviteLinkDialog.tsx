@@ -83,6 +83,7 @@ export function TeamInviteLinkDialog({
   const text = teamInviteCopy[language];
   const title = useId();
   const teamLabel = useId();
+  const linkLabel = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const copy = useRef<HTMLButtonElement>(null);
@@ -217,8 +218,12 @@ export function TeamInviteLinkDialog({
       }
     >
       <div className="modal-scroll team-invite-link-content">
-        <h3>{text.link}</h3>
-        <div className="team-invite-link-details">
+        <h3 id={linkLabel}>{text.link}</h3>
+        <section
+          className="team-invite-link-details"
+          aria-labelledby={linkLabel}
+          tabIndex={url ? 0 : undefined}
+        >
           {shown.kind === "ready" ? (
             <p dir="ltr" className="team-invite-link-address">
               {shown.url}
@@ -249,7 +254,7 @@ export function TeamInviteLinkDialog({
               }
             />
           )}
-        </div>
+        </section>
         <p
           className="team-invite-link-feedback"
           role="status"
