@@ -111,8 +111,33 @@ test("keeps fetched matches visible and disabled while offline", async () => {
   expect(account.searchTeamMemberCandidates).toHaveBeenCalledOnce();
 });
 
+test("retries a failed refresh with the original query after reconnecting", async () => {
+  const { open, account } = show();
+  account.searchTeamMemberCandidates
+    .mockResolvedValueOnce([anna, mark])
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce([anna]);
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  await dialog.findByRole("checkbox", { name: /Mark/ });
+  dialog.setOnline(false);
+  dialog.setOnline(true);
+  const retry = await dialog.findByRole("button", { name: "Try again" });
+  expect(dialog.getByRole("checkbox", { name: /Mark/ })).toBeTruthy();
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(dialog.queryByRole("checkbox", { name: /Mark/ })).toBeNull(),
+  );
+  expect(
+    account.searchTeamMemberCandidates.mock.calls.map(([, term]) => term),
+  ).toEqual(["a", "a", "a"]);
+});
+
 test("the picker preserves partial outcomes and retries only the reselected member", async () => {
   const { open, account, report, opener } = show();
+  account.searchTeamMemberCandidates.mockImplementation(async (_team, term) =>
+    [anna, mark].filter((profile) => profile.username === term),
+  );
   account.addTeamMembers
     .mockResolvedValueOnce({
       kind: "results",
@@ -135,10 +160,10 @@ test("the picker preserves partial outcomes and retries only the reselected memb
   expect(account.searchTeamMemberCandidates).not.toHaveBeenCalled();
   expect(account.readTeamInviteLink).not.toHaveBeenCalled();
   const search = dialog.getByRole("searchbox", { name: "Find people" });
-  fireEvent.change(search, { target: { value: "a" } });
+  fireEvent.change(search, { target: { value: "mark" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Mark/ }));
+  fireEvent.change(search, { target: { value: "anna" } });
   fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
-  fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
-  fireEvent.change(search, { target: { value: "" } });
   const action = dialog.getByRole("button", { name: "Add" });
   fireEvent.click(action);
   await dialog.findByText("Added: 1. Couldn’t add: 1.");
@@ -157,7 +182,7 @@ test("the picker preserves partial outcomes and retries only the reselected memb
   expect(
     account.addTeamMembers.mock.calls.map(([team, users]) => [team, users]),
   ).toEqual([
-    [teamId, [anna.id, mark.id]],
+    [teamId, [mark.id, anna.id]],
     [teamId, [mark.id]],
   ]);
 });
@@ -262,6 +287,30 @@ test("Back between membership checks keeps every pending recipient for reopening
   expect(
     account.readTeamMemberState.mock.calls.map(([address]) => address.userId),
   ).toEqual([anna.id, mark.id, anna.id, mark.id]);
+});
+
+test("a failed membership read leaves only that recipient pending", async () => {
+  const { open, account, report } = show();
+  account.addTeamMembers.mockResolvedValue({ kind: "unconfirmed" });
+  account.readTeamMemberState
+    .mockRejectedValueOnce(new Error("read disconnected"))
+    .mockResolvedValue({ kind: "member", admin: false, guest: false });
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+  await dialog.findByText("Unconfirmed: 1");
+  expect(
+    dialog.getByRole("checkbox", { name: /Mark.*In the team/ }),
+  ).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Check" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(
+    account.readTeamMemberState.mock.calls.map(([address]) => address.userId),
+  ).toEqual([anna.id, mark.id, anna.id]);
+  expect(report).toHaveBeenCalledExactlyOnceWith("Added to the team: 2", true);
 });
 
 test("closing the signed account during Check cannot report a partial result as success", async () => {

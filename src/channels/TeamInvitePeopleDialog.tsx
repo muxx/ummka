@@ -33,6 +33,7 @@ import { useChannelListPages } from "./use-channel-list-pages.ts";
 import { useTeamInviteLink } from "./use-team-invite-link.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
+import "./context-panel.css";
 import "./team-invite-people-dialog.css";
 
 const invitePeopleCopy = {
@@ -268,17 +269,23 @@ export function TeamInvitePeopleDialog({
           member: boolean;
         }[] = [];
         for (const [userId, profile] of recipients) {
-          const observed = await account.readTeamMemberState(
-            { teamId, userId },
-            signal,
-          );
-          signal.throwIfAborted();
-          if (observed.kind !== "hidden")
-            verified.push({
-              userId,
-              profile,
-              member: observed.kind === "member",
-            });
+          try {
+            const observed = await account.readTeamMemberState(
+              { teamId, userId },
+              signal,
+            );
+            signal.throwIfAborted();
+            if (observed.kind !== "hidden")
+              verified.push({
+                userId,
+                profile,
+                member: observed.kind === "member",
+              });
+          } catch (error) {
+            signal.throwIfAborted();
+            const issue = workspaceFailure(error, "network");
+            if (issue === "session" || issue === "unauthorized") throw error;
+          }
         }
         for (const { userId, profile, member } of verified) {
           pending.delete(userId);
@@ -338,13 +345,7 @@ export function TeamInvitePeopleDialog({
       ? reading.rows.map((profile) => [profile.id, profile] as const)
       : []),
     ...selected,
-    ...[...submitted].filter(
-      ([, profile]) =>
-        !term ||
-        `${teammateName(profile, nameFormat)} ${profile.username}`
-          .toLowerCase()
-          .includes(term.toLowerCase()),
-    ),
+    ...submitted,
     ...pending,
   ]);
   const added = [...outcomes.values()].filter(
@@ -483,6 +484,11 @@ export function TeamInvitePeopleDialog({
         className="modal-scroll recipient-picker__results"
         aria-busy={controls.loading || undefined}
       >
+        {canAdd && online && controls.headerStatus && (
+          <div className="context-panel-header__status">
+            {controls.headerStatus}
+          </div>
+        )}
         {canAdd && online && controls.top}
         {[...rows].map(([userId, profile]) => {
           const person = teammateName(profile, nameFormat);
