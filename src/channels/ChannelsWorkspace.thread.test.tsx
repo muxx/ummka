@@ -1010,6 +1010,66 @@ function mount(
   };
 }
 
+test("updates an addressed reply in place and opens a new window for a different reply", async () => {
+  const account = mount(true);
+  await screen.findByText(root.message);
+  const earlier = {
+    ...reply,
+    id: "a".repeat(26),
+    createAt: 180,
+    message: "Earlier reply",
+  };
+  const later = {
+    ...reply,
+    id: "b".repeat(26),
+    createAt: 220,
+    message: "Later reply",
+  };
+  const open = vi.spyOn(threadReplies, "openThreadReplyWindow");
+  account.readThreadPage.mockImplementation(async ({ direction }) => ({
+    ...page,
+    replies: direction === "up" ? [earlier] : [later],
+  }));
+  function address(post: typeof reply, requestId: number) {
+    account.setPosition({
+      request: {
+        kind: "focus",
+        requestId,
+        rid: account.rid,
+        teamId: team.id,
+        post: { ...post, messageSource: null },
+      },
+      membership: "",
+    });
+  }
+  address(reply, 1);
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const before = await thread.findByText(earlier.message);
+  const after = await thread.findByText(later.message);
+  expect(open).toHaveBeenCalledTimes(1);
+  account.readThreadPage.mockClear();
+
+  await act(async () => account.deliverReaction(reply.id, [], "41"));
+  await act(async () =>
+    account.deliverReaction(
+      reply.id,
+      [fixtureReaction(reply.id, "wave", foreign)],
+      "42",
+    ),
+  );
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+  expect(thread.getByRole("img", { name: /^Reaction wave, 1/ })).toBeTruthy();
+  expect(thread.getByText(earlier.message)).toBe(before);
+  expect(thread.getByText(later.message)).toBe(after);
+
+  address(later, 2);
+  await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+  expect(open.mock.lastCall?.[2]).toMatchObject({ id: later.id });
+});
+
 test("keeps the Saved reminder while the return bar moves to the thread", async () => {
   const account = mount(true);
   await screen.findByText(root.message);

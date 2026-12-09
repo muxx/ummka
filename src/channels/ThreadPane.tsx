@@ -246,8 +246,6 @@ export function ThreadPane(props: Props) {
   const registerWindow = props.readingWindow?.register;
   const park = props.readingWindow?.park;
   const removedRoot = "deleted" in post ? post : undefined;
-  const published = "deleted" in post ? undefined : post;
-  const preview = published?.rootId === null ? published : undefined;
   const feed = useRef<ThreadFeed>(null);
   const composer = useRef<HTMLDivElement>(null);
   const focus = useRef<ThreadReadingPlace["focus"]>(undefined);
@@ -270,11 +268,14 @@ export function ThreadPane(props: Props) {
     eventReader,
   );
   const [opening, setOpening] = useState<{
+    post: Props["post"];
     retained?: ParkedThreadWindow;
     lastViewedAt?: number;
   }>();
   useLayoutEffect(() => {
-    if (opening) return;
+    // The pane is keyed by its address. Deletion changes how that address
+    // opens, while new versions of a published post belong to the same reader.
+    if (opening && "deleted" in opening.post === "deleted" in post) return;
     const window =
       selectedWindow ??
       (!prepared && !removedRoot ? take?.(post.channelId, rootId) : undefined);
@@ -284,6 +285,7 @@ export function ThreadPane(props: Props) {
         ? window
         : undefined;
     setOpening({
+      post,
       retained,
       lastViewedAt:
         retained && !retained.replies.resumeFromMark
@@ -302,8 +304,10 @@ export function ThreadPane(props: Props) {
   ]);
   useLayoutEffect(() => {
     if (!opening) return;
-    const { retained, lastViewedAt } = opening;
-    const scope = { channelId: post.channelId, rootId, collapsedThreads };
+    const { post: initialPost, retained, lastViewedAt } = opening;
+    const { channelId } = initialPost;
+    const published = "deleted" in initialPost ? undefined : initialPost;
+    const scope = { channelId, rootId, collapsedThreads };
     let reader =
       prepared ??
       openThreadReplyWindow(
@@ -314,16 +318,16 @@ export function ThreadPane(props: Props) {
           : lastViewedAt !== undefined
             ? { lastViewedAt, userId }
             : undefined,
-        preview,
+        published?.rootId === null ? published : undefined,
         retained?.replies,
-        removedRoot,
+        "deleted" in initialPost ? initialPost : undefined,
       );
     const follow = (current: Reader) =>
       collapsedThreads
         ? openThreadFollowControl(
             connection,
             teamId,
-            post.channelId,
+            channelId,
             rootId,
             current,
             confirmFollowing,
@@ -333,13 +337,13 @@ export function ThreadPane(props: Props) {
     setSession({ reader, following, retained });
     eventReader.current = { reader, following };
     const unsubscribe = connection.subscribeToChannelHistory(
-      post.channelId,
+      channelId,
       (_source, changes, _order, _dispatch, reaction, access) => {
         if (connection.lifetime.aborted) return;
         for (const restriction of access ?? [])
           reader.restrictHistory(restriction);
         const restored = changes && reader.restoredWindow(changes);
-        if (restored && !historyByChannel?.get(post.channelId)?.revoked) {
+        if (restored && !historyByChannel?.get(channelId)?.revoked) {
           following?.close();
           if (reader !== prepared) reader.close();
           reader = openThreadReplyWindow(
@@ -384,7 +388,6 @@ export function ThreadPane(props: Props) {
     };
   }, [
     connection,
-    post,
     collapsedThreads,
     opening,
     rootId,
@@ -393,9 +396,6 @@ export function ThreadPane(props: Props) {
     teamId,
     confirmFollowing,
     eventReader,
-    preview,
-    published,
-    removedRoot,
     registerWindow,
     park,
     historyByChannel,
@@ -808,10 +808,11 @@ function ThreadContent({
     if (inaccessible === "limited" || inaccessible === "forbidden")
       onUnavailable?.(inaccessible);
   }, [sessionIssue, inaccessible, onUnavailable]);
+  const { channelId, rootId: parentId } = post;
   useEffect(() => {
-    if (!post.rootId || inaccessible || state.root) return;
+    if (!parentId || inaccessible || state.root) return;
     let active = true;
-    void connection.readSavedPost(post.channelId, post.rootId).then(
+    void connection.readSavedPost(channelId, parentId).then(
       (row) => {
         if (active) setSavedRoot(row);
       },
@@ -822,7 +823,7 @@ function ThreadContent({
     return () => {
       active = false;
     };
-  }, [connection, post, inaccessible, state.root]);
+  }, [connection, channelId, parentId, inaccessible, state.root]);
   const root =
     !inaccessible &&
     candidate?.channelId === post.channelId &&
