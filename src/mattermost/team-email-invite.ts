@@ -7,7 +7,7 @@ function teamInviteEmail(value: string) {
   return /^[^\s@<>]+@[^\s@<>]+$/u.test(email) ? email : null;
 }
 
-type EmailResult = "sent" | "refused" | "unconfirmed";
+type EmailResult = "accepted" | "refused" | "unconfirmed";
 
 export async function inviteTeamEmails(
   teams: TeamsApi,
@@ -52,9 +52,10 @@ export async function inviteTeamEmails(
       const denied =
         code === "api.team.invite_members.invalid_email.app_error" ||
         code === "api.team.invite_members.account_deactivated.app_error";
+      // A null error is an acceptance receipt even when SMTP was skipped.
       results.set(
         email,
-        row.error === null ? "sent" : denied ? "refused" : "unconfirmed",
+        row.error === null ? "accepted" : denied ? "refused" : "unconfirmed",
       );
     }
     return { kind: "results", results } as const;

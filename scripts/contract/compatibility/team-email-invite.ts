@@ -97,21 +97,23 @@ export async function checkTeamEmailInvite(
     assert.deepEqual(result, {
       kind: "results",
       results: new Map([
-        [goodAddress, "sent"],
+        [goodAddress, "accepted"],
         [rejectedAddress, "refused"],
       ]),
     });
     assert.deepEqual(await recipients(), [...before, goodAddress]);
 
     const skippedAddress = "team-invite-token-failure@example.test";
-    const skipped = await users.inviteUsersToTeamRaw({
-      ...request,
-      inviteUsersToTeamRequest: { emails: [skippedAddress] },
+    const skipped = await inviteTeamEmails(
+      users,
+      teamId,
+      [skippedAddress],
+      signal,
+    );
+    assert.deepEqual(skipped, {
+      kind: "results",
+      results: new Map([[skippedAddress, "accepted"]]),
     });
-    assert.equal(skipped.raw.status, 200);
-    assert.deepEqual(await skipped.value(), [
-      { email: skippedAddress, error: null },
-    ]);
     assert.deepEqual(await recipients(), [...before, goodAddress]);
 
     const acceptedBySmtp = "team-invite-smtp-accepted@example.test";

@@ -40,7 +40,7 @@ test("correlates mixed invitation receipts by address through one signed request
   ).resolves.toEqual({
     kind: "results",
     results: new Map([
-      [good, "sent"],
+      [good, "accepted"],
       [rejected, "refused"],
     ]),
   });
