@@ -1033,11 +1033,20 @@ test.each(["_", "-", "-ops"])(
     typeAt(field, "~диз");
     fireEvent.keyDown(field, { key: "Enter" });
     expect(field.value).toBe("~design-review ");
-    typeAt(field, "~" + address);
-    await screen.findByRole("option", { name: new RegExp(address) });
-    await waitFor(() =>
-      expect(mentions.channels.search.mock.lastCall?.[1]).toBe(address),
-    );
+    for (const suffix of ["", " ", ", next"]) {
+      const caret = address.length + 1;
+      fireEvent.change(field, {
+        target: {
+          value: "~" + address + suffix,
+          selectionStart: caret,
+          selectionEnd: caret,
+        },
+      });
+      await screen.findByRole("option", { name: new RegExp(address) });
+      await waitFor(() =>
+        expect(mentions.channels.search.mock.lastCall?.[1]).toBe(address),
+      );
+    }
   },
 );
 test.each(["—", "-"])(

@@ -105,6 +105,10 @@ function fieldInput(field: HTMLTextAreaElement): Input {
   };
 }
 
+function channelSlugSuffix(value: string, end: number) {
+  return /^[a-z0-9_-]+/i.exec(value.slice(end))?.[0] ?? "";
+}
+
 // /invite parses space-separated arguments. Match only a username argument at the caret.
 function inviteRecipient(
   before: string,
@@ -168,7 +172,7 @@ export function useComposerSuggestions({
   const [pickedMention, setPickedMention] = useState<{
     from: number;
     text: string;
-    separator: string;
+    channelSuffix?: string;
   } | null>(null);
   const current = useRef<Input | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -244,16 +248,18 @@ export function useComposerSuggestions({
       eligible.message.startsWith(pickedMention.text, term.from)
     ) {
       const end = term.from + pickedMention.text.length;
-      const extension = eligible.message.slice(end, eligible.start);
-      // Search an edited address only while the caret is in its new slug characters.
-      if (
-        channel
-          ? eligible.message.charAt(end) === pickedMention.separator ||
-            !/^[a-z0-9_-]+$/i.test(extension) ||
-            /^[-_]+\s/u.test(eligible.message.slice(end))
-          : pickedMention.text.endsWith(" ") || eligible.start === end
-      )
+      if (channel) {
+        const suffix = channelSlugSuffix(eligible.message, end);
+        // Only edits to the slug under the caret resume a completed search.
+        if (
+          suffix === pickedMention.channelSuffix ||
+          eligible.start <= end ||
+          eligible.start > end + suffix.length
+        )
+          return null;
+      } else if (pickedMention.text.endsWith(" ") || eligible.start === end) {
         return null;
+      }
     }
     return { kind: channel ? "channel" : "mention", term } as const;
   }, [
@@ -597,14 +603,6 @@ export function useComposerSuggestions({
       option.completion.endsWith(" ")
         ? option.completion
         : `${option.completion} `;
-    if (option.mention || option.channel)
-      setPickedMention({
-        from: option.from,
-        text: option.channel ? option.completion : completion,
-        separator: completion.endsWith(" ")
-          ? " "
-          : node.value.charAt(eligible.start),
-      });
     const caret = option.from + completion.length;
     let prefix = node.value.slice(0, option.from);
     let suffix = node.value.slice(eligible.start);
@@ -628,6 +626,17 @@ export function useComposerSuggestions({
       start: caret,
       end: caret,
     };
+    if (option.mention || option.channel)
+      setPickedMention({
+        from: option.from,
+        text: option.channel ? option.completion : completion,
+        channelSuffix: option.channel
+          ? channelSlugSuffix(
+              next.message,
+              option.from + option.completion.length,
+            )
+          : undefined,
+      });
     selection.current = { node, input: next };
     retain(next);
     change(next.message);
