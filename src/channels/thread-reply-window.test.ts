@@ -224,6 +224,7 @@ test("a cold ordinary thread opens its newest 60 replies with one request", asyn
   expect(account.readThreadPage).toHaveBeenCalledExactlyOnceWith(
     { ...scope, direction: "up", cursor: undefined },
     expect.any(AbortSignal),
+    false,
   );
   lastPage.resolve(page(newest, firstCursor));
   await opening;
@@ -1384,6 +1385,7 @@ test.each([
     expect(readThreadPage).toHaveBeenCalledExactlyOnceWith(
       { ...scope, direction, cursor: undefined },
       expect.any(AbortSignal),
+      false,
     );
     expect(view.getUnreadPosition()).toEqual({ kind: "none" });
     view.close();
@@ -2148,4 +2150,37 @@ test("losing a refreshed reply cursor keeps the root live for a later signed del
   expect(view.getSnapshot().unavailable).toBe("deleted");
   view.unavailable("forbidden");
   expect(view.getSnapshot().unavailable).toBe("forbidden");
+});
+
+test("a saved latest window opens at the end before a signed refresh and reports a retryable SQLite failure", async () => {
+  const row = local("x", 130);
+  const seed = {
+    root: { ...row, id: scope.rootId, rootId: null },
+    replies: [row],
+    opensAtEnd: true,
+    up: { status: "end" as const },
+    down: { status: "end" as const },
+    cardRevisions: new Map(),
+  };
+  const reads = vi
+    .fn()
+    .mockRejectedValueOnce("history_storage_unavailable")
+    .mockResolvedValueOnce(page([]));
+  const view = openThreadReplyWindow(
+    { readThreadPage: reads },
+    scope,
+    undefined,
+    undefined,
+    seed,
+  );
+  expect(view.opensAtEnd).toBe(true);
+  expect(view.hasReadPage()).toBe(false);
+  await view.open();
+  expect(view.getSnapshot()).toMatchObject({
+    replies: [row],
+    down: { status: "error", error: "history_storage_unavailable" },
+  });
+  await view.retry("down");
+  expect(view.getSnapshot().down.status).toBe("end");
+  expect(reads).toHaveBeenCalledTimes(2);
 });

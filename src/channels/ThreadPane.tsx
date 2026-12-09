@@ -355,7 +355,11 @@ export function ThreadPane(props: Props) {
     const { channelId } = initialPost;
     const published = "deleted" in initialPost ? undefined : initialPost;
     const scope = { channelId, rootId, collapsedThreads };
-    const account = threadHistoryAccount(connection, teamId);
+    const account = threadHistoryAccount(
+      connection,
+      teamId,
+      () => feed.current?.getReadingPlace() ?? retained?.place,
+    );
     let reader =
       prepared ??
       openThreadReplyWindow(
@@ -368,16 +372,20 @@ export function ThreadPane(props: Props) {
             : undefined,
         published?.rootId === null ? published : undefined,
         snapshot
-          ? threadHistorySeed(snapshot, (direction, cursor) =>
-              connection.readThreadWindow({
-                ...scope,
-                teamId,
-                position: {
-                  kind: direction === "up" ? "before" : "after",
-                  cursor,
-                },
-                limit: 60,
-              }),
+          ? threadHistorySeed(
+              snapshot,
+              (direction, cursor) =>
+                connection.readThreadWindow({
+                  ...scope,
+                  teamId,
+                  position: {
+                    kind: direction === "up" ? "before" : "after",
+                    cursor,
+                  },
+                  limit: 60,
+                }),
+              !published?.rootId &&
+                (retained ? retained.place.atEnd : lastViewedAt === undefined),
             )
           : undefined,
         "deleted" in initialPost ? initialPost : undefined,
@@ -1177,7 +1185,10 @@ function ThreadContent({
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
           firstUnread={firstUnread}
-          placeOpeningAtEnd={reader.opensAtEnd && reader.hasReadPage()}
+          placeOpeningAtEnd={
+            reader.opensAtEnd &&
+            (reader.hasStoredWindow || reader.hasReadPage())
+          }
           liveUnread={liveUnread}
           retainedPlace={post.rootId ? undefined : retained?.place}
           replyCount={collapsedThreads ? shownReplyCount : replyCount}
