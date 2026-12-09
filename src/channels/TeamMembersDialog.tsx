@@ -239,12 +239,14 @@ function TeamMemberRow({
 }) {
   const { profile: listed, role } = member;
   const authors = scope && authorsFor(scope.account);
-  const restored = authors?.deniedThrough(listed.id)
-    ? authors.confirmed(listed.id)
-    : null;
+  const confirmed = authors?.confirmed(listed.id);
+  const listedAt = listed.updateAt ?? 0;
+  const confirmedAt = confirmed?.updateAt ?? 0;
   const profile =
-    restored && (restored.updateAt ?? 0) >= (listed.updateAt ?? 0)
-      ? restored
+    confirmed &&
+    (confirmedAt > listedAt ||
+      (confirmedAt === listedAt && authors?.deniedThrough(listed.id)))
+      ? confirmed
       : listed;
   const text = teamMembersCopy[language];
   const button = useRef<HTMLButtonElement>(null);

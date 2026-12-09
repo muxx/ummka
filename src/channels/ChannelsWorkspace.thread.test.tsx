@@ -3553,9 +3553,13 @@ test("thread-only mentions resolve when the channel author batch fails", async (
   expect(queries).toContainEqual({ ids: [], usernames: ["visible-user"] });
 });
 
-test("the team menu gives a guest only the signed roster and returns from a profile to its row", async () => {
+test("the team menu gives a guest the signed roster and returns focus to the updated profile row", async () => {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(914);
-  const member = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const member = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    updateAt: 100,
+  });
   const account = mount(true, true, {
     additionalProfiles: [member],
     leaveRule: "guest",
@@ -3564,7 +3568,11 @@ test("the team menu gives a guest only the signed roster and returns from a prof
     members: [{ profile: member, role: { kind: "hidden" } }],
     nextPage: null,
   });
-  account.refreshVisiblePerson.mockResolvedValue(member);
+  account.refreshVisiblePerson.mockResolvedValue({
+    ...member,
+    username: "vera-updated",
+    updateAt: 101,
+  });
   const menu = await screen.findByRole("button", { name: /^Team menu,/ });
   fireEvent.click(menu);
   fireEvent.click(await screen.findByRole("button", { name: "Team members" }));
@@ -3576,13 +3584,15 @@ test("the team menu gives a guest only the signed roster and returns from a prof
   expect(fireEvent.keyDown(row, { key: "Enter", repeat: true })).toBe(false);
   fireEvent.click(row);
   const profile = await screen.findByRole("dialog", { name: "Profile" });
+  await within(profile).findByText("@vera-updated");
   const closeProfile = within(profile).getByRole("button", { name: "Close" });
   expect(fireEvent.keyDown(closeProfile, { key: "Enter", repeat: true })).toBe(
     false,
   );
   fireEvent.click(closeProfile);
   await waitFor(() => expect(document.activeElement).toBe(row));
-  expect(roster.getByText("@vera")).toBeTruthy();
+  expect(roster.getByRole("button", { name: /@vera-updated/ })).toBe(row);
+  expect(roster.queryByText("@vera")).toBeNull();
   expect(account.readTeamMemberDirectory).toHaveBeenCalledExactlyOnceWith(
     team.id,
     { kind: "page", page: 0 },
