@@ -33,6 +33,7 @@ function show() {
   const lifetime = new AbortController();
   const initialPolicy = {};
   const account = {
+    rid: 1,
     lifetime: lifetime.signal,
     readTeamInviteLink: vi.fn<WorkspaceConnection["readTeamInviteLink"]>(),
     searchTeamMemberCandidates: vi
@@ -41,6 +42,11 @@ function show() {
     addTeamMembers: vi.fn<WorkspaceConnection["addTeamMembers"]>(),
     inviteTeamEmails: vi.fn<WorkspaceConnection["inviteTeamEmails"]>(),
     inviteTeamGuests: vi.fn<WorkspaceConnection["inviteTeamGuests"]>(),
+    readGuestInviteChannelPolicies:
+      vi.fn<WorkspaceConnection["readGuestInviteChannelPolicies"]>(),
+    searchGuestInviteChannels: vi
+      .fn<WorkspaceConnection["searchGuestInviteChannels"]>()
+      .mockResolvedValue([]),
     readTeamInviteMemberships:
       vi.fn<WorkspaceConnection["readTeamInviteMemberships"]>(),
   };
@@ -72,6 +78,9 @@ function show() {
       let emailAllowed = mail;
       let confirmedEmailPolicy: object | undefined = initialPolicy;
       let guestState = guest;
+      account.readGuestInviteChannelPolicies.mockImplementation(
+        async () => new Map(guestState?.channels.map(({ id }) => [id, false])),
+      );
       const picker = () => (
         <TeamInvitePeopleDialog
           account={account}
@@ -1413,7 +1422,7 @@ test("sends a guest invitation only to the selected channels and restores focus 
     retry: vi.fn(),
   });
   expect(dialog.queryByRole("tablist")).toBeNull();
-  const change = dialog.getByRole("button", { name: "Change" });
+  const change = await dialog.findByRole("button", { name: "Change" });
   fireEvent.click(change);
   const initial = dialog.getByRole<HTMLInputElement>("checkbox", {
     name: "Town Square",
@@ -1502,6 +1511,7 @@ test("asks before sending a guest invitation to an address already invited as a 
   fireEvent.click(submit);
   await dialog.findByText("Accepted by server");
   fireEvent.click(guests);
+  await dialog.findByRole("button", { name: "Change" });
   fireEvent.click(submit);
   const confirmation = within(
     screen.getByRole("dialog", { name: "Send another invitation?" }),
@@ -1530,6 +1540,7 @@ test("keeps member invitations available after the guest license is refused", as
     retry,
   });
   fireEvent.click(dialog.getByRole("tab", { name: "Guests" }));
+  await dialog.findByRole("button", { name: "Change" });
   const search = dialog.getByRole("searchbox");
   fireEvent.change(search, { target: { value: "guest@example.test" } });
   fireEvent.keyDown(search, { key: "Enter" });
@@ -1608,6 +1619,7 @@ test("shows the currently selected channel count before resending a guest invita
     fireEvent.click(dialog.getByRole("button", { name: "Change" }));
   const back = () =>
     fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+  await dialog.findByRole("button", { name: "Change" });
   change();
   fireEvent.click(dialog.getByRole("checkbox", { name: "Support" }));
   back();

@@ -1,15 +1,15 @@
 import type { searchChannelDirectory } from "../mattermost/channel-directory-page.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
-type Rows = Awaited<ReturnType<typeof searchChannelDirectory>>;
-type Account = {
+type DirectoryRow = Awaited<ReturnType<typeof searchChannelDirectory>>[number];
+type Account<Row extends DirectoryRow> = {
   searchChannelDirectory(
     teamId: string,
     query: string,
     signal?: AbortSignal,
-  ): Promise<Rows>;
+  ): Promise<Row[]>;
 };
-type State = {
+type State<Row extends DirectoryRow> = {
   query: string;
   status:
     | "idle"
@@ -18,15 +18,18 @@ type State = {
     | "ready"
     | "closed"
     | ReturnType<typeof workspaceFailure>;
-  items: readonly Rows[number][];
+  items: readonly Row[];
   hasResponse: boolean;
 };
 
 const inputDelay = 100;
 
-export function openDirectorySearch(account: Account, teamId: string) {
+export function openDirectorySearch<Row extends DirectoryRow>(
+  account: Account<Row>,
+  teamId: string,
+) {
   const listeners = new Set<() => void>();
-  let state: State = {
+  let state: State<Row> = {
     query: "",
     status: "idle",
     items: [],
@@ -35,7 +38,7 @@ export function openDirectorySearch(account: Account, teamId: string) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let active: AbortController | undefined;
 
-  function publish(next: State) {
+  function publish(next: State<Row>) {
     state = next;
     for (const listener of listeners) listener();
   }
@@ -48,7 +51,7 @@ export function openDirectorySearch(account: Account, teamId: string) {
   }
 
   async function read(query: string, { signal }: AbortController) {
-    let next: State;
+    let next: State<Row>;
     try {
       signal.throwIfAborted();
       const items = await account.searchChannelDirectory(teamId, query, signal);

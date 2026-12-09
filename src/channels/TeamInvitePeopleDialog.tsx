@@ -2,6 +2,7 @@ import {
   useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -39,6 +40,7 @@ import { teamInviteEmailCopy } from "./team-invite-email-copy.ts";
 import { teamInviteGuestCopy } from "./team-invite-guest-copy.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
+import { useGuestInviteChannelCatalog } from "./use-guest-invite-channel-catalog.ts";
 import { useTeamInviteLink } from "./use-team-invite-link.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
@@ -106,19 +108,24 @@ const candidateId = (profile: Profile) => profile.id;
 type Connection = Pick<
   WorkspaceConnection,
   | "lifetime"
+  | "rid"
   | "readTeamInviteLink"
   | "searchTeamMemberCandidates"
   | "addTeamMembers"
   | "inviteTeamEmails"
   | "inviteTeamGuests"
+  | "readGuestInviteChannelPolicies"
   | "readTeamInviteMemberships"
+  | "searchGuestInviteChannels"
 >;
 
 type GuestChannel = { id: string; displayName: string };
+type GuestChannelChoice = GuestChannel & { source: "joined" | "public" };
 type GuestInvite = {
   allowed: boolean;
   channels: readonly GuestChannel[];
   currentChannel: string | null;
+  publicSearchAllowed?: boolean;
   status: WorkspaceRead<unknown>["status"];
   retry: () => void;
 };
@@ -181,9 +188,10 @@ export function TeamInvitePeopleDialog({
   if (guest?.allowed && !offeredGuests) setOfferedGuests(true);
   const showTabs = showMembers && offeredGuests;
   const [choosingChannels, setChoosingChannels] = useState(false);
-  const [guestChannelIds, setGuestChannelIds] = useState(
-    () => new Set(guest?.currentChannel ? [guest.currentChannel] : []),
-  );
+  const [pickedGuestChannels, setPickedGuestChannels] = useState<ReadonlyMap<
+    string,
+    GuestChannelChoice
+  > | null>(null);
   const [memberEmails, setMemberEmails] = useState(() => new Set<string>());
   const [guestEmails, setGuestEmails] = useState(() => new Set<string>());
   const [memberMail, setMemberMail] = useState(
@@ -256,15 +264,66 @@ export function TeamInvitePeopleDialog({
     confirmingResend,
   ]);
   const guestAllowed = guest?.allowed === true && !guestUnavailable;
+  const guestCatalog = useGuestInviteChannelCatalog({
+    account,
+    teamId,
+    enabled: guestAllowed && (invitingGuests || pickedGuestChannels !== null),
+    online,
+    searchActive:
+      guestAllowed && choosingChannels && guest?.publicSearchAllowed === true,
+    sessionIssue,
+  });
+  const guestPolicyState = guestCatalog.policies.state;
+  const joinedGuestChannels = useMemo(
+    () =>
+      guest?.channels.filter(
+        ({ id: channelId }) => guestPolicyState.value?.get(channelId) === false,
+      ) ?? [],
+    [guest?.channels, guestPolicyState.value],
+  );
+  if (
+    pickedGuestChannels === null &&
+    guestPolicyState.status === "ready" &&
+    (guest?.status === "ready" || Boolean(guest?.channels.length))
+  ) {
+    const current = joinedGuestChannels.find(
+      ({ id: channelId }) => channelId === guest?.currentChannel,
+    );
+    setPickedGuestChannels(
+      new Map(current ? [[current.id, { ...current, source: "joined" }]] : []),
+    );
+  }
   const guestChannelsFailed =
-    guest?.status === "network" || guest?.status === "storage";
-  const guestChannels =
-    guest?.channels.filter(({ id: channelId }) =>
-      guestChannelIds.has(channelId),
-    ) ?? [];
+    guest?.status === "network" ||
+    guest?.status === "storage" ||
+    guestPolicyState.status === "network" ||
+    guestPolicyState.status === "storage";
+  const guestChannels = [...(pickedGuestChannels?.values() ?? [])].filter(
+    (channel) =>
+      guestPolicyState.value?.has(channel.id) || channel.source === "joined"
+        ? joinedGuestChannels.some(
+            ({ id: channelId }) => channelId === channel.id,
+          )
+        : guest?.publicSearchAllowed === true &&
+          !guestCatalog.blockedPublic.has(channel.id),
+  );
+  const channelQuery = guestCatalog.query.trim().toLocaleLowerCase(language);
+  const joinedMatches = joinedGuestChannels.filter(({ displayName }) =>
+    displayName.toLocaleLowerCase(language).includes(channelQuery),
+  );
+  const publicSearch = guestCatalog.search;
+  const publicMatches =
+    guest?.publicSearchAllowed &&
+    publicSearch?.query === guestCatalog.query.trim()
+      ? publicSearch.items.filter(
+          ({ id: channelId, membershipGoverned }) =>
+            !membershipGoverned && !guestPolicyState.value?.has(channelId),
+        )
+      : [];
   const canSend = invitingGuests ? guestAllowed : canSendAsMember;
   const emailMode = invitingGuests || canSend;
-  const missingChannels = guestChannelIds.size > guestChannels.length;
+  const missingChannels =
+    (pickedGuestChannels?.size ?? 0) > guestChannels.length;
   const notice = invitingGuests
     ? !online
       ? text.offline
@@ -483,6 +542,33 @@ export function TeamInvitePeopleDialog({
   function sendSelection() {
     if (invitingGuests) void submitGuests();
     else void submit(false);
+  }
+
+  function retryGuestChannels() {
+    guest?.retry();
+    guestCatalog.policies.retry();
+  }
+
+  function guestChannelChoice(
+    { id: channelId, displayName }: GuestChannel,
+    source: GuestChannelChoice["source"],
+  ) {
+    return (
+      <label key={channelId} className="recipient-picker__row">
+        <input
+          type="checkbox"
+          checked={pickedGuestChannels?.has(channelId) === true}
+          onChange={(event) => {
+            const next = new Map(pickedGuestChannels);
+            if (event.target.checked)
+              next.set(channelId, { id: channelId, displayName, source });
+            else next.delete(channelId);
+            setPickedGuestChannels(next);
+          }}
+        />
+        <span className="recipient-picker__person">{displayName}</span>
+      </label>
+    );
   }
 
   function beginOperation(kind: "add" | "check") {
@@ -738,7 +824,20 @@ export function TeamInvitePeopleDialog({
       );
       signal.throwIfAborted();
       if (result.kind === "disabled") setGuestUnavailable(true);
-      if (result.kind === "refused") guest?.retry();
+      if (result.kind === "refused") {
+        const code = result.refusal.code;
+        if (
+          code === "api.team.invite_guests.channel_in_invalid_team.app_error" ||
+          code === "api.team.invite_guests.policy_enforced_channel.app_error" ||
+          code === "model.guest.is_valid.channels.app_error"
+        )
+          guestCatalog.blockPublic(
+            guestChannels
+              .filter(({ source }) => source === "public")
+              .map(({ id }) => id),
+          );
+        retryGuestChannels();
+      }
       applyMailReceipt(nextMail, guestMail, addresses, result);
     } catch {
       // A rejected request leaves its delivery unconfirmed.
@@ -898,9 +997,11 @@ export function TeamInvitePeopleDialog({
             aria-disabled={!guestAllowed || !online || Boolean(working)}
             onClick={() => {
               if (!guestAllowed || !online || operation.current) return;
-              setGuestChannelIds(
-                new Set(guestChannels.map((channel) => channel.id)),
+              setPickedGuestChannels(
+                new Map(guestChannels.map((channel) => [channel.id, channel])),
               );
+              guestCatalog.setQuery("");
+              guestCatalog.policies.retry();
               setChoosingChannels(true);
             }}
           >
@@ -1165,6 +1266,17 @@ export function TeamInvitePeopleDialog({
           >
             {guestText.channels}
           </h3>
+          <label className="recipient-picker__search">
+            <SearchMark />
+            <input
+              type="search"
+              aria-label={guestText.search}
+              placeholder={guestText.channelName}
+              value={guestCatalog.query}
+              disabled={!guestAllowed || !online}
+              onChange={(event) => guestCatalog.setQuery(event.target.value)}
+            />
+          </label>
           {guestAllowed && online && guestChannelsFailed && (
             <div className="invite-people-dialog__status" role="status">
               <p>{guestText.failed}</p>
@@ -1172,7 +1284,7 @@ export function TeamInvitePeopleDialog({
                 type="button"
                 className="form-action"
                 onClick={() => {
-                  guest.retry();
+                  retryGuestChannels();
                   channelsHeading.current?.focus({ preventScroll: true });
                 }}
               >
@@ -1180,35 +1292,75 @@ export function TeamInvitePeopleDialog({
               </button>
             </div>
           )}
-          {!guestAllowed || !online ? (
+          {!guestAllowed ||
+          !online ||
+          guestPolicyState.status === "forbidden" ? (
             <p className="invite-people-dialog__status" role="status">
               {online ? guestText.denied : text.offline}
             </p>
-          ) : !guest.channels.length &&
-            (guest.status === "loading" || guest.status === "refreshing") ? (
+          ) : !joinedGuestChannels.length &&
+            (guest.status === "loading" ||
+              guest.status === "refreshing" ||
+              guestPolicyState.status === "loading" ||
+              guestPolicyState.status === "refreshing") ? (
             <p className="invite-people-dialog__status" role="status">
               {guestText.loading}
             </p>
-          ) : !guest.channels.length && !guestChannelsFailed ? (
+          ) : !joinedMatches.length &&
+            !publicMatches.length &&
+            !channelQuery &&
+            !guestChannelsFailed ? (
             <p className="invite-people-dialog__status" role="status">
               {guestText.empty}
             </p>
           ) : (
-            guest.channels.map(({ id: channelId, displayName }) => (
-              <label key={channelId} className="recipient-picker__row">
-                <input
-                  type="checkbox"
-                  checked={guestChannelIds.has(channelId)}
-                  onChange={(event) => {
-                    const next = new Set(guestChannelIds);
-                    if (event.target.checked) next.add(channelId);
-                    else next.delete(channelId);
-                    setGuestChannelIds(next);
-                  }}
-                />
-                <span className="recipient-picker__person">{displayName}</span>
-              </label>
-            ))
+            <>
+              {joinedMatches.map((channel) =>
+                guestChannelChoice(channel, "joined"),
+              )}
+              {publicMatches.length > 0 && (
+                <section aria-label={guestText.publicChannels}>
+                  <h4 className="invite-people-dialog__channels-heading">
+                    {guestText.publicChannels}
+                  </h4>
+                  {publicMatches.map((channel) =>
+                    guestChannelChoice(channel, "public"),
+                  )}
+                </section>
+              )}
+              {guest.publicSearchAllowed &&
+                channelQuery &&
+                (publicSearch?.status === "loading" ||
+                  publicSearch?.status === "refreshing") && (
+                  <p className="invite-people-dialog__status" role="status">
+                    {guestText.loading}
+                  </p>
+                )}
+              {guest.publicSearchAllowed &&
+                channelQuery &&
+                (publicSearch?.status === "network" ||
+                  publicSearch?.status === "storage") && (
+                  <div className="invite-people-dialog__status" role="status">
+                    <p>{guestText.searchFailed}</p>
+                    <button
+                      className="form-action"
+                      type="button"
+                      onClick={guestCatalog.retrySearch}
+                    >
+                      {linkText.retry}
+                    </button>
+                  </div>
+                )}
+              {channelQuery &&
+                !joinedMatches.length &&
+                !publicMatches.length &&
+                (!guest.publicSearchAllowed ||
+                  publicSearch?.status === "ready") && (
+                  <p className="invite-people-dialog__status" role="status">
+                    {guestText.noMatches}
+                  </p>
+                )}
+            </>
           )}
         </section>
       ) : (

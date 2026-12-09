@@ -557,6 +557,12 @@ function mount(
     searchChannelDirectory: vi
       .fn<Connection["searchChannelDirectory"]>()
       .mockResolvedValue([]),
+    readGuestInviteChannelPolicies: vi
+      .fn<Connection["readGuestInviteChannelPolicies"]>()
+      .mockResolvedValue(new Map(data.channels.map(({ id }) => [id, false]))),
+    searchGuestInviteChannels: vi
+      .fn<Connection["searchGuestInviteChannels"]>()
+      .mockResolvedValue([]),
     needsChannelJoinCheck: () => false,
     watchChannelLeave: createChannelMembershipChanges().watchLeave,
     changeOwnMembership: vi.fn<Connection["changeOwnMembership"]>(),
@@ -3834,6 +3840,78 @@ test("the team menu picker offers the link and guests without member-add permiss
     picker.getByRole("searchbox", { name: "Guest email address" }),
   ).toBeTruthy();
   expect(picker.queryByDisplayValue(link)).toBeNull();
+});
+
+test("the team menu picker excludes governed channels and sends to a searched public channel", async () => {
+  const support = "s".repeat(26);
+  const account = mount(true, true, {
+    directoryPermissions: ["invite_guest", "manage_public_channel_members"],
+  });
+  account.readGuestInviteChannelPolicies.mockResolvedValue(
+    new Map([
+      [general, true],
+      [design, false],
+    ]),
+  );
+  account.searchGuestInviteChannels.mockResolvedValue([
+    {
+      id: support,
+      kind: "O",
+      name: "support",
+      displayName: "Support",
+      purpose: "",
+      deleteAt: 0,
+      membershipGoverned: false,
+    },
+  ]);
+  account.inviteTeamGuests.mockResolvedValue({
+    kind: "results",
+    results: new Map([["guest@example.test", "accepted"]]),
+  });
+  account.setServerPolicy({
+    status: "ready",
+    value: workspaceServerPolicy(
+      { EnableEmailInvitations: "true", EnableGuestAccounts: "true" },
+      { IsLicensed: "true", GuestAccounts: "true" },
+    ),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Invite people" }),
+  );
+  fireEvent.click(picker.getByRole("button", { name: "Choose" }));
+  const joined = await picker.findByRole("checkbox", { name: "Design" });
+  expect(picker.queryByRole("checkbox", { name: "General" })).toBeNull();
+  expect((joined as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(joined);
+  fireEvent.change(picker.getByRole("searchbox", { name: "Find a channel" }), {
+    target: { value: "Support" },
+  });
+  const publicChannel = await picker.findByRole("checkbox", {
+    name: "Support",
+  });
+  expect(account.searchGuestInviteChannels).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    "Support",
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(publicChannel);
+  fireEvent.click(picker.getByRole("button", { name: "Back" }));
+  const address = picker.getByRole("searchbox", {
+    name: "Guest email address",
+  });
+  fireEvent.change(address, { target: { value: "guest@example.test" } });
+  fireEvent.keyDown(address, { key: "Enter" });
+  fireEvent.click(picker.getByRole("button", { name: "Invite" }));
+  await waitFor(() =>
+    expect(account.inviteTeamGuests).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      [design, support],
+      ["guest@example.test"],
+      expect.any(AbortSignal),
+    ),
+  );
 });
 
 test.each(["open", "reopened"])(

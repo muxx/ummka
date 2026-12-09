@@ -7027,6 +7027,8 @@ export function ChannelsWorkspace({
                   ) ?? [])
               : [],
             currentChannel: chosen,
+            publicSearchAllowed:
+              permission("team", "manage_public_channel_members") === "allowed",
             status,
             retry: storedDirectory.retry,
           }}
