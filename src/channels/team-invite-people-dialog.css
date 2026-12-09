@@ -93,8 +93,12 @@
   overflow-wrap: anywhere;
 }
 .invite-people-dialog[data-platform] .invite-people-dialog__header button {
-  min-width: 44px;
   min-height: 44px;
+}
+.invite-people-dialog[data-platform]
+  .invite-people-dialog__header
+  button:not(.invite-people-dialog__primary) {
+  min-width: 44px;
 }
 .invite-people-dialog__status {
   min-block-size: 2lh;

@@ -195,10 +195,9 @@ export function TeamInvitePeopleDialog({
     : !online
       ? text.offline
       : null;
-  const canSend =
-    emailAllowed &&
-    allowed &&
-    (disabledEmailPolicy === null || disabledEmailPolicy !== emailPolicy);
+  const emailDisabled =
+    disabledEmailPolicy !== null && disabledEmailPolicy === emailPolicy;
+  const canSend = emailAllowed && allowed && !emailDisabled;
   const typedEmail = canSend ? teamInviteEmail(query) : null;
   const emails = new Set([
     ...(typedEmail ? [typedEmail] : []),
@@ -422,11 +421,22 @@ export function TeamInvitePeopleDialog({
             )
           : undefined;
         if (write) teamInvites.write = { recipients, receipt: write };
+        const sendEmail = deliver
+          ? account
+              .inviteTeamEmails(teamId, addresses, signal)
+              .then((result) => {
+                if (
+                  result.kind === "disabled" &&
+                  !account.lifetime.aborted &&
+                  accountInvites.emailPolicy === emailPolicy
+                )
+                  accountInvites.disabledEmailPolicy = emailPolicy;
+                return result;
+              })
+          : undefined;
         const [membership, delivery] = await Promise.allSettled([
           write,
-          deliver
-            ? account.inviteTeamEmails(teamId, addresses, signal)
-            : undefined,
+          sendEmail,
         ]);
         signal.throwIfAborted();
         if (write) teamInvites.write = undefined;
@@ -439,11 +449,6 @@ export function TeamInvitePeopleDialog({
         if (delivery.status === "fulfilled" && delivery.value) {
           const result = delivery.value;
           if (result.kind === "unauthorized") sessionIssue("unauthorized");
-          if (
-            result.kind === "disabled" &&
-            accountInvites.emailPolicy === emailPolicy
-          )
-            accountInvites.disabledEmailPolicy = emailPolicy;
           if (result.kind === "results") {
             for (const [email, outcome] of result.results)
               recordMail(email, outcome);
@@ -547,6 +552,7 @@ export function TeamInvitePeopleDialog({
       : "";
   const messages = [
     receiptMessage,
+    emailAllowed && emailDisabled ? emailText.disabled : "",
     mailResults.size
       ? emailText.outcome(acceptedMail, failedMail, unknownMail)
       : "",
@@ -574,7 +580,7 @@ export function TeamInvitePeopleDialog({
       onKeyDown={(event) => guardButtonActivation(event, addBlocked)}
       onClick={invite}
     >
-      {emailAllowed ? emailText.invite : text.add}
+      {canSend ? emailText.invite : text.add}
     </button>
   );
   const status = (
@@ -710,12 +716,10 @@ export function TeamInvitePeopleDialog({
             ref={search}
             type="search"
             aria-label={text.search}
-            placeholder={
-              emailAllowed ? emailText.placeholder : text.placeholder
-            }
-            autoCapitalize={emailAllowed ? "none" : undefined}
-            autoComplete={emailAllowed ? "off" : undefined}
-            spellCheck={emailAllowed ? false : undefined}
+            placeholder={canSend ? emailText.placeholder : text.placeholder}
+            autoCapitalize={canSend ? "none" : undefined}
+            autoComplete={canSend ? "off" : undefined}
+            spellCheck={canSend ? false : undefined}
             value={query}
             readOnly={Boolean(working) || (!canAdd && !canSend)}
             onChange={(event) => setQuery(event.target.value)}
@@ -835,7 +839,7 @@ export function TeamInvitePeopleDialog({
               : !rows.size &&
                 !emails.size && (
                   <p className="invite-people-dialog__status" role="status">
-                    {emailAllowed ? emailText.prompt : text.prompt}
+                    {canSend ? emailText.prompt : text.prompt}
                   </p>
                 ))}
         </div>

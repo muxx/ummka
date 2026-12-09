@@ -79,6 +79,7 @@ function show() {
       const view = render(picker());
       return {
         ...within(screen.getByRole("dialog", { name: "Invite people" })),
+        unmount: view.unmount,
         setOnline(next: boolean) {
           online = next;
           view.rerender(picker());
@@ -872,6 +873,11 @@ test("a disabled email setting stays blocked when the picker is reopened", async
   fireEvent.click(dialog.getByRole("button", { name: "Close" }));
 
   const reopened = open(otherTeam, false, true);
+  expect(reopened.getByRole("button", { name: "Add" })).toBeTruthy();
+  expect(reopened.getByPlaceholderText("Name or @username")).toBeTruthy();
+  expect(
+    reopened.getByText("Email invitations are turned off on this server."),
+  ).toBeTruthy();
   fireEvent.change(reopened.getByRole("searchbox"), {
     target: { value: "lin@example.test" },
   });
@@ -881,6 +887,37 @@ test("a disabled email setting stays blocked when the picker is reopened", async
     reopened.getByRole("checkbox", { name: /lin@example.*Email invitation/ }),
   ).toBeTruthy();
   expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
+});
+
+test("a disabled email result survives a team switch during a mixed submission", async () => {
+  const { open, account } = show();
+  let finishMember!: (result: { kind: "unconfirmed" }) => void;
+  account.addTeamMembers.mockReturnValueOnce(
+    new Promise((resolve) => (finishMember = resolve)),
+  );
+  account.inviteTeamEmails.mockResolvedValueOnce({ kind: "disabled" });
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.change(search, { target: { value: "lin@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  await act(async () =>
+    fireEvent.click(dialog.getByRole("button", { name: "Invite" })),
+  );
+  expect(account.addTeamMembers).toHaveBeenCalledOnce();
+  expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
+  dialog.unmount();
+
+  const switched = open(otherTeam, false, true);
+  expect(
+    switched.getByText("Email invitations are turned off on this server."),
+  ).toBeTruthy();
+  fireEvent.change(switched.getByRole("searchbox"), {
+    target: { value: "new@example.test" },
+  });
+  expect(switched.queryByRole("checkbox", { name: /new@example/ })).toBeNull();
+  await act(async () => finishMember({ kind: "unconfirmed" }));
 });
 
 test.each([true, false])(
