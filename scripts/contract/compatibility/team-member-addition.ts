@@ -7,6 +7,12 @@ import {
   UsersApi,
 } from "../../../vendor/mattermost/index.js";
 
+function forbidden(error: unknown) {
+  if (!(error instanceof ResponseError)) return false;
+  void error.response.body?.cancel().catch(() => {});
+  return error.response.status === 403;
+}
+
 export async function checkTeamMemberAddition(
   admin: Configuration,
   outsider: Configuration,
@@ -27,6 +33,17 @@ export async function checkTeamMemberAddition(
   const team = await teams.getTeam({ teamId });
   assert.equal(team.policyEnforced, version === "10.10.1" ? undefined : false);
   assert.equal(team.allowOpenInvite, false);
+  if (version === "12.1.0") {
+    await assert.rejects(
+      new UsersApi(outsider).getUsers({
+        notInTeam: teamId,
+        abacMatchOnly: true,
+        term: candidate.username,
+        perPage: 20,
+      }),
+      forbidden,
+    );
+  }
   assert.deepEqual(await readTeamMemberState(teams, target), {
     kind: "absent",
   });
@@ -36,14 +53,14 @@ export async function checkTeamMemberAddition(
     ),
   );
 
-  const single = { teamId, graceful: true, addTeamMemberRequest: [target] };
+  const single = {
+    teamId,
+    graceful: true as const,
+    addTeamMemberRequest: [target],
+  };
   await assert.rejects(
     new TeamsApi(outsider).addTeamMembers(single),
-    (error) => {
-      if (!(error instanceof ResponseError)) return false;
-      void error.response.body?.cancel().catch(() => {});
-      return error.response.status === 403;
-    },
+    forbidden,
   );
 
   const reply = await teams.addTeamMembersRaw({

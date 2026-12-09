@@ -56,6 +56,9 @@ export class TeamsApi extends runtime.BaseAPI {
             throw new runtime.RequiredError('addTeamMemberRequest', 'Required parameter "addTeamMemberRequest" was null or undefined when calling addTeamMembers().');
         }
         const queryParameters = {};
+        if (requestParameters['graceful'] !== true) {
+            throw new runtime.RequiredError('graceful', 'Parameter "graceful" must be true.');
+        }
         if (requestParameters['graceful'] != null) {
             queryParameters['graceful'] = requestParameters['graceful'];
         }

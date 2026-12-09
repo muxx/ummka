@@ -415,6 +415,10 @@ teams.getTeamIcon({});
 teams.getTeamIcon({ teamId: "team", u: "1577934245000" });
 (await teams.addTeamMember({teamId: "team", addTeamMemberRequest: {teamId: "team", userId: "user"}})).teamId satisfies string | undefined;
 (await teams.removeTeamMember({teamId: "team", userId: "user"})).status satisfies string | undefined;
+const addTeamMembers = {teamId: "team", addTeamMemberRequest: [{teamId: "team", userId: "user"}]};
+(await teams.addTeamMembers({...addTeamMembers, graceful: true}))[0]?.userId satisfies string | undefined;
+// @ts-expect-error The generated operation always uses graceful receipts.
+teams.addTeamMembers({...addTeamMembers, graceful: false});
 // @ts-expect-error Mattermost compares the body team ID with the path.
 teams.addTeamMember({teamId: "team", addTeamMemberRequest: {userId: "user"}});
 // @ts-expect-error Mattermost requires an explicit user ID in the body.

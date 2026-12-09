@@ -11,7 +11,7 @@ export interface AddTeamMemberOperationRequest {
 }
 export interface AddTeamMembersRequest {
     teamId: string;
-    graceful: boolean;
+    graceful: true;
     addTeamMemberRequest: Array<AddTeamMemberRequest>;
 }
 export interface GetTeamRequest {

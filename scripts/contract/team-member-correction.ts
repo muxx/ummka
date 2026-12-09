@@ -72,6 +72,7 @@ export function correctTeamMemberAddition(source: Fields, newer: Fields) {
     throw Error("Review the graceful team member addition parameter");
   graceful.required = true;
   graceful.schema = { type: "boolean", enum: [true] };
+  graceful["x-typescript-boolean-literal"] = "true";
   media.schema = {
     type: "array",
     minItems: 1,

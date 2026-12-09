@@ -213,10 +213,37 @@ test("changes a single team membership under the installation prefix", async (t)
 });
 
 test("requests only policy-matched candidates for the selected team and term", async (t) => {
+  const policyMatches = [
+    { id: userId, username: "vera-match", term: "Vera Test", eligible: true },
+    {
+      id: "v".repeat(26),
+      username: "vera-other",
+      term: "Vera Test",
+      eligible: false,
+    },
+    {
+      id: "s".repeat(26),
+      username: "sam-match",
+      term: "Sam Test",
+      eligible: true,
+    },
+  ];
   const { base } = await listen(t, (req, res) => {
     assert.equal(req.method, "GET");
     assert.equal(req.headers.authorization, "Bearer synthetic-session");
     const url = new URL(req.url ?? "", "https://example.test");
+    if (url.pathname === `/team/chat/api/v4/teams/${teamId}`) {
+      assert.equal(url.search, "");
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          id: teamId,
+          delete_at: 0,
+          allow_open_invite: false,
+          policy_enforced: true,
+        }),
+      );
+      return;
+    }
     assert.equal(url.pathname, "/team/chat/api/v4/users");
     assert.deepEqual(Object.fromEntries(url.searchParams), {
       not_in_team: teamId,
@@ -226,16 +253,26 @@ test("requests only policy-matched candidates for the selected team and term", a
     });
     res
       .writeHead(200, { "Content-Type": "application/json" })
-      .end(JSON.stringify([{ id: userId }]));
+      .end(
+        JSON.stringify(
+          policyMatches
+            .filter(
+              ({ term, eligible }) =>
+                eligible && term === url.searchParams.get("term"),
+            )
+            .map(({ id, username }) => ({ id, username })),
+        ),
+      );
   });
-  const api = new UsersApi(
-    new Configuration({
-      ...createRestTransport(base + "/team/chat", fetch),
-      accessToken: "synthetic-session",
-    }),
-  );
-  const candidates = await api.getUsers({
-    notInTeam: teamId,
+  const config = new Configuration({
+    ...createRestTransport(base + "/team/chat", fetch),
+    accessToken: "synthetic-session",
+  });
+  const selected = await new TeamsApi(config).getTeam({ teamId });
+  assert.equal(selected.policyEnforced, true);
+  assert.equal(selected.allowOpenInvite, false);
+  const candidates = await new UsersApi(config).getUsers({
+    notInTeam: selected.id,
     perPage: 20,
     abacMatchOnly: true,
     term: "Vera Test",
@@ -243,6 +280,103 @@ test("requests only policy-matched candidates for the selected team and term", a
   assert.deepEqual(
     candidates.map(({ id }) => id),
     [userId],
+  );
+});
+
+test("serializes the group filter with active nonmembers of the selected team", async (t) => {
+  const { base } = await listen(t, async (req, res) => {
+    assert.equal(req.method, "POST");
+    assert.equal(req.url, "/team/chat/api/v4/users/search");
+    assert.equal(req.headers.authorization, "Bearer synthetic-session");
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), {
+      term: "vera",
+      not_in_team_id: teamId,
+      group_constrained: true,
+      allow_inactive: false,
+    });
+    res.writeHead(200, { "Content-Type": "application/json" }).end("[]");
+  });
+  const users = new UsersApi(
+    new Configuration({
+      ...createRestTransport(base + "/team/chat", fetch),
+      accessToken: "synthetic-session",
+    }),
+  );
+  assert.deepEqual(
+    await users.searchUsers({
+      searchUsersRequest: {
+        term: "vera",
+        notInTeamId: teamId,
+        groupConstrained: true,
+        allowInactive: false,
+      },
+    }),
+    [],
+  );
+});
+
+test("preserves repeated and foreign batch receipts and enforces graceful mode", async (t) => {
+  const foreign = "v".repeat(26);
+  const receipts = [
+    {
+      user_id: userId,
+      member: { user_id: userId, team_id: teamId },
+      error: null,
+    },
+    {
+      user_id: userId,
+      member: null,
+      error: { id: "duplicate.app_error", status_code: 400 },
+    },
+    {
+      user_id: foreign,
+      member: { user_id: foreign, team_id: teamId },
+      error: null,
+    },
+  ];
+  let requests = 0;
+  const { base } = await listen(t, (req, res) => {
+    requests++;
+    assert.equal(req.method, "POST");
+    assert.equal(
+      req.url,
+      `/team/chat/api/v4/teams/${teamId}/members/batch?graceful=true`,
+    );
+    assert.equal(req.headers.authorization, "Bearer synthetic-session");
+    req.resume();
+    res
+      .writeHead(201, { "Content-Type": "application/json" })
+      .end(JSON.stringify(receipts));
+  });
+  const api = new TeamsApi(
+    new Configuration({
+      ...createRestTransport(base + "/team/chat", fetch),
+      accessToken: "synthetic-session",
+    }),
+  );
+  const request = { teamId, addTeamMemberRequest: [{ teamId, userId }] };
+  await assert.rejects(
+    api.addTeamMembers({ ...request, graceful: false as unknown as true }),
+    RequiredError,
+  );
+  assert.equal(requests, 0);
+  const decoded = await api.addTeamMembers({ ...request, graceful: true });
+  assert.equal(requests, 1);
+  assert.deepEqual(
+    decoded.map(({ userId: id, member, error }) => [
+      id,
+      member?.userId ?? null,
+      member?.teamId ?? null,
+      error?.id ?? null,
+      error?.statusCode ?? null,
+    ]),
+    [
+      [userId, userId, teamId, null, null],
+      [userId, null, null, "duplicate.app_error", 400],
+      [foreign, foreign, teamId, null, null],
+    ],
   );
 });
 

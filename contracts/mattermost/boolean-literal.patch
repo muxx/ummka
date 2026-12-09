@@ -73,3 +73,20 @@
      {{#hasVars}}
      if (value == null) {
          return value;
+--- a/apis.mustache
++++ b/apis.mustache
+@@ -51,3 +51,3 @@
+      */
+-    {{paramName}}{{^required}}?{{/required}}: {{#isEnum}}{{{datatypeWithEnum}}}{{/isEnum}}{{^isEnum}}{{#hasReadOnly}}Omit<{{{dataType}}}, {{#readOnlyVars}}'{{name}}'{{^-last}}|{{/-last}}{{/readOnlyVars}}>{{/hasReadOnly}}{{^hasReadOnly}}{{{dataType}}}{{/hasReadOnly}}{{#isNullable}} | null{{/isNullable}}{{/isEnum}};
++    {{paramName}}{{^required}}?{{/required}}: {{#vendorExtensions.x-typescript-boolean-literal}}{{.}}{{/vendorExtensions.x-typescript-boolean-literal}}{{^vendorExtensions.x-typescript-boolean-literal}}{{#isEnum}}{{{datatypeWithEnum}}}{{/isEnum}}{{^isEnum}}{{#hasReadOnly}}Omit<{{{dataType}}}, {{#readOnlyVars}}'{{name}}'{{^-last}}|{{/-last}}{{/readOnlyVars}}>{{/hasReadOnly}}{{^hasReadOnly}}{{{dataType}}}{{/hasReadOnly}}{{#isNullable}} | null{{/isNullable}}{{/isEnum}}{{/vendorExtensions.x-typescript-boolean-literal}};
+ {{/allParams}}
+@@ -195,2 +195,9 @@
+         {{#queryParams}}
++        {{#vendorExtensions.x-typescript-boolean-literal}}
++        if (requestParameters['{{paramName}}'] !== {{.}}) {
++            throw new runtime.RequiredError(
++                '{{paramName}}', 'Parameter "{{paramName}}" must be {{.}}.'
++            );
++        }
++        {{/vendorExtensions.x-typescript-boolean-literal}}
+         {{#isArray}}
