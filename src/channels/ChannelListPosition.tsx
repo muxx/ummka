@@ -31,7 +31,11 @@ function capture(pane: HTMLElement): RowPlace {
   };
 }
 
-function nearestRow(pane: HTMLElement, ids: readonly string[], index: number) {
+export function nearestChannelListItem(
+  pane: HTMLElement,
+  ids: readonly string[],
+  index: number,
+) {
   const rows = new Map(
     Array.from(pane.querySelectorAll<HTMLElement>(rowSelector), (row) => [
       row.dataset.channelListRow,
@@ -45,7 +49,7 @@ function nearestRow(pane: HTMLElement, ids: readonly string[], index: number) {
 }
 
 function restore(pane: HTMLElement, place: RowPlace) {
-  const target = nearestRow(pane, place.ids, place.index);
+  const target = nearestChannelListItem(pane, place.ids, place.index);
   if (!target) {
     pane.scrollTop = 0;
     return;
@@ -153,7 +157,7 @@ export class ChannelListPosition extends Component<
       } else {
         const neighbor =
           focusNeighborAfterRemoval && index >= 0
-            ? nearestRow(pane, ids, index)
+            ? nearestChannelListItem(pane, ids, index)
             : undefined;
         const replacement =
           !neighbor && focusLastReplacement

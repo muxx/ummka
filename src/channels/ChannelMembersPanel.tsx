@@ -72,6 +72,7 @@ type Management = {
   members: boolean;
   roles: boolean;
   report: ReportWorkspaceFeedback;
+  membershipChanged: () => void;
   defaultChannel?: boolean;
   groupConstrained?: boolean;
 };
@@ -192,6 +193,7 @@ export function ChannelMembersPanel({
     setSelection(undefined);
   }
   function changeRoster(message?: string) {
+    management?.membershipChanged();
     reading.refresh();
     if (message) management?.report(message, { tone: "success" });
   }
@@ -211,8 +213,9 @@ export function ChannelMembersPanel({
     history?.delete(channelId);
     setReconciling((current) => new Set([...current, id]));
     closeSelection(removal === "confirmed");
+    if (removal === "confirmed") management?.membershipChanged();
     reading.refresh({
-      recoverPrevious: removal !== undefined,
+      removalId: removal === undefined ? undefined : id,
       follow:
         admin === undefined
           ? undefined

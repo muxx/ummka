@@ -138,6 +138,7 @@ import { draftCopy } from "./draft-copy.ts";
 import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
+import { liveChannelAudience } from "./live-channel-audience.ts";
 import {
   adoptPostOrder,
   createLiveUnread,
@@ -5769,6 +5770,8 @@ export function ChannelsWorkspace({
                 members: channelManagement.members === "allowed",
                 roles: channelManagement.memberRoles === "allowed",
                 report: reportFeedback,
+                membershipChanged: () =>
+                  liveChannelAudience(connection).membership(channel.id),
                 defaultChannel: channel.name === "town-square",
                 groupConstrained: channel.groupConstrained,
               }}

@@ -68,6 +68,7 @@ function management() {
       members: true,
       roles: true,
       report: vi.fn(),
+      membershipChanged: vi.fn(),
     },
     members,
     check,
@@ -971,6 +972,54 @@ test.each(["direct", "retry"] as const)(
     expect(members).toHaveBeenCalledTimes(1);
   },
 );
+
+test("keeps the adjacent loaded member focused after retrying a removal refresh", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  const eve = member("eve");
+  const saved = new Map([
+    [
+      props.channelId,
+      {
+        query: "",
+        pages: [
+          { page: 0, rows: [lin, eve], next: 1 },
+          { page: 1, rows: [ada], next: null },
+        ],
+        place: {
+          ids: [lin.profile.id, eve.profile.id, ada.profile.id],
+          index: 2,
+          offset: 0,
+          visible: 1,
+        },
+      },
+    ],
+  ]);
+  read
+    .mockResolvedValueOnce({ members: [lin, eve], nextPage: 1 })
+    .mockResolvedValueOnce({ members: [ada], nextPage: null })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ members: [lin, eve], nextPage: 1 })
+    .mockResolvedValueOnce({ members: [], nextPage: null });
+  members.mockResolvedValue({ kind: "unconfirmed" });
+  render(<ChannelMembersPanel {...props} history={saved} management={api} />);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove from channel" }));
+  const confirmation = within(
+    await screen.findByRole("dialog", { name: "Remove from channel?" }),
+  );
+  fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
+  await confirmation.findByText(/The result is unconfirmed/);
+  fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.queryByText("@ada")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByText("@eve").closest("li"));
+  expect(members).toHaveBeenCalledTimes(1);
+});
 
 test("keeps a federated member visible without offering roster actions", async () => {
   const { props, read } = setup();
