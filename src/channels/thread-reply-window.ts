@@ -280,6 +280,7 @@ export function openThreadReplyWindow(
     ...(parked && { up: parked.up, down: parked.down }),
   };
   const requests: Partial<Record<Direction, Promise<void>>> = {};
+  const pendingLocal = new Set<Direction>();
   const lifetime = new AbortController();
   const listeners = new Set<() => void>();
   let opened: Promise<void> | undefined;
@@ -382,6 +383,7 @@ export function openThreadReplyWindow(
   }
   function finish(direction: Direction, next = state) {
     delete requests[direction];
+    pendingLocal.delete(direction);
     if (
       collapsedThreads &&
       !requests.up &&
@@ -645,7 +647,8 @@ export function openThreadReplyWindow(
     const opposite = state[other];
     // The other opening request owns its retry cursor and keyboard control.
     const preserve =
-      opposite.status === "loading" || opposite.status === "error";
+      (opposite.status === "loading" && !pendingLocal.has(other)) ||
+      opposite.status === "error";
     for (const side of ["up", "down"] as const) {
       if (side === other && preserve) continue;
       localEdges[side] = seed[side];
@@ -694,6 +697,12 @@ export function openThreadReplyWindow(
   ) {
     const quietly = kind === "retained";
     const savedEdge = localEdges[direction];
+    function displaced() {
+      if (!pendingLocal.has(direction) || localEdges[direction] === savedEdge)
+        return false;
+      finish(direction);
+      return true;
+    }
     try {
       const { signal } = lifetime;
       signal.throwIfAborted();
@@ -701,8 +710,14 @@ export function openThreadReplyWindow(
       const stamp = ++observation;
       const cursor = cursors[direction];
       if (!query && kind === "edge" && savedEdge?.local && cursor) {
+        pendingLocal.add(direction);
         const part = await savedEdge.local(direction, cursor);
         signal.throwIfAborted();
+        if (
+          (part.kind !== "unavailable" || part.reason === "reply") &&
+          displaced()
+        )
+          return;
         if (part.kind === "unavailable") {
           if (part.reason === "reply") {
             restrictReply(direction, cursor);
@@ -714,6 +729,7 @@ export function openThreadReplyWindow(
           const labels = preparePageAuthors(part.root, part.replies, signal);
           if (labels) await labels;
           signal.throwIfAborted();
+          if (displaced()) return;
           const next = part[direction];
           localEdges[direction] = localEdge(next, savedEdge.local);
           cursors[direction] = "cursor" in next ? next.cursor : undefined;
@@ -755,6 +771,7 @@ export function openThreadReplyWindow(
           return;
         }
       }
+      pendingLocal.delete(direction);
       const time = unread?.lastViewedAt;
       // The strict upper query from t + 1 includes replies at t. Zero is unbounded.
       const fromCreateAt =
@@ -845,7 +862,7 @@ export function openThreadReplyWindow(
     } catch (error) {
       if (lifetime.signal.aborted) return;
       stopOnReadRefusal(error);
-      if (lifetime.signal.aborted) return;
+      if (lifetime.signal.aborted || displaced()) return;
       failedReads[direction] = { kind, query };
       if (quietly) opened = undefined;
       finish(direction, {
@@ -983,8 +1000,17 @@ export function openThreadReplyWindow(
       : undefined;
     const stamp = ++observation;
     let visible: ReturnType<typeof visiblePage>;
-    let gap: boolean;
     const last = prior.at(-1);
+    const lacksOverlap = (v: NonNullable<typeof visible>) =>
+      Boolean(
+        !reconcile &&
+          v.page.next &&
+          last &&
+          !(v.page.signedReplyIds
+            ? [...v.page.signedReplyIds].some((id) => seen.has(id))
+            : v.replies.some((row) => canShow(row) && seen.has(row.id))),
+      );
+
     try {
       const page = await retryPostObservation(
         () =>
@@ -1001,21 +1027,13 @@ export function openThreadReplyWindow(
       );
       attempt.throwIfAborted();
       if (lifetime.signal.aborted) return;
-      const hasGap = (v: NonNullable<typeof visible>) =>
-        Boolean(
-          !reconcile &&
-            v.page.next &&
-            last &&
-            !v.replies.some((row) => seen.has(row.id)),
-        );
       visible = await prepareVisiblePage(
         page,
         reconcile ? "down" : "up",
         signal,
-        hasGap,
+        lacksOverlap,
       );
       if (!visible) return;
-      gap = hasGap(visible);
     } catch (error) {
       attempt.throwIfAborted();
       if (lifetime.signal.aborted) return;
@@ -1029,12 +1047,7 @@ export function openThreadReplyWindow(
     const received = candidates.filter(canShow);
     const isFollowing = observedFollowing(page.root.isFollowing, stamp);
     const newestRoot = merge(state.root, root, "refresh", stamp);
-    if (
-      !reconcile &&
-      page.next &&
-      last &&
-      (gap || !received.some((row) => seen.has(row.id)))
-    ) {
+    if (last && lacksOverlap(visible)) {
       // No overlap between the fresh end and the previous end. Leave the gap
       // on the existing forward control; the unread tail is not contiguous.
       cursors.down = { id: last.id, createAt: last.createAt };
