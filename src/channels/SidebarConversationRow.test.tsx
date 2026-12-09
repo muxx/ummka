@@ -83,7 +83,7 @@ function MobileSidebar({
   );
 }
 
-test("observes a visible peer independently of post badges and pauses under the channel finder", async () => {
+test("shares the avatar setting and pauses a visible peer under the channel finder", async () => {
   const mobile = vi.spyOn(platform, "isMobile", "get").mockReturnValue(true);
   const nativeDialog = HTMLDialogElement.prototype;
   nativeDialog.showModal = function () {
@@ -175,13 +175,13 @@ test("observes a visible peer independently of post badges and pauses under the 
     deactivated: false,
   };
   const choose = vi.fn();
-  const view = render(
+  const sidebar = (showPostPresence?: false) => (
     <ProfileCardSettings value={{ workspace }}>
       <DisplayPreferences
         value={{
           useMilitaryTime: false,
           oneClickReactionsEnabled: true,
-          showPostPresence: false,
+          showPostPresence,
         }}
       >
         <MobileSidebar userId={own}>
@@ -211,13 +211,17 @@ test("observes a visible peer independently of post badges and pauses under the 
           />
         </MobileSidebar>
       </DisplayPreferences>
-    </ProfileCardSettings>,
+    </ProfileCardSettings>
   );
+  const view = render(sidebar(false));
   presence.setActive(true);
   try {
     const row = view.getByRole("button", { name: "Vera" });
     const avatar = row.querySelector(".sidebar-conversation-row__initial");
     if (!avatar) throw Error("Missing direct avatar");
+    expect(visibility.size).toBe(0);
+    expect(avatar.hasAttribute("data-presence")).toBe(false);
+    view.rerender(sidebar());
     expect([...visibility.keys()]).toEqual([avatar]);
     expect(watch).not.toHaveBeenCalled();
     await act(async () => visibility.get(avatar)?.(true));
@@ -239,7 +243,9 @@ test("observes a visible peer independently of post badges and pauses under the 
     await act(async () => visibility.get(avatar)?.(true));
     expect(watch).toHaveBeenCalledTimes(2);
     expect(avatar.getAttribute("data-presence")).toBe("away");
-    await act(async () => visibility.get(avatar)?.(false));
+    view.rerender(sidebar(false));
+    expect(stop).toHaveBeenNthCalledWith(2, [peer]);
+    expect(visibility.size).toBe(0);
     expect(avatar.hasAttribute("data-presence")).toBe(false);
     expect(row.hasAttribute("aria-description")).toBe(false);
   } finally {

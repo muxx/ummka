@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { isMattermostId } from "../mattermost/model-fields.ts";
+import { DisplayPreferences } from "./display-preferences.ts";
 import { observeAvatarVisibility } from "./ProfileAvatar.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
@@ -18,6 +19,7 @@ export const AvatarPresenceScope = createContext<
 
 export function useVisibleAvatarPresence(profile?: ProfileAvatarIdentity) {
   const { workspace } = useContext(ProfileCardSettings);
+  const enabled = useContext(DisplayPreferences)?.showPostPresence !== false;
   const scope = useContext(AvatarPresenceScope);
   const target = useRef<HTMLElement>(null);
   const setTarget = useCallback((element: HTMLElement | null) => {
@@ -27,6 +29,7 @@ export function useVisibleAvatarPresence(profile?: ProfileAvatarIdentity) {
   const self = workspace?.userId === profile?.id;
   const sessionIssue = workspace?.sessionIssue;
   const userId =
+    enabled &&
     scope !== false &&
     workspace?.online &&
     workspace.policy.server.value?.userStatusesEnabled &&

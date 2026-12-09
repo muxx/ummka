@@ -965,15 +965,13 @@ async function checkBrowserSearchAndChannels(
     const status = host
       .querySelector(".channels-account-glyph")
       ?.getAttribute("data-presence");
-    if (!status || directAvatar.getAttribute("data-presence") !== status)
+    if (!status) throw Error("Missing signed account badge");
+    if (directAvatar.hasAttribute("data-presence"))
       throw Error(
-        "The direct conversation lost presence when post badges were disabled",
+        "The direct conversation kept its badge after disabling avatar presence",
       );
-    const mark = getComputedStyle(directAvatar, "::after");
-    if (mark.right !== "-1px" || mark.bottom !== "-1px")
-      throw Error(
-        "The presence mark does not sit on the corner of the sidebar avatar",
-      );
+    if (!directAvatar.getBoundingClientRect().width)
+      throw Error("The sidebar avatar disappeared with its presence badge");
   });
   flushSync(() =>
     fireEvent.click(ui.getByRole("button", { name: "Find a channel" })),

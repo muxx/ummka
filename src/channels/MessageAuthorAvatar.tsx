@@ -1,7 +1,6 @@
-import { type ReactNode, useContext } from "react";
+import type { ReactNode } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { webhookOrigin } from "../mattermost/channel-post-records.ts";
-import { DisplayPreferences } from "./display-preferences.ts";
 import { AvatarPortrait } from "./ProfileAvatar.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { useVisibleAvatarPresence } from "./use-visible-avatar-presence.ts";
@@ -31,10 +30,8 @@ export function MessageAuthorAvatar({
   empty?: boolean;
   children: ReactNode;
 }) {
-  const preference = useContext(DisplayPreferences)?.showPostPresence;
   const { badge, setTarget } = useVisibleAvatarPresence(
-    preference !== false &&
-      post &&
+    post &&
       !post.type?.startsWith("system_") &&
       webhookOrigin(post.props) === false
       ? profile
