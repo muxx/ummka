@@ -115,13 +115,23 @@ function editedChannelEnd(
   end: number,
 ) {
   const previousCaret = caret + previous.length - value.length;
+  let limit = caret + Math.max(0, end - previousCaret);
   if (
-    caret > end &&
+    caret >= end &&
     previousCaret > end &&
-    previous.slice(start, end + 1) === value.slice(start, end + 1)
-  )
-    return end;
-  const limit = caret + Math.max(0, end - previousCaret);
+    previous.slice(start, end) === value.slice(start, end)
+  ) {
+    if (caret === end) {
+      // Removing the delimiter can join a word that was already to its right.
+      limit = value.length;
+    } else if (
+      previous[end] === value[end] ||
+      (/^\p{P}$/u.test(previous.charAt(end)) &&
+        /^\p{P}+$/u.test(value.slice(end, caret)))
+    ) {
+      return end;
+    }
+  }
   const added = /^[a-z0-9_-]+/i.exec(value.slice(start, limit));
   return start + (added?.[0].length ?? 0);
 }
