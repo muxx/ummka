@@ -77,6 +77,14 @@ export async function checkTeamEmailInvite(
       "api.team.invite_members.disabled.app_error",
     );
     await configure(true, "example.test");
+    await requireError(
+      users.inviteUsersToTeam({
+        ...request,
+        inviteUsersToTeamRequest: { emails: [] },
+      }),
+      400,
+      "api.context.invalid_body_param.app_error",
+    );
     const missingTeam = "z".repeat(26);
     await requireError(
       users.inviteUsersToTeam({ ...request, teamId: missingTeam }),
