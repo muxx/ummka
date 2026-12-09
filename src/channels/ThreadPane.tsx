@@ -863,6 +863,7 @@ function ThreadContent({
           openingBoundary === undefined
             ? undefined
             : { lastViewedAt: openingBoundary, userId },
+          Boolean(retained),
         )
         .then(() => {
           if (active) reportOpen();
@@ -871,7 +872,15 @@ function ThreadContent({
     return () => {
       active = false;
     };
-  }, [online, reader, confirmedRoot, mayOpen, openingBoundary, userId]);
+  }, [
+    online,
+    reader,
+    confirmedRoot,
+    mayOpen,
+    openingBoundary,
+    userId,
+    retained,
+  ]);
   const published = "deleted" in post ? undefined : post;
   const candidate = state.root ?? (post.rootId ? savedRoot : published);
   const rootCreatedAt = "deleted" in post ? post.createAt : candidate?.createAt;
@@ -1804,6 +1813,19 @@ class ThreadFeed extends Component<FeedProps> {
         isReadingVisible(pane) &&
         pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8,
     };
+    const root = pane.querySelector<HTMLElement>(".thread-root [data-post-id]");
+    if (root) {
+      const rootBounds = root.getBoundingClientRect();
+      if (rootBounds.bottom > bounds.top && rootBounds.top < bounds.bottom) {
+        // Keep the text above the first card at its scroll offset. A reply
+        // farther down the same viewport can move independently of the text.
+        return {
+          ...place,
+          nextId: this.props.state.replies[0]?.id,
+          fragment: captureCardFragment(pane, root),
+        };
+      }
+    }
     if (
       pane.scrollTop === 0 &&
       !this.props.retainedPlace &&
@@ -1811,15 +1833,6 @@ class ThreadFeed extends Component<FeedProps> {
       !preserveFirstReply
     )
       return place;
-    const root = pane.querySelector<HTMLElement>(".thread-root [data-post-id]");
-    if (root) {
-      const rootBounds = root.getBoundingClientRect();
-      if (rootBounds.bottom > bounds.top && rootBounds.top < bounds.bottom) {
-        // Keep the text above the first card at its scroll offset. A reply
-        // farther down the same viewport can move independently of the text.
-        return { ...place, fragment: captureCardFragment(pane, root) };
-      }
-    }
     const items = pane.querySelectorAll<HTMLElement>(
       ".thread-reply [data-post-id]",
     );

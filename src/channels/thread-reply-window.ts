@@ -279,6 +279,7 @@ export function openThreadReplyWindow(
   let readReplies = false;
   let readForwardPage = false;
   let openingAtUnread = false;
+  let keepOpeningPlace = false;
   const edges = unread && boundaryEdges(unread.lastViewedAt);
   let state: ReplyWindow = {
     root: saved?.root ?? initialRoot ?? null,
@@ -650,7 +651,14 @@ export function openThreadReplyWindow(
       ...(preserve && { [other]: opposite }),
     };
   }
-  async function read(direction: Direction, kind: ReadKind) {
+  const failedReads: Partial<
+    Record<Direction, { kind: ReadKind; query?: ThreadPageRequest }>
+  > = {};
+  async function read(
+    direction: Direction,
+    kind: ReadKind,
+    query?: ThreadPageRequest,
+  ) {
     const quietly = kind === "retained";
     const savedEdge = localEdges[direction];
     try {
@@ -659,7 +667,7 @@ export function openThreadReplyWindow(
       // Full observations of the same post version are ordered by dispatch, not completion.
       const stamp = ++observation;
       const cursor = cursors[direction];
-      if (kind === "edge" && savedEdge?.local && cursor) {
+      if (!query && kind === "edge" && savedEdge?.local && cursor) {
         const part = await savedEdge.local(direction, cursor);
         signal.throwIfAborted();
         if (part.kind === "unavailable") {
@@ -715,19 +723,20 @@ export function openThreadReplyWindow(
           : time !== undefined && time < Number.MAX_SAFE_INTEGER
             ? time + 1
             : undefined;
+      query ??= {
+        channelId,
+        rootId,
+        collapsedThreads,
+        direction,
+        ...(cursors[direction] ||
+        (savedEdge?.fromCreateAt ?? fromCreateAt) === undefined
+          ? { cursor: cursors[direction] }
+          : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
+      };
       const page = await account.readThreadPage(
-        {
-          channelId,
-          rootId,
-          collapsedThreads,
-          direction,
-          ...(cursors[direction] ||
-          (savedEdge?.fromCreateAt ?? fromCreateAt) === undefined
-            ? { cursor: cursors[direction] }
-            : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
-        },
+        query,
         signal,
-        quietly,
+        quietly || (kind === "initial" && keepOpeningPlace),
       );
       if (signal.aborted) return;
       const visible = visiblePage(page, direction);
@@ -797,6 +806,7 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       stopOnReadRefusal(error);
       if (lifetime.signal.aborted) return;
+      failedReads[direction] = { kind, query };
       if (quietly) opened = undefined;
       finish(direction, {
         ...state,
@@ -816,7 +826,11 @@ export function openThreadReplyWindow(
     if (lifetime.signal.aborted) return Promise.resolve();
     if (requests[direction]) return requests[direction];
     if (state[direction].status !== status) return Promise.resolve();
-    const pending = Promise.resolve().then(() => read(direction, kind));
+    const failed = status === "error" ? failedReads[direction] : undefined;
+    delete failedReads[direction];
+    const pending = Promise.resolve().then(() =>
+      read(direction, failed?.kind ?? kind, failed?.query),
+    );
     requests[direction] = pending;
     if (kind !== "retained")
       publish({ ...state, [direction]: { status: "loading" } });
@@ -1318,7 +1332,9 @@ export function openThreadReplyWindow(
         if (observeReplyPage === observer) observeReplyPage = undefined;
       };
     },
-    open(boundary?: ReadBoundary) {
+    open(boundary?: ReadBoundary, restoredPlace = false) {
+      if (boundary && !validBoundary(boundary))
+        throw new TypeError("Invalid Mattermost thread boundary.");
       if (
         !opened &&
         boundary &&
@@ -1331,10 +1347,9 @@ export function openThreadReplyWindow(
         !readReplies &&
         !lifetime.signal.aborted
       ) {
-        if (!validBoundary(boundary))
-          throw new TypeError("Invalid Mattermost thread boundary.");
         unread = { ...boundary };
         openingAtUnread = true;
+        keepOpeningPlace = restoredPlace;
         opensAtEnd = false;
         cursors.up = cursors.down = undefined;
         delete localEdges.up;

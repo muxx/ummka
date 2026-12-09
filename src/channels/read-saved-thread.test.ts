@@ -211,3 +211,50 @@ test("restores the visible reply after a delayed signed page expands a 120-row w
     stored: { replies: rows.slice(0, 120), down: { status: "ready" } },
   });
 });
+
+test("restores the pixel position within a root and selects its adjacent reply window", async () => {
+  const snapshot = {
+    kind: "ready",
+    root,
+    replies: [reply],
+    up: { kind: "end" },
+    down: { kind: "end" },
+  } as const;
+  const account = {
+    readThreadWindow: vi.fn().mockResolvedValue(snapshot),
+    readThreadPage: vi.fn(),
+    readPostAnchor: vi.fn(),
+    readPostDestination: vi.fn(),
+  };
+  const place = { top: 43, atEnd: false, nextId: reply.id };
+  const address = {
+    teamId: "t".repeat(26),
+    channelId: root.channelId,
+    rootId: root.id,
+    collapsedThreads: true,
+  };
+  const result = await readSavedThread(
+    account,
+    address,
+    place,
+    undefined,
+    undefined,
+    new AbortController().signal,
+  );
+  expect(result).toEqual({ snapshot, place });
+  expect(account.readThreadWindow).toHaveBeenCalledWith({
+    ...address,
+    limit: 120,
+    position: { kind: "around", postId: reply.id },
+  });
+  expect(
+    await readSavedThread(
+      account,
+      address,
+      { top: 43, atEnd: false },
+      undefined,
+      undefined,
+      new AbortController().signal,
+    ),
+  ).toEqual({ snapshot, place: { top: 43, atEnd: false } });
+});

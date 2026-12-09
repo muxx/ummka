@@ -2159,7 +2159,7 @@ test("a saved latest window opens at the end before a signed refresh and reports
     replies: [row],
     opensAtEnd: true,
     up: { status: "end" as const },
-    down: { status: "end" as const },
+    down: { status: "ready" as const, cursor: row, local: vi.fn() },
     cardRevisions: new Map(),
   };
   const reads = vi
@@ -2183,4 +2183,56 @@ test("a saved latest window opens at the end before a signed refresh and reports
   await view.retry("down");
   expect(view.getSnapshot().down.status).toBe("end");
   expect(reads).toHaveBeenCalledTimes(2);
+  expect(reads.mock.calls[0][2]).toBe(true);
+  expect(reads.mock.calls[1]).toEqual(reads.mock.calls[0]);
+  expect(seed.down.local).not.toHaveBeenCalled();
+});
+
+test("returning to reply 211 keeps its window while the unread boundary before reply 21 is pending", async () => {
+  const parent = { ...local("r", 1), rootId: null };
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    ...local("x", 151 + i),
+    id: String(151 + i).padStart(26, "x"),
+  }));
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const seed = {
+    root: parent,
+    replies: rows,
+    up: { status: "ready" as const, cursor: rows[0] },
+    down: { status: "ready" as const, cursor: rows[119] },
+    cardRevisions: new Map(),
+  };
+  const readThreadPage = vi.fn(async () => {
+    await held;
+    return { ...page([]), stored: seed };
+  });
+  const view = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    parent,
+    seed,
+  );
+  const opening = view.open({ lastViewedAt: 20, userId: "u".repeat(26) }, true);
+  expect(view.getSnapshot().replies).toContain(rows[60]);
+  await Promise.resolve();
+  expect(readThreadPage).toHaveBeenCalledTimes(2);
+  for (const [direction, fromCreateAt] of [
+    ["up", 21],
+    ["down", 20],
+  ]) {
+    expect(readThreadPage).toHaveBeenCalledWith(
+      expect.objectContaining({ direction, fromCreateAt }),
+      expect.any(AbortSignal),
+      true,
+    );
+  }
+  release();
+  await opening;
+  expect(view.getSnapshot().replies.map((r) => r.id)).toContain(rows[60].id);
+  expect(view.getUnreadPosition()).toEqual({ kind: "pending" });
+  view.close();
 });

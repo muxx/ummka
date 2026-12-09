@@ -92,7 +92,7 @@ export async function readSavedThread(
   if (replyId)
     return { snapshot: await read({ kind: "around", postId: replyId }) };
   if (place?.atEnd) return { snapshot: await read({ kind: "latest" }), place };
-  if (place?.id) {
+  if (place) {
     for (const id of [place.id, place.nextId, place.previousId]) {
       if (!id) continue;
       const snapshot = await read({ kind: "around", postId: id }, true);
@@ -103,11 +103,17 @@ export async function readSavedThread(
           snapshot,
           place: {
             ...place,
-            id,
-            focus: id === place.id ? place.focus : { kind: "feed" as const },
+            ...(place.id
+              ? {
+                  id,
+                  focus:
+                    id === place.id ? place.focus : { kind: "feed" as const },
+                }
+              : { nextId: id }),
           },
         };
     }
+    if (!place.id) return { snapshot: await read({ kind: "latest" }), place };
   }
   return {
     snapshot: await read(
@@ -187,7 +193,7 @@ export function threadHistoryAccount(
         });
       const place = keepPlace ? currentPlace?.() : undefined;
       let snapshot = await readWindow(position);
-      if (snapshot.kind === "ready" && place?.id && !place.atEnd) {
+      if (snapshot.kind === "ready" && place && !place.atEnd) {
         for (const id of [place.id, place.nextId, place.previousId]) {
           if (!id || id === query.rootId || !isMattermostId(id)) continue;
           if (snapshot.replies.some((row) => row.id === id)) break;
