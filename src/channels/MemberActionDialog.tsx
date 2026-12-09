@@ -125,6 +125,15 @@ export function MemberActionDialog({
           return;
         }
         recovery?.remember(undefined);
+        if (
+          target.kind === "role" &&
+          observed.kind === "member" &&
+          "guest" in observed &&
+          observed.guest
+        ) {
+          ineligible();
+          return;
+        }
         const done =
           target.kind === "remove"
             ? observed.kind === "absent"

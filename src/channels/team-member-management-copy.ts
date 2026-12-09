@@ -11,6 +11,11 @@ export const teamMemberManagementCopy = {
     removed: "Member removed from the team.",
     departed: "This person is no longer in the team.",
     hidden: "Mattermost did not confirm the result.",
+    checkActions: "Check actions",
+    checked: (confirmed: number, unknown: number) =>
+      unknown
+        ? `Checked: ${confirmed}. Unconfirmed: ${unknown}.`
+        : `Actions checked: ${confirmed}.`,
   },
   ru: {
     ...channelMemberManagementCopy.ru,
@@ -21,5 +26,10 @@ export const teamMemberManagementCopy = {
     removed: "Участник удалён.",
     departed: "Этого участника уже нет в команде.",
     hidden: "Mattermost не подтвердил результат.",
+    checkActions: "Проверить действия",
+    checked: (confirmed: number, unknown: number) =>
+      unknown
+        ? `Проверено: ${confirmed}. Не подтверждено: ${unknown}.`
+        : `Проверено действий: ${confirmed}.`,
   },
 };

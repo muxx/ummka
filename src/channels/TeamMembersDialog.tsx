@@ -36,6 +36,7 @@ import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
+import { workspaceFailure } from "./workspace-data.ts";
 import "./team-members-dialog.css";
 
 export const teamMembersCopy = {
@@ -163,6 +164,10 @@ export function TeamMembersDialog({
   const [pending, setPending] = useState(() => new Set<string>());
   const [feedback, setFeedback] = useState("");
   const restoreFocus = useRef<HTMLElement | null>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const checkRequest = useRef<AbortController | null>(null);
+  const [checking, setChecking] = useState(false);
+  useLayoutEffect(() => () => checkRequest.current?.abort(), []);
   const term = query.trim().replace(/^@/u, "");
   const reading = useChannelListPages({
     channelId: teamId,
@@ -239,6 +244,13 @@ export function TeamMembersDialog({
       rosterMember && !denied ? management : undefined,
     );
   const recovery = selectedId ? management?.checks.get(selectedId) : undefined;
+  const mayCheckMissing =
+    !denied && (reading.state.status === "ready" || reading.rechecking);
+  const listedIds = new Set(rows.map(memberId));
+  const missingChecks =
+    mayCheckMissing && management
+      ? [...management.checks].filter(([id]) => !listedIds.has(id))
+      : [];
   const disableSelection = !actions?.role && !actions?.remove && !recovery;
   useLayoutEffect(() => {
     if (!selection || !disableSelection) return;
@@ -257,6 +269,51 @@ export function TeamMembersDialog({
       preventScroll: true,
     });
   }, [selection]);
+
+  async function checkMissing() {
+    if (!management || !online || checkRequest.current || !missingChecks.length)
+      return;
+    const request = new AbortController();
+    const { signal } = request;
+    checkRequest.current = request;
+    setChecking(true);
+    let checked = 0;
+    try {
+      for (const [userId, action] of missingChecks) {
+        try {
+          const observed = await management.account.readTeamMemberState(
+            { teamId, userId },
+            signal,
+          );
+          signal.throwIfAborted();
+          if (
+            observed.kind === "hidden" ||
+            management.checks.get(userId) !== action
+          )
+            continue;
+          management.checks.delete(userId);
+          checked++;
+        } catch (error) {
+          if (signal.aborted) return;
+          const failure = workspaceFailure(error, "network");
+          if (failure === "session" || failure === "unauthorized") {
+            sessionIssue(failure);
+            return;
+          }
+        }
+      }
+      if (
+        checked === missingChecks.length &&
+        document.activeElement === checkButton.current
+      )
+        heading.current?.focus({ preventScroll: true });
+      if (checked) reading.refresh();
+      setFeedback(memberText.checked(checked, missingChecks.length - checked));
+    } finally {
+      if (checkRequest.current === request) checkRequest.current = null;
+      if (!signal.aborted) setChecking(false);
+    }
+  }
 
   function finish(action?: TeamMemberAction, message?: string) {
     if (!selection) return;
@@ -312,6 +369,21 @@ export function TeamMembersDialog({
         <p className="team-member-feedback" role="status">
           {feedback}
         </p>
+        {missingChecks.length > 0 && (
+          <button
+            ref={checkButton}
+            className="channel-list-more team-member-check"
+            type="button"
+            aria-busy={checking || undefined}
+            aria-disabled={!online || checking || undefined}
+            onKeyDown={(event) =>
+              guardButtonActivation(event, !online || checking)
+            }
+            onClick={() => void checkMissing()}
+          >
+            {memberText.checkActions}
+          </button>
+        )}
         <ChannelListPosition
           scroll={scroll}
           heading={heading}

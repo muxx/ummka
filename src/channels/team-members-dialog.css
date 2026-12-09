@@ -38,3 +38,9 @@
 .team-member-feedback:not(:empty) {
   margin: 0 var(--recipient-padding) 8px;
 }
+
+.team-member-picker .team-member-check {
+  align-self: flex-start;
+  margin-inline: var(--recipient-padding);
+  min-height: 44px;
+}

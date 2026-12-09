@@ -462,6 +462,81 @@ test.each([true, false])(
   },
 );
 
+test("checks an unresolved removal after the member disappears and the roster reopens", async () => {
+  const { api, change, check } = management({ roles: false });
+  const { read, open } = show(false, api);
+  const other = { profile: lin, role: member };
+  read
+    .mockResolvedValueOnce({
+      members: [{ profile: vera, role: member }, other],
+      nextPage: null,
+    })
+    .mockResolvedValue({ members: [other], nextPage: null });
+  change.mockResolvedValueOnce({ kind: "unconfirmed" });
+  check
+    .mockResolvedValueOnce({ kind: "hidden" })
+    .mockResolvedValueOnce({ kind: "absent" });
+  const list = open();
+  fireEvent.click(
+    await list.findByRole("button", { name: "Actions for Vera" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove from team" }));
+  const removal = within(
+    screen.getByRole("dialog", { name: "Remove from team?" }),
+  );
+  fireEvent.click(removal.getByRole("button", { name: "Remove" }));
+  fireEvent.click(await removal.findByRole("button", { name: "Check" }));
+  await list.findByRole("button", { name: "Check actions" });
+  expect(list.queryByText("@vera")).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: "Close" }));
+  const reopened = open();
+  const pending = await reopened.findByRole("button", {
+    name: "Check actions",
+  });
+  pending.focus();
+  fireEvent.click(pending);
+  await reopened.findByText("Actions checked: 1.");
+  expect(reopened.queryByRole("button", { name: "Check actions" })).toBeNull();
+  expect(document.activeElement).toBe(
+    reopened.getByRole("heading", { name: "Team members" }),
+  );
+  expect(change).toHaveBeenCalledOnce();
+  expect(check.mock.calls.map(([address]) => address)).toEqual([
+    { teamId, userId: vera.id },
+    { teamId, userId: vera.id },
+  ]);
+});
+
+test("refreshes the roster when an exact role check identifies a guest", async () => {
+  const { api, change, check } = management();
+  const { read, open } = show(false, api);
+  read
+    .mockResolvedValueOnce({
+      members: [{ profile: vera, role: member }],
+      nextPage: null,
+    })
+    .mockResolvedValue({
+      members: [{ profile: vera, role: { ...member, schemeGuest: true } }],
+      nextPage: null,
+    });
+  change.mockResolvedValueOnce({ kind: "unconfirmed" });
+  check.mockResolvedValueOnce({ kind: "member", admin: false, guest: true });
+  const list = open();
+  const entry = await list.findByRole("button", { name: "Actions for Vera" });
+  fireEvent.click(entry);
+  fireEvent.click(screen.getByRole("button", { name: "Make team admin" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+  await list.findByText("Guest");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  fireEvent.click(entry);
+  expect(screen.queryByRole("button", { name: "Make team admin" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Remove from team" }),
+  ).not.toBeNull();
+  expect(change).toHaveBeenCalledOnce();
+  expect(check).toHaveBeenCalledOnce();
+});
+
 test("retries a failed roster refresh and keeps a hidden removal read-only across reopen", async () => {
   const { api, change, check } = management({ roles: false });
   const { read, open } = show(false, api);
