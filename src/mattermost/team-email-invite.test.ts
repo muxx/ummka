@@ -214,20 +214,35 @@ test("validates addresses before dispatch and respects account cancellation", as
   expect(fetchApi).not.toHaveBeenCalled();
 });
 
-test("sends guest emails with the selected channels and no passwordless option", async () => {
-  const { api, fetchApi, signal } = account([{ email: good, error: null }]);
+test("classifies a mixed receipt from one signed guest invitation with the selected channels", async () => {
+  const { api, fetchApi, signal } = account([
+    { email: good, error: null },
+    {
+      email: rejected,
+      error: {
+        id: "api.team.invite_members.invalid_email.app_error",
+        status_code: 400,
+      },
+    },
+  ]);
   const channel = "c".repeat(26);
   await expect(
-    inviteTeamGuests(api, teamId, [channel], [good], signal),
+    inviteTeamGuests(api, teamId, [channel], addresses, signal),
   ).resolves.toEqual({
     kind: "results",
-    results: new Map([[good, "accepted"]]),
+    results: new Map([
+      [good, "accepted"],
+      [rejected, "refused"],
+    ]),
   });
   expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
     `https://workspace.example.test/chat/api/v4/teams/${teamId}/invite-guests/email?graceful=true`,
     expect.objectContaining({
       method: "POST",
-      body: JSON.stringify({ emails: [good], channels: [channel] }),
+      body: JSON.stringify({ emails: addresses, channels: [channel] }),
+      headers: expect.objectContaining({
+        Authorization: "Bearer fixture-account",
+      }),
       signal,
     }),
   );
