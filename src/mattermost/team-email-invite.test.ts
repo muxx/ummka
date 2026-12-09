@@ -121,8 +121,11 @@ test.each([
   },
 );
 
-test("validates deduplicated addresses before dispatch and respects account cancellation", async () => {
+test("validates addresses before dispatch and respects account cancellation", async () => {
   const { api, fetchApi, signal } = account(null);
+  await expect(inviteTeamEmails(api, teamId, [], signal)).rejects.toThrow(
+    TypeError,
+  );
   await expect(
     inviteTeamEmails(api, teamId, [good, good.toUpperCase()], signal),
   ).rejects.toThrow(TypeError);
