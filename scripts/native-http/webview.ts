@@ -5449,6 +5449,54 @@ export function webviewServers(
           ...Array<string>(thumbs).fill("composer-paste-thumbnail"),
         );
       }
+      // Each live account may prepare its joined channels while the fixture
+      // switches windows, resumes Android or replaces its socket. Those signed
+      // reads share endpoints with foreground navigation. Keep every expected
+      // foreground read, and check the shape of the additional catalog sweeps.
+      const extraReads = (name: string) =>
+        count(visits, name) - count(expected, name);
+      const accountRoster = [
+        "users/me/teams",
+        "users/me/teams/members",
+        "users/me/preferences",
+      ].map((path) => `browser-entry-${path}`);
+      const checkSweep = (names: string[]) => {
+        const extras = names.map(extraReads);
+        assert(
+          Math.min(...extras) >= 0,
+          `Missing signed catalog request in ${names}`,
+        );
+        assert(
+          Math.max(...extras) - Math.min(...extras) <= 1,
+          `Unpaired signed catalog requests ${names}: ${extras}`,
+        );
+      };
+      const peerChannels = `browser-entry-users/me/teams/${"b".repeat(26)}/channels`;
+      const peerCatalog = [
+        peerChannels,
+        `${peerChannels}/members`,
+        `${peerChannels}/categories`,
+      ];
+      const primaryCatalog = [
+        "live-channels",
+        "live-members",
+        "live-categories",
+      ];
+      for (const group of [accountRoster, peerCatalog, primaryCatalog])
+        checkSweep(group);
+      const sharedReads = [
+        ...accountRoster,
+        ...peerCatalog,
+        ...primaryCatalog,
+        "empty-room-posts",
+        "account-channel-delta",
+        ...["c", "d"].map((id) => `live-posts-${id.repeat(26)}`),
+      ];
+      for (const name of sharedReads) {
+        const extra = extraReads(name);
+        assert(extra >= 0, `Missing required signed request: ${name}`);
+        expected.push(...Array<string>(extra).fill(name));
+      }
       assert.deepEqual(visits.sort(), expected.sort());
       console.log(
         `Signed recipient partial page, ordering, refusal, cancellation and isolation verified in the ${platform} WebView.`,
