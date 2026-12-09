@@ -65,7 +65,6 @@ export function useGuestInviteChannelCatalog({
   );
   const [query, setQuery] = useState("");
   const [model, setModel] = useState<Search | null>(null);
-  const [blockedPublic, setBlockedPublic] = useState(() => new Set<string>());
   useEffect(() => {
     const search = openDirectorySearch(
       { searchChannelDirectory: account.searchGuestInviteChannels },
@@ -87,17 +86,6 @@ export function useGuestInviteChannelCatalog({
       void model?.resume();
     }
   }, [model, online, query, searchActive]);
-  useEffect(() => {
-    if (search?.status !== "ready") return;
-    setBlockedPublic((previous) => {
-      const next = new Set(previous);
-      for (const { id, membershipGoverned } of search.items) {
-        if (membershipGoverned) next.add(id);
-        else next.delete(id);
-      }
-      return next;
-    });
-  }, [search]);
   const status = policies.state.status;
   useEffect(() => {
     for (const issue of [status, search?.status]) {
@@ -113,8 +101,5 @@ export function useGuestInviteChannelCatalog({
     query,
     setQuery,
     retrySearch: () => void model?.retry(),
-    blockedPublic,
-    blockPublic: (ids: readonly string[]) =>
-      setBlockedPublic((previous) => new Set([...previous, ...ids])),
   };
 }

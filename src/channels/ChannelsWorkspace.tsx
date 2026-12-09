@@ -6996,6 +6996,7 @@ export function ChannelsWorkspace({
       )}
       {accountOverlay?.kind === "team-invite-people" && (
         <TeamInvitePeopleDialog
+          key={`${connection.rid}:${team.id}`}
           account={connection}
           teamId={team.id}
           name={teamName}

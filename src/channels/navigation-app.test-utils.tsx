@@ -330,6 +330,9 @@ export function fixture({
         const sidebar = await readSidebar(teamId);
         return new Map(sidebar?.data.channels.map(({ id }) => [id, false]));
       }),
+    readGuestInvitePublicChannelEligibility: vi
+      .fn<Account["readGuestInvitePublicChannelEligibility"]>()
+      .mockResolvedValue(true),
     searchGuestInviteChannels: vi
       .fn<Account["searchGuestInviteChannels"]>()
       .mockResolvedValue([]),

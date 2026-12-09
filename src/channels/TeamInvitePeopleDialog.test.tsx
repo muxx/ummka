@@ -44,6 +44,9 @@ function show() {
     inviteTeamGuests: vi.fn<WorkspaceConnection["inviteTeamGuests"]>(),
     readGuestInviteChannelPolicies:
       vi.fn<WorkspaceConnection["readGuestInviteChannelPolicies"]>(),
+    readGuestInvitePublicChannelEligibility: vi
+      .fn<WorkspaceConnection["readGuestInvitePublicChannelEligibility"]>()
+      .mockResolvedValue(true),
     searchGuestInviteChannels: vi
       .fn<WorkspaceConnection["searchGuestInviteChannels"]>()
       .mockResolvedValue([]),
