@@ -2885,6 +2885,7 @@ fn a_new_body_revision_retires_a_later_requests_stale_sort_key() -> Result<(), H
     Ok(())
 }
 
+#[cfg(test)]
 mod thread_evidence {
     use super::*;
     use crate::history::thread_windows::read::{Denial, Edge, Query, Slice};
