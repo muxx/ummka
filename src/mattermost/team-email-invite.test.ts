@@ -264,22 +264,31 @@ test.each([
   },
 );
 
-test("recognizes a channel rejection only for a guest invitation", async () => {
-  const { api, fetchApi, signal } = account(
-    {
-      id: "api.team.invite_guests.channel_in_invalid_team.app_error",
-      status_code: 400,
-    },
-    400,
-  );
-  await expect(
-    inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
-  ).resolves.toMatchObject({ kind: "refused" });
-  await expect(inviteTeamEmails(api, teamId, [good], signal)).resolves.toEqual({
-    kind: "unconfirmed",
-  });
-  expect(fetchApi).toHaveBeenCalledTimes(2);
-});
+test.each([
+  "api.team.invite_guests.channel_in_invalid_team.app_error",
+  "model.guest.is_valid.channels.app_error",
+  "model.guest.is_valid.email.app_error",
+])(
+  "recognizes pre-send rejections only for guest invitations (%s)",
+  async (id) => {
+    const { api, fetchApi, signal } = account(
+      {
+        id,
+        status_code: 400,
+      },
+      400,
+    );
+    await expect(
+      inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
+    ).resolves.toMatchObject({ kind: "refused" });
+    await expect(
+      inviteTeamEmails(api, teamId, [good], signal),
+    ).resolves.toEqual({
+      kind: "unconfirmed",
+    });
+    expect(fetchApi).toHaveBeenCalledTimes(2);
+  },
+);
 
 test.each([
   ["invalid JSON", () => new Response("<html>Gateway error</html>")],

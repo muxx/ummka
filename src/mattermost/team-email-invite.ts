@@ -9,6 +9,15 @@ export function teamInviteEmail(value: string) {
 
 type EmailResult = "accepted" | "refused" | "unconfirmed";
 
+const guestInvitationRefusals = new Set([
+  "api.team.invite_guests.channel_in_invalid_team.app_error",
+  "api.team.invite_guests.policy_enforced_channel.app_error",
+  "model.guest.is_valid.emails.app_error",
+  "model.guest.is_valid.email.app_error",
+  "model.guest.is_valid.channels.app_error",
+  "model.guest.is_valid.channel.app_error",
+]);
+
 export function inviteTeamEmails(
   teams: TeamsApi,
   teamId: string,
@@ -134,10 +143,7 @@ async function sendTeamInvitations(
           code === "app.email.rate_limit_exceeded.app_error") ||
         (audience === "guests" &&
           status === 400 &&
-          (code ===
-            "api.team.invite_guests.channel_in_invalid_team.app_error" ||
-            code ===
-              "api.team.invite_guests.policy_enforced_channel.app_error"))
+          guestInvitationRefusals.has(code))
       )
         return result;
       return { kind: "unconfirmed" } as const;
