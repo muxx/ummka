@@ -121,3 +121,27 @@ test("reports a signed refusal and an ambiguous response without repeating a tea
   ).rejects.toThrow("Invalid Mattermost team member change");
   expect(fetchApi).toHaveBeenCalledTimes(3);
 });
+
+test("keeps a team removal pending when Mattermost reports a post-removal lookup error", async () => {
+  const { teams, fetchApi } = setup();
+  fetchApi
+    .mockResolvedValueOnce(
+      Response.json(
+        { id: "app.user.missing_account.const", status_code: 404 },
+        { status: 404 },
+      ),
+    )
+    .mockResolvedValueOnce(Response.json({ ...row, delete_at: 400 }));
+  await expect(
+    changeTeamMember(teams, actor, address, { kind: "remove" }),
+  ).resolves.toEqual({ kind: "unconfirmed" });
+  await expect(readTeamMemberState(teams, address)).resolves.toEqual({
+    kind: "absent",
+  });
+  expect(
+    fetchApi.mock.calls.map(([url, init]) => [String(url), init?.method]),
+  ).toEqual([
+    [route, "DELETE"],
+    [route, "GET"],
+  ]);
+});

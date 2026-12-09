@@ -115,6 +115,17 @@ export async function changeTeamMember(
       : ({ kind: "unconfirmed" } as const);
   } catch (error) {
     signal?.throwIfAborted();
-    return mutationFailure(error);
+    const outcome = await mutationFailure(error);
+    signal?.throwIfAborted();
+    if (
+      action.kind === "remove" &&
+      outcome.kind === "refused" &&
+      outcome.refusal.status === 404 &&
+      outcome.refusal.code === "app.user.missing_account.const"
+    ) {
+      // Mattermost may report this lookup error after committing the removal.
+      return { kind: "unconfirmed" } as const;
+    }
+    return outcome;
   }
 }

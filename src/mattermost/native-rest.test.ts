@@ -60,6 +60,69 @@ beforeEach(() => {
   ipc.mockReset();
 });
 
+test("a lost signed team removal response leaves an explicit read as the only follow-up", async () => {
+  const teamId = "t".repeat(26);
+  const userId = "p".repeat(26);
+  const base = "https://chat.example.test/team";
+  const url = `${base}/api/v4/teams/${teamId}/members/${userId}`;
+  const requests: [unknown, unknown][] = [];
+  let exchange = 26;
+  let dropResponse!: (reason: unknown) => void;
+  const removalResponse = new Promise((_, reject) => {
+    dropResponse = reject;
+  });
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({
+      id: "app.team.get_member.missing.app_error",
+      status_code: 404,
+    }),
+  );
+  const body = new ArrayBuffer(bytes.length);
+  new Uint8Array(body).set(bytes);
+  const chunks = [body, new ArrayBuffer(0)];
+  ipc.mockImplementation(async (command, input) => {
+    const args = input as Record<string, unknown> | undefined;
+    switch (command) {
+      case "open_rest_connection":
+        return 9;
+      case "prepare_rest_request":
+        return ++exchange;
+      case "send_rest_request":
+        expect(args?.connection).toBe(9);
+        requests.push([args?.method, args?.url]);
+        if (args?.method === "DELETE") return removalResponse;
+        expect(args?.method).toBe("GET");
+        return { status: 404, headers: [], hasBody: true };
+      case "read_rest_body":
+        expect(args?.exchange).toBe(28);
+        return chunks.shift();
+      case "cancel_rest_request":
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error(command);
+    }
+  });
+  const account = await openAccountRestConnection(base, "a".repeat(26));
+  try {
+    const address = { teamId, userId };
+    const removal = account.changeTeamMember(address, { kind: "remove" });
+    await vi.waitFor(() => expect(requests).toEqual([["DELETE", url]]));
+    dropResponse("network");
+    await expect(removal).resolves.toEqual({ kind: "unconfirmed" });
+    expect(requests).toEqual([["DELETE", url]]);
+    await expect(account.readTeamMemberState(address)).resolves.toEqual({
+      kind: "absent",
+    });
+    expect(requests).toEqual([
+      ["DELETE", url],
+      ["GET", url],
+    ]);
+  } finally {
+    await account.close();
+  }
+});
+
 test("releases a denied signed channel membership read before returning its status", async () => {
   const accountId = "a".repeat(26);
   const channelId = "c".repeat(26);
