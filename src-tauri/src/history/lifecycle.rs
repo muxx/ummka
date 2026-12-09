@@ -11,7 +11,7 @@ pub struct AccountHistory {
 }
 
 impl AccountHistory {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
     pub(crate) fn generation(&self) -> [u8; 16] {
         self.owner.generation
     }
@@ -127,7 +127,7 @@ impl HistoryDatabase {
             .generation)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn stored_generation(
         root: &Path,
         account: &Account,

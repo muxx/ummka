@@ -4,6 +4,7 @@ use crate::{rest::TransportError, sessions::AccountSessions};
 const APP: &str = "test.ummka.linux-session-check";
 const BASE: &str = "https://chat.example.test/Team";
 const PEER: &str = "https://chat.example.test/team";
+const MISSING: &str = "https://chat.example.test/missing";
 const RACE: &str = "https://chat.example.test/race";
 const USER: &str = "abcdefghijklmnopqrstuvwxyz";
 const OTHER: &str = "zyxwvutsrqponmlkjihgfedcba";
@@ -42,6 +43,15 @@ fn saved_session_process() {
         }),
         "delete-item" => {
             let store = store();
+            let missing = Account::new(MISSING, USER).unwrap();
+            store.save(&missing, &token("temporary")).unwrap();
+            store
+                .keyring
+                .item(&missing)
+                .unwrap()
+                .unwrap()
+                .delete()
+                .unwrap();
             store
                 .keyring
                 .item(&account)
@@ -51,6 +61,27 @@ fn saved_session_process() {
                 .unwrap();
         }
         "missing-item" => tauri::async_runtime::block_on(async {
+            let store = store();
+            let generation = HistoryDatabase::stored_generation(&store.root, &account)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                store.save(&account, &token("same-owner")),
+                Err(CredentialError::MissingHistoryCredential { generation })
+            );
+            assert_eq!(
+                store.save(&Account::new(BASE, OTHER).unwrap(), &token("peer")),
+                Err(CredentialError::HistoryStorageUnavailable)
+            );
+            assert_eq!(
+                HistoryDatabase::stored_generation(&store.root, &account).unwrap(),
+                Some(generation)
+            );
+            let mut fixture = AccountHistory::open(&store.root, &account).unwrap();
+            assert_eq!(
+                fixture.read_draft(USER, None).unwrap().message,
+                "draft before keyring removal"
+            );
             assert_eq!(sessions.current_account_id(BASE).await.unwrap(), None);
             assert!(matches!(
                 sessions.restore(BASE, USER).await,
@@ -425,6 +456,11 @@ fn saved_session_process() {
         }
         "locked" => {
             let store = store();
+            let missing = Account::new(MISSING, USER).unwrap();
+            assert_eq!(
+                store.save(&missing, &token("locked-empty")),
+                Err(CredentialError::StorageUnavailable)
+            );
             assert!(matches!(
                 store.read(&account),
                 Err(CredentialError::StorageUnavailable)

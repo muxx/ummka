@@ -152,26 +152,85 @@ fn check_one_process() {
             let account = Account::new(base, FIRST).unwrap();
             let token = SessionToken::new("old-grant").unwrap();
             store.save(&account, &token).unwrap();
-            store
-                .open_history(&account, &token)
-                .unwrap()
+            let mut history = store.open_history(&account, &token).unwrap();
+            history
                 .save_draft(FIRST, None, None, "draft before key deletion")
                 .unwrap();
+            let draft = history.read_draft(FIRST, None).unwrap();
+            let generation = history.generation();
             let (_, item) = store
                 .keychain
                 .find_generic_password(&store.service(base), FIRST)
                 .unwrap();
             item.delete();
             assert!(store.read(&account).unwrap().is_none());
+            let next = SessionToken::new("new-grant").unwrap();
+            assert_eq!(
+                store.save(&account, &next),
+                Err(CredentialError::MissingHistoryCredential { generation })
+            );
+            assert_eq!(
+                store.save(&Account::new(base, SECOND).unwrap(), &next),
+                Err(CredentialError::HistoryStorageUnavailable)
+            );
+            let path = Path::new(&file);
+            keychain_command(&["lock-keychain", path.to_str().unwrap()]);
+            assert_eq!(
+                store.save(&account, &next),
+                Err(CredentialError::StorageUnavailable)
+            );
+            keychain_command(&[
+                "unlock-keychain",
+                "-p",
+                path.parent()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+                path.to_str().unwrap(),
+            ]);
+            assert_eq!(history.read_draft(FIRST, None).unwrap(), draft);
+            assert_eq!(
+                store.save(&account, &next),
+                Err(CredentialError::MissingHistoryCredential { generation })
+            );
+
             assert_eq!(
                 store.remove_matching(&account, &token).unwrap(),
                 Removal::Removed
             );
             assert_eq!(
                 save(&store, &account, "replacement"),
-                Err(CredentialError::HistoryStorageUnavailable)
+                Err(CredentialError::MissingHistoryCredential { generation })
             );
             assert!(store.read(&account).unwrap().is_none());
+
+            // The first lookup sees no item. Another process restores it before the
+            // unlocked search, which must resume normal login for the same owner.
+            let restored = std::cell::Cell::new(false);
+            let present = super::super::has_login_for_save(
+                store.private_root().unwrap(),
+                &account,
+                || store.account_ids(base),
+                || {
+                    store.ensure_unlocked()?;
+                    if !restored.replace(true) {
+                        store
+                            .keychain
+                            .add_generic_password(&store.service(base), FIRST, token.secret())
+                            .unwrap();
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert!(present && restored.get());
+            store.save(&account, &next).unwrap();
+            assert!(store.read(&account).unwrap().unwrap().secret() == next.secret());
+            let mut renewed = store.open_history(&account, &next).unwrap();
+            assert_ne!(renewed.generation(), generation);
+            assert_eq!(renewed.read_draft(FIRST, None).unwrap(), draft);
         }
         "cut-first" => {
             let _guard = super::super::desktop_write_guard(&store.writer).unwrap();

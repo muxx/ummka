@@ -19,6 +19,11 @@ pub enum CredentialError {
     InstallationAccountConflict,
     StorageUnavailable,
     HistoryStorageUnavailable,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    MissingHistoryCredential {
+        #[serde(skip)]
+        generation: [u8; 16],
+    },
     SessionUnavailable,
 }
 
@@ -28,6 +33,10 @@ impl fmt::Display for CredentialError {
             Self::InvalidInstallation => "Invalid installation for credential storage",
             Self::InstallationAccountConflict => "Sign out of the current Mattermost account first",
             Self::InvalidEntry => "Invalid stored Mattermost credential",
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::MissingHistoryCredential { .. } => {
+                "The saved login for this account's local history is missing"
+            }
             Self::HistoryStorageUnavailable => "Local history storage is unavailable",
             Self::SessionUnavailable => "The Mattermost account session is unavailable",
             Self::StorageUnavailable => "The platform credential store is unavailable",
@@ -43,12 +52,43 @@ impl From<HistoryError> for CredentialError {
     }
 }
 
+// Both callers hold the platform profile writer. A locked store may hide an existing item.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn has_login_for_save(
+    root: &std::path::Path,
+    account: &Account,
+    mut account_ids: impl FnMut() -> Result<Vec<String>, CredentialError>,
+    ensure_searchable: impl Fn() -> Result<(), CredentialError>,
+) -> Result<bool, CredentialError> {
+    let mut has_item = || {
+        let ids = account_ids()?;
+        allow_account(account, &ids)?;
+        Ok::<_, CredentialError>(!ids.is_empty())
+    };
+    if has_item()? {
+        return Ok(true);
+    }
+    let Some(generation) = crate::history::HistoryDatabase::stored_generation(root, account)?
+    else {
+        return Ok(false);
+    };
+    ensure_searchable()?;
+    if has_item()? {
+        return Ok(true);
+    }
+    // A lock during the second search can also yield an empty result.
+    ensure_searchable()?;
+    Err(CredentialError::MissingHistoryCredential { generation })
+}
+
 impl From<CredentialError> for crate::rest::TransportError {
     fn from(value: CredentialError) -> Self {
         match value {
             CredentialError::InvalidInstallation => Self::InvalidInstallation,
             CredentialError::InstallationAccountConflict => Self::InstallationAccountConflict,
             CredentialError::InvalidEntry => Self::InvalidStoredCredential,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            CredentialError::MissingHistoryCredential { .. } => Self::HistoryStorageUnavailable,
             CredentialError::HistoryStorageUnavailable => Self::HistoryStorageUnavailable,
             CredentialError::SessionUnavailable => Self::SessionUnavailable,
             CredentialError::StorageUnavailable => Self::CredentialStorageUnavailable,

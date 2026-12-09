@@ -18,6 +18,26 @@ pub struct MacCredentialStore {
 }
 
 impl MacCredentialStore {
+    fn ensure_unlocked(&self) -> Result<(), CredentialError> {
+        unsafe extern "C" {
+            fn SecKeychainGetStatus(
+                keychain: security_framework_sys::base::SecKeychainRef,
+                status: *mut u32,
+            ) -> i32;
+        }
+        // kSecUnlockStateStatus from Security/SecKeychain.h.
+        const UNLOCKED: u32 = 1;
+        let mut flags = 0;
+        // The keychain is retained by self and the output lives through this synchronous call.
+        let result =
+            unsafe { SecKeychainGetStatus(self.keychain.as_concrete_TypeRef(), &mut flags) };
+        if result == errSecSuccess && flags & UNLOCKED != 0 {
+            Ok(())
+        } else {
+            Err(CredentialError::StorageUnavailable)
+        }
+    }
+
     #[cfg(feature = "webview-check")]
     pub(super) fn for_check(application_id: &str) -> Result<Self, CredentialError> {
         let path =
@@ -118,9 +138,14 @@ impl CredentialStore for MacCredentialStore {
         token: &SessionToken,
     ) -> Result<Option<[u8; 16]>, CredentialError> {
         let _guard = super::desktop_write_guard(&self.writer)?;
-        let ids = self.account_ids(account.installation())?;
-        super::allow_account(account, &ids)?;
-        super::files::prepare_login(self.private_root()?, &self.cache, account, !ids.is_empty())?;
+        let root = self.private_root()?;
+        let present = super::has_login_for_save(
+            root,
+            account,
+            || self.account_ids(account.installation()),
+            || self.ensure_unlocked(),
+        )?;
+        super::files::prepare_login(root, &self.cache, account, present)?;
         let service = self.service(account.installation());
         match self
             .keychain
