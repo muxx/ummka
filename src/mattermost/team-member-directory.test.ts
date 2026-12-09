@@ -93,6 +93,21 @@ test("team search retains redacted roles and omits unavailable members", async (
   });
 });
 
+test("keeps the system administrator flag separate from the team role", async () => {
+  const { api } = configuration(
+    [profile(0), { ...profile(1), roles: "system_user system_admin" }],
+    [member(0), member(1)],
+  );
+  const { members } = await readTeamMemberDirectory(api, teamId, {
+    kind: "page",
+    page: 0,
+  });
+  expect(members.map(({ systemAdmin, role }) => [systemAdmin, role])).toEqual([
+    [undefined, { kind: "known", schemeAdmin: false, schemeGuest: false }],
+    [true, { kind: "known", schemeAdmin: false, schemeGuest: false }],
+  ]);
+});
+
 test("an empty profile page never issues an empty batch", async () => {
   const { api, fetchApi } = configuration([], []);
   await expect(

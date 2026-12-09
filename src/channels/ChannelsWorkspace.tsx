@@ -6885,6 +6885,13 @@ export function ChannelsWorkspace({
         <TeamMembersDialog
           key={team.id}
           account={connection}
+          management={{
+            account: connection,
+            viewer: userId,
+            roles: permission("team", "manage_team_roles") === "allowed",
+            removal: permission("team", "remove_user_from_team") === "allowed",
+            groupConstrained: team.groupConstrained,
+          }}
           teamId={team.id}
           name={teamName}
           nameFormat={settings?.nameFormat ?? "username"}

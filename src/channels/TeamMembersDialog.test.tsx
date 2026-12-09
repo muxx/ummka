@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform.ts";
@@ -27,7 +28,11 @@ const lin = channelProfile({
   roles: "system_guest",
 });
 
-function show(compact = false) {
+type TeamManagement = NonNullable<
+  ComponentProps<typeof TeamMembersDialog>["management"]
+>;
+
+function show(compact = false, management?: TeamManagement) {
   const read = vi.fn<WorkspaceConnection["readTeamMemberDirectory"]>();
   const sessionIssue = vi.fn();
   render(<button type="button">Aurora team menu</button>);
@@ -43,6 +48,7 @@ function show(compact = false) {
       const view = render(
         <TeamMembersDialog
           account={{ readTeamMemberDirectory: read }}
+          management={management}
           teamId={teamId}
           name="Aurora"
           nameFormat="full_name"
@@ -196,3 +202,233 @@ test.skipIf(isMobile)(
     expect(search.value).toBe("vera");
   },
 );
+
+const member = {
+  kind: "known",
+  schemeAdmin: false,
+  schemeGuest: false,
+} as const;
+
+function management(
+  grants: Partial<
+    Pick<TeamManagement, "roles" | "removal" | "groupConstrained">
+  > = {},
+) {
+  const change = vi
+    .fn<WorkspaceConnection["changeTeamMember"]>()
+    .mockResolvedValue({ kind: "applied" });
+  const check = vi.fn<WorkspaceConnection["readTeamMemberState"]>();
+  const viewer = "a".repeat(26);
+  const api: TeamManagement = {
+    account: { changeTeamMember: change, readTeamMemberState: check },
+    viewer,
+    roles: true,
+    removal: true,
+    ...grants,
+  };
+  return { api, change, check, viewer };
+}
+
+test("keeps focus on the member when their management button becomes unavailable", async () => {
+  const { api, change } = management();
+  const account = {
+    readTeamMemberDirectory: vi
+      .fn<WorkspaceConnection["readTeamMemberDirectory"]>()
+      .mockResolvedValue({
+        members: [{ profile: vera, role: member }],
+        nextPage: null,
+      }),
+  };
+  const opener = document.createElement("button");
+  const noop = () => {};
+  const view = (grants: TeamManagement) => (
+    <TeamMembersDialog
+      account={account}
+      management={grants}
+      teamId={teamId}
+      name="Aurora"
+      nameFormat="full_name"
+      language="en"
+      compact={false}
+      online
+      opener={opener}
+      close={noop}
+      chooseConversation={noop}
+      sessionIssue={noop}
+    />
+  );
+  const { rerender } = render(view(api));
+  const list = within(screen.getByRole("dialog", { name: "Team members" }));
+  const actions = await list.findByRole("button", { name: "Actions for Vera" });
+  actions.focus();
+  rerender(view({ ...api, roles: false, removal: false }));
+  expect(list.queryByRole("button", { name: "Actions for Vera" })).toBeNull();
+  expect(document.activeElement).toBe(
+    list.getByRole("button", { name: /@vera/ }),
+  );
+  expect(change).not.toHaveBeenCalled();
+});
+
+test("changes a team role through a row action and returns to the same filtered member", async () => {
+  const { api, change } = management({ removal: false });
+  const { read, open } = show(false, api);
+  const ordinary = {
+    members: [{ profile: vera, role: member }],
+    nextPage: null,
+  };
+  read
+    .mockResolvedValueOnce(ordinary)
+    .mockResolvedValueOnce(ordinary)
+    .mockResolvedValue({
+      members: [{ profile: vera, role: { ...member, schemeAdmin: true } }],
+      nextPage: null,
+    });
+  const list = open();
+  await list.findByText("@vera");
+  const search = list.getByRole<HTMLInputElement>("searchbox");
+  fireEvent.change(search, { target: { value: "@vera" } });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  const entry = list.getByRole("button", { name: "Actions for Vera" });
+  fireEvent.click(entry);
+  const actions = within(screen.getByRole("dialog", { name: "Vera" }));
+  expect(
+    actions.queryByRole("button", { name: "Remove from team" }),
+  ).toBeNull();
+  fireEvent.click(actions.getByRole("button", { name: "Make team admin" }));
+  await list.findByText("Admin");
+  expect(search.value).toBe("@vera");
+  expect(document.activeElement).toBe(entry);
+  expect(list.getByText("Team role updated.").getAttribute("role")).toBe(
+    "status",
+  );
+  expect(change).toHaveBeenCalledExactlyOnceWith(
+    { teamId, userId: vera.id },
+    { kind: "role", admin: true },
+    expect.any(AbortSignal),
+  );
+});
+
+test("keeps removal independent of hidden roles and returns to the next roster row", async () => {
+  const { api, change } = management({ roles: false });
+  const { read, open } = show(false, api);
+  const other = { profile: lin, role: { kind: "hidden" } as const };
+  read
+    .mockResolvedValueOnce({
+      members: [{ profile: vera, role: { kind: "hidden" } }, other],
+      nextPage: null,
+    })
+    .mockResolvedValue({ members: [other], nextPage: null });
+  const list = open();
+  const entry = await list.findByRole("button", { name: "Actions for Vera" });
+  fireEvent.click(entry);
+  const actions = within(screen.getByRole("dialog", { name: "Vera" }));
+  expect(actions.queryByRole("button", { name: "Make team admin" })).toBeNull();
+  fireEvent.click(actions.getByRole("button", { name: "Remove from team" }));
+  const removal = within(
+    screen.getByRole("dialog", { name: "Remove from team?" }),
+  );
+  expect(removal.getByText("Vera").parentElement?.textContent).toBe(
+    "Vera · Aurora",
+  );
+  fireEvent.click(removal.getByRole("button", { name: "Cancel" }));
+  expect(change).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(entry);
+  fireEvent.click(entry);
+  fireEvent.click(screen.getByRole("button", { name: "Remove from team" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: "Remove from team?" })).getByRole(
+      "button",
+      { name: "Remove" },
+    ),
+  );
+  await waitFor(() => expect(list.queryByText("@vera")).toBeNull());
+  expect(document.activeElement).toBe(list.getByText("@lin").closest("li"));
+  expect(
+    list.getByText("Member removed from the team.").getAttribute("role"),
+  ).toBe("status");
+  expect(change).toHaveBeenCalledExactlyOnceWith(
+    { teamId, userId: vera.id },
+    { kind: "remove" },
+    expect.any(AbortSignal),
+  );
+});
+
+test("leaves a hidden removal result unknown after a read-only check", async () => {
+  const { api, change, check } = management({ roles: false });
+  const { read, open } = show(false, api);
+  const hidden = {
+    members: [{ profile: vera, role: { kind: "hidden" } as const }],
+    nextPage: null,
+  };
+  read.mockResolvedValue(hidden);
+  change.mockResolvedValue({ kind: "unconfirmed" });
+  check.mockResolvedValue({ kind: "hidden" });
+  const list = open();
+  const entry = await list.findByRole("button", { name: "Actions for Vera" });
+  fireEvent.click(entry);
+  fireEvent.click(screen.getByRole("button", { name: "Remove from team" }));
+  const removal = within(
+    screen.getByRole("dialog", { name: "Remove from team?" }),
+  );
+  fireEvent.click(removal.getByRole("button", { name: "Remove" }));
+  fireEvent.click(await removal.findByRole("button", { name: "Check" }));
+  const feedback = await list.findByText(
+    "Mattermost did not confirm the result.",
+  );
+  expect(feedback.getAttribute("role")).toBe("status");
+  expect(document.activeElement).toBe(entry);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(check).toHaveBeenCalledExactlyOnceWith(
+    { teamId, userId: vera.id },
+    expect.any(AbortSignal),
+  );
+});
+
+test("a group-linked team allows removal of bots and keeps its other protections", async () => {
+  const { api, viewer } = management({ groupConstrained: true });
+  const { read, open } = show(false, api);
+  read.mockResolvedValue({
+    members: [
+      {
+        profile: { ...vera, id: viewer, username: "self", firstName: "Self" },
+        role: member,
+      },
+      { profile: lin, role: { ...member, schemeGuest: true } },
+      {
+        profile: {
+          ...vera,
+          id: "s".repeat(26),
+          username: "admin",
+          firstName: "System admin",
+        },
+        role: member,
+        systemAdmin: true,
+      },
+      {
+        profile: {
+          ...vera,
+          id: "b".repeat(26),
+          username: "bot",
+          firstName: "Bot",
+          isBot: true,
+        },
+        role: member,
+      },
+      { profile: vera, role: member },
+    ],
+    nextPage: null,
+  });
+  const list = open();
+  await list.findByText("@vera");
+  for (const name of ["Self", "Lin", "System admin"]) {
+    expect(
+      list.queryByRole("button", { name: `Actions for ${name}` }),
+    ).toBeNull();
+  }
+  fireEvent.click(list.getByRole("button", { name: "Actions for Vera" }));
+  expect(screen.queryByRole("button", { name: "Remove from team" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(list.getByRole("button", { name: "Actions for Bot" }));
+  expect(screen.getByRole("button", { name: "Remove from team" })).toBeTruthy();
+});

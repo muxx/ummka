@@ -16,13 +16,14 @@ import {
 } from "../mattermost/channel-profiles.ts";
 import { MembersIcon } from "./ChannelInformationPanel.tsx";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
-import { ChannelMemberActionDialog } from "./ChannelMemberActionDialog.tsx";
 import { ChannelMemberPicker } from "./ChannelMemberPicker.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import type { Member, PageReading } from "./channel-list-reading.ts";
 import { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
+import { MemberActionDialog } from "./MemberActionDialog.tsx";
+import { MemberRowAction } from "./MemberRowAction.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
@@ -418,10 +419,21 @@ export function ChannelMembersPanel({
         />
       )}
       {selection && management && (
-        <ChannelMemberActionDialog
-          account={management.account}
-          channelId={channelId}
-          userId={selection.row.profile.id}
+        <MemberActionDialog
+          copy={memberText}
+          change={(action, signal) =>
+            management.account.changeChannelMember(
+              { channelId, userId: selection.row.profile.id },
+              action,
+              signal,
+            )
+          }
+          read={(signal) =>
+            management.account.readChannelMemberState(
+              { channelId, userId: selection.row.profile.id },
+              signal,
+            )
+          }
           name={teammateName(selection.row.profile, nameFormat)}
           room={name}
           admin={selection.row.schemeAdmin}
@@ -534,30 +546,11 @@ function MemberRow({
         <span className="channel-member-row">{content}</span>
       )}
       {onManage && (
-        <button
-          type="button"
-          className="channels-icon-action channel-member-action"
-          data-channel-list-action=""
-          aria-haspopup="dialog"
-          aria-label={channelMemberManagementCopy[language].actions(name)}
-          aria-disabled={reconciling || undefined}
-          onKeyDown={(event) => guardButtonActivation(event, reconciling)}
-          onClick={(event) => {
-            if (!reconciling) onManage(event.currentTarget);
-          }}
-        >
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <circle cx="5" cy="12" r="1.5" />
-            <circle cx="12" cy="12" r="1.5" />
-            <circle cx="19" cy="12" r="1.5" />
-          </svg>
-        </button>
+        <MemberRowAction
+          label={channelMemberManagementCopy[language].actions(name)}
+          busy={reconciling}
+          open={onManage}
+        />
       )}
       {card}
     </li>

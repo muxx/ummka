@@ -3,17 +3,34 @@ import { createPortal } from "react-dom";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import type { ChannelMemberAction } from "../mattermost/channel-membership-write.ts";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
-import { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
+import type { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
 import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
-export function ChannelMemberActionDialog({
-  account,
-  channelId,
-  userId,
+type MemberAction = { kind: "remove" } | { kind: "role"; admin: boolean };
+type MemberCopy = Pick<
+  typeof channelMemberManagementCopy.en,
+  | "working"
+  | "check"
+  | "retry"
+  | "promote"
+  | "demote"
+  | "remove"
+  | "cancel"
+  | "permission"
+  | "notApplied"
+  | "unconfirmed"
+  | "failed"
+  | "removeQuestion"
+  | "confirmRemove"
+>;
+
+export function MemberActionDialog({
+  change,
+  read,
+  copy: t,
   name,
   room,
   admin,
@@ -27,14 +44,20 @@ export function ChannelMemberActionDialog({
   changed,
   ineligible,
   departed,
+  hiddenResult,
   sessionIssue,
 }: {
-  account: Pick<
-    WorkspaceConnection,
-    "changeChannelMember" | "readChannelMemberState"
+  change: (
+    action: MemberAction,
+    signal: AbortSignal,
+  ) => ReturnType<WorkspaceConnection["changeChannelMember"]>;
+  read: (
+    signal: AbortSignal,
+  ) => ReturnType<
+    | WorkspaceConnection["readChannelMemberState"]
+    | WorkspaceConnection["readTeamMemberState"]
   >;
-  channelId: string;
-  userId: string;
+  copy: MemberCopy;
   name: string;
   room: string;
   admin: boolean;
@@ -44,18 +67,18 @@ export function ChannelMemberActionDialog({
   language: EntryLanguage;
   origin: HTMLButtonElement;
   compact: boolean;
-  close: (refresh?: ChannelMemberAction) => void;
+  close: (refresh?: MemberAction) => void;
   changed: (removed: boolean, admin?: boolean) => void;
   ineligible: () => void;
   departed: () => void;
+  hiddenResult?: (action: MemberAction) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const title = useId();
-  const t = channelMemberManagementCopy[language];
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const operation = useRef<AbortController | null>(null);
-  const [action, setAction] = useState<ChannelMemberAction>();
+  const [action, setAction] = useState<MemberAction>();
   const [hold, setHold] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -73,7 +96,7 @@ export function ChannelMemberActionDialog({
   function dismiss() {
     if (!operation.current) close(hold ? action : undefined);
   }
-  async function apply(target: ChannelMemberAction) {
+  async function apply(target: MemberAction) {
     if (operation.current) return;
     if (
       !online ||
@@ -87,11 +110,14 @@ export function ChannelMemberActionDialog({
     operation.current = controller;
     setAction(target);
     setBusy(true);
-    const address = { channelId, userId };
     try {
       if (hold) {
-        const observed = await account.readChannelMemberState(address, signal);
+        const observed = await read(signal);
         signal.throwIfAborted();
+        if (observed.kind === "hidden") {
+          hiddenResult?.(target);
+          return;
+        }
         const done =
           target.kind === "remove"
             ? observed.kind === "absent"
@@ -107,7 +133,7 @@ export function ChannelMemberActionDialog({
         else setStatus(t.notApplied);
         return;
       }
-      const result = await account.changeChannelMember(address, target, signal);
+      const result = await change(target, signal);
       signal.throwIfAborted();
       if (result.kind === "applied")
         changed(

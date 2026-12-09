@@ -11,7 +11,8 @@
   cursor: default;
   background: none;
 }
-.team-member-picker[data-presentation="screen"] .channel-member-row {
+.team-member-picker[data-presentation="screen"]
+  :is(.channel-member-row, .channel-member-action) {
   min-height: 44px;
 }
 .team-member-name {
@@ -26,4 +27,14 @@
 }
 .team-member-name .channel-member-guest {
   margin-inline-start: 0;
+}
+.team-member-picker[data-presentation="screen"] .channel-member-action {
+  min-width: 44px;
+}
+.team-member-feedback {
+  margin: 0;
+  color: var(--muted);
+}
+.team-member-feedback:not(:empty) {
+  margin: 0 var(--recipient-padding) 8px;
 }
