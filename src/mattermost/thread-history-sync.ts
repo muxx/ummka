@@ -108,7 +108,10 @@ export function accountThreadHistorySync(
     } else {
       const refresh = job.refresh && !job.olderTurn;
       job.olderTurn = false;
-      if (refresh) job.refresh = false;
+      if (refresh) {
+        job.refresh = false;
+        job.previous = undefined;
+      }
       const snapshot = await read({
         ...address,
         limit: 1,
@@ -293,10 +296,7 @@ export function accountThreadHistorySync(
         existing.checkVisit = true;
       }
       if (verify) existing.verify = true;
-      if (refresh) {
-        existing.refresh = true;
-        existing.previous = undefined;
-      }
+      if (refresh) existing.refresh = true;
       return existing.promise;
     }
     const promise: Promise<void> = new Promise<void>((resolve, reject) => {

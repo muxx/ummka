@@ -397,3 +397,36 @@ test("cold verification shares the background slot across different roots", asyn
     "second",
   ]);
 });
+
+test("a second tail refresh during the SQLite read can revisit the same signed cursor", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (_query: ThreadPageRequest) => ({
+    kind: "page" as const,
+    next: null,
+  }));
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => {
+      await held;
+      return {
+        kind: "ready",
+        root: row(0),
+        replies: [row(100)],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      };
+    },
+    fetch,
+  );
+  const first = worker.ensure(address);
+  expect(worker.ensure(address)).toBe(first);
+  release();
+  await first;
+  expect(fetch.mock.calls.map(([q]) => [q.direction, q.cursor])).toEqual([
+    ["down", cursor(100)],
+    ["down", cursor(100)],
+  ]);
+});

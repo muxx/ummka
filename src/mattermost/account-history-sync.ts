@@ -104,6 +104,7 @@ export function accountHistorySync(
   const receipts = accountPostReceipts();
   let registration: Promise<void> = Promise.resolve();
   let catalog: Catalog | undefined;
+  let catalogRevision = 0;
   let connection: AbortController | undefined;
   let running: Promise<void> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -239,6 +240,7 @@ export function accountHistorySync(
       }
       // A signed channel delta also covers replies. Its lower bound comes from
       // SQLite, so old thread pages can fill independently of channel recovery.
+      if (!state.threads.has(address.rootId)) continue;
       const fill = prepare(
         address,
         false,
@@ -368,8 +370,10 @@ export function accountHistorySync(
       const checking = recover;
       recover = false;
       if (!catalog || checking) {
+        const revision = catalogRevision;
         const state = await owner.catalog(signal);
         signal.throwIfAborted();
+        if (revision !== catalogRevision) continue;
         if (catalog && state.collapsed) {
           for (const address of catalog.threads.values()) {
             if (
@@ -381,6 +385,10 @@ export function accountHistorySync(
             }
           }
         }
+        if (revision !== catalogRevision) continue;
+        await store.retain([...state.channels.keys()]);
+        signal.throwIfAborted();
+        if (revision !== catalogRevision) continue;
         owner.cancel(
           (a, fromVisit) =>
             a.collapsedThreads !== state.collapsed ||
@@ -390,9 +398,7 @@ export function accountHistorySync(
               catalog?.threads.has(a.rootId) === true &&
               !state.threads.has(a.rootId)),
         );
-        await store.retain([...state.channels.keys()]);
         receipts.retain(state.channels);
-        signal.throwIfAborted();
         catalog = state;
         for (const [rootId, address] of interruptedVisits) {
           interruptedVisits.delete(rootId);
@@ -710,6 +716,19 @@ export function accountHistorySync(
         }
         recover = true;
         if (online && !lifetime.aborted) connection = new AbortController();
+      } else if (notice.kind === "channelStateChanged") {
+        catalogRevision++;
+        if (notice.archived) {
+          catalog?.channels.delete(notice.channelId);
+          if (catalog)
+            for (const [id, address] of catalog.threads)
+              if (address.channelId === notice.channelId)
+                catalog.threads.delete(id);
+          owner.cancel(
+            (a, fromVisit) => !fromVisit && a.channelId === notice.channelId,
+          );
+        }
+        recover = true;
       } else if (notice.kind === "followedThreadsChanged") {
         if (
           notice.change === "updated" &&
@@ -719,6 +738,7 @@ export function accountHistorySync(
         )
           refreshRoots.add(notice.address.threadId);
         else {
+          if (notice.change === "following") catalogRevision++;
           if (notice.change === "following" && !notice.following) {
             catalog?.threads.delete(notice.threadId);
             owner.cancel(

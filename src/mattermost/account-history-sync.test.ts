@@ -998,3 +998,74 @@ test("a rate-limited thread delays a channel page for the same login", async () 
     vi.useRealTimers();
   }
 });
+
+test.each(["unfollow", "archive"] as const)(
+  "a held catalog cannot restore background eligibility after %s",
+  async (event) => {
+    const { sync, owner, store, address, lifetime } = fixture(100);
+    const stale = await owner.catalog();
+    const fresh = {
+      ...stale,
+      threads: new Map(stale.threads),
+      channels: new Map(stale.channels),
+    };
+    fresh.threads.clear();
+    if (event === "archive") fresh.channels.clear();
+    const held = pending<typeof stale>();
+    owner.catalog
+      .mockClear()
+      .mockImplementationOnce(() => held.promise)
+      .mockResolvedValue(fresh);
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.catalog).toHaveBeenCalledOnce());
+    await sync.notice(
+      event === "archive"
+        ? {
+            kind: "channelStateChanged",
+            archived: true,
+            channelId: address.channelId,
+          }
+        : {
+            kind: "followedThreadsChanged",
+            change: "following",
+            following: false,
+            threadId: address.rootId,
+          },
+    );
+    const predicate = owner.cancel.mock.calls[0][0];
+    expect(predicate(address, false)).toBe(true);
+    expect(predicate(address, true)).toBe(false);
+    held.resolve(stale);
+    await vi.waitFor(() => expect(store.retain).toHaveBeenCalledOnce());
+    expect(owner.catalog).toHaveBeenCalledTimes(2);
+    expect(owner.thread).not.toHaveBeenCalled();
+    lifetime.abort();
+  },
+);
+
+test("archiving a channel retires active subscription work while preserving a visit", async () => {
+  const { sync, owner, address, lifetime } = fixture(100);
+  const fill = pending<void>();
+  owner.thread.mockImplementation(() => fill.promise);
+  sync.online(true);
+  await vi.waitFor(() => expect(owner.thread).toHaveBeenCalledOnce());
+  owner.catalog.mockResolvedValue({
+    collapsed: true,
+    channels: new Map(),
+    threads: new Map(),
+  });
+  await sync.notice({
+    kind: "channelStateChanged",
+    channelId: address.channelId,
+    archived: true,
+  });
+  const [predicate] =
+    owner.cancel.mock.calls[owner.cancel.mock.calls.length - 1];
+  expect(predicate(address, false)).toBe(true);
+  expect(predicate(address, true)).toBe(false);
+  expect(predicate({ ...address, channelId: "another" }, false)).toBe(false);
+  fill.resolve();
+  await vi.waitFor(() => expect(owner.catalog).toHaveBeenCalledTimes(2));
+  expect(owner.thread).toHaveBeenCalledOnce();
+  lifetime.abort();
+});
