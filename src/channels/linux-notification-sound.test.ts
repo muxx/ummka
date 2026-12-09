@@ -42,3 +42,38 @@ test("only the current selection starts, even if an earlier track finishes decod
     expect.anything(),
   );
 });
+
+test.each([false, true])(
+  "notification playback follows the current desktop policy after decode (%s)",
+  async (allowedAfterDecode) => {
+    let allowSound = true;
+    let finishDecode!: () => void;
+    const start = vi.fn();
+    const close = vi.fn(async () => {});
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        close = close;
+        resume = async () => {};
+        decodeAudioData = () =>
+          new Promise<void>((done) => {
+            finishDecode = done;
+          });
+        createBufferSource = () => ({ start, connect: vi.fn() });
+      },
+    );
+    vi.stubGlobal("fetch", async () => new Response(new Uint8Array([1])));
+    const policy = vi.fn(async () => allowSound);
+    const player = createLinuxNotificationSound(policy);
+    const pending = player.play("/bing.mp3");
+    await vi.waitFor(() => expect(finishDecode).toBeDefined());
+    expect(policy).not.toHaveBeenCalled();
+    allowSound = allowedAfterDecode;
+    finishDecode();
+    await pending;
+    expect(policy).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledTimes(allowedAfterDecode ? 1 : 0);
+    player.stop();
+    expect(close).toHaveBeenCalledOnce();
+  },
+);

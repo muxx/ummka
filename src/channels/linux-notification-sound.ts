@@ -1,6 +1,8 @@
 // WebKitGTK can fetch packaged tracks from Tauri, but its media element cannot
 // stream that custom URI on Debian 12. Decode those same bytes with Web Audio.
-export function createLinuxNotificationSound() {
+export function createLinuxNotificationSound(
+  mayStart?: () => Promise<boolean>,
+) {
   let active: { context: AudioContext; abort: AbortController } | undefined;
 
   function stop() {
@@ -25,6 +27,14 @@ export function createLinuxNotificationSound() {
       if (abort.signal.aborted) return;
       await context.resume();
       if (abort.signal.aborted) return;
+      if (mayStart) {
+        const allowed = await mayStart();
+        if (abort.signal.aborted) return;
+        if (!allowed) {
+          stop();
+          return;
+        }
+      }
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.connect(context.destination);

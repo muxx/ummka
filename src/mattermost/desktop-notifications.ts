@@ -698,7 +698,7 @@ export function desktopNotifications(
   locale: EntryLanguage,
   platform: DesktopNotificationPlatform,
 ) {
-  const audio = desktopNotificationAudio();
+  const audio = desktopNotificationAudio(platform.canPlayAudio);
   const accounts = new Map<string, ReturnType<typeof observeAccount>>();
   // Keep old-login removals ahead of subsequent additions for the same recipient.
   const centerWrites = new Map<string, Promise<void>>();

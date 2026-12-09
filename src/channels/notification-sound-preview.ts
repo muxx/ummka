@@ -6,9 +6,11 @@ import {
   notificationSoundUrl,
 } from "./notification-sounds.ts";
 
-export function createNotificationSoundPreview() {
+export function createNotificationSoundPreview(
+  mayStart?: () => Promise<boolean>,
+) {
   if (targetPlatform === "linux") {
-    const player = createLinuxNotificationSound();
+    const player = createLinuxNotificationSound(mayStart);
     return {
       play: (name: NotificationSound) =>
         player.play(notificationSoundUrl(name)),
