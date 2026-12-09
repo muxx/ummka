@@ -1,4 +1,4 @@
-//! One authenticated HTTP Upgrade through the existing native connection pool.
+//! One authenticated HTTP Upgrade using the installation’s native transport policy.
 
 use super::{EventCursor, IncomingFrame, StreamError, read_frame};
 use crate::{installation_url::has_credentials, native_http::NativeHttp, sessions::SessionToken};
@@ -122,7 +122,8 @@ impl EventReader {
     ) -> Result<Self, EventConnectionError> {
         token.authorize(&mut request);
         let response = http
-            .prepare(request)
+            .prepare_websocket(request)
+            .map_err(|_| EventConnectionError::Network)?
             .upgrade()
             .send()
             .await

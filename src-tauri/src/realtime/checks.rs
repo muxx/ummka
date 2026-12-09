@@ -86,19 +86,8 @@ async fn check_actions(
     Ok(())
 }
 
-pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
+pub(crate) async fn resume(client: &NativeHttp, base: &str) -> CheckResult {
     let sessions = using(Arc::new(TestVault::default()));
-    applied::check(client, &sessions, base).await?;
-    activity::check(client, &sessions, base).await?;
-    membership::check(client, &sessions, base).await?;
-    let actions = signed(client, &sessions, base, "actions").await?;
-    for check_typing in [true, false] {
-        actions
-            .with_event_stream(EventSettings::default(), None, async |reader| {
-                check_actions(reader, check_typing).await
-            })
-            .await?;
-    }
     let connection = signed(client, &sessions, base, "events").await?;
     let cursor = connection
         .with_event_stream(EventSettings::default(), None, async |reader| match reader
@@ -141,6 +130,23 @@ pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
     };
     let (result, ()) = tokio::join!(consuming, retire);
     assert_eq!(result, Err(EventConnectionError::SessionUnavailable));
+    Ok(())
+}
+
+pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
+    let sessions = using(Arc::new(TestVault::default()));
+    applied::check(client, &sessions, base).await?;
+    activity::check(client, &sessions, base).await?;
+    membership::check(client, &sessions, base).await?;
+    let actions = signed(client, &sessions, base, "actions").await?;
+    for check_typing in [true, false] {
+        actions
+            .with_event_stream(EventSettings::default(), None, async |reader| {
+                check_actions(reader, check_typing).await
+            })
+            .await?;
+    }
+    resume(client, base).await?;
     for (mode, expected) in [
         ("closed", Ok(())),
         (

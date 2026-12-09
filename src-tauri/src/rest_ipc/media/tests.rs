@@ -137,7 +137,7 @@ async fn utf8_text_obeys_the_byte_limit_for_any_source() {
 async fn local_markdown_is_read_through_its_draft_preview_until_closed() {
     let f = Fixture::new(
         "https://media.example.test",
-        NativeHttp::from_builder(reqwest::Client::builder()).unwrap(),
+        NativeHttp::with_policy(|builder| builder).unwrap(),
     )
     .await;
     let workspace = draft_files::open(&f.view(), f.rid).unwrap();
@@ -311,7 +311,7 @@ async fn network_fixture() -> (Fixture, Server) {
     let base = format!("https://{}", listener.local_addr().unwrap());
     let ca = reqwest::Certificate::from_der(cert).unwrap();
     let client =
-        NativeHttp::from_builder(reqwest::Client::builder().no_proxy().tls_certs_only([ca]))
+        NativeHttp::with_policy(move |builder| builder.no_proxy().tls_certs_only([ca.clone()]))
             .unwrap();
     (
         Fixture::new(&base, client).await,

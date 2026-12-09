@@ -1,5 +1,5 @@
 use reqwest::{Client, ClientBuilder, Request, Response, StatusCode};
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 #[cfg(target_os = "android")]
 mod android;
@@ -94,7 +94,10 @@ pub(crate) async fn bounded_body(
 
 /// A connection pool shared by requests for one Mattermost installation.
 #[derive(Clone)]
-pub struct NativeHttp(Client);
+pub struct NativeHttp {
+    rest: Client,
+    configure: Arc<dyn Fn(ClientBuilder) -> ClientBuilder + Send + Sync>,
+}
 
 impl NativeHttp {
     pub fn new() -> Result<Self, TransportError> {
@@ -102,20 +105,38 @@ impl NativeHttp {
         if android::ALLOW_APP_CLEARTEXT.get().is_none() {
             return Err(TransportError::Network);
         }
-        Self::from_builder(Client::builder())
+        Self::with_policy(|builder| builder)
     }
 
-    pub(crate) fn from_builder(builder: ClientBuilder) -> Result<Self, TransportError> {
+    pub(crate) fn with_policy(
+        configure: impl Fn(ClientBuilder) -> ClientBuilder + Send + Sync + 'static,
+    ) -> Result<Self, TransportError> {
+        Ok(Self {
+            rest: Self::build(configure(Client::builder()))?,
+            configure: Arc::new(configure),
+        })
+    }
+
+    fn build(builder: ClientBuilder) -> Result<Client, TransportError> {
         builder
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .build()
-            .map(Self)
             .map_err(|_| TransportError::Network)
     }
 
     pub(crate) fn prepare(&self, request: Request) -> reqwest::RequestBuilder {
-        reqwest::RequestBuilder::from_parts(self.0.clone(), request)
+        reqwest::RequestBuilder::from_parts(self.rest.clone(), request)
+    }
+
+    /// An upgraded HTTP/1.1 connection leaves the pool. Negotiate that protocol
+    /// at TLS setup while retaining the installation's normal client policy.
+    pub(crate) fn prepare_websocket(
+        &self,
+        request: Request,
+    ) -> Result<reqwest::RequestBuilder, TransportError> {
+        let client = Self::build((self.configure)(Client::builder()).http1_only())?;
+        Ok(reqwest::RequestBuilder::from_parts(client, request))
     }
 
     /// The caller owns the response stream. Dropping it cancels a pending body read.
@@ -125,7 +146,7 @@ impl NativeHttp {
             android::check_cleartext(request.url().host_str().ok_or(TransportError::Network)?)?;
         }
         let response = self
-            .0
+            .rest
             .execute(request)
             .await
             .map_err(|_| TransportError::Network)?;

@@ -368,7 +368,7 @@ async fn image_bytes(mut response: Response) -> Result<Vec<u8>, CardImageDeliver
 pub(super) fn anonymous_client() -> Result<NativeHttp, TransportError> {
     // The HTTP build has no cookie store. This client is independent of the
     // installation pool and never receives a Mattermost account or credential.
-    NativeHttp::from_builder(reqwest::Client::builder().referer(false))
+    NativeHttp::with_policy(move |builder| builder.referer(false))
 }
 
 async fn anonymous_image(

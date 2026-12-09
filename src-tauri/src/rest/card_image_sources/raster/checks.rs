@@ -194,13 +194,14 @@ async fn signed_cards(
     let certificate = Certificate::from_pem(pem)?;
     let target: std::net::SocketAddr = "127.0.0.1:0".parse()?;
     let fixture_transport = || {
-        NativeHttp::from_builder(
-            reqwest::Client::builder()
+        let certificate = certificate.clone();
+        NativeHttp::with_policy(move |builder| {
+            builder
                 .referer(false)
                 .no_proxy()
                 .tls_certs_only([certificate.clone()])
-                .resolve("image-origin.example.test", target),
-        )
+                .resolve("image-origin.example.test", target)
+        })
     };
     let http = fixture_transport()?;
     let fixture: Fixture = control(&http, base, "fixture").await?;

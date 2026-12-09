@@ -219,6 +219,8 @@ export function eventFixture() {
         "malformed",
         "denied",
         "hold",
+        "events",
+        "events",
       ]);
     },
   };

@@ -839,7 +839,7 @@ async fn mattermost() -> Check {
     assert_eq!(url.host_str(), Some("127.0.0.1"));
     let pem = std::fs::read(std::env::var_os("UMMKA_HTTP_TEST_CA").ok_or("fixture CA")?)?;
     let ca = reqwest::Certificate::from_pem(&pem)?;
-    let client = NativeHttp::from_builder(reqwest::Client::builder().tls_certs_merge([ca]))?;
+    let client = NativeHttp::with_policy(move |builder| builder.tls_certs_merge([ca.clone()]))?;
     let directory = tempfile::tempdir()?;
     let fixture = Fixture {
         client: &client,

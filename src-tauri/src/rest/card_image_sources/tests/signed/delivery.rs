@@ -108,14 +108,15 @@ async fn signed_stock_image_delivery() -> TestResult {
         reqwest::Certificate::from_pem(&std::fs::read(std::env::var("UMMKA_CARD_FIXTURE_CA")?)?)?;
     let loopback = "127.0.0.1:0".parse()?;
     let fixture_tls = || {
-        NativeHttp::from_builder(
-            reqwest::Client::builder()
+        let ca = ca.clone();
+        NativeHttp::with_policy(move |builder| {
+            builder
                 .no_proxy()
                 .referer(false)
                 .tls_certs_merge([ca.clone()])
                 .resolve("image-origin.example.test", loopback)
-                .resolve("image-camo.example.test", loopback),
-        )
+                .resolve("image-camo.example.test", loopback)
+        })
     };
     let http = fixture_tls()?;
     let fixture: DeliveryFixture = control(&http, &base, "fixture").await?;

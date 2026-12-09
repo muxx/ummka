@@ -171,7 +171,7 @@ async fn signed_stock_posts() -> TestResult {
     let password = std::env::var("UMMKA_CARD_FIXTURE_PASSWORD")?;
     let ca =
         reqwest::Certificate::from_pem(&std::fs::read(std::env::var("UMMKA_CARD_FIXTURE_CA")?)?)?;
-    let http = NativeHttp::from_builder(reqwest::Client::builder().tls_certs_merge([ca]))?;
+    let http = NativeHttp::with_policy(move |builder| builder.tls_certs_merge([ca.clone()]))?;
     let fixture: Fixture = control(&http, &base, "fixture").await?;
     let counts = || control::<Counts>(&http, &base, "counts");
     let temp = tempfile::tempdir()?;
