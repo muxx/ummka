@@ -6024,6 +6024,7 @@ test("a signed team directory read stays scoped and discards membership after ac
     finish = resolve;
   });
   members.mockResolvedValueOnce([member]).mockReturnValueOnce(held);
+  ipc.mockResolvedValueOnce({ profiles: {}, usernames: {} });
   try {
     await expect(
       account.readTeamMemberDirectory(teamId, page),
@@ -6034,6 +6035,10 @@ test("a signed team directory read stays scoped and discards membership after ac
     const status = accountProfilesFor(account.lifetime);
     expect(status.statusFor({ id: userId })).toMatchObject(visibleStatus);
     expect(status.statusFor({ id: missingId })).toBeNull();
+    expect(ipc).toHaveBeenLastCalledWith("read_saved_profiles", {
+      rid: 45,
+      query: { ids: [userId], usernames: [] },
+    });
     const pending = account.readTeamMemberDirectory(
       teamId,
       page,
@@ -6067,7 +6072,7 @@ test("a signed team directory read stays scoped and discards membership after ac
 });
 
 test.each([true, false])(
-  "a signed team roster rechecks a denied profile without custom status (restored: %s)",
+  "a new connection rechecks a saved team profile refusal without custom status (restored: %s)",
   async (restored) => {
     const userId = "u".repeat(26);
     const teamId = "t".repeat(26);
@@ -6081,12 +6086,7 @@ test.each([true, false])(
       userId,
     );
     const authors = accountProfilesFor(account.lifetime);
-    const refusal = authors.begin([id]);
-    refusal.observeVisibility({
-      [id]: { grantedThrough: "0", deniedThrough: "12" },
-    });
-    refusal.publish([id], () => undefined, "exact");
-    refusal.stop();
+    expect(authors.isDenied(id)).toBe(false);
     const profiles = vi
       .spyOn(UsersApi.prototype, "getUsers")
       .mockResolvedValue([listed]);
@@ -6115,15 +6115,22 @@ test.each([true, false])(
         new ResponseError(new Response(null, { status: 403 })),
       );
     const confirmed = { ...channelProfile(fresh), nameObservation: "13" };
-    ipc.mockResolvedValueOnce(13).mockResolvedValueOnce({
-      observation: "13",
-      profiles: restored ? [confirmed] : [],
-      visibility: {
-        [id]: restored
-          ? { grantedThrough: "13", deniedThrough: "12" }
-          : { grantedThrough: "0", deniedThrough: "13" },
-      },
-    });
+    ipc
+      .mockResolvedValueOnce({
+        profiles: {},
+        usernames: {},
+        visibility: { [id]: { grantedThrough: "0", deniedThrough: "12" } },
+      })
+      .mockResolvedValueOnce(13)
+      .mockResolvedValueOnce({
+        observation: "13",
+        profiles: restored ? [confirmed] : [],
+        visibility: {
+          [id]: restored
+            ? { grantedThrough: "13", deniedThrough: "12" }
+            : { grantedThrough: "0", deniedThrough: "13" },
+        },
+      });
     try {
       await expect(
         account.readTeamMemberDirectory(teamId, { kind: "page", page: 0 }),
@@ -6132,6 +6139,10 @@ test.each([true, false])(
         { userId: id },
         { signal: expect.any(AbortSignal) },
       );
+      expect(ipc).toHaveBeenNthCalledWith(2, "read_saved_profiles", {
+        rid: 45,
+        query: { ids: [id], usernames: [] },
+      });
       expect(authors.confirmed(id)).toEqual(restored ? confirmed : null);
       expect(authors.isDenied(id)).toBe(!restored);
     } finally {
