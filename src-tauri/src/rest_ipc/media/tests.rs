@@ -339,13 +339,17 @@ impl Server {
     }
 
     async fn request_headers(&self, path: &str) -> (Transfer, String) {
+        self.signed_get(&format!("/api/v4/{path}")).await
+    }
+
+    async fn signed_get(&self, path: &str) -> (Transfer, String) {
         let (stream, _) = self.listener.accept().await.unwrap();
         let mut input = BufReader::new(self.tls.accept(stream).await.unwrap());
         let mut request = String::new();
         while !request.ends_with("\r\n\r\n") {
             assert!(input.read_line(&mut request).await.unwrap() > 0);
         }
-        assert!(request.starts_with(&format!("GET /api/v4/{path} HTTP/1.1\r\n")));
+        assert!(request.starts_with(&format!("GET {path} HTTP/1.1\r\n")));
         assert!(
             request
                 .to_ascii_lowercase()
@@ -373,6 +377,80 @@ impl Server {
         .await;
         self.request(&format!("files/{FILE}")).await
     }
+}
+
+#[tokio::test]
+async fn published_scrumer_charts_read_the_two_signed_pngs_in_card_order() {
+    use crate::rest::card_image_sources::{CardImagePlace, CardImageRole};
+
+    let (f, server) = network_fixture().await;
+    f.observe_post(1, false).await;
+    let owner = session(&f.view(), f.rid).unwrap();
+    let accounts = f.window.state::<AccountSessions>();
+    let window = owner
+        .http
+        .card_image_window(&accounts, CHANNEL, POST)
+        .await
+        .unwrap();
+    let observed = window.observe(101).unwrap();
+    let chart = format!(
+        "/plugins/com.mattermost.plugin-scrumer-retailcrm/api/v1/sprint/charts/{CHANNEL}/425/2026-12-09"
+    );
+    let hours = format!("{chart}/hours.png");
+    let tasks = format!("{chart}/tasks.png");
+    let base = format!("https://{}", server.listener.local_addr().unwrap());
+    let post = json!({
+        "id": POST, "channel_id": CHANNEL, "update_at": 101, "delete_at": 0,
+        "props": { "attachments": [ {"text": "Sprint"}, {"image_url": format!("{base}{hours}")}, {"image_url": tasks} ] },
+        "metadata": { "embeds": [{ "type": "message_attachment" }] }
+    }).to_string();
+    let charts = [
+        (
+            &hours,
+            include_bytes!("../../../../scripts/native-http/fixtures/attachment-images/wide.png")
+                .as_slice(),
+        ),
+        (
+            &tasks,
+            include_bytes!("../../../../scripts/native-http/fixtures/attachment-images/tall.png")
+                .as_slice(),
+        ),
+    ];
+    let send = async {
+        respond(&mut server.request(&format!("posts/{POST}")).await, &post).await;
+        for (route, bytes) in charts {
+            let (mut socket, headers) = server.signed_get(route).await;
+            assert!(!headers.to_ascii_lowercase().contains("\r\ncookie:"));
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(bytes).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    };
+    let read = async {
+        let cancel = CancellationToken::new();
+        let image = |card| {
+            observed.deliver(
+                CardImagePlace {
+                    card,
+                    role: CardImageRole::Image,
+                },
+                &cancel,
+            )
+        };
+        assert_eq!(image(0).await.unwrap(), None);
+        for (index, (_, expected)) in charts.into_iter().enumerate() {
+            assert_eq!(image(index + 1).await.unwrap().as_deref(), Some(expected));
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(send, read);
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
