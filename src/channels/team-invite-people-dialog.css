@@ -71,6 +71,25 @@
   color: var(--muted);
   font-size: 0.83rem;
 }
-.invite-people-dialog :is(header, footer) .invite-people-dialog__status {
+.invite-people-dialog__feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 8px;
+  min-height: 44px;
+  padding-inline: 16px;
+}
+.invite-people-dialog footer .invite-people-dialog__feedback {
+  flex: 1 1 9rem;
+  min-height: 0;
+  padding: 0;
+}
+.invite-people-dialog__feedback .invite-people-dialog__status {
   margin: 0;
+}
+.invite-people-dialog[data-presentation="screen"]
+  .invite-people-dialog__feedback
+  button {
+  min-height: 44px;
 }

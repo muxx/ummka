@@ -80,6 +80,51 @@ export async function searchTeamMemberCandidates(
   }
 }
 
+export async function readTeamInviteMemberships(
+  teams: TeamsApi,
+  teamId: string,
+  userIds: readonly string[],
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const requested = new Set(userIds);
+  if (
+    !isMattermostId(teamId) ||
+    !requested.size ||
+    requested.size !== userIds.length ||
+    userIds.some((id) => !isMattermostId(id))
+  )
+    throw new TypeError("Invalid Mattermost team invitation check.");
+  try {
+    const rows = await teams.getTeamMembersByIds(
+      { teamId, requestBody: [...userIds] },
+      { signal },
+    );
+    signal.throwIfAborted();
+    if (!Array.isArray(rows))
+      throw new TypeError("Invalid Mattermost team membership list.");
+    const confirmed = new Set<string>();
+    for (const member of rows) {
+      if (
+        member?.teamId !== teamId ||
+        !member.userId ||
+        !requested.has(member.userId) ||
+        confirmed.has(member.userId) ||
+        (member.deleteAt !== 0 && member.deleteAt !== -1)
+      )
+        throw new TypeError("Invalid Mattermost team membership confirmation.");
+      // This endpoint returns only active rows, even when deleteAt is redacted.
+      confirmed.add(member.userId);
+    }
+    return confirmed;
+  } catch (error) {
+    if (error instanceof ResponseError && error !== signal.reason)
+      await releaseErrorBody(error);
+    signal.throwIfAborted();
+    throw error;
+  }
+}
+
 type MemberAddition =
   | { kind: "added" | "unconfirmed" }
   | { kind: "refused"; refusal: MutationRefusal };

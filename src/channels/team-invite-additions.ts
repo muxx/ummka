@@ -5,7 +5,10 @@ type Profile = Awaited<
 >[number];
 type TeamInvites = {
   pending: Map<string, Profile>;
-  write?: ReturnType<WorkspaceConnection["addTeamMembers"]>;
+  write?: {
+    recipients: ReadonlyMap<string, Profile>;
+    receipt: ReturnType<WorkspaceConnection["addTeamMembers"]>;
+  };
 };
 const pendingByAccount = new WeakMap<AbortSignal, Map<string, TeamInvites>>();
 

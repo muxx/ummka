@@ -325,6 +325,7 @@ import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import { readTeamInviteLink } from "./team-invite-link.ts";
 import {
   addTeamMembers,
+  readTeamInviteMemberships,
   searchTeamMemberCandidates,
 } from "./team-member-addition.ts";
 import {
@@ -3208,6 +3209,17 @@ export async function openAccountRestConnection(
       return runAccountRequest(
         (active) =>
           searchTeamMemberCandidates(config, userId, teamId, term, active),
+        signal,
+      );
+    },
+    readTeamInviteMemberships(
+      teamId: string,
+      userIds: readonly string[],
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) =>
+          readTeamInviteMemberships(teamsApi, teamId, userIds, active),
         signal,
       );
     },

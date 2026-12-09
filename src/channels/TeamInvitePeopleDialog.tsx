@@ -59,7 +59,6 @@ const invitePeopleCopy = {
     confirmedRow: "In the team",
     failedRow: "Couldn’t add",
     unknownRow: "Result unconfirmed",
-    absent: "Outside the team",
     limit: `You can select up to ${teamMemberAdditionLimit} people.`,
   },
   ru: {
@@ -84,7 +83,6 @@ const invitePeopleCopy = {
     confirmedRow: "В команде",
     failedRow: "Не удалось добавить",
     unknownRow: "Результат не подтверждён",
-    absent: "Не в команде",
     limit: `Можно выбрать до ${teamMemberAdditionLimit} человек.`,
   },
 };
@@ -100,7 +98,7 @@ type Connection = Pick<
   | "readTeamInviteLink"
   | "searchTeamMemberCandidates"
   | "addTeamMembers"
-  | "readTeamMemberState"
+  | "readTeamInviteMemberships"
 >;
 
 export function TeamInvitePeopleDialog({
@@ -144,7 +142,7 @@ export function TeamInvitePeopleDialog({
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(() => new Map<string, Profile>());
   const [outcomes, setOutcomes] = useState(
-    () => new Map<string, "added" | "failed" | "absent">(),
+    () => new Map<string, "added" | "failed">(),
   );
   const [submitted, setSubmitted] = useState(() => new Map<string, Profile>());
   const [working, setWorking] = useState<"add" | "check" | null>(null);
@@ -242,12 +240,21 @@ export function TeamInvitePeopleDialog({
     if (opener.isConnected) opener.focus({ preventScroll: true });
   }
 
-  const checking = working ? working === "check" : pending.size > 0;
-  const blocked =
-    working !== null || !online || (!checking && (!canAdd || !selected.size));
+  const busy = working !== null || !online;
+  const addBlocked =
+    busy || !canAdd || !selected.size || Boolean(teamInvites.write);
+  const checkBlocked = busy || !pending.size;
+  const showCheck =
+    pending.size >
+    (working === "add" ? (teamInvites.write?.recipients.size ?? 0) : 0);
 
-  async function submit() {
-    if (blocked || operation.current || account.lifetime.aborted) return;
+  async function submit(checking: boolean) {
+    if (
+      (checking ? checkBlocked : addBlocked) ||
+      operation.current ||
+      account.lifetime.aborted
+    )
+      return;
     const recipients = new Map(checking ? pending : selected);
     if (!recipients.size) return;
     const controller = new AbortController();
@@ -265,7 +272,7 @@ export function TeamInvitePeopleDialog({
     try {
       if (checking) {
         const earlierWrite = teamInvites.write;
-        const receipt = earlierWrite && (await earlierWrite);
+        const receipt = earlierWrite && (await earlierWrite.receipt);
         signal.throwIfAborted();
         if (receipt?.kind === "unauthorized") {
           sessionIssue("unauthorized");
@@ -273,50 +280,40 @@ export function TeamInvitePeopleDialog({
         }
         if (receipt?.kind === "refused" && receipt.refusal.status === 403)
           setRefused(true);
-        const verified: {
-          userId: string;
-          profile: Profile;
-          outcome: "added" | "absent" | "failed";
-        }[] = [];
-        for (const [userId, profile] of recipients) {
+        const verified = new Map<string, "added" | "failed">();
+        const unresolved: string[] = [];
+        for (const userId of recipients.keys()) {
           const result =
             receipt?.kind === "results"
               ? receipt.results.get(userId)
               : undefined;
-          if (
-            receipt?.kind === "refused" ||
+          if (result?.kind === "added") verified.set(userId, "added");
+          else if (
             result?.kind === "refused" ||
-            result?.kind === "added"
-          ) {
-            verified.push({
-              userId,
-              profile,
-              outcome: result?.kind === "added" ? "added" : "failed",
-            });
-            continue;
-          }
+            (receipt?.kind === "refused" &&
+              earlierWrite?.recipients.has(userId))
+          )
+            verified.set(userId, "failed");
+          else unresolved.push(userId);
+        }
+        if (unresolved.length) {
           try {
-            const observed = await account.readTeamMemberState(
-              { teamId, userId },
+            const observed = await account.readTeamInviteMemberships(
+              teamId,
+              unresolved,
               signal,
             );
-            signal.throwIfAborted();
-            if (observed.kind !== "hidden")
-              verified.push({
-                userId,
-                profile,
-                outcome: observed.kind === "member" ? "added" : "absent",
-              });
+            for (const userId of observed) verified.set(userId, "added");
           } catch (error) {
             signal.throwIfAborted();
             const issue = workspaceFailure(error, "network");
             if (issue === "session" || issue === "unauthorized") throw error;
           }
         }
-        for (const { userId, profile, outcome } of verified) {
+        signal.throwIfAborted();
+        for (const [userId, outcome] of verified) {
           pending.delete(userId);
           next.set(userId, outcome);
-          if (outcome === "absent") remaining.set(userId, profile);
         }
         if (teamInvites.write === earlierWrite) teamInvites.write = undefined;
       } else {
@@ -325,7 +322,7 @@ export function TeamInvitePeopleDialog({
           [...recipients.keys()],
           account.lifetime,
         );
-        teamInvites.write = write;
+        teamInvites.write = { recipients, receipt: write };
         const result = await write;
         signal.throwIfAborted();
         teamInvites.write = undefined;
@@ -391,30 +388,44 @@ export function TeamInvitePeopleDialog({
       type="button"
       className="form-action invite-people-dialog__primary"
       data-tone="primary"
-      aria-disabled={blocked}
-      aria-busy={working !== null || undefined}
-      onKeyDown={(event) => guardButtonActivation(event, blocked)}
-      onClick={() => void submit()}
+      aria-disabled={addBlocked}
+      aria-busy={working === "add" || undefined}
+      onKeyDown={(event) => guardButtonActivation(event, addBlocked)}
+      onClick={() => void submit(false)}
     >
-      {checking ? text.check : text.add}
+      {text.add}
     </button>
   );
   const status = (
-    <p className="invite-people-dialog__status" role="status">
-      {working
-        ? checking
-          ? text.checking
-          : text.sending
-        : pending.size
-          ? text.unknown(pending.size)
-          : atLimit
-            ? text.limit
-            : failed
-              ? text.mixed(added, failed)
-              : selected.size
-                ? text.selected(selected.size)
-                : ""}
-    </p>
+    <div className="invite-people-dialog__feedback">
+      <p className="invite-people-dialog__status" role="status">
+        {working
+          ? working === "check"
+            ? text.checking
+            : text.sending
+          : pending.size
+            ? text.unknown(pending.size)
+            : atLimit
+              ? text.limit
+              : failed
+                ? text.mixed(added, failed)
+                : selected.size
+                  ? text.selected(selected.size)
+                  : ""}
+      </p>
+      {showCheck && (
+        <button
+          type="button"
+          className="form-action"
+          aria-disabled={checkBlocked}
+          aria-busy={working === "check" || undefined}
+          onKeyDown={(event) => guardButtonActivation(event, checkBlocked)}
+          onClick={() => void submit(true)}
+        >
+          {text.check}
+        </button>
+      )}
+    </div>
   );
   return (
     <WindowDialog
@@ -537,7 +548,7 @@ export function TeamInvitePeopleDialog({
                   !canAdd ||
                   !online ||
                   Boolean(working) ||
-                  Boolean(pending.size) ||
+                  pending.has(userId) ||
                   (atLimit && !selected.has(userId)) ||
                   outcome === "added"
                 }
@@ -563,9 +574,7 @@ export function TeamInvitePeopleDialog({
                       ? text.confirmedRow
                       : outcome === "failed"
                         ? text.failedRow
-                        : outcome === "absent"
-                          ? text.absent
-                          : null}
+                        : null}
                 </small>
               </span>
             </label>

@@ -2768,6 +2768,7 @@ test("opens a native account by installation and user ID", async () => {
     "readTeamDirectory",
     "readTeamImage",
     "readTeamInviteLink",
+    "readTeamInviteMemberships",
     "readTeamMemberDirectory",
     "readTeamMemberState",
     "readTeamSidebar",

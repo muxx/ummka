@@ -36,7 +36,8 @@ function show() {
       .fn<WorkspaceConnection["searchTeamMemberCandidates"]>()
       .mockResolvedValue([anna, mark]),
     addTeamMembers: vi.fn<WorkspaceConnection["addTeamMembers"]>(),
-    readTeamMemberState: vi.fn<WorkspaceConnection["readTeamMemberState"]>(),
+    readTeamInviteMemberships:
+      vi.fn<WorkspaceConnection["readTeamInviteMemberships"]>(),
   };
   const report = vi.fn();
   render(<button type="button">Team menu</button>);
@@ -190,9 +191,9 @@ test("the picker preserves partial outcomes and retries only the reselected memb
 test("checks only the original team's pending batch after reopening", async () => {
   const { open, account } = show();
   account.addTeamMembers.mockResolvedValue({ kind: "unconfirmed" });
-  account.readTeamMemberState
-    .mockResolvedValueOnce({ kind: "hidden" })
-    .mockResolvedValueOnce({ kind: "member", admin: false, guest: false });
+  account.readTeamInviteMemberships
+    .mockResolvedValueOnce(new Set())
+    .mockResolvedValueOnce(new Set([anna.id]));
   const first = open();
   fireEvent.change(first.getByRole("searchbox"), { target: { value: "anna" } });
   fireEvent.click(await first.findByRole("checkbox", { name: /Anna/ }));
@@ -213,10 +214,13 @@ test("checks only the original team's pending batch after reopening", async () =
   fireEvent.click(reopened.getByRole("button", { name: "Check" }));
   expect(account.addTeamMembers).toHaveBeenCalledOnce();
   expect(
-    account.readTeamMemberState.mock.calls.map(([address]) => address),
+    account.readTeamInviteMemberships.mock.calls.map(([team, ids]) => [
+      team,
+      ids,
+    ]),
   ).toEqual([
-    { teamId, userId: anna.id },
-    { teamId, userId: anna.id },
+    [teamId, [anna.id]],
+    [teamId, [anna.id]],
   ]);
 });
 
@@ -229,11 +233,7 @@ test("checks only the uncertain recipient after a partial result", async () => {
       [mark.id, { kind: "unconfirmed" }],
     ]),
   });
-  account.readTeamMemberState.mockResolvedValue({
-    kind: "member",
-    admin: false,
-    guest: false,
-  });
+  account.readTeamInviteMemberships.mockResolvedValue(new Set([mark.id]));
   const dialog = open();
   fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
   fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
@@ -242,27 +242,26 @@ test("checks only the uncertain recipient after a partial result", async () => {
   fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(account.addTeamMembers).toHaveBeenCalledOnce();
-  expect(account.readTeamMemberState).toHaveBeenCalledExactlyOnceWith(
-    { teamId, userId: mark.id },
+  expect(account.readTeamInviteMemberships).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    [mark.id],
     expect.any(AbortSignal),
   );
   expect(report).toHaveBeenCalledExactlyOnceWith("Added to the team: 2", true);
 });
 
-test("Back between membership checks keeps every pending recipient for reopening", async () => {
+test("Back during the membership check keeps every pending recipient for reopening", async () => {
   const { open, account } = show();
   let release!: () => void;
   account.addTeamMembers.mockResolvedValue({ kind: "unconfirmed" });
-  account.readTeamMemberState
-    .mockResolvedValueOnce({ kind: "absent" })
+  account.readTeamInviteMemberships
     .mockImplementationOnce(async () => {
       await new Promise<void>((resolve) => {
         release = resolve;
       });
-      return { kind: "hidden" };
+      return new Set([anna.id]);
     })
-    .mockResolvedValueOnce({ kind: "absent" })
-    .mockResolvedValueOnce({ kind: "member", admin: false, guest: false });
+    .mockResolvedValueOnce(new Set([mark.id]));
   const dialog = open();
   fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
   fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
@@ -270,7 +269,7 @@ test("Back between membership checks keeps every pending recipient for reopening
   fireEvent.click(dialog.getByRole("button", { name: "Add" }));
   fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
   await waitFor(() =>
-    expect(account.readTeamMemberState).toHaveBeenCalledTimes(2),
+    expect(account.readTeamInviteMemberships).toHaveBeenCalledOnce(),
   );
   fireEvent(
     screen.getByRole("dialog"),
@@ -279,28 +278,35 @@ test("Back between membership checks keeps every pending recipient for reopening
   await act(async () => release());
   const reopened = open();
   fireEvent.click(reopened.getByRole("button", { name: "Check" }));
-  await reopened.findByText("Outside the team");
-  expect(
-    reopened.getByRole<HTMLInputElement>("checkbox", { name: /Anna/ }).checked,
-  ).toBe(true);
+  await reopened.findByText("In the team");
+  const pending = reopened.getByRole<HTMLInputElement>("checkbox", {
+    name: /Anna/,
+  });
+  expect(pending.checked && pending.disabled).toBe(true);
   expect(account.addTeamMembers).toHaveBeenCalledOnce();
   expect(
-    account.readTeamMemberState.mock.calls.map(([address]) => address.userId),
-  ).toEqual([anna.id, mark.id, anna.id, mark.id]);
+    account.readTeamInviteMemberships.mock.calls.map(([, ids]) => ids),
+  ).toEqual([
+    [anna.id, mark.id],
+    [anna.id, mark.id],
+  ]);
 });
 
-test("a failed membership read leaves only that recipient pending", async () => {
+test("a failed membership read keeps the batch pending and a partial read confirms only returned members", async () => {
   const { open, account, report } = show();
   account.addTeamMembers.mockResolvedValue({ kind: "unconfirmed" });
-  account.readTeamMemberState
+  account.readTeamInviteMemberships
     .mockRejectedValueOnce(new Error("read disconnected"))
-    .mockResolvedValue({ kind: "member", admin: false, guest: false });
+    .mockResolvedValueOnce(new Set([mark.id]))
+    .mockResolvedValueOnce(new Set([anna.id]));
   const dialog = open();
   fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
   fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
   fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
   fireEvent.click(dialog.getByRole("button", { name: "Add" }));
   fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+  await dialog.findByText("Unconfirmed: 2");
+  fireEvent.click(dialog.getByRole("button", { name: "Check" }));
   await dialog.findByText("Unconfirmed: 1");
   expect(
     dialog.getByRole("checkbox", { name: /Mark.*In the team/ }),
@@ -308,9 +314,80 @@ test("a failed membership read leaves only that recipient pending", async () => 
   fireEvent.click(dialog.getByRole("button", { name: "Check" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(
-    account.readTeamMemberState.mock.calls.map(([address]) => address.userId),
-  ).toEqual([anna.id, mark.id, anna.id]);
+    account.readTeamInviteMemberships.mock.calls.map(([, ids]) => ids),
+  ).toEqual([[anna.id, mark.id], [anna.id, mark.id], [anna.id]]);
   expect(report).toHaveBeenCalledExactlyOnceWith("Added to the team: 2", true);
+});
+
+test("a missing membership stays pending while another user is added", async () => {
+  const { open, account } = show();
+  account.addTeamMembers
+    .mockResolvedValueOnce({ kind: "unconfirmed" })
+    .mockResolvedValueOnce({
+      kind: "results",
+      results: new Map([[mark.id, { kind: "added" }]]),
+    });
+  account.readTeamInviteMemberships.mockResolvedValue(new Set());
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  await dialog.findByText("Unconfirmed: 1");
+  const markRow = dialog.getByRole<HTMLInputElement>("checkbox", {
+    name: /Mark/,
+  });
+  fireEvent.click(markRow);
+  fireEvent.click(dialog.getByRole("button", { name: "Check" }));
+  await dialog.findByText("Unconfirmed: 1");
+  expect(markRow.checked && !markRow.disabled).toBe(true);
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  await dialog.findByRole("checkbox", { name: /Mark.*In the team/ });
+  expect(
+    dialog.getByRole<HTMLInputElement>("checkbox", { name: /Anna/ }).disabled,
+  ).toBe(true);
+  expect(account.addTeamMembers.mock.calls.map(([, ids]) => ids)).toEqual([
+    [anna.id],
+    [mark.id],
+  ]);
+});
+
+test("an abandoned refused batch cannot clear an unrelated unresolved invitation", async () => {
+  const { open, account } = show();
+  let refuse!: () => void;
+  account.addTeamMembers
+    .mockResolvedValueOnce({ kind: "unconfirmed" })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refuse = () =>
+            resolve({
+              kind: "refused",
+              refusal: { status: 400, code: "fixture.refused", message: null },
+            });
+        }),
+    );
+  account.readTeamInviteMemberships.mockResolvedValue(new Set());
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  await dialog.findByText("Unconfirmed: 1");
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  fireEvent(
+    screen.getByRole("dialog"),
+    new Event("cancel", { cancelable: true }),
+  );
+  const reopened = open();
+  fireEvent.click(reopened.getByRole("button", { name: "Check" }));
+  await act(async () => refuse());
+  await reopened.findByRole("checkbox", { name: /Mark.*Couldn’t add/ });
+  await reopened.findByRole("checkbox", { name: /Anna.*Result unconfirmed/ });
+  expect(account.readTeamInviteMemberships).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    [anna.id],
+    expect.any(AbortSignal),
+  );
 });
 
 test("closing the signed account during Check cannot report a partial result as success", async () => {
@@ -323,11 +400,11 @@ test("closing the signed account during Check cannot report a partial result as 
     ]),
   });
   let release!: () => void;
-  account.readTeamMemberState.mockImplementation(async () => {
+  account.readTeamInviteMemberships.mockImplementation(async () => {
     await new Promise<void>((resolve) => {
       release = resolve;
     });
-    return { kind: "member", admin: false, guest: false };
+    return new Set([mark.id]);
   });
   const dialog = open();
   fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
@@ -335,7 +412,7 @@ test("closing the signed account during Check cannot report a partial result as 
   fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
   fireEvent.click(dialog.getByRole("button", { name: "Add" }));
   fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
-  expect(account.readTeamMemberState).toHaveBeenCalledOnce();
+  expect(account.readTeamInviteMemberships).toHaveBeenCalledOnce();
   await act(async () => {
     lifetime.abort();
     release();
@@ -353,11 +430,7 @@ test("Check after Back waits for the dispatched addition before reading membersh
     });
     return { kind: "unconfirmed" };
   });
-  account.readTeamMemberState.mockResolvedValue({
-    kind: "member",
-    admin: false,
-    guest: false,
-  });
+  account.readTeamInviteMemberships.mockResolvedValue(new Set([anna.id]));
   const dialog = open();
   fireEvent.change(dialog.getByRole("searchbox"), {
     target: { value: "anna" },
@@ -374,10 +447,10 @@ test("Check after Back waits for the dispatched addition before reading membersh
   expect(report).toHaveBeenCalledExactlyOnceWith("Unconfirmed: 1", false);
   const reopened = open();
   fireEvent.click(reopened.getByRole("button", { name: "Check" }));
-  expect(account.readTeamMemberState).not.toHaveBeenCalled();
+  expect(account.readTeamInviteMemberships).not.toHaveBeenCalled();
   await act(async () => release());
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(account.readTeamMemberState).toHaveBeenCalledOnce();
+  expect(account.readTeamInviteMemberships).toHaveBeenCalledOnce();
   expect(account.addTeamMembers).toHaveBeenCalledOnce();
 });
 
