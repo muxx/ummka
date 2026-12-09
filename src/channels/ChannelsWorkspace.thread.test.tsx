@@ -3590,6 +3590,8 @@ test("the team menu gives a guest only the signed roster and returns from a prof
   );
   fireEvent.click(roster.getByRole("button", { name: "Close" }));
   expect(document.activeElement).toBe(menu);
+  expect(fireEvent.keyDown(menu, { key: "Enter", repeat: true })).toBe(false);
+  expect(screen.queryByRole("button", { name: "Team members" })).toBeNull();
 });
 
 test("sending a message from a team member profile closes the roster and focuses the conversation", async () => {

@@ -3,10 +3,12 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { isMobile } from "../build-platform.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { TeamMembersDialog } from "./TeamMembersDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -106,7 +108,9 @@ test("lists the signed roster in server order and looks up a handle in the same 
   const dialog = open();
   const search = dialog.getByRole("searchbox", { name: "Find a team member" });
   expect(document.activeElement).toBe(search);
-  await dialog.findByText("Admin");
+  const admin = await dialog.findByText("Admin");
+  const name = admin.closest(".team-member-name");
+  expect(name?.querySelector("strong")?.textContent).toBe("Vera");
   const more = await dialog.findByRole("button", { name: "Show more" });
   expect(observe).not.toHaveBeenCalledWith(more);
   expect(read).toHaveBeenCalledOnce();
@@ -130,14 +134,16 @@ test("lists the signed roster in server order and looks up a handle in the same 
   expect(document.activeElement).toBe(opener);
 });
 
-test("compact entry focuses the team member heading and a signed refusal leaves no profile rows", async () => {
+test("compact entry follows platform focus and a signed refusal leaves no profile rows", async () => {
   const { read, open } = show(true);
   read.mockRejectedValue(
     new ResponseError(new Response(null, { status: 403 })),
   );
   const dialog = open();
   expect(document.activeElement).toBe(
-    dialog.getByRole("heading", { name: "Team members" }),
+    isMobile
+      ? dialog.getByRole("heading", { name: "Team members" })
+      : dialog.getByRole("searchbox", { name: "Find a team member" }),
   );
   await dialog.findByText("You don’t have access to the team members.");
   expect(dialog.queryByRole("listitem")).toBeNull();
@@ -146,3 +152,48 @@ test("compact entry focuses the team member heading and a signed refusal leaves 
   );
   expect(read).toHaveBeenCalledOnce();
 });
+
+test.skipIf(isMobile)(
+  "desktop narrowing keeps the open roster and its search focus",
+  async () => {
+    const read = vi
+      .fn<WorkspaceConnection["readTeamMemberDirectory"]>()
+      .mockResolvedValue({
+        members: [{ profile: vera, role: { kind: "hidden" } }],
+        nextPage: null,
+      });
+    const account = { readTeamMemberDirectory: read };
+    const opener = document.createElement("button");
+    const noop = () => {};
+    const view = (compact: boolean) => (
+      <TeamMembersDialog
+        account={account}
+        teamId={teamId}
+        name="Aurora"
+        nameFormat="full_name"
+        language="en"
+        compact={compact}
+        online
+        opener={opener}
+        close={noop}
+        chooseConversation={noop}
+        sessionIssue={noop}
+      />
+    );
+    const { rerender } = render(view(false));
+    const dialog = screen.getByRole<HTMLDialogElement>("dialog", {
+      name: "Team members",
+    });
+    const search = within(dialog).getByRole<HTMLInputElement>("searchbox");
+    expect(document.activeElement).toBe(search);
+    await within(dialog).findByText("@vera");
+    fireEvent.change(search, { target: { value: "vera" } });
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    const reopen = vi.spyOn(dialog, "showModal");
+    rerender(view(true));
+    expect(reopen).not.toHaveBeenCalled();
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe("vera");
+  },
+);

@@ -10,3 +10,16 @@
 .team-member-picker[data-presentation="screen"] .channel-member-row {
   min-height: 44px;
 }
+.team-member-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.team-member-name strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.team-member-name .channel-member-guest {
+  margin-inline-start: 0;
+}

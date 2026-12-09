@@ -1,4 +1,5 @@
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { isMobile } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import {
   useDialogViewport,
@@ -136,7 +137,7 @@ export function TeamMembersDialog({
     () => authors?.pin(pinned, rows.map(memberId)),
     [authors, rows],
   );
-  useModalDialog(dialog, compact ? heading : search, { preventScroll: true });
+  useModalDialog(dialog, isMobile ? heading : search, { preventScroll: true });
   useDialogViewport(dialog);
   useLayoutEffect(
     () => () => {
@@ -277,8 +278,10 @@ function TeamMemberRow({
             <ProfileAvatar profile={profile}>{initials(name)}</ProfileAvatar>
           </span>
           <span>
-            <strong>{name}</strong>
-            {label && <small className="channel-member-guest">{label}</small>}
+            <span className="team-member-name">
+              <strong>{name}</strong>
+              {label && <small className="channel-member-guest">{label}</small>}
+            </span>
             <span className="channel-member-handle">@{profile.username}</span>
           </span>
         </button>
