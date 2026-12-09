@@ -491,91 +491,160 @@ test.each(["up", "down"] as const)(
   },
 );
 
-test("signed overlap keeps the saved continuation when the newest reply is outside the viewport", async () => {
-  const rows = numberedReplies(181);
-  const account = {
-    lifetime: new AbortController().signal,
-    readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
-    readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(async () => ({
-      kind: "page",
-      root: { ...root, rootId: "", messageSource: undefined },
-      replies: rows
-        .slice(121)
-        .reverse()
-        .map((r) => ({ ...r, rootId: root.id, messageSource: undefined })),
-      next: rows[121],
-    })),
-    readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
-      async ({ position }) => {
-        if (position.kind === "after") {
-          const start = rows.findIndex((r) => r.id === position.cursor.id) + 1;
-          const replies = rows.slice(start, start + 60);
+test.each([false, true])(
+  "signed overlap keeps the saved continuation outside the viewport (midpoint removed: %s)",
+  async (removed) => {
+    const rows = numberedReplies(181);
+    const midpoint = rows[150].id;
+    const stored = rows.filter((r) => !removed || r.id !== midpoint);
+    const account = {
+      lifetime: new AbortController().signal,
+      readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+      readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+        async () => ({
+          kind: "page",
+          root: { ...root, rootId: "", messageSource: undefined },
+          replies: rows
+            .slice(121)
+            .reverse()
+            .map((r) => ({ ...r, rootId: root.id, messageSource: undefined })),
+          next: rows[121],
+        }),
+      ),
+      readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+        async ({ position }) => {
+          if (
+            removed &&
+            position.kind === "around" &&
+            position.postId === midpoint
+          )
+            return { kind: "unavailable", reason: "reply" };
+          if (position.kind === "after") {
+            const start =
+              stored.findIndex((r) => r.id === position.cursor.id) + 1;
+            const replies = stored.slice(start, start + 60);
+            return {
+              kind: "ready",
+              root,
+              replies,
+              up: { kind: "local", cursor: replies[0] },
+              down:
+                start + 60 >= stored.length
+                  ? { kind: "end" }
+                  : { kind: "local", cursor: replies[replies.length - 1] },
+            };
+          }
+          const start =
+            position.kind === "around" && position.postId === rows[60].id
+              ? 0
+              : 61;
+          const replies = stored.slice(start, start + 120);
           return {
             kind: "ready",
             root,
             replies,
-            up: { kind: "local", cursor: replies[0] },
-            down:
-              start + 60 >= rows.length
-                ? { kind: "end" }
-                : { kind: "local", cursor: replies[replies.length - 1] },
+            up: start ? { kind: "local", cursor: replies[0] } : { kind: "end" },
+            down: start
+              ? { kind: "end" }
+              : { kind: "local", cursor: replies[119] },
           };
-        }
-        const start =
-          position.kind === "around" && position.postId === rows[60].id
-            ? 0
-            : 61;
-        const replies = rows.slice(start, start + 120);
-        return {
-          kind: "ready",
-          root,
-          replies,
-          up: start ? { kind: "local", cursor: replies[0] } : { kind: "end" },
-          down: start
-            ? { kind: "end" }
-            : { kind: "local", cursor: replies[119] },
-        };
+        },
+      ),
+    };
+    const reader = openThreadReplyWindow(
+      threadHistoryAccount(account, "t".repeat(26)),
+      scope,
+      undefined,
+      root,
+      {
+        root,
+        replies: rows.slice(60, 180),
+        up: { status: "ready", cursor: rows[60] },
+        down: { status: "end" },
+        cardRevisions: new Map(),
       },
-    ),
-  };
+    );
+    reader.observeReadingPlace?.(() => ({
+      id: rows[60].id,
+      top: 15,
+      atEnd: false,
+    }));
+    await reader.refreshEvents(
+      false,
+      [
+        {
+          kind: "created",
+          rootId: root.id,
+          channelId: root.channelId,
+          postId: rows[180].id,
+          audience: { mentioned: false, following: true },
+          notification: {},
+        },
+      ],
+      [],
+      account.lifetime,
+    );
+    expect(reader.getSnapshot().replies).toEqual(rows.slice(0, 120));
+    expect(reader.hasLocalEdge("down")).toBe(true);
+    if (removed)
+      expect(account.readThreadWindow).toHaveBeenCalledWith(
+        expect.objectContaining({
+          position: { kind: "around", postId: midpoint },
+        }),
+      );
+    await reader.more("down");
+    if (reader.hasLocalEdge("down")) await reader.more("down");
+    expect(reader.getSnapshot().replies.at(-1)).toEqual(rows[180]);
+    expect(account.readThreadPage).toHaveBeenCalledOnce();
+    reader.close();
+  },
+);
+
+test("revoking a local cursor while author profiles load keeps only its accessible side", async () => {
+  const rows = numberedReplies(12);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const readSavedProfiles = vi.fn(async () => {
+    await held;
+    return { profiles: {}, usernames: {} };
+  });
+  const local = vi.fn(async () => ({
+    kind: "ready" as const,
+    root,
+    replies: rows.slice(6),
+    up: { kind: "local" as const, cursor: rows[6] },
+    down: { kind: "end" as const },
+  }));
   const reader = openThreadReplyWindow(
-    threadHistoryAccount(account, "t".repeat(26)),
+    {
+      lifetime: new AbortController().signal,
+      readThreadPage: vi.fn(),
+      readSavedProfiles,
+    },
     scope,
     undefined,
     root,
     {
       root,
-      replies: rows.slice(60, 180),
-      up: { status: "ready", cursor: rows[60] },
-      down: { status: "end" },
+      replies: rows.slice(0, 6),
+      up: { status: "end" },
+      down: { status: "ready", cursor: rows[5], local },
       cardRevisions: new Map(),
     },
   );
-  reader.observeReadingPlace?.(() => ({
-    id: rows[60].id,
-    top: 15,
-    atEnd: false,
-  }));
-  await reader.refreshEvents(
-    false,
-    [
-      {
-        kind: "created",
-        rootId: root.id,
-        channelId: root.channelId,
-        postId: rows[180].id,
-        audience: { mentioned: false, following: true },
-        notification: {},
-      },
-    ],
-    [],
-    account.lifetime,
-  );
-  expect(reader.getSnapshot().replies).toEqual(rows.slice(0, 120));
-  expect(reader.hasLocalEdge("down")).toBe(true);
-  await reader.more("down");
-  await reader.more("down");
-  expect(reader.getSnapshot().replies.at(-1)).toEqual(rows[180]);
-  expect(account.readThreadPage).toHaveBeenCalledOnce();
+  const pending = reader.more("down");
+  await vi.waitFor(() => expect(readSavedProfiles).toHaveBeenCalledOnce());
+  reader.restrictHistory({ kind: "unavailable", postId: rows[5].id });
+  expect(reader.getSnapshot().down.status).toBe("restricted");
+  release();
+  await pending;
+  expect(reader.getSnapshot()).toMatchObject({
+    root,
+    replies: rows.slice(0, 5),
+    down: { status: "restricted" },
+  });
+  expect(reader.hasLocalEdge("down")).toBe(false);
   reader.close();
 });

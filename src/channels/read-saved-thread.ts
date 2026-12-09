@@ -162,23 +162,28 @@ export function threadHistoryAccount(
       const signed = page;
       const signedReplyIds = new Set(page.replies.map((row) => row.id));
       const middle = page.replies[Math.floor(page.replies.length / 2)];
-      let position: ThreadWindowQuery["position"];
-      if (middle) position = { kind: "around", postId: middle.id };
-      // An empty forward page proves the tail. Its excluded cursor may already be gone.
-      else if (query.direction === "down" && !page.next)
-        position = { kind: "latest" };
-      else if (query.cursor)
-        position = { kind: "around", postId: query.cursor.id };
-      else if (query.fromCreateAt)
-        position = {
-          kind: "unread",
-          lastViewedAt: query.fromCreateAt - (query.direction === "up" ? 1 : 0),
-        };
-      else
-        position =
-          query.direction === "up"
-            ? { kind: "latest" }
-            : { kind: "unread", lastViewedAt: 0 };
+      function requestPosition(): ThreadWindowQuery["position"] {
+        // An empty forward page proves the tail. Its excluded cursor may already be gone.
+        if (
+          query.direction === "down" &&
+          !signed.next &&
+          !signed.replies.length
+        )
+          return { kind: "latest" };
+        if (query.cursor) return { kind: "around", postId: query.cursor.id };
+        if (query.fromCreateAt)
+          return {
+            kind: "unread",
+            lastViewedAt:
+              query.fromCreateAt - (query.direction === "up" ? 1 : 0),
+          };
+        return query.direction === "up"
+          ? { kind: "latest" }
+          : { kind: "unread", lastViewedAt: 0 };
+      }
+      let position: ThreadWindowQuery["position"] = middle
+        ? { kind: "around", postId: middle.id }
+        : requestPosition();
       const readWindow = (position: ThreadWindowQuery["position"]) =>
         connection.readThreadWindow({
           channelId: query.channelId,
@@ -190,6 +195,19 @@ export function threadHistoryAccount(
         });
       let snapshot = await readWindow(position);
       const refused = new Set<string>();
+      // Only a refusal of the request cursor can restrict that edge. A page
+      // member used for centering can disappear after the signed commit.
+      if (
+        middle &&
+        middle.id !== query.cursor?.id &&
+        snapshot.kind === "unavailable" &&
+        snapshot.reason === "reply"
+      ) {
+        refused.add(middle.id);
+        position = requestPosition();
+        signal?.throwIfAborted();
+        snapshot = await readWindow(position);
+      }
       let checkedLatest = position.kind === "latest";
       function lookup(): ThreadWindowQuery["position"] | undefined {
         if (!keepPlace || snapshot.kind !== "ready") return;
@@ -241,7 +259,7 @@ export function threadHistoryAccount(
         if (snapshot.kind === "unavailable") {
           if (snapshot.reason !== "reply")
             return { kind: "unavailable", reason: snapshot.reason };
-          const cursor = middle ?? query.cursor;
+          const cursor = query.cursor;
           if (!cursor)
             throw new TypeError(
               "SQLite refused a reply without a reply anchor.",

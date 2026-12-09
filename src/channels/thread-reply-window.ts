@@ -697,9 +697,13 @@ export function openThreadReplyWindow(
   ) {
     const quietly = kind === "retained";
     const savedEdge = localEdges[direction];
-    function displaced() {
-      if (!pendingLocal.has(direction) || localEdges[direction] === savedEdge)
-        return false;
+    const cursor = cursors[direction];
+    function discardLocal() {
+      if (!pendingLocal.has(direction)) return false;
+      if (localEdges[direction] === savedEdge) {
+        if (!cursor || canShow(cursor)) return false;
+        restrictReply(direction, cursor);
+      }
       finish(direction);
       return true;
     }
@@ -708,14 +712,13 @@ export function openThreadReplyWindow(
       signal.throwIfAborted();
       // Full observations of the same post version are ordered by dispatch, not completion.
       const stamp = ++observation;
-      const cursor = cursors[direction];
       if (!query && kind === "edge" && savedEdge?.local && cursor) {
         pendingLocal.add(direction);
         const part = await savedEdge.local(direction, cursor);
         signal.throwIfAborted();
         if (
           (part.kind !== "unavailable" || part.reason === "reply") &&
-          displaced()
+          discardLocal()
         )
           return;
         if (part.kind === "unavailable") {
@@ -729,7 +732,7 @@ export function openThreadReplyWindow(
           const labels = preparePageAuthors(part.root, part.replies, signal);
           if (labels) await labels;
           signal.throwIfAborted();
-          if (displaced()) return;
+          if (discardLocal()) return;
           const next = part[direction];
           localEdges[direction] = localEdge(next, savedEdge.local);
           cursors[direction] = "cursor" in next ? next.cursor : undefined;
@@ -862,7 +865,7 @@ export function openThreadReplyWindow(
     } catch (error) {
       if (lifetime.signal.aborted) return;
       stopOnReadRefusal(error);
-      if (lifetime.signal.aborted || displaced()) return;
+      if (lifetime.signal.aborted || discardLocal()) return;
       failedReads[direction] = { kind, query };
       if (quietly) opened = undefined;
       finish(direction, {
@@ -1212,6 +1215,11 @@ export function openThreadReplyWindow(
         channelMentionEdits.delete(access.postId);
       }
       if (lifetime.signal.aborted) return;
+      for (const direction of ["up", "down"] as const) {
+        const cursor = cursors[direction];
+        if (localEdges[direction]?.local && cursor && !canShow(cursor))
+          restrictReply(direction, cursor);
+      }
       const replies = state.replies.filter(canShow);
       if (access.kind === "cutoff" || replies.length !== state.replies.length)
         publish({ ...state, replies, firstInaccessiblePostTime: cutoff });
