@@ -31,6 +31,17 @@ services:
       default:
         aliases: [gitlab.example.test]
 
+  smtp:
+    image: *node
+    command: ["node", "/fixtures/smtp.ts"]
+    volumes:
+      - .:/fixtures:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8099/recipients').then(r => { if (!r.ok) process.exit(1) })"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
   mattermost:
     image: ${UMMKA_FIXTURE_SERVER_IMAGE:?}
     platform: linux/amd64
@@ -50,6 +61,8 @@ services:
       MM_TEAMSETTINGS_ENABLEOPENSERVER: "true"
       MM_SERVICESETTINGS_SITEURL: "http://mattermost:8065"
       MM_EMAILSETTINGS_REQUIREEMAILVERIFICATION: "false"
+      MM_EMAILSETTINGS_SMTPSERVER: smtp
+      MM_EMAILSETTINGS_SMTPPORT: "1025"
       MM_LOGSETTINGS_ENABLEDIAGNOSTICS: "false"
       MM_SERVICESETTINGS_ALLOWEDUNTRUSTEDINTERNALCONNECTIONS: "images.example.test gitlab.example.test"
       MM_GITLABSETTINGS_ENABLE: "true"

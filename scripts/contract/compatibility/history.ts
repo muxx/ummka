@@ -146,6 +146,7 @@ import { checkSyncedDrafts } from "./synced-drafts.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 import { checkTeamChannelSearch } from "./team-channel-search.ts";
 import { checkTeamIcon } from "./team-icon.ts";
+import { checkTeamEmailInvite } from "./team-email-invite.ts";
 import { checkTeamInviteLink } from "./team-invite-link.ts";
 import { checkTeamMemberAddition } from "./team-member-addition.ts";
 import { checkTeamMemberRoles } from "./team-member-roles.ts";
@@ -2316,6 +2317,13 @@ await checkTeamMemberRoles(
 await checkTeamInviteLink(
   session,
   new Configuration({ basePath: base, accessToken: readerToken }),
+  new Configuration({ basePath: base, accessToken: observerToken }),
+  rolesFixtureTeam.id,
+  token,
+  version,
+);
+await checkTeamEmailInvite(
+  session,
   new Configuration({ basePath: base, accessToken: observerToken }),
   rolesFixtureTeam.id,
   token,

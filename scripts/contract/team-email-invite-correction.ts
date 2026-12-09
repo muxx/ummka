@@ -1,0 +1,85 @@
+import { isDeepStrictEqual } from "node:util";
+import { type Fields, object } from "./objects.ts";
+
+// Both handlers decode a MemberInvite and return per-address results in graceful mode.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1419-L1530
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1656-L1781
+export function correctTeamEmailInvite(source: Fields, newer: Fields) {
+  const path = "/api/v4/teams/{team_id}/invite/email";
+  const id = "InviteUsersToTeam";
+  const reference = object(object(newer[path], path).post, id);
+  const result = structuredClone(source);
+  const body = object(result.requestBody, id);
+  const media = object(object(body.content, id)["application/json"], id);
+  const response = object(object(result.responses, id)["200"], id);
+  const responseMedia = object(
+    object(response.content, id)["application/json"],
+    id,
+  );
+  const referenceBody = object(reference.requestBody, id);
+  const referenceMedia = object(
+    object(referenceBody.content, id)["application/json"],
+    id,
+  );
+  const forms = object(referenceMedia.schema, id).oneOf;
+  const parameters = reference.parameters;
+  const emails = { type: "array", items: { type: "string" } };
+  if (
+    source.operationId !== id ||
+    reference.operationId !== id ||
+    body.required !== true ||
+    referenceBody.required !== true ||
+    !isDeepStrictEqual(media.schema, emails) ||
+    !isDeepStrictEqual(source.responses, reference.responses) ||
+    !Array.isArray(forms) ||
+    !Array.isArray(parameters) ||
+    !Array.isArray(result.parameters)
+  )
+    throw Error("Review the pinned InviteUsersToTeam contract on both servers");
+  const request = object(forms[1], id);
+  const graceful = parameters
+    .map((item) => object(item, id))
+    .find((item) => item.name === "graceful");
+  if (
+    !isDeepStrictEqual(request.required, ["emails"]) ||
+    !isDeepStrictEqual(
+      object(object(request.properties, id).emails, id).items,
+      emails.items,
+    ) ||
+    graceful?.in !== "query" ||
+    !isDeepStrictEqual(graceful.schema, { type: "boolean" })
+  )
+    throw Error(
+      "Review the object request and graceful parameter for InviteUsersToTeam",
+    );
+  result.parameters.push({
+    ...graceful,
+    required: true,
+    schema: { type: "boolean", enum: [true] },
+  });
+  media.schema = {
+    type: "object",
+    required: ["emails"],
+    properties: { emails: { ...emails, minItems: 1 } },
+  };
+  responseMedia.schema = {
+    type: "array",
+    items: { $ref: "#/components/schemas/EmailInviteWithError" },
+  };
+  return result;
+}
+
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/team_member.go#L71-L75
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/team_member.go#L71-L75
+export const teamEmailInviteResult = {
+  type: "object",
+  required: ["email", "error"],
+  properties: {
+    email: { type: "string" },
+    error: {
+      type: "object",
+      nullable: true,
+      allOf: [{ $ref: "#/components/schemas/AppError" }],
+    },
+  },
+};

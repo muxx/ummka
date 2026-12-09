@@ -1,5 +1,7 @@
 import * as runtime from '../runtime.js';
 import { AddTeamMemberRequestToJSON, } from '../models/AddTeamMemberRequest.js';
+import { EmailInviteWithErrorFromJSON, } from '../models/EmailInviteWithError.js';
+import { InviteUsersToTeamRequestToJSON, } from '../models/InviteUsersToTeamRequest.js';
 import { StatusOKFromJSON, } from '../models/StatusOK.js';
 import { TeamFromJSON, } from '../models/Team.js';
 import { TeamMemberFromJSON, } from '../models/TeamMember.js';
@@ -320,6 +322,48 @@ export class TeamsApi extends runtime.BaseAPI {
     }
     async getTeamsForUser(requestParameters, initOverrides) {
         const response = await this.getTeamsForUserRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async inviteUsersToTeamRequestOpts(requestParameters) {
+        if (requestParameters['teamId'] == null) {
+            throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling inviteUsersToTeam().');
+        }
+        if (requestParameters['graceful'] == null) {
+            throw new runtime.RequiredError('graceful', 'Required parameter "graceful" was null or undefined when calling inviteUsersToTeam().');
+        }
+        if (requestParameters['inviteUsersToTeamRequest'] == null) {
+            throw new runtime.RequiredError('inviteUsersToTeamRequest', 'Required parameter "inviteUsersToTeamRequest" was null or undefined when calling inviteUsersToTeam().');
+        }
+        const queryParameters = {};
+        if (requestParameters['graceful'] != null) {
+            queryParameters['graceful'] = requestParameters['graceful'];
+        }
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/teams/{team_id}/invite/email`;
+        urlPath = urlPath.replace('{team_id}', encodeURIComponent(String(requestParameters['teamId'])));
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+            body: InviteUsersToTeamRequestToJSON(requestParameters['inviteUsersToTeamRequest']),
+        };
+    }
+    async inviteUsersToTeamRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.inviteUsersToTeamRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => jsonValue.map(EmailInviteWithErrorFromJSON));
+    }
+    async inviteUsersToTeam(requestParameters, initOverrides) {
+        const response = await this.inviteUsersToTeamRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async removeTeamMemberRequestOpts(requestParameters) {

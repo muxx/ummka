@@ -124,6 +124,7 @@ import {
   correctTeamIcon,
   correctTeamIconVersion,
 } from "./team-icon-correction.ts";
+import { correctTeamEmailInvite } from "./team-email-invite-correction.ts";
 import {
   correctTeamMemberAddition,
   correctTeamMemberBatch,
@@ -1463,6 +1464,8 @@ test("retains the catalog operations, security and transitive models", () => {
       );
     if (source.operationId === "AddTeamMember")
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
+    if (source.operationId === "InviteUsersToTeam")
+      expected = correctTeamEmailInvite(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddTeamMembers") {
       expected = correctTeamMemberAddition(source, read("teams-12.1.0.yaml"));
       const body = at(actual, [
@@ -1792,6 +1795,7 @@ test("retains the catalog operations, security and transitive models", () => {
       "CreateScheduledPostRequest",
       "Draft",
       "DraftUpsertRequest",
+      "EmailInviteWithError",
       "Emoji",
       "FileInfo",
       "FileInfoList",
@@ -4388,13 +4392,18 @@ test("channel archive and restore use only their channel ID and an empty body", 
   }
 });
 
-test("scopes special error handling to membership, own status mutations and an empty join request", () => {
+test("scopes special error handling to invitations, membership, own status mutations and an empty join request", () => {
   const marked = catalog.filter(
     (operation) => operation.errorBody !== undefined,
   );
   assert.deepEqual(
     marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
     [
+      [
+        "POST",
+        "/api/v4/teams/{team_id}/invite/email",
+        "confirmMutationRefusal",
+      ],
       [
         "POST",
         "/api/v4/teams/{team_id}/members/batch",

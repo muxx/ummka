@@ -120,6 +120,10 @@ import {
 import { correctSinglePost } from "./single-post-correction.ts";
 import { snapshotSources } from "./sources.ts";
 import {
+  correctTeamEmailInvite,
+  teamEmailInviteResult,
+} from "./team-email-invite-correction.ts";
+import {
   correctTeamIcon,
   correctTeamIconVersion,
 } from "./team-icon-correction.ts";
@@ -254,6 +258,11 @@ export function buildSpecification(
     }
     if (kind === "schemas" && name === "AddTeamMemberRequest") {
       group[name] = teamMemberAdditionRequest;
+      return;
+    }
+    if (kind === "schemas" && name === "EmailInviteWithError") {
+      group[name] = teamEmailInviteResult;
+      visit(group[name]);
       return;
     }
     if (kind === "schemas" && name === "TeamMemberWithError") {
@@ -665,6 +674,11 @@ export function buildSpecification(
       );
     else if (id === "AddTeamMember")
       paths[path][method] = correctTeamMemberRequest(
+        operation,
+        read("teams-12.1.0.yaml"),
+      );
+    else if (id === "InviteUsersToTeam")
+      paths[path][method] = correctTeamEmailInvite(
         operation,
         read("teams-12.1.0.yaml"),
       );

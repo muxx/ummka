@@ -20,7 +20,7 @@ trap 'exit 1' HUP INT TERM
 # dependencies imported by the published-post and outgoing mention parsers.
 COPYFILE_DISABLE=1 tar -cf "$sources" package.json src vendor scripts/contract/compatibility/*.ts \
     node_modules/marked node_modules/entities
-compose up -d --wait --wait-timeout 180 database images gitlab mattermost
+compose up -d --wait --wait-timeout 180 database images gitlab smtp mattermost
 # An inert custom role lets the probe verify that changing scheme roles keeps explicit roles.
 compose exec -T database psql -U ummka -d mattermost -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO roles (id, name, displayname, description, createat, updateat, deleteat, permissions, schememanaged, builtin)
