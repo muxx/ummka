@@ -100,22 +100,47 @@ for stage in $PREVIEW_STAGES; do
         sqlite3 "$db" "PRAGMA foreign_keys=ON; INSERT INTO composer_draft(channel_id,root_id,message,revision) VALUES ('abcdefghijklmnopqrstuvwxyz','','keep when closing',lower(hex(randomblob(16))));"
         secret-tool clear xdg:schema io.github.muxx.ummka.Session installation https://lan:8065
     fi
+    echo "Checking installed preview: $stage"
     xdotool getdisplaygeometry
     /usr/bin/ummka &
     pid=$!
     trap 'kill "$pid" 2>/dev/null || true' EXIT
     timeout 240 gjs /tmp/check-entry.js "$pid" "$stage"
-    if [ "$stage" = history-reset-close ]; then
-        # The next logout POST is delayed at nginx before it reaches Mattermost.
-        curl -sS -o /dev/null https://lan:8065/api/v4/users/logout
-        test "$(xdotool getwindowpid "$(xdotool getactivewindow)")" = "$pid"
+    if [ "$stage" = history-reset-close ] || [ "$stage" = history-handoff-close ]; then
+        if [ "$stage" = history-handoff-close ]; then
+            # Hold the profile writer only after the form has opened.
+            exec 9>"${db%/history/*}/session-writes.lock"
+            flock -x 9
+            issued=$(grep -cx 200 /gate/logins.log)
+            timeout 30 gjs /tmp/check-entry.js "$pid" submit-before-close
+            timeout 20 sh -c 'until [ "$(grep -cx 200 /gate/logins.log)" -gt "$1" ]; do sleep .1; done' sh "$issued"
+        fi
+        previous=$(grep -c '^POST 200 .* OK$' /gate/logouts.log 2>/dev/null || true)
+        # Prime the delay only for the first close. Count a completed POST for each close.
+        if [ "$stage" = history-reset-close ]; then
+            curl -sS -o /dev/null https://lan:8065/api/v4/users/logout
+        fi
+        window=$(xdotool getactivewindow)
+        test "$(xdotool getwindowpid "$window")" = "$pid"
         xdotool key alt+F4
+        if [ "$stage" = history-handoff-close ]; then
+            # Keep credential publication paused across the close request. X11 can
+            # retain the last window until the process finishes its exit callback.
+            sleep 1
+            kill -0 "$pid"
+            flock -u 9
+            exec 9>&-
+        fi
         timeout 40 tail --pid="$pid" -f /dev/null
         wait "$pid"
+        cat /gate/logouts.log
+        test "$(grep -c '^POST 200 .* OK$' /gate/logouts.log)" -eq "$((${previous:-0} + 1))"
         grep -qx 'POST 200 DELAYED OK' /gate/logouts.log
         test "$(sqlite3 -readonly "$db" "SELECT count(*) FROM composer_draft WHERE message='keep when closing'")" -eq 1
-        kill "$wm"
-        wait "$wm" || true
+        if [ "$stage" = history-handoff-close ]; then
+            kill "$wm"
+            wait "$wm" || true
+        fi
     else
         kill "$pid"
         wait "$pid" || test "$?" -eq 143
@@ -132,5 +157,5 @@ docker network disconnect "${project}_default" "$desktop"
 run_stages saved-teams
 docker network connect "${project}_default" "$desktop"
 docker network connect bridge "$desktop"
-run_stages choose-team restore history-reset-close history-reset
+run_stages choose-team restore history-reset-close history-handoff-close history-reset
 echo 'The installed package read teams over the LAN, restored them offline, and reopened Town Square.'

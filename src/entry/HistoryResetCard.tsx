@@ -13,7 +13,7 @@ const copy = {
     confirm: "Удалить и войти",
     busy: "Завершаем операцию…",
     signed: "Вход уже выполнен",
-    saved: "В другом окне уже выполнен вход. Локальная история сохранена.",
+    account: "Можно продолжить как",
     next: "Продолжить",
   },
   en: {
@@ -26,7 +26,7 @@ const copy = {
     confirm: "Delete and sign in",
     busy: "Finishing…",
     signed: "Already signed in",
-    saved: "You signed in in another window. Your local history was kept.",
+    account: "You can continue as",
     next: "Continue",
   },
 };
@@ -34,12 +34,14 @@ const copy = {
 export function HistoryResetCard({
   language,
   prompt,
+  signedInUsername,
   busy,
   onDecide,
   onContinue,
 }: {
   language: EntryLanguage;
   prompt?: ResetPrompt;
+  signedInUsername?: string;
   busy: boolean;
   onDecide: (confirm: boolean) => void;
   onContinue: () => void;
@@ -53,7 +55,9 @@ export function HistoryResetCard({
     return (
       <>
         <h1 className="entry-ordinary-title">{text.signed}</h1>
-        <p>{text.saved}</p>
+        <p>
+          {text.account} <bdi>@{signedInUsername}</bdi>.
+        </p>
         <button
           className="entry-primary"
           ref={neutral}

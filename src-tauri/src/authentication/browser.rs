@@ -61,7 +61,7 @@ impl BrowserSignIn {
             .ok_or(SignInError::Authentication(AuthError::InvalidResponse))?;
         drop(callback);
         let sessions = sessions.clone();
-        tauri::async_runtime::spawn(async move {
+        super::sign_in::finish_handoff(async move {
             // GetUser("me") uses the existing verified GetUser route. The destination always
             // comes from this attempt, including the installation's reverse-proxy prefix.
             let mut request = self.client.request_at(Method::GET, "/api/v4/users/me");
@@ -81,7 +81,6 @@ impl BrowserSignIn {
             self.client.activate_grant(&sessions, grant).await
         })
         .await
-        .map_err(|_| SignInError::Interrupted)?
     }
 }
 

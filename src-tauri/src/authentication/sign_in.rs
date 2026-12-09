@@ -44,6 +44,17 @@ impl fmt::Display for SignInError {
 
 impl std::error::Error for SignInError {}
 
+// Own the server exchange even if its native form vanishes during credential publication.
+pub(super) async fn finish_handoff(
+    action: impl Future<Output = Result<Account, SignInError>> + Send + 'static,
+) -> Result<Account, SignInError> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let action = super::history_reset::track(action);
+    tauri::async_runtime::spawn(action)
+        .await
+        .map_err(|_| SignInError::Interrupted)?
+}
+
 impl NativeAuthentication {
     /// The native form receives the account only after durable storage and local activation.
     pub async fn sign_in(
@@ -54,7 +65,7 @@ impl NativeAuthentication {
         let client = self.clone();
         let sessions = sessions.clone();
         // Closing the form must not strand a grant between issuance, saving and revocation.
-        tauri::async_runtime::spawn(async move {
+        finish_handoff(async move {
             let grant = client
                 .login(&input)
                 .await
@@ -63,7 +74,6 @@ impl NativeAuthentication {
             client.activate_grant(&sessions, grant).await
         })
         .await
-        .map_err(|_| SignInError::Interrupted)?
     }
 
     pub(super) async fn activate_grant(

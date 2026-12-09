@@ -4,34 +4,35 @@ use crate::credentials::LoginHistory;
 use crate::sessions::AccountSessions;
 use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{Manager, Resource, Runtime, Webview};
-use tokio_util::task::{TaskTracker, task_tracker::TaskTrackerToken};
+use tokio::sync::oneshot;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-// A process may exit with its last window. Account for both the open prompt and the
-// native operation completing it, including a logout that outlives the document.
-static UNPUBLISHED: LazyLock<TaskTracker> = LazyLock::new(TaskTracker::new);
+static HANDOFFS: LazyLock<TaskTracker> = LazyLock::new(TaskTracker::new);
+static EXITING: LazyLock<CancellationToken> = LazyLock::new(CancellationToken::new);
 
-pub(crate) fn finish_before_exit<R: Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(window) = app.get_webview_window("main") {
-        let webview: &Webview<R> = window.as_ref();
-        let mut table = webview.resources_table();
-        let ids: Vec<_> = table.names().map(|(rid, _)| rid).collect();
-        for rid in ids {
-            clear(&mut table, rid);
-        }
-    }
-    UNPUBLISHED.close();
-    if !UNPUBLISHED.is_empty() {
+pub(super) fn track<F: Future>(action: F) -> impl Future<Output = F::Output> {
+    HANDOFFS.track_future(action)
+}
+
+pub(crate) fn finish_before_exit() {
+    EXITING.cancel();
+    HANDOFFS.close();
+    if !HANDOFFS.is_empty() {
         tauri::async_runtime::block_on(async {
-            let _ = tokio::time::timeout(super::AUTH_REQUEST_TIMEOUT, UNPUBLISHED.wait()).await;
+            let _ = tokio::time::timeout(super::AUTH_REQUEST_TIMEOUT, HANDOFFS.wait()).await;
         });
     }
 }
 
 pub struct PendingReset {
-    lifetime: TaskTrackerToken,
-    client: NativeAuthentication,
-    grant: Mutex<Option<LoginGrant>>,
-    generation: [u8; 16],
+    base: String,
+    username: String,
+    decision: Mutex<Option<Decision>>,
+}
+
+struct Decision {
+    send: oneshot::Sender<Option<AccountSessions>>,
+    result: tauri::async_runtime::JoinHandle<Result<Resolution, ResetError>>,
 }
 
 // Only the identity of this single-use request participates in error comparisons or diagnostics.
@@ -47,19 +48,6 @@ impl std::fmt::Debug for PendingReset {
     }
 }
 impl Resource for PendingReset {}
-impl Drop for PendingReset {
-    fn drop(&mut self) {
-        if let Some(grant) = self.grant.get_mut().expect("pending login poisoned").take() {
-            let client = self.client.clone();
-            let lifetime = self.lifetime.clone();
-            tauri::async_runtime::spawn(async move {
-                client.revoke(&grant).await;
-                drop(lifetime);
-            });
-        }
-    }
-}
-
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct Prompt {
     pub(crate) rid: tauri::ResourceId,
@@ -112,7 +100,7 @@ impl<R: Runtime> ResetOwner<R> {
     pub(crate) fn present(&self, pending: Arc<PendingReset>) -> Option<Prompt> {
         let mut table = self.view.resources_table();
         table.take::<SignInDocument>(self.marker).ok()?;
-        let username = pending.username();
+        let username = pending.username.clone();
         Some(Prompt {
             rid: table.add_arc(pending),
             username,
@@ -138,86 +126,102 @@ impl PendingReset {
         grant: LoginGrant,
         generation: [u8; 16],
     ) -> Arc<Self> {
-        Arc::new(Self {
-            lifetime: UNPUBLISHED.token(),
-            client,
-            grant: Mutex::new(Some(grant)),
-            generation,
-        })
-    }
-    fn username(&self) -> String {
-        let guard = self.grant.lock().expect("pending login poisoned");
-        let grant = guard.as_ref().expect("new pending login");
-        grant
+        let base = client.base.clone();
+        let username = grant
             .username
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| grant.account.user_id().to_owned())
+            .unwrap_or_else(|| grant.account.user_id().to_owned());
+        let (send, receive) = oneshot::channel();
+        // The native task owns the grant. Closing the document drops the sender.
+        // Process exit can cancel even before GTK or the WebView receives the prompt.
+        let result = tauri::async_runtime::spawn(track(async move {
+            let decision = tokio::select! {
+                biased;
+                received = receive => received.ok().flatten(),
+                _ = EXITING.cancelled() => None,
+            };
+            client.finish_reset(grant, generation, decision).await
+        }));
+        Arc::new(Self {
+            base,
+            username,
+            decision: Mutex::new(Some(Decision { send, result })),
+        })
     }
-    async fn verify(&self, grant: &LoginGrant) -> Result<(), AuthError> {
-        let mut request = self
-            .client
-            .request_at(reqwest::Method::GET, "/api/v4/users/me");
-        grant.token.authorize(&mut request);
-        let response = self
-            .client
-            .send(request, |bytes| grant.token.appears_in(bytes))
-            .await?;
-        let verified = self
-            .client
-            .read_grant(response, grant.token.clone())
-            .await?;
-        if verified.account != grant.account {
-            return Err(AuthError::InvalidResponse);
-        }
-        Ok(())
-    }
+
     pub(crate) async fn resolve(
         &self,
         sessions: &AccountSessions,
         confirm: bool,
     ) -> Result<Resolution, ResetError> {
-        use crate::credentials::CredentialError;
-        let grant = self
-            .grant
+        let decision = self
+            .decision
             .lock()
             .expect("pending login poisoned")
             .take()
             .ok_or(ResetError::Unknown)?;
-        let result = if !confirm {
-            Ok(Resolution::Cancelled)
-        } else if self.verify(&grant).await.is_err() {
-            Err(Failure::Verify)
-        } else {
-            match sessions
-                .activate_verified(
-                    grant.account.clone(),
-                    grant.token.clone(),
-                    LoginHistory::Reset(self.generation),
-                )
-                .await
-            {
-                Ok(()) => {
-                    return Ok(Resolution::SignedIn {
-                        user_id: grant.account.user_id().to_owned(),
-                    });
-                }
-                Err(
-                    CredentialError::SessionUnavailable
-                    | CredentialError::InstallationAccountConflict,
-                ) => sessions
-                    .current_account_id(grant.account.installation())
+        let _ = decision.send.send(confirm.then(|| sessions.clone()));
+        decision.result.await.map_err(|_| ResetError::Unknown)?
+    }
+}
+
+impl NativeAuthentication {
+    async fn verify_reset(&self, grant: &LoginGrant) -> Result<(), AuthError> {
+        let mut request = self.request_at(reqwest::Method::GET, "/api/v4/users/me");
+        grant.token.authorize(&mut request);
+        let response = self
+            .send(request, |bytes| grant.token.appears_in(bytes))
+            .await?;
+        let verified = self.read_grant(response, grant.token.clone()).await?;
+        if verified.account != grant.account {
+            return Err(AuthError::InvalidResponse);
+        }
+        Ok(())
+    }
+    async fn finish_reset(
+        &self,
+        grant: LoginGrant,
+        generation: [u8; 16],
+        decision: Option<AccountSessions>,
+    ) -> Result<Resolution, ResetError> {
+        use crate::credentials::CredentialError;
+        let result = if let Some(sessions) = decision {
+            if self.verify_reset(&grant).await.is_err() {
+                Err(Failure::Verify)
+            } else {
+                match sessions
+                    .activate_verified(
+                        grant.account.clone(),
+                        grant.token.clone(),
+                        LoginHistory::Reset(generation),
+                    )
                     .await
-                    .map(|current| Resolution::Superseded {
-                        same_user: current.as_deref() == Some(grant.account.user_id()),
-                    })
-                    .map_err(|_| Failure::Storage),
-                Err(CredentialError::StorageUnavailable) => Err(Failure::Keyring),
-                Err(CredentialError::ResetIncomplete) => Err(Failure::Cleanup),
-                Err(_) => Err(Failure::Storage),
+                {
+                    Ok(()) => {
+                        return Ok(Resolution::SignedIn {
+                            user_id: grant.account.user_id().to_owned(),
+                        });
+                    }
+                    Err(
+                        CredentialError::SessionUnavailable
+                        | CredentialError::InstallationAccountConflict,
+                    ) => sessions
+                        .current_account_id(grant.account.installation())
+                        .await
+                        .map(|current| Resolution::Superseded {
+                            same_user: current.as_deref() == Some(grant.account.user_id()),
+                        })
+                        .map_err(|_| Failure::Storage),
+                    Err(CredentialError::StorageUnavailable) => Err(Failure::Keyring),
+                    Err(CredentialError::ResetIncomplete) => Err(Failure::Cleanup),
+                    Err(_) => Err(Failure::Storage),
+                }
             }
+        } else {
+            Ok(Resolution::Cancelled)
         };
-        let revocation_confirmed = self.client.revoke(&grant).await == Revocation::Confirmed;
+        let revocation_confirmed = self.revoke(&grant).await == Revocation::Confirmed;
         match result {
             Ok(resolution) if revocation_confirmed => Ok(resolution),
             other => Err(ResetError::Failed {
@@ -244,7 +248,7 @@ pub(crate) async fn resolve_history_reset<R: Runtime>(
     tauri::async_runtime::spawn(async move {
         if confirm {
             let selection = crate::registry_ipc::read_installation_selection(app).await;
-            if !matches!(&selection, Ok(s) if s.selected.as_deref() == Some(&pending.client.base)) {
+            if !matches!(&selection, Ok(s) if s.selected.as_deref() == Some(&pending.base)) {
                 pending.resolve(&sessions, false).await?;
                 return match selection {
                     Ok(_) => Ok(Resolution::Superseded { same_user: false }),

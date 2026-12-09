@@ -130,11 +130,23 @@ switch (ARGV[1]) {
     control(Atspi.Role.PUSH_BUTTON, "Local team");
     break;
   }
+  case "submit-before-close":
+    enter(
+      Atspi.Role.PASSWORD_TEXT,
+      "Password",
+      GLib.getenv("PREVIEW_PASSWORD"),
+    );
+    break;
+  case "history-handoff-close":
   case "history-reset-close":
   case "history-reset": {
     const method = control(Atspi.Role.PUSH_BUTTON, "Email or username");
     if (!method.do_action(0)) throw new Error("Cannot reopen password sign-in");
     enter(Atspi.Role.TEXT, "Email or username", "preview");
+    if (ARGV[1] === "history-handoff-close") {
+      control(Atspi.Role.PASSWORD_TEXT, "Password");
+      break;
+    }
     const submit = () =>
       enter(
         Atspi.Role.PASSWORD_TEXT,

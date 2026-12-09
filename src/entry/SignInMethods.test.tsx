@@ -452,6 +452,9 @@ test("restores a superseding account only after Continue", async () => {
   await openReset();
   fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
   const next = await screen.findByRole("button", { name: "Continue" });
+  expect(screen.getByText(/You can continue as/).textContent).toBe(
+    "You can continue as @anna.",
+  );
   expect(changed).not.toHaveBeenCalled();
   fireEvent.click(next);
   expect(changed).toHaveBeenCalledExactlyOnceWith();
