@@ -166,6 +166,7 @@ test.each([
   [501, "api.team.invite_members.disabled.app_error", "disabled"],
   [500, "app.job.save.app_error", "unconfirmed"],
   [400, "app.job.save.app_error", "unconfirmed"],
+  [401, "api.context.session_expired.app_error", "unauthorized"],
   [403, "api.context.permissions.app_error", "refused"],
   [404, "app.team.get_by_invite_id.finding.app_error", "refused"],
   [404, "api.context.404.app_error", "unconfirmed"],
@@ -250,5 +251,27 @@ test("recognizes the guest license refusal without retrying", async () => {
   await expect(
     inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
   ).resolves.toEqual({ kind: "disabled" });
+  expect(fetchApi).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["invalid JSON", () => new Response("<html>Gateway error</html>")],
+  ["a non-array response", () => Response.json({ email: good, error: null })],
+  ["a null receipt", () => Response.json([null])],
+])("keeps guest invitations unconfirmed after %s", async (_label, response) => {
+  const { api, fetchApi, signal } = account(null);
+  fetchApi.mockResolvedValueOnce(response());
+  await expect(
+    inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
+  ).resolves.toEqual({ kind: "unconfirmed" });
+  expect(fetchApi).toHaveBeenCalledOnce();
+});
+
+test("keeps a lost guest invitation response unconfirmed without retrying", async () => {
+  const { api, fetchApi, signal } = account(null);
+  fetchApi.mockRejectedValueOnce(new TypeError("Network connection closed"));
+  await expect(
+    inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
+  ).resolves.toEqual({ kind: "unconfirmed" });
   expect(fetchApi).toHaveBeenCalledOnce();
 });
