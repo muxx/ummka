@@ -257,15 +257,15 @@ test("one account read returns the published post with its address; files identi
   }
 });
 
-test("only the signed archived-post response commits a point denial", async () => {
+test("signed point refusals hide the target and distinguish archived content", async () => {
   const account = await open();
   const get = vi.spyOn(PostsApi.prototype, "getPost");
   const notices = vi.fn();
   account.subscribeToChannelHistory(channelId, notices);
   for (const [status, flag, expected] of [
-    [403, "1", "archived"],
-    [403, "0", null],
-    [404, "1", null],
+    [403, "1", "body"],
+    [403, "0", "unavailable"],
+    [404, "1", "unavailable"],
   ] as const) {
     const err = new ResponseError(
       new Response(null, {
@@ -279,13 +279,11 @@ test("only the signed archived-post response commits a point denial", async () =
     expect(invoke).toHaveBeenLastCalledWith("finish_cached_post_observation", {
       rid: 27,
       load: 17,
-      observation: expected,
+      observation: "archived",
     });
-    if (expected)
-      expect(notices.mock.calls.map((call) => call[5])).toEqual([
-        [{ kind: "body", postId }],
-      ]);
-    else expect(notices).not.toHaveBeenCalled();
+    expect(notices.mock.calls.map((call) => call[5])).toEqual([
+      [{ kind: expected, postId }],
+    ]);
   }
 });
 

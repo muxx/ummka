@@ -283,16 +283,35 @@ pub(crate) async fn begin_cached_post_observation<R: Runtime>(
         .add(PendingCachedPostObservation(ticket)))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DestinationDeparture {
+    channel_id: String,
+    team_id: Option<String>,
+}
+
 #[tauri::command]
 pub(crate) async fn finish_cached_post_observation<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     load: ResourceId,
     observation: Option<serde_json::Value>,
+    departure: Option<DestinationDeparture>,
 ) -> Result<Option<CachedPostRead>, ExchangeError> {
     let session = super::session(&webview, rid)?;
     let ticket = session
         .take_pending::<PendingCachedPostObservation>(load, ExchangeError::UnknownHistoryLoad)?;
+    if let Some(departure) = departure {
+        if observation.is_some() {
+            return Err(ExchangeError::InvalidHistoryRequest);
+        }
+        return session
+            .with_history(&webview.state::<AccountSessions>(), move |view| {
+                view.deny_destination(ticket.0, departure.channel_id, departure.team_id)
+                    .map(Some)
+            })
+            .await;
+    }
     let Some(observation) = observation else {
         return Ok(None);
     };
@@ -641,6 +660,19 @@ pub(crate) async fn has_cached_original<R: Runtime>(
     session
         .with_history(&webview.state::<AccountSessions>(), move |view| {
             view.has_cached_original(&file_id)
+        })
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn read_thread_window<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    query: crate::history::thread_windows::read::Query,
+) -> Result<crate::history::thread_windows::read::Slice, ExchangeError> {
+    super::session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |history| {
+            query.read(history)
         })
         .await
 }

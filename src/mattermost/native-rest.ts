@@ -214,6 +214,8 @@ import type {
   ChannelWindowQuery,
   LocalChannelWindow,
   LocalPost,
+  LocalThreadWindow,
+  ThreadWindowQuery,
 } from "./local-history.ts";
 import { withheldBodies } from "./local-history.ts";
 import {
@@ -1575,6 +1577,41 @@ export async function openAccountRestConnection(
     });
   }
 
+  function deniesPost(error: unknown) {
+    return (
+      error instanceof ResponseError &&
+      [403, 404].includes(error.response.status)
+    );
+  }
+
+  async function finishPointRead(
+    load: number,
+    postId: string,
+    denial: "body" | "unavailable" | null,
+    signal?: AbortSignal,
+    departure?: { channelId: string; teamId?: string },
+  ) {
+    await historyChanges.publishAfterCommit(async () => {
+      const result = await invoke<
+        | { kind: "archived"; channelId: string | null }
+        | { kind: "superseded" }
+        | null
+      >("finish_cached_post_observation", {
+        rid,
+        load,
+        observation: denial && !departure ? "archived" : null,
+        ...(departure && { departure }),
+      });
+      if (denial && result?.kind === "superseded")
+        throw new PostObservationSuperseded();
+      if (denial && result?.kind === "archived" && result.channelId)
+        historyChanges.notifyAccess(result.channelId, signal, {
+          kind: denial,
+          postId,
+        });
+    });
+  }
+
   async function changePublishedPostHistory(
     target: PublishedPostTarget,
     submit: (
@@ -2588,7 +2625,28 @@ export async function openAccountRestConnection(
             );
           }
         } catch (error) {
-          await historyWriter.cancel(load);
+          if (!retired && !signal?.aborted && deniesPost(error)) {
+            await historyChanges.publishAfterCommit(async () => {
+              const result = await invoke<PostEventWrite>(
+                "store_channel_history_changes",
+                {
+                  rid,
+                  load,
+                  changes: [],
+                  archived: [rootId],
+                },
+              );
+              if (
+                result.kind === "superseded" ||
+                !result.archived?.includes(rootId)
+              )
+                throw new PostObservationSuperseded();
+              historyChanges.notifyAccess(channelId, signal, {
+                kind: "unavailable",
+                postId: rootId,
+              });
+            });
+          } else await historyWriter.cancel(load);
           throw error;
         }
         return historyChanges.publishAfterCommit(async () => {
@@ -2778,25 +2836,18 @@ export async function openAccountRestConnection(
         } catch (error) {
           if (!retired) {
             try {
-              await historyChanges.publishAfterCommit(async () => {
-                const archived = isArchivedPostResponse(error);
-                const result = await invoke<
-                  | { kind: "archived"; channelId: string | null }
-                  | { kind: "superseded" }
-                  | null
-                >("finish_cached_post_observation", {
-                  rid,
-                  load,
-                  observation: archived ? "archived" : null,
-                });
-                if (archived && result?.kind === "superseded")
-                  throw new PostObservationSuperseded();
-                if (result?.kind === "archived" && result.channelId)
-                  historyChanges.notifyAccess(result.channelId, signal, {
-                    kind: "body",
-                    postId,
-                  });
-              });
+              await finishPointRead(
+                load,
+                postId,
+                signal?.aborted
+                  ? null
+                  : isArchivedPostResponse(error)
+                    ? "body"
+                    : deniesPost(error)
+                      ? "unavailable"
+                      : null,
+                signal,
+              );
             } catch (cause) {
               if (cause !== "unknown_connection" && cause !== "cancelled")
                 throw cause;
@@ -3412,7 +3463,53 @@ export async function openAccountRestConnection(
       );
     },
     readPostDestination(postId: string, signal?: AbortSignal) {
-      return readWhileOpen(() => readPostDestination(posts, postId, signal));
+      return readWhileOpen(async () => {
+        signal?.throwIfAborted();
+        const load = await invoke<number>("begin_cached_post_observation", {
+          rid,
+          postId,
+        });
+        let destination: Awaited<ReturnType<typeof readPostDestination>>;
+        try {
+          destination = await readPostDestination(posts, postId, signal);
+        } catch (error) {
+          if (!retired)
+            await finishPointRead(
+              load,
+              postId,
+              !signal?.aborted && deniesPost(error) ? "unavailable" : null,
+              signal,
+            );
+          throw error;
+        }
+        const leftTeam = destination.team?.joined === false;
+        const departure =
+          leftTeam || !destination.channel.joined
+            ? {
+                channelId: destination.channel.id,
+                ...(leftTeam && { teamId: destination.team!.id }),
+              }
+            : undefined;
+        await finishPointRead(
+          load,
+          postId,
+          departure ? "unavailable" : null,
+          signal,
+          departure,
+        );
+        if (departure) {
+          historyChanges.sourceChanged(departure.channelId, { kind: "left" });
+          if (departure.teamId) {
+            const roster = await readJoinedTeams();
+            if (roster)
+              historyChanges.reconcileSources({
+                kind: "roster",
+                teams: new Set(roster.teams.map((t) => t.id)),
+              });
+          }
+        }
+        return destination;
+      }, signal);
     },
     readRecentCustomStatuses(signal?: AbortSignal) {
       return withAccountLifetime(async (active) => {
@@ -4159,6 +4256,11 @@ export async function openAccountRestConnection(
     readSavedPost(channelId: string, postId: string) {
       return readWhileOpen(() =>
         invoke<LocalPost | null>("read_saved_post", { rid, channelId, postId }),
+      );
+    },
+    readThreadWindow(query: ThreadWindowQuery) {
+      return readWhileOpen(() =>
+        invoke<LocalThreadWindow>("read_thread_window", { rid, query }),
       );
     },
     readChannelWindow(query: ChannelWindowQuery) {

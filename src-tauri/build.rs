@@ -263,6 +263,7 @@ fn main() {
         "close_cached_pdf",
         "check_thread_previews",
         "read_channel_window",
+        "read_thread_window",
         "begin_cached_post_observation",
         "finish_cached_post_observation",
         "discard_channel_history",

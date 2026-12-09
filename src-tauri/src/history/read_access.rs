@@ -40,33 +40,39 @@ impl super::AccountHistory {
         channel: &str,
         member: bool,
     ) -> Result<(), super::HistoryError> {
-        self.write(|tx| {
-            tx.execute(
+        self.write(|tx| set_membership(tx, channel, member))
+    }
+}
+
+pub(super) fn set_membership(
+    tx: &Transaction<'_>,
+    channel: &str,
+    member: bool,
+) -> rusqlite::Result<()> {
+    tx.execute(
                 "UPDATE channel_membership_change SET observed_member=?2 WHERE channel_id=?1 AND pending IS NOT NULL",
                 params![channel, member],
             )?;
-            if member {
-                super::departure::restore_membership(tx, channel)?;
-            } else {
-                let order = super::posts::advance_membership_revision(tx, channel)?;
-                // Record the event separately from completion of a local leave.
-                // Only a channel with a confirmed team can be reopened by a move.
-                tx.execute(
-                    "INSERT INTO channel_membership_change(channel_id,team_id,departed_team,departed_order)
+    if member {
+        super::departure::restore_membership(tx, channel)?;
+    } else {
+        let order = super::posts::advance_membership_revision(tx, channel)?;
+        // Record the event separately from completion of a local leave.
+        // Only a channel with a confirmed team can be reopened by a move.
+        tx.execute(
+            "INSERT INTO channel_membership_change(channel_id,team_id,departed_team,departed_order)
                      SELECT channel_id,team_id,team_id,?2 FROM channel_team_observation
                      WHERE channel_id=?1 AND team_id IS NOT NULL
                      ON CONFLICT(channel_id) DO UPDATE SET departed_team=excluded.departed_team,
                         departed_order=excluded.departed_order",
-                    params![channel, order],
-                )?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO permalink_restriction(channel_id,post_id) VALUES(?1,'')",
-                    [channel],
-                )?;
-            }
-            Ok(())
-        })
+            params![channel, order],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO permalink_restriction(channel_id,post_id) VALUES(?1,'')",
+            [channel],
+        )?;
     }
+    Ok(())
 }
 
 fn hide_bodies(
@@ -120,6 +126,17 @@ fn record_denial(
         WHERE channel_id=?1 AND thread_id=?2 AND observation>=?3 AND cutoff>=?4)",
     )?
     .execute(params![channel, thread, observation, cutoff])?;
+    if thread.is_empty() {
+        // Only windows intersecting the cutoff (or rooted below it) lose adjacency.
+        tx.execute("INSERT INTO thread_window_invalidation(channel_id,root_id,observation)
+            SELECT DISTINCT w.channel_id,w.root_id,?3 FROM thread_window w JOIN history_post p ON p.id=w.root_id
+            WHERE w.channel_id=?1 AND w.observation<=?3 AND (p.create_at<=?2 OR w.lower_time<=?2)
+            ON CONFLICT(channel_id,root_id) DO UPDATE SET observation=max(observation,excluded.observation)",params![channel,cutoff,observation])?;
+        tx.execute("DELETE FROM thread_window AS w WHERE channel_id=?1 AND observation<=?2 AND EXISTS(
+            SELECT 1 FROM thread_window_invalidation i WHERE i.channel_id=w.channel_id AND i.root_id=w.root_id AND i.observation>=w.observation)",params![channel,observation])?;
+    } else {
+        super::thread_windows::invalidate(tx, channel, thread, observation)?;
+    }
     hide_bodies(tx, channel, thread, cutoff, observation)?;
     let newer: bool = if thread.is_empty() {
         tx.prepare_cached(NEWER_CHANNEL_PROOF)?
@@ -394,12 +411,18 @@ pub(super) fn archive_body(
          ON CONFLICT(post_id) DO UPDATE SET denied_at=max(coalesce(denied_at,0),excluded.denied_at),
            known_version=max(known_version,excluded.known_version),channel_id=coalesce(excluded.channel_id,channel_id)",
     )?.execute(params![post,channel,observation])?;
-    tx.prepare_cached(
+    let accepted: bool = tx.prepare_cached(
         "SELECT denied_at=?2 AND (confirmed_at<=denied_at OR body_version<known_version OR NOT EXISTS(
            SELECT 1 FROM history_post p WHERE p.id=?1 AND p.update_at=body_version))
          FROM history_body_access WHERE post_id=?1",
     )?
-    .query_row(params![post, observation], |r| r.get(0))
+    .query_row(params![post, observation], |r| r.get(0))?;
+    if accepted && let Some(channel) = channel {
+        // A later point confirmation can restore the body. Only a fresh
+        // thread page can re-establish continuity after a root denial.
+        super::thread_windows::invalidate(tx, channel, post, observation)?;
+    }
+    Ok(accepted)
 }
 
 fn remember_version(

@@ -1,9 +1,10 @@
+pub(crate) mod read;
 use super::{ChannelHistoryPage, HistoryError, PostChange, StoredPost};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Deserialize, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Cursor {
     pub create_at: i64,
@@ -172,7 +173,7 @@ pub(super) fn record(
         })
         .collect::<Vec<_>>();
     let ids = serde_json::to_string(&ids).map_err(|_| HistoryError::InvalidPost)?;
-    if tx.prepare_cached("SELECT 1 FROM thread_window_invalidation WHERE channel_id=?1 AND root_id=?2 AND observation>=?3")?
+    if tx.prepare_cached("SELECT 1 FROM thread_window_invalidation WHERE channel_id=?1 AND root_id=?2 AND observation>?3")?
         .exists(params![channel,root,observation])? {return Ok(())}
     // Losing a body revision is fine when its visible winner still occupies
     // the same position. Hidden or moved rows cannot establish adjacency.
@@ -238,12 +239,12 @@ pub(super) fn record(
     let mut joined = Vec::new();
     for (id, lo, hi, _, shared) in old {
         if shared || hi == page_lo || lo == page_hi {
-            lower = lower.min(lo);
-            upper = upper.max(hi);
+            let mut proven_lo = lo;
+            let mut proven_hi = hi;
             if let Some(next) = &bounds.next {
                 let (op, side) = match bounds.direction {
-                    Direction::Down => (">", &mut upper),
-                    Direction::Up => ("<", &mut lower),
+                    Direction::Down => (">", &mut proven_hi),
+                    Direction::Up => ("<", &mut proven_lo),
                 };
                 let sql = format!(
                     "SELECT 1 FROM thread_window_member WHERE window_id=?1 AND (created,post_id){op}(?2,?3) LIMIT 1"
@@ -255,6 +256,8 @@ pub(super) fn record(
                     *side = next.clone();
                 }
             }
+            lower = lower.min(proven_lo);
+            upper = upper.max(proven_hi);
             joined.push(id);
         } else {
             // Withdraw the obsolete end claim. Keep the confirmed members
@@ -317,6 +320,16 @@ pub(super) fn record(
     }
     tx.execute("INSERT OR IGNORE INTO thread_window_member(window_id,post_id,created)
         SELECT ?1,p.id,p.create_at FROM json_each(?2) j JOIN history_post p ON p.id=j.value WHERE p.id<>?3",params![window,ids,root])?;
+    if let Some(cursor) = &bounds.cursor {
+        // The server excludes fromPost. Its verified local body belongs at
+        // the page edge only while identity, parent and creation time agree.
+        tx.execute(
+            "INSERT OR IGNORE INTO thread_window_member(window_id,post_id,created)
+            SELECT ?1,p.id,p.create_at FROM history_visible_post p WHERE p.id=?2 AND p.create_at=?3
+            AND p.channel_id=?4 AND p.root_id=?5",
+            params![window, cursor.id, cursor.create_at, channel, root],
+        )?;
+    }
     Ok(())
 }
 

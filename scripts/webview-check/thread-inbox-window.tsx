@@ -539,6 +539,22 @@ export async function checkThreadInboxWindow(url: string) {
       throw Error("Opening another channel’s thread lost the original draft");
     const account = await openAccountRestConnection(url, "f".repeat(26));
     try {
+      const local = await account.readThreadWindow({
+        teamId: "Team0123456789012345678901",
+        channelId: "d".repeat(26),
+        rootId: "s".repeat(26),
+        collapsedThreads: true,
+        position: { kind: "latest" },
+        limit: 1,
+      });
+      if (
+        local.kind !== "ready" ||
+        local.down.kind !== "end" ||
+        local.replies[0]?.message !== "A new answer from a teammate"
+      )
+        throw Error(
+          "The new account connection could not read the committed thread tail",
+        );
       await waitFor(async () => {
         const draft = await account.readDraft({
           channelId: "d".repeat(26),

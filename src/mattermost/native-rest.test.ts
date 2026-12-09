@@ -2773,6 +2773,7 @@ test("opens a native account by installation and user ID", async () => {
     "readTeamMemberState",
     "readTeamSidebar",
     "readThreadPage",
+    "readThreadWindow",
     "readVisibleProfiles",
     "readWorkingDraft",
     "readWorkingDrafts",

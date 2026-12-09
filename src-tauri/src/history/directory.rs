@@ -31,6 +31,7 @@ pub struct TeamDirectory {
 
 /// Held by the calling connection. Another refresh, even in another process, supersedes it.
 pub struct TeamDirectoryLoad {
+    observation: i64,
     owner: HistoryOwner,
     id: [u8; 16],
     visibility_epoch: i64,
@@ -54,6 +55,13 @@ fn record_team_departure(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Re
         "INSERT INTO permalink_team_departure(team_id,observation) VALUES(?1,?2)
                  ON CONFLICT(team_id) DO UPDATE SET observation=excluded.observation",
         params![team, order],
+    )?;
+    tx.execute(
+        "DELETE FROM thread_window WHERE channel_id IN (
+            SELECT channel_id FROM channel_team_observation WHERE team_id=?1
+            UNION SELECT channel_id FROM sidebar_channel WHERE team_id=?1 AND kind IN ('O','P')
+        )",
+        [team],
     )?;
     Ok(())
 }
@@ -98,13 +106,17 @@ pub(super) fn document_team_access(
     }
 }
 
+pub(super) fn remove_departed_team(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Result<()> {
+    record_team_departure(tx, team)?;
+    tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1", [])?;
+    tx.execute("DELETE FROM joined_team WHERE team_id=?1", [team])?;
+    Ok(())
+}
+
 impl AccountHistory {
     pub(crate) fn remove_departed_team(&mut self, team: &str) -> Result<Vec<String>, HistoryError> {
         self.write(|tx| {
-            record_team_departure(tx, team)?;
-            // A roster requested before the departure cannot reauthorize cached quotes.
-            tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1", [])?;
-            tx.execute("DELETE FROM joined_team WHERE team_id=?1", [team])?;
+            remove_departed_team(tx, team)?;
             let mut query = tx.prepare_cached("SELECT name FROM joined_team")?;
             query.query_map([], |row| row.get(0))?.collect()
         })
@@ -146,7 +158,7 @@ impl AccountHistory {
     }
 
     pub fn begin_team_directory_load(&mut self) -> Result<TeamDirectoryLoad, HistoryError> {
-        let (id, visibility_epoch, composer_revision) = self.write(|tx| {
+        let (id, visibility_epoch, composer_revision, observation) = self.write(|tx| {
             let id = tx.query_row(
                 "INSERT INTO team_directory(owner, pending) VALUES (1, randomblob(16))
                  ON CONFLICT(owner) DO UPDATE SET pending = excluded.pending RETURNING pending",
@@ -157,9 +169,11 @@ impl AccountHistory {
                 id,
                 visibility::visibility_epoch(tx)?,
                 composer_preferences::next_revision(tx)?,
+                super::posts::reserve_observation(tx)?,
             ))
         })?;
         Ok(TeamDirectoryLoad {
+            observation,
             owner: self.owner.clone(),
             id,
             visibility_epoch,
@@ -200,6 +214,8 @@ impl AccountHistory {
             if changed == 0 {
                 return Ok(false);
             }
+            tx.execute("INSERT INTO history_roster_observation(owner,observation) VALUES(1,?1)
+                        ON CONFLICT(owner) DO UPDATE SET observation=excluded.observation",[load.observation])?;
             if let Some(prefs) = preferences {
                 if let Some(visibility) = &prefs.precise_visibility {
                     visibility::publish_visibility(tx, load.visibility_epoch, visibility)?;

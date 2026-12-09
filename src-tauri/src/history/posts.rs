@@ -511,8 +511,8 @@ pub(super) const THREAD_PREVIEW_LIMIT: &str =
     "SELECT EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL)
      OR EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?2 AND thread_id IN ('',?1) AND cutoff>=?3)";
 
-pub(super) const READ: &str =
-     "SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
+macro_rules! post_projection {
+    ($predicate:literal) => { concat!("SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
               p.type, p.message, p.message_source, p.hashtags, p.is_pinned,
               s.reply_count, s.last_reply_at, s.participant_ids, a.payload, p.from_webhook,
               p.display_priority, p.ai_source, p.ai_has_username, p.cards, p.reactions,
@@ -528,7 +528,15 @@ pub(super) const READ: &str =
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
-       WHERE p.id=?1";
+ WHERE ", $predicate) };
+}
+pub(super) const READ: &str = post_projection!("p.id=?1");
+pub(super) const THREAD_BODIES: &str = post_projection!(
+    "p.channel_id=?2 AND (p.root_id=?3 OR (p.id=?3 AND p.root_id IS NULL))
+     AND p.id IN (SELECT value FROM json_each(?1))
+     AND EXISTS(SELECT 1 FROM history_visible_post v WHERE v.id=p.id)
+     AND NOT EXISTS(SELECT 1 FROM permalink_restriction r WHERE r.channel_id=p.channel_id AND r.post_id=p.id)"
+);
 pub(super) const REMOVE: &str =
     "DELETE FROM history_post WHERE channel_id = ?1 AND (id = ?2 OR root_id = ?2)";
 const SAVE: &str = "INSERT INTO history_post
@@ -575,6 +583,7 @@ pub(super) use super::read_access::CHANNEL_CUTOFF as KNOWN_CUTOFF;
 
 struct PreviousPost {
     channel_id: String,
+    root_id: Option<String>,
     update_at: i64,
     create_at: i64,
 }
@@ -704,7 +713,7 @@ pub(super) fn advance_deletion_revision(
     Ok(observation)
 }
 
-fn channel_post_revoked(
+pub(super) fn channel_post_revoked(
     tx: &Transaction<'_>,
     channel: &str,
     post: &str,
@@ -826,6 +835,7 @@ pub(super) fn advance_membership_revision(
          ON CONFLICT(channel_id) DO UPDATE SET observation=excluded.observation",
     )?
     .execute(params![channel, order])?;
+    tx.execute("DELETE FROM thread_window WHERE channel_id=?1", [channel])?;
     Ok(order)
 }
 
@@ -1065,6 +1075,42 @@ impl AccountHistory {
                 observed_summary: tx.query_row(LAST_OBSERVATION, [], |row| row.get(0))?,
                 observation_order: reserve_observation(tx)?,
             })
+        })
+    }
+
+    pub(crate) fn deny_destination(
+        &mut self,
+        ticket: CachedPostObservation,
+        channel: String,
+        team: Option<String>,
+    ) -> Result<CachedPostRead, HistoryError> {
+        if ticket.owner != self.owner {
+            return Err(HistoryError::StaleOwner);
+        }
+        if !is_mattermost_id(&channel)
+            || team.as_deref().is_some_and(|id| !is_mattermost_id(id))
+            || ticket
+                .channel_revision
+                .as_ref()
+                .is_some_and(|(known, _)| known.id != channel)
+        {
+            return Err(HistoryError::InvalidPost);
+        }
+        self.write(|tx| {
+            let order=ticket.observation_order;
+            if last_channel_invalidation(tx,&channel)?.is_some_and(|newer| newer>order) ||
+                tx.prepare_cached("SELECT 1 FROM channel_team_observation WHERE channel_id=?1 AND observation>?2")?.exists(params![channel,order])? {
+                return Ok(CachedPostRead::Superseded);
+            }
+            if let Some(team)=team {
+                if tx.prepare_cached("SELECT 1 FROM history_roster_observation WHERE observation>?1")?.exists([order])? {
+                    return Ok(CachedPostRead::Superseded);
+                }
+                super::directory::remove_departed_team(tx,&team)?;
+            } else {
+                super::read_access::set_membership(tx,&channel,false)?;
+            }
+            Ok(CachedPostRead::Archived{channel_id:Some(channel)})
         })
     }
 
@@ -1862,7 +1908,7 @@ fn write_changes<'a>(
 ) -> Result<(HashSet<String>, Option<CommittedReactions>), HistoryError> {
     let channel = load.channel_id.as_str();
     let mut previous = tx.prepare_cached(
-        "SELECT channel_id, update_at, create_at FROM history_post WHERE id = ?1",
+        "SELECT channel_id, update_at, create_at, root_id FROM history_post WHERE id = ?1",
     )?;
     let mut save = tx.prepare_cached(SAVE)?;
     let mut ids = HashSet::new();
@@ -1876,6 +1922,7 @@ fn write_changes<'a>(
                     channel_id: r.get(0)?,
                     update_at: r.get(1)?,
                     create_at: r.get(2)?,
+                    root_id: r.get(3)?,
                 })
             })
             .optional()?;
@@ -1951,17 +1998,28 @@ fn write_changes<'a>(
                     .map(AiAttribution::columns)
                     .unzip();
                 if newer {
-                    if stored
-                        .as_ref()
-                        .is_some_and(|row| row.create_at != p.create_at)
-                    {
-                        windows::move_post_time(tx, id, p.create_at)?;
-                        super::thread_windows::invalidate(
-                            tx,
-                            channel,
-                            p.root_id.as_deref().unwrap_or(id),
-                            load.observation_order,
-                        )?;
+                    if let Some(old) = &stored {
+                        if old.create_at != p.create_at {
+                            windows::move_post_time(tx, id, p.create_at)?;
+                        }
+                        if old.create_at != p.create_at || old.root_id != p.root_id {
+                            let old_root = old.root_id.as_deref().unwrap_or(id);
+                            let new_root = p.root_id.as_deref().unwrap_or(id);
+                            super::thread_windows::invalidate(
+                                tx,
+                                channel,
+                                old_root,
+                                load.observation_order,
+                            )?;
+                            if new_root != old_root {
+                                super::thread_windows::invalidate(
+                                    tx,
+                                    channel,
+                                    new_root,
+                                    load.observation_order,
+                                )?;
+                            }
+                        }
                     }
                     save.execute(params![
                         p.id,
