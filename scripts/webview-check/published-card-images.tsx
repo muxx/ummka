@@ -48,6 +48,15 @@ function Fixture({
   const replies = useMemo(
     () => ({
       ...account,
+      async readThreadWindow() {
+        return {
+          kind: "ready" as const,
+          root: threadRoot,
+          replies: [{ ...post, rootId }],
+          up: { kind: "end" as const },
+          down: { kind: "end" as const },
+        };
+      },
       async readThreadPage() {
         return {
           kind: "page" as const,

@@ -40,7 +40,7 @@ export type ThreadWindowQuery = ChannelScope & {
     | { kind: "unread"; lastViewedAt: number }
     | { kind: "before" | "after"; cursor: ThreadCursor };
 };
-type ThreadWindowEdge =
+export type ThreadWindowEdge =
   | { kind: "end" | "restricted" }
   | { kind: "remote" | "local"; cursor: ThreadCursor }
   | { kind: "time"; fromCreateAt: number };

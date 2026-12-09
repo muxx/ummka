@@ -3008,7 +3008,7 @@ export function ChannelsWorkspace({
   ]);
   useLayoutEffect(() => {
     if (!confirmedChannelIds) return;
-    inbox.windows?.keepChannelWindows(confirmedChannelIds);
+    inbox.windows?.keepChannelPlaces(confirmedChannelIds);
     for (const id of retainedChannels.keys())
       if (!confirmedChannelIds.has(id)) retainedChannels.delete(id);
     for (const id of channelHistoryAccess.keys())
@@ -6420,8 +6420,8 @@ export function ChannelsWorkspace({
                             retained: selection?.parked,
                             take: selection
                               ? undefined
-                              : inbox.windows.takeWindow,
-                            park: inbox.windows.parkWindow,
+                              : inbox.windows.readingPlace,
+                            park: inbox.windows.rememberPlace,
                             register: inbox.registerWindow,
                           }
                         : undefined
@@ -6453,6 +6453,11 @@ export function ChannelsWorkspace({
                         !visibleSearchPanel &&
                         !collections.view,
                     }}
+                    onLocalRead={
+                      selection
+                        ? (ready) => inbox.localRead(selection.id, ready)
+                        : undefined
+                    }
                     onOpened={
                       selection
                         ? () => inbox.finishOpening(selection.id)

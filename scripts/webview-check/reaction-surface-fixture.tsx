@@ -111,6 +111,13 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
   retireDeliveredPosts: async () => 0,
   readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
   refreshSavedProfiles: async () => [],
+  readThreadWindow: async () => ({
+    kind: "ready",
+    root: post,
+    replies: [],
+    up: { kind: "end" },
+    down: { kind: "end" },
+  }),
   readThreadPage: async () => ({
     kind: "page" as const,
     root: {
