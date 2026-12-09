@@ -532,6 +532,8 @@ macro_rules! post_projection {
        LEFT JOIN post_confirmation c ON c.post_id=p.id
  WHERE ", $predicate) };
 }
+pub(super) const VISIBLE_VERSION_AT_LEAST: &str =
+    "SELECT 1 FROM history_visible_post WHERE id=?1 AND update_at>=?2";
 pub(super) const READ: &str = post_projection!("p.id=?1");
 pub(super) const THREAD_BODIES: &str = post_projection!(
     "p.channel_id=?2 AND (p.root_id=?3 OR (p.id=?3 AND p.root_id IS NULL))
@@ -1344,9 +1346,7 @@ impl AccountHistory {
                         return Ok(CachedPostRead::Superseded);
                     }
                     if !tx
-                        .prepare_cached(
-                            "SELECT 1 FROM history_visible_post WHERE id=?1 AND update_at>=?2",
-                        )?
+                        .prepare_cached(VISIBLE_VERSION_AT_LEAST)?
                         .exists(params![reply.id, reply.update_at])?
                     {
                         let body = PostChange::Save(reply);

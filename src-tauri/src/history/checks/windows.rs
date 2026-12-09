@@ -460,6 +460,18 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
         Ok(())
     })?;
     v3.read(|tx| {
+        let mut lookup = tx.prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            crate::history::posts::VISIBLE_VERSION_AT_LEAST
+        ))?;
+        let steps = lookup
+            .query_map(params![A, 100], |row| row.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(
+            steps.contains("SEARCH p USING") && !steps.contains("SCAN p"),
+            "{steps}"
+        );
         let mut plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {FIRST_UNREAD}"))?;
         let steps = plan
             .query_map(params![CHANNEL, false, 2048, ALICE], |r| {
