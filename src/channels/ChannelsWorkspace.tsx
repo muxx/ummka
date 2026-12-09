@@ -936,9 +936,9 @@ export function ChannelsWorkspace({
   const canAddTeamMember =
     !directoryDenied && permission("team", "add_user_to_team") === "allowed";
   const canInviteByEmail =
-    canInvite &&
-    canAddTeamMember &&
-    policy.server.value?.emailInvitationsEnabled === true;
+    canInvite && canAddTeamMember && policy.server.value
+      ? policy.server.value.emailInvitationsEnabled === true
+      : undefined;
   const positionRequest = position?.request;
   const focusRequest =
     positionRequest?.kind === "focus" ? positionRequest : undefined;

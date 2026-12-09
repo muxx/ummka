@@ -3730,6 +3730,9 @@ test("the open team invite follows the confirmed email invitation setting", asyn
     value: workspaceServerPolicy({ EnableEmailInvitations: "false" }, {}),
   });
   expect(picker.queryByRole("checkbox", { name: /lin@example/ })).toBeNull();
+  expect(
+    picker.getByText("Email invitations are turned off on this server."),
+  ).toBeTruthy();
 });
 
 test.each(["open", "reopened"])(

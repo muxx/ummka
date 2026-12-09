@@ -891,6 +891,83 @@ test("a disabled email setting stays blocked when the picker is reopened", async
   expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
 });
 
+test("turning off email keeps the member selection and previous email receipts", async () => {
+  const { open, account } = show();
+  const address = "lin@example.test";
+  account.inviteTeamEmails.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([[address, "refused"]]),
+  });
+  account.addTeamMembers.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([[anna.id, { kind: "added" }]]),
+  });
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: address } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  await dialog.findByText("Couldn’t send");
+
+  const email = dialog.getByRole<HTMLInputElement>("checkbox", {
+    name: /lin@example/,
+  });
+  fireEvent.click(email);
+  fireEvent.change(search, { target: { value: "anna" } });
+  const member = await dialog.findByRole<HTMLInputElement>("checkbox", {
+    name: /Anna/,
+  });
+  fireEvent.click(member);
+  expect(email.checked && member.checked).toBe(true);
+
+  dialog.setEmailPolicy(false, {});
+  expect(email.checked).toBe(false);
+  expect(email.disabled).toBe(true);
+  expect(member.checked).toBe(true);
+  expect(dialog.getByText("Couldn’t send")).toBeTruthy();
+  expect(
+    dialog.getByText("Email invitations are turned off on this server."),
+  ).toBeTruthy();
+
+  const add = dialog.getByRole("button", { name: "Add" });
+  expect(add.getAttribute("aria-disabled")).toBe("false");
+  fireEvent.click(add);
+  await dialog.findByRole("checkbox", { name: /Anna.*In the team/ });
+  expect(account.addTeamMembers).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    [anna.id],
+    account.lifetime,
+  );
+  expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
+});
+
+test("turning off email closes an open resend confirmation without dispatching it", async () => {
+  const { open, account } = show();
+  account.inviteTeamEmails.mockResolvedValueOnce({ kind: "unconfirmed" });
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  const invite = dialog.getByRole("button", { name: "Invite" });
+  fireEvent.change(search, { target: { value: "lin@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(invite);
+  fireEvent.click(
+    await dialog.findByRole("checkbox", {
+      name: /lin@example.*Result unconfirmed/,
+    }),
+  );
+  fireEvent.click(invite);
+  expect(
+    screen.getByRole("dialog", { name: "Send another invitation?" }),
+  ).toBeTruthy();
+
+  dialog.setEmailPolicy(false, {});
+  expect(
+    screen.queryByRole("dialog", { name: "Send another invitation?" }),
+  ).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(invite));
+  expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
+});
+
 test("a disabled email result survives a team switch during a mixed submission", async () => {
   const { open, account } = show();
   let finishMember!: (result: { kind: "unconfirmed" }) => void;

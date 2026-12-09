@@ -121,7 +121,7 @@ export function TeamInvitePeopleDialog({
   allowed,
   showLink,
   linkAllowed,
-  emailAllowed = false,
+  emailAllowed,
   confirmedEmailPolicy,
   online,
   opener,
@@ -197,7 +197,17 @@ export function TeamInvitePeopleDialog({
       : null;
   const emailDisabled =
     disabledEmailPolicy !== null && disabledEmailPolicy === emailPolicy;
-  const canSend = emailAllowed && allowed && !emailDisabled;
+  const canSend = emailAllowed === true && allowed && !emailDisabled;
+  const [offeredEmail, setOfferedEmail] = useState(emailAllowed === true);
+  if (emailAllowed === true && !offeredEmail) setOfferedEmail(true);
+  useLayoutEffect(() => {
+    if (canSend || working === "add" || !pickedEmails.size) return;
+    setPickedEmails(new Set());
+    if (confirmingResend) {
+      setConfirmingResend(false);
+      queueMicrotask(() => addButton.current?.focus({ preventScroll: true }));
+    }
+  }, [canSend, working, pickedEmails.size, confirmingResend]);
   const typedEmail = canSend ? teamInviteEmail(query) : null;
   const emails = new Set([
     ...(typedEmail ? [typedEmail] : []),
@@ -596,7 +606,10 @@ export function TeamInvitePeopleDialog({
       ? `${text.added(latestResult.added)}.`
       : "";
   const disabledMessage =
-    emailAllowed && emailDisabled ? emailText.disabled : "";
+    (emailAllowed === true && emailDisabled) ||
+    (emailAllowed === false && offeredEmail)
+      ? emailText.disabled
+      : "";
   const progress =
     working === "check"
       ? text.checking
