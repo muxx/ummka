@@ -947,8 +947,8 @@ export function ChannelsWorkspace({
   const canInviteGuests =
     hasGuestInvitePermission &&
     policy.server.value?.guestInvitationsEnabled === true;
-  const guestInvitePolicyLoading =
-    hasGuestInvitePermission && policy.server.value === null;
+  const guestInvitePolicyUnconfirmed =
+    hasGuestInvitePermission && policy.server.status !== "ready";
   const positionRequest = position?.request;
   const focusRequest =
     positionRequest?.kind === "focus" ? positionRequest : undefined;
@@ -6912,7 +6912,7 @@ export function ChannelsWorkspace({
                 setAccountOverlay(
                   canAddTeamMember ||
                     canInviteGuests ||
-                    guestInvitePolicyLoading
+                    guestInvitePolicyUnconfirmed
                     ? {
                         kind: "team-invite-people",
                         opener: accountOverlay.opener,

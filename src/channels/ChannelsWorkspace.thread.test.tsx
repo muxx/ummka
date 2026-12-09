@@ -3811,39 +3811,54 @@ test("the open team invite follows the confirmed guest invitation setting", asyn
   ).toBe(true);
 });
 
-test("the team menu picker offers the link and guests without member-add permission", async () => {
-  const account = mount(true, true, {
-    directoryPermissions: ["invite_user", "invite_guest"],
-  });
-  const link = "https://chat.example.test/join";
-  account.readTeamInviteLink.mockResolvedValue(link);
-  account.setServerPolicy({ status: "loading", value: null });
-  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
-  const dialog = await screen.findByRole("dialog", { name: "Invite people" });
-  const picker = within(dialog);
-  expect(await picker.findByDisplayValue(link)).toBeTruthy();
-  expect(picker.queryByRole("tab", { name: "Guests" })).toBeNull();
-  expect(picker.queryByRole("searchbox")).toBeNull();
-  expect(picker.queryByRole("button", { name: "Add" })).toBeNull();
-  const copy = picker.getByRole("button", { name: "Copy link" });
-  copy.focus();
-  account.setServerPolicy({
-    status: "ready",
-    value: workspaceServerPolicy(
-      { EnableEmailInvitations: "true", EnableGuestAccounts: "true" },
-      { IsLicensed: "true", GuestAccounts: "true" },
-    ),
-  });
-  const guests = await picker.findByRole("tab", { name: "Guests" });
-  expect(screen.getByRole("dialog", { name: "Invite people" })).toBe(dialog);
-  expect(document.activeElement).toBe(copy);
-  fireEvent.click(guests);
-  expect(
-    picker.getByRole("searchbox", { name: "Guest email address" }),
-  ).toBeTruthy();
-  expect(picker.queryByDisplayValue(link)).toBeNull();
-});
+test.each(["cold", "cached"] as const)(
+  "the team menu picker offers the link and guests without member-add permission (%s)",
+  async (start) => {
+    const account = mount(true, true, {
+      directoryPermissions: ["invite_user", "invite_guest"],
+    });
+    const link = "https://chat.example.test/join";
+    account.readTeamInviteLink.mockResolvedValue(link);
+    account.setServerPolicy(
+      start === "cold"
+        ? { status: "loading", value: null }
+        : {
+            status: "refreshing",
+            value: workspaceServerPolicy(
+              { EnableEmailInvitations: "true" },
+              {},
+            ),
+          },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Invite people" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Invite people" });
+    const picker = within(dialog);
+    expect(await picker.findByDisplayValue(link)).toBeTruthy();
+    expect(picker.queryByRole("tab", { name: "Guests" })).toBeNull();
+    expect(picker.queryByRole("searchbox")).toBeNull();
+    expect(picker.queryByRole("button", { name: "Add" })).toBeNull();
+    const copy = picker.getByRole("button", { name: "Copy link" });
+    copy.focus();
+    account.setServerPolicy({
+      status: "ready",
+      value: workspaceServerPolicy(
+        { EnableEmailInvitations: "true", EnableGuestAccounts: "true" },
+        { IsLicensed: "true", GuestAccounts: "true" },
+      ),
+    });
+    const guests = await picker.findByRole("tab", { name: "Guests" });
+    expect(screen.getByRole("dialog", { name: "Invite people" })).toBe(dialog);
+    expect(document.activeElement).toBe(copy);
+    fireEvent.click(guests);
+    expect(
+      picker.getByRole("searchbox", { name: "Guest email address" }),
+    ).toBeTruthy();
+    expect(picker.queryByDisplayValue(link)).toBeNull();
+  },
+);
 
 test("the guest chooser keeps the current default when opened during a policy read", async () => {
   const account = mount(true, true, {
@@ -3960,7 +3975,13 @@ test("the guest chooser finds joined channels by their Mattermost names", async 
   expect(picker.queryByRole("checkbox", { name: "Design" })).toBeNull();
 });
 
-test.each(["selected", "unavailable", "network"] as const)(
+test.each([
+  "selected",
+  "unavailable",
+  "network",
+  "removed",
+  "reselected",
+] as const)(
   "the guest chooser keeps eligible selections after public search (%s)",
   async (publicResult) => {
     const support = "s".repeat(26);
@@ -3973,19 +3994,19 @@ test.each(["selected", "unavailable", "network"] as const)(
         [design, false],
       ]),
     );
-    account.searchGuestInviteChannels
-      .mockResolvedValueOnce([
-        {
-          id: support,
-          kind: "O",
-          name: "support",
-          displayName: "Support",
-          purpose: "",
-          deleteAt: 0,
-          membershipGoverned: false,
-        },
-      ])
-      .mockResolvedValueOnce([]);
+    const foundSupport = [
+      {
+        id: support,
+        kind: "O" as const,
+        name: "support",
+        displayName: "Support",
+        purpose: "",
+        deleteAt: 0,
+        membershipGoverned: false,
+      },
+    ];
+    const searchPublic = account.searchGuestInviteChannels;
+    searchPublic.mockResolvedValueOnce(foundSupport).mockResolvedValueOnce([]);
     account.inviteTeamGuests.mockResolvedValue({
       kind: "results",
       results: new Map([["guest@example.test", "accepted"]]),
@@ -4048,32 +4069,71 @@ test.each(["selected", "unavailable", "network"] as const)(
         support,
         expect.any(AbortSignal),
       );
-      expect(account.searchGuestInviteChannels).toHaveBeenCalledTimes(2);
-      fireEvent.click(picker.getByRole("button", { name: "Back" }));
-      expect(invite.getAttribute("aria-disabled")).toBe("true");
-      fireEvent.click(invite);
-      expect(account.inviteTeamGuests).not.toHaveBeenCalled();
-      fireEvent.click(picker.getByRole("button", { name: "Change" }));
-      expect(recheck).toHaveBeenCalledTimes(1);
-      fireEvent.click(picker.getByRole("button", { name: "Back" }));
-      if (publicResult === "unavailable") {
-        await act(async () => eligibility.resolve(false));
-        await picker.findByText(
-          "A selected channel is no longer available. Review your selection.",
-          { exact: false },
+      expect(searchPublic).toHaveBeenCalledTimes(2);
+      if (publicResult === "reselected") {
+        searchPublic.mockResolvedValueOnce(foundSupport);
+        fireEvent.change(
+          picker.getByRole("searchbox", { name: "Find a channel" }),
+          { target: { value: "Support" } },
         );
+        await waitFor(() => expect(searchPublic).toHaveBeenCalledTimes(3));
+        const selected = await picker.findByRole<HTMLInputElement>("checkbox", {
+          name: "Support",
+        });
+        expect(selected.checked).toBe(true);
+        expect(
+          picker.getAllByRole("checkbox", { name: "Support" }),
+        ).toHaveLength(1);
+        fireEvent.click(selected);
+        fireEvent.click(selected);
+        expect(selected.checked).toBe(true);
+      }
+      if (publicResult === "removed") {
+        await act(async () => eligibility.resolve(true));
+        searchPublic.mockRejectedValueOnce(new Error("network"));
+        fireEvent.change(
+          picker.getByRole("searchbox", { name: "Find a channel" }),
+          { target: { value: "Renamed" } },
+        );
+        await picker.findByText("Couldn’t search public channels.");
+        const selected = picker.getByRole<HTMLInputElement>("checkbox", {
+          name: "Support",
+        });
+        expect(selected.checked).toBe(true);
+        selected.focus();
+        fireEvent.click(selected);
+        expect(picker.queryByRole("checkbox", { name: "Support" })).toBeNull();
+        expect(document.activeElement).toBe(
+          picker.getByRole("heading", { name: "Channels for the guest" }),
+        );
+      }
+      fireEvent.click(picker.getByRole("button", { name: "Back" }));
+      if (publicResult !== "removed") {
         expect(invite.getAttribute("aria-disabled")).toBe("true");
+        fireEvent.click(invite);
+        expect(account.inviteTeamGuests).not.toHaveBeenCalled();
         fireEvent.click(picker.getByRole("button", { name: "Change" }));
-        const available = picker.getByRole<HTMLInputElement>("checkbox", {
-          name: "Design",
-        });
-        expect(available.checked).toBe(true);
+        expect(recheck).toHaveBeenCalledTimes(1);
         fireEvent.click(picker.getByRole("button", { name: "Back" }));
-      } else {
-        await act(async () => eligibility.reject(new Error("network")));
-        await picker.findByText("Couldn’t recheck the selected channels.", {
-          exact: false,
-        });
+        if (publicResult === "unavailable" || publicResult === "reselected") {
+          await act(async () => eligibility.resolve(false));
+          await picker.findByText(
+            "A selected channel is no longer available. Review your selection.",
+            { exact: false },
+          );
+          expect(invite.getAttribute("aria-disabled")).toBe("true");
+          fireEvent.click(picker.getByRole("button", { name: "Change" }));
+          const available = picker.getByRole<HTMLInputElement>("checkbox", {
+            name: "Design",
+          });
+          expect(available.checked).toBe(true);
+          fireEvent.click(picker.getByRole("button", { name: "Back" }));
+        } else {
+          await act(async () => eligibility.reject(new Error("network")));
+          await picker.findByText("Couldn’t recheck the selected channels.", {
+            exact: false,
+          });
+        }
       }
       expect(
         picker.getByRole<HTMLInputElement>("checkbox", {
@@ -4086,7 +4146,9 @@ test.each(["selected", "unavailable", "network"] as const)(
     await waitFor(() =>
       expect(account.inviteTeamGuests).toHaveBeenCalledExactlyOnceWith(
         team.id,
-        publicResult === "unavailable" ? [design] : [design, support],
+        ["unavailable", "reselected", "removed"].includes(publicResult)
+          ? [design]
+          : [design, support],
         ["guest@example.test"],
         expect.any(AbortSignal),
       ),
