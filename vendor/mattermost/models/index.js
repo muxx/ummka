@@ -38,6 +38,7 @@ export * from './MarkChannelsReadForUser200Response.js';
 export * from './OrderedSidebarCategories.js';
 export * from './PatchChannelRequest.js';
 export * from './PatchPostRequest.js';
+export * from './PatchTeamRequest.js';
 export * from './PatchUserRequest.js';
 export * from './PendingChannelJoinRequest.js';
 export * from './Post.js';

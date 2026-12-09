@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import {
+  Configuration,
+  ResponseError,
+  TeamsApi,
+} from "../../../vendor/mattermost/index.js";
+
+export async function checkTeamProfile(
+  admin: Configuration,
+  member: Configuration,
+  teamId: string,
+  adminToken: string,
+  version: string,
+) {
+  const teams = new TeamsApi(admin);
+  const memberTeams = new TeamsApi(member);
+  const anonymous = new TeamsApi(
+    new Configuration({ basePath: admin.basePath }),
+  );
+  const address = { teamId };
+  const initial = await teams.getTeam(address);
+  assert.equal(initial.id, teamId);
+  assert.equal(typeof initial.displayName, "string");
+  assert.equal(typeof initial.description, "string");
+
+  const headers = {
+    Authorization: `Bearer ${adminToken}`,
+    "Content-Type": "application/json",
+  };
+  const role = await fetch(`${admin.basePath}/api/v4/roles/name/team_user`, {
+    headers,
+  });
+  assert.equal(role.status, 200);
+  const { id, permissions } = (await role.json()) as {
+    id: string;
+    permissions: string[];
+  };
+  async function setPermissions(value: string[]) {
+    const response = await fetch(`${admin.basePath}/api/v4/roles/${id}/patch`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ permissions: value }),
+    });
+    assert.equal(response.status, 200);
+    await response.body?.cancel();
+  }
+  const status = (expected: number) => (error: unknown) =>
+    error instanceof ResponseError && error.response.status === expected;
+  const request = (displayName: string) => ({
+    ...address,
+    patchTeamRequest: { displayName },
+  });
+  const displayName = "С".repeat(64);
+  const description = "я".repeat(127) + ".";
+
+  try {
+    const baseline = permissions.filter((item) => item !== "manage_team");
+    await setPermissions(baseline);
+    await assert.rejects(
+      anonymous.patchTeam(request(displayName)),
+      status(401),
+    );
+    await assert.rejects(
+      memberTeams.patchTeam(request(displayName)),
+      status(403),
+    );
+    await setPermissions([...baseline, "manage_team"]);
+
+    const renamed = await memberTeams.patchTeamRaw(request(displayName));
+    assert.equal(renamed.raw.status, 200);
+    const nameResult = await renamed.value();
+    assert.equal(nameResult.displayName, displayName);
+    assert.equal(nameResult.description, initial.description);
+    await assert.rejects(teams.patchTeam(request("С".repeat(65))), status(400));
+
+    const changed = await memberTeams.patchTeam({
+      ...address,
+      patchTeamRequest: { description },
+    });
+    assert.equal(changed.displayName, displayName);
+    assert.equal(changed.description, description);
+    await assert.rejects(
+      teams.patchTeam({
+        ...address,
+        patchTeamRequest: { description: description + "." },
+      }),
+      status(400),
+    );
+    const cleared = await memberTeams.patchTeam({
+      ...address,
+      patchTeamRequest: { description: "" },
+    });
+    assert.equal(cleared.description, "");
+    await setPermissions(baseline);
+    await assert.rejects(
+      memberTeams.patchTeam(request("Unauthorized name")),
+      status(403),
+    );
+
+    const after = await teams.getTeam(address);
+    assert.equal(after.id, teamId);
+    assert.equal(after.displayName, displayName);
+    assert.equal(after.description, "");
+    assert.deepEqual(
+      [after.name, after.type, after.allowOpenInvite],
+      [initial.name, initial.type, initial.allowOpenInvite],
+    );
+    assert.ok(
+      after.inviteId === initial.inviteId,
+      "A profile write changed the invitation code",
+    );
+  } finally {
+    await setPermissions(permissions);
+    await teams.patchTeam({
+      ...address,
+      patchTeamRequest: {
+        displayName: initial.displayName,
+        description: initial.description,
+      },
+    });
+  }
+  console.log(
+    `Mattermost ${version} verified partial team profile writes, Unicode limits, and scoped management access.`,
+  );
+}

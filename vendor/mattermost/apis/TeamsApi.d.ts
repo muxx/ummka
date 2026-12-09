@@ -3,6 +3,7 @@ import { type AddTeamMemberRequest } from '../models/AddTeamMemberRequest.js';
 import { type EmailInviteWithError } from '../models/EmailInviteWithError.js';
 import { type InviteGuestsToTeamRequest } from '../models/InviteGuestsToTeamRequest.js';
 import { type InviteUsersToTeamRequest } from '../models/InviteUsersToTeamRequest.js';
+import { type PatchTeamRequest } from '../models/PatchTeamRequest.js';
 import { type StatusOK } from '../models/StatusOK.js';
 import { type Team } from '../models/Team.js';
 import { type TeamMember } from '../models/TeamMember.js';
@@ -51,6 +52,10 @@ export interface InviteUsersToTeamOperationRequest {
     graceful: true;
     inviteUsersToTeamRequest: InviteUsersToTeamRequest;
 }
+export interface PatchTeamOperationRequest {
+    teamId: string;
+    patchTeamRequest: PatchTeamRequest;
+}
 export interface RemoveTeamMemberRequest {
     teamId: string;
     userId: string;
@@ -94,6 +99,9 @@ export declare class TeamsApi extends runtime.BaseAPI {
     inviteUsersToTeamRequestOpts(requestParameters: InviteUsersToTeamOperationRequest): Promise<runtime.RequestOpts>;
     inviteUsersToTeamRaw(requestParameters: InviteUsersToTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<EmailInviteWithError>>>;
     inviteUsersToTeam(requestParameters: InviteUsersToTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<EmailInviteWithError>>;
+    patchTeamRequestOpts(requestParameters: PatchTeamOperationRequest): Promise<runtime.RequestOpts>;
+    patchTeamRaw(requestParameters: PatchTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Team>>;
+    patchTeam(requestParameters: PatchTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Team>;
     removeTeamMemberRequestOpts(requestParameters: RemoveTeamMemberRequest): Promise<runtime.RequestOpts>;
     removeTeamMemberRaw(requestParameters: RemoveTeamMemberRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     removeTeamMember(requestParameters: RemoveTeamMemberRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;

@@ -153,6 +153,7 @@ import { checkTeamIcon } from "./team-icon.ts";
 import { checkTeamInviteLink } from "./team-invite-link.ts";
 import { checkTeamMemberAddition } from "./team-member-addition.ts";
 import { checkTeamMemberRoles } from "./team-member-roles.ts";
+import { checkTeamProfile } from "./team-profile.ts";
 import { checkThreadFollow } from "./thread-follow.ts";
 import { checkThreadList } from "./thread-list.ts";
 import { checkThreadObservation } from "./thread-observation.ts";
@@ -2321,6 +2322,13 @@ await checkTeamInviteLink(
   session,
   new Configuration({ basePath: base, accessToken: readerToken }),
   new Configuration({ basePath: base, accessToken: observerToken }),
+  rolesFixtureTeam.id,
+  token,
+  version,
+);
+await checkTeamProfile(
+  session,
+  new Configuration({ basePath: base, accessToken: readerToken }),
   rolesFixtureTeam.id,
   token,
   version,
