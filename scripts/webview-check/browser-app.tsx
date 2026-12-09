@@ -40,6 +40,7 @@ import {
   checkCustomStatusEditor,
   checkOwnProfileEditor,
   checkPostPresenceSetting,
+  setAvatarPresence,
 } from "./own-profile-editor.ts";
 import { checkOwnPublishedReply } from "./own-published-post.ts";
 import {
@@ -951,11 +952,60 @@ async function checkBrowserSearchAndChannels(
   flushSync(() => fireEvent.click(ui.getByRole("button", { name: "Design" })));
   await ui.findByRole("heading", { name: "Design" });
   openChannelNavigation(host, "Channels");
-  await channelNavigation.findByRole(
+  const personalRow = await channelNavigation.findByRole(
     "button",
     { name: "fixture-author" },
     { timeout: 10000 },
   );
+  const directAvatar = personalRow.querySelector(
+    ".sidebar-conversation-row__initial",
+  );
+  if (!directAvatar) throw Error("Missing direct conversation avatar");
+  const accountPresence = () =>
+    host
+      .querySelector(".channels-account-glyph")
+      ?.getAttribute("data-presence");
+  directAvatar.scrollIntoView({ block: "nearest" });
+  await setAvatarPresence(host, true);
+  const shown = await waitFor(() => {
+    const status = accountPresence();
+    const { width, height } = directAvatar.getBoundingClientRect();
+    if (!status || directAvatar.getAttribute("data-presence") !== status)
+      throw Error("Waiting for the signed direct conversation badge");
+    if (!width || !height) throw Error("Missing sidebar avatar bounds");
+    return { status, width, height };
+  });
+  await setAvatarPresence(host, false);
+  // Closing full-screen Settings gives the sidebar a fresh intersection result.
+  // An absent badge before that result could still be caused by the overlay.
+  let visible = false;
+  const visibility = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting ?? entry.intersectionRatio > 0;
+  });
+  visibility.observe(directAvatar);
+  try {
+    await waitFor(() => {
+      if (!visible) throw Error("Waiting for the direct avatar after Settings");
+    });
+  } finally {
+    visibility.disconnect();
+  }
+  await new Promise<void>((ready) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => ready())),
+  );
+  await waitFor(() => {
+    if (accountPresence() !== shown.status)
+      throw Error(
+        "Hiding direct conversation presence changed the account badge",
+      );
+    if (directAvatar.hasAttribute("data-presence"))
+      throw Error(
+        "The direct conversation kept its badge after disabling avatar presence",
+      );
+    const { width, height } = directAvatar.getBoundingClientRect();
+    if (width !== shown.width || height !== shown.height)
+      throw Error("The sidebar avatar changed size with its presence badge");
+  });
   flushSync(() =>
     fireEvent.click(ui.getByRole("button", { name: "Find a channel" })),
   );

@@ -5142,6 +5142,13 @@ export function webviewServers(
           "live-categories",
           // Reopening the hidden conversation publishes the confirmed local preference.
           "live-show-personal-conversation",
+          // Settings shows and hides the newly visible direct conversation badge.
+          ...Array.from({ length: 2 }, () => [
+            "post-presence-setting-write",
+            "browser-entry-users/me/preferences",
+            "browser-entry-users/me/teams",
+            "browser-entry-users/me/teams/members",
+          ]).flat(),
           "live-posts-" + "s".repeat(26),
           "live-posts-" + "d".repeat(26),
           "live-window-send",

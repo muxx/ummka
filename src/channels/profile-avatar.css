@@ -56,7 +56,7 @@
   );
 }
 .avatar-portrait[data-presence="dnd"]::after {
-  background: #d35768;
+  background: var(--presence-dnd, #d35768);
   border-radius: 2px;
 }
 .avatar-portrait[data-presence="offline"]::after,

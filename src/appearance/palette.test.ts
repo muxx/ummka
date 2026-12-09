@@ -17,6 +17,20 @@ describe.each(["light", "dark"] as const)("Aurora %s", (mode) => {
     }
   });
 
+  test("online presence remains legible over a selected conversation", () => {
+    const palette = resolvePalette(mode);
+    expect(
+      contrast(palette["selected-presence"], palette.selected),
+    ).toBeGreaterThanOrEqual(3);
+    const themed = resolvePalette(mode, {
+      ...auroraColors[mode],
+      presence: "#ffffff",
+    });
+    expect(
+      contrast(themed["selected-presence"], themed.selected),
+    ).toBeGreaterThanOrEqual(3);
+  });
+
   test("keeps reading text, links, focus and essential outlines legible", () => {
     const p = resolvePalette(mode);
     for (const background of [
@@ -91,6 +105,31 @@ test("uses the unrounded sRGB contrast ratio on either side of the threshold", (
   expect(() =>
     resolvePalette("dark", { ...colors, presence: "#898989" }),
   ).toThrow(new PaletteError("presence", "navigation-hover"));
+});
+
+test("keeps sidebar presence readable on Aurora, custom light navigation and picked rows", () => {
+  const palettes = [
+    resolvePalette("light"),
+    resolvePalette("dark"),
+    resolvePalette("dark", {
+      navigation: "#ffffff",
+      selected: "#061839",
+      presence: "#22706a",
+      notification: "#061839",
+    }),
+  ];
+  for (const palette of palettes) {
+    for (const fill of [
+      palette["navigation-presence-away"],
+      palette["navigation-presence-dnd"],
+    ]) {
+      for (const surface of [palette.navigation, palette["navigation-hover"]])
+        expect(contrast(fill, surface)).toBeGreaterThanOrEqual(3);
+    }
+    expect(
+      contrast(palette["on-navigation-picked"], palette["navigation-picked"]),
+    ).toBeGreaterThanOrEqual(3);
+  }
 });
 
 test("custom navigation recomputes its foregrounds and preserves both built-in palettes", () => {

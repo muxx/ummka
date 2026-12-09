@@ -3,8 +3,9 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { conversationRow } from "../mattermost/sidebar-rows.ts";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
-import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { AvatarPortrait, ProfileAvatar } from "./ProfileAvatar.tsx";
 import { firstGrapheme } from "./profile-initials.ts";
+import { useVisibleAvatarPresence } from "./use-visible-avatar-presence.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./sidebar-conversation-row.css";
 
@@ -61,10 +62,12 @@ export function SidebarConversationRow({
   moveHandle?: boolean;
 }) {
   const text = workspaceCopy[language];
-  const customStatus = useCustomUserStatus(
-    row.kind === "D" && !row.archived ? row.profile : undefined,
-    language,
-  );
+  const profile = row.kind === "D" && !row.archived ? row.profile : undefined;
+  const customStatus = useCustomUserStatus(profile, language);
+  const { badge, setTarget } = useVisibleAvatarPresence(profile);
+  const description = [badge && text.presence[badge], customStatus?.description]
+    .filter(Boolean)
+    .join(". ");
   const hasMentions = row.mentions > 0;
   const activity = hasMentions
     ? text.formatMentions(row.mentions)
@@ -85,7 +88,7 @@ export function SidebarConversationRow({
       type="button"
       aria-label={name}
       aria-description={
-        row.kind === "P" ? text.privateChannel : customStatus?.description
+        row.kind === "P" ? text.privateChannel : description || undefined
       }
       data-tooltip={row.title}
       data-tooltip-overflow=".sidebar-conversation-row__label"
@@ -101,11 +104,16 @@ export function SidebarConversationRow({
       {row.archived ? (
         <RowIcon name="archive" title={text.archived} />
       ) : row.kind === "D" ? (
-        <span className="sidebar-conversation-row__initial" aria-hidden="true">
-          <ProfileAvatar profile={row.profile}>
+        <AvatarPortrait
+          className="sidebar-conversation-row__initial"
+          ref={setTarget}
+          presence={badge}
+          aria-hidden="true"
+        >
+          <ProfileAvatar profile={profile}>
             {directInitial(row.displayName, language)}
           </ProfileAvatar>
-        </span>
+        </AvatarPortrait>
       ) : (
         <RowIcon
           name={row.kind === "P" ? "lock" : row.kind === "G" ? "group" : "hash"}

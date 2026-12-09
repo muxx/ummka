@@ -23,10 +23,7 @@ import { FeedbackNotice } from "../controls/FeedbackNotice";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { ChannelsFrame, ConversationPaneVisible } from "./ChannelsFrame";
-import {
-  MessageAuthorAvatar,
-  MessagePresenceScope,
-} from "./MessageAuthorAvatar.tsx";
+import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { CodePreview, PublishedCodeReader } from "./PublishedCodeReader.tsx";
 import {
   type MentionProfiles,
@@ -38,6 +35,7 @@ import {
   usePublishedReaderWindow,
 } from "./PublishedReaderWindow.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
+import { AvatarPresenceScope } from "./use-visible-avatar-presence.ts";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -87,7 +85,7 @@ function frame() {
 }
 
 function PresenceProbe({ label }: { label: string }) {
-  const scope = useContext(MessagePresenceScope);
+  const scope = useContext(AvatarPresenceScope);
   const target = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const node = target.current;
@@ -112,6 +110,7 @@ test("scopes author presence to reading areas that are visible", async () => {
     });
   const props = {
     ...frame(),
+    navigation: <PresenceProbe label="Sidebar" />,
     children: <PresenceProbe label="Conversation" />,
   };
   const searchDrawer = {
@@ -120,13 +119,13 @@ test("scopes author presence to reading areas that are visible", async () => {
     collapse() {},
   };
   const modal = document.createElement("dialog");
-  modal.dataset.presentation = "task";
   try {
     const view = render(
       <ChannelsFrame {...props} searchDrawer={searchDrawer} />,
     );
     expect(view.getByText("Conversation").dataset.covered).toBe("true");
     expect(view.getByText("Results").dataset.covered).toBe("false");
+    expect(view.getByText("Sidebar").dataset.covered).toBe("false");
     width = 920;
     fireEvent(window, new Event("resize"));
     expect(view.getByText("Conversation").dataset.covered).toBe("false");
@@ -137,10 +136,11 @@ test("scopes author presence to reading areas that are visible", async () => {
     expect(view.getByText("Conversation").dataset.covered).toBe("false");
     expect(view.getByText("Results").dataset.covered).toBe("false");
     await act(async () => {
-      modal.dataset.presentation = "screen";
+      modal.setAttribute("data-covers-viewport", "");
     });
     expect(view.getByText("Conversation").dataset.covered).toBe("true");
     expect(view.getByText("Results").dataset.covered).toBe("true");
+    expect(view.getByText("Sidebar").dataset.covered).toBe("true");
     await act(async () => {
       modal.open = false;
     });
@@ -151,6 +151,10 @@ test("scopes author presence to reading areas that are visible", async () => {
     expect(view.getByText("Conversation").dataset.covered).toBe("true");
     view.rerender(<ChannelsFrame {...props} />);
     expect(view.getByText("Conversation").dataset.covered).toBe("false");
+    view.rerender(<ChannelsFrame {...props} compact />);
+    expect(view.getByText("Sidebar").dataset.covered).toBe("true");
+    view.rerender(<ChannelsFrame {...props} compact drawerOpen />);
+    expect(view.getByText("Sidebar").dataset.covered).toBe("false");
   } finally {
     modal.remove();
     bounds.mockRestore();

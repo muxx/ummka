@@ -274,6 +274,7 @@ export function SearchDialog({
     const place = () => {
       const screen = fullScreenSearch();
       modal.dataset.layout = screen ? "screen" : "anchored";
+      modal.toggleAttribute("data-covers-viewport", screen);
       if (screen || !trigger) {
         modal.style.removeProperty("--search-editor-top");
         modal.style.removeProperty("inset");
@@ -422,6 +423,7 @@ export function SearchDialog({
   return (
     <WindowDialog
       presentation="screen"
+      coversViewport={false}
       ref={dialog}
       className="channels-search-dialog search-query-editor modal-layout"
       data-compact={compact || undefined}

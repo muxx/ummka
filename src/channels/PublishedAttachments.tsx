@@ -976,6 +976,7 @@ export function AttachmentPreview({
   return createPortal(
     <WindowDialog
       presentation="screen"
+      coversViewport={showViewer}
       data-preparing={(!showViewer && (pdf || video)) || undefined}
       inert={!showViewer || undefined}
       ref={dialog}

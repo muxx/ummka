@@ -12,13 +12,11 @@ export function watchDialogs(update: () => void) {
   observer.observe(document.body, {
     subtree: true,
     childList: true,
-    attributeFilter: ["open", "data-presentation"],
+    attributeFilter: ["open", "data-covers-viewport"],
   });
   return () => observer.disconnect();
 }
 
 export function hasOpenScreenDialog() {
-  return Boolean(
-    document.querySelector('dialog[open][data-presentation="screen"]'),
-  );
+  return Boolean(document.querySelector("dialog[open][data-covers-viewport]"));
 }
