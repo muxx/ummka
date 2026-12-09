@@ -58,6 +58,28 @@ test("correlates mixed invitation receipts by address through one signed request
 });
 
 test.each([
+  "api.team.invite_members.unable_to_send_email.app_error",
+  "api.team.invite_members.unable_to_send_email_with_defaults.app_error",
+])(
+  "keeps both addresses unconfirmed after a batch SMTP failure (%s)",
+  async (code) => {
+    const { api, fetchApi, signal } = account(
+      addresses.map((email) => ({
+        email,
+        error: { id: code, status_code: 500 },
+      })),
+    );
+    await expect(
+      inviteTeamEmails(api, teamId, addresses, signal),
+    ).resolves.toEqual({
+      kind: "results",
+      results: new Map(addresses.map((email) => [email, "unconfirmed"])),
+    });
+    expect(fetchApi).toHaveBeenCalledOnce();
+  },
+);
+
+test.each([
   [{ email: good, error: null }],
   [
     { email: good, error: null },
