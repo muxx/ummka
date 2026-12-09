@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readTeamInviteLink } from "../../../src/mattermost/team-invite-link.ts";
 import {
   type Configuration,
+  type PatchTeamRequest,
   ResponseError,
   TeamsApi,
 } from "../../../vendor/mattermost/index.js";
@@ -122,6 +123,52 @@ export async function checkTeamInviteLink(
     );
   } finally {
     await setPermissions(permissions);
+  }
+
+  const teams = new TeamsApi(admin);
+  const current = await teams.getTeam({ teamId });
+  assert.equal(current.allowOpenInvite, false);
+  async function patchAccess(fields: PatchTeamRequest) {
+    await teams.patchTeam({ teamId, patchTeamRequest: fields });
+    return teams.getTeam({ teamId });
+  }
+  try {
+    const domains = await patchAccess({ allowedDomains: "example.test" });
+    assert.equal(domains.allowedDomains, "example.test");
+    assert.ok(
+      domains.inviteId === current.inviteId,
+      "A domain-only patch changed the invite code",
+    );
+    const open = await patchAccess({ allowOpenInvite: true });
+    assert.equal(open.allowOpenInvite, true);
+    assert.equal(open.type, current.type);
+    assert.ok(
+      open.inviteId === domains.inviteId,
+      "Opening the team changed the invite code",
+    );
+    const closed = await patchAccess({ allowOpenInvite: false });
+    assert.equal(closed.allowOpenInvite, false);
+    assert.equal(closed.type, current.type);
+    assert.ok(
+      closed.inviteId && closed.inviteId !== open.inviteId,
+      "Closing the team kept the previous invite code",
+    );
+    const repeated = await patchAccess({ allowOpenInvite: false });
+    assert.ok(
+      repeated.inviteId && repeated.inviteId !== closed.inviteId,
+      "Resaving closed access kept the previous invite code",
+    );
+    const cleared = await patchAccess({ allowedDomains: "" });
+    assert.equal(cleared.allowedDomains ?? "", "");
+    assert.ok(
+      cleared.inviteId === repeated.inviteId,
+      "Clearing domains changed the invite code",
+    );
+    console.log(
+      `Mattermost ${version} verified domain-only writes preserve invite codes and each explicit false rotates the link without changing the team type.`,
+    );
+  } finally {
+    await patchAccess({ allowedDomains: current.allowedDomains ?? "" });
   }
 
   const anonymous = await fetch(path);

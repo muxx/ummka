@@ -137,7 +137,7 @@ import {
   correctTeamMemberRequest,
   correctTeamMemberSchemeRolesRequest,
 } from "./team-member-correction.ts";
-import { correctTeamProfile } from "./team-profile-correction.ts";
+import { correctTeamSettingsPatch } from "./team-settings-correction.ts";
 import {
   correctThreadListModel,
   correctThreadListQuery,
@@ -1538,7 +1538,7 @@ test("the guest invitation contract describes the request, receipt, and refusals
   );
 });
 
-test("the team profile request limits writes to the display name and description", () => {
+test("the team settings request limits writes to the profile and access fields", () => {
   const operation = at(contract, [
     "paths",
     "/api/v4/teams/{team_id}/patch",
@@ -1553,9 +1553,14 @@ test("the team profile request limits writes to the display name and description
   assert.equal(at(schema, ["additionalProperties"]), false);
   assert.equal(at(schema, ["minProperties"]), 1);
   assert.deepEqual(
-    Object.keys(object(at(schema, ["properties"]), "team profile")).sort(),
-    ["description", "display_name"],
+    Object.keys(object(at(schema, ["properties"]), "team settings")).sort(),
+    ["allow_open_invite", "allowed_domains", "description", "display_name"],
   );
+  assert.equal(
+    at(schema, ["properties", "allow_open_invite", "type"]),
+    "boolean",
+  );
+  assert.equal(at(schema, ["properties", "allowed_domains", "type"]), "string");
   assert.equal(at(schema, ["properties", "display_name", "maxLength"]), 64);
   assert.deepEqual(at(operation, ["responses", "404"]), {
     $ref: "#/components/responses/NotFound",
@@ -1660,7 +1665,7 @@ test("retains the catalog operations, security and transitive models", () => {
         object(at(read("status-12.1.0.yaml"), key), path),
       );
     if (source.operationId === "PatchTeam")
-      expected = correctTeamProfile(source, read("teams-12.1.0.yaml"));
+      expected = correctTeamSettingsPatch(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "RegenerateTeamInviteId")
       expected = correctTeamInviteRotation(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddTeamMember")
@@ -3409,6 +3414,31 @@ test("regenerates the invite code with an exact bodyless signed team request", a
     "Bearer invite-fixture",
   );
   assert.equal(received[0].body, null);
+});
+
+test("the team domains patch omits the open-invite flag", async () => {
+  const teamId = "t".repeat(26);
+  const requests: Request[] = [];
+  const client = new TeamsApi(
+    new Configuration({
+      basePath: "https://fixture.invalid/mattermost/install",
+      accessToken: "invite-fixture",
+      fetchApi: async (url: string, init: RequestInit) => {
+        requests.push(new Request(url, init));
+        return Response.json({ id: teamId, allowed_domains: "example.test" });
+      },
+    }),
+  );
+  const updated = await client.patchTeam({
+    teamId,
+    patchTeamRequest: { allowedDomains: "example.test" },
+  });
+  assert.equal(updated.allowedDomains, "example.test");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, "PUT");
+  assert.deepEqual(await requests[0].json(), {
+    allowed_domains: "example.test",
+  });
 });
 
 test("pins both source versions before correcting team icon metadata and binary content", () => {

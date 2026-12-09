@@ -1,6 +1,8 @@
 interface PatchTeamRequestFields {
     displayName?: string;
     description?: string;
+    allowOpenInvite?: boolean;
+    allowedDomains?: string;
 }
 export type PatchTeamRequest = {
     [K in keyof PatchTeamRequestFields]-?: Required<Pick<PatchTeamRequestFields, K>> & PatchTeamRequestFields;

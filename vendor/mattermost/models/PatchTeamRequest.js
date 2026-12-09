@@ -31,6 +31,8 @@ export function PatchTeamRequestFromJSONTyped(json, ignoreDiscriminator) {
     const decoded = {
         'displayName': json['display_name'] == null ? undefined : json['display_name'],
         'description': json['description'] == null ? undefined : json['description'],
+        'allowOpenInvite': json['allow_open_invite'] == null ? undefined : json['allow_open_invite'],
+        'allowedDomains': json['allowed_domains'] == null ? undefined : json['allowed_domains'],
     };
     if (!instanceOfPatchTeamRequest(decoded)) {
         throw new TypeError('Invalid PatchTeamRequest JSON');
@@ -49,5 +51,7 @@ export function PatchTeamRequestToJSONTyped(value, ignoreDiscriminator = false) 
     return {
         'display_name': value['displayName'],
         'description': value['description'],
+        'allow_open_invite': value['allowOpenInvite'],
+        'allowed_domains': value['allowedDomains'],
     };
 }
