@@ -2638,7 +2638,18 @@ export async function openAccountRestConnection(
           >(load, {
             channelId,
             collapsedThreads: false,
-            source: { kind: "thread", rootId },
+            source: {
+              kind: "thread",
+              rootId,
+              page: {
+                collapsed: query.collapsedThreads,
+                direction: query.direction,
+                cursor: query.cursor,
+                fromCreateAt: query.fromCreateAt,
+                limit: query.perPage ?? 60,
+                next: page.next,
+              },
+            },
             order: [],
             changes,
           });

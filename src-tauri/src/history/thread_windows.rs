@@ -1,0 +1,334 @@
+use super::{ChannelHistoryPage, HistoryError, PostChange, StoredPost};
+use crate::rest::is_mattermost_id;
+use rusqlite::{OptionalExtension, Transaction, params};
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Cursor {
+    pub create_at: i64,
+    pub id: String,
+}
+
+impl Cursor {
+    fn post(post: &StoredPost) -> Self {
+        Self {
+            create_at: post.create_at,
+            id: post.id.clone(),
+        }
+    }
+
+    fn first() -> Self {
+        Self {
+            create_at: 0,
+            id: String::new(),
+        }
+    }
+
+    fn last() -> Self {
+        Self {
+            create_at: i64::MAX,
+            id: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Up,
+    Down,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PageBounds {
+    collapsed: bool,
+    direction: Direction,
+    cursor: Option<Cursor>,
+    from_create_at: Option<i64>,
+    limit: usize,
+    next: Option<Cursor>,
+}
+
+impl PageBounds {
+    pub(super) fn validate(&self, page: &ChannelHistoryPage) -> Result<(), HistoryError> {
+        let [PostChange::Save(root), replies @ ..] = page.changes.as_slice() else {
+            return Err(HistoryError::InvalidPost);
+        };
+        if !(1..=200).contains(&self.limit)
+            || replies.len() > self.limit
+            || self
+                .cursor
+                .as_ref()
+                .is_some_and(|c| c.create_at < 1 || !is_mattermost_id(&c.id))
+            || self
+                .from_create_at
+                .is_some_and(|time| time < 1 || self.cursor.is_some())
+        {
+            return Err(HistoryError::InvalidPost);
+        }
+        let mut previous = self.cursor.clone();
+        for change in replies {
+            let PostChange::Save(post) = change else {
+                return Err(HistoryError::InvalidPost);
+            };
+            let key = Cursor::post(post);
+            let advances = match self.direction {
+                Direction::Down => {
+                    previous.as_ref().is_none_or(|p| &key > p)
+                        && self.from_create_at.is_none_or(|t| key.create_at > t)
+                }
+                Direction::Up => {
+                    previous.as_ref().is_none_or(|p| &key < p)
+                        && self.from_create_at.is_none_or(|t| key.create_at < t)
+                }
+            };
+            if !advances {
+                return Err(HistoryError::InvalidPost);
+            }
+            previous = Some(key);
+        }
+        if let Some(next) = &self.next {
+            let valid = if replies.is_empty() {
+                !self.collapsed
+                    && self.limit == 1
+                    && *next == Cursor::post(root)
+                    && match self.direction {
+                        Direction::Up => {
+                            self.cursor.as_ref().is_none_or(|p| next < p)
+                                && self.from_create_at.is_none_or(|t| next.create_at < t)
+                        }
+                        Direction::Down => {
+                            self.cursor.as_ref().is_none_or(|p| next > p)
+                                && self.from_create_at.is_none_or(|t| next.create_at > t)
+                        }
+                    }
+            } else {
+                previous.as_ref() == Some(next)
+            };
+            if !valid {
+                return Err(HistoryError::InvalidPost);
+            }
+        }
+        Ok(())
+    }
+
+    fn interval(&self) -> (Cursor, Cursor) {
+        // A time-only request splits *between* milliseconds. Both halves of
+        // an unread query share the same key, after every ID at that time.
+        let time_edge = |t| Cursor {
+            create_at: t,
+            id: "~".to_owned(),
+        };
+        match self.direction {
+            Direction::Up => (
+                self.next.clone().unwrap_or_else(Cursor::first),
+                self.cursor
+                    .clone()
+                    .or_else(|| self.from_create_at.map(|t| time_edge(t - 1)))
+                    .unwrap_or_else(Cursor::last),
+            ),
+            Direction::Down => (
+                self.cursor
+                    .clone()
+                    .or_else(|| self.from_create_at.map(time_edge))
+                    .unwrap_or_else(Cursor::first),
+                self.next.clone().unwrap_or_else(Cursor::last),
+            ),
+        }
+    }
+}
+
+pub(super) fn invalidate(
+    tx: &Transaction<'_>,
+    channel: &str,
+    root: &str,
+    observation: i64,
+) -> rusqlite::Result<()> {
+    tx.execute("INSERT INTO thread_window_invalidation(channel_id,root_id,observation) VALUES(?1,?2,?3)
+        ON CONFLICT(channel_id,root_id) DO UPDATE SET observation=max(observation,excluded.observation)",
+        params![channel,root,observation])?;
+    tx.execute(
+        "DELETE FROM thread_window WHERE channel_id=?1 AND root_id=?2 AND observation<=?3",
+        params![channel, root, observation],
+    )?;
+    Ok(())
+}
+
+pub(super) fn record(
+    tx: &Transaction<'_>,
+    channel: &str,
+    root: &str,
+    bounds: &PageBounds,
+    changes: &[PostChange],
+    observation: i64,
+) -> Result<(), HistoryError> {
+    let ids = changes
+        .iter()
+        .filter_map(|c| match c {
+            PostChange::Save(p) => Some(p.id.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let ids = serde_json::to_string(&ids).map_err(|_| HistoryError::InvalidPost)?;
+    if tx.prepare_cached("SELECT 1 FROM thread_window_invalidation WHERE channel_id=?1 AND root_id=?2 AND observation>=?3")?
+        .exists(params![channel,root,observation])? {return Ok(())}
+    // Losing a body revision is fine when its visible winner still occupies
+    // the same position. Hidden or moved rows cannot establish adjacency.
+    let mut verify = tx.prepare_cached("SELECT create_at FROM history_visible_post WHERE id=?1 AND channel_id=?2 AND root_id IS ?3")?;
+    for change in changes {
+        let PostChange::Save(post) = change else {
+            return Err(HistoryError::InvalidPost);
+        };
+        if verify
+            .query_row(params![post.id, channel, post.root_id], |r| {
+                r.get::<_, i64>(0)
+            })
+            .optional()?
+            != Some(post.create_at)
+        {
+            invalidate(tx, channel, root, observation)?;
+            return Ok(());
+        }
+    }
+    let (page_lo, page_hi) = bounds.interval();
+    let mut lower = page_lo.clone();
+    let mut upper = page_hi.clone();
+    // Intersecting open ends alone are not proof: two latest pages fetched
+    // days apart may have no posts in common.
+    let mut select = tx.prepare_cached("SELECT w.id, lower_time,lower_id,upper_time,upper_id,observation,
+        EXISTS(SELECT 1 FROM json_each(?8) j JOIN thread_window_member m ON m.window_id=w.id AND m.post_id=j.value) OR EXISTS(SELECT 1 FROM thread_window_member m WHERE m.window_id=w.id AND m.post_id=?9 AND m.created=?10)
+        FROM thread_window w WHERE channel_id=?1 AND root_id=?2 AND collapsed=?3
+        AND (lower_time,lower_id)<=(?6,?7) AND (upper_time,upper_id)>=(?4,?5)")?;
+    let old = select
+        .query_map(
+            params![
+                channel,
+                root,
+                bounds.collapsed,
+                page_lo.create_at,
+                page_lo.id,
+                page_hi.create_at,
+                page_hi.id,
+                ids,
+                bounds.cursor.as_ref().map(|c| &c.id),
+                bounds.cursor.as_ref().map(|c| c.create_at)
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    Cursor {
+                        create_at: r.get(1)?,
+                        id: r.get(2)?,
+                    },
+                    Cursor {
+                        create_at: r.get(3)?,
+                        id: r.get(4)?,
+                    },
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, bool>(6)?,
+                ))
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if old.iter().any(|entry| entry.3 > observation) {
+        return Ok(());
+    }
+    let mut joined = Vec::new();
+    for (id, lo, hi, _, shared) in old {
+        if shared || hi == page_lo || lo == page_hi {
+            lower = lower.min(lo);
+            upper = upper.max(hi);
+            if let Some(next) = &bounds.next {
+                let (op, side) = match bounds.direction {
+                    Direction::Down => (">", &mut upper),
+                    Direction::Up => ("<", &mut lower),
+                };
+                let sql = format!(
+                    "SELECT 1 FROM thread_window_member WHERE window_id=?1 AND (created,post_id){op}(?2,?3) LIMIT 1"
+                );
+                if !tx
+                    .prepare_cached(&sql)?
+                    .exists(params![id, next.create_at, next.id])?
+                {
+                    *side = next.clone();
+                }
+            }
+            joined.push(id);
+        } else {
+            // Withdraw the obsolete end claim. Keep the confirmed members
+            // outside the refreshed interval as separate local history.
+            for (op, order, low_side) in [("<", "DESC", true), (">", "ASC", false)] {
+                let edge = if low_side { &page_lo } else { &page_hi };
+                let sql = format!(
+                    "SELECT created,post_id FROM thread_window_member WHERE window_id=?1 AND (created,post_id){op}(?2,?3) ORDER BY created {order},post_id {order} LIMIT 1"
+                );
+                let Some(key) = tx
+                    .prepare_cached(&sql)?
+                    .query_row(params![id, edge.create_at, edge.id], |r| {
+                        Ok(Cursor {
+                            create_at: r.get(0)?,
+                            id: r.get(1)?,
+                        })
+                    })
+                    .optional()?
+                else {
+                    continue;
+                };
+                let (l, h) = if low_side { (&lo, &key) } else { (&key, &hi) };
+                let part = insert(tx, channel, root, bounds.collapsed, l, h, observation)?;
+                let sql = format!(
+                    "UPDATE thread_window_member SET window_id=?1 WHERE window_id=?2 AND (created,post_id){op}(?3,?4)"
+                );
+                tx.prepare_cached(&sql)?
+                    .execute(params![part, id, edge.create_at, edge.id])?;
+            }
+            tx.execute("DELETE FROM thread_window WHERE id=?1", [id])?;
+        }
+    }
+    let window = insert(
+        tx,
+        channel,
+        root,
+        bounds.collapsed,
+        &lower,
+        &upper,
+        observation,
+    )?;
+    for id in joined {
+        // Replace the observed part. The request anchor itself was excluded
+        // by the server, so retain that member when a page extends its edge.
+        tx.execute(
+            "INSERT OR IGNORE INTO thread_window_member(window_id,post_id,created)
+            SELECT ?1,post_id,created FROM thread_window_member WHERE window_id=?2
+            AND ((created,post_id)<(?3,?4) OR (created,post_id)>(?5,?6) OR post_id=?7)",
+            params![
+                window,
+                id,
+                page_lo.create_at,
+                page_lo.id,
+                page_hi.create_at,
+                page_hi.id,
+                bounds.cursor.as_ref().map(|c| &c.id)
+            ],
+        )?;
+        tx.execute("DELETE FROM thread_window WHERE id=?1", [id])?;
+    }
+    tx.execute("INSERT OR IGNORE INTO thread_window_member(window_id,post_id,created)
+        SELECT ?1,p.id,p.create_at FROM json_each(?2) j JOIN history_post p ON p.id=j.value WHERE p.id<>?3",params![window,ids,root])?;
+    Ok(())
+}
+
+fn insert(
+    tx: &Transaction<'_>,
+    channel: &str,
+    root: &str,
+    mode: bool,
+    lo: &Cursor,
+    hi: &Cursor,
+    stamp: i64,
+) -> rusqlite::Result<i64> {
+    tx.query_row("INSERT INTO thread_window(channel_id,root_id,collapsed,lower_time,lower_id,upper_time,upper_id,observation)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8) RETURNING id",params![channel,root,mode,lo.create_at,lo.id,hi.create_at,hi.id,stamp],|r|r.get(0))
+}

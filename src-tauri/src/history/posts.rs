@@ -1770,6 +1770,20 @@ fn write_page(
                 reminders.push(reminder);
             }
             let reminders = reminders.iter().any(Option::is_some).then_some(reminders);
+            if let WindowSource::Thread {
+                root_id,
+                page: Some(bounds),
+            } = &page.source
+            {
+                super::thread_windows::record(
+                    tx,
+                    &page.channel_id,
+                    root_id,
+                    bounds,
+                    changes,
+                    load.observation_order,
+                )?;
+            }
             return Ok(PageWrite::Thread {
                 newer_bodies,
                 pending_post_ids,
@@ -1942,6 +1956,12 @@ fn write_changes<'a>(
                         .is_some_and(|row| row.create_at != p.create_at)
                     {
                         windows::move_post_time(tx, id, p.create_at)?;
+                        super::thread_windows::invalidate(
+                            tx,
+                            channel,
+                            p.root_id.as_deref().unwrap_or(id),
+                            load.observation_order,
+                        )?;
                     }
                     save.execute(params![
                         p.id,

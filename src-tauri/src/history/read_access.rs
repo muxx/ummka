@@ -327,7 +327,7 @@ pub(super) fn observe(
     let boundary = page.first_inaccessible_post_time.unwrap_or(0);
     let mut source = Observation::Page;
     match &page.source {
-        WindowSource::Thread { root_id } => {
+        WindowSource::Thread { root_id, .. } => {
             scopes.entry(root_id).or_default().denied = boundary;
         }
         WindowSource::Focused {
@@ -346,7 +346,7 @@ pub(super) fn observe(
         if let PostChange::Save(p) = change {
             // Thread pagination belongs to its root. Each reply's own signature
             // determines its visibility independently in write_page.
-            if matches!(&page.source, WindowSource::Thread { root_id } if &p.id != root_id) {
+            if matches!(&page.source, WindowSource::Thread { root_id, .. } if &p.id != root_id) {
                 continue;
             }
             if boundary == 0 && matches!(page.source, WindowSource::Thread { .. }) {

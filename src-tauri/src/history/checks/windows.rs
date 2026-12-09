@@ -774,7 +774,13 @@ fn empty_restrictions_survive_reopen_and_only_fresh_signed_history_restores_acce
     apply(&mut view, &page(focus(B), &[(B, 100)]))?;
     assert!(view.read_post(B)?.is_some());
     assert!(view.read_post(C)?.is_none());
-    let mut denied_thread = page(WindowSource::Thread { root_id: B.into() }, &[]);
+    let mut denied_thread = page(
+        WindowSource::Thread {
+            root_id: B.into(),
+            page: None,
+        },
+        &[],
+    );
     denied_thread.first_inaccessible_post_time = Some(120);
     assert_eq!(
         apply(&mut view, &denied_thread)?,
@@ -784,7 +790,10 @@ fn empty_restrictions_survive_reopen_and_only_fresh_signed_history_restores_acce
     );
     assert!(view.read_post(A)?.is_none() && view.read_post(B)?.is_none());
     let mut thread = page(
-        WindowSource::Thread { root_id: B.into() },
+        WindowSource::Thread {
+            root_id: B.into(),
+            page: None,
+        },
         &[(B, 100), (A, 180)],
     );
     thread.order.clear();
@@ -1446,7 +1455,10 @@ fn older_denials_do_not_hide_a_newer_signed_post() -> Result<(), HistoryError> {
         view.apply_channel_window(channel_denial, &denial)?,
         PageWrite::Superseded
     );
-    denial.source = WindowSource::Thread { root_id: B.into() };
+    denial.source = WindowSource::Thread {
+        root_id: B.into(),
+        page: None,
+    };
     assert_eq!(
         view.apply_channel_window(thread_denial, &denial)?,
         PageWrite::Superseded
@@ -1491,7 +1503,13 @@ fn empty_neighbors_finish_at_the_readable_edge_of_a_partly_hidden_block() -> Res
     let mut initial = page(WindowSource::Latest, &[(A, 100), (B, 100)]);
     initial.prev_post_id = Some(C.into());
     apply(&mut view, &initial)?;
-    let mut denied = page(WindowSource::Thread { root_id: B.into() }, &[]);
+    let mut denied = page(
+        WindowSource::Thread {
+            root_id: B.into(),
+            page: None,
+        },
+        &[],
+    );
     denied.first_inaccessible_post_time = Some(120);
     apply(&mut view, &denied)?;
     let slice = view.read_latest_window(CHANNEL, false, 5)?.unwrap();
@@ -1653,7 +1671,10 @@ fn held_thread_page_returns_newer_visible_rows_without_confirming_the_old_bodies
     let mut editor = AccountHistory::open(dir.path(), &owner)?;
     let thread_page = |version: i64, text: &str| {
         let mut batch = page(
-            WindowSource::Thread { root_id: A.into() },
+            WindowSource::Thread {
+                root_id: A.into(),
+                page: None,
+            },
             &[(A, 100), (B, 101), (C, 102)],
         );
         batch.order.clear();
@@ -1775,7 +1796,13 @@ fn a_thread_limit_checks_only_its_mounted_root() -> Result<(), HistoryError> {
         create_at: 40,
         update_at: 40,
     });
-    let mut limited = page(WindowSource::Thread { root_id: A.into() }, &[]);
+    let mut limited = page(
+        WindowSource::Thread {
+            root_id: A.into(),
+            page: None,
+        },
+        &[],
+    );
     limited.first_inaccessible_post_time = Some(50);
     let ticket = store.begin_channel_load(CHANNEL)?;
     let result = store.commit_with_previews(ticket, &limited, &previews)?;
@@ -2049,7 +2076,10 @@ fn a_new_exact_denial_filters_only_its_reply_from_a_held_thread_page() -> Result
     let later = store.begin_cached_post_observation(C.into())?;
     store.archive_cached_post(later)?;
     let mut batch = page(
-        WindowSource::Thread { root_id: A.into() },
+        WindowSource::Thread {
+            root_id: A.into(),
+            page: None,
+        },
         &[(A, 100), (B, 101), (C, 102)],
     );
     batch.order.clear();
@@ -2090,7 +2120,10 @@ fn held_thread_pagination_checks_the_signed_root_against_intervening_limits()
         limit.first_inaccessible_post_time = Some(cutoff);
         apply(&mut store, &limit)?;
         let mut batch = page(
-            WindowSource::Thread { root_id: A.into() },
+            WindowSource::Thread {
+                root_id: A.into(),
+                page: None,
+            },
             &[(A, 100), (B, 110)],
         );
         batch.order.clear();
@@ -2251,5 +2284,60 @@ fn existing_window_coverage_starts_at_its_oldest_saved_post() -> Result<(), Hist
         previous.read(&owner, |_| Ok(())),
         Err(HistoryError::UnsupportedSchema)
     );
+    Ok(())
+}
+
+#[test]
+fn signed_thread_pages_persist_continuation_without_bridging_disjoint_latest_reads()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    let thread = |ids: &[(&str, i64)],
+                  direction: &str,
+                  cursor: Option<(&str, i64)>,
+                  next: Option<(&str, i64)>| {
+        let wire_cursor = |(id, t)| serde_json::json!({"id":id,"createAt":t});
+        let source = serde_json::from_value(serde_json::json!({"kind":"thread","rootId":A,"page":{
+            "collapsed":true,"direction":direction,"limit":60,"cursor":cursor.map(wire_cursor),"next":next.map(wire_cursor)
+        }})).unwrap();
+        let mut batch = page(source, &[(A, 1)]);
+        batch.order.clear();
+        for &(id, t) in ids {
+            let PostChange::Save(mut post) = save(id, t) else {
+                unreachable!()
+            };
+            post.root_id = Some(A.into());
+            batch.changes.push(PostChange::Save(post));
+        }
+        batch
+    };
+    let windows = |view: &mut AccountHistory| {
+        view.read(|tx| {
+        let mut q=tx.prepare("SELECT group_concat(post_id,',' ORDER BY created,post_id) FROM thread_window_member GROUP BY window_id ORDER BY min(created)")?;
+        q.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()
+    })
+    };
+    apply(
+        &mut view,
+        &thread(&[(C, 5), (B, 5)], "up", None, Some((B, 5))),
+    )?;
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    apply(&mut view, &thread(&[(D, 10)], "down", Some((C, 5)), None))?;
+    assert_eq!(windows(&mut view)?, [format!("{B},{C},{D}")]);
+    apply(
+        &mut view,
+        &thread(&[(F, 42), (E, 41)], "up", None, Some((E, 41))),
+    )?;
+    assert_eq!(
+        windows(&mut view)?,
+        [format!("{B},{C},{D}"), format!("{E},{F}")]
+    );
+    apply(
+        &mut view,
+        &thread(&[(E, 41)], "down", Some((D, 10)), Some((E, 41))),
+    )?;
+    assert_eq!(windows(&mut view)?, [format!("{B},{C},{D},{E},{F}")]);
     Ok(())
 }

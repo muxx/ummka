@@ -358,7 +358,16 @@ test.each(["applied", "cancelled", "superseded"] as const)(
         rid: 21,
         load: 22,
         page: expect.objectContaining({
-          source: { kind: "thread", rootId },
+          source: {
+            kind: "thread",
+            rootId,
+            page: {
+              direction: request.direction,
+              collapsed: request.collapsedThreads,
+              limit: request.perPage ?? 60,
+              next: null,
+            },
+          },
           changes: [
             expect.objectContaining({ id: rootId, reactions: [reaction] }),
             expect.objectContaining({ id: idA }),
