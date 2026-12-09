@@ -206,6 +206,16 @@ export async function driveAndroidMedia(
     (...args: string[]) => within(mediaDriverTimeout, ...args),
     { within },
   );
+  if (accept && media === "gallery")
+    await input(
+      "shell",
+      "am",
+      "broadcast",
+      "-n",
+      app + "/muxx.ummka.DocumentPickerSignal",
+      "-a",
+      "ummka.fixture.DOCUMENTS_SEED",
+    );
   if (media === "camera")
     await input(
       "shell",
@@ -231,10 +241,8 @@ export async function driveAndroidMedia(
   await waitForFocus(
     media === "camera" ? "com.android.camera2" : "providers.media",
   );
-  if (accept) {
-    assert.equal(media, "camera");
-    await mediaControls(input).chooseMedia(media);
-  } else await input("shell", "input", "keyevent", "KEYCODE_BACK");
+  if (accept) await mediaControls(input).chooseMedia(media, deadline);
+  else await input("shell", "input", "keyevent", "KEYCODE_BACK");
   await waitForFocus(app);
 }
 
