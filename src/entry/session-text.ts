@@ -15,11 +15,9 @@ export const sessionText = {
     storage: "Couldn’t read or save this device’s account data.",
     retry: "Try again",
     waiting: "Continue in your browser",
-    resetVerify:
-      "Couldn’t verify this sign-in with Mattermost. Local history was kept. Sign in again.",
-    resetLocked:
-      "Local history was kept. Unlock the system password store and sign in again.",
-    resetStorage: "Couldn’t check your local history. Your data was kept.",
+    resetVerify: "Couldn’t verify this sign-in with Mattermost. Sign in again.",
+    resetLocked: "Unlock the system password store and sign in again.",
+    resetStorage: "Couldn’t check your local history. Try signing in again.",
     resetCleanup:
       "Couldn’t finish the reset. Local drafts and downloaded attachments may already have been deleted. Sign in again.",
     resetRevoke:
@@ -43,11 +41,10 @@ export const sessionText = {
       "Не удалось прочитать или сохранить данные аккаунта на устройстве.",
     retry: "Повторить",
     waiting: "Продолжите вход в браузере",
-    resetVerify:
-      "Не удалось проверить вход на сервере. Локальная история сохранена. Войдите снова.",
-    resetLocked:
-      "Локальная история сохранена. Разблокируйте системное хранилище паролей и войдите снова.",
-    resetStorage: "Не удалось проверить локальную историю. Данные сохранены.",
+    resetVerify: "Не удалось проверить вход на сервере. Войдите снова.",
+    resetLocked: "Разблокируйте системное хранилище паролей и войдите снова.",
+    resetStorage:
+      "Не удалось проверить локальную историю. Попробуйте войти снова.",
     resetCleanup:
       "Не удалось завершить очистку. Локальные черновики и скачанные вложения уже могли удалиться. Войдите снова.",
     resetRevoke: "Сервер не подтвердил завершение временного сеанса.",

@@ -123,14 +123,7 @@ for stage in $PREVIEW_STAGES; do
         window=$(xdotool getactivewindow)
         test "$(xdotool getwindowpid "$window")" = "$pid"
         xdotool key alt+F4
-        if [ "$stage" = history-handoff-close ]; then
-            # Keep credential publication paused across the close request. X11 can
-            # retain the last window until the process finishes its exit callback.
-            sleep 1
-            kill -0 "$pid"
-            flock -u 9
-            exec 9>&-
-        fi
+        # The writer stays locked until both process exit and confirmed revocation.
         timeout 40 tail --pid="$pid" -f /dev/null
         wait "$pid"
         cat /gate/logouts.log
@@ -138,6 +131,8 @@ for stage in $PREVIEW_STAGES; do
         grep -qx 'POST 200 DELAYED OK' /gate/logouts.log
         test "$(sqlite3 -readonly "$db" "SELECT count(*) FROM composer_draft WHERE message='keep when closing'")" -eq 1
         if [ "$stage" = history-handoff-close ]; then
+            flock -u 9
+            exec 9>&-
             kill "$wm"
             wait "$wm" || true
         fi

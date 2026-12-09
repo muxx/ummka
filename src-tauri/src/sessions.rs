@@ -260,7 +260,7 @@ impl AccountSessions {
         self.activate_verified(
             Account::new(base, user_id)?,
             SessionToken::new(raw)?,
-            crate::credentials::LoginHistory::Keep,
+            crate::credentials::LoginHistory::KEEP,
         )
         .await
         .map_err(Into::into)

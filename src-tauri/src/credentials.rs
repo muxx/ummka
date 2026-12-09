@@ -215,30 +215,80 @@ fn single_account(mut ids: Vec<String>) -> Result<Option<String>, CredentialErro
     Ok(ids.pop())
 }
 
-#[derive(Clone, Copy)]
-pub enum LoginHistory {
-    Keep,
+pub struct LoginHistory {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    Reset([u8; 16]),
+    reset: Option<[u8; 16]>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    publication: Option<std::sync::Arc<LoginPublication>>,
+}
+
+impl LoginHistory {
+    pub const KEEP: Self = Self {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        reset: None,
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        publication: None,
+    };
+}
+
+// Shutdown and the writer compete for ownership exactly once. A blocked writer
+// that lost the grant must never publish it after the server revoked it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Default)]
+pub(crate) struct LoginPublication(std::sync::atomic::AtomicBool);
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl LoginPublication {
+    pub(crate) fn claim(&self) -> bool {
+        !self.0.swap(true, std::sync::atomic::Ordering::AcqRel)
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl LoginHistory {
-    // The writer stays held from observation through cleanup and publication of the new login.
+    pub(crate) fn reset(generation: [u8; 16]) -> Self {
+        Self {
+            reset: Some(generation),
+            ..Self::KEEP
+        }
+    }
+
+    pub(crate) fn guard(&mut self) -> std::sync::Arc<LoginPublication> {
+        let permit = std::sync::Arc::new(LoginPublication::default());
+        self.publication = Some(permit.clone());
+        permit
+    }
+
+    pub(crate) fn is_reset(&self) -> bool {
+        self.reset.is_some()
+    }
+
+    pub(crate) fn claim_publication(&self) -> Result<(), CredentialError> {
+        if self
+            .publication
+            .as_ref()
+            .is_some_and(|permit| !permit.claim())
+        {
+            return Err(CredentialError::SessionUnavailable);
+        }
+        Ok(())
+    }
+
     pub(crate) fn check(
-        self,
+        &self,
         observed: Result<bool, CredentialError>,
     ) -> Result<bool, CredentialError> {
-        match (self, observed) {
-            (Self::Keep, result) => result,
-            (
-                Self::Reset(expected),
-                Err(CredentialError::MissingHistoryCredential { generation }),
-            ) if generation == expected => Ok(false),
-            (Self::Reset(_), Ok(_) | Err(CredentialError::MissingHistoryCredential { .. })) => {
+        match (self.reset, observed) {
+            (None, result) => result,
+            (Some(expected), Err(CredentialError::MissingHistoryCredential { generation }))
+                if generation == expected =>
+            {
+                Ok(false)
+            }
+            (Some(_), Ok(_) | Err(CredentialError::MissingHistoryCredential { .. })) => {
                 Err(CredentialError::SessionUnavailable)
             }
-            (Self::Reset(_), Err(error)) => Err(error),
+            (Some(_), Err(error)) => Err(error),
         }
     }
 
@@ -249,11 +299,13 @@ impl LoginHistory {
         account: &Account,
         save: impl FnOnce() -> Result<T, CredentialError>,
     ) -> Result<T, CredentialError> {
-        match self {
-            Self::Keep => save(),
-            Self::Reset(_) => files::remove(root, cache, account)
+        self.claim_publication()?;
+        if self.is_reset() {
+            files::remove(root, cache, account)
                 .and_then(|()| save())
-                .map_err(|_| CredentialError::ResetIncomplete),
+                .map_err(|_| CredentialError::ResetIncomplete)
+        } else {
+            save()
         }
     }
 }
@@ -266,7 +318,7 @@ pub trait CredentialStore {
         account: &Account,
         token: &SessionToken,
     ) -> Result<Option<[u8; 16]>, CredentialError> {
-        self.persist(account, token, LoginHistory::Keep)
+        self.persist(account, token, LoginHistory::KEEP)
     }
     fn persist(
         &self,

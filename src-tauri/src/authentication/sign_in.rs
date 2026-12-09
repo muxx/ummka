@@ -81,11 +81,16 @@ impl NativeAuthentication {
         sessions: &AccountSessions,
         grant: LoginGrant,
     ) -> Result<Account, SignInError> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let saved =
+            super::history_reset::publish(sessions, &grant, crate::credentials::LoginHistory::KEEP)
+                .await;
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let saved = sessions
             .activate_verified(
                 grant.account.clone(),
                 grant.token.clone(),
-                crate::credentials::LoginHistory::Keep,
+                crate::credentials::LoginHistory::KEEP,
             )
             .await;
         #[cfg(any(target_os = "linux", target_os = "macos"))]

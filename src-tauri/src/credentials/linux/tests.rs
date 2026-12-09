@@ -122,7 +122,7 @@ fn saved_session_process() {
             let mut wrong = generation;
             wrong[0] ^= 1;
             assert_eq!(
-                store.persist(&account, &token("stale"), LoginHistory::Reset(wrong)),
+                store.persist(&account, &token("stale"), LoginHistory::reset(wrong)),
                 Err(CredentialError::SessionUnavailable)
             );
             assert_eq!(original.metadata().unwrap().nlink(), 1);
@@ -134,7 +134,7 @@ fn saved_session_process() {
                 .persist(
                     &account,
                     &token("verified"),
-                    LoginHistory::Reset(generation),
+                    LoginHistory::reset(generation),
                 )
                 .unwrap()
                 .unwrap();
@@ -149,7 +149,7 @@ fn saved_session_process() {
                 store.persist(
                     &account,
                     &token("duplicate"),
-                    LoginHistory::Reset(generation)
+                    LoginHistory::reset(generation)
                 ),
                 Err(CredentialError::SessionUnavailable)
             );
@@ -231,7 +231,7 @@ fn saved_session_process() {
             store
                 .save_login(
                     &account,
-                    crate::credentials::LoginHistory::Keep,
+                    crate::credentials::LoginHistory::KEEP,
                     |destination, generation| {
                         store.keyring.save(
                             destination,
@@ -479,7 +479,7 @@ fn saved_session_process() {
             drop(file);
             let failed = store.save_login(
                 &account,
-                crate::credentials::LoginHistory::Keep,
+                crate::credentials::LoginHistory::KEEP,
                 |destination, generation| {
                     assert_ne!(Some(generation), current.history_generation);
                     let result = std::process::Command::new("gdbus")

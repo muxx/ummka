@@ -81,6 +81,12 @@ pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckRe
         );
         assert_eq!(original.metadata()?.nlink(), 1);
     }
+    let Err(SignInError::ResetRequired(expired)) = client
+        .sign_in(&accounts, input("reset-stale-expired"))
+        .await
+    else {
+        return Err("expired competing login did not reach confirmation".into());
+    };
     let stale = browser(client, &accounts, "stale").await;
     let current = browser(client, &accounts, "confirm").await;
     assert_eq!(
@@ -107,6 +113,13 @@ pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckRe
     assert_eq!(
         stale.resolve(&accounts, true).await,
         Ok(Resolution::Superseded { same_user: true })
+    );
+    assert_eq!(
+        expired.resolve(&accounts, true).await,
+        Err(ResetError::Failed {
+            reason: Failure::Verify,
+            revocation_confirmed: true
+        })
     );
     assert_eq!(fresh.read_draft(USER, None)?.message, "new login");
     assert_eq!(

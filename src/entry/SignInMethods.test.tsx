@@ -460,6 +460,22 @@ test("restores a superseding account only after Continue", async () => {
   expect(changed).toHaveBeenCalledExactlyOnceWith();
 });
 
+test("an expired confirmation asks for a fresh login after a competing reset", async () => {
+  resolve.mockRejectedValue({
+    kind: "failed",
+    reason: "verify",
+    revocation_confirmed: true,
+  });
+  await openReset();
+  fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain(
+    "Couldn’t verify this sign-in with Mattermost. Sign in again.",
+  );
+  expect(alert.textContent).not.toMatch(/history/i);
+  expect(changed).not.toHaveBeenCalled();
+});
+
 test("reports incomplete cleanup separately from an unavailable keyring", async () => {
   resolve.mockRejectedValue({
     kind: "failed",

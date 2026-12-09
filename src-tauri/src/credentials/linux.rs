@@ -74,7 +74,7 @@ impl LinuxCredentialStore {
             keyring::Destination::Existing(item) => Some(item.get_secret()?),
             keyring::Destination::New(_) => None,
         };
-        if matches!(history, super::LoginHistory::Reset(_)) && previous.is_some() {
+        if history.is_reset() && previous.is_some() {
             return Err(CredentialError::SessionUnavailable);
         }
         history.publish(&self.root, &self.root, account, || {

@@ -14,6 +14,30 @@ pub(super) fn track<F: Future>(action: F) -> impl Future<Output = F::Output> {
     HANDOFFS.track_future(action)
 }
 
+pub(super) async fn publish(
+    sessions: &AccountSessions,
+    grant: &LoginGrant,
+    mut history: LoginHistory,
+) -> Result<(), crate::credentials::CredentialError> {
+    let permit = history.guard();
+    let mut save = std::pin::pin!(sessions.activate_verified(
+        grant.account.clone(),
+        grant.token.clone(),
+        history
+    ));
+    tokio::select! {
+        biased;
+        _ = EXITING.cancelled() => {
+            if permit.claim() {
+                Err(crate::credentials::CredentialError::SessionUnavailable)
+            } else {
+                save.await
+            }
+        }
+        saved = &mut save => saved,
+    }
+}
+
 pub(crate) fn finish_before_exit() {
     EXITING.cancel();
     HANDOFFS.close();
@@ -187,17 +211,15 @@ impl NativeAuthentication {
     ) -> Result<Resolution, ResetError> {
         use crate::credentials::CredentialError;
         let result = if let Some(sessions) = decision {
-            if self.verify_reset(&grant).await.is_err() {
+            let verified = tokio::select! {
+                biased;
+                _ = EXITING.cancelled() => false,
+                result = self.verify_reset(&grant) => result.is_ok(),
+            };
+            if !verified {
                 Err(Failure::Verify)
             } else {
-                match sessions
-                    .activate_verified(
-                        grant.account.clone(),
-                        grant.token.clone(),
-                        LoginHistory::Reset(generation),
-                    )
-                    .await
-                {
+                match publish(&sessions, &grant, LoginHistory::reset(generation)).await {
                     Ok(()) => {
                         return Ok(Resolution::SignedIn {
                             user_id: grant.account.user_id().to_owned(),
@@ -206,13 +228,15 @@ impl NativeAuthentication {
                     Err(
                         CredentialError::SessionUnavailable
                         | CredentialError::InstallationAccountConflict,
-                    ) => sessions
-                        .current_account_id(grant.account.installation())
-                        .await
+                    ) => tokio::select! {
+                        biased;
+                        _ = EXITING.cancelled() => Ok(Resolution::Cancelled),
+                        current = sessions.current_account_id(grant.account.installation()) => current
                         .map(|current| Resolution::Superseded {
                             same_user: current.as_deref() == Some(grant.account.user_id()),
                         })
                         .map_err(|_| Failure::Storage),
+                    },
                     Err(CredentialError::StorageUnavailable) => Err(Failure::Keyring),
                     Err(CredentialError::ResetIncomplete) => Err(Failure::Cleanup),
                     Err(_) => Err(Failure::Storage),
