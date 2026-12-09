@@ -155,10 +155,11 @@ fn associated_data(account: &Account) -> Vec<u8> {
 }
 
 impl CredentialStore for AndroidCredentialStore {
-    fn save(
+    fn persist(
         &self,
         account: &Account,
         token: &SessionToken,
+        _history: super::LoginHistory,
     ) -> Result<Option<[u8; 16]>, CredentialError> {
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

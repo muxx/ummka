@@ -42,6 +42,7 @@ phase seed
 phase restore
 phase delete-item
 phase missing-item
+phase confirmed-history-reset
 phase fresh-after-removal
 phase legacy-fixture
 phase upgrade-legacy

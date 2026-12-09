@@ -62,6 +62,8 @@ enum LoginIdentifier {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Presentation {
     server_url: String,
+    initial_login: Option<String>,
+    initial_message: Option<String>,
     site_name: String,
     login_label: String,
     appearance: Appearance,
@@ -73,10 +75,11 @@ pub(super) struct Presentation {
 
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
-pub(super) enum Outcome {
+pub(super) enum Outcome<T = crate::authentication::history_reset::Prompt> {
     Back,
     Cancelled,
     SignedIn { user_id: String },
+    ResetRequired { prompt: T, login: String },
 }
 
 #[derive(Serialize)]
@@ -101,6 +104,7 @@ pub(super) async fn present_password_sign_in<R: Runtime>(
     presentation: Presentation,
     on_started: tauri::ipc::Channel<String>,
 ) -> Result<PresentationResult, OpenError> {
+    let reset_owner = crate::authentication::history_reset::ResetOwner::begin(&webview);
     let selection = read_installation_selection(webview.app_handle().clone())
         .await
         .map_err(|_| OpenError::Registry)?;
@@ -161,9 +165,23 @@ pub(super) async fn present_password_sign_in<R: Runtime>(
                     let _ = window.with_webview(|web| {
                         web.inner().grab_focus();
                     });
-                    outcome.map(|outcome| PresentationResult {
-                        outcome,
-                        keyboard_navigation,
+                    outcome.and_then(|outcome| {
+                        Ok(PresentationResult {
+                            outcome: match outcome {
+                                Outcome::SignedIn { user_id } => Outcome::SignedIn { user_id },
+                                Outcome::Cancelled => Outcome::Cancelled,
+                                Outcome::Back => Outcome::Back,
+                                Outcome::ResetRequired { prompt, login } => {
+                                    Outcome::ResetRequired {
+                                        prompt: reset_owner
+                                            .present(prompt)
+                                            .ok_or(OpenError::Unavailable)?,
+                                        login,
+                                    }
+                                }
+                            },
+                            keyboard_navigation,
+                        })
                     })
                 }
                 .await;

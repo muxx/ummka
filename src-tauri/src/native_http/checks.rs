@@ -361,6 +361,8 @@ async fn check_wire(
         expect_ok(&client, &h2, "two")
     )?;
     assert_eq!((one, two), (Version::HTTP_2, Version::HTTP_2));
+    #[cfg(target_os = "macos")]
+    crate::authentication::checks::quit_during_identity(&client, &base, fixture_dir).await?;
     Ok(())
 }
 

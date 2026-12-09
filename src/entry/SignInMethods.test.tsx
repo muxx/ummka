@@ -13,11 +13,15 @@ import {
   cancelBrowserSignIn,
   signInWithBrowser,
 } from "../mattermost/browser-sign-in";
+import { getDeviceLaunchContext } from "../mattermost/device-launch";
+import { resolveHistoryReset } from "../mattermost/history-reset";
+import { selectStringFields } from "../mattermost/installation-profile";
 import {
   dismissPasswordSignIn,
   presentPasswordSignIn,
 } from "../mattermost/password-sign-in";
-import { SignInMethods } from "./SignInMethods";
+import { explainSignInError, SignInMethods } from "./SignInMethods";
+import { sessionText } from "./session-text";
 
 vi.mock("@tauri-apps/api/app", () => ({
   onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
@@ -30,6 +34,13 @@ vi.mock("../mattermost/password-sign-in", () => ({
   presentPasswordSignIn: vi.fn(),
   dismissPasswordSignIn: vi.fn(),
 }));
+vi.mock("../mattermost/history-reset", () => ({
+  resolveHistoryReset: vi.fn(),
+}));
+const resolve = vi.mocked(resolveHistoryReset);
+vi.mock("../mattermost/device-launch", () => ({
+  getDeviceLaunchContext: vi.fn(),
+}));
 const signIn = vi.mocked(signInWithBrowser);
 const cancel = vi.mocked(cancelBrowserSignIn);
 const profile = {
@@ -39,6 +50,12 @@ const profile = {
   passwordIdentifiers: [],
   guestMagicLink: false,
   ssoProviders: ["gitlab" as const, "google" as const],
+};
+const restored = {
+  status: "ready" as const,
+  serverUrl: profile.serverUrl,
+  userId: "a".repeat(26),
+  installations: [profile.serverUrl],
 };
 const changed = vi.fn();
 function mount() {
@@ -53,6 +70,8 @@ function mount() {
 }
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  resolve.mockReset();
+  vi.mocked(getDeviceLaunchContext).mockReset().mockResolvedValue(restored);
   signIn.mockReset();
   cancel.mockReset().mockResolvedValue(true);
   changed.mockReset();
@@ -126,6 +145,57 @@ browser(
       screen.getByRole("button", { name: "Google" }),
     );
     expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+browser.each([true, false])(
+  "waits for revocation after browser dismissal misses the handoff (confirmed: %s)",
+  async (confirmed) => {
+    let returnPrompt!: (reason: unknown) => void;
+    let finishRevocation!: () => void;
+    signIn.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          returnPrompt = reject;
+        }),
+    );
+    cancel.mockResolvedValue(false);
+    resolve.mockImplementation(
+      () =>
+        new Promise((done, reject) => {
+          finishRevocation = () =>
+            confirmed
+              ? done({ status: "cancelled" })
+              : reject({
+                  kind: "failed",
+                  reason: "revoke",
+                  revocation_confirmed: false,
+                });
+        }),
+    );
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Google" }));
+    await act(async () => signIn.mock.calls[0][2]("browser-attempt"));
+    fireEvent.click(screen.getByText("Cancel sign-in", { selector: "button" }));
+    await act(async () =>
+      returnPrompt({
+        kind: "reset_required",
+        prompt: { rid: 17, username: "anna" },
+      }),
+    );
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(17, false);
+    expect(screen.getByRole("status").textContent).toContain(
+      "Finishing sign-in",
+    );
+    await act(async () => finishRevocation());
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Google" }),
+    );
+    if (confirmed) expect(screen.queryByRole("alert")).toBeNull();
+    else
+      expect(screen.getByRole("alert").textContent).toContain(
+        "hasn’t confirmed",
+      );
+    expect(changed).not.toHaveBeenCalled();
   },
 );
 browser.each([
@@ -450,3 +520,336 @@ linux(
     expect(changed).not.toHaveBeenCalled();
   },
 );
+
+async function openReset() {
+  signIn.mockRejectedValue({
+    kind: "reset_required",
+    prompt: { rid: 17, username: "anna" },
+  });
+  const result = mount();
+  fireEvent.click(screen.getByRole("button", { name: "GitLab" }));
+  await screen.findByRole("heading", { name: "Delete local history?" });
+  expect(screen.getByText("@anna")).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Cancel" }),
+  );
+  return result;
+}
+
+browser("confirms once using the pending browser login", async () => {
+  await openReset();
+  let complete!: (result: { status: "signed_in"; user_id: string }) => void;
+  resolve.mockImplementation(
+    () =>
+      new Promise((done) => {
+        complete = done;
+      }),
+  );
+  const confirm = screen.getByRole("button", { name: "Delete and sign in" });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  expect(resolve).toHaveBeenCalledExactlyOnceWith(17, true);
+  complete({ status: "signed_in", user_id: "a".repeat(26) });
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  expect(signIn).toHaveBeenCalledTimes(1);
+});
+
+browser("cancels the unpublished login on Escape or unmount", async () => {
+  resolve.mockResolvedValue({ status: "cancelled" });
+  const view = await openReset();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await screen.findByRole("button", { name: "GitLab" });
+  expect(resolve).toHaveBeenCalledExactlyOnceWith(17, false);
+  view.unmount();
+  resolve.mockClear();
+  (await openReset()).unmount();
+  expect(resolve).toHaveBeenCalledExactlyOnceWith(17, false);
+  expect(changed).not.toHaveBeenCalled();
+});
+
+browser.each([true, false])(
+  "restores a superseding account only after Continue (revoked: %s)",
+  async (revoked) => {
+    resolve.mockResolvedValue({
+      status: "superseded",
+      user_id: restored.userId,
+      username: "anna.north",
+      revocation_confirmed: revoked,
+    });
+    await openReset();
+    fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
+    const next = await screen.findByRole("button", { name: "Continue" });
+    expect(screen.getByText(/You can continue as/).textContent).toBe(
+      "You can continue as @anna.north.",
+    );
+    expect(document.activeElement).toBe(next);
+    if (revoked) expect(screen.queryByRole("alert")).toBeNull();
+    else {
+      const warning = screen.getByRole("alert");
+      expect(warning.textContent).toBe(sessionText.en.resetRevoke);
+      expect(next.getAttribute("aria-describedby")).toBe(warning.id);
+    }
+    expect(changed).not.toHaveBeenCalled();
+    fireEvent.click(next);
+    await waitFor(() =>
+      expect(changed).toHaveBeenCalledExactlyOnceWith({
+        userId: restored.userId,
+        serverUrl: profile.serverUrl,
+        siteName: profile.siteName,
+        restored,
+      }),
+    );
+  },
+);
+
+browser(
+  "can continue without a username when the server confirms only the account ID",
+  async () => {
+    resolve.mockResolvedValue({
+      status: "superseded",
+      user_id: restored.userId,
+      username: null,
+      revocation_confirmed: true,
+    });
+    await openReset();
+    fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
+    const next = await screen.findByRole("button", { name: "Continue" });
+    expect(screen.queryByText(/You can continue as/)).toBeNull();
+    expect(next.getAttribute("aria-describedby")).toBeNull();
+    expect(document.activeElement).toBe(next);
+    fireEvent.click(next);
+    await waitFor(() =>
+      expect(changed).toHaveBeenCalledExactlyOnceWith({
+        userId: restored.userId,
+        serverUrl: profile.serverUrl,
+        siteName: profile.siteName,
+        restored,
+      }),
+    );
+  },
+);
+
+browser.each([
+  { ...restored, userId: "b".repeat(26) },
+  { ...restored, serverUrl: "https://other.example.test" },
+])(
+  "Continue returns to sign-in if its saved identity changed",
+  async (current) => {
+    vi.mocked(getDeviceLaunchContext).mockResolvedValue(current);
+    resolve.mockResolvedValue({
+      status: "superseded",
+      user_id: restored.userId,
+      username: "anna",
+      revocation_confirmed: false,
+    });
+    await openReset();
+    fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    const alert = await screen.findByText(/The selected account changed/);
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("temporary session");
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
+browser(
+  "returns to sign-in methods with the logout warning for a different account",
+  async () => {
+    resolve.mockResolvedValue({
+      status: "superseded",
+      user_id: null,
+      username: null,
+      revocation_confirmed: false,
+    });
+    await openReset();
+    fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      sessionText.en.resetRevoke,
+    );
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getByRole("button", { name: "GitLab" })).toBeTruthy();
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
+
+browser(
+  "an expired confirmation asks for a fresh login after a competing reset",
+  async () => {
+    resolve.mockRejectedValue({
+      kind: "failed",
+      reason: "verify",
+      revocation_confirmed: true,
+    });
+    await openReset();
+    fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "Couldn’t verify this sign-in with Mattermost. Sign in again.",
+    );
+    expect(alert.textContent).not.toMatch(/history/i);
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
+
+browser(
+  "reports incomplete cleanup separately from an unavailable keyring",
+  async () => {
+    resolve.mockRejectedValue({
+      kind: "failed",
+      reason: "cleanup",
+      revocation_confirmed: false,
+    });
+    await openReset();
+    fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("may already have been deleted");
+    expect(alert.textContent).toContain("temporary session");
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
+
+linux(
+  "Linux returns to the password form with the login after cancellation or a locked keyring",
+  async () => {
+    const present = vi.mocked(presentPasswordSignIn);
+    present.mockReset();
+    const reset = {
+      status: "reset_required",
+      prompt: { rid: 18, username: "anna" },
+      login: "anna@example.test",
+      keyboard_navigation: true,
+    } as const;
+    present
+      .mockResolvedValueOnce(reset)
+      .mockResolvedValueOnce(reset)
+      .mockImplementation(() => new Promise(() => {}));
+    resolve
+      .mockResolvedValueOnce({ status: "cancelled" })
+      .mockRejectedValueOnce({
+        kind: "failed",
+        reason: "keyring",
+        revocation_confirmed: true,
+      });
+    render(
+      <SignInMethods
+        profile={passwordProfile}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email or username" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(present).toHaveBeenCalledTimes(2));
+    expect(present.mock.calls[1][0].initialLogin).toBe("anna@example.test");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete and sign in" }),
+    );
+    await waitFor(() => expect(present).toHaveBeenCalledTimes(3));
+    expect(present.mock.calls[2][0]).toMatchObject({
+      initialLogin: "anna@example.test",
+      initialMessage: expect.stringContaining("Unlock"),
+    });
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
+
+linux(
+  "Linux keeps the username and warns in the password form when cancellation cannot confirm revocation",
+  async () => {
+    const present = vi.mocked(presentPasswordSignIn);
+    present
+      .mockReset()
+      .mockResolvedValueOnce({
+        status: "reset_required",
+        prompt: { rid: 32, username: "anna" },
+        login: "anna@example.test",
+        keyboard_navigation: true,
+      })
+      .mockRejectedValueOnce({ kind: "unavailable" });
+    resolve.mockRejectedValueOnce({
+      kind: "failed",
+      reason: "revoke",
+      revocation_confirmed: false,
+    });
+    render(
+      <SignInMethods
+        profile={passwordProfile}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email or username" }));
+    await screen.findByRole("heading", { name: "Delete local history?" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(present).toHaveBeenCalledTimes(2));
+    expect(present.mock.calls[1][0]).toMatchObject({
+      initialLogin: "anna@example.test",
+      initialMessage: expect.stringContaining("temporary session"),
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("temporary session");
+    expect(alert.textContent).toContain("password sign-in");
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(32, false);
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
+
+linux.each([true, false])(
+  "Linux carries GTK keyboard mode %s to the reset prompt",
+  async (keyboard) => {
+    document.documentElement.toggleAttribute(
+      "data-keyboard-navigation",
+      !keyboard,
+    );
+    vi.mocked(presentPasswordSignIn)
+      .mockReset()
+      .mockResolvedValueOnce({
+        status: "reset_required",
+        prompt: { rid: 32, username: "anna" },
+        login: "anna",
+        keyboard_navigation: keyboard,
+      });
+    resolve.mockResolvedValue({ status: "cancelled" });
+    const page = render(
+      <SignInMethods
+        profile={passwordProfile}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    try {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Email or username" }),
+      );
+      const neutral = await screen.findByRole("button", { name: "Cancel" });
+      expect(document.activeElement).toBe(neutral);
+      expect(
+        document.documentElement.hasAttribute("data-keyboard-navigation"),
+      ).toBe(keyboard);
+    } finally {
+      page.unmount();
+      document.documentElement.removeAttribute("data-keyboard-navigation");
+    }
+  },
+);
+
+test("reads server sign-in settings and explains a failed reset on older macOS WebKit", () => {
+  const hasOwn = Object.hasOwn;
+  let fields: Partial<Record<"SiteName", string>>;
+  let detail: string;
+  try {
+    // Limit the simulated engine floor to these synchronous application calls.
+    Object.hasOwn = undefined as unknown as typeof Object.hasOwn;
+    fields = selectStringFields({ SiteName: "Example" }, ["SiteName"]);
+    detail = explainSignInError(
+      { kind: "failed", reason: "verify", revocation_confirmed: false },
+      sessionText.en,
+    );
+  } finally {
+    Object.hasOwn = hasOwn;
+  }
+  expect(fields).toEqual({ SiteName: "Example" });
+  expect(detail).toBe(
+    [sessionText.en.resetVerify, sessionText.en.resetRevoke].join(" "),
+  );
+});

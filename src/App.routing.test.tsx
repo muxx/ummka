@@ -22,6 +22,7 @@ import type { PendingPost } from "./mattermost/account-delivery.ts";
 import { signInWithBrowser } from "./mattermost/browser-sign-in";
 import { channelProfile } from "./mattermost/channel-profiles.ts";
 import { getDeviceLaunchContext } from "./mattermost/device-launch";
+import { resolveHistoryReset } from "./mattermost/history-reset";
 import { inspectInstallation } from "./mattermost/inspect-installation";
 import {
   connectInstallation,
@@ -67,6 +68,7 @@ vi.mock("./mattermost/password-sign-in", () => ({
   presentPasswordSignIn: vi.fn(),
   dismissPasswordSignIn: vi.fn(),
 }));
+vi.mock("./mattermost/history-reset", () => ({ resolveHistoryReset: vi.fn() }));
 vi.mock("./mattermost/browser-sign-in", () => ({
   signInWithBrowser: vi.fn(),
   cancelBrowserSignIn: vi.fn(),
@@ -121,6 +123,54 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+test.skipIf(targetPlatform === "linux")(
+  "Continue uses the checked account even if the device selection changes after that read",
+  async () => {
+    const other = "https://other.example.test";
+    launch
+      .mockResolvedValueOnce({
+        status: "sign_in_required",
+        serverUrl: origin,
+        installations: [origin, other],
+      })
+      .mockResolvedValueOnce({
+        status: "ready",
+        serverUrl: origin,
+        userId: user,
+        installations: [origin, other],
+      })
+      .mockResolvedValue({
+        status: "ready",
+        serverUrl: other,
+        userId: "b".repeat(26),
+        installations: [origin, other],
+      });
+    inspect.mockResolvedValue(profile);
+    vi.mocked(signInWithBrowser).mockRejectedValueOnce({
+      kind: "reset_required",
+      prompt: { rid: 12, username: "anna" },
+    });
+    vi.mocked(resolveHistoryReset).mockResolvedValueOnce({
+      status: "superseded",
+      user_id: user,
+      username: "anna",
+      revocation_confirmed: true,
+    });
+    const open = vi
+      .mocked(openAccountRestConnection)
+      .mockRejectedValueOnce(new Error("offline fixture"));
+    render(<App language="en" />);
+    fireEvent.click(await screen.findByRole("button", { name: /GitLab/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete and sign in" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledExactlyOnceWith(origin, user),
+    );
+    expect(launch).toHaveBeenCalledTimes(2);
+  },
+);
 test.each([true, false])(
   "only carries a known installation name into the verified signed route (%s)",
   async (sameAccount) => {

@@ -33,11 +33,22 @@ pub(crate) enum BrowserActionError {
         cause: TransportError,
         revocation_confirmed: bool,
     },
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    ResetRequired {
+        prompt: crate::authentication::history_reset::Prompt,
+    },
     Interrupted,
 }
 
-impl From<SystemSignInError> for BrowserActionError {
-    fn from(error: SystemSignInError) -> Self {
+impl BrowserActionError {
+    fn project(
+        error: SystemSignInError,
+        #[cfg(any(target_os = "linux", target_os = "macos"))] present: impl FnOnce(
+            std::sync::Arc<crate::authentication::history_reset::PendingReset>,
+        ) -> Option<
+            crate::authentication::history_reset::Prompt,
+        >,
+    ) -> Self {
         match error {
             SystemSignInError::Browser(cause) => Self::Browser { cause },
             SystemSignInError::SignIn(SignInError::Authentication(error)) => match error {
@@ -49,6 +60,13 @@ impl From<SystemSignInError> for BrowserActionError {
                 Self::NotSaved {
                     cause,
                     revocation_confirmed: revocation == Revocation::Confirmed,
+                }
+            }
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            SystemSignInError::SignIn(SignInError::ResetRequired(pending)) => {
+                match present(pending) {
+                    Some(prompt) => Self::ResetRequired { prompt },
+                    None => Self::Interrupted,
                 }
             }
             SystemSignInError::SignIn(SignInError::Interrupted) => Self::Interrupted,
@@ -63,6 +81,8 @@ pub(crate) async fn sign_in_with_browser<R: Runtime>(
     provider: BrowserProvider,
     on_started: Channel<String>,
 ) -> Result<String, BrowserActionError> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let owner = crate::authentication::history_reset::ResetOwner::begin(&webview);
     let selection = read_installation_selection(webview.app_handle().clone())
         .await
         .map_err(|cause| BrowserActionError::Registry { cause })?;
@@ -84,7 +104,14 @@ pub(crate) async fn sign_in_with_browser<R: Runtime>(
                 .send(id.to_string())
                 .map_err(|_| PresentationError::Unavailable)
         })
-        .await?;
+        .await
+        .map_err(|error| {
+            BrowserActionError::project(
+                error,
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                |pending| owner.present(pending),
+            )
+        })?;
     Ok(account.user_id().to_owned())
 }
 

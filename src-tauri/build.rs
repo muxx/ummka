@@ -280,6 +280,7 @@ fn main() {
         "cancel_rest_request",
         "present_password_sign_in",
         "dismiss_password_sign_in",
+        "resolve_history_reset",
         "sign_in_with_browser",
         "cancel_browser_sign_in",
         "list_installations",

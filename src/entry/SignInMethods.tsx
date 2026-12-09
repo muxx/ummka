@@ -5,6 +5,11 @@ import {
   cancelBrowserSignIn,
   signInWithBrowser,
 } from "../mattermost/browser-sign-in";
+import { getDeviceLaunchContext } from "../mattermost/device-launch";
+import {
+  type ResetPrompt,
+  resolveHistoryReset,
+} from "../mattermost/history-reset";
 import type { inspectInstallation } from "../mattermost/inspect-installation";
 import {
   dismissPasswordSignIn,
@@ -12,6 +17,7 @@ import {
 } from "../mattermost/password-sign-in";
 import { EntryLinkOutcome } from "./EntryLinkOutcome";
 import { EntryWindow } from "./EntryWindow";
+import { HistoryResetCard } from "./HistoryResetCard";
 import { type EntryLanguage, entryText, formatList } from "./language";
 import { sessionText } from "./session-text";
 import { providerNames } from "./sign-in-provider-names.ts";
@@ -24,21 +30,45 @@ type Attempt = {
   id?: string;
   cancelling: boolean;
   dismiss: typeof cancelBrowserSignIn;
+  reset?: ResetPrompt;
+  login?: string;
 };
 export type SignInLink = { deliveryId: string; dismiss: () => void };
 export type SignedInPresentation = {
   serverUrl: string;
   userId: string;
   siteName: string;
+  restored?: Extract<
+    Awaited<ReturnType<typeof getDeviceLaunchContext>>,
+    { status: "ready" }
+  >;
 };
 type Text = (typeof sessionText)[EntryLanguage];
-function explain(
+export function explainSignInError(
   error: unknown,
   text: Text,
   unavailable: string = text.exchange,
 ): string {
   if (!error || typeof error !== "object" || !("kind" in error))
     return unavailable;
+  if (error.kind === "failed" && "reason" in error) {
+    const reasons = new Map([
+      ["verify", text.resetVerify],
+      ["keyring", text.resetLocked],
+      ["storage", text.resetStorage],
+      ["cleanup", text.resetCleanup],
+      ["revoke", ""],
+    ]);
+    const detail = reasons.get(String(error.reason)) ?? unavailable;
+    return [
+      detail,
+      "revocation_confirmed" in error &&
+        !error.revocation_confirmed &&
+        text.resetRevoke,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   if (error.kind === "browser" && "cause" in error) {
     if (error.cause === "unsupported") return text.unsupported;
     if (error.cause === "busy") return text.busy;
@@ -121,6 +151,13 @@ export function SignInMethods({
   const returnTo = useRef<Method | null>(null);
   const [waiting, setWaiting] = useState<Provider | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [reset, setReset] = useState<ResetPrompt>();
+  const [superseded, setSuperseded] = useState<{
+    userId: string;
+    username: string | null;
+    warning: string;
+  }>();
+  const restoring = useRef<AbortController | null>(null);
   const [message, setMessage] = useState("");
   const [cancelled, setCancelled] = useState<{
     provider: Method;
@@ -131,6 +168,7 @@ export function SignInMethods({
   const coldOutcome = useRef(linkResult !== undefined);
   const providerDescription = useId();
   useLayoutEffect(() => {
+    if (reset || superseded) return;
     const linked =
       delivery !== undefined || previousDelivery.current !== undefined;
     const initial = coldOutcome.current;
@@ -151,16 +189,142 @@ export function SignInMethods({
           )
         : null;
     (button ?? heading.current)?.focus({ preventScroll: isMobile && !button });
-  }, [delivery, waiting]);
-  useEffect(
-    () => () => {
+  }, [delivery, waiting, reset, superseded]);
+  useEffect(() => {
+    function release() {
+      restoring.current?.abort();
       const request = operation.current;
       operation.current = null;
-      if (request?.id && !request.cancelling)
+      if (request?.reset && !request.cancelling)
+        void resolveHistoryReset(request.reset.rid, false).catch(() => {});
+      else if (request?.id && !request.cancelling)
         void request.dismiss(request.id).catch(() => {});
-    },
-    [],
-  );
+    }
+    window.addEventListener("pagehide", release);
+    return () => {
+      window.removeEventListener("pagehide", release);
+      release();
+    };
+  }, []);
+
+  function presentReset(request: Attempt, prompt: ResetPrompt, login?: string) {
+    if (operation.current !== request) {
+      void resolveHistoryReset(prompt.rid, false).catch(() => {});
+      return;
+    }
+    request.reset = prompt;
+    if (request.cancelling) {
+      void finishReset(request, prompt, false);
+      return;
+    }
+    request.login = login;
+    setWaiting(null);
+    setReset(prompt);
+  }
+
+  function decide(confirm: boolean) {
+    const request = operation.current;
+    if (!request?.reset || request.cancelling) return;
+    void finishReset(request, request.reset, confirm);
+  }
+
+  async function finishReset(
+    request: Attempt,
+    prompt: ResetPrompt,
+    confirm: boolean,
+  ) {
+    request.cancelling = true;
+    setCancelling(true);
+    try {
+      const result = await resolveHistoryReset(prompt.rid, confirm);
+      if (operation.current !== request) return;
+      operation.current = null;
+      setWaiting(null);
+      setReset(undefined);
+      setCancelling(false);
+      if (result.status === "signed_in") {
+        onAccountChanged({
+          userId: result.user_id,
+          serverUrl: profile.serverUrl,
+          siteName: profile.siteName.trim(),
+        });
+      } else if (result.status === "superseded") {
+        if (!result.revocation_confirmed) setMessage(labels.resetRevoke);
+        if (result.user_id)
+          setSuperseded({
+            userId: result.user_id,
+            username: result.username,
+            warning: result.revocation_confirmed ? "" : labels.resetRevoke,
+          });
+      } else if (
+        result.status === "cancelled" &&
+        !confirm &&
+        request.login !== undefined
+      ) {
+        void start("password", request.login);
+      } else {
+        buttons.current?.querySelector<HTMLButtonElement>("button")?.focus();
+      }
+    } catch (error) {
+      if (operation.current !== request) return;
+      operation.current = null;
+      setWaiting(null);
+      setCancelling(false);
+      setReset(undefined);
+      const detail = explainSignInError(error, labels);
+      if (
+        request.login !== undefined &&
+        error &&
+        typeof error === "object" &&
+        "reason" in error &&
+        (error.reason === "verify" ||
+          error.reason === "keyring" ||
+          (!confirm && error.reason === "revoke"))
+      ) {
+        void start("password", request.login, detail);
+      } else {
+        setMessage(detail);
+      }
+    }
+  }
+
+  async function continueReset() {
+    if (!superseded || restoring.current) return;
+    const request = new AbortController();
+    restoring.current = request;
+    setCancelling(true);
+    try {
+      const current = await getDeviceLaunchContext();
+      if (request.signal.aborted) return;
+      if (
+        current.status === "ready" &&
+        current.serverUrl === profile.serverUrl &&
+        current.userId === superseded.userId
+      ) {
+        onAccountChanged({
+          serverUrl: current.serverUrl,
+          userId: current.userId,
+          siteName: profile.siteName.trim(),
+          restored: current,
+        });
+      } else {
+        setSuperseded(undefined);
+        setMessage(
+          [superseded.warning, labels.resetAccountChanged]
+            .filter(Boolean)
+            .join(" "),
+        );
+      }
+    } catch {
+      if (!request.signal.aborted)
+        setMessage(
+          [superseded.warning, labels.storage].filter(Boolean).join(" "),
+        );
+    } finally {
+      if (!request.signal.aborted) setCancelling(false);
+      restoring.current = null;
+    }
+  }
 
   async function cancel(request: Attempt) {
     request.cancelling = true;
@@ -169,14 +333,18 @@ export function SignInMethods({
     try {
       await request.dismiss(request.id);
     } catch {
-      if (operation.current === request) {
+      if (operation.current === request && !request.reset) {
         request.cancelling = false;
         setCancelling(false);
         setMessage(labels.unavailable);
       }
     }
   }
-  async function start(provider: Method) {
+  async function start(
+    provider: Method,
+    initialLogin?: string,
+    initialMessage?: string,
+  ) {
     if (operation.current) return;
     const request: Attempt = {
       cancelling: false,
@@ -206,6 +374,8 @@ export function SignInMethods({
             siteName: profile.siteName,
             language,
             loginLabel,
+            initialLogin,
+            initialMessage,
             appearance:
               preference === "dark" || preference === "light"
                 ? preference
@@ -220,11 +390,17 @@ export function SignInMethods({
           },
           started,
         );
+        if (operation.current === request) {
+          document.documentElement.toggleAttribute(
+            "data-keyboard-navigation",
+            outcome.keyboard_navigation,
+          );
+        }
+        if (outcome.status === "reset_required") {
+          presentReset(request, outcome.prompt, outcome.login);
+          return;
+        }
         if (operation.current !== request) return;
-        document.documentElement.toggleAttribute(
-          "data-keyboard-navigation",
-          outcome.keyboard_navigation,
-        );
         if (outcome.status !== "signed_in") {
           operation.current = null;
           if (outcome.status === "cancelled") {
@@ -242,6 +418,16 @@ export function SignInMethods({
         userId = await signInWithBrowser(profile.serverUrl, provider, started);
       }
     } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "kind" in error &&
+        error.kind === "reset_required" &&
+        "prompt" in error
+      ) {
+        presentReset(request, error.prompt as ResetPrompt);
+        return;
+      }
       if (operation.current !== request) return;
       operation.current = null;
       if (
@@ -252,14 +438,14 @@ export function SignInMethods({
       ) {
         onAccountChanged();
       } else {
-        const detail = explain(
+        const detail = explainSignInError(
           error,
           labels,
           provider === "password" ? text.passwordUnavailable : labels.exchange,
         );
         if (provider === "password") passwordButton.current?.focus();
-        setMessage(detail);
-        if (!detail)
+        setMessage([initialMessage, detail].filter(Boolean).join(" "));
+        if (!initialMessage && !detail)
           setCancelled({ provider, delivery: previousDelivery.current });
         setWaiting(null);
       }
@@ -279,12 +465,66 @@ export function SignInMethods({
     if (operation.current && !operation.current.cancelling)
       void cancel(operation.current);
   }
-  const back = waiting
-    ? { label: labels.cancel, activate: cancelCurrent }
-    : !link && onBack
-      ? { label: text.back, activate: onBack }
-      : undefined;
+  const back = reset
+    ? { label: text.back, activate: () => void decide(false) }
+    : superseded
+      ? undefined
+      : waiting
+        ? { label: labels.cancel, activate: cancelCurrent }
+        : !link && onBack
+          ? { label: text.back, activate: onBack }
+          : undefined;
   useWorkspaceBack(false, back?.activate ?? null);
+  const identity = (
+    <div
+      className={
+        link && !reset && !superseded
+          ? "entry-identity entry-link-identity"
+          : "entry-identity entry-link-identity entry-ordinary-identity"
+      }
+    >
+      <span className="entry-monogram" aria-hidden="true">
+        {Array.from(name)[0]}
+      </span>
+      <div>
+        <strong className="entry-link-server">{name}</strong>
+        <p
+          className="entry-address"
+          dir="ltr"
+          aria-description={profile.serverUrl}
+          data-tooltip={profile.serverUrl}
+        >
+          <svg
+            className="entry-link-lock"
+            viewBox="0 0 16 16"
+            aria-hidden="true"
+          >
+            <rect x="4" y="7" width="8" height="6" rx="1" />
+            <path d="M6 7V5a2 2 0 0 1 4 0v2" />
+          </svg>
+          {address.host}
+          <strong>{profile.serverUrl.slice(address.origin.length)}</strong>
+        </p>
+      </div>
+    </div>
+  );
+  if (reset || superseded) {
+    return (
+      <EntryWindow back={cancelling ? undefined : back}>
+        {identity}
+        <HistoryResetCard
+          key={reset?.rid ?? "superseded"}
+          language={language}
+          prompt={reset}
+          signedInUsername={superseded?.username ?? undefined}
+          warning={message}
+          busy={cancelling}
+          onDecide={decide}
+          onContinue={() => void continueReset()}
+        />
+      </EntryWindow>
+    );
+  }
   return (
     <EntryWindow
       notice={
@@ -308,37 +548,7 @@ export function SignInMethods({
       }
       back={back}
     >
-      <div
-        className={
-          link
-            ? "entry-identity entry-link-identity"
-            : "entry-identity entry-link-identity entry-ordinary-identity"
-        }
-      >
-        <span className="entry-monogram" aria-hidden="true">
-          {Array.from(name)[0]}
-        </span>
-        <div>
-          <strong className="entry-link-server">{name}</strong>
-          <p
-            className="entry-address"
-            dir="ltr"
-            aria-description={profile.serverUrl}
-            data-tooltip={profile.serverUrl}
-          >
-            <svg
-              className="entry-link-lock"
-              viewBox="0 0 16 16"
-              aria-hidden="true"
-            >
-              <rect x="4" y="7" width="8" height="6" rx="1" />
-              <path d="M6 7V5a2 2 0 0 1 4 0v2" />
-            </svg>
-            {address.host}
-            <strong>{profile.serverUrl.slice(address.origin.length)}</strong>
-          </p>
-        </div>
-      </div>
+      {identity}
       {waiting ? (
         <>
           <h1

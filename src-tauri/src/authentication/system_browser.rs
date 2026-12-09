@@ -68,22 +68,47 @@ impl BrowserSignIn {
         sessions: &AccountSessions,
         on_reserved: impl FnOnce(Uuid) -> Result<(), PresentationError>,
     ) -> Result<Account, SystemSignInError> {
-        let (_owner, receive) = begin(window, self.browser_url(), on_reserved)
+        let url = self.browser_url();
+        let (owner, receive) = reserve(window, on_reserved).map_err(SystemSignInError::Browser)?;
+        let handoff = tauri::async_runtime::spawn(self.receive_callback(sessions.clone(), receive));
+        if let Err(error) = open(window, owner.id, url).await {
+            PRESENTATION.deliver(owner.id, Err(error));
+        }
+        handoff
             .await
-            .map_err(SystemSignInError::Browser)?;
-        let result = receive
-            .await
-            .map_err(|_| SystemSignInError::Browser(PresentationError::Unavailable))?;
-        let callback = result.map_err(SystemSignInError::Browser)?;
-        self.complete(sessions, callback)
-            .await
-            .map_err(SystemSignInError::SignIn)
+            .map_err(|_| SystemSignInError::SignIn(SignInError::Interrupted))?
+    }
+
+    // Register the consumer before the platform is allowed to deliver a grant.
+    pub(crate) fn receive_callback(
+        self,
+        sessions: AccountSessions,
+        receive: oneshot::Receiver<Returned>,
+    ) -> impl Future<Output = Result<Account, SystemSignInError>> + Send + 'static {
+        let action = async move {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let received = tokio::select! {
+                biased;
+                received = receive => received,
+                _ = super::history_reset::exiting() => return Err(SystemSignInError::Browser(PresentationError::Cancelled)),
+            };
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let received = receive.await;
+            let callback = received
+                .unwrap_or(Err(PresentationError::Unavailable))
+                .map_err(SystemSignInError::Browser)?;
+            self.complete(&sessions, callback)
+                .await
+                .map_err(SystemSignInError::SignIn)
+        };
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let action = super::history_reset::track(action);
+        action
     }
 }
 
-async fn begin<R: Runtime>(
+fn reserve<R: Runtime>(
     window: &WebviewWindow<R>,
-    url: reqwest::Url,
     on_reserved: impl FnOnce(Uuid) -> Result<(), PresentationError>,
 ) -> Result<(Owner<R>, oneshot::Receiver<Returned>), PresentationError> {
     use tauri::Manager;
@@ -93,7 +118,20 @@ async fn begin<R: Runtime>(
         id,
     };
     on_reserved(id)?;
-    open(window, id, url).await?;
+    Ok((owner, receive))
+}
+
+#[cfg(all(
+    feature = "webview-check",
+    any(target_os = "android", target_os = "macos")
+))]
+async fn begin<R: Runtime>(
+    window: &WebviewWindow<R>,
+    url: reqwest::Url,
+    on_reserved: impl FnOnce(Uuid) -> Result<(), PresentationError>,
+) -> Result<(Owner<R>, oneshot::Receiver<Returned>), PresentationError> {
+    let (owner, receive) = reserve(window, on_reserved)?;
+    open(window, owner.id, url).await?;
     Ok((owner, receive))
 }
 

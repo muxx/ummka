@@ -58,42 +58,55 @@ impl LinuxCredentialStore {
     fn save_login(
         &self,
         account: &Account,
+        history: super::LoginHistory,
         write: impl FnOnce(keyring::Destination<'_>, [u8; 16]) -> Result<(), CredentialError>,
     ) -> Result<[u8; 16], CredentialError> {
         let _writer = self.writer()?;
-        let ids = self.account_ids(account.installation())?;
-        allow_account(account, &ids)?;
+        let observe = || {
+            super::has_login_for_save(
+                &self.root,
+                account,
+                || self.account_ids(account.installation()),
+                || self.keyring.ensure_searchable(),
+            )
+        };
+        history.check(observe)?;
         let destination = self.keyring.destination(account)?;
         let previous = match &destination {
             keyring::Destination::Existing(item) => Some(item.get_secret()?),
             keyring::Destination::New(_) => None,
         };
-        let mut published = None;
-        let result = HistoryDatabase::publish_login(
-            &self.root,
-            account,
-            previous.is_some(),
-            |generation, had_owner| {
-                if !had_owner {
-                    self.purge_unowned_originals(account)?;
-                }
-                write(destination, generation)?;
-                published = Some(generation);
-                if had_owner {
-                    OriginalLocations::new(&self.root, &self.root, account)
-                        .retire_abandoned()
-                        .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
-                }
-                Ok(())
-            },
-        );
-        if result.is_err()
-            && let Some(generation) = published
-        {
-            self.keyring
-                .undo_write(account, generation, previous.as_deref())?;
+        if history.is_reset() && previous.is_some() {
+            return Err(CredentialError::SessionUnavailable);
         }
-        result
+        history.publish(&self.root, &self.root, account, || {
+            let mut published = None;
+            let result = HistoryDatabase::publish_login(
+                &self.root,
+                account,
+                previous.is_some(),
+                |generation, had_owner| {
+                    if !had_owner {
+                        self.purge_unowned_originals(account)?;
+                    }
+                    write(destination, generation)?;
+                    published = Some(generation);
+                    if had_owner {
+                        OriginalLocations::new(&self.root, &self.root, account)
+                            .retire_abandoned()
+                            .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
+                    }
+                    Ok(())
+                },
+            );
+            if result.is_err()
+                && let Some(generation) = published
+            {
+                self.keyring
+                    .undo_write(account, generation, previous.as_deref())?;
+            }
+            result
+        })
     }
 
     // Called with the profile writer held. Only a legacy item can establish an unbound SQLite owner.
@@ -203,12 +216,13 @@ impl LinuxCredentialStore {
 }
 
 impl CredentialStore for LinuxCredentialStore {
-    fn save(
+    fn persist(
         &self,
         account: &Account,
         token: &SessionToken,
+        history: super::LoginHistory,
     ) -> Result<Option<[u8; 16]>, CredentialError> {
-        let generation = self.save_login(account, |destination, generation| {
+        let generation = self.save_login(account, history, |destination, generation| {
             self.keyring.save(destination, account, token, generation)
         })?;
         Ok(Some(generation))

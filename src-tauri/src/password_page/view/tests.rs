@@ -247,6 +247,8 @@ fn maps_password_and_code_at_full_width_without_resizing() {
                 Presentation {
                     server_url: "https://chat.example.test/team".into(),
                     site_name: "Test".into(),
+                    initial_login: None,
+                    initial_message: None,
                     login_label: "Email or username".into(),
                     language: Language::En,
                     password_identifiers: ids,
