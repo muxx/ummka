@@ -35,7 +35,7 @@ export async function inviteTeamEmails(
       { signal },
     );
     if (reply.raw.status !== 200) {
-      await reply.raw.body?.cancel();
+      void reply.raw.body?.cancel().catch(() => {});
       return { kind: "unconfirmed" } as const;
     }
     const rows = await reply.value();

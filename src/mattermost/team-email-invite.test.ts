@@ -136,14 +136,29 @@ test.each([
   expect(fetchApi).toHaveBeenCalledOnce();
 });
 
-test("keeps invitation receipts unconfirmed on an unexpected success status", async () => {
+test("keeps an unexpected success status unconfirmed before middleware reads the body", async () => {
   const { api, fetchApi, signal } = account(
     [{ email: good, error: null }],
     201,
   );
-  await expect(inviteTeamEmails(api, teamId, [good], signal)).resolves.toEqual({
-    kind: "unconfirmed",
+  const capture = vi.fn<(response: Response) => void>();
+  const observed = api.withPostMiddleware(async ({ response }) => {
+    capture(response);
   });
+  const settled = vi.fn();
+  const invitation = inviteTeamEmails(observed, teamId, [good], signal).then(
+    settled,
+  );
+  await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
+  try {
+    await vi.waitFor(
+      () => expect(settled).toHaveBeenCalledWith({ kind: "unconfirmed" }),
+      { timeout: 1000 },
+    );
+  } finally {
+    await capture.mock.calls[0][0].text();
+    await invitation;
+  }
   expect(fetchApi).toHaveBeenCalledOnce();
 });
 
