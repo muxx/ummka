@@ -120,6 +120,7 @@ import {
 } from "./sidebar-corrections.ts";
 import { correctSinglePost } from "./single-post-correction.ts";
 import { readSource, snapshotSources } from "./sources.ts";
+import { correctTeamChannelSearch } from "./team-channel-search-correction.ts";
 import {
   correctTeamEmailInvite,
   correctTeamGuestInvite,
@@ -1742,6 +1743,11 @@ test("retains the catalog operations, security and transitive models", () => {
     if (source.operationId === "GetSidebarCategoriesForTeamForUser")
       expected = correctSidebarResponse(source);
     const id = String(source.operationId);
+    if (id === "SearchChannels")
+      expected = correctTeamChannelSearch(
+        source,
+        object(at(read("channels-12.1.0.yaml"), key), id),
+      );
     if (id === "PatchUser")
       expected = correctOwnProfilePatch(
         source,
@@ -3508,6 +3514,30 @@ test("preserves channel discoverability and rejects drift in either pinned schem
     );
   }
 });
+
+test("preserves legacy channel policy flags and the optional action map", () => {
+  for (const wire of [
+    { id: "sample" },
+    { id: "sample", policy_enforced: false },
+    { id: "sample", policy_enforced: true },
+    {
+      id: "sample",
+      policy_enforced: true,
+      policy_actions: { membership: true },
+    },
+    {
+      id: "sample",
+      policy_enforced: true,
+      policy_actions: { upload_file: true },
+    },
+  ]) {
+    const channel = ChannelFromJSON(wire);
+    assert.equal(channel.policyEnforced, wire.policy_enforced);
+    assert.deepEqual(channel.policyActions, wire.policy_actions);
+    assert.deepEqual(JSON.parse(JSON.stringify(ChannelToJSON(channel))), wire);
+  }
+});
+
 test("models the shared channel flag and detects its addition to either pinned source", () => {
   const path = ["components", "schemas", "Channel"];
   assert.deepEqual(at(contract, [...path, "properties", "shared"]), {
@@ -3583,6 +3613,11 @@ test("root-only and urgent counts survive generation, including zero and absent 
             shared: { type: "boolean", nullable: true },
             group_constrained: { type: "boolean", nullable: true },
             discoverable: { type: "boolean" },
+            policy_enforced: { type: "boolean" },
+            policy_actions: {
+              type: "object",
+              additionalProperties: { type: "boolean" },
+            },
           }
         : channelRoleFields),
     });

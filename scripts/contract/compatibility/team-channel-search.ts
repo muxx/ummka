@@ -3,7 +3,9 @@ import { availableDirectoryChannels } from "../../../src/channels/open-channel-d
 import { openDirectorySearch } from "../../../src/channels/open-directory-search.ts";
 import {
   readChannelDirectoryPage,
+  readGuestInviteChannelPolicies,
   searchChannelDirectory,
+  searchGuestInviteChannels,
 } from "../../../src/mattermost/channel-directory-page.ts";
 import { loadTeamDirectory } from "../../../src/mattermost/navigation-data.ts";
 import { changeOwnMembership } from "../../../src/mattermost/own-membership.ts";
@@ -71,6 +73,47 @@ export async function checkTeamChannelSearch(
     userId: "me",
   });
   assert.ok(!memberships.some((c) => c.id === open));
+  assert.equal(memberships.find((c) => c.id === own)?.policyEnforced, false);
+  async function searchPublic(term: string) {
+    const response = await api.searchChannelsRaw({
+      teamId: home,
+      searchChannelsRequest: { term },
+    });
+    assert.equal(response.raw.status, 200);
+    return response.value();
+  }
+  const publicMatches = await searchPublic("findable");
+  assert.deepEqual(
+    publicMatches.map((c) => c.id),
+    [open],
+  );
+  assert.equal(publicMatches[0].policyEnforced, false);
+  assert.equal(publicMatches[0].policyActions, undefined);
+  assert.deepEqual(await searchPublic("zzznomatches"), []);
+  console.log(
+    `Mattermost ${version} verified the guest channel search and channel policy fields.`,
+  );
+  const guestReadSignal = new AbortController().signal;
+  const guestPolicies = await readGuestInviteChannelPolicies(
+    api,
+    home,
+    guestReadSignal,
+  );
+  assert.equal(guestPolicies.get(own), false);
+  assert.ok(!guestPolicies.has(open));
+  const guestMatches = await searchGuestInviteChannels(
+    api,
+    home,
+    "  findable  ",
+    guestReadSignal,
+  );
+  assert.deepEqual(
+    guestMatches.map(({ id, membershipGoverned }) => [id, membershipGoverned]),
+    [[open, false]],
+  );
+  console.log(
+    `Mattermost ${version} verified signed guest channel policy and public search projections.`,
+  );
   // The search modifier lists joined conversations. The directory also offers
   // public channels the reader could join.
   const searchChannels = (teamId: string, name: string) =>

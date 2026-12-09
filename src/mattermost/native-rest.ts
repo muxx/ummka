@@ -108,7 +108,9 @@ import { readChannelBookmarks } from "./channel-bookmarks.ts";
 import {
   type DirectoryPageQuery,
   readChannelDirectoryPage,
+  readGuestInviteChannelPolicies,
   searchChannelDirectory,
+  searchGuestInviteChannels,
 } from "./channel-directory-page.ts";
 import { readEventReceipt } from "./channel-event-receipts.ts";
 import {
@@ -572,6 +574,21 @@ export async function openAccountRestConnection(
       () => withAbortSignals([signal, accountLifetime.signal], run),
       signal,
     );
+  }
+  function readGuestChannelCatalog<T>(
+    read: (active: AbortSignal) => Promise<T>,
+    signal?: AbortSignal,
+  ) {
+    return runAccountRequest(async (active) => {
+      try {
+        return await read(active);
+      } catch (error) {
+        if (error instanceof ResponseError && error !== active.reason)
+          await releaseErrorBody(error);
+        active.throwIfAborted();
+        throw error;
+      }
+    }, signal);
   }
   function readSearchSuggestions<T>(
     teamId: string,
@@ -3042,6 +3059,22 @@ export async function openAccountRestConnection(
     readChannelDirectoryPage(query: DirectoryPageQuery, signal?: AbortSignal) {
       return readWhileOpen(
         () => readChannelDirectoryPage(channels, query, signal),
+        signal,
+      );
+    },
+    readGuestInviteChannelPolicies(teamId: string, signal?: AbortSignal) {
+      return readGuestChannelCatalog(
+        (active) => readGuestInviteChannelPolicies(channels, teamId, active),
+        signal,
+      );
+    },
+    searchGuestInviteChannels(
+      teamId: string,
+      name: string,
+      signal?: AbortSignal,
+    ) {
+      return readGuestChannelCatalog(
+        (active) => searchGuestInviteChannels(channels, teamId, name, active),
         signal,
       );
     },
