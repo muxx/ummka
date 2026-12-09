@@ -76,8 +76,8 @@ export function readEventReceipt(
   signal: AbortSignal,
   headMode?: boolean,
 ) {
-  const results = new Set(rows.map((row) => published.get(row)));
-  if (!results.size || results.has(undefined)) return;
+  const results = rows.map((row) => published.get(row));
+  if (!rows.length || results.includes(undefined)) return;
   return (async (): Promise<Projection> => {
     signal.throwIfAborted();
     let cancel!: () => void;
@@ -88,7 +88,7 @@ export function readEventReceipt(
     try {
       const commits = await Promise.race([Promise.all(results), cancelled]);
       signal.throwIfAborted();
-      const wanted = new Set(rows.map((row) => row.postId));
+      const accepted = new Map(rows.map((row, i) => [row.postId, commits[i]]));
       const changes: Projection["changes"] = [];
       const refused: string[] = [],
         archived: string[] = [];
@@ -97,12 +97,18 @@ export function readEventReceipt(
         commits.every((c) => c?.head?.collapsed === headMode);
       const cutoff = Math.max(0, ...commits.map((c) => c?.head?.cutoff ?? 0));
       const channelDenied = commits.some((c) => c?.channelDenied);
-      for (const commit of commits) {
+      for (const commit of new Set(commits)) {
         if (!commit) throw Error("Missing channel event receipt");
-        changes.push(...commit.changes.filter((row) => wanted.has(row.id)));
-        refused.push(...(commit.refused ?? []).filter((id) => wanted.has(id)));
+        changes.push(
+          ...commit.changes.filter((row) => accepted.get(row.id) === commit),
+        );
+        refused.push(
+          ...(commit.refused ?? []).filter((id) => accepted.get(id) === commit),
+        );
         archived.push(
-          ...(commit.archived ?? []).filter((id) => wanted.has(id)),
+          ...(commit.archived ?? []).filter(
+            (id) => accepted.get(id) === commit,
+          ),
         );
       }
       return {

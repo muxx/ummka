@@ -440,3 +440,35 @@ test("an event-triggered fill retries only after the server's two-minute delay",
     vi.useRealTimers();
   }
 });
+
+test("the foreground receives each post only from its accepted journal revision", async () => {
+  const { created, lifetime } = fixture();
+  const { accountPostReceipts, readEventReceipt } = await import(
+    "./channel-event-receipts.ts"
+  );
+  const journal = accountPostReceipts();
+  const events = ["1", "2", "3"].map(created);
+  for (const receipt of journal.track(events)) receipt.revision = "1";
+  const result = readEventReceipt(events, lifetime.signal);
+  const updated = { ...events[2], kind: "edited" as const };
+  const [newer] = journal.track([updated]);
+  newer.revision = "2";
+  journal.commit(
+    events.map((e) => ({ ...e, revision: "1" })),
+    {
+      result: { kind: "applied" },
+      changes: [],
+      refused: events.map((e) => e.postId),
+    },
+  );
+  journal.commit([{ ...updated, revision: "2" }], {
+    result: { kind: "applied" },
+    changes: [],
+    archived: [updated.postId],
+  });
+  await expect(result).resolves.toMatchObject({
+    refused: events.slice(0, 2).map((e) => e.postId),
+    archived: [updated.postId],
+  });
+  lifetime.abort();
+});
