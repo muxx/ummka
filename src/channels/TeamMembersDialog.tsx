@@ -270,6 +270,7 @@ export function TeamMembersDialog({
           heading={heading}
           title={text.title}
           subtitle={name}
+          status={controls.headerStatus}
           close={{ label: text.close, run: close, compact: true }}
           dialog
         />

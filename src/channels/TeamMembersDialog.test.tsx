@@ -356,14 +356,19 @@ test("keeps removal independent of hidden roles and returns to the next roster r
   );
 });
 
-test("keeps a hidden removal read-only after refresh and roster reopen", async () => {
+test("retries a failed roster refresh and keeps a hidden removal read-only across reopen", async () => {
   const { api, change, check } = management({ roles: false });
   const { read, open } = show(false, api);
   const hidden = {
     members: [{ profile: vera, role: { kind: "hidden" } as const }],
     nextPage: null,
   };
-  read.mockResolvedValue(hidden);
+  read
+    .mockResolvedValueOnce(hidden)
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    )
+    .mockResolvedValue(hidden);
   change
     .mockResolvedValueOnce({ kind: "unconfirmed" })
     .mockResolvedValueOnce({ kind: "applied" });
@@ -390,9 +395,17 @@ test("keeps a hidden removal read-only after refresh and roster reopen", async (
     { teamId, userId: vera.id },
     expect.any(AbortSignal),
   );
+  const retryRefresh = await list.findByRole("button", { name: "Try again" });
+  expect(entry.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(entry);
+  expect(
+    screen.queryByRole("dialog", { name: "Remove from team?" }),
+  ).toBeNull();
+  fireEvent.click(retryRefresh);
   await waitFor(() =>
     expect(entry.getAttribute("aria-disabled")).not.toBe("true"),
   );
+  expect(read).toHaveBeenCalledTimes(3);
   fireEvent.click(entry);
   const resumed = within(
     screen.getByRole("dialog", { name: "Remove from team?" }),
