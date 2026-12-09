@@ -2540,6 +2540,37 @@ fn destination_departure_closes_sibling_threads_and_cutoff_drops_unconfirmed_nei
             let q:Query=serde_json::from_value(serde_json::json!({"teamId":team,"channelId":CHANNEL,"rootId":root,"collapsedThreads":true,"position":{"kind":"latest"},"limit":10})).unwrap();
             q.read(view)
         };
+        let up = view.begin_channel_load(CHANNEL)?;
+        let down = view.begin_channel_load(CHANNEL)?;
+        let half = |id, time, direction: &str, from| {
+            let mut half = batch(A, &[(id, time)], None);
+            half.source = serde_json::from_value(serde_json::json!({"kind":"thread","rootId":A,"page":{
+                "collapsed":true,"direction":direction,"fromCreateAt":from,"limit":60,"next":null}})).unwrap();
+            half
+        };
+        let earlier = half(B, 110, "up", 116);
+        let later = half(C, 120, "down", 115);
+        if denied_team.is_some() {
+            view.commit_channel_window(down, &later)?;
+            view.commit_channel_window(up, &earlier)?;
+        } else {
+            view.commit_channel_window(up, &earlier)?;
+            view.commit_channel_window(down, &later)?;
+        }
+        let unread:Query=serde_json::from_value(serde_json::json!({"teamId":team,"channelId":CHANNEL,"rootId":A,"collapsedThreads":true,"position":{"kind":"unread","lastViewedAt":115},"limit":10})).unwrap();
+        let Slice::Ready {
+            replies,
+            up: Edge::End,
+            down: Edge::End,
+            ..
+        } = unread.read(&mut view)?
+        else {
+            panic!("expected both signed unread halves");
+        };
+        assert_eq!(
+            replies.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            [B, C]
+        );
         apply(&mut view, &batch(A, &[(D, 130), (C, 120), (B, 110)], None))?;
         apply(&mut view, &batch(E, &[], None))?;
         let q:Query=serde_json::from_value(serde_json::json!({"teamId":team,"channelId":CHANNEL,"rootId":A,"collapsedThreads":true,"position":{"kind":"unread","lastViewedAt":115},"limit":1})).unwrap();
@@ -2650,7 +2681,33 @@ fn destination_departure_closes_sibling_threads_and_cutoff_drops_unconfirmed_nei
                 panic!("exposed a refused reply cursor");
             };
             assert!(replies.is_empty());
+            drop(offline);
+            let mut restarted = AccountHistory::open(dir.path(), &owner)?;
+            for position in [
+                serde_json::json!({"kind":"around","postId":F}),
+                serde_json::json!({"kind":"before","cursor":{"id":F,"createAt":130}}),
+                serde_json::json!({"kind":"after","cursor":{"id":F,"createAt":130}}),
+            ] {
+                let query:Query=serde_json::from_value(serde_json::json!({"teamId":team,"channelId":CHANNEL,"rootId":E,"collapsedThreads":true,"position":position,"limit":2})).unwrap();
+                assert!(matches!(
+                    query.read(&mut restarted)?,
+                    Slice::Unavailable { .. }
+                ));
+            }
+            offline = restarted;
         }
+        let leave = offline.begin_cached_post_observation(A.into())?;
+        let rejoin = offline.begin_cached_post_observation(E.into())?;
+        offline.observe_destination(
+            leave,
+            CHANNEL.into(),
+            denied_team.is_some(),
+            denied_team.map(|t| (t.into(), false)),
+        )?;
+        assert!(matches!(
+            offline.observe_destination(rejoin, CHANNEL.into(), true, Some((team.into(), true)))?,
+            CachedPostRead::Uncached
+        ));
     }
     Ok(())
 }

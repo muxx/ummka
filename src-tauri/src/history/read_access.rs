@@ -49,14 +49,23 @@ pub(super) fn set_membership(
     channel: &str,
     member: bool,
 ) -> rusqlite::Result<()> {
+    set_membership_at(tx, channel, member, None)
+}
+
+pub(super) fn set_membership_at(
+    tx: &Transaction<'_>,
+    channel: &str,
+    member: bool,
+    observed: Option<i64>,
+) -> rusqlite::Result<()> {
     tx.execute(
                 "UPDATE channel_membership_change SET observed_member=?2 WHERE channel_id=?1 AND pending IS NOT NULL",
                 params![channel, member],
             )?;
     if member {
-        super::departure::restore_membership(tx, channel)?;
+        super::departure::restore_membership(tx, channel, observed)?;
     } else {
-        let order = super::posts::advance_membership_revision(tx, channel)?;
+        let order = super::posts::advance_membership_at(tx, channel, observed)?;
         // Record the event separately from completion of a local leave.
         // Only a channel with a confirmed team can be reopened by a move.
         tx.execute(

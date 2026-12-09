@@ -251,11 +251,16 @@ pub(super) fn record(
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    if old.iter().any(|entry| entry.3 > observation) {
+    // Opposite unread halves meet at a synthetic timestamp without sharing
+    // any message. Either can commit first and both prove their own side.
+    if old.iter().any(|(_, lo, hi, stamp, _)| {
+        *stamp > observation && !(hi == &page_lo && hi.id == "~" || lo == &page_hi && lo.id == "~")
+    }) {
         return Ok(());
     }
     let mut joined = Vec::new();
-    for (id, lo, hi, _, shared) in old {
+    let mut newest = observation;
+    for (id, lo, hi, stamp, shared) in old {
         if shared || hi == page_lo || lo == page_hi {
             let mut proven_lo = lo;
             let mut proven_hi = hi;
@@ -276,6 +281,7 @@ pub(super) fn record(
             }
             lower = lower.min(proven_lo);
             upper = upper.max(proven_hi);
+            newest = newest.max(stamp);
             joined.push(id);
         } else {
             // Withdraw the obsolete end claim. Keep the confirmed members
@@ -308,15 +314,7 @@ pub(super) fn record(
             tx.execute("DELETE FROM thread_window WHERE id=?1", [id])?;
         }
     }
-    let window = insert(
-        tx,
-        channel,
-        root,
-        bounds.collapsed,
-        &lower,
-        &upper,
-        observation,
-    )?;
+    let window = insert(tx, channel, root, bounds.collapsed, &lower, &upper, newest)?;
     for id in joined {
         // Replace the observed part. The request anchor itself was excluded
         // by the server, so retain that member when a page extends its edge.

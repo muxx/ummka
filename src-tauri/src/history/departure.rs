@@ -40,7 +40,11 @@ pub(super) fn is_departed(tx: &Transaction<'_>, channel: &str) -> rusqlite::Resu
 
 /// Retire server operations from before the join. Only a completed local
 /// departure has an empty editor revision to renew after purging drafts.
-pub(super) fn restore_membership(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<()> {
+pub(super) fn restore_membership(
+    tx: &Transaction<'_>,
+    channel: &str,
+    observed: Option<i64>,
+) -> rusqlite::Result<()> {
     let restricted = tx.execute(
         "DELETE FROM permalink_restriction WHERE channel_id=?1 AND post_id=''",
         [channel],
@@ -52,7 +56,7 @@ pub(super) fn restore_membership(tx: &Transaction<'_>, channel: &str) -> rusqlit
         [channel],
     )?;
     if restored != 0 || restricted {
-        posts::advance_membership_revision(tx, channel)?;
+        posts::advance_membership_at(tx, channel, observed)?;
     }
     Ok(())
 }
@@ -170,7 +174,7 @@ impl AccountHistory {
                 return Ok(false);
             };
             if member {
-                restore_membership(tx, channel)?;
+                restore_membership(tx, channel, None)?;
                 if was_departed {
                     tx.execute(INVALIDATE_SIDEBAR, params![team, false, channel])?;
                 }

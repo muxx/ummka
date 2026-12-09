@@ -2630,29 +2630,32 @@ export async function openAccountRestConnection(
           }
         } catch (error) {
           if (!retired && !signal?.aborted && deniesPost(error)) {
-            await historyChanges.publishAfterCommit(async () => {
-              const result = await invoke<PostEventWrite>(
-                "store_channel_history_changes",
-                {
-                  rid,
-                  load,
-                  changes: [],
-                  archived: [rootId],
-                },
-              );
-              if (
-                result.kind === "superseded" ||
-                !result.archived?.includes(rootId)
-              ) {
-                if (error instanceof ResponseError)
-                  await error.response.body?.cancel().catch(() => {});
-                throw new PostObservationSuperseded();
-              }
-              historyChanges.notifyAccess(channelId, signal, {
-                kind: "unavailable",
-                postId: rootId,
+            try {
+              await historyChanges.publishAfterCommit(async () => {
+                const result = await invoke<PostEventWrite>(
+                  "store_channel_history_changes",
+                  {
+                    rid,
+                    load,
+                    changes: [],
+                    archived: [rootId],
+                  },
+                );
+                if (
+                  result.kind === "superseded" ||
+                  !result.archived?.includes(rootId)
+                ) {
+                  throw new PostObservationSuperseded();
+                }
+                historyChanges.notifyAccess(channelId, signal, {
+                  kind: "unavailable",
+                  postId: rootId,
+                });
               });
-            });
+            } catch (replacement) {
+              if (error instanceof ResponseError) await releaseErrorBody(error);
+              throw replacement;
+            }
           } else await historyWriter.cancel(load);
           throw error;
         }

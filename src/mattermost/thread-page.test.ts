@@ -684,3 +684,36 @@ test("superseding a destination refusal releases its native response stream", as
     await reader.close();
   }
 });
+
+test("replacing a signed thread refusal with a failed SQLite write releases the response", async () => {
+  const cancel = vi.fn();
+  const failed = Error("SQLite commit failed");
+  vi.spyOn(PostsApi.prototype, "getPostThread").mockRejectedValue(
+    new ResponseError(
+      new Response(new ReadableStream({ cancel }), { status: 403 }),
+    ),
+  );
+  vi.mocked(invoke).mockImplementation(async (op) => {
+    switch (op) {
+      case "open_rest_connection":
+      case "begin_channel_history_load":
+        return 7;
+      case "store_channel_history_changes":
+        throw failed;
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error("Unexpected native call " + op);
+    }
+  });
+  const reader = await openAccountRestConnection(
+    "https://refusal.fixture.test",
+    "m".repeat(26),
+  );
+  try {
+    await expect(reader.readThreadPage(request)).rejects.toBe(failed);
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally {
+    await reader.close();
+  }
+});

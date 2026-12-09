@@ -44,13 +44,16 @@ const SELECTED: &str = "SELECT team_id FROM joined_team WHERE selected = 1";
 const HAS_TEAM: &str = "SELECT EXISTS(SELECT 1 FROM joined_team WHERE team_id = ?1)";
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
-fn record_team_departure(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Result<()> {
+fn record_team_departure(
+    tx: &rusqlite::Transaction,
+    team: &str,
+    order: i64,
+) -> rusqlite::Result<()> {
     // A sidebar started before departure must not publish after the account rejoins.
     tx.execute(
         "UPDATE sidebar_team SET pending=NULL WHERE team_id=?1",
         [team],
     )?;
-    let order = super::posts::reserve_observation(tx)?;
     tx.execute(
         "INSERT INTO permalink_team_departure(team_id,observation) VALUES(?1,?2)
                  ON CONFLICT(team_id) DO UPDATE SET observation=excluded.observation",
@@ -107,7 +110,15 @@ pub(super) fn document_team_access(
 }
 
 pub(super) fn remove_departed_team(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Result<()> {
-    record_team_departure(tx, team)?;
+    remove_departed_team_at(tx, team, super::posts::reserve_observation(tx)?)
+}
+
+pub(super) fn remove_departed_team_at(
+    tx: &rusqlite::Transaction,
+    team: &str,
+    order: i64,
+) -> rusqlite::Result<()> {
+    record_team_departure(tx, team, order)?;
     tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1", [])?;
     tx.execute("DELETE FROM joined_team WHERE team_id=?1", [team])?;
     Ok(())
@@ -236,7 +247,7 @@ impl AccountHistory {
             for team in previous.query_map([], |row| row.get::<_, String>(0))? {
                 let team = team?;
                 if !ids.contains(&team) {
-                    record_team_departure(tx, &team)?;
+                    record_team_departure(tx, &team, super::posts::reserve_observation(tx)?)?;
                 }
             }
             tx.execute("DELETE FROM joined_team", [])?;

@@ -1495,7 +1495,7 @@ const ROSTER_OBSERVATION: &str = "CREATE TABLE history_roster_observation(owner 
 const THREAD_WINDOW: &str = include_str!("migrations/0088_thread_window.sql");
 const THREAD_MEMBER: &str = include_str!("migrations/0088_thread_window_member.sql");
 const THREAD_INVALIDATION: &str = include_str!("migrations/0088_thread_window_invalidation.sql");
-const THREAD_LOWER: &str = "CREATE INDEX thread_window_lower ON thread_window(channel_id,root_id,collapsed,lower_time,lower_id)";
+const THREAD_LOWER: &str = "CREATE INDEX thread_window_lower ON thread_window(root_id,channel_id,collapsed,lower_time,lower_id)";
 const THREAD_UPPER: &str = "CREATE INDEX thread_window_upper ON thread_window(channel_id,root_id,collapsed,upper_time,upper_id)";
 const THREAD_MEMBER_ORDER: &str =
     "CREATE INDEX thread_member_order ON thread_window_member(window_id,created,post_id)";

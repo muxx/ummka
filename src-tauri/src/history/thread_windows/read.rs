@@ -200,6 +200,19 @@ impl Query {
                 reason: Denial::Root,
             });
         }
+        let target = match &self.position {
+            Position::Around { post_id } if post_id != root => Some(post_id),
+            Position::Before { cursor } | Position::After { cursor } => Some(&cursor.id),
+            _ => None,
+        };
+        if let Some(id) = target
+            && (posts::channel_post_revoked(tx, channel, id, Some(root))?
+                || read_access::known_hidden(tx, id)?)
+        {
+            return Ok(Slice::Unavailable {
+                reason: Denial::Reply,
+            });
+        }
         let member = |id: &str| {
             tx.prepare_cached(&select_window(BY_MEMBER))?
                 .query_row(params![channel, root, self.collapsed_threads, id], window)
@@ -393,6 +406,7 @@ mod tests {
                 (select_window(UNREAD), "thread_window_"),
                 (select_members(false, false), "thread_member_order"),
                 (posts::THREAD_BODIES.to_string(), "PRIMARY KEY (id=?)"),
+                ("DELETE FROM history_post WHERE id=?1".to_string(),"thread_window_lower (root_id=?)"),
             ] {
                 let mut stmt = tx.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
                 let mut rows = stmt.raw_query();

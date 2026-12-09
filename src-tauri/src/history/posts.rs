@@ -704,10 +704,17 @@ pub(super) fn advance_deletion_revision(
     tx: &Transaction<'_>,
     channel: &str,
 ) -> rusqlite::Result<i64> {
-    let observation = reserve_observation(tx)?;
+    record_deletion_revision(tx, channel, reserve_observation(tx)?)
+}
+
+fn record_deletion_revision(
+    tx: &Transaction<'_>,
+    channel: &str,
+    observation: i64,
+) -> rusqlite::Result<i64> {
     tx.execute(
         "INSERT INTO history_channel_deletion (channel_id, revision, observation) VALUES (?1, 1, ?2)
-         ON CONFLICT(channel_id) DO UPDATE SET revision = revision + 1, observation=excluded.observation",
+         ON CONFLICT(channel_id) DO UPDATE SET revision = revision + 1, observation=max(coalesce(history_channel_deletion.observation,0),excluded.observation)",
         params![channel, observation],
     )?;
     Ok(observation)
@@ -829,7 +836,18 @@ pub(super) fn advance_membership_revision(
     tx: &Transaction<'_>,
     channel: &str,
 ) -> rusqlite::Result<i64> {
-    let order = advance_deletion_revision(tx, channel)?;
+    advance_membership_at(tx, channel, None)
+}
+
+pub(super) fn advance_membership_at(
+    tx: &Transaction<'_>,
+    channel: &str,
+    observed: Option<i64>,
+) -> rusqlite::Result<i64> {
+    let order = match observed {
+        Some(order) => record_deletion_revision(tx, channel, order)?,
+        None => advance_deletion_revision(tx, channel)?,
+    };
     tx.prepare_cached(
         "INSERT INTO channel_membership_revision(channel_id,observation) VALUES(?1,?2)
          ON CONFLICT(channel_id) DO UPDATE SET observation=excluded.observation",
@@ -1113,10 +1131,10 @@ impl AccountHistory {
             proof.execute(params!["channel",channel,order,channel_joined])?;
             if let Some((id,joined))=&team {
                 proof.execute(params!["team",id,order,joined])?;
-                if !joined {super::directory::remove_departed_team(tx,id)?;}
+                if !joined {super::directory::remove_departed_team_at(tx,id,order)?;}
             }
             if !channel_joined || team.as_ref().is_none_or(|(_, joined)| *joined) {
-                super::read_access::set_membership(tx, &channel, channel_joined)?;
+                super::read_access::set_membership_at(tx, &channel, channel_joined, Some(order))?;
             }
             if !channel_joined || team.is_some_and(|(_,joined)|!joined) {
                 Ok(CachedPostRead::Archived{channel_id:Some(channel)})
