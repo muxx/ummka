@@ -733,6 +733,35 @@ test("keeps enabled email invitations available when member search is policy-man
   expect(account.searchTeamMemberCandidates).toHaveBeenCalledOnce();
 });
 
+test("checks only pending members and preserves a selected email", async () => {
+  const { open, account } = show();
+  account.addTeamMembers.mockResolvedValueOnce({ kind: "unconfirmed" });
+  account.readTeamInviteMemberships.mockResolvedValueOnce(new Set([anna.id]));
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  const invite = dialog.getByRole("button", { name: "Invite" });
+  fireEvent.click(invite);
+  const check = await dialog.findByRole("button", { name: "Check" });
+  fireEvent.change(search, { target: { value: "lin@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  check.focus();
+  fireEvent.click(check);
+  await dialog.findByRole("checkbox", { name: /Anna.*In the team/ });
+  expect(
+    dialog.getByRole<HTMLInputElement>("checkbox", { name: /lin@example/ })
+      .checked,
+  ).toBe(true);
+  expect(account.readTeamInviteMemberships).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    [anna.id],
+    expect.any(AbortSignal),
+  );
+  expect(account.inviteTeamEmails).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(invite);
+});
+
 test("warns before resending an unconfirmed email and clears it on a fresh opening", async () => {
   const { open, account, report } = show();
   const address = "lin@example.test";

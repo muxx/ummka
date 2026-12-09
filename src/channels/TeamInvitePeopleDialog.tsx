@@ -483,7 +483,10 @@ export function TeamInvitePeopleDialog({
         !pending.size &&
         document.activeElement === checkButton.current
       ) {
-        const target = remaining.size ? addButton.current : heading.current;
+        const target =
+          remaining.size || (canSend && pickedEmails.size)
+            ? addButton.current
+            : heading.current;
         target?.focus({ preventScroll: true });
       }
       setOutcomes(next);
@@ -722,34 +725,33 @@ export function TeamInvitePeopleDialog({
               {controls.headerStatus}
             </div>
           )}
-          {online &&
-            [...emails].map((email) => {
-              const outcome = mailResults.get(email);
-              const picked = pickedEmails.has(email);
-              return (
-                <label key={email} className="recipient-picker__row">
-                  <input
-                    type="checkbox"
-                    checked={picked}
-                    disabled={
-                      Boolean(working) ||
-                      !online ||
-                      outcome === "sent" ||
-                      (!picked && (!canSend || atLimit))
-                    }
-                    onChange={(event) => pickEmail(email, event.target.checked)}
-                  />
-                  <span className="recipient-picker__avatar" aria-hidden="true">
-                    ✉
-                  </span>
-                  <span className="recipient-picker__person">
-                    <bdi>{email}</bdi>
-                    <small>{emailText.email}</small>
-                    {outcome && <small>{emailText[outcome]}</small>}
-                  </span>
-                </label>
-              );
-            })}
+          {[...emails].map((email) => {
+            const outcome = mailResults.get(email);
+            const picked = pickedEmails.has(email);
+            return (
+              <label key={email} className="recipient-picker__row">
+                <input
+                  type="checkbox"
+                  checked={picked}
+                  disabled={
+                    Boolean(working) ||
+                    !online ||
+                    outcome === "sent" ||
+                    (!picked && (!canSend || atLimit))
+                  }
+                  onChange={(event) => pickEmail(email, event.target.checked)}
+                />
+                <span className="recipient-picker__avatar" aria-hidden="true">
+                  ✉
+                </span>
+                <span className="recipient-picker__person">
+                  <bdi>{email}</bdi>
+                  <small>{emailText.email}</small>
+                  {outcome && <small>{emailText[outcome]}</small>}
+                </span>
+              </label>
+            );
+          })}
           {canAdd && online && controls.top}
           {[...rows].map(([userId, profile]) => {
             const person = teammateName(profile, nameFormat);
