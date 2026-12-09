@@ -1,5 +1,4 @@
 .sidebar-conversation-row {
-  --sidebar-conversation-weight: 430;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -41,7 +40,7 @@
   background: var(--navigation-hover);
   color: var(--on-navigation);
   font-size: 0.56rem;
-  font-weight: var(--sidebar-conversation-weight);
+  font-weight: var(--sidebar-conversation-weight, 430);
 }
 .sidebar-conversation-row[aria-current="page"]
   .sidebar-conversation-row__initial {
@@ -54,7 +53,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.83rem;
-  font-weight: var(--sidebar-conversation-weight);
+  font-weight: var(--sidebar-conversation-weight, 400);
+}
+.sidebar-conversation-row:not(
+    [aria-current="page"],
+    [data-unread],
+    [data-picked]
+  )
+  .sidebar-conversation-row__label {
+  color: var(--navigation-muted);
 }
 .sidebar-conversation-row__count {
   flex: none;
