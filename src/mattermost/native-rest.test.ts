@@ -2791,6 +2791,7 @@ test("opens a native account by installation and user ID", async () => {
     "openRecentMentions",
     "openRecipientConversation",
     "patchOwnProfileFields",
+    "patchTeamAccess",
     "patchTeamChannel",
     "patchTeamProfile",
     "prepareDesktopPost",
@@ -2879,6 +2880,7 @@ test("opens a native account by installation and user ID", async () => {
     "readStoredScheduledPosts",
     "readStoredSyncedDrafts",
     "readSyncedDrafts",
+    "readTeamAccess",
     "readTeamDirectory",
     "readTeamIconVersion",
     "readTeamImage",
@@ -6521,6 +6523,69 @@ test("the signed account rotates an invite once and preserves uncertain outcomes
       expect(options).toEqual({ signal: expect.any(AbortSignal) });
     }
   } finally {
+    write.mockRestore();
+    await account.close();
+  }
+});
+
+test("the signed account writes only changed access fields, including an explicit empty domain list", async () => {
+  const teamId = "t".repeat(26);
+  ipc.mockResolvedValueOnce(45);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/install",
+    "u".repeat(26),
+  );
+  const original = { allowOpenInvite: false, allowedDomains: "example.test" };
+  const current = {
+    ...original,
+    id: teamId,
+    deleteAt: 0,
+    groupConstrained: true,
+  };
+  const read = vi
+    .spyOn(TeamsApi.prototype, "getTeam")
+    .mockResolvedValue(current);
+  const write = vi.spyOn(TeamsApi.prototype, "patchTeamRaw").mockResolvedValue({
+    raw: new Response(null),
+    async value() {
+      return current;
+    },
+  });
+  try {
+    await expect(account.readTeamAccess(teamId)).resolves.toEqual({
+      ...original,
+      groupConstrained: true,
+    });
+    await expect(
+      account.patchTeamAccess(teamId, original, original),
+    ).resolves.toEqual({ kind: "unchanged" });
+    expect(write).not.toHaveBeenCalled();
+    await expect(
+      account.patchTeamAccess(teamId, original, {
+        ...original,
+        allowedDomains: "",
+      }),
+    ).resolves.toEqual({ kind: "applied" });
+    await expect(
+      account.patchTeamAccess(teamId, original, {
+        ...original,
+        allowOpenInvite: true,
+      }),
+    ).resolves.toEqual({ kind: "applied" });
+    expect(write.mock.calls.map(([request]) => request)).toEqual([
+      { teamId, patchTeamRequest: { allowedDomains: "" } },
+      { teamId, patchTeamRequest: { allowOpenInvite: true } },
+    ]);
+    await expect(
+      account.patchTeamAccess(teamId, original, original, AbortSignal.abort()),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledExactlyOnceWith(
+      { teamId },
+      { signal: expect.any(AbortSignal) },
+    );
+  } finally {
+    read.mockRestore();
     write.mockRestore();
     await account.close();
   }

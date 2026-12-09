@@ -1,0 +1,96 @@
+import { ResponseError, type TeamsApi } from "../../vendor/mattermost/index.js";
+import { releaseErrorBody } from "./account-directory-error.ts";
+import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import { mutationFailure } from "./mutation-error.ts";
+
+export type TeamAccessSettings = {
+  allowOpenInvite: boolean;
+  allowedDomains: string;
+  groupConstrained: boolean;
+};
+export type TeamAccessDraft = Pick<
+  TeamAccessSettings,
+  "allowOpenInvite" | "allowedDomains"
+>;
+
+export async function readTeamAccess(
+  teams: TeamsApi,
+  teamId: string,
+  signal: AbortSignal,
+): Promise<TeamAccessSettings | null> {
+  signal.throwIfAborted();
+  if (!isMattermostId(teamId))
+    throw new TypeError("Invalid Mattermost team ID.");
+  try {
+    const team = await teams.getTeam({ teamId }, { signal });
+    signal.throwIfAborted();
+    if (
+      team?.id !== teamId ||
+      !isMattermostTime(team.deleteAt, 0) ||
+      typeof team.allowOpenInvite !== "boolean" ||
+      (team.allowedDomains != null &&
+        typeof team.allowedDomains !== "string") ||
+      (team.groupConstrained != null &&
+        typeof team.groupConstrained !== "boolean")
+    )
+      throw new TypeError("Unexpected Mattermost team access settings.");
+    return team.deleteAt > 0
+      ? null
+      : {
+          allowOpenInvite: team.allowOpenInvite,
+          allowedDomains: team.allowedDomains ?? "",
+          groupConstrained: team.groupConstrained === true,
+        };
+  } catch (error) {
+    if (error instanceof ResponseError) void releaseErrorBody(error);
+    signal.throwIfAborted();
+    throw error;
+  }
+}
+
+export async function patchTeamAccess(
+  teams: TeamsApi,
+  teamId: string,
+  original: TeamAccessDraft,
+  draft: TeamAccessDraft,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const { allowedDomains, allowOpenInvite } = draft;
+  if (
+    !isMattermostId(teamId) ||
+    typeof allowOpenInvite !== "boolean" ||
+    typeof allowedDomains !== "string" ||
+    typeof original.allowOpenInvite !== "boolean" ||
+    typeof original.allowedDomains !== "string"
+  )
+    throw new TypeError("Invalid Mattermost team access changes.");
+  const changes = {
+    ...(allowedDomains !== original.allowedDomains && { allowedDomains }),
+    // Sending an unchanged false regenerates the invite code on Mattermost.
+    ...(allowOpenInvite !== original.allowOpenInvite && { allowOpenInvite }),
+  };
+  if (!Object.keys(changes).length) return { kind: "unchanged" } as const;
+  try {
+    const result = await teams.patchTeamRaw(
+      { teamId, patchTeamRequest: changes },
+      { signal },
+    );
+    if (result.raw.status !== 200) {
+      await result.raw.body?.cancel();
+      return { kind: "unconfirmed" } as const;
+    }
+    const team = await result.value();
+    signal.throwIfAborted();
+    return team?.id === teamId
+      ? ({ kind: "applied" } as const)
+      : ({ kind: "unconfirmed" } as const);
+  } catch (error) {
+    signal.throwIfAborted();
+    const failure = await mutationFailure(error);
+    signal.throwIfAborted();
+    return failure.kind === "refused" && failure.refusal.status !== 403
+      ? ({ kind: "unconfirmed" } as const)
+      : failure;
+  }
+}
