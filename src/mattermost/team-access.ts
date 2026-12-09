@@ -7,6 +7,7 @@ export type TeamAccessSettings = {
   allowOpenInvite: boolean;
   allowedDomains: string;
   groupConstrained: boolean;
+  policyEnforced: boolean;
 };
 export type TeamAccessDraft = Pick<
   TeamAccessSettings,
@@ -31,7 +32,9 @@ export async function readTeamAccess(
       (team.allowedDomains != null &&
         typeof team.allowedDomains !== "string") ||
       (team.groupConstrained != null &&
-        typeof team.groupConstrained !== "boolean")
+        typeof team.groupConstrained !== "boolean") ||
+      (team.policyEnforced !== undefined &&
+        typeof team.policyEnforced !== "boolean")
     )
       throw new TypeError("Unexpected Mattermost team access settings.");
     return team.deleteAt > 0
@@ -40,6 +43,7 @@ export async function readTeamAccess(
           allowOpenInvite: team.allowOpenInvite,
           allowedDomains: team.allowedDomains ?? "",
           groupConstrained: team.groupConstrained === true,
+          policyEnforced: team.policyEnforced === true,
         };
   } catch (error) {
     if (error instanceof ResponseError) void releaseErrorBody(error);

@@ -6544,7 +6544,8 @@ test("the signed account writes only changed access fields, including an explici
   };
   const read = vi
     .spyOn(TeamsApi.prototype, "getTeam")
-    .mockResolvedValue(current);
+    .mockResolvedValueOnce(current)
+    .mockResolvedValueOnce({ ...current, policyEnforced: true });
   const write = vi.spyOn(TeamsApi.prototype, "patchTeamRaw").mockResolvedValue({
     raw: new Response(null),
     async value() {
@@ -6555,6 +6556,12 @@ test("the signed account writes only changed access fields, including an explici
     await expect(account.readTeamAccess(teamId)).resolves.toEqual({
       ...original,
       groupConstrained: true,
+      policyEnforced: false,
+    });
+    await expect(account.readTeamAccess(teamId)).resolves.toEqual({
+      ...original,
+      groupConstrained: true,
+      policyEnforced: true,
     });
     await expect(
       account.patchTeamAccess(teamId, original, original),
@@ -6580,10 +6587,10 @@ test("the signed account writes only changed access fields, including an explici
       account.patchTeamAccess(teamId, original, original, AbortSignal.abort()),
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(write).toHaveBeenCalledTimes(2);
-    expect(read).toHaveBeenCalledExactlyOnceWith(
-      { teamId },
-      { signal: expect.any(AbortSignal) },
-    );
+    expect(read.mock.calls).toEqual([
+      [{ teamId }, { signal: expect.any(AbortSignal) }],
+      [{ teamId }, { signal: expect.any(AbortSignal) }],
+    ]);
   } finally {
     read.mockRestore();
     write.mockRestore();
