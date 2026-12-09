@@ -345,10 +345,49 @@ test("a missing membership stays pending while another user is added", async () 
   expect(
     dialog.getByRole<HTMLInputElement>("checkbox", { name: /Anna/ }).disabled,
   ).toBe(true);
+  expect(
+    dialog.getByText("Unconfirmed: 1").closest('[role="status"]')?.textContent,
+  ).toBe("Added to the team: 1. Unconfirmed: 1");
   expect(account.addTeamMembers.mock.calls.map(([, ids]) => ids)).toEqual([
     [anna.id],
     [mark.id],
   ]);
+});
+
+test("the live result announces a later refusal with the unresolved count", async () => {
+  const { open, account } = show();
+  account.addTeamMembers
+    .mockResolvedValueOnce({ kind: "unconfirmed" })
+    .mockResolvedValueOnce({
+      kind: "results",
+      results: new Map([
+        [
+          mark.id,
+          {
+            kind: "refused",
+            refusal: { status: 400, code: "fixture.refused", message: null },
+          },
+        ],
+      ]),
+    });
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  const add = dialog.getByRole("button", { name: "Add" });
+  fireEvent.click(add);
+  await dialog.findByText("Unconfirmed: 1");
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
+  add.focus();
+  fireEvent.click(add);
+  await dialog.findByRole("checkbox", { name: /Mark.*Couldn’t add/ });
+  const liveResult = dialog
+    .getByText("Unconfirmed: 1")
+    .closest('[role="status"]');
+  expect(liveResult?.textContent).toBe(
+    "Added: 0. Couldn’t add: 1. Unconfirmed: 1",
+  );
+  expect(liveResult?.getAttribute("aria-atomic")).toBe("true");
+  expect(document.activeElement).toBe(add);
 });
 
 test("an abandoned refused batch cannot clear an unrelated unresolved invitation", async () => {
