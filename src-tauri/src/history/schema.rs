@@ -1370,6 +1370,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: THREAD_WINDOW_OBJECTS,
     },
+    // Format 89 adds clickToReply to the strict workspace settings JSON.
+    Migration {
+        statements: &[],
+        objects: THREAD_WINDOW_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");

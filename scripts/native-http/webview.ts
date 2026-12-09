@@ -5055,6 +5055,12 @@ export function webviewServers(
       );
       if (platform === "macos")
         expected.push(
+          ...Array.from({ length: 2 }, () => [
+            "click-to-reply-setting-write",
+            "browser-entry-users/me/preferences",
+            "browser-entry-users/me/teams",
+            "browser-entry-users/me/teams/members",
+          ]).flat(),
           "window",
           "browser-action-confirmed",
           "browser-action-confirmed",

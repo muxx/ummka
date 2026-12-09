@@ -189,7 +189,7 @@ export type WorkspaceFixtureState = {
   customCategoryDrag?: boolean;
   townFavorite?: boolean;
   checkedOwnPresence?: boolean;
-  postPresence?: string;
+  display?: Record<string, string>;
   accountNotifications?: Record<string, string>;
   ownProfileActive?: boolean;
   customStatusActive?: boolean;
@@ -570,7 +570,7 @@ export async function respondToWorkspace(
     (req.method === "PUT" ||
       visible.selfOpenedAt ||
       visible.groupOpenedAt ||
-      visible.postPresence !== undefined)
+      visible.display !== undefined)
   ) {
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
     assert.equal(req.headers.cookie, undefined);
@@ -593,18 +593,28 @@ export async function respondToWorkspace(
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
       const rows = JSON.parse(Buffer.concat(chunks).toString());
-      if (rows[0]?.name === "availability_status_on_posts") {
+      const name = rows[0]?.name;
+      if (
+        name === "availability_status_on_posts" ||
+        name === "click_to_reply"
+      ) {
         assert.match(rows[0].value, /^(true|false)$/u);
         assert.deepEqual(rows, [
           {
             user_id: member,
             category: "display_settings",
-            name: "availability_status_on_posts",
+            name,
             value: rows[0].value,
           },
         ]);
-        visible.postPresence = rows[0].value;
-        return json({ status: "OK" }, "post-presence-setting-write");
+        visible.display ??= {};
+        visible.display[name] = rows[0].value;
+        return json(
+          { status: "OK" },
+          name === "click_to_reply"
+            ? "click-to-reply-setting-write"
+            : "post-presence-setting-write",
+        );
       }
       const stamp = rows[1]?.value;
       assert.equal(typeof stamp, "string");
@@ -635,16 +645,12 @@ export async function respondToWorkspace(
         ...(visible.groupOpenedAt
           ? ownRows(systemGroup.id, visible.groupOpenedAt)
           : []),
-        ...(visible.postPresence === undefined
-          ? []
-          : [
-              {
-                user_id: member,
-                category: "display_settings",
-                name: "availability_status_on_posts",
-                value: visible.postPresence,
-              },
-            ]),
+        ...Object.entries(visible.display ?? {}).map(([name, value]) => ({
+          user_id: member,
+          category: "display_settings",
+          name,
+          value,
+        })),
         ...groupPreferences,
       ],
       "browser-entry-users/me/preferences",
@@ -1567,7 +1573,8 @@ export async function respondToWorkspace(
             (peerRead && id === postPresencePeer),
         ),
       );
-      if (peerRead) assert.notEqual(visible.postPresence, "false");
+      if (peerRead)
+        assert.notEqual(visible.display?.availability_status_on_posts, "false");
       const checking =
         body.includes(member) &&
         visible?.ownPresence === "away" &&

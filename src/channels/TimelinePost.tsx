@@ -13,7 +13,10 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import type { ActivePostAttempt } from "../mattermost/post-activity.ts";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import type { TimelineMessage } from "./conversation-rows.ts";
-import { useAccountHourCycle } from "./display-preferences.ts";
+import {
+  DisplayPreferences,
+  useAccountHourCycle,
+} from "./display-preferences.ts";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import {
   OwnPostInlineEditor,
@@ -302,6 +305,7 @@ export function TimelinePost({
 }) {
   const text = copy[locale];
   const search = useContext(SearchPostHighlight);
+  const clickToReply = useContext(DisplayPreferences)?.clickToReply;
   const actionScope = useContext(PostActionScope);
   const own = useContext(OwnPublishedPost);
   const reactionScope = useContext(PublishedReactions);
@@ -430,7 +434,9 @@ export function TimelinePost({
       ? () => onOpenThread(post)
       : undefined;
   const quotable = !post.outgoing && !system && post.type !== "burn_on_read";
-  const bodyOpensThread = Boolean(onOpenThread && quotable);
+  const bodyOpensThread = Boolean(
+    onOpenThread && quotable && (isMobile || clickToReply !== false),
+  );
   const target = actionScope?.quoteDrafts?.[surface];
   const quoteDraft =
     quotable &&
