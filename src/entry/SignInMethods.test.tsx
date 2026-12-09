@@ -70,58 +70,65 @@ test("renders sign-in methods on WebViews without Intl.ListFormat", () => {
     Object.create(Intl, { ListFormat: { value: undefined } }),
   );
   mount();
-  expect(screen.getByRole("button", { name: "GitLab" })).toBeDefined();
+  expect(screen.getByText("GitLab")).toBeDefined();
 });
-test("opens a server-advertised provider and rereads the account after success", async () => {
-  signIn.mockResolvedValue("a".repeat(26));
-  mount();
-  fireEvent.click(screen.getByRole("button", { name: "GitLab" }));
-  expect(signIn).toHaveBeenCalledWith(
-    profile.serverUrl,
-    "gitlab",
-    expect.any(Function),
-  );
-  await waitFor(() =>
-    expect(changed).toHaveBeenCalledExactlyOnceWith({
-      serverUrl: profile.serverUrl,
-      siteName: profile.siteName,
-      userId: "a".repeat(26),
-    }),
-  );
-});
-test("cancels once after receiving the native request ID and restores keyboard focus", async () => {
-  let reject!: (reason: unknown) => void;
-  signIn.mockImplementation(
-    () =>
-      new Promise((_, fail) => {
-        reject = fail;
+const browser = test.skipIf(targetPlatform === "linux");
+browser(
+  "opens a server-advertised provider and rereads the account after success",
+  async () => {
+    signIn.mockResolvedValue("a".repeat(26));
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "GitLab" }));
+    expect(signIn).toHaveBeenCalledWith(
+      profile.serverUrl,
+      "gitlab",
+      expect.any(Function),
+    );
+    await waitFor(() =>
+      expect(changed).toHaveBeenCalledExactlyOnceWith({
+        serverUrl: profile.serverUrl,
+        siteName: profile.siteName,
+        userId: "a".repeat(26),
       }),
-  );
-  mount();
-  fireEvent.click(screen.getByRole("button", { name: "Google" }));
-  const heading = screen.getByRole("heading", {
-    name: "Continue in your browser",
-  });
-  expect(document.activeElement).toBe(heading);
-  expect(screen.getByText(tooltipText(profile.serverUrl)).textContent).toBe(
-    "chat.example.test/work",
-  );
-  const button = screen
-    .getAllByRole("button", { name: "Cancel sign-in" })
-    .at(-1);
-  if (!button) throw Error("Missing cancel control");
-  fireEvent.click(button);
-  fireEvent.click(button);
-  expect(cancel).not.toHaveBeenCalled();
-  await act(async () => signIn.mock.calls[0][2]("second-request"));
-  expect(cancel.mock.calls).toEqual([["second-request"]]);
-  await act(async () => reject({ kind: "browser", cause: "cancelled" }));
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Google" }),
-  );
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-test.each([
+    );
+  },
+);
+browser(
+  "cancels once after receiving the native request ID and restores keyboard focus",
+  async () => {
+    let reject!: (reason: unknown) => void;
+    signIn.mockImplementation(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Google" }));
+    const heading = screen.getByRole("heading", {
+      name: "Continue in your browser",
+    });
+    expect(document.activeElement).toBe(heading);
+    expect(screen.getByText(tooltipText(profile.serverUrl)).textContent).toBe(
+      "chat.example.test/work",
+    );
+    const button = screen
+      .getAllByRole("button", { name: "Cancel sign-in" })
+      .at(-1);
+    if (!button) throw Error("Missing cancel control");
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(cancel).not.toHaveBeenCalled();
+    await act(async () => signIn.mock.calls[0][2]("second-request"));
+    expect(cancel.mock.calls).toEqual([["second-request"]]);
+    await act(async () => reject({ kind: "browser", cause: "cancelled" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Google" }),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+browser.each([
   [{ kind: "browser", cause: "unsupported" }, "supports secure sign-in"],
   [{ kind: "browser", cause: "unavailable" }, "open the system browser"],
   [{ kind: "browser", cause: "busy" }, "in progress"],
@@ -147,30 +154,33 @@ test.each([
   expect(alert.textContent).not.toContain("private diagnostic");
   expect(changed).not.toHaveBeenCalled();
 });
-test("a different device selection returns to current context", async () => {
+browser("a different device selection returns to current context", async () => {
   signIn.mockRejectedValue({ kind: "selection_changed" });
   mount();
   fireEvent.click(screen.getByRole("button", { name: "GitLab" }));
   await waitFor(() => expect(changed).toHaveBeenCalledOnce());
 });
-test("closing the window before the native reservation cancels only the old dialog", async () => {
-  let finish!: (user: string) => void;
-  signIn.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const view = mount();
-  fireEvent.click(screen.getByRole("button", { name: "GitLab" }));
-  view.unmount();
-  await act(async () => {
-    signIn.mock.calls[0][2]("old-request");
-    finish("old-user");
-  });
-  expect(cancel.mock.calls).toEqual([["old-request"]]);
-  expect(changed).not.toHaveBeenCalled();
-});
+browser(
+  "closing the window before the native reservation cancels only the old dialog",
+  async () => {
+    let finish!: (user: string) => void;
+    signIn.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const view = mount();
+    fireEvent.click(screen.getByRole("button", { name: "GitLab" }));
+    view.unmount();
+    await act(async () => {
+      signIn.mock.calls[0][2]("old-request");
+      finish("old-user");
+    });
+    expect(cancel.mock.calls).toEqual([["old-request"]]);
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
 
 const linux = test.skipIf(targetPlatform !== "linux");
 const passwordProfile = {
@@ -178,6 +188,54 @@ const passwordProfile = {
   passwordIdentifiers: ["email", "username"] as ("email" | "username")[],
 };
 
+linux.each([false, true])(
+  "Linux explains browser-only sign-in before opening a provider (system link: %s)",
+  (fromLink) => {
+    const leave = vi.fn();
+    render(
+      <SignInMethods
+        profile={profile}
+        language="en"
+        onAccountChanged={changed}
+        onBack={leave}
+        link={fromLink ? { deliveryId: "example", dismiss: leave } : undefined}
+      />,
+    );
+    expect(
+      screen.getByText(/This server only allows browser sign-in/),
+    ).toBeDefined();
+    expect(
+      screen.getAllByText("Not yet available in Ummka for Linux"),
+    ).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /GitLab|Google/ })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1 }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: fromLink ? "Don’t open this link" : "Cancel",
+      }),
+    );
+    expect(leave).toHaveBeenCalledOnce();
+    expect(signIn).not.toHaveBeenCalled();
+  },
+);
+linux("Linux focuses password sign-in on a mixed-method server", () => {
+  render(
+    <SignInMethods
+      profile={{ ...profile, passwordIdentifiers: ["email"] }}
+      language="en"
+      onAccountChanged={changed}
+    />,
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Email" }),
+  );
+  expect(
+    screen.queryByText(/This server only allows browser sign-in/),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "GitLab" })).toBeNull();
+});
 linux(
   "Linux password method starts one native form and opens its saved account",
   async () => {

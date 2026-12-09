@@ -14,6 +14,11 @@ export const entryText = {
     linkCancelled: "The message will still open when you sign in.",
     declineLink: "Don’t open this link",
     browserMethod: "Opens the system browser",
+    linuxBrowserMethod: "Not yet available in Ummka for Linux",
+    linuxBrowserOnly:
+      "This server only allows browser sign-in. Ummka for Linux doesn’t support it yet.",
+    linkRequiresSignIn:
+      "To open this message, you need to sign in to the server.",
     gitlabSignIn: "Sign in with GitLab",
     browserHint:
       "Sign-in opens in your browser. Ummka doesn’t get your password.",
@@ -39,7 +44,7 @@ export const entryText = {
       username: "Username",
       ldap: "AD/LDAP username",
     },
-    passwordMethod: "Enter your password in this window",
+    passwordMethod: "Enter your password in this Ummka window",
     passwordCancelled: "Password sign-in canceled",
     passwordUnavailable: "Couldn’t open password sign-in. Try again.",
     guest: "Guest email link",
@@ -70,6 +75,10 @@ export const entryText = {
     linkCancelled: "Сообщение не открыто. Оно откроется, когда вы войдёте.",
     declineLink: "Не открывать ссылку",
     browserMethod: "Откроется системный браузер",
+    linuxBrowserMethod: "Пока недоступно в Ummka для Linux",
+    linuxBrowserOnly:
+      "Этот сервер разрешает вход только через браузер. Ummka для Linux пока его не поддерживает.",
+    linkRequiresSignIn: "Чтобы открыть сообщение, нужно войти на сервер.",
     gitlabSignIn: "Войти через GitLab",
     browserHint: "Вход откроется в браузере. Пароль Ummka не получает.",
     otherServer: "Другой сервер",
@@ -93,7 +102,7 @@ export const entryText = {
       username: "Имя пользователя",
       ldap: "Имя пользователя AD/LDAP",
     },
-    passwordMethod: "Пароль вводится в этом окне",
+    passwordMethod: "Пароль вводится в этом окне Ummka",
     passwordCancelled: "Вход по паролю отменён",
     passwordUnavailable: "Не удалось открыть форму пароля. Попробуйте ещё раз.",
     guest: "Ссылка на почту гостя",
