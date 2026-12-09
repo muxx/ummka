@@ -8,6 +8,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { hasDocumentPicker } from "../build-platform.ts";
+import type { TeamIconEditorAccount } from "./TeamIconEditor.tsx";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./workspace-dom.test-utils.ts";
@@ -16,7 +18,7 @@ const teamId = "t".repeat(26);
 const original = { displayName: "Winter", description: "Current description" };
 afterEach(cleanup);
 
-function show(menuName = original.displayName) {
+function show(icon?: TeamIconEditorAccount) {
   const account = {
     readTeamProfile: vi.fn<WorkspaceConnection["readTeamProfile"]>(),
     patchTeamProfile: vi.fn<WorkspaceConnection["patchTeamProfile"]>(),
@@ -32,7 +34,7 @@ function show(menuName = original.displayName) {
     account,
     opener,
     refresh,
-    open() {
+    open(menuName = original.displayName) {
       const view = render(
         <TeamProfileDialog
           account={account}
@@ -41,6 +43,7 @@ function show(menuName = original.displayName) {
           allowed
           online
           language="en"
+          icon={icon && { account: icon, name: original.displayName }}
           opener={opener}
           refresh={refresh}
           close={() => view.unmount()}
@@ -51,6 +54,50 @@ function show(menuName = original.displayName) {
     },
   };
 }
+
+test.skipIf(!hasDocumentPicker)(
+  "checks an unconfirmed icon upload without deleting the unsaved team name or sending again",
+  async () => {
+    const icon = {
+      lifetime: new AbortController().signal,
+      imageSources: { peek: vi.fn(), acquire: vi.fn() },
+      readTeamIconVersion: vi
+        .fn<WorkspaceConnection["readTeamIconVersion"]>()
+        .mockResolvedValue(1577934245000),
+      chooseTeamIcon: vi
+        .fn<WorkspaceConnection["chooseTeamIcon"]>()
+        .mockResolvedValue({ kind: "unconfirmed" }),
+      removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
+    };
+    const { account, open, refresh } = show(icon);
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    await waitFor(() => expect(name.readOnly).toBe(false));
+    fireEvent.change(name, { target: { value: "Snow" } });
+    const region = within(dialog.getByRole("region", { name: "Team icon" }));
+    fireEvent.click(region.getByRole("button", { name: "Choose image" }));
+    const check = await region.findByRole("button", { name: "Check" });
+    expect(document.activeElement).toBe(check);
+    expect(name.value).toBe("Snow");
+    expect(refresh).not.toHaveBeenCalled();
+    fireEvent.click(check);
+    await region.findByText("Showing the current team icon.");
+    expect(name.value).toBe("Snow");
+    expect(icon.chooseTeamIcon).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      expect.any(AbortSignal),
+    );
+    expect(icon.readTeamIconVersion).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      expect.any(AbortSignal),
+    );
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(account.patchTeamProfile).not.toHaveBeenCalled();
+  },
+);
 
 test("checks an uncertain save without repeating it and refreshes the team menu", async () => {
   const { account, open, opener, refresh } = show();
@@ -225,12 +272,12 @@ test("keeps the edited field when the server reports other values", async () => 
 test.each(["Winter", "Snow"])(
   "refreshes a stale menu name %s when Check observes a normalized rename",
   async (menuName) => {
-    const { account, open, refresh, opener } = show(menuName);
+    const { account, open, refresh, opener } = show();
     account.readTeamProfile
       .mockResolvedValueOnce(original)
       .mockResolvedValueOnce({ ...original, displayName: "Snow" });
     account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
-    const dialog = open();
+    const dialog = open(menuName);
     const save = await dialog.findByRole("button", { name: "Save" });
     const name = dialog.getByRole<HTMLInputElement>("textbox", {
       name: "Team name",

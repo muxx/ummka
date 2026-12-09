@@ -1,0 +1,176 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { hasDocumentPicker } from "../build-platform.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
+import { StableActionLabel } from "../controls/StableActionLabel.tsx";
+import type { EntryLanguage } from "../entry/language.ts";
+import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
+import { teamIconEditorCopy } from "./team-icon-editor-copy.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { workspaceFailure } from "./workspace-data.ts";
+
+export type TeamIconEditorAccount = TeamIconSource["account"] &
+  Pick<
+    WorkspaceConnection,
+    "readTeamIconVersion" | "chooseTeamIcon" | "removeTeamIcon"
+  >;
+type Action = "upload" | "removal";
+type Verification = { action: Action; applied: boolean };
+
+export function TeamIconEditor({
+  account,
+  teamId,
+  name,
+  version,
+  language,
+  online,
+  blocked,
+  refresh,
+  onWorking,
+  sessionIssue,
+}: {
+  account: TeamIconEditorAccount;
+  teamId: string;
+  name: string;
+  version?: number;
+  language: EntryLanguage;
+  online: boolean;
+  blocked: boolean;
+  refresh: (signal: AbortSignal) => Promise<boolean>;
+  onWorking: (working: boolean) => void;
+  sessionIssue: (issue: "session" | "unauthorized") => void;
+}) {
+  const text = teamIconEditorCopy[language];
+  const heading = useId();
+  const currentAction = useRef<AbortController | null>(null);
+  const primary = useRef<HTMLButtonElement>(null);
+  const remove = useRef<HTMLButtonElement>(null);
+  const [working, setWorking] = useState<Action | "checking">();
+  const [pending, setPending] = useState<Verification>();
+  const [status, setStatus] = useState("");
+  const disabled = !online || blocked || working !== undefined;
+
+  useEffect(() => () => currentAction.current?.abort(), []);
+
+  async function check(verification: Verification, signal: AbortSignal) {
+    try {
+      const latest = await account.readTeamIconVersion(teamId, signal);
+      signal.throwIfAborted();
+      if (latest === null || !(await refresh(signal))) return;
+      signal.throwIfAborted();
+      setPending(undefined);
+      setStatus(
+        latest === 0 && verification.action === "removal"
+          ? text.removed
+          : latest > 0 &&
+              verification.applied &&
+              verification.action === "upload"
+            ? text.updated
+            : text.current,
+      );
+    } catch (error) {
+      if (signal.aborted) return;
+      const failure = workspaceFailure(error, "network");
+      if (failure === "session" || failure === "unauthorized")
+        sessionIssue(failure);
+    }
+  }
+
+  async function work(
+    stage: Action | "checking",
+    task: (signal: AbortSignal) => Promise<void>,
+  ) {
+    if (disabled || currentAction.current) return;
+    const owner = new AbortController();
+    const { signal } = owner;
+    currentAction.current = owner;
+    setWorking(stage);
+    onWorking(true);
+    try {
+      await task(signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      const failure = workspaceFailure(error, "network");
+      if (failure === "session" || failure === "unauthorized")
+        sessionIssue(failure);
+      else setStatus(text.unavailable);
+    } finally {
+      if (currentAction.current === owner) currentAction.current = null;
+      if (!signal.aborted) {
+        setWorking(undefined);
+        onWorking(false);
+        (primary.current ?? remove.current)?.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function write(action: Action) {
+    return work(action, async (signal) => {
+      const result =
+        action === "upload"
+          ? await account.chooseTeamIcon(teamId, signal)
+          : await account.removeTeamIcon(teamId, signal);
+      signal.throwIfAborted();
+      switch (result.kind) {
+        case "applied":
+        case "unconfirmed": {
+          const verification = { action, applied: result.kind === "applied" };
+          setPending(verification);
+          setStatus(
+            verification.applied ? text.refreshFailed : text.unconfirmed,
+          );
+          if (verification.applied) await check(verification, signal);
+          break;
+        }
+        case "unauthorized":
+          sessionIssue("unauthorized");
+          break;
+        case "cancelled":
+          break;
+        default:
+          setStatus(text[result.kind]);
+      }
+    });
+  }
+
+  return (
+    <section className="team-icon-editor" aria-labelledby={heading}>
+      <h3 id={heading}>{text.heading}</h3>
+      <TeamSidebarIcon
+        name={name}
+        source={{ account, id: teamId, lastTeamIconUpdate: version, online }}
+      />
+      <div className="team-icon-editor__controls">
+        {(hasDocumentPicker || pending) && (
+          <button
+            ref={primary}
+            className="form-action"
+            type="button"
+            aria-disabled={disabled}
+            onKeyDown={(event) => guardButtonActivation(event, disabled)}
+            onClick={() =>
+              pending
+                ? void work("checking", (signal) => check(pending, signal))
+                : void write("upload")
+            }
+          >
+            <StableActionLabel labels={[text.choose, text.check]}>
+              {pending ? text.check : text.choose}
+            </StableActionLabel>
+          </button>
+        )}
+        <button
+          ref={remove}
+          className="form-action"
+          type="button"
+          disabled={disabled || !version || pending !== undefined}
+          onClick={() => void write("removal")}
+        >
+          {text.remove}
+        </button>
+      </div>
+      <p className="team-icon-editor__status" role="status">
+        {working ? text[working] : status}
+      </p>
+    </section>
+  );
+}

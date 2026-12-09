@@ -17,6 +17,10 @@ import {
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamProfilePatch } from "../mattermost/team-profile.ts";
+import {
+  TeamIconEditor,
+  type TeamIconEditorAccount,
+} from "./TeamIconEditor.tsx";
 import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -63,6 +67,7 @@ export function TeamProfileDialog({
   allowed,
   online,
   language,
+  icon,
   opener,
   refresh,
   close,
@@ -74,6 +79,7 @@ export function TeamProfileDialog({
   allowed: boolean;
   online: boolean;
   language: EntryLanguage;
+  icon?: { account: TeamIconEditorAccount; name: string; version?: number };
   opener: HTMLButtonElement;
   refresh: (signal: AbortSignal) => Promise<boolean>;
   close: () => void;
@@ -97,8 +103,9 @@ export function TeamProfileDialog({
   const [message, setMessage] = useState("");
   const [issue, setIssue] = useState<{ field: Field }>();
   const [unavailable, setUnavailable] = useState(false);
+  const [iconWorking, setIconWorking] = useState(false);
   const locked = !allowed || unavailable;
-  const blocked = locked || !online || working !== null;
+  const blocked = locked || !online || working !== null || iconWorking;
   const status = locked
     ? text.unavailable
     : working
@@ -178,7 +185,7 @@ export function TeamProfileDialog({
   }
 
   function dismiss() {
-    if (working === "saving" || working === "checking") return;
+    if (iconWorking || working === "saving" || working === "checking") return;
     request.current?.abort();
     finish();
   }
@@ -368,8 +375,10 @@ export function TeamProfileDialog({
     else void read();
   }
 
-  const frozen = blocked || Boolean(pending) || !editor;
-  const canDismiss = working !== "saving" && working !== "checking";
+  const frozen =
+    locked || !online || working !== null || Boolean(pending) || !editor;
+  const canDismiss =
+    !iconWorking && working !== "saving" && working !== "checking";
   const action = working
     ? text[working]
     : pending?.kind === "refresh"
@@ -419,6 +428,18 @@ export function TeamProfileDialog({
         }}
       >
         <div ref={fields} className="create-channel-fields">
+          {icon && (
+            <TeamIconEditor
+              {...icon}
+              teamId={teamId}
+              language={language}
+              online={online}
+              blocked={frozen}
+              refresh={refresh}
+              onWorking={setIconWorking}
+              sessionIssue={sessionIssue}
+            />
+          )}
           <div>
             <label>
               {text.name}

@@ -7005,6 +7005,11 @@ export function ChannelsWorkspace({
           allowed={canEditTeamProfile}
           language={language}
           online={online}
+          icon={{
+            account: connection,
+            name: teamName,
+            version: team.lastTeamIconUpdate,
+          }}
           opener={accountOverlay.opener}
           refresh={workspace.teamChoice.refresh}
           close={() => setAccountOverlay(null)}
