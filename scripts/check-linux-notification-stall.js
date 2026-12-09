@@ -10,6 +10,7 @@ const xml = `<node><interface name="${name}">
   </method>
   <method name="CloseNotification"><arg type="u" direction="in"/></method>
 </interface></node>`;
+const clickOnClose = ARGV[0] === "click";
 const stallProbe = ARGV[0] === "probe";
 let card = 0;
 let waiting = false;
@@ -32,7 +33,21 @@ const daemon = Gio.DBusExportedObject.wrapJSObject(xml, {
     return card;
   },
   CloseNotificationAsync([id], invocation) {
-    if (!stallProbe) {
+    if (clickOnClose) {
+      const conn = invocation.get_connection();
+      for (const [signal, value] of [
+        ["ActivationToken", "click-before-close"],
+        ["ActionInvoked", "default"],
+      ]) {
+        conn.emit_signal(
+          invocation.get_sender(),
+          "/org/freedesktop/Notifications",
+          name,
+          signal,
+          new GLib.Variant("(us)", [id, value]),
+        );
+      }
+    } else if (!stallProbe) {
       waiting = true;
       return;
     }

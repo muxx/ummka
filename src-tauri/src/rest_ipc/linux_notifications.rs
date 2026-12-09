@@ -91,6 +91,7 @@ impl Card {
 }
 
 struct Center {
+    signals: mpsc::Receiver<Job>,
     service: DesktopService,
     deliveries: Deliveries,
     receipts: Receipts,
@@ -290,6 +291,11 @@ impl Center {
             .collect::<FuturesUnordered<_>>();
         let mut result = Ok(());
         while let Some((owner, id, closed)) = pending.next().await {
+            // An action can precede the close reply on the same connection.
+            // Resolve it against this card before retiring its route.
+            if !self.service.probes.is_cancelled() {
+                self.dispatch_signals();
+            }
             match closed.and_then(|_| self.receipts.remove(&owner, id)) {
                 Ok(()) => {
                     self.cards.remove(&(owner, id));
@@ -383,19 +389,37 @@ fn bus_id(bus: &gio::DBusConnection) -> Result<String> {
     .ok_or("invalid_notification_bus")
 }
 
+fn listen_for_actions(
+    bus: &gio::DBusConnection,
+    deliveries: &Deliveries,
+    wake: mpsc::Sender<Job>,
+    open: impl Fn(Account, String, String) + Send + Sync + 'static,
+) -> mpsc::Receiver<Job> {
+    let (signals, pending) = mpsc::channel::<Job>();
+    let open = std::sync::Arc::new(open);
+    deliveries.listen(bus, move |owner, name, params, delivered| {
+        let open = open.clone();
+        let _ = signals.send(Box::new(move |center| {
+            if let Some((account, href, token)) = center.signal(owner, &name, params, delivered) {
+                open(account, href, token);
+            }
+        }));
+        let _ = wake.send(Box::new(Center::dispatch_signals));
+    });
+    pending
+}
+
 pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
     let (send, receive) = mpsc::channel::<Job>();
-    let signals = send.clone();
     let handle = app.clone();
     let deliveries = Deliveries::default();
-    deliveries.listen(&bus, move |owner, name, params, delivered| {
-        let app = handle.clone();
-        let _ = signals.send(Box::new(move |center| {
-            let Some((account, href, token)) = center.signal(owner, &name, params, delivered)
-            else {
-                return;
-            };
-            let handle = app.clone();
+    let signals = listen_for_actions(
+        &bus,
+        &deliveries,
+        send.clone(),
+        move |account, href, token| {
+            let handle = handle.clone();
+            let app = handle.clone();
             let _ = app.run_on_main_thread(move || {
                 crate::channels_links::open_notification(
                     &handle,
@@ -411,8 +435,8 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
                     },
                 );
             });
-        }));
-    });
+        },
+    );
     let changes = send.clone();
     bus.signal_subscribe(
         Some("org.freedesktop.DBus"),
@@ -459,6 +483,7 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
             return;
         };
         let mut center = Center {
+            signals,
             service: worker_service,
             deliveries,
             receipts,
@@ -475,6 +500,12 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
 }
 
 impl Center {
+    fn dispatch_signals(&mut self) {
+        while let Ok(signal) = self.signals.try_recv() {
+            signal(self);
+        }
+    }
+
     fn run(&mut self, jobs: mpsc::Receiver<Job>) {
         if self.withdraw_pending().is_err() {
             eprintln!("Could not withdraw all notifications from the previous process");
@@ -675,6 +706,45 @@ mod service_tests {
     }
 
     #[test]
+    #[ignore = "runs with an action before the close reply on a private bus"]
+    fn read_withdrawal_routes_the_click_that_preceded_its_reply() {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let receipts = Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap();
+        let deliveries = Deliveries::default();
+        let (wake, _jobs) = mpsc::channel();
+        let (open, opened) = mpsc::channel();
+        let signals = listen_for_actions(&bus, &deliveries, wake, move |account, href, token| {
+            open.send((account, href, token)).unwrap();
+        });
+        let mut center = Center {
+            signals,
+            deliveries,
+            receipts,
+            cards: BTreeMap::new(),
+            resources: PathBuf::new(),
+            service: DesktopService {
+                bus,
+                probes: gio::Cancellable::new(),
+            },
+        };
+        let account = Account::new("https://south.example", "eeeeeeeeeeeeeeeeeeeeeeeeee").unwrap();
+        assert!(center.post(account.clone(), notice()).unwrap());
+        let filter = serde_json::from_value(json!({
+            "server": account.installation(), "user": account.user_id(), "post": POST
+        }))
+        .unwrap();
+        center.clear(&filter).unwrap();
+        let (recipient, href, token) = opened.try_recv().unwrap();
+        assert!(recipient == account);
+        assert_eq!(href, notice().href(&account).unwrap());
+        assert_eq!(token, "click-before-close");
+        assert!(center.cards.is_empty());
+        assert!(center.receipts.pending().unwrap().is_empty());
+        assert!(opened.try_recv().is_err());
+    }
+
+    #[test]
     #[ignore = "runs with a stalled capability probe on a private bus"]
     fn quitting_cancels_the_probe_before_withdrawing_a_delivered_card() {
         during_stalled_request(Stall::ProbeAtQuit);
@@ -709,6 +779,7 @@ mod service_tests {
             probes: gio::Cancellable::new(),
         };
         let mut center = Center {
+            signals: mpsc::channel().1,
             service: service.clone(),
             receipts: Receipts::open(profile.path(), bus_id.clone()).unwrap(),
             cards: BTreeMap::new(),
@@ -806,6 +877,7 @@ mod service_tests {
         let profile = tempfile::tempdir().unwrap();
         let bus_id = bus_id(&bus).unwrap();
         let mut center = Center {
+            signals: mpsc::channel().1,
             service: DesktopService {
                 bus,
                 probes: gio::Cancellable::new(),
@@ -837,6 +909,7 @@ mod service_tests {
         let profile = tempfile::tempdir().unwrap();
         let receipts = Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap();
         let mut center = Center {
+            signals: mpsc::channel().1,
             service: DesktopService {
                 bus,
                 probes: gio::Cancellable::new(),
