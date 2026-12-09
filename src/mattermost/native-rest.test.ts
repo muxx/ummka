@@ -218,11 +218,12 @@ test.each(["membership", "invite link"] as const)(
   },
 );
 
-test("settled channel member reads and writes release their abort listeners on older WebViews", async () => {
+test("settled membership requests and guest channel reads release their abort listeners on older WebViews", async () => {
   const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
   Reflect.deleteProperty(AbortSignal, "any");
   installAbortSignalMethods();
   const channelId = "c".repeat(26);
+  const teamId = "t".repeat(26);
   const userId = "b".repeat(26);
   const address = { channelId, userId };
   const lookup = vi
@@ -237,6 +238,12 @@ test("settled channel member reads and writes release their abort listeners on o
       raw: Response.json({ status: "OK" }),
       value: async () => ({ status: "OK" }),
     });
+  const guestPolicies = vi
+    .spyOn(ChannelsApi.prototype, "getChannelsForTeamForUser")
+    .mockResolvedValue([]);
+  const guestSearch = vi
+    .spyOn(ChannelsApi.prototype, "searchChannels")
+    .mockResolvedValue([]);
   ipc.mockResolvedValueOnce(9);
   const account = await openAccountRestConnection(
     "https://chat.example.test/team",
@@ -255,6 +262,12 @@ test("settled channel member reads and writes release their abort listeners on o
       await expect(
         account.changeChannelMember(address, { kind: "remove" }, caller.signal),
       ).resolves.toEqual({ kind: "applied" });
+      await expect(
+        account.readGuestInviteChannelPolicies(teamId, caller.signal),
+      ).resolves.toEqual(new Map());
+      await expect(
+        account.searchGuestInviteChannels(teamId, "General", caller.signal),
+      ).resolves.toEqual([]);
     }
     expect(accountAdd.mock.calls.length).toBeGreaterThan(0);
     expect(accountRemove.mock.calls).toEqual(accountAdd.mock.calls);
@@ -263,17 +276,67 @@ test("settled channel member reads and writes release their abort listeners on o
     await expect(
       account.readChannelMemberState(address, caller.signal),
     ).rejects.toBe("caller closed");
+    await expect(
+      account.readGuestInviteChannelPolicies(teamId, caller.signal),
+    ).rejects.toBe("caller closed");
+    await expect(
+      account.searchGuestInviteChannels(teamId, "General", caller.signal),
+    ).rejects.toBe("caller closed");
+    expect(guestPolicies).toHaveBeenCalledTimes(4);
+    expect(guestSearch).toHaveBeenCalledTimes(4);
     expect(lookup).toHaveBeenCalledTimes(4);
     expect(removeMember).toHaveBeenCalledTimes(4);
   } finally {
     lookup.mockRestore();
     removeMember.mockRestore();
+    guestPolicies.mockRestore();
+    guestSearch.mockRestore();
     if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
     else Reflect.deleteProperty(AbortSignal, "any");
     ipc.mockResolvedValueOnce(undefined);
     await account.close();
   }
 });
+
+test.each(["policies", "search"] as const)(
+  "releases the native guest channel %s response after a refusal",
+  async (kind) => {
+    const teamId = "t".repeat(26);
+    ipc.mockImplementation(async (command) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 9;
+        case "prepare_rest_request":
+          return 27;
+        case "send_rest_request":
+          return { status: 403, headers: [], hasBody: true };
+        case "cancel_rest_request":
+        case "close_rest_connection":
+          return;
+        default:
+          throw new Error(command);
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/team",
+      "a".repeat(26),
+    );
+    try {
+      const { signal } = new AbortController();
+      const read =
+        kind === "policies"
+          ? account.readGuestInviteChannelPolicies(teamId, signal)
+          : account.searchGuestInviteChannels(teamId, "General", signal);
+      await expect(read).rejects.toMatchObject({ response: { status: 403 } });
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: 9,
+        exchange: 27,
+      });
+    } finally {
+      await account.close();
+    }
+  },
+);
 
 test.each(["scope", "page", "search"] as const)(
   "releases the native candidate response after a denied %s request",
@@ -2719,6 +2782,7 @@ test("opens a native account by installation and user ID", async () => {
     "readFollowedThreadTotals",
     "readFollowedThreads",
     "readGroupLinkDestination",
+    "readGuestInviteChannelPolicies",
     "readJoinedTeams",
     "readKnownConversationVisibility",
     "readLatestChannelPostId",
@@ -2821,6 +2885,7 @@ test("opens a native account by installation and user ID", async () => {
       : []),
     "searchChannelDirectory",
     "searchCustomEmoji",
+    "searchGuestInviteChannels",
     "searchMentionGroups",
     "searchTeamMemberCandidates",
     "selectJoinedTeam",
