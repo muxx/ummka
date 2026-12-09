@@ -1032,7 +1032,7 @@ fn check_plans(view: &mut AccountHistory) -> Result<(), HistoryError> {
         let mut remove = tx.prepare(&format!("EXPLAIN QUERY PLAN {REMOVE}"))?;
         let steps = remove.query_map([CHANNEL, ROOT], |r| r.get::<_, String>(3))?
             .collect::<Result<Vec<_>, _>>()?.join(" ");
-        assert!(steps.contains("USING PRIMARY KEY") && steps.contains("history_post_replies") && !steps.contains("SCAN history_post"), "{steps}");
+        assert!(steps.contains("USING PRIMARY KEY") && (steps.contains("history_post_replies") || steps.contains("history_reply_order (channel_id=? AND root_id=?)")) && !steps.contains("SCAN history_post"), "{steps}");
         Ok(())
     })
 }

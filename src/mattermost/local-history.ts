@@ -29,6 +29,35 @@ export type ChannelWindowQuery = ChannelScope &
       }
   );
 
+type ThreadCursor = { id: string; createAt: number };
+export type ThreadWindowQuery = ChannelScope & {
+  teamId: string;
+  rootId: string;
+  limit: number;
+  position:
+    | { kind: "latest" }
+    | { kind: "around"; postId: string }
+    | { kind: "unread"; lastViewedAt: number }
+    | { kind: "before" | "after"; cursor: ThreadCursor };
+};
+type ThreadWindowEdge =
+  | { kind: "end" | "restricted" }
+  | { kind: "remote" | "local"; cursor: ThreadCursor }
+  | { kind: "time"; fromCreateAt: number };
+export type LocalThreadWindow =
+  | { kind: "missing" }
+  | {
+      kind: "unavailable";
+      reason: "team" | "channel" | "deleted" | "root" | "reply";
+    }
+  | {
+      kind: "ready";
+      root: LocalPost;
+      replies: LocalPost[];
+      up: ThreadWindowEdge;
+      down: ThreadWindowEdge;
+    };
+
 type Edge = { kind: "end" | "unknown" } | { kind: "more"; postId: string };
 
 export type LocalPost = Omit<Saved, "kind"> & {

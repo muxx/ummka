@@ -1550,7 +1550,12 @@ fn migrated_observer_leave_reopens_only_after_a_new_destination_request() {
             &account(),
         ),
     };
-    teams(&mut old, &[TEAM, OTHER]);
+    // Seed the format-82 roster with the columns present before migration.
+    old.write(|tx| {
+        tx.execute("INSERT INTO team_directory(owner,published) VALUES(1,1)",[])?;
+        tx.execute("INSERT INTO joined_team(position,team_id,name,display_name) VALUES(0,?1,?1,?1),(1,?2,?2,?2)",params![TEAM,OTHER])?;
+        Ok(())
+    }).unwrap();
     save(&mut old, TEAM, &rows);
     let previous = old.begin_sidebar_load(OTHER).unwrap().unwrap();
     old.write(|tx| {
@@ -1681,7 +1686,7 @@ fn destination_membership_after_a_completed_leave_restores_the_moved_channel() {
         .unwrap();
     db.set_permalink_membership(channel, false).unwrap();
     let removed = "pppppppppppppppppppppppppp";
-    db.revoke_deleted_bodies(&[(channel.clone(), removed.into())])
+    db.revoke_deleted_bodies(&[(channel.clone(), removed.into(), true)])
         .unwrap();
     assert!(db.finish_channel_membership_update(&leave, false).unwrap());
     save(&mut db, TEAM, &data);

@@ -31,6 +31,7 @@ pub struct TeamDirectory {
 
 /// Held by the calling connection. Another refresh, even in another process, supersedes it.
 pub struct TeamDirectoryLoad {
+    observation: i64,
     owner: HistoryOwner,
     id: [u8; 16],
     visibility_epoch: i64,
@@ -43,17 +44,28 @@ const SELECTED: &str = "SELECT team_id FROM joined_team WHERE selected = 1";
 const HAS_TEAM: &str = "SELECT EXISTS(SELECT 1 FROM joined_team WHERE team_id = ?1)";
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
-fn record_team_departure(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Result<()> {
+fn record_team_departure(
+    tx: &rusqlite::Transaction,
+    team: &str,
+    order: i64,
+) -> rusqlite::Result<()> {
     // A sidebar started before departure must not publish after the account rejoins.
     tx.execute(
         "UPDATE sidebar_team SET pending=NULL WHERE team_id=?1",
         [team],
     )?;
-    let order = super::posts::reserve_observation(tx)?;
     tx.execute(
         "INSERT INTO permalink_team_departure(team_id,observation) VALUES(?1,?2)
-                 ON CONFLICT(team_id) DO UPDATE SET observation=excluded.observation",
+                 ON CONFLICT(team_id) DO UPDATE SET observation=max(observation,excluded.observation)",
         params![team, order],
+    )?;
+    tx.execute(
+        "DELETE FROM thread_window WHERE channel_id IN (
+            SELECT channel_id FROM channel_team_observation WHERE team_id=?1
+            UNION SELECT s.channel_id FROM sidebar_channel s WHERE s.team_id=?1 AND s.kind IN ('O','P')
+              AND NOT EXISTS(SELECT 1 FROM channel_team_observation c WHERE c.channel_id=s.channel_id)
+        )",
+        [team],
     )?;
     Ok(())
 }
@@ -98,13 +110,28 @@ pub(super) fn document_team_access(
     }
 }
 
+pub(super) fn remove_departed_team(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Result<()> {
+    // This event is observed now and supersedes every already dispatched roster.
+    tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1", [])?;
+    remove_departed_team_at(tx, team, super::posts::reserve_observation(tx)?)
+}
+
+pub(super) fn remove_departed_team_at(
+    tx: &rusqlite::Transaction,
+    team: &str,
+    order: i64,
+) -> rusqlite::Result<()> {
+    // The destination proof orders a signed refusal against pending rosters
+    // when they publish, including a newer roster that confirms rejoining.
+    record_team_departure(tx, team, order)?;
+    tx.execute("DELETE FROM joined_team WHERE team_id=?1", [team])?;
+    Ok(())
+}
+
 impl AccountHistory {
     pub(crate) fn remove_departed_team(&mut self, team: &str) -> Result<Vec<String>, HistoryError> {
         self.write(|tx| {
-            record_team_departure(tx, team)?;
-            // A roster requested before the departure cannot reauthorize cached quotes.
-            tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1", [])?;
-            tx.execute("DELETE FROM joined_team WHERE team_id=?1", [team])?;
+            remove_departed_team(tx, team)?;
             let mut query = tx.prepare_cached("SELECT name FROM joined_team")?;
             query.query_map([], |row| row.get(0))?.collect()
         })
@@ -146,7 +173,7 @@ impl AccountHistory {
     }
 
     pub fn begin_team_directory_load(&mut self) -> Result<TeamDirectoryLoad, HistoryError> {
-        let (id, visibility_epoch, composer_revision) = self.write(|tx| {
+        let (id, visibility_epoch, composer_revision, observation) = self.write(|tx| {
             let id = tx.query_row(
                 "INSERT INTO team_directory(owner, pending) VALUES (1, randomblob(16))
                  ON CONFLICT(owner) DO UPDATE SET pending = excluded.pending RETURNING pending",
@@ -157,9 +184,11 @@ impl AccountHistory {
                 id,
                 visibility::visibility_epoch(tx)?,
                 composer_preferences::next_revision(tx)?,
+                super::posts::reserve_observation(tx)?,
             ))
         })?;
         Ok(TeamDirectoryLoad {
+            observation,
             owner: self.owner.clone(),
             id,
             visibility_epoch,
@@ -193,6 +222,21 @@ impl AccountHistory {
             return Err(HistoryError::InvalidDirectory);
         }
         self.write(|tx| {
+            // The roster is one snapshot. A newer signed point can disprove
+            // membership of one team without supplying a new full directory.
+            let mut newer = tx.prepare_cached(
+                "SELECT id,joined FROM history_destination_proof WHERE scope='team' AND observation>?1",
+            )?;
+            let proof = newer.query_map([load.observation], |row| {
+                Ok((row.get::<_,String>(0)?, row.get::<_,bool>(1)?))
+            })?;
+            for row in proof {
+                let (team, joined) = row?;
+                if ids.contains(&team) != joined {
+                    tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1 AND pending=?1", [&load.id])?;
+                    return Ok(false);
+                }
+            }
             let changed = tx.execute(
                 "UPDATE team_directory SET pending = NULL, published = 1 WHERE owner = 1 AND pending = ?1",
                 [load.id],
@@ -200,6 +244,8 @@ impl AccountHistory {
             if changed == 0 {
                 return Ok(false);
             }
+            tx.execute("INSERT INTO history_roster_observation(owner,observation) VALUES(1,?1)
+                        ON CONFLICT(owner) DO UPDATE SET observation=excluded.observation",[load.observation])?;
             if let Some(prefs) = preferences {
                 if let Some(visibility) = &prefs.precise_visibility {
                     visibility::publish_visibility(tx, load.visibility_epoch, visibility)?;
@@ -220,7 +266,7 @@ impl AccountHistory {
             for team in previous.query_map([], |row| row.get::<_, String>(0))? {
                 let team = team?;
                 if !ids.contains(&team) {
-                    record_team_departure(tx, &team)?;
+                    record_team_departure(tx, &team, load.observation)?;
                 }
             }
             tx.execute("DELETE FROM joined_team", [])?;

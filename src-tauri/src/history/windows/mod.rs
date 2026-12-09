@@ -35,6 +35,7 @@ pub enum WindowSource {
     },
     Thread {
         root_id: String,
+        page: Option<super::thread_windows::PageBounds>,
     },
 }
 
@@ -59,7 +60,7 @@ impl ChannelHistoryPage {
             return Some((
                 &self.channel_id,
                 match &self.source {
-                    WindowSource::Thread { root_id } => Some(root_id),
+                    WindowSource::Thread { root_id, .. } => Some(root_id),
                     _ => None,
                 },
             ));
@@ -156,7 +157,13 @@ impl ChannelHistoryPage {
             {
                 Err(HistoryError::InvalidPost)
             }
-            WindowSource::Thread { root_id } => self.validate_thread(root_id),
+            WindowSource::Thread { root_id, page } => {
+                self.validate_thread(root_id)?;
+                if let Some(bounds) = page {
+                    bounds.validate(self)?;
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
