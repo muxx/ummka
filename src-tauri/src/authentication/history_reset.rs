@@ -89,8 +89,13 @@ pub(crate) struct Prompt {
 #[derive(Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub(crate) enum Resolution {
-    SignedIn { user_id: String },
-    Superseded { same_user: bool },
+    SignedIn {
+        user_id: String,
+    },
+    Superseded {
+        same_user: bool,
+        revocation_confirmed: bool,
+    },
     Cancelled,
 }
 
@@ -233,11 +238,9 @@ impl NativeAuthentication {
                         | CredentialError::InstallationAccountConflict,
                     ) => tokio::select! {
                         biased;
-                        _ = EXITING.cancelled() => Ok(Resolution::Cancelled),
+                        _ = EXITING.cancelled() => Ok(None),
                         current = sessions.current_account_id(grant.account.installation()) => current
-                        .map(|current| Resolution::Superseded {
-                            same_user: current.as_deref() == Some(grant.account.user_id()),
-                        })
+                        .map(|current| Some(current.as_deref() == Some(grant.account.user_id())))
                         .map_err(|_| Failure::Storage),
                     },
                     Err(CredentialError::StorageUnavailable) => Err(Failure::Keyring),
@@ -246,11 +249,15 @@ impl NativeAuthentication {
                 }
             }
         } else {
-            Ok(Resolution::Cancelled)
+            Ok(None)
         };
         let revocation_confirmed = self.revoke(&grant).await == Revocation::Confirmed;
         match result {
-            Ok(resolution) if revocation_confirmed => Ok(resolution),
+            Ok(Some(same_user)) => Ok(Resolution::Superseded {
+                same_user,
+                revocation_confirmed,
+            }),
+            Ok(None) if revocation_confirmed => Ok(Resolution::Cancelled),
             other => Err(ResetError::Failed {
                 reason: other.err().unwrap_or(Failure::Revoke),
                 revocation_confirmed,
@@ -278,7 +285,10 @@ pub(crate) async fn resolve_history_reset<R: Runtime>(
             if !matches!(&selection, Ok(s) if s.selected.as_deref() == Some(&pending.base)) {
                 pending.resolve(&sessions, false).await?;
                 return match selection {
-                    Ok(_) => Ok(Resolution::Superseded { same_user: false }),
+                    Ok(_) => Ok(Resolution::Superseded {
+                        same_user: false,
+                        revocation_confirmed: true,
+                    }),
                     Err(_) => Err(ResetError::Failed {
                         reason: Failure::Storage,
                         revocation_confirmed: true,

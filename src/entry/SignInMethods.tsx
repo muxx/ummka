@@ -230,8 +230,9 @@ export function SignInMethods({
           serverUrl: profile.serverUrl,
           siteName: profile.siteName.trim(),
         });
-      } else if (result.status === "superseded" && result.same_user) {
-        setSuperseded(prompt.username);
+      } else if (result.status === "superseded") {
+        if (!result.revocation_confirmed) setMessage(labels.resetRevoke);
+        if (result.same_user) setSuperseded(prompt.username);
       } else if (
         result.status === "cancelled" &&
         !confirm &&
@@ -455,6 +456,7 @@ export function SignInMethods({
           language={language}
           prompt={reset}
           signedInUsername={superseded}
+          warning={message}
           busy={cancelling}
           onDecide={decide}
           onContinue={() => onAccountChanged()}

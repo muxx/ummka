@@ -498,17 +498,47 @@ test("cancels the unpublished login on Escape or unmount", async () => {
   expect(changed).not.toHaveBeenCalled();
 });
 
-test("restores a superseding account only after Continue", async () => {
-  resolve.mockResolvedValue({ status: "superseded", same_user: true });
+test.each([true, false])(
+  "restores a superseding account only after Continue (revoked: %s)",
+  async (revoked) => {
+    resolve.mockResolvedValue({
+      status: "superseded",
+      same_user: true,
+      revocation_confirmed: revoked,
+    });
+    await openReset();
+    fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
+    const next = await screen.findByRole("button", { name: "Continue" });
+    expect(screen.getByText(/You can continue as/).textContent).toBe(
+      "You can continue as @anna.",
+    );
+    expect(document.activeElement).toBe(next);
+    if (revoked) expect(screen.queryByRole("alert")).toBeNull();
+    else {
+      const warning = screen.getByRole("alert");
+      expect(warning.textContent).toBe(sessionText.en.resetRevoke);
+      expect(next.getAttribute("aria-describedby")).toBe(warning.id);
+    }
+    expect(changed).not.toHaveBeenCalled();
+    fireEvent.click(next);
+    expect(changed).toHaveBeenCalledExactlyOnceWith();
+  },
+);
+
+test("returns to sign-in methods with the logout warning for a different account", async () => {
+  resolve.mockResolvedValue({
+    status: "superseded",
+    same_user: false,
+    revocation_confirmed: false,
+  });
   await openReset();
   fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
-  const next = await screen.findByRole("button", { name: "Continue" });
-  expect(screen.getByText(/You can continue as/).textContent).toBe(
-    "You can continue as @anna.",
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    sessionText.en.resetRevoke,
   );
+  expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+  expect(screen.getByRole("button", { name: "GitLab" })).toBeTruthy();
   expect(changed).not.toHaveBeenCalled();
-  fireEvent.click(next);
-  expect(changed).toHaveBeenCalledExactlyOnceWith();
 });
 
 test("an expired confirmation asks for a fresh login after a competing reset", async () => {

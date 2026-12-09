@@ -97,6 +97,7 @@ pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckRe
         return Err("expired competing login did not reach confirmation".into());
     };
     let stale = browser(client, &accounts, "stale").await;
+    let unconfirmed = browser(client, &accounts, "stale-unconfirmed").await;
     let current = browser(client, &accounts, "confirm").await;
     assert_eq!(
         current.resolve(&accounts, true).await,
@@ -121,7 +122,17 @@ pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckRe
     fresh.save_draft(USER, None, None, "new login")?;
     assert_eq!(
         stale.resolve(&accounts, true).await,
-        Ok(Resolution::Superseded { same_user: true })
+        Ok(Resolution::Superseded {
+            same_user: true,
+            revocation_confirmed: true
+        })
+    );
+    assert_eq!(
+        unconfirmed.resolve(&accounts, true).await,
+        Ok(Resolution::Superseded {
+            same_user: true,
+            revocation_confirmed: false
+        })
     );
     assert_eq!(
         expired.resolve(&accounts, true).await,

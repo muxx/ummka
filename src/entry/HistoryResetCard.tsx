@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import type { ResetPrompt } from "../mattermost/history-reset";
 import type { EntryLanguage } from "./language";
 
@@ -35,6 +35,7 @@ export function HistoryResetCard({
   language,
   prompt,
   signedInUsername,
+  warning,
   busy,
   onDecide,
   onContinue,
@@ -42,11 +43,13 @@ export function HistoryResetCard({
   language: EntryLanguage;
   prompt?: ResetPrompt;
   signedInUsername?: string;
+  warning?: string;
   busy: boolean;
   onDecide: (confirm: boolean) => void;
   onContinue: () => void;
 }) {
   const text = copy[language];
+  const warningId = useId();
   const neutral = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     neutral.current?.focus();
@@ -58,8 +61,14 @@ export function HistoryResetCard({
         <p>
           {text.account} <bdi>@{signedInUsername}</bdi>.
         </p>
+        {warning && (
+          <p id={warningId} className="entry-error" role="alert">
+            {warning}
+          </p>
+        )}
         <button
           className="entry-primary"
+          aria-describedby={warning ? warningId : undefined}
           ref={neutral}
           type="button"
           onClick={onContinue}

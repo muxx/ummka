@@ -31,6 +31,7 @@ export async function handleAuth(
           "reset-locked",
           "reset-expired",
           "reset-stale",
+          "reset-stale-unconfirmed",
           "reset-stale-expired",
           "browser-expired",
           "browser-invalid",
@@ -89,6 +90,7 @@ export async function handleAuth(
         "refused",
         "out-refused",
         "history-unconfirmed",
+        "reset-stale-unconfirmed",
       ].includes(name)
     ) {
       response
@@ -284,10 +286,13 @@ export function checkAuthVisits(visits: string[], android: boolean) {
           "logout-reset-expired",
           "login-reset-stale-expired",
           "me-reset-stale",
+          "me-reset-stale-unconfirmed",
           "me-reset-confirm",
           "me-reset-confirm",
           "me-reset-stale",
           "logout-reset-stale",
+          "me-reset-stale-unconfirmed",
+          "logout-reset-stale-unconfirmed",
           "me-reset-stale-expired",
           "logout-reset-stale-expired",
           "me-browser-quitting",

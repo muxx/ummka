@@ -21,7 +21,7 @@ export const sessionText = {
     resetCleanup:
       "Couldn’t finish the reset. Local drafts and downloaded attachments may already have been deleted. Sign in again.",
     resetRevoke:
-      "Mattermost hasn’t confirmed that the temporary session was closed.",
+      "The server hasn’t confirmed that the temporary session was closed.",
     cancel: "Cancel sign-in",
     cancelling: "Finishing sign-in…",
     unsupported: "This device has no browser that supports secure sign-in.",
