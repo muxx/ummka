@@ -381,6 +381,46 @@ async function checkCompactSettings(host: HTMLElement, gear: HTMLElement) {
   }
 }
 
+const postPresenceLabel = "Show online availability on profile images";
+
+async function displaySettings(host: HTMLElement) {
+  const settings = within(
+    await within(host).findByRole("dialog", { name: "Settings" }),
+  );
+  flushSync(() =>
+    fireEvent.click(
+      settings.queryByRole("tab", { name: "Display" }) ??
+        settings.getByRole("button", { name: "Display" }),
+    ),
+  );
+  return settings;
+}
+
+async function saveAvatarPresence(
+  settings: Awaited<ReturnType<typeof displaySettings>>,
+  checked: boolean,
+) {
+  const toggle = await settings.findByRole<HTMLInputElement>("checkbox", {
+    name: postPresenceLabel,
+  });
+  if (toggle.checked === checked)
+    throw Error("The avatar setting already had the requested value");
+  flushSync(() => fireEvent.click(toggle));
+  await settings.findByText(`Saved “${postPresenceLabel}”.`);
+  if (toggle.checked !== checked)
+    throw Error("The avatar presence setting was not saved");
+  flushSync(() =>
+    fireEvent.click(settings.getByRole("button", { name: "Close" })),
+  );
+}
+
+export async function setAvatarPresence(host: HTMLElement, checked: boolean) {
+  flushSync(() =>
+    fireEvent.click(within(host).getByRole("button", { name: "Settings" })),
+  );
+  await saveAvatarPresence(await displaySettings(host), checked);
+}
+
 export async function checkPostPresenceSetting(host: HTMLElement) {
   const ui = within(host);
   const authorAvatar = () => {
@@ -474,16 +514,8 @@ export async function checkPostPresenceSetting(host: HTMLElement) {
     });
     click(gear);
   }
-  const settings = within(await ui.findByRole("dialog", { name: "Settings" }));
-  click(
-    settings.queryByRole("tab", { name: "Display" }) ??
-      settings.getByRole("button", { name: "Display" }),
-  );
-  const label = "Show online availability on profile images";
-  const toggle = await settings.findByRole<HTMLInputElement>("checkbox", {
-    name: label,
-  });
-  const title = settings.getByText(label);
+  const settings = await displaySettings(host);
+  const title = settings.getByText(postPresenceLabel);
   const description = settings.getByText("Online, away, do not disturb");
   const copy = title.parentElement;
   if (!copy) throw Error("Missing status setting label wrapper");
@@ -502,12 +534,7 @@ export async function checkPostPresenceSetting(host: HTMLElement) {
   } finally {
     copy.style.removeProperty("display");
   }
-  if (!toggle.checked)
-    throw Error("Message author badges should be enabled by default");
-  click(toggle);
-  await settings.findByText(`Saved “${label}”.`);
-  if (toggle.checked) throw Error("Message author presence was not saved");
-  click(settings.getByRole("button", { name: "Close" }));
+  await saveAvatarPresence(settings, false);
   await waitFor(() => {
     const current = authorAvatar();
     if (current.portrait.hasAttribute("data-presence"))

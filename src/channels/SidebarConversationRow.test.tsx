@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
 import * as platform from "../build-platform.ts";
@@ -16,6 +16,11 @@ import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { ChannelsFrame } from "./ChannelsFrame.tsx";
 import { DisplayPreferences } from "./display-preferences.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
+import {
+  type SearchAccount,
+  SearchDialog,
+  type SearchDraft,
+} from "./SearchDialog.tsx";
 import { SidebarConversationRow } from "./SidebarConversationRow.tsx";
 import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 
@@ -24,13 +29,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function MobileSidebar({
+const team = {
+  id: "t".repeat(26),
+  name: "aurora",
+  displayName: "Aurora",
+  preferenceRank: null,
+};
+const searchAccount = {
+  readRecentTeamSearches: async () => [],
+} as SearchAccount;
+
+function Sidebar({
   userId,
   children,
 }: {
   userId: string;
   children: ReactNode;
 }) {
+  const [searchOpen, setSearchOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const closeChoices = useRef<(() => boolean) | null>(null);
+  const retainedDraft = useRef<SearchDraft | null>(null);
   const finder = useWorkspaceQuickSwitch(
     {
       connection: {
@@ -69,6 +89,15 @@ function MobileSidebar({
         onNavigation={() => {}}
         onTeam={() => {}}
         onAccount={() => {}}
+        searchTrigger={
+          <button
+            type="button"
+            ref={anchor}
+            onClick={() => setSearchOpen(true)}
+          >
+            Search
+          </button>
+        }
         navigation={
           <>
             {finder.trigger}
@@ -79,11 +108,34 @@ function MobileSidebar({
         {null}
       </ChannelsFrame>
       {finder.dialog}
+      {searchOpen && (
+        <SearchDialog
+          account={searchAccount}
+          team={team}
+          allTeams={false}
+          teams={[team]}
+          directoryError={false}
+          directoryKnown
+          files
+          initial={{ terms: "", scope: team, kind: "posts" }}
+          language="en"
+          close={() => setSearchOpen(false)}
+          submit={() => {}}
+          retainedDraft={retainedDraft}
+          anchor={anchor}
+          input={input}
+          closeChoices={closeChoices}
+          nameFormat="username"
+          roomName={() => ""}
+          pending={false}
+          issue={null}
+        />
+      )}
     </>
   );
 }
 
-test("shares the avatar setting and pauses a visible peer under the channel finder", async () => {
+test("shares the avatar setting and pauses a visible peer behind full-screen navigation overlays", async () => {
   const mobile = vi.spyOn(platform, "isMobile", "get").mockReturnValue(true);
   const nativeDialog = HTMLDialogElement.prototype;
   nativeDialog.showModal = function () {
@@ -184,7 +236,7 @@ test("shares the avatar setting and pauses a visible peer under the channel find
           showPostPresence,
         }}
       >
-        <MobileSidebar userId={own}>
+        <Sidebar userId={own}>
           <SidebarConversationRow row={direct} language="en" choose={choose} />
           <SidebarConversationRow
             row={{ ...direct, kind: "G", title: "Group" }}
@@ -209,7 +261,7 @@ test("shares the avatar setting and pauses a visible peer under the channel find
             language="en"
             choose={choose}
           />
-        </MobileSidebar>
+        </Sidebar>
       </DisplayPreferences>
     </ProfileCardSettings>
   );
@@ -243,8 +295,39 @@ test("shares the avatar setting and pauses a visible peer under the channel find
     await act(async () => visibility.get(avatar)?.(true));
     expect(watch).toHaveBeenCalledTimes(2);
     expect(avatar.getAttribute("data-presence")).toBe("away");
+
+    mobile.mockReturnValue(false);
+    const resize = (width: number) => {
+      vi.stubGlobal("innerWidth", width);
+      act(() => window.dispatchEvent(new Event("resize")));
+    };
+    resize(660);
+    fireEvent.click(view.getByRole("button", { name: "Search" }));
+    const search = view.getByRole("dialog", {
+      name: "What are you looking for?",
+    });
+    expect(search.hasAttribute("data-presentation")).toBe(false);
+    expect(search.dataset.layout).toBe("screen");
+    await waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
+    expect(avatar.hasAttribute("data-presence")).toBe(false);
+    resize(960);
+    expect(search.dataset.layout).toBe("anchored");
+    await waitFor(() => expect(visibility.has(avatar)).toBe(true));
+    await act(async () => visibility.get(avatar)?.(true));
+    expect(avatar.getAttribute("data-presence")).toBe("away");
+    resize(660);
+    expect(search.dataset.layout).toBe("screen");
+    await waitFor(() => expect(stop).toHaveBeenCalledTimes(3));
+    expect(avatar.hasAttribute("data-presence")).toBe(false);
+    fireEvent.click(
+      within(search).getByRole("button", { name: "Close search" }),
+    );
+    await waitFor(() => expect(visibility.has(avatar)).toBe(true));
+    await act(async () => visibility.get(avatar)?.(true));
+    expect(avatar.getAttribute("data-presence")).toBe("away");
+
     view.rerender(sidebar(false));
-    expect(stop).toHaveBeenNthCalledWith(2, [peer]);
+    expect(stop).toHaveBeenNthCalledWith(4, [peer]);
     expect(visibility.size).toBe(0);
     expect(avatar.hasAttribute("data-presence")).toBe(false);
     expect(row.hasAttribute("aria-description")).toBe(false);

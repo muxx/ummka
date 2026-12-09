@@ -40,6 +40,7 @@ import {
   checkCustomStatusEditor,
   checkOwnProfileEditor,
   checkPostPresenceSetting,
+  setAvatarPresence,
 } from "./own-profile-editor.ts";
 import { checkOwnPublishedReply } from "./own-published-post.ts";
 import {
@@ -960,18 +961,33 @@ async function checkBrowserSearchAndChannels(
     ".sidebar-conversation-row__initial",
   );
   if (!directAvatar) throw Error("Missing direct conversation avatar");
-  directAvatar.scrollIntoView({ block: "nearest" });
-  await waitFor(() => {
-    const status = host
+  const accountPresence = () =>
+    host
       .querySelector(".channels-account-glyph")
       ?.getAttribute("data-presence");
-    if (!status) throw Error("Missing signed account badge");
+  directAvatar.scrollIntoView({ block: "nearest" });
+  await setAvatarPresence(host, true);
+  const shown = await waitFor(() => {
+    const status = accountPresence();
+    const { width, height } = directAvatar.getBoundingClientRect();
+    if (!status || directAvatar.getAttribute("data-presence") !== status)
+      throw Error("Waiting for the signed direct conversation badge");
+    if (!width || !height) throw Error("Missing sidebar avatar bounds");
+    return { status, width, height };
+  });
+  await setAvatarPresence(host, false);
+  await waitFor(() => {
+    if (accountPresence() !== shown.status)
+      throw Error(
+        "Hiding direct conversation presence changed the account badge",
+      );
     if (directAvatar.hasAttribute("data-presence"))
       throw Error(
         "The direct conversation kept its badge after disabling avatar presence",
       );
-    if (!directAvatar.getBoundingClientRect().width)
-      throw Error("The sidebar avatar disappeared with its presence badge");
+    const { width, height } = directAvatar.getBoundingClientRect();
+    if (width !== shown.width || height !== shown.height)
+      throw Error("The sidebar avatar changed size with its presence badge");
   });
   flushSync(() =>
     fireEvent.click(ui.getByRole("button", { name: "Find a channel" })),
