@@ -275,7 +275,7 @@ export function ThreadPane(props: Props) {
   useLayoutEffect(() => {
     // The pane is keyed by its address. Deletion changes how that address
     // opens, while new versions of a published post belong to the same reader.
-    if (opening && ("deleted" in opening.post) === ("deleted" in post)) return;
+    if (opening && "deleted" in opening.post === "deleted" in post) return;
     const window =
       selectedWindow ??
       (!prepared && !removedRoot ? take?.(post.channelId, rootId) : undefined);
