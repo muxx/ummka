@@ -1,12 +1,15 @@
 use super::{
     RestConnection, TransportError, card_image_sources::CardImageError,
-    file_transfer::FileRepresentation, is_mattermost_id,
+    file_transfer::FileRepresentation,
 };
 use crate::{
     installation_url::has_credentials,
     native_http::{BoundedBodyError, NativeHttp, bounded_body},
 };
-use reqwest::{Method, Request, Response, StatusCode, Url, header::LOCATION};
+use reqwest::{
+    Method, Request, Response, StatusCode, Url,
+    header::{COOKIE, HeaderValue, LOCATION},
+};
 use serde::Deserialize;
 use std::{fmt, sync::Arc, time::Instant};
 
@@ -66,7 +69,8 @@ impl From<TransportError> for CardImageDeliveryError {
 }
 
 enum Target {
-    Signed(Request),
+    File(Request),
+    Plugin(Url),
     External(Url),
 }
 
@@ -95,30 +99,43 @@ fn exact_file(base: &Url, url: &Url) -> Option<Request> {
     representation.request(base, id).ok()
 }
 
-// Scrumer generates these two authenticated PNGs as card image_url values.
-fn scrumer_chart(base: &Url, url: &Url) -> Option<Request> {
-    if url.scheme() != "https" || url.query().is_some() {
-        return None;
+fn plugin_image(base: &Url, url: &Url) -> bool {
+    if url.origin() != base.origin()
+        || url.scheme() != "https"
+        || url.query_pairs().any(|(name, _)| name == "access_token")
+    {
+        return false;
     }
-    let path = url
+    let Some((id, resource)) = url
         .path()
-        .strip_prefix(base.path().trim_end_matches('/'))?
-        .strip_prefix("/plugins/com.mattermost.plugin-scrumer-retailcrm/api/v1/sprint/charts/")?;
-    let mut segments = path.split('/');
-    let channel = segments.next()?;
-    let sprint = segments.next()?;
-    let date = segments.next()?;
-    let image = segments.next()?;
-    let date = date.as_bytes();
-    let calendar_path = matches!(date, [year @ .., b'-', m1, m2, b'-', d1, d2]
-        if year.len() == 4 && year.iter().chain([m1, m2, d1, d2]).all(u8::is_ascii_digit));
-    (is_mattermost_id(channel)
-        && !sprint.is_empty()
-        && sprint.bytes().all(|byte| byte.is_ascii_digit())
-        && calendar_path
-        && matches!(image, "hours.png" | "tasks.png")
-        && segments.next().is_none())
-    .then(|| Request::new(Method::GET, url.clone()))
+        .strip_prefix(base.path().trim_end_matches('/'))
+        .and_then(|path| path.strip_prefix("/plugins/"))
+        .and_then(|path| path.split_once('/'))
+    else {
+        return false;
+    };
+    !matches!(id, "" | "." | "..")
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        && resource.split('/').all(|segment| {
+            let decoded = percent_encoding::percent_decode_str(segment).collect::<Vec<_>>();
+            // Reject separators and dot segments even if an intermediary decodes the path.
+            !matches!(decoded.as_slice(), b"" | b"." | b"..")
+                && !decoded
+                    .iter()
+                    .any(|byte| byte.is_ascii_control() || b"/\\%;?#".contains(byte))
+        })
+}
+
+fn local_target(base: &Url, url: Url) -> Result<Target, CardImageDeliveryError> {
+    if let Some(request) = exact_file(base, &url) {
+        Ok(Target::File(request))
+    } else if plugin_image(base, &url) {
+        Ok(Target::Plugin(url))
+    } else {
+        Err(CardImageDeliveryError::InvalidSource)
+    }
 }
 
 fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryError> {
@@ -135,11 +152,8 @@ fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryErr
     if url.origin() != base.origin() {
         return Ok(Target::External(url));
     }
-    if let Some(request) = exact_file(base, &url).or_else(|| scrumer_chart(base, &url)) {
-        return Ok(Target::Signed(request));
-    }
     if url.path() != proxy_route(base).path() {
-        return Err(InvalidSource);
+        return local_target(base, url);
     }
     let mut query = url.query_pairs();
     let (name, source) = query.next().ok_or(InvalidSource)?;
@@ -153,9 +167,7 @@ fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryErr
     if source.origin() != base.origin() {
         return Ok(Target::External(source));
     }
-    exact_file(base, &source)
-        .map(Target::Signed)
-        .ok_or(InvalidSource)
+    local_target(base, source)
 }
 
 fn camo_source(path: &[u8], source: &str) -> bool {
@@ -195,7 +207,7 @@ fn proxy_location(
         return Err(Redirect);
     }
     if let Some(file) = exact_file(base, &url) {
-        return Ok(Target::Signed(file));
+        return Ok(Target::File(file));
     }
     if url.query().is_some() || !camo_source(url.path().as_bytes(), source.as_str()) {
         return Err(Redirect);
@@ -337,10 +349,8 @@ impl RestConnection {
             return Err(TransportError::SessionUnavailable.into());
         }
         let external = match selected_target(&self.base, raw)? {
-            Target::Signed(request) => {
-                return self.read_signed_card_image(request).await.map(Into::into);
-            }
             Target::External(external) => external,
+            local => return self.read_card_target(local, anonymous, cache).await,
         };
         if !self.card_image_proxy_enabled().await? {
             return anonymous_image(external, anonymous, cache).await;
@@ -363,10 +373,7 @@ impl RestConnection {
         }
         let target = proxy_location(&self.base, &proxy, &external, response.headers())?;
         drop(response);
-        match target {
-            Target::Signed(request) => self.read_signed_card_image(request).await.map(Into::into),
-            Target::External(camo) => anonymous_image(camo, anonymous, cache).await,
-        }
+        self.read_card_target(target, anonymous, cache).await
     }
 
     async fn card_image_proxy_enabled(&self) -> Result<bool, CardImageDeliveryError> {
@@ -375,18 +382,35 @@ impl RestConnection {
         read_proxy_configuration(self.send(Request::new(Method::GET, url)).await?).await
     }
 
-    async fn read_signed_card_image(
+    async fn read_card_target(
         &self,
-        mut request: Request,
-    ) -> Result<Vec<u8>, CardImageDeliveryError> {
+        target: Target,
+        anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
+        cache: Option<&CardImageCache>,
+    ) -> Result<DeliveredImage, CardImageDeliveryError> {
+        let (mut request, plugin) = match target {
+            Target::File(request) => (request, false),
+            Target::Plugin(url) => (Request::new(Method::GET, url), true),
+            Target::External(url) => return anonymous_image(url, anonymous, cache).await,
+        };
         let account = self
             .account
             .as_ref()
             .ok_or(TransportError::SessionUnavailable)?;
         account
             .dispatch(|token| async move {
-                token.authorize(&mut request);
-                Ok(image_bytes(self.http.send(request).await?).await)
+                if plugin {
+                    let bytes = [b"MMAUTHTOKEN=", token.secret()].concat();
+                    let mut cookie = HeaderValue::from_bytes(&bytes)
+                        .map_err(|_| TransportError::InvalidSession)?;
+                    cookie.set_sensitive(true);
+                    request.headers_mut().insert(COOKIE, cookie);
+                } else {
+                    token.authorize(&mut request);
+                }
+                Ok(image_bytes(self.http.send(request).await?)
+                    .await
+                    .map(Into::into))
             })
             .await?
     }

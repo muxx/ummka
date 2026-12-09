@@ -339,10 +339,16 @@ impl Server {
     }
 
     async fn request_headers(&self, path: &str) -> (Transfer, String) {
-        self.signed_get(&format!("/api/v4/{path}")).await
+        let (stream, headers) = self.get(&format!("/api/v4/{path}")).await;
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains("\r\nauthorization: bearer media-fixture\r\n")
+        );
+        (stream, headers)
     }
 
-    async fn signed_get(&self, path: &str) -> (Transfer, String) {
+    async fn get(&self, path: &str) -> (Transfer, String) {
         let (stream, _) = self.listener.accept().await.unwrap();
         let mut input = BufReader::new(self.tls.accept(stream).await.unwrap());
         let mut request = String::new();
@@ -350,12 +356,18 @@ impl Server {
             assert!(input.read_line(&mut request).await.unwrap() > 0);
         }
         assert!(request.starts_with(&format!("GET {path} HTTP/1.1\r\n")));
-        assert!(
-            request
-                .to_ascii_lowercase()
-                .contains("\r\nauthorization: bearer media-fixture\r\n")
-        );
         (input.into_inner(), request)
+    }
+
+    async fn plugin_get(&self, route: &str) -> Transfer {
+        let (socket, headers) = self.get(route).await;
+        assert!(headers.lines().any(|line| {
+            line.split_once(": ").is_some_and(|(name, value)| {
+                name.eq_ignore_ascii_case("cookie") && value == "MMAUTHTOKEN=media-fixture"
+            })
+        }));
+        assert!(!headers.to_ascii_lowercase().contains("\r\nauthorization:"));
+        socket
     }
 
     async fn describe(&self, post: &str) {
@@ -380,8 +392,11 @@ impl Server {
 }
 
 #[tokio::test]
-async fn published_scrumer_charts_read_the_two_signed_pngs_in_card_order() {
-    use crate::rest::card_image_sources::{CardImagePlace, CardImageRole};
+async fn published_plugin_images_use_only_the_installation_cookie_and_refuse_redirects() {
+    use crate::rest::{
+        card_image_delivery::CardImageDeliveryError,
+        card_image_sources::{CardImagePlace, CardImageRole},
+    };
 
     let (f, server) = network_fixture().await;
     f.observe_post(1, false).await;
@@ -397,21 +412,22 @@ async fn published_scrumer_charts_read_the_two_signed_pngs_in_card_order() {
         "/plugins/com.mattermost.plugin-scrumer-retailcrm/api/v1/sprint/charts/{CHANNEL}/425/2026-12-09"
     );
     let hours = format!("{chart}/hours.png");
-    let tasks = format!("{chart}/tasks.png");
+    let other = "/plugins/com.example.reports/image?style=compact";
+    let redirect = "/plugins/com.example.reports/redirect";
     let base = format!("https://{}", server.listener.local_addr().unwrap());
     let post = json!({
         "id": POST, "channel_id": CHANNEL, "update_at": 101, "delete_at": 0,
-        "props": { "attachments": [ {"text": "Sprint"}, {"image_url": format!("{base}{hours}")}, {"image_url": tasks} ] },
+        "props": { "attachments": [ {"text": "Sprint"}, {"image_url": format!("{base}{hours}")}, {"image_url": other}, {"image_url": redirect} ] },
         "metadata": { "embeds": [{ "type": "message_attachment" }] }
     }).to_string();
     let charts = [
         (
-            &hours,
+            hours.as_str(),
             include_bytes!("../../../../scripts/native-http/fixtures/attachment-images/wide.png")
                 .as_slice(),
         ),
         (
-            &tasks,
+            other,
             include_bytes!("../../../../scripts/native-http/fixtures/attachment-images/tall.png")
                 .as_slice(),
         ),
@@ -419,8 +435,7 @@ async fn published_scrumer_charts_read_the_two_signed_pngs_in_card_order() {
     let send = async {
         respond(&mut server.request(&format!("posts/{POST}")).await, &post).await;
         for (route, bytes) in charts {
-            let (mut socket, headers) = server.signed_get(route).await;
-            assert!(!headers.to_ascii_lowercase().contains("\r\ncookie:"));
+            let mut socket = server.plugin_get(route).await;
             let head = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 bytes.len()
@@ -429,6 +444,12 @@ async fn published_scrumer_charts_read_the_two_signed_pngs_in_card_order() {
             socket.write_all(bytes).await.unwrap();
             socket.shutdown().await.unwrap();
         }
+        let mut socket = server.plugin_get(redirect).await;
+        let response = format!(
+            "HTTP/1.1 302 Found\r\nLocation: {other}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        socket.write_all(response.as_bytes()).await.unwrap();
+        socket.shutdown().await.unwrap();
     };
     let read = async {
         let cancel = CancellationToken::new();
@@ -445,6 +466,10 @@ async fn published_scrumer_charts_read_the_two_signed_pngs_in_card_order() {
         for (index, (_, expected)) in charts.into_iter().enumerate() {
             assert_eq!(image(index + 1).await.unwrap().as_deref(), Some(expected));
         }
+        assert!(matches!(
+            image(3).await,
+            Err(CardImageDeliveryError::Redirect)
+        ));
     };
     tokio::time::timeout(Duration::from_secs(8), async {
         tokio::join!(send, read);
