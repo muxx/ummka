@@ -119,9 +119,9 @@ function moveChannelSeparator(
   let at = addressEnd;
   while (at <= separator && at < caret && previous[at] === value[at]) at++;
   if (at > separator) return separator;
-  const inserted = value.slice(at, caret);
-  if (/^\p{P}/u.test(value.slice(at)) && !/^[-_]*[a-z0-9]/i.test(inserted))
-    return at;
+  const right = value.slice(at);
+  const editsSlug = at < caret && /^[-_]+(?:[a-z0-9]|$)/i.test(right);
+  if (/^\p{P}/u.test(right) && !editsSlug) return at;
   return undefined;
 }
 

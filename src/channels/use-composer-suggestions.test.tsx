@@ -1168,6 +1168,35 @@ test("consuming retained punctuation can start a slug edit, while a surviving da
     ),
   );
 });
+test.each([
+  ["ops", "-"],
+  ["", "_"],
+  ["", "-"],
+])(
+  "replacing a retained comma before '%s' with '%s' searches the resulting slug",
+  async (suffix, replacement) => {
+    const mentions = channelSource();
+    render(<Editor mentions={mentions} />);
+    const field = input();
+    field.focus();
+    typeAt(field, "~диз," + suffix, 4);
+    fireEvent.keyDown(field, { key: "Enter" });
+    const slug = "~design-review";
+    expect(field.value).toBe(slug + "," + suffix);
+    const joined = slug + replacement + suffix;
+    fireEvent.change(field, {
+      target: {
+        value: joined,
+        selectionStart: slug.length + 1,
+        selectionEnd: slug.length + 1,
+      },
+    });
+    typeAt(field, field.value, joined.length);
+    await waitFor(() =>
+      expect(mentions.channels.search.mock.lastCall?.[1]).toBe(joined.slice(1)),
+    );
+  },
+);
 test("stale signed matches disappear on term or permission changes; archives belong only to members", async () => {
   const mentions = channelSource();
   mentions.channels.archives = true;
