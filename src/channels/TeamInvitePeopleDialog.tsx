@@ -166,6 +166,7 @@ export function TeamInvitePeopleDialog({
   const search = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
+  const restoreCheckFocus = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
   const feedback = useRef<HTMLDivElement>(null);
   const operation = useRef<AbortController | null>(null);
@@ -320,6 +321,12 @@ export function TeamInvitePeopleDialog({
   const showCheck =
     pending.size >
     (working === "add" ? (teamInvites.write?.recipients.size ?? 0) : 0);
+  useLayoutEffect(() => {
+    if (showCheck || !restoreCheckFocus.current) return;
+    restoreCheckFocus.current = false;
+    const target = addBlocked ? heading.current : addButton.current;
+    target?.focus({ preventScroll: true });
+  }, [showCheck, addBlocked]);
 
   function invite() {
     if (addBlocked || operation.current) return;
@@ -504,13 +511,8 @@ export function TeamInvitePeopleDialog({
         checking &&
         !pending.size &&
         document.activeElement === checkButton.current
-      ) {
-        const target =
-          remaining.size || (canSend && pickedEmails.size)
-            ? addButton.current
-            : heading.current;
-        target?.focus({ preventScroll: true });
-      }
+      )
+        restoreCheckFocus.current = true;
       setOutcomes(next);
       setLatestResult({
         ...result,
@@ -878,6 +880,7 @@ function TeamInviteEmailConfirmation({
   confirm: () => void;
 }) {
   const title = useId();
+  const warning = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   useModalDialog(dialog, cancel);
@@ -887,6 +890,7 @@ function TeamInviteEmailConfirmation({
       presentation="alert"
       className="own-post-dialog"
       aria-labelledby={title}
+      aria-describedby={warning}
       onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement)
           guardButtonActivation(event);
@@ -899,7 +903,9 @@ function TeamInviteEmailConfirmation({
     >
       <ContextPanelHeader id={title} title={text.resendTitle} dialog />
       <div className="own-post-dialog__body">
-        <p className="own-post-dialog__note">{text.resendNote}</p>
+        <p id={warning} className="own-post-dialog__note">
+          {text.resendNote}
+        </p>
       </div>
       <div className="own-post-dialog__footer">
         <button ref={cancel} type="button" onClick={close}>

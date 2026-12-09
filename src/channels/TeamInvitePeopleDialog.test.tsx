@@ -883,58 +883,73 @@ test("a disabled email setting stays blocked when the picker is reopened", async
   expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
 });
 
-test("checking membership never restores a candidate cleared by team policy", async () => {
-  const { open, account } = show();
-  const address = "lin@example.test";
-  account.addTeamMembers.mockResolvedValueOnce({ kind: "unconfirmed" });
-  account.inviteTeamEmails.mockResolvedValueOnce({
-    kind: "results",
-    results: new Map([[address, "accepted"]]),
-  });
-  const dialog = open(teamId, false, true);
-  const search = dialog.getByRole("searchbox");
-  const invite = dialog.getByRole("button", { name: "Invite" });
-  fireEvent.change(search, { target: { value: "anna" } });
-  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
-  fireEvent.click(invite);
-  const check = await dialog.findByRole("button", { name: "Check" });
-  fireEvent.change(search, { target: { value: "mark" } });
-  fireEvent.click(await dialog.findByRole("checkbox", { name: /Mark/ }));
-  fireEvent.change(search, { target: { value: address } });
-  fireEvent.keyDown(search, { key: "Enter" });
+test.each([true, false])(
+  "checking membership respects the current selection after team policy changes (email selected: %s)",
+  async (mailSelected) => {
+    const { open, account } = show();
+    const address = "lin@example.test";
+    account.addTeamMembers.mockResolvedValueOnce({ kind: "unconfirmed" });
+    account.inviteTeamEmails.mockResolvedValueOnce({
+      kind: "results",
+      results: new Map([[address, "accepted"]]),
+    });
+    const dialog = open(teamId, false, true);
+    const search = dialog.getByRole("searchbox");
+    const invite = dialog.getByRole("button", { name: "Invite" });
+    fireEvent.change(search, { target: { value: "anna" } });
+    fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+    fireEvent.click(invite);
+    const check = await dialog.findByRole("button", { name: "Check" });
+    fireEvent.change(search, { target: { value: "mark" } });
+    fireEvent.click(await dialog.findByRole("checkbox", { name: /Mark/ }));
+    if (mailSelected) {
+      fireEvent.change(search, { target: { value: address } });
+      fireEvent.keyDown(search, { key: "Enter" });
+    }
 
-  let denySearch!: (error: Error) => void;
-  account.searchTeamMemberCandidates.mockReturnValueOnce(
-    new Promise((_, reject) => (denySearch = reject)),
-  );
-  let finishCheck!: (members: Set<string>) => void;
-  account.readTeamInviteMemberships.mockReturnValueOnce(
-    new Promise((resolve) => (finishCheck = resolve)),
-  );
-  fireEvent.change(search, { target: { value: "restricted" } });
-  await waitFor(() =>
-    expect(account.searchTeamMemberCandidates).toHaveBeenLastCalledWith(
+    let denySearch!: (error: Error) => void;
+    account.searchTeamMemberCandidates.mockReturnValueOnce(
+      new Promise((_, reject) => (denySearch = reject)),
+    );
+    let finishCheck!: (members: Set<string>) => void;
+    account.readTeamInviteMemberships.mockReturnValueOnce(
+      new Promise((resolve) => (finishCheck = resolve)),
+    );
+    fireEvent.change(search, { target: { value: "restricted" } });
+    await waitFor(() =>
+      expect(account.searchTeamMemberCandidates).toHaveBeenLastCalledWith(
+        teamId,
+        "restricted",
+        expect.any(AbortSignal),
+      ),
+    );
+    check.focus();
+    fireEvent.click(check);
+    await waitFor(() =>
+      expect(account.readTeamInviteMemberships).toHaveBeenCalledOnce(),
+    );
+    denySearch(new TeamCandidatePolicyUnavailable());
+    await dialog.findByText("Use Mattermost Web to find people for this team.");
+    finishCheck(new Set([anna.id]));
+    await dialog.findByRole("checkbox", { name: /Anna.*In the team/ });
+    expect(dialog.queryByRole("checkbox", { name: /Mark/ })).toBeNull();
+    if (!mailSelected) {
+      expect(document.activeElement).toBe(
+        dialog.getByRole("heading", { level: 2 }),
+      );
+      expect(invite.getAttribute("aria-disabled")).toBe("true");
+      expect(account.inviteTeamEmails).not.toHaveBeenCalled();
+      return;
+    }
+    expect(document.activeElement).toBe(invite);
+    fireEvent.click(invite);
+    expect(account.inviteTeamEmails).toHaveBeenCalledExactlyOnceWith(
       teamId,
-      "restricted",
+      [address],
       expect.any(AbortSignal),
-    ),
-  );
-  fireEvent.click(check);
-  await waitFor(() =>
-    expect(account.readTeamInviteMemberships).toHaveBeenCalledOnce(),
-  );
-  denySearch(new TeamCandidatePolicyUnavailable());
-  await dialog.findByText("Use Mattermost Web to find people for this team.");
-  finishCheck(new Set([anna.id]));
-  await dialog.findByRole("checkbox", { name: /Anna.*In the team/ });
-  expect(dialog.queryByRole("checkbox", { name: /Mark/ })).toBeNull();
-  fireEvent.click(invite);
-  expect(account.inviteTeamEmails).toHaveBeenCalledExactlyOnceWith(
-    teamId,
-    [address],
-    expect.any(AbortSignal),
-  );
-});
+    );
+  },
+);
 
 test.each(["batch", "address"] as const)(
   "keeps the first email attempt unresolved after a refused resend (%s)",
@@ -999,6 +1014,8 @@ test("warns before resending an unconfirmed email and clears it on a fresh openi
   fireEvent.click(invite);
   const confirm = screen.getByRole("dialog", {
     name: "Send another invitation?",
+    description:
+      "The server may have sent the first email. Sending again can create a duplicate.",
   });
   const cancel = within(confirm).getByRole("button", { name: "Don’t send" });
   expect(document.activeElement).toBe(cancel);
