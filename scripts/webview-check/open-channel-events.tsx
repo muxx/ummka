@@ -89,11 +89,13 @@ export async function checkOpenChannelEvents(
           ? ["background"]
           : ["begin", "unread", "flat", "emoji", "typing"];
       async function checkMode(mode: string, server: string) {
-        await control(mode, server === base ? "" : "isolated-unread");
+        await control(mode, server === base ? "" : "isolated");
         // The isolated unread scenario owns a separate signed account scope.
         // Start its workspace directly, as for the emoji and typing scenarios.
         const signedWorkspace =
-          server !== base || mode === "emoji" || mode === "typing";
+          (server !== base && mode !== "flat") ||
+          mode === "emoji" ||
+          mode === "typing";
         const host = document.createElement("div");
         host.style.cssText =
           "position:fixed;inset:0;background:white;z-index:10000";
@@ -122,7 +124,33 @@ export async function checkOpenChannelEvents(
           } catch (cause) {
             const current = host.querySelector(".channels-thread");
             const focus = document.activeElement;
+            const account = await openAccountRestConnection(
+              server,
+              "b".repeat(26),
+            );
+            let local: unknown;
+            try {
+              const stored = await account.readThreadWindow({
+                teamId: "t".repeat(26),
+                channelId: "c".repeat(26),
+                rootId: "a".repeat(26),
+                collapsedThreads: mode !== "flat",
+                position: { kind: "latest" },
+                limit: 1,
+              });
+              local =
+                stored.kind === "ready"
+                  ? {
+                      kind: stored.kind,
+                      up: stored.up.kind,
+                      down: stored.down.kind,
+                    }
+                  : stored;
+            } finally {
+              await account.close();
+            }
             const snapshot = {
+              local,
               mode,
               phase,
               focus: focus?.getAttribute("aria-label") ?? focus?.tagName,
@@ -530,11 +558,36 @@ export async function checkOpenChannelEvents(
             restored.setSelectionRange(6, 11, "backward");
             const before = selectionState(restored);
             await control("delete-root");
-            const locked = await reopened.findByRole<HTMLTextAreaElement>(
-              "textbox",
-              { name: "Reply in thread…", description: "Message deleted" },
-              options,
-            );
+            const locked = await waitFor(
+              () => {
+                const field = reopened.queryByRole<HTMLTextAreaElement>(
+                  "textbox",
+                  {
+                    name: "Reply in thread…",
+                    description: "Message deleted",
+                  },
+                );
+                if (!field)
+                  throw Error(
+                    "Deleted discussion: " +
+                      JSON.stringify(inspectThreadPane(reopenedPane)),
+                  );
+                return field;
+              },
+              { ...options, onTimeout: (error) => error },
+            ).catch(async (error: Error) => {
+              const snapshot = await saved.readThreadWindow({
+                teamId: "t".repeat(26),
+                channelId,
+                rootId: "a".repeat(26),
+                collapsedThreads: mode !== "flat",
+                position: { kind: "latest" },
+                limit: 1,
+              });
+              throw Error(
+                `The deleted editor in ${mode} received SQLite ${snapshot.kind}${snapshot.kind === "unavailable" ? "/" + snapshot.reason : ""}. ${error.message}`,
+              );
+            });
             await control("root-deletion-observed");
             const send = reopened.getByRole<HTMLButtonElement>("button", {
               name: "Send message",
@@ -699,10 +752,13 @@ export async function checkOpenChannelEvents(
         }
       }
       for (const mode of modes) {
-        // The unread fixture and flat fixture independently replace the entire server history.
+        // Scenarios that recreate a deleted post ID need separate SQLite accounts.
         const server =
-          mode === "unread" && !fullscreen ? base + "/unread" : base;
-        if (server !== base) await rememberInstallation(server);
+          ["unread", "flat", "emoji"].includes(mode) && !fullscreen
+            ? base + "/" + mode
+            : base;
+        if (mode === "flat") await connectInstallation(server);
+        else if (server !== base) await rememberInstallation(server);
         try {
           await androidFixtureStep(`open-channel-events-${mode}`, () =>
             checkMode(mode, server),
@@ -753,7 +809,9 @@ async function checkComposerTyping(
     );
   const edit = (field: HTMLTextAreaElement, value: string) => {
     if (!field.isConnected || field.readOnly)
-      throw Error("The normal composer is not editable");
+      throw Error(
+        `Composer unavailable for “${value}” (connected=${field.isConnected}, readOnly=${field.readOnly}, pane=${JSON.stringify(inspectThreadPane(document.querySelector(".channels-thread")))})`,
+      );
     fireEvent.input(field, { target: { value } });
     if (field.value !== value)
       throw Error("The editor did not accept the text");
@@ -942,9 +1000,13 @@ async function checkComposerTyping(
     advance();
     edit(draft, "New channel edit after confirmed policy");
     await control("typing-policy-edited");
-    // Keep an audience consumer mounted across the policy change. A phone
-    // normally unmounts the header count while the thread covers the channel.
-    const replayAudience = audience.view(channelId, true, "t".repeat(26));
+    // Replay a departure from a second team while typing in the joined team.
+    // The departed room must lose its audience before the replay pong.
+    const replayAudience = audience.view(
+      "replayroom".padEnd(26, "0"),
+      true,
+      "u".repeat(26),
+    );
     const unsubscribe = replayAudience.subscribe(() => {});
     try {
       await control("typing-replay-prepare");

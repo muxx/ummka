@@ -83,12 +83,13 @@ test("a page that was in flight before the write cannot replace the acknowledged
   expect(readThreadPage).toHaveBeenLastCalledWith(
     { ...scope, direction: "up", cursor },
     expect.any(AbortSignal),
+    false,
   );
   await control.toggle();
   finish(page(false));
   await next;
   expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
-  expect(reader.retain()?.isFollowing).toBe(true);
+  expect(reader.getSnapshot().isFollowing).toBe(true);
   expect(setThreadFollowing).toHaveBeenCalledExactlyOnceWith(
     teamId,
     { id: rootId, rootId: null },
@@ -106,7 +107,7 @@ test("a lost acknowledgement requires a read and never automatically repeats the
   setThreadFollowing.mockRejectedValueOnce(new TypeError("Disconnected"));
   await control.toggle();
   expect(control.getSnapshot()).toEqual({ phase: "unknown", wanted: true });
-  expect(reader.retain()?.isFollowing).toBeUndefined();
+  expect(reader.getSnapshot().isFollowing).toBeUndefined();
   await control.toggle();
   expect(setThreadFollowing).toHaveBeenCalledOnce();
   expect(readThreadPage).toHaveBeenCalledOnce();
@@ -136,7 +137,7 @@ test("a confirmed refusal keeps the previous value for an explicit retry", async
     phase: "refused",
     wanted: true,
   });
-  expect(reader.retain()?.isFollowing).toBe(false);
+  expect(reader.getSnapshot().isFollowing).toBe(false);
   expect(confirmed).not.toHaveBeenCalled();
   await control.toggle();
   expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
@@ -275,7 +276,7 @@ test.each([false, true])(
 test("a preview and exact root content leave the subscription pending until the signed page settles", async () => {
   const prior = setup();
   await prior.reader.open();
-  const root = prior.reader.retain()?.root;
+  const root = prior.reader.getSnapshot().root;
   if (!root) throw new Error("Missing the prepared root.");
   const { reader, control, readThreadPage } = setup(root);
   expect(control.getSnapshot()).toEqual({ phase: "pending" });
@@ -299,13 +300,20 @@ test("a preview and exact root content leave the subscription pending until the 
   expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
 });
 
-test("a retained acknowledgement is visible immediately and a fresh exact page can update it", async () => {
+test("a new visit confirms the current subscription independently of the stored bodies", async () => {
   const previous = setup();
   await previous.reader.open();
   await previous.control.toggle();
-  const retained = previous.reader.retain();
-  if (!retained) throw new Error("Missing the parked window.");
-  expect(retained.isFollowing).toBe(true);
+  const stored = previous.reader.getSnapshot();
+  if (!stored.root) throw Error("Missing stored root");
+  const retained = {
+    root: stored.root,
+    replies: stored.replies,
+    up: { status: "end" as const },
+    down: { status: "end" as const },
+    cardRevisions: new Map(),
+  };
+  expect(stored.isFollowing).toBe(true);
   previous.control.close();
   previous.reader.close();
 
@@ -324,7 +332,7 @@ test("a retained acknowledgement is visible immediately and a fresh exact page c
     reader,
     previous.confirmed,
   );
-  expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
+  expect(control.getSnapshot()).toEqual({ phase: "pending" });
   expect(previous.readThreadPage).toHaveBeenCalledOnce();
   await reader.open();
   expect(control.getSnapshot()).toEqual({ value: false, phase: "ready" });
@@ -392,7 +400,7 @@ test("the newest dispatched page wins when the two directions settle out of orde
   finish(page(false));
   await opening;
   expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
-  expect(reader.retain()?.isFollowing).toBe(true);
+  expect(reader.getSnapshot().isFollowing).toBe(true);
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
 });
 
@@ -448,7 +456,7 @@ test("remote follow changes during a local write settle on one signed read", asy
   await writing;
   expect(readThreadPage).toHaveBeenCalledTimes(2);
   expect(control.getSnapshot()).toEqual({ value: false, phase: "ready" });
-  expect(reader.retain()?.isFollowing).toBe(false);
+  expect(reader.getSnapshot().isFollowing).toBe(false);
   control.close();
   reader.close();
 });

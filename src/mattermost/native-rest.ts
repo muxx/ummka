@@ -214,6 +214,8 @@ import type {
   ChannelWindowQuery,
   LocalChannelWindow,
   LocalPost,
+  LocalThreadWindow,
+  ThreadWindowQuery,
 } from "./local-history.ts";
 import { withheldBodies } from "./local-history.ts";
 import {
@@ -322,7 +324,7 @@ import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
-import { inviteTeamEmails } from "./team-email-invite.ts";
+import { inviteTeamEmails, inviteTeamGuests } from "./team-email-invite.ts";
 import { readTeamInviteLink } from "./team-invite-link.ts";
 import {
   addTeamMembers,
@@ -1352,6 +1354,7 @@ export async function openAccountRestConnection(
     | "linkPreviewsEnabled"
     | "emojiPickerEnabled"
     | "notificationDelivery"
+    | "emailInvitationsEnabled"
     | "customUserStatusesEnabled"
     | "postEditWithoutPosting"
   > = {};
@@ -1573,6 +1576,45 @@ export async function openAccountRestConnection(
             committed.kind === "applied" &&
             committed.confirmed.includes(postId)))
       );
+    });
+  }
+
+  function deniesPost(error: unknown) {
+    return (
+      error instanceof ResponseError &&
+      [403, 404].includes(error.response.status)
+    );
+  }
+
+  async function finishPointRead(
+    load: number,
+    postId: string,
+    denial: "body" | "unavailable" | null,
+    signal?: AbortSignal,
+    destination?: {
+      channelId: string;
+      channelJoined: boolean;
+      team?: [string, boolean];
+    },
+  ) {
+    await historyChanges.publishAfterCommit(async () => {
+      const result = await invoke<
+        | { kind: "archived"; channelId: string | null }
+        | { kind: "superseded" }
+        | null
+      >("finish_cached_post_observation", {
+        rid,
+        load,
+        observation: denial && !destination ? "archived" : null,
+        ...(destination && { destination }),
+      });
+      if ((denial || destination) && result?.kind === "superseded")
+        throw new PostObservationSuperseded();
+      if (denial && result?.kind === "archived" && result.channelId)
+        historyChanges.notifyAccess(result.channelId, signal, {
+          kind: denial,
+          postId,
+        });
     });
   }
 
@@ -2589,7 +2631,34 @@ export async function openAccountRestConnection(
             );
           }
         } catch (error) {
-          await historyWriter.cancel(load);
+          if (!retired && !signal?.aborted && deniesPost(error)) {
+            try {
+              await historyChanges.publishAfterCommit(async () => {
+                const result = await invoke<PostEventWrite>(
+                  "store_channel_history_changes",
+                  {
+                    rid,
+                    load,
+                    changes: [],
+                    archived: [rootId],
+                  },
+                );
+                if (
+                  result.kind === "superseded" ||
+                  !result.archived?.includes(rootId)
+                ) {
+                  throw new PostObservationSuperseded();
+                }
+                historyChanges.notifyAccess(channelId, signal, {
+                  kind: "unavailable",
+                  postId: rootId,
+                });
+              });
+            } catch (replacement) {
+              if (error instanceof ResponseError) await releaseErrorBody(error);
+              throw replacement;
+            }
+          } else await historyWriter.cancel(load);
           throw error;
         }
         return historyChanges.publishAfterCommit(async () => {
@@ -2639,7 +2708,18 @@ export async function openAccountRestConnection(
           >(load, {
             channelId,
             collapsedThreads: false,
-            source: { kind: "thread", rootId },
+            source: {
+              kind: "thread",
+              rootId,
+              page: {
+                collapsed: query.collapsedThreads,
+                direction: query.direction,
+                cursor: query.cursor,
+                fromCreateAt: query.fromCreateAt,
+                limit: query.perPage ?? 60,
+                next: page.next,
+              },
+            },
             order: [],
             changes,
           });
@@ -2768,28 +2848,24 @@ export async function openAccountRestConnection(
         } catch (error) {
           if (!retired) {
             try {
-              await historyChanges.publishAfterCommit(async () => {
-                const archived = isArchivedPostResponse(error);
-                const result = await invoke<
-                  | { kind: "archived"; channelId: string | null }
-                  | { kind: "superseded" }
-                  | null
-                >("finish_cached_post_observation", {
-                  rid,
-                  load,
-                  observation: archived ? "archived" : null,
-                });
-                if (archived && result?.kind === "superseded")
-                  throw new PostObservationSuperseded();
-                if (result?.kind === "archived" && result.channelId)
-                  historyChanges.notifyAccess(result.channelId, signal, {
-                    kind: "body",
-                    postId,
-                  });
-              });
+              await finishPointRead(
+                load,
+                postId,
+                signal?.aborted
+                  ? null
+                  : isArchivedPostResponse(error)
+                    ? "body"
+                    : deniesPost(error)
+                      ? "unavailable"
+                      : null,
+                signal,
+              );
             } catch (cause) {
-              if (cause !== "unknown_connection" && cause !== "cancelled")
+              if (cause !== "unknown_connection" && cause !== "cancelled") {
+                if (error instanceof ResponseError)
+                  await releaseErrorBody(error);
                 throw cause;
+              }
             }
           }
           throw error;
@@ -3244,6 +3320,24 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    inviteTeamGuests(
+      teamId: string,
+      channelIds: readonly string[],
+      emailAddresses: readonly string[],
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) =>
+          inviteTeamGuests(
+            teamsApi,
+            teamId,
+            channelIds,
+            emailAddresses,
+            active,
+          ),
+        signal,
+      );
+    },
     readProfileImage(profile: ProfileImageIdentity, signal?: AbortSignal) {
       return readWhileOpen(
         () => readProfileImage(config, profile, signal),
@@ -3412,7 +3506,57 @@ export async function openAccountRestConnection(
       );
     },
     readPostDestination(postId: string, signal?: AbortSignal) {
-      return readWhileOpen(() => readPostDestination(posts, postId, signal));
+      return readWhileOpen(async () => {
+        signal?.throwIfAborted();
+        const load = await invoke<number>("begin_cached_post_observation", {
+          rid,
+          postId,
+        });
+        let destination: Awaited<ReturnType<typeof readPostDestination>>;
+        try {
+          destination = await readPostDestination(posts, postId, signal);
+        } catch (error) {
+          if (!retired) {
+            try {
+              await finishPointRead(
+                load,
+                postId,
+                !signal?.aborted && deniesPost(error) ? "unavailable" : null,
+                signal,
+              );
+            } catch (cause) {
+              if (error instanceof ResponseError) await releaseErrorBody(error);
+              throw cause;
+            }
+          }
+          throw error;
+        }
+        const { channel, team } = destination;
+        const left = !channel.joined || team?.joined === false;
+        await finishPointRead(
+          load,
+          postId,
+          left ? "unavailable" : null,
+          signal,
+          {
+            channelId: channel.id,
+            channelJoined: channel.joined,
+            ...(team && { team: [team.id, team.joined] as [string, boolean] }),
+          },
+        );
+        if (left) {
+          historyChanges.sourceChanged(channel.id, { kind: "left" });
+          if (team && !team.joined) {
+            const roster = await readJoinedTeams();
+            if (roster)
+              historyChanges.reconcileSources({
+                kind: "roster",
+                teams: new Set(roster.teams.map((t) => t.id)),
+              });
+          }
+        }
+        return destination;
+      }, signal);
     },
     readRecentCustomStatuses(signal?: AbortSignal) {
       return withAccountLifetime(async (active) => {
@@ -3792,6 +3936,7 @@ export async function openAccountRestConnection(
                   lastActiveTimeEnabled,
                   customUserStatusesEnabled,
                   notificationDelivery,
+                  emailInvitationsEnabled,
                   emojiPickerEnabled,
                   linkPreviewsEnabled,
                   minimumHashtagLength,
@@ -3833,6 +3978,7 @@ export async function openAccountRestConnection(
                       linkPreviewsEnabled,
                     }),
                     ...(notificationDelivery && { notificationDelivery }),
+                    ...(emailInvitationsEnabled && { emailInvitationsEnabled }),
                     ...(customUserStatusesEnabled && {
                       customUserStatusesEnabled,
                     }),
@@ -4159,6 +4305,11 @@ export async function openAccountRestConnection(
     readSavedPost(channelId: string, postId: string) {
       return readWhileOpen(() =>
         invoke<LocalPost | null>("read_saved_post", { rid, channelId, postId }),
+      );
+    },
+    readThreadWindow(query: ThreadWindowQuery) {
+      return readWhileOpen(() =>
+        invoke<LocalThreadWindow>("read_thread_window", { rid, query }),
       );
     },
     readChannelWindow(query: ChannelWindowQuery) {

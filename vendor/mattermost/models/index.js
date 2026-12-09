@@ -32,6 +32,7 @@ export * from './GetGroupsByTeam200Response.js';
 export * from './Group.js';
 export * from './GroupWithSchemeAdmin.js';
 export * from './ImmediateChannelJoinApproval.js';
+export * from './InviteGuestsToTeamRequest.js';
 export * from './InviteUsersToTeamRequest.js';
 export * from './MarkChannelsReadForUser200Response.js';
 export * from './OrderedSidebarCategories.js';

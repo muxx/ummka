@@ -283,16 +283,41 @@ pub(crate) async fn begin_cached_post_observation<R: Runtime>(
         .add(PendingCachedPostObservation(ticket)))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DestinationMembership {
+    channel_id: String,
+    channel_joined: bool,
+    team: Option<(String, bool)>,
+}
+
 #[tauri::command]
 pub(crate) async fn finish_cached_post_observation<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     load: ResourceId,
     observation: Option<serde_json::Value>,
+    destination: Option<DestinationMembership>,
 ) -> Result<Option<CachedPostRead>, ExchangeError> {
     let session = super::session(&webview, rid)?;
     let ticket = session
         .take_pending::<PendingCachedPostObservation>(load, ExchangeError::UnknownHistoryLoad)?;
+    if let Some(destination) = destination {
+        if observation.is_some() {
+            return Err(ExchangeError::InvalidHistoryRequest);
+        }
+        return session
+            .with_history(&webview.state::<AccountSessions>(), move |view| {
+                view.observe_destination(
+                    ticket.0,
+                    destination.channel_id,
+                    destination.channel_joined,
+                    destination.team,
+                )
+                .map(Some)
+            })
+            .await;
+    }
     let Some(observation) = observation else {
         return Ok(None);
     };
@@ -641,6 +666,19 @@ pub(crate) async fn has_cached_original<R: Runtime>(
     session
         .with_history(&webview.state::<AccountSessions>(), move |view| {
             view.has_cached_original(&file_id)
+        })
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn read_thread_window<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    query: crate::history::thread_windows::read::Query,
+) -> Result<crate::history::thread_windows::read::Slice, ExchangeError> {
+    super::session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |history| {
+            query.read(history)
         })
         .await
 }

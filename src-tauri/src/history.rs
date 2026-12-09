@@ -54,6 +54,7 @@ mod profiles;
 mod reactions;
 pub(crate) use reactions::{PostReaction, ReactionLoad, ReactionRead, ReactionSnapshot};
 mod thread_summary;
+pub(crate) mod thread_windows;
 pub use profiles::{ChannelProfile, ProfileLookup, ProfileQuery};
 pub(crate) use profiles::{ProfileCommit, ProfileLoad};
 mod reclamation;

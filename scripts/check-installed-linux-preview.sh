@@ -27,6 +27,8 @@ done
 
 launcher=/usr/share/applications/Ummka.desktop
 dpkg-query -S "$launcher" | grep -Fx "ummka: $launcher"
+desktop-file-validate "$launcher"
+grep -Fx "Exec=/usr/bin/ummka %u" "$launcher"
 grep -Fx StartupNotify=true "$launcher"
 test -s /usr/share/icons/hicolor/128x128/apps/ummka.png
 # A real window manager handles iconification and focus in the private X11 session.
@@ -83,6 +85,9 @@ test -n "$peer"
 test "$peer" != "$window"
 timeout 15 xdotool windowactivate --sync "$peer"
 wait_active "$peer"
+# An unsupported link must leave the other profile's foreground window alone.
+timeout 20 /usr/bin/ummka 'ummka://chat.example.test/team/channels/town-square?unsupported=1'
+test "$(xdotool getactivewindow)" = "$peer"
 gio launch "$launcher"
 wait_active "$window"
 XDG_DATA_HOME="$fixture/other" timeout 20 /usr/bin/ummka

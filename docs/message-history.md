@@ -1,0 +1,45 @@
+# Message history
+
+Ummka saves messages it has fetched from Mattermost. A post body answers “what does this message contain?” A history window answers “which messages did the server return together, and where can reading continue?” The same reply can appear in a flat channel timeline and in its thread. Both views read the same stored body.
+
+## What lives where
+
+| Data | Owner | Lifetime |
+| --- | --- | --- |
+| Published posts and their metadata | SQLite, keyed by Mattermost post ID within the history owner. A reply records its channel and root ID. | Across visits and process restarts, subject to ownership, access and deletion. |
+| Channel order and continuation | Channel history windows, including the collapsed-threads mode. | Across restarts. A focused read can establish a window separate from the latest page. |
+| Thread order and continuation | Thread windows, scoped to channel, root and request mode. Members reference the shared post bodies. | Across restarts once a signed thread page has committed. |
+| Open discussion | The active reply reader owns rendered rows, outstanding requests, current edges and signed observations for read receipts. | One visit. |
+| Reading place | The workspace inbox owns the anchor ID, neighboring IDs, pixel offset, end position and focus. | Within the current connection, team and mode. |
+| Draft and read mark | The draft store owns unsent text. Mattermost owns the user's read mark. | Independent of the reader's scroll position. |
+
+The Rust host opens an installation-specific SQLite file and binds access to the current account owner. A Tauri resource ID (RID) identifies an open account connection. The native operation checks the owner before serving data. Opening another connection for the same owner can reuse committed history. [Account history](../src-tauri/src/history.rs) · [Native history commands](../src-tauri/src/rest_ipc/history.rs)
+
+## Reading a conversation
+
+The channel reader asks SQLite for the latest window, an unread boundary, or the area around a specific post. It can paint available rows while refreshing. A focused channel link resolves its destination and reads the saved window around the target. For a missing window it requests the relevant server page and reads the committed rows. [Channel reader](../src/channels/timeline-reader.ts) · [Focused channel navigation](../src/channels/prepare-focused-conversation.ts)
+
+Selecting a row in **Threads** starts a local thread read and a server check of the destination. An explicit reply target takes precedence over the saved reading place. Otherwise the reader uses the place, the known unread boundary, or the latest page. When the root is visible, the reader saves the scroll offset within it and the first reply in the displayed window. A refresh or its retry keeps the reading position even when the unread boundary is outside that window. The inbox can show a saved root and replies while Mattermost is still checking the destination. A read receipt requires the current visit and the existing foreground and visibility checks. [Inbox selection](../src/channels/use-workspace-thread-inbox.ts) · [Local selection](../src/channels/read-saved-thread.ts) · [Thread pane](../src/channels/ThreadPane.tsx)
+
+| SQLite result | Meaning |
+| --- | --- |
+| `ready` | A visible root and a bounded, ordered slice of a confirmed window. A saved empty thread has zero replies and two confirmed ends. |
+| `missing` | The requested position has no confirmed local window. The signed server request can establish it. |
+| `unavailable` | The host returns a reason and no bodies. A confirmed root deletion lets an already open editor keep its own text for copying. The Threads list can retain a deletion observed in this session. Reopening its row requires fresh channel access and the stored deletion reason. A new session has no retained row. A subsequent access refusal closes the editor. |
+
+A refusal for one reply ends paging at that reply. The pane keeps the permitted side of the window and the draft. An empty forward page refreshes the latest saved window even if its former cursor has since been deleted.
+
+The native thread query accepts 1–120 replies. It selects a window, pages its member index in `(create_at, post_id)` order, and hydrates the selected IDs in one SQLite snapshot. A local continuation can be read from disk. A server cursor or timestamp marks where another REST request is needed. A response about one interval gives no evidence about messages across a gap. [Thread query](../src-tauri/src/history/thread_windows/read.rs) · [TypeScript contract](../src/mattermost/local-history.ts)
+
+## Writing and invalidating history
+
+1. The account connection reserves a native observation before dispatching a request. The server may finish requests in a different order.
+2. The transport validates the page and passes its direction, cursor or time boundary, continuation and visible posts to the host. A SQLite transaction writes accepted body versions and the evidence for their order.
+3. Pages can join when the server confirms overlap or an exact continuation. A newer page can withdraw an earlier claim about the end. The thread reader keeps gaps explicit and rereads committed bodies before displaying the refresh.
+4. A confirmed deletion, destination refusal, channel departure or history cutoff changes what subsequent reads may expose. An earlier response cannot grant a newer observation's revoked access. The active pane receives committed changes and removes affected content.
+
+A WebSocket event can announce a reply or change a known body. A single event does not establish a page of consecutive replies. A followed-thread list supplies a root preview and unread counts. Receiving the preview does not populate that thread's reply window. Databases upgraded from an earlier format can contain individual replies before any window has been established. [REST and native bridge](../src/mattermost/native-rest.ts) · [Post writes](../src-tauri/src/history/posts.rs) · [Thread window writes](../src-tauri/src/history/thread_windows.rs) · [Body access](../src-tauri/src/history/read_access.rs)
+
+## Tracing a visible reload
+
+Check the selected RID, team, channel, root, collapsed-threads mode and requested position. Distinguish the local `read_thread_window` result from the network destination check and the signed page request. A network request during a warm switch is expected. The regression is a saved, permitted window disappearing while that request is pending. Exercise a return with the network held, a fresh connection, a known empty page, a gap and a revoked root. [Reply reader](../src/channels/thread-reply-window.ts) · [Workspace integration tests](../src/channels/ChannelsWorkspace.thread.test.tsx) · [Native window tests](../src-tauri/src/history/checks/windows.rs)

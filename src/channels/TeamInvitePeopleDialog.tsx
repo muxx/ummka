@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
@@ -20,15 +21,21 @@ import {
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
+import { teamInviteEmail } from "../mattermost/team-email-invite.ts";
 import {
   TeamCandidatePolicyUnavailable,
   teamMemberAdditionLimit,
 } from "../mattermost/team-member-addition.ts";
+import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import { SearchMark } from "./SearchMark.tsx";
 import { teamInviteCopy } from "./TeamInviteLinkDialog.tsx";
-import { pendingTeamInvites } from "./team-invite-additions.ts";
+import {
+  accountTeamInvites,
+  pendingTeamInvites,
+} from "./team-invite-additions.ts";
+import { teamInviteEmailCopy } from "./team-invite-email-copy.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
 import { useTeamInviteLink } from "./use-team-invite-link.ts";
@@ -101,6 +108,7 @@ type Connection = Pick<
   | "readTeamInviteLink"
   | "searchTeamMemberCandidates"
   | "addTeamMembers"
+  | "inviteTeamEmails"
   | "readTeamInviteMemberships"
 >;
 
@@ -113,6 +121,8 @@ export function TeamInvitePeopleDialog({
   allowed,
   showLink,
   linkAllowed,
+  emailAllowed,
+  confirmedEmailPolicy,
   online,
   opener,
   close,
@@ -127,6 +137,8 @@ export function TeamInvitePeopleDialog({
   allowed: boolean;
   showLink: boolean;
   linkAllowed: boolean;
+  emailAllowed?: boolean;
+  confirmedEmailPolicy?: object;
   online: boolean;
   opener: HTMLButtonElement;
   close: () => void;
@@ -134,14 +146,27 @@ export function TeamInvitePeopleDialog({
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const text = invitePeopleCopy[language];
+  const emailText = teamInviteEmailCopy[language];
   const linkText = teamInviteCopy[language];
   const id = useId();
   const teamLabel = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const [pickedEmails, setPickedEmails] = useState(() => new Set<string>());
+  const [mailResults, setMailResults] = useState(
+    () => new Map<string, MailOutcome>(),
+  );
+  const accountInvites = accountTeamInvites(account.lifetime);
+  const emailPolicy = confirmedEmailPolicy ?? accountInvites.emailPolicy;
+  const { disabledEmailPolicy } = accountInvites;
+  useLayoutEffect(() => {
+    if (confirmedEmailPolicy) accountInvites.emailPolicy = confirmedEmailPolicy;
+  }, [accountInvites, confirmedEmailPolicy]);
+  const [confirmingResend, setConfirmingResend] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
+  const restoreCheckFocus = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
   const feedback = useRef<HTMLDivElement>(null);
   const operation = useRef<AbortController | null>(null);
@@ -170,6 +195,41 @@ export function TeamInvitePeopleDialog({
     : !online
       ? text.offline
       : null;
+  const emailDisabled =
+    disabledEmailPolicy !== null && disabledEmailPolicy === emailPolicy;
+  const canSend = emailAllowed === true && allowed && !emailDisabled;
+  const [offeredEmail, setOfferedEmail] = useState(emailAllowed === true);
+  if (emailAllowed === true && !offeredEmail) setOfferedEmail(true);
+  useLayoutEffect(() => {
+    if (canSend || working === "add" || !pickedEmails.size) return;
+    setPickedEmails(new Set());
+    if (confirmingResend) {
+      setConfirmingResend(false);
+      queueMicrotask(() => addButton.current?.focus({ preventScroll: true }));
+    }
+  }, [canSend, working, pickedEmails.size, confirmingResend]);
+  const typedEmail = canSend ? teamInviteEmail(query) : null;
+  const emails = new Set([
+    ...(typedEmail ? [typedEmail] : []),
+    ...mailResults.keys(),
+    ...pickedEmails,
+  ]);
+  const acceptedMail = [...mailResults.values()].filter(
+    (value) => value === "accepted",
+  ).length;
+  const failedMail = [...mailResults.values()].filter(
+    (value) => value === "refused",
+  ).length;
+  const refusedResends = [...mailResults.values()].filter(
+    (value) => value === "retryRefused",
+  ).length;
+  const unknownMail = mailResults.size - acceptedMail - failedMail;
+  const mailMessage = mailResults.size
+    ? emailText.outcome(acceptedMail, failedMail, unknownMail)
+    : "";
+  const resendMessage = refusedResends
+    ? emailText.refusedResends(refusedResends)
+    : "";
   const link = useTeamInviteLink({
     account,
     teamId,
@@ -196,6 +256,7 @@ export function TeamInvitePeopleDialog({
         signal.throwIfAborted();
         if (!(error instanceof TeamCandidatePolicyUnavailable)) throw error;
         setPolicyUnavailable(true);
+        setSelected(new Map());
         return { page, rows: [], next: null };
       }
     },
@@ -246,8 +307,29 @@ export function TeamInvitePeopleDialog({
   }, [account.lifetime]);
 
   function dismiss() {
+    if (working === "add" && pickedEmails.size) return;
     operation.current?.abort();
-    if (pending.size) report(text.unknown(pending.size), false);
+    const mailFeedback = [
+      working === "add" && (acceptedMail || failedMail)
+        ? emailText.closeReceipt(acceptedMail, failedMail)
+        : "",
+      resendMessage,
+      unknownMail ? emailText.outstanding(unknownMail) : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (mailFeedback || pending.size)
+      report(
+        [
+          pending.size
+            ? `${text.unknown(pending.size)}${mailFeedback ? "." : ""}`
+            : "",
+          mailFeedback,
+        ]
+          .filter(Boolean)
+          .join(" "),
+        false,
+      );
     finish();
   }
 
@@ -260,11 +342,31 @@ export function TeamInvitePeopleDialog({
 
   const busy = working !== null || !online;
   const addBlocked =
-    busy || !canAdd || !selected.size || Boolean(teamInvites.write);
+    busy ||
+    (!selected.size && !pickedEmails.size) ||
+    (selected.size > 0 && (!canAdd || Boolean(teamInvites.write))) ||
+    (pickedEmails.size > 0 && !canSend);
   const checkBlocked = busy || !pending.size;
   const showCheck =
     pending.size >
     (working === "add" ? (teamInvites.write?.recipients.size ?? 0) : 0);
+  useLayoutEffect(() => {
+    if (showCheck || !restoreCheckFocus.current) return;
+    restoreCheckFocus.current = false;
+    const target = addBlocked ? heading.current : addButton.current;
+    target?.focus({ preventScroll: true });
+  }, [showCheck, addBlocked]);
+
+  function invite() {
+    if (addBlocked || operation.current) return;
+    if (
+      [...pickedEmails].some((email) => mayHaveSent(mailResults.get(email)))
+    ) {
+      setConfirmingResend(true);
+      return;
+    }
+    void submit(false);
+  }
 
   async function submit(checking: boolean) {
     if (
@@ -274,15 +376,66 @@ export function TeamInvitePeopleDialog({
     )
       return;
     const recipients = new Map(checking ? pending : selected);
-    if (!recipients.size) return;
+    const addresses = checking ? [] : [...pickedEmails];
+    const deliver = addresses.length > 0;
     const controller = new AbortController();
     operation.current = controller;
     const signal = AbortSignal.any([controller.signal, account.lifetime]);
     setWorking(checking ? "check" : "add");
     setCheckFailed(false);
+    setLatestResult({ added: 0, failed: 0, revealPending: false });
     const next = new Map(outcomes);
     const verified = new Map<string, "added" | "failed">();
     const remaining = new Map(selected);
+    const nextMail = new Map(mailResults);
+    function publishMembership() {
+      const result = { added: 0, failed: 0 };
+      for (const [userId, outcome] of verified) {
+        pending.delete(userId);
+        next.set(userId, outcome);
+        result[outcome]++;
+      }
+      if (
+        checking &&
+        !pending.size &&
+        document.activeElement === checkButton.current
+      )
+        restoreCheckFocus.current = true;
+      setOutcomes(next);
+      setLatestResult({
+        ...result,
+        revealPending: !checking && verified.size < recipients.size,
+      });
+      if (!checking) setSelected(remaining);
+    }
+    function recordMail(email: string, outcome: MailOutcome) {
+      const prior = mailResults.get(email);
+      nextMail.set(
+        email,
+        outcome === "refused" && mayHaveSent(prior) ? "retryRefused" : outcome,
+      );
+    }
+    function watchSession<Receipt extends { kind: string }>(
+      request: Promise<Receipt>,
+      requestSignal: AbortSignal,
+    ) {
+      return request.then(
+        (receipt) => {
+          if (receipt.kind === "unauthorized" && !account.lifetime.aborted)
+            sessionIssue("unauthorized");
+          return receipt;
+        },
+        (error: unknown) => {
+          if (!requestSignal.aborted) {
+            const issue = workspaceFailure(error, "network");
+            if (issue === "session" || issue === "unauthorized")
+              sessionIssue(issue);
+          }
+          throw error;
+        },
+      );
+    }
+    for (const address of addresses) nextMail.set(address, "unconfirmed");
     setSubmitted(new Map([...submitted, ...recipients]));
     // Record the write before dispatch so leaving the team cannot replay it.
     if (!checking) {
@@ -331,25 +484,69 @@ export function TeamInvitePeopleDialog({
         signal.throwIfAborted();
         if (teamInvites.write === earlierWrite) teamInvites.write = undefined;
       } else {
-        const write = account.addTeamMembers(
-          teamId,
-          [...recipients.keys()],
-          account.lifetime,
-        );
-        teamInvites.write = { recipients, receipt: write };
-        const result = await write;
-        signal.throwIfAborted();
-        teamInvites.write = undefined;
-        if (result.kind === "unauthorized") sessionIssue("unauthorized");
-        if (result.kind === "results") {
-          for (const [userId, outcome] of result.results) {
-            if (outcome.kind === "unconfirmed") continue;
-            verified.set(userId, outcome.kind === "added" ? "added" : "failed");
-          }
-        } else if (result.kind === "refused") {
-          for (const userId of recipients.keys())
-            verified.set(userId, "failed");
-        }
+        const write = recipients.size
+          ? watchSession(
+              account.addTeamMembers(
+                teamId,
+                [...recipients.keys()],
+                account.lifetime,
+              ),
+              account.lifetime,
+            )
+          : undefined;
+        if (write) teamInvites.write = { recipients, receipt: write };
+        const membership = write
+          ?.then((result) => {
+            if (signal.aborted) return;
+            if (result.kind === "results") {
+              for (const [userId, outcome] of result.results) {
+                if (outcome.kind === "unconfirmed") continue;
+                verified.set(
+                  userId,
+                  outcome.kind === "added" ? "added" : "failed",
+                );
+              }
+            } else if (result.kind === "refused") {
+              for (const userId of recipients.keys())
+                verified.set(userId, "failed");
+            }
+          })
+          .finally(() => {
+            if (signal.aborted) return;
+            if (teamInvites.write?.receipt === write)
+              teamInvites.write = undefined;
+            publishMembership();
+          });
+        const sendEmail = deliver
+          ? watchSession(
+              account.inviteTeamEmails(teamId, addresses, signal),
+              signal,
+            )
+              .then((result) => {
+                if (
+                  result.kind === "disabled" &&
+                  !account.lifetime.aborted &&
+                  accountInvites.emailPolicy === emailPolicy
+                )
+                  accountInvites.disabledEmailPolicy = emailPolicy;
+                if (result.kind === "results") {
+                  for (const [email, outcome] of result.results)
+                    recordMail(email, outcome);
+                } else if (
+                  result.kind === "refused" ||
+                  result.kind === "disabled" ||
+                  result.kind === "unauthorized"
+                ) {
+                  for (const email of addresses) recordMail(email, "refused");
+                }
+              })
+              .finally(() => {
+                if (signal.aborted) return;
+                setPickedEmails(new Set());
+                setMailResults(new Map(nextMail));
+              })
+          : undefined;
+        await Promise.allSettled([membership, sendEmail]);
       }
     } catch (error) {
       if (signal.aborted) return;
@@ -363,38 +560,26 @@ export function TeamInvitePeopleDialog({
       if (!signal.aborted) setWorking(null);
     }
     if (signal.aborted) return;
-    const result = { added: 0, failed: 0 };
-    for (const [userId, outcome] of verified) {
-      pending.delete(userId);
-      next.set(userId, outcome);
-      result[outcome]++;
-    }
+    if (checking) publishMembership();
     const added = [...next.values()].filter(
       (value) => value === "added",
     ).length;
+    const accepted = [...nextMail.values()].filter(
+      (value) => value === "accepted",
+    ).length;
     if (
-      added &&
+      (added || accepted) &&
       !pending.size &&
       !remaining.size &&
+      (!pickedEmails.size || deliver) &&
+      accepted === nextMail.size &&
       [...next.values()].every((value) => value === "added")
     ) {
-      report(text.added(added), true);
+      report(
+        accepted ? emailText.completed(added, accepted) : text.added(added),
+        true,
+      );
       finish();
-    } else {
-      if (
-        checking &&
-        !pending.size &&
-        document.activeElement === checkButton.current
-      ) {
-        const target = remaining.size ? addButton.current : heading.current;
-        target?.focus({ preventScroll: true });
-      }
-      setOutcomes(next);
-      setLatestResult({
-        ...result,
-        revealPending: !checking && verified.size < recipients.size,
-      });
-      setSelected(remaining);
     }
   }
 
@@ -406,24 +591,51 @@ export function TeamInvitePeopleDialog({
     ...submitted,
     ...pending,
   ]);
-  const atLimit = selected.size >= teamMemberAdditionLimit;
+  const pickedCount = selected.size + pickedEmails.size;
+  const atLimit = pickedCount >= teamMemberAdditionLimit;
   const countMessage = pending.size
     ? text.unknown(pending.size)
     : atLimit
       ? text.limit
-      : selected.size
-        ? text.selected(selected.size)
+      : pickedCount
+        ? text.selected(pickedCount)
         : "";
   const receiptMessage = latestResult.failed
     ? text.mixed(latestResult.added, latestResult.failed)
     : latestResult.added
       ? `${text.added(latestResult.added)}.`
       : "";
+  const disabledMessage =
+    (emailAllowed === true && emailDisabled) ||
+    (emailAllowed === false && offeredEmail)
+      ? emailText.disabled
+      : "";
+  const progress =
+    working === "check"
+      ? text.checking
+      : pickedEmails.size
+        ? emailText.sending
+        : text.sending;
+  const sendingMail = working === "add" && pickedEmails.size > 0;
   const messages = [
+    working ? progress : "",
     receiptMessage,
-    checkFailed ? text.checkFailed : "",
-    countMessage,
+    disabledMessage,
+    sendingMail ? "" : mailMessage,
+    sendingMail ? "" : resendMessage,
+    !working && checkFailed ? text.checkFailed : "",
+    !working || latestResult.revealPending ? countMessage : "",
   ].filter(Boolean);
+  function pickEmail(email: string, selected: boolean) {
+    const next = new Set(pickedEmails);
+    if (selected) next.add(email);
+    else next.delete(email);
+    setPickedEmails(next);
+  }
+  function closeResend() {
+    setConfirmingResend(false);
+    queueMicrotask(() => addButton.current?.focus({ preventScroll: true }));
+  }
   const primary = (
     <button
       ref={addButton}
@@ -433,9 +645,12 @@ export function TeamInvitePeopleDialog({
       aria-disabled={addBlocked}
       aria-busy={working === "add" || undefined}
       onKeyDown={(event) => guardButtonActivation(event, addBlocked)}
-      onClick={() => void submit(false)}
+      onClick={invite}
     >
-      {text.add}
+      <span className="invite-people-dialog__primary-label">
+        <span aria-hidden={canSend || undefined}>{text.add}</span>
+        <span aria-hidden={!canSend || undefined}>{emailText.invite}</span>
+      </span>
     </button>
   );
   const status = (
@@ -445,16 +660,12 @@ export function TeamInvitePeopleDialog({
         role="status"
         aria-atomic="true"
       >
-        {working
-          ? working === "check"
-            ? text.checking
-            : text.sending
-          : messages.map((message, index) => (
-              <span key={message}>
-                {index > 0 && " "}
-                {message}
-              </span>
-            ))}
+        {messages.map((message, index) => (
+          <span key={message}>
+            {index > 0 && " "}
+            {message}
+          </span>
+        ))}
       </p>
       {showCheck && (
         <button
@@ -471,7 +682,7 @@ export function TeamInvitePeopleDialog({
       )}
     </div>
   );
-  return (
+  const picker = (
     <WindowDialog
       ref={dialog}
       className="modal-layout invite-people-dialog recipient-picker"
@@ -569,10 +780,32 @@ export function TeamInvitePeopleDialog({
             ref={search}
             type="search"
             aria-label={text.search}
-            placeholder={text.placeholder}
+            placeholder={canSend ? emailText.placeholder : text.placeholder}
+            autoCapitalize={canSend ? "none" : undefined}
+            autoComplete={canSend ? "off" : undefined}
+            spellCheck={canSend ? false : undefined}
             value={query}
-            readOnly={Boolean(working) || !canAdd}
+            readOnly={Boolean(working) || (!canAdd && !canSend)}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (
+                event.key !== "Enter" ||
+                event.nativeEvent.isComposing ||
+                event.repeat ||
+                !typedEmail ||
+                !online ||
+                working
+              )
+                return;
+              if (
+                (atLimit && !pickedEmails.has(typedEmail)) ||
+                mailResults.get(typedEmail) === "accepted"
+              )
+                return;
+              event.preventDefault();
+              pickEmail(typedEmail, true);
+              setQuery("");
+            }}
           />
         </label>
         {isMobile && status}
@@ -585,6 +818,33 @@ export function TeamInvitePeopleDialog({
               {controls.headerStatus}
             </div>
           )}
+          {[...emails].map((email) => {
+            const outcome = mailResults.get(email);
+            const picked = pickedEmails.has(email);
+            return (
+              <label key={email} className="recipient-picker__row">
+                <input
+                  type="checkbox"
+                  checked={picked}
+                  disabled={
+                    Boolean(working) ||
+                    !online ||
+                    outcome === "accepted" ||
+                    (!picked && (!canSend || atLimit))
+                  }
+                  onChange={(event) => pickEmail(email, event.target.checked)}
+                />
+                <span className="recipient-picker__avatar" aria-hidden="true">
+                  ✉
+                </span>
+                <span className="recipient-picker__person">
+                  <bdi>{email}</bdi>
+                  <small>{emailText.email}</small>
+                  {outcome && <small>{emailText[outcome]}</small>}
+                </span>
+              </label>
+            );
+          })}
           {canAdd && online && controls.top}
           {[...rows].map(([userId, profile]) => {
             const person = teammateName(profile, nameFormat);
@@ -640,9 +900,10 @@ export function TeamInvitePeopleDialog({
           {!notice &&
             (term
               ? controls.bottom
-              : !rows.size && (
+              : !rows.size &&
+                !emails.size && (
                   <p className="invite-people-dialog__status" role="status">
-                    {text.prompt}
+                    {canSend ? emailText.prompt : text.prompt}
                   </p>
                 ))}
         </div>
@@ -654,5 +915,75 @@ export function TeamInvitePeopleDialog({
         </footer>
       )}
     </WindowDialog>
+  );
+  if (!confirmingResend) return picker;
+  return (
+    <>
+      {picker}
+      <TeamInviteEmailConfirmation
+        text={emailText}
+        close={closeResend}
+        confirm={() => {
+          closeResend();
+          void submit(false);
+        }}
+      />
+    </>
+  );
+}
+
+type MailOutcome = "accepted" | "refused" | "unconfirmed" | "retryRefused";
+
+function mayHaveSent(outcome: MailOutcome | undefined) {
+  return outcome === "unconfirmed" || outcome === "retryRefused";
+}
+
+function TeamInviteEmailConfirmation({
+  text,
+  close,
+  confirm,
+}: {
+  text: (typeof teamInviteEmailCopy)[EntryLanguage];
+  close: () => void;
+  confirm: () => void;
+}) {
+  const title = useId();
+  const warning = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useModalDialog(dialog, cancel);
+  return createPortal(
+    <WindowDialog
+      ref={dialog}
+      presentation="alert"
+      className="own-post-dialog"
+      aria-labelledby={title}
+      aria-describedby={warning}
+      onKeyDown={(event) => {
+        if (event.target instanceof HTMLButtonElement)
+          guardButtonActivation(event);
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+      onBackdropDismiss={close}
+    >
+      <ContextPanelHeader id={title} title={text.resendTitle} dialog />
+      <div className="own-post-dialog__body">
+        <p id={warning} className="own-post-dialog__note">
+          {text.resendNote}
+        </p>
+      </div>
+      <div className="own-post-dialog__footer">
+        <button ref={cancel} type="button" onClick={close}>
+          {text.decline}
+        </button>
+        <button type="button" onClick={confirm}>
+          {text.resend}
+        </button>
+      </div>
+    </WindowDialog>,
+    document.body,
   );
 }

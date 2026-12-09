@@ -364,6 +364,16 @@ pub(crate) fn seed_check_sessions(
                 "bbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "fixture-second-session",
             ),
+            (
+                &format!("{secondary}/flat"),
+                secondary_session.1,
+                secondary_session.2,
+            ),
+            (
+                &format!("{secondary}/emoji"),
+                secondary_session.1,
+                secondary_session.2,
+            ),
             #[cfg(target_os = "macos")]
             (
                 &format!("{prefixed}/background"),

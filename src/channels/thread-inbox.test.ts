@@ -6,7 +6,7 @@ import {
 } from "../mattermost/account-followed-threads.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelPostChanges } from "../mattermost/channel-post-records.ts";
-import { openThreadInbox, type ParkedThreadWindow } from "./thread-inbox.ts";
+import { openThreadInbox, type ThreadVisitPlace } from "./thread-inbox.ts";
 
 type Reader = Parameters<typeof openThreadInbox>[0];
 type Page = Awaited<ReturnType<FollowedPageRead>>;
@@ -787,14 +787,10 @@ test("a root missing from both lists still protects a selected or parked window"
     .mockResolvedValueOnce(page([visibleA]))
     .mockResolvedValueOnce(page([]));
   await view.show("followed");
-  const saved: ParkedThreadWindow = {
-    replies: {
-      root: observedRoot,
-      replies: [],
-      up: { status: "end" },
-      down: { status: "end" },
-      cardRevisions: new Map(),
-    },
+  const saved: ThreadVisitPlace = {
+    channelId: observedRoot.channelId,
+    rootId: observedRoot.id,
+    rootCreatedAt: observedRoot.createAt,
     place: { top: 0, atEnd: true },
   };
   view.select(a.id);
@@ -804,8 +800,8 @@ test("a root missing from both lists still protects a selected or parked window"
   view.revokeChannel(observedRoot.channelId);
   oldPointRead(observedRoot);
   expect(view.isRootUnavailable(a.id)).toBe(true);
-  view.parkWindow(saved);
-  expect(view.takeWindow(observedRoot.channelId, a.id)).toBeUndefined();
+  view.rememberPlace(saved);
+  expect(view.readingPlace(observedRoot.channelId, a.id)).toBeUndefined();
   view.select(null);
   expect(view.isRootUnavailable(a.id)).toBe(false);
 
@@ -814,14 +810,14 @@ test("a root missing from both lists still protects a selected or parked window"
     .mockResolvedValueOnce(page([]));
   view.hide();
   await view.show("followed");
-  view.parkWindow(saved);
+  view.rememberPlace(saved);
   view.hide();
   await view.show("followed");
-  expect(view.takeWindow(observedRoot.channelId, a.id)).toBe(saved);
-  view.parkWindow(saved);
+  expect(view.readingPlace(observedRoot.channelId, a.id)).toBe(saved);
+  view.rememberPlace(saved);
   view.revokeChannel(observedRoot.channelId);
   expect(view.isRootUnavailable(a.id)).toBe(true);
-  expect(view.takeWindow(observedRoot.channelId, a.id)).toBeUndefined();
+  expect(view.readingPlace(observedRoot.channelId, a.id)).toBeUndefined();
 });
 
 test("a settled replacement preserves a refusal needed by the other tab’s unfinished page", async () => {
@@ -847,43 +843,35 @@ test("a settled replacement preserves a refusal needed by the other tab’s unfi
   expect(view.isRootUnavailable(a.id)).toBe(true);
 });
 
-test("parks four windows within one inbox and removes them on access loss or close", async () => {
+test("keeps all six places within one inbox and removes them on access loss or close", async () => {
   const { account, view } = setup();
-  const window = (id: string): ParkedThreadWindow => ({
-    replies: {
-      root: { ...observedRoot, id },
-      replies: [],
-      up: { status: "end" },
-      down: { status: "end" },
-      cardRevisions: new Map(),
-    },
+  const { channelId, createAt: rootCreatedAt } = observedRoot;
+  const window = (rootId: string): ThreadVisitPlace => ({
+    channelId,
+    rootId,
+    rootCreatedAt,
     place: { top: 0, atEnd: true },
   });
-  const windows = [a, b, c, d, row("e")].map(({ id }) => window(id));
-  for (const saved of windows) view.parkWindow(saved);
-  const { channelId } = observedRoot;
-  expect(view.takeWindow(channelId, a.id)).toBeUndefined();
-  expect(view.takeWindow("q".repeat(26), b.id)).toBeUndefined();
-  const touched = view.takeWindow(channelId, b.id);
-  expect(touched).toBe(windows[1]);
-  if (touched) view.parkWindow(touched);
-  view.parkWindow(window(row("f").id));
-  expect(view.takeWindow(channelId, c.id)).toBeUndefined();
+  const windows = [a, b, c, d, row("e"), row("f")].map(({ id }) => window(id));
+  for (const saved of windows) view.rememberPlace(saved);
+  for (const saved of windows)
+    expect(view.readingPlace(channelId, saved.rootId)).toBe(saved);
+  expect(view.readingPlace("q".repeat(26), b.id)).toBeUndefined();
   view.revokeRoot(d.id);
-  view.parkWindow(window(d.id));
-  expect(view.takeWindow(channelId, d.id)).toBeUndefined();
+  view.rememberPlace(window(d.id));
+  expect(view.readingPlace(channelId, d.id)).toBeUndefined();
   account.readFollowedThreadTotals.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 401 }), "Unauthorized"),
   );
   await view.refreshTotals();
-  expect(view.takeWindow(channelId, b.id)).toBeUndefined();
-  view.parkWindow(window(b.id));
-  expect(view.takeWindow(channelId, b.id)).toBeUndefined();
+  expect(view.readingPlace(channelId, b.id)).toBeUndefined();
+  view.rememberPlace(window(b.id));
+  expect(view.readingPlace(channelId, b.id)).toBeUndefined();
   view.close();
-  view.parkWindow(window(c.id));
-  expect(view.takeWindow(channelId, c.id)).toBeUndefined();
+  view.rememberPlace(window(c.id));
+  expect(view.readingPlace(channelId, c.id)).toBeUndefined();
   const replacement = openThreadInbox(account, teamId);
-  expect(replacement.takeWindow(channelId, b.id)).toBeUndefined();
+  expect(replacement.readingPlace(channelId, b.id)).toBeUndefined();
 });
 
 test("a signed history restriction clears affected parked threads and preserves neighboring roots", () => {
@@ -894,14 +882,10 @@ test("a signed history restriction clears affected parked threads and preserves 
   const a = observedRoot;
   const b = { ...a, id: "b".repeat(26) };
   function park(root: typeof a) {
-    view.parkWindow({
-      replies: {
-        root,
-        replies: [],
-        up: { status: "end" },
-        down: { status: "end" },
-        cardRevisions: new Map(),
-      },
+    view.rememberPlace({
+      channelId: channel,
+      rootId: root.id,
+      rootCreatedAt: root.createAt,
       place: { top: 0, atEnd: true },
     });
   }
@@ -911,11 +895,9 @@ test("a signed history restriction clears affected parked threads and preserves 
   ] as const) {
     park(a);
     park(b);
-    changes.notify(channel, undefined, undefined, undefined, undefined, [
-      restriction,
-    ]);
-    expect(view.takeWindow(channel, a.id)).toBeUndefined();
-    expect(view.takeWindow(channel, b.id)?.replies.root).toEqual(b);
+    view.restrictWindows(channel, restriction);
+    expect(view.readingPlace(channel, a.id)).toBeUndefined();
+    expect(view.readingPlace(channel, b.id)?.rootId).toBe(b.id);
   }
   view.close();
 });
@@ -941,20 +923,6 @@ test.each(["compact", "equal"])(
     const compact = { ...visibleA, post: latest };
     account.readFollowedThreads.mockResolvedValue(page([compact]));
     await view.show("followed");
-    view.parkWindow({
-      place: { top: 0, atEnd: true },
-      replies: {
-        root:
-          scenario === "compact"
-            ? observedRoot
-            : { ...latest, reactions: [reaction] },
-        replies: [],
-        up: { status: "end" },
-        down: { status: "end" },
-        cardRevisions: new Map(),
-      },
-    });
-
     function deliver(includeReaction: boolean, startedAt: number) {
       const root = { ...latest, rootId: "", messageSource: undefined };
       const post = includeReaction
@@ -982,9 +950,7 @@ test.each(["compact", "equal"])(
     } else {
       deliver(false, 20);
       deliver(true, 10);
-      expect(view.takeWindow(channelId, id)?.replies.root.reactions).toEqual(
-        [],
-      );
+      expect(view.getSnapshot().page.rows?.[0].post?.reactions).toEqual([]);
     }
     view.close();
   },
@@ -1008,18 +974,14 @@ test("a confirmed root deletion drops its parked window only in the observing ac
   );
   account.readFollowedThreads.mockResolvedValue(page([visibleA]));
   await view.show("followed");
-  const saved: ParkedThreadWindow = {
-    replies: {
-      root: observedRoot,
-      replies: [],
-      up: { status: "end" },
-      down: { status: "end" },
-      cardRevisions: new Map(),
-    },
+  const saved: ThreadVisitPlace = {
+    channelId: observedRoot.channelId,
+    rootId: observedRoot.id,
+    rootCreatedAt: observedRoot.createAt,
     place: { top: 0, atEnd: true },
   };
-  view.parkWindow(saved);
-  other.parkWindow(saved);
+  view.rememberPlace(saved);
+  other.rememberPlace(saved);
   const { channelId, id } = observedRoot;
   const removal = { kind: "remove", channelId, id } as const;
   history.notify("q".repeat(26), undefined, [removal]);
@@ -1027,15 +989,15 @@ test("a confirmed root deletion drops its parked window only in the observing ac
   history.notify(channelId, undefined, [removal]);
   expect(view.isRootUnavailable(id)).toBe(true);
   expect(view.getSnapshot().page.rows?.[0].post).toBeNull();
-  expect(view.takeWindow(channelId, id)).toBeUndefined();
-  expect(other.takeWindow(channelId, id)).toBe(saved);
+  expect(view.readingPlace(channelId, id)).toBeUndefined();
+  expect(other.readingPlace(channelId, id)).toBe(saved);
   expect(stopped).toHaveBeenCalledOnce();
-  other.parkWindow(saved);
+  other.rememberPlace(saved);
   other.revokeChannel("q".repeat(26));
-  expect(other.takeWindow(channelId, id)).toBe(saved);
-  other.parkWindow(saved);
+  expect(other.readingPlace(channelId, id)).toBe(saved);
+  other.rememberPlace(saved);
   other.revokeChannel(channelId);
-  expect(other.takeWindow(channelId, id)).toBeUndefined();
+  expect(other.readingPlace(channelId, id)).toBeUndefined();
 });
 
 test.each([true, false])(

@@ -66,6 +66,7 @@ export function loadWorkspaceConfiguration(
           "EnableEmojiPicker",
           "SendPushNotifications",
           "SendEmailNotifications",
+          "EnableEmailInvitations",
           "EnableUserStatuses",
           "EnableCustomUserStatuses",
           "EnableLastActiveTime",

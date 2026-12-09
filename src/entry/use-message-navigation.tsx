@@ -22,6 +22,7 @@ import {
   type PublishedReadingOrigin,
   type savedReadingSource,
 } from "../channels/published-reading-history.ts";
+import { threadHistoryAccount } from "../channels/read-saved-thread.ts";
 import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
 import type { TimelineRequest } from "../channels/timeline-reader.ts";
 import type { TimelinePlace } from "../channels/timeline-viewport.ts";
@@ -868,7 +869,7 @@ export function useMessageNavigation(
       }
       if (threadRoot) {
         const reader = openThreadReplyWindow(
-          connection,
+          threadHistoryAccount(connection, team.id),
           {
             channelId: origin.channelId,
             rootId: threadRoot.id,

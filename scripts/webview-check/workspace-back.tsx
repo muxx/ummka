@@ -23,6 +23,7 @@ import {
   checkCustomStatusEditor,
   checkOwnProfileEditor,
   checkPostPresenceSetting,
+  setClickToReply,
 } from "./own-profile-editor.ts";
 import { checkDesktopEditPaste } from "./own-published-post.ts";
 import {
@@ -1081,6 +1082,26 @@ export async function checkDesktopBack(port: string, server: string) {
       name: "Message #Town Square…",
     }),
   );
+  await fixtureStep("desktop-click-to-reply-setting", async () => {
+    if (!town.hasAttribute("data-body-opens-thread"))
+      throw Error("The desktop body gesture is unavailable by default");
+    await setClickToReply(host, false);
+    flushSync(() =>
+      fireEvent.click(within(town).getByText("Town fixture message"), {
+        detail: 1,
+      }),
+    );
+    if (
+      town.hasAttribute("data-body-opens-thread") ||
+      ui.queryByRole("button", { name: "Close thread" })
+    )
+      throw Error("A desktop post still opens its thread with the setting off");
+    await setClickToReply(host, true);
+    await waitFor(() => {
+      if (!town.hasAttribute("data-body-opens-thread"))
+        throw Error("The desktop body gesture did not resume");
+    });
+  });
   await fixtureStep("desktop-find-in-channel", async () => {
     const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
     try {

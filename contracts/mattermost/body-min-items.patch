@@ -1,8 +1,9 @@
 --- a/apis.mustache
 +++ b/apis.mustache
-@@ -178,4 +178,15 @@
-         {{/allParams}}
-         {{/hasContentTypeRequestVariants}}
+@@ -204,6 +204,30 @@
+         {{/isString}}
+         {{/required}}
+         {{/queryParams}}
 +        {{#vendorExtensions.x-typescript-fetch-enforce-body-min-items}}
 +        {{#bodyParams}}
 +        {{#minItems}}
@@ -12,7 +13,21 @@
 +            );
 +        }
 +        {{/minItems}}
++        {{#required}}
++        {{#vars}}
++        {{#required}}
++        {{#minItems}}
++        if (!Array.isArray(requestParameters['{{paramName}}']['{{name}}']) || requestParameters['{{paramName}}']['{{name}}'].length < {{minItems}}) {
++            throw new runtime.RequiredError(
++                '{{paramName}}.{{name}}', 'Parameter "{{paramName}}.{{name}}" requires at least {{minItems}} item(s).'
++            );
++        }
++        {{/minItems}}
++        {{/required}}
++        {{/vars}}
++        {{/required}}
 +        {{/bodyParams}}
 +        {{/vendorExtensions.x-typescript-fetch-enforce-body-min-items}}
-         {{^hasContentTypeRequestVariants}}
-         {{#allParams}}
+         const queryParameters: any = {};
+
+         {{#queryParams}}

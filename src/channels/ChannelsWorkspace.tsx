@@ -310,7 +310,11 @@ const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
 type AccountOverlay =
   | { kind: "account" }
   | { kind: "menu"; opener: HTMLButtonElement; focusTeamChoice?: boolean }
-  | { kind: "team-invite-people"; opener: HTMLButtonElement; showLink: boolean }
+  | {
+      kind: "team-invite-people";
+      opener: HTMLButtonElement;
+      showLink: boolean;
+    }
   | {
       kind:
         | "team"
@@ -931,6 +935,10 @@ export function ChannelsWorkspace({
     !directoryDenied && permission("team", "invite_user") === "allowed";
   const canAddTeamMember =
     !directoryDenied && permission("team", "add_user_to_team") === "allowed";
+  const canInviteByEmail =
+    canInvite && canAddTeamMember && policy.server.value
+      ? policy.server.value.emailInvitationsEnabled === true
+      : undefined;
   const positionRequest = position?.request;
   const focusRequest =
     positionRequest?.kind === "focus" ? positionRequest : undefined;
@@ -3000,7 +3008,7 @@ export function ChannelsWorkspace({
   ]);
   useLayoutEffect(() => {
     if (!confirmedChannelIds) return;
-    inbox.windows?.keepChannelWindows(confirmedChannelIds);
+    inbox.windows?.keepChannelPlaces(confirmedChannelIds);
     for (const id of retainedChannels.keys())
       if (!confirmedChannelIds.has(id)) retainedChannels.delete(id);
     for (const id of channelHistoryAccess.keys())
@@ -6412,8 +6420,8 @@ export function ChannelsWorkspace({
                             retained: selection?.parked,
                             take: selection
                               ? undefined
-                              : inbox.windows.takeWindow,
-                            park: inbox.windows.parkWindow,
+                              : inbox.windows.readingPlace,
+                            park: inbox.windows.rememberPlace,
                             register: inbox.registerWindow,
                           }
                         : undefined
@@ -6445,6 +6453,11 @@ export function ChannelsWorkspace({
                         !visibleSearchPanel &&
                         !collections.view,
                     }}
+                    onLocalRead={
+                      selection
+                        ? (ready) => inbox.localRead(selection.id, ready)
+                        : undefined
+                    }
                     onOpened={
                       selection
                         ? () => inbox.finishOpening(selection.id)
@@ -6978,6 +6991,8 @@ export function ChannelsWorkspace({
           allowed={canAddTeamMember}
           showLink={accountOverlay.showLink}
           linkAllowed={canInvite}
+          emailAllowed={canInviteByEmail}
+          confirmedEmailPolicy={policy.confirmedServerPolicy}
           online={online}
           opener={accountOverlay.opener}
           close={() => setAccountOverlay(null)}

@@ -1,11 +1,43 @@
 import assert from "node:assert/strict";
-import { inviteTeamEmails } from "../../../src/mattermost/team-email-invite.ts";
+import {
+  inviteTeamEmails,
+  inviteTeamGuests,
+} from "../../../src/mattermost/team-email-invite.ts";
 import {
   AppErrorFromJSON,
   type Configuration,
   ResponseError,
   TeamsApi,
 } from "../../../vendor/mattermost/index.js";
+
+export async function checkTeamGuestInvite(
+  admin: Configuration,
+  teamId: string,
+  channelId: string,
+  version: string,
+) {
+  const responses: Response[] = [];
+  const api = new TeamsApi(admin).withPostMiddleware(async ({ response }) => {
+    responses.push(response);
+  });
+  const outcome = await inviteTeamGuests(
+    api,
+    teamId,
+    [channelId],
+    ["guest-receipt@example.test"],
+    new AbortController().signal,
+  );
+  assert.deepEqual(outcome, { kind: "disabled" });
+  assert.equal(responses.length, 1);
+  const [response] = responses;
+  assert.equal(response.status, 501);
+  const body = AppErrorFromJSON(await response.json());
+  assert.equal(body.id, "api.team.invite_guests_to_channels.license.error");
+  assert.equal(body.statusCode, 501);
+  console.log(
+    `Mattermost ${version} verified one signed guest invitation returned disabled after a Team Edition license refusal.`,
+  );
+}
 
 export async function checkTeamEmailInvite(
   admin: Configuration,

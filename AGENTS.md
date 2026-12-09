@@ -39,6 +39,8 @@ Follow the [design system](docs/design.md) when designing, building, or reviewin
 
 ## Database changes
 
+- Read [Message history](docs/message-history.md) before changing how channels or threads store, load, or display posts.
+
 - Version each database format. Keep independent schema changes and data transformations in separate, ordered migrations. When SQLite must rebuild a table, copy its rows and replace it in the same transaction.
 - Test upgrades on populated files with the bundled SQLite, including skipped releases and rollback after a failure. Verify the schema and user data after reopening. Test both directions of supported downgrades. An older client must preserve a database whose version it cannot read.
 - Preserve confirmed cached profile fields in partial write results and warm reads. Persist a confirmed loss of visibility for the affected profile and order later observations so earlier responses cannot restore it after reopening.

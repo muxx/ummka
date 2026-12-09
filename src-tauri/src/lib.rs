@@ -310,6 +310,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::history::begin_live_reaction_load,
             rest_ipc::history::store_live_reactions,
             rest_ipc::history::read_channel_window,
+            rest_ipc::history::read_thread_window,
             rest_ipc::history::begin_cached_post_observation,
             rest_ipc::history::finish_cached_post_observation,
             rest_ipc::history::discard_channel_history,

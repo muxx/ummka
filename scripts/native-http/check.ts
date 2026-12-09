@@ -30,13 +30,22 @@ const external =
 try {
   const fixture = await startFixture(dir, external?.receipt);
   try {
-    const config = await buildWebviewFixture(
+    const fixtureConfig = await buildWebviewFixture(
       dir,
       fixture.webviewPorts,
       platform,
       external?.href,
       workspaceBackOnly,
     );
+    // Focused Mac checks run in the developer session. Their disposable bundle
+    // must not register the installed application's URL scheme.
+    const config =
+      platform === "macos" && !fullSuite
+        ? JSON.stringify({
+            ...JSON.parse(fixtureConfig),
+            bundle: { macOS: { infoPlist: null } },
+          })
+        : fixtureConfig;
     if (platform === "android")
       await checkAndroid(
         dir,

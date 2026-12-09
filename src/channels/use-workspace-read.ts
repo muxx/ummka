@@ -188,6 +188,7 @@ type PolicyState = {
   value: AccountSettings | null;
   status: WorkspaceRead<AccountSettings>["status"] | "unconfirmed";
   userReadFailed: boolean;
+  confirmedServerPolicy?: object;
 };
 const initialPolicy: PolicyState = {
   value: null,
@@ -227,7 +228,7 @@ export function useAccountPolicy(
     let issued = 0;
     let localRead: "pending" | "ready" | "storage" = "pending";
     let observedRead: number | undefined;
-    let confirmedThrough: number | undefined;
+    let confirmation: { through: number } | undefined;
     let observationStatus: WorkspaceRead<AccountSettings>["status"] = "loading";
     let sessionLoss: "session" | "unauthorized" | undefined;
     let accepted: {
@@ -260,7 +261,7 @@ export function useAccountPolicy(
       if (accepted.denial) return accepted.denial;
       // Only a snapshot read after the signed result can confirm this policy.
       // A newer read can report a storage issue while that snapshot stays usable.
-      if (confirmedThrough !== undefined && accepted.ticket > confirmedThrough)
+      if (confirmation && accepted.ticket > confirmation.through)
         return "ready";
       if (observationStatus === "ready") return "unconfirmed";
       if (observationStatus === "storage") {
@@ -288,12 +289,15 @@ export function useAccountPolicy(
     ) {
       const latest = ticket === issued;
       if (latest) localRead = userReadFailed ? "storage" : "ready";
-      if (patch.value !== undefined || latest)
+      if (patch.value !== undefined || latest) {
+        const status = policyStatus();
         update({
           ...patch,
-          status: policyStatus(),
+          status,
+          ...(status === "ready" && { confirmedServerPolicy: confirmation }),
           ...(latest && { userReadFailed }),
         });
+      }
     }
     async function read(fromPreferences = false) {
       if (signal.aborted || sessionLoss) return null;
@@ -352,7 +356,7 @@ export function useAccountPolicy(
           !sessionLoss &&
           (await account.refreshWorkspaceServerPolicy(active))
         )
-          confirmedThrough = issued;
+          confirmation = { through: issued };
       },
       publish: ({ status }) => {
         observationStatus = status;
@@ -411,6 +415,9 @@ export function useAccountPolicy(
   );
   return {
     server,
+    ...(state.confirmedServerPolicy && {
+      confirmedServerPolicy: state.confirmedServerPolicy,
+    }),
     user: state.value?.preferences ?? null,
     userReadFailed: !isPreviousResult && state.userReadFailed,
     reloadUser,

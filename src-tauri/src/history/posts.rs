@@ -511,8 +511,8 @@ pub(super) const THREAD_PREVIEW_LIMIT: &str =
     "SELECT EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL)
      OR EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?2 AND thread_id IN ('',?1) AND cutoff>=?3)";
 
-pub(super) const READ: &str =
-     "SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
+macro_rules! post_projection {
+    ($predicate:literal) => { concat!("SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
               p.type, p.message, p.message_source, p.hashtags, p.is_pinned,
               s.reply_count, s.last_reply_at, s.participant_ids, a.payload, p.from_webhook,
               p.display_priority, p.ai_source, p.ai_has_username, p.cards, p.reactions,
@@ -528,7 +528,15 @@ pub(super) const READ: &str =
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
-       WHERE p.id=?1";
+ WHERE ", $predicate) };
+}
+pub(super) const READ: &str = post_projection!("p.id=?1");
+pub(super) const THREAD_BODIES: &str = post_projection!(
+    "p.channel_id=?2 AND (p.root_id=?3 OR (p.id=?3 AND p.root_id IS NULL))
+     AND p.id IN (SELECT value FROM json_each(?1))
+     AND EXISTS(SELECT 1 FROM history_visible_post v WHERE v.id=p.id)
+     AND NOT EXISTS(SELECT 1 FROM permalink_restriction r WHERE r.channel_id=p.channel_id AND r.post_id=p.id)"
+);
 pub(super) const REMOVE: &str =
     "DELETE FROM history_post WHERE channel_id = ?1 AND (id = ?2 OR root_id = ?2)";
 const SAVE: &str = "INSERT INTO history_post
@@ -575,6 +583,7 @@ pub(super) use super::read_access::CHANNEL_CUTOFF as KNOWN_CUTOFF;
 
 struct PreviousPost {
     channel_id: String,
+    root_id: Option<String>,
     update_at: i64,
     create_at: i64,
 }
@@ -695,16 +704,23 @@ pub(super) fn advance_deletion_revision(
     tx: &Transaction<'_>,
     channel: &str,
 ) -> rusqlite::Result<i64> {
-    let observation = reserve_observation(tx)?;
+    record_deletion_revision(tx, channel, reserve_observation(tx)?)
+}
+
+fn record_deletion_revision(
+    tx: &Transaction<'_>,
+    channel: &str,
+    observation: i64,
+) -> rusqlite::Result<i64> {
     tx.execute(
         "INSERT INTO history_channel_deletion (channel_id, revision, observation) VALUES (?1, 1, ?2)
-         ON CONFLICT(channel_id) DO UPDATE SET revision = revision + 1, observation=excluded.observation",
+         ON CONFLICT(channel_id) DO UPDATE SET revision = revision + 1, observation=max(coalesce(history_channel_deletion.observation,0),excluded.observation)",
         params![channel, observation],
     )?;
     Ok(observation)
 }
 
-fn channel_post_revoked(
+pub(super) fn channel_post_revoked(
     tx: &Transaction<'_>,
     channel: &str,
     post: &str,
@@ -736,13 +752,14 @@ fn last_channel_invalidation(tx: &Transaction<'_>, channel: &str) -> rusqlite::R
 
 struct KnownPostChannel {
     id: String,
+    root_id: Option<String>,
     stored: bool,
 }
 
 // A point read can establish the channel without inserting a timeline row.
 pub(super) const KNOWN_POST_CHANNEL: &str =
-    "SELECT channel_id,1 FROM history_post WHERE id=?1
-     UNION ALL SELECT channel_id,0 FROM history_body_access WHERE post_id=?1 AND channel_id IS NOT NULL
+    "SELECT channel_id,1,root_id FROM history_post WHERE id=?1
+     UNION ALL SELECT channel_id,0,point_root_id FROM history_body_access WHERE post_id=?1 AND channel_id IS NOT NULL
      LIMIT 1";
 
 fn known_post_channel(
@@ -754,6 +771,7 @@ fn known_post_channel(
             Ok(KnownPostChannel {
                 id: row.get(0)?,
                 stored: row.get(1)?,
+                root_id: row.get(2)?,
             })
         })
         .optional()
@@ -820,12 +838,24 @@ pub(super) fn advance_membership_revision(
     tx: &Transaction<'_>,
     channel: &str,
 ) -> rusqlite::Result<i64> {
-    let order = advance_deletion_revision(tx, channel)?;
+    advance_membership_at(tx, channel, None)
+}
+
+pub(super) fn advance_membership_at(
+    tx: &Transaction<'_>,
+    channel: &str,
+    observed: Option<i64>,
+) -> rusqlite::Result<i64> {
+    let order = match observed {
+        Some(order) => record_deletion_revision(tx, channel, order)?,
+        None => advance_deletion_revision(tx, channel)?,
+    };
     tx.prepare_cached(
         "INSERT INTO channel_membership_revision(channel_id,observation) VALUES(?1,?2)
          ON CONFLICT(channel_id) DO UPDATE SET observation=excluded.observation",
     )?
     .execute(params![channel, order])?;
+    tx.execute("DELETE FROM thread_window WHERE channel_id=?1", [channel])?;
     Ok(order)
 }
 
@@ -995,7 +1025,13 @@ impl AccountHistory {
                         return Ok(PublishedPostWrite::Unavailable);
                     }
                 }
-                write_changes(tx, &load.history, std::slice::from_ref(change), false)?;
+                write_changes(
+                    tx,
+                    &load.history,
+                    std::slice::from_ref(change),
+                    false,
+                    target.root_id.is_none().then_some(target.id.as_str()),
+                )?;
                 match change {
                     PostChange::Save(_) => {
                         super::read_access::confirm_bodies(
@@ -1065,6 +1101,89 @@ impl AccountHistory {
                 observed_summary: tx.query_row(LAST_OBSERVATION, [], |row| row.get(0))?,
                 observation_order: reserve_observation(tx)?,
             })
+        })
+    }
+
+    pub(crate) fn observe_destination(
+        &mut self,
+        ticket: CachedPostObservation,
+        channel: String,
+        channel_joined: bool,
+        team: Option<(String, bool)>,
+    ) -> Result<CachedPostRead, HistoryError> {
+        if ticket.owner != self.owner {
+            return Err(HistoryError::StaleOwner);
+        }
+        if !is_mattermost_id(&channel)
+            || team.as_ref().is_some_and(|(id, _)| !is_mattermost_id(id))
+            || ticket
+                .channel_revision
+                .as_ref()
+                .is_some_and(|(known, _)| known.id != channel)
+        {
+            return Err(HistoryError::InvalidPost);
+        }
+        self.write(|tx| {
+            let order = ticket.observation_order;
+            let newer_disagrees = |scope: &str, id: &str, joined: bool| {
+                tx.prepare_cached(
+                    "SELECT 1 FROM history_destination_proof
+                     WHERE scope=?1 AND id=?2 AND observation>?3 AND joined<>?4",
+                )?.exists(params![scope, id, order, joined])
+            };
+            let sidebar_disagrees = tx.prepare_cached(
+                "SELECT 1 FROM channel_team_observation
+                 WHERE channel_id=?1 AND observation>?2 AND (team_id IS NOT ?3 OR NOT ?4)",
+            )?.exists(params![channel, order, team.as_ref().map(|(id, _)| id), channel_joined])?;
+            // The info endpoint returns membership but no root ID. A reply can
+            // disappear with its root between dispatch and completion.
+            let prior_root = ticket.channel_revision.as_ref().and_then(|(post, _)| post.root_id.as_deref());
+            let current = known_post_channel(tx, &ticket.post_id)?;
+            let current_root = current.as_ref().and_then(|post| post.root_id.as_deref());
+            let target_changed = tx.prepare_cached(
+                "SELECT 1 FROM history_post_deletion WHERE channel_id=?1 AND post_id IN (?2,?3,?4) AND confirmed_at>?5
+                 UNION ALL SELECT 1 FROM history_body_access WHERE post_id IN (?2,?3,?4) AND denied_at>?5",
+            )?.exists(params![channel, ticket.post_id, prior_root, current_root, order])?;
+            if sidebar_disagrees
+                || target_changed
+                || newer_disagrees("channel", &channel, channel_joined)?
+                || membership_revision(tx, &channel)?.is_some_and(|stamp| stamp > order)
+            {
+                return Ok(CachedPostRead::Superseded);
+            }
+            if let Some((id, joined)) = &team {
+                let roster_disagrees = tx.prepare_cached(
+                    "SELECT 1 FROM history_roster_observation WHERE observation>?1
+                       AND (EXISTS(SELECT 1 FROM joined_team WHERE team_id=?2))<>?3
+                     UNION ALL SELECT 1 FROM permalink_team_departure
+                       WHERE team_id=?2 AND observation>?1 AND ?3
+                       AND NOT EXISTS(SELECT 1 FROM joined_team WHERE team_id=?2)",
+                )?.exists(params![order, id, joined])?;
+                if roster_disagrees || newer_disagrees("team", id, *joined)? {
+                    return Ok(CachedPostRead::Superseded);
+                }
+            }
+            let mut proof = tx.prepare_cached(
+                "INSERT INTO history_destination_proof(scope,id,observation,joined) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(scope,id) DO UPDATE SET observation=excluded.observation,joined=excluded.joined
+                 WHERE excluded.observation>history_destination_proof.observation",
+            )?;
+            proof.execute(params!["channel", channel, order, channel_joined])?;
+            if let Some((id, joined)) = &team {
+                proof.execute(params!["team", id, order, joined])?;
+                if !joined {
+                    super::directory::remove_departed_team_at(tx, id, order)?;
+                }
+            }
+            let within_team = team.is_none_or(|(_, joined)| joined);
+            if !channel_joined || within_team {
+                super::read_access::set_membership_at(tx, &channel, channel_joined, Some(order))?;
+            }
+            if channel_joined && within_team {
+                Ok(CachedPostRead::Uncached)
+            } else {
+                Ok(CachedPostRead::Archived { channel_id: Some(channel) })
+            }
         })
     }
 
@@ -1484,7 +1603,7 @@ impl AccountHistory {
                     }
                     accepted.push(change);
                 }
-                write_changes(tx, &load, &accepted, false)?;
+                write_changes(tx, &load, &accepted, false, None)?;
                 super::read_access::confirm_bodies(tx, &accepted, load.observation_order)?;
                 let mut read = tx.prepare_cached(READ)?;
                 let mut confirmed = Vec::new();
@@ -1682,6 +1801,7 @@ fn write_page(
         load,
         accepted.iter().copied(),
         page.is_some_and(|p| p.collapsed_threads),
+        None,
     )?;
     if let Some(page) = page {
         super::read_access::confirm_bodies(tx, accepted.iter().copied(), load.observation_order)?;
@@ -1770,6 +1890,20 @@ fn write_page(
                 reminders.push(reminder);
             }
             let reminders = reminders.iter().any(Option::is_some).then_some(reminders);
+            if let WindowSource::Thread {
+                root_id,
+                page: Some(bounds),
+            } = &page.source
+            {
+                super::thread_windows::record(
+                    tx,
+                    &page.channel_id,
+                    root_id,
+                    bounds,
+                    changes,
+                    load.observation_order,
+                )?;
+            }
             return Ok(PageWrite::Thread {
                 newer_bodies,
                 pending_post_ids,
@@ -1845,10 +1979,11 @@ fn write_changes<'a>(
     load: &ChannelPostLoad,
     changes: impl IntoIterator<Item = &'a PostChange>,
     collapsed: bool,
+    signed_root: Option<&str>,
 ) -> Result<(HashSet<String>, Option<CommittedReactions>), HistoryError> {
     let channel = load.channel_id.as_str();
     let mut previous = tx.prepare_cached(
-        "SELECT channel_id, update_at, create_at FROM history_post WHERE id = ?1",
+        "SELECT channel_id, update_at, create_at, root_id FROM history_post WHERE id = ?1",
     )?;
     let mut save = tx.prepare_cached(SAVE)?;
     let mut ids = HashSet::new();
@@ -1862,6 +1997,7 @@ fn write_changes<'a>(
                     channel_id: r.get(0)?,
                     update_at: r.get(1)?,
                     create_at: r.get(2)?,
+                    root_id: r.get(3)?,
                 })
             })
             .optional()?;
@@ -1937,11 +2073,34 @@ fn write_changes<'a>(
                     .map(AiAttribution::columns)
                     .unzip();
                 if newer {
-                    if stored
-                        .as_ref()
-                        .is_some_and(|row| row.create_at != p.create_at)
-                    {
-                        windows::move_post_time(tx, id, p.create_at)?;
+                    if let Some(old) = &stored {
+                        if old.create_at != p.create_at {
+                            windows::move_post_time(tx, id, p.create_at)?;
+                        }
+                        if old.create_at != p.create_at || old.root_id != p.root_id {
+                            let old_root = old.root_id.as_deref().unwrap_or(id);
+                            let new_root = p.root_id.as_deref().unwrap_or(id);
+                            // Body revision decides placement. Even a newer request can
+                            // have published adjacency for the now superseded key.
+                            tx.execute(
+                                "DELETE FROM thread_window WHERE channel_id=?1 AND root_id IN (?2,?3)",
+                                params![channel, old_root, new_root],
+                            )?;
+                            super::thread_windows::invalidate(
+                                tx,
+                                channel,
+                                old_root,
+                                load.observation_order,
+                            )?;
+                            if new_root != old_root {
+                                super::thread_windows::invalidate(
+                                    tx,
+                                    channel,
+                                    new_root,
+                                    load.observation_order,
+                                )?;
+                            }
+                        }
                     }
                     save.execute(params![
                         p.id,
@@ -2051,7 +2210,24 @@ fn write_changes<'a>(
             "UPDATE history_body_access SET point_at=NULL
              WHERE channel_id=?1 AND point_root_id=?2 AND point_at IS NOT NULL",
         )?;
+        // The server can apply a deletion after a later GET has already started.
+        // Fence the pending destination at commit, but preserve the request
+        // observation for ordering competing evidence about the readonly draft.
+        let confirmed = advance_deletion_revision(tx, channel)?;
         for &id in &removals {
+            let is_root = signed_root == Some(id) || tx
+                .prepare_cached(
+                    "SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2 AND root_id IS NULL",
+                )?
+                .exists(params![id, channel])?;
+            super::read_access::record_post_deletion(
+                tx,
+                channel,
+                id,
+                is_root,
+                load.observation_order,
+                confirmed,
+            )?;
             removed.insert(id.to_owned());
             for affected_id in affected.query_map(params![channel, id], |r| r.get(0))? {
                 removed.insert(affected_id?);
@@ -2064,7 +2240,6 @@ fn write_changes<'a>(
             forget_reply_points.execute(params![channel, id])?;
             super::confirmation::remove_confirmed(tx, channel, id)?;
         }
-        advance_deletion_revision(tx, channel)?;
     }
     Ok((removed, reaction_updates))
 }

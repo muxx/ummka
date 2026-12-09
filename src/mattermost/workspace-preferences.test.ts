@@ -52,18 +52,20 @@ test("distinguishes confirmed display defaults from a snapshot saved before disp
   ).toThrow("account preference");
 });
 
-test("projects the signed post avatar setting and uses the WebApp default for older accounts", () => {
-  const name = "availability_status_on_posts";
-  expect(sidebarPreferences(me, []).display.showPostPresence !== false).toBe(
-    true,
-  );
-  for (const value of ["true", "false"]) {
-    expect(
-      sidebarPreferences(me, [display(name, value)]).display
-        .showPostPresence !== false,
-    ).toBe(value === "true");
-  }
-});
+test.each([
+  ["availability_status_on_posts", "showPostPresence"],
+  ["click_to_reply", "clickToReply"],
+] as const)(
+  "projects %s and uses the WebApp default for older accounts",
+  (name, field) => {
+    expect(sidebarPreferences(me, []).display[field] !== false).toBe(true);
+    for (const value of ["true", "false"]) {
+      expect(
+        sidebarPreferences(me, [display(name, value)]).display[field] !== false,
+      ).toBe(value === "true");
+    }
+  },
+);
 
 test("honours independent Mattermost keyboard settings on the signed-in account", () => {
   const advanced = (name: string, value: string) =>

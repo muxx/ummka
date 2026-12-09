@@ -224,6 +224,7 @@ test("a cold ordinary thread opens its newest 60 replies with one request", asyn
   expect(account.readThreadPage).toHaveBeenCalledExactlyOnceWith(
     { ...scope, direction: "up", cursor: undefined },
     expect.any(AbortSignal),
+    false,
   );
   lastPage.resolve(page(newest, firstCursor));
   await opening;
@@ -416,14 +417,20 @@ test("a committed reaction revision survives a late higher-version page, another
     reactions: [],
     reactionObservation: "20",
   });
-  const retained = reader.retain();
-  if (!retained) throw Error("Missing retained thread snapshot");
+  const persisted = reader.getSnapshot();
+  if (!persisted.root) throw Error("Missing committed root");
   const restored = openThreadReplyWindow(
     { readThreadPage },
     scope,
     undefined,
     undefined,
-    retained,
+    {
+      root: persisted.root,
+      replies: persisted.replies,
+      up: { status: "end" },
+      down: { status: "end" },
+      cardRevisions: new Map(),
+    },
   );
   restored.applyReactionSnapshot({
     channelId,
@@ -484,7 +491,15 @@ test("publishes replies with only one local batch for the unknown visible author
   expect(reader.getSnapshot().savedAuthorsPrepared).toBe(true);
   expect(frames).toEqual([["catalog", "saved", "saved", undefined]]);
 
-  const kept = reader.retain();
+  const snapshot = reader.getSnapshot();
+  if (!snapshot.root) throw Error("Missing root");
+  const kept = {
+    root: snapshot.root,
+    replies: snapshot.replies,
+    up: { status: "end" as const },
+    down: { status: "end" as const },
+    cardRevisions: new Map(),
+  };
   reader.close();
   account.readThreadPage.mockResolvedValueOnce(page([]));
   const reopened = openWithProfiles(
@@ -497,7 +512,7 @@ test("publishes replies with only one local batch for the unknown visible author
   expect(reopened.getSnapshot().replies).toHaveLength(4);
   expect(labels().get(diskAuthor)?.username).toBe("saved");
   await reopened.open();
-  expect(account.readSavedProfiles).toHaveBeenCalledOnce();
+  expect(account.readSavedProfiles).toHaveBeenCalledTimes(2);
   reopened.close();
 });
 
@@ -612,12 +627,15 @@ test("parks a bounded interval around the visible reply and quietly reads after 
   await original.open();
   await original.more("up");
   await original.more("up");
-  const kept = original.retain({ id: rows[95].id });
-  expect(kept?.replies.map(({ id }) => id)).toEqual(
-    rows.slice(35, 155).map(({ id }) => id),
-  );
-  expect(kept?.up).toEqual({ status: "ready", cursor: cursor(rows[35]) });
-  expect(kept?.down).toEqual({ status: "ready", cursor: cursor(rows[154]) });
+  const root = original.getSnapshot().root;
+  if (!root) throw Error("Missing root");
+  const kept = {
+    root,
+    replies: rows.slice(35, 155),
+    up: { status: "ready" as const, cursor: cursor(rows[35]) },
+    down: { status: "ready" as const, cursor: cursor(rows[154]) },
+    cardRevisions: new Map(),
+  };
   original.close();
   const request = pendingPage();
   account.readThreadPage.mockReturnValueOnce(request.promise);
@@ -655,7 +673,16 @@ test("an earlier edge denial hides a resumed window and discards its pending lat
     focus,
   );
   await previous.open();
-  const seed = previous.retain();
+  const snapshot = previous.getSnapshot();
+  if (!snapshot.root) throw Error("Missing root");
+  const seed = {
+    root: snapshot.root,
+    replies: snapshot.replies,
+    up: { status: "ready" as const, cursor: cursor(oldest) },
+    down: { status: "end" as const },
+    cardRevisions: new Map(),
+  };
+  previous.close();
   const stale = pendingPage();
   const account = {
     readThreadPage: vi.fn(async (request: ThreadPageRequest) => {
@@ -688,7 +715,7 @@ test("an earlier edge denial hides a resumed window and discards its pending lat
     root: null,
     replies: [],
   });
-  expect(resumed.retain()).toBeNull();
+  expect(resumed.getSnapshot().root).toBeNull();
 });
 
 test.each(["up", "down"] as const)(
@@ -1358,6 +1385,7 @@ test.each([
     expect(readThreadPage).toHaveBeenCalledExactlyOnceWith(
       { ...scope, direction, cursor: undefined },
       expect.any(AbortSignal),
+      false,
     );
     expect(view.getUnreadPosition()).toEqual({ kind: "none" });
     view.close();
@@ -1469,6 +1497,33 @@ test("a superseded live thread read obtains a fresh permit before publishing its
   expect(readThreadPage).toHaveBeenCalledTimes(3);
   expect(view.getSnapshot().unavailable).toBeUndefined();
   expect(messages(view)).toEqual(["a", "z"]);
+});
+
+test("a committed root deletion keeps the current visit readonly until access is revoked", async () => {
+  const view = openThreadReplyWindow(
+    {
+      readThreadPage: async () => ({ kind: "unavailable", reason: "deleted" }),
+    },
+    scope,
+    undefined,
+    { ...local("r", 120), rootId: null },
+  );
+  await view.open();
+  expect(view.getSnapshot()).toMatchObject({
+    unavailable: "deleted",
+    root: null,
+    replies: [],
+  });
+  view.unavailable("forbidden");
+  expect(view.getSnapshot().unavailable).toBe("forbidden");
+  expect(
+    view.deleteRoot({
+      kind: "deleted",
+      channelId,
+      postId: rootId,
+      rootId: null,
+    }),
+  ).toBe(false);
 });
 
 test("a confirmed root deletion clears the thread and a delayed page cannot restore it", async () => {
@@ -1937,8 +1992,6 @@ test("reconciling visible restored replies preserves the earlier signed paging c
     last.id,
   );
   expect(reader.getSnapshot().down.status).toBe("ready");
-  const parked = reader.retain({ id: last.id });
-  expect(parked?.resumeFromMark).toBe(true);
   await reader.more("down");
   expect(readThreadPage.mock.lastCall?.[0].cursor).toEqual(cursor(edge));
   reader.close();
@@ -1947,7 +2000,7 @@ test("reconciling visible restored replies preserves the earlier signed paging c
     scope,
     undefined,
     undefined,
-    parked ?? undefined,
+    undefined,
   );
   const mark = { lastViewedAt: 261, userId };
   await reopened.open(mark);
@@ -2014,4 +2067,180 @@ test("a current committed reply returns to its mounted thread after an archive r
   ]);
   expect(messages(reader)).toEqual(["current text", "b"]);
   reader.close();
+});
+
+test("paging backward and returning across stored replies keeps only a bounded visible slice", async () => {
+  const rows = Array.from({ length: 180 }, (_, i) => ({
+    ...local("a", i + 1),
+    id: String(i + 1).padStart(26, "0"),
+    userId: (i < 60 ? "y" : "z").repeat(26),
+  }));
+  const root = { ...local("r", 1), rootId: null };
+  const read: Parameters<
+    typeof import("./thread-reply-window.ts").threadHistorySeed
+  >[1] = async (dir, cursor) => ({
+    kind: "ready",
+    root,
+    replies: dir === "up" ? rows.slice(0, 60) : rows.slice(120),
+    up: dir === "up" ? { kind: "end" } : { kind: "local", cursor },
+    down: dir === "down" ? { kind: "end" } : { kind: "local", cursor },
+  });
+  const readThreadPage = vi.fn<ThreadAccount["readThreadPage"]>();
+  const readSavedProfiles = vi.fn(async () => ({
+    profiles: {},
+    usernames: {},
+  }));
+  const reader = openThreadReplyWindow(
+    { readThreadPage, readSavedProfiles },
+    scope,
+    undefined,
+    root,
+    {
+      root,
+      replies: rows.slice(60),
+      up: { status: "ready", cursor: rows[60], local: read },
+      down: { status: "end" },
+      cardRevisions: new Map(),
+    },
+  );
+  await reader.more("up");
+  expect(readSavedProfiles).toHaveBeenCalledWith(
+    expect.objectContaining({ ids: expect.arrayContaining(["y".repeat(26)]) }),
+  );
+  expect(reader.getSnapshot().replies.map((r) => r.id)).toEqual(
+    rows.slice(0, 120).map((r) => r.id),
+  );
+  await reader.more("down");
+  expect(reader.getSnapshot().replies.map((r) => r.id)).toEqual(
+    rows.slice(60).map((r) => r.id),
+  );
+  expect(readThreadPage).not.toHaveBeenCalled();
+  reader.close();
+});
+
+test("losing a refreshed reply cursor keeps the root live for a later signed deletion", async () => {
+  const hidden = local("p", 130);
+  const older = local("o", 129);
+  const parent = { ...local("r", 100), rootId: null };
+  const view = openThreadReplyWindow(
+    {
+      readThreadPage: async () => ({
+        kind: "unavailable",
+        reason: "reply",
+        cursor: hidden,
+      }),
+    },
+    scope,
+    undefined,
+    parent,
+    {
+      root: parent,
+      replies: [older, hidden],
+      up: { status: "end" },
+      down: { status: "end" },
+      cardRevisions: new Map(),
+    },
+  );
+  await view.open();
+  expect(view.getSnapshot()).toMatchObject({
+    root: parent,
+    replies: [older],
+    down: { status: "restricted" },
+  });
+  expect(
+    view.deleteRoot({
+      kind: "deleted",
+      channelId,
+      postId: rootId,
+      rootId: null,
+    }),
+  ).toBe(true);
+  expect(view.getSnapshot().unavailable).toBe("deleted");
+  view.unavailable("forbidden");
+  expect(view.getSnapshot().unavailable).toBe("forbidden");
+});
+
+test("a saved latest window opens at the end before a signed refresh and reports a retryable SQLite failure", async () => {
+  const row = local("x", 130);
+  const seed = {
+    root: { ...row, id: scope.rootId, rootId: null },
+    replies: [row],
+    opensAtEnd: true,
+    up: { status: "end" as const },
+    down: { status: "ready" as const, cursor: row, local: vi.fn() },
+    cardRevisions: new Map(),
+  };
+  const reads = vi
+    .fn()
+    .mockRejectedValueOnce("history_storage_unavailable")
+    .mockResolvedValueOnce(page([]));
+  const view = openThreadReplyWindow(
+    { readThreadPage: reads },
+    scope,
+    undefined,
+    undefined,
+    seed,
+  );
+  expect(view.opensAtEnd).toBe(true);
+  expect(view.hasReadPage()).toBe(false);
+  await view.open();
+  expect(view.getSnapshot()).toMatchObject({
+    replies: [row],
+    down: { status: "error", error: "history_storage_unavailable" },
+  });
+  await view.retry("down");
+  expect(view.getSnapshot().down.status).toBe("end");
+  expect(reads).toHaveBeenCalledTimes(2);
+  expect(reads.mock.calls[0][2]).toBe(true);
+  expect(reads.mock.calls[1]).toEqual(reads.mock.calls[0]);
+  expect(seed.down.local).not.toHaveBeenCalled();
+});
+
+test("returning to reply 211 keeps its window while the unread boundary before reply 21 is pending", async () => {
+  const parent = { ...local("r", 1), rootId: null };
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    ...local("x", 151 + i),
+    id: String(151 + i).padStart(26, "x"),
+  }));
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const seed = {
+    root: parent,
+    replies: rows,
+    up: { status: "ready" as const, cursor: rows[0] },
+    down: { status: "ready" as const, cursor: rows[119] },
+    cardRevisions: new Map(),
+  };
+  const readThreadPage = vi.fn(async () => {
+    await held;
+    return { ...page([]), stored: seed };
+  });
+  const view = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    parent,
+    seed,
+  );
+  const opening = view.open({ lastViewedAt: 20, userId: "u".repeat(26) });
+  expect(view.getSnapshot().replies).toContain(rows[60]);
+  await Promise.resolve();
+  expect(readThreadPage).toHaveBeenCalledTimes(2);
+  for (const [direction, fromCreateAt] of [
+    ["up", 21],
+    ["down", 20],
+  ]) {
+    expect(readThreadPage).toHaveBeenCalledWith(
+      expect.objectContaining({ direction, fromCreateAt }),
+      expect.any(AbortSignal),
+      "openingUnread",
+    );
+  }
+  release();
+  await opening;
+  expect(view.getSnapshot().replies.map((r) => r.id)).toContain(rows[60].id);
+  expect(view.getUnreadPosition()).toEqual({ kind: "pending" });
+  view.close();
 });

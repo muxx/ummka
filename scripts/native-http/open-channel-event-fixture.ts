@@ -9,7 +9,11 @@ import { emojiCatalogPng } from "./emoji-catalog-fixture-data.ts";
 import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
 
 const base = "/team/chat/secondary/api/v4/";
-const unreadBase = "/team/chat/secondary/unread/api/v4/";
+const isolatedBases = {
+  unread: "/team/chat/secondary/unread/api/v4/",
+  flat: "/team/chat/secondary/flat/api/v4/",
+  emoji: "/team/chat/secondary/emoji/api/v4/",
+};
 const backgroundBase = "/team/chat/background/api/v4/";
 const member = "b".repeat(26),
   peer = "p".repeat(26),
@@ -166,13 +170,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   let pendingRootDeletion = false;
   let holdUnreadOwn = false;
   let releaseUnreadOwn: (() => void) | undefined;
-  let isolatedUnread = false;
-  const activeBase = () =>
-    isolatedUnread
-      ? unreadBase
-      : scenario === "background"
-        ? backgroundBase
-        : base;
+  let installationBase = base;
   function assertReplacementRefresh() {
     const reads = typingConfigReads - configReadsBeforeChange;
     assert.equal(
@@ -283,7 +281,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         );
         return true;
       }
-      if (pathname !== `${activeBase()}websocket`) return false;
+      if (pathname !== `${installationBase}websocket`) return false;
       assert(active);
       peerSocket.on("error", (error: NodeJS.ErrnoException) => {
         if (error.code !== "ECONNRESET") throw error;
@@ -398,7 +396,13 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         active = true;
         collapsed = op !== "flat" && op !== "unread";
         scenario = op === "begin" ? "crt" : op;
-        isolatedUnread = op === "unread" && detail === "isolated-unread";
+        installationBase =
+          detail === "isolated" &&
+          (op === "unread" || op === "flat" || op === "emoji")
+            ? isolatedBases[op]
+            : op === "background"
+              ? backgroundBase
+              : base;
         channel = op === "typing" ? typingChannel : liveChannel;
         rows.clear();
         removedAt.clear();
@@ -779,7 +783,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
             JSON.stringify({
               event: "leave_team",
               seq: ++seq,
-              data: { user_id: member, team_id: team },
+              data: { user_id: member, team_id: "u".repeat(26) },
               broadcast: { user_id: member },
             }),
           ),
@@ -1256,12 +1260,14 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       ]);
     },
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
-      const installation = [base, unreadBase, backgroundBase].find((prefix) =>
-        url.pathname.startsWith(prefix),
-      );
+      const installation = [
+        base,
+        ...Object.values(isolatedBases),
+        backgroundBase,
+      ].find((prefix) => url.pathname.startsWith(prefix));
       if (!installation) return false;
       const path = url.pathname.slice(installation.length);
-      if (!active || installation !== activeBase()) {
+      if (!active || installation !== installationBase) {
         // A saved account can still be queried between window scenarios.
         if (
           ![
@@ -1440,6 +1446,10 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           return true;
         }
         return send(config);
+      }
+      const replayRoom = "replayroom".padEnd(26, "0");
+      if (scenario === "typing" && path === `channels/${replayRoom}/stats`) {
+        return send({ channel_id: replayRoom, member_count: 2 });
       }
       if (scenario === "typing" && path === `channels/${channel}/stats`) {
         assert.equal(req.method, "GET");

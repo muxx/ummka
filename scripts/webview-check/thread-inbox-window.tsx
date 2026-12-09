@@ -212,6 +212,11 @@ async function controlStep(
     | "inbox-release-open"
     | "inbox-hidden"
     | "inbox-back"
+    | "revisit-start"
+    | "revisit-hold"
+    | "revisit-wait"
+    | "revisit-release"
+    | "revisit-end"
     | "inbox-verify"
     | "inbox-bulk-verify"
     | "directory-create-tap"
@@ -539,6 +544,22 @@ export async function checkThreadInboxWindow(url: string) {
       throw Error("Opening another channel’s thread lost the original draft");
     const account = await openAccountRestConnection(url, "f".repeat(26));
     try {
+      const local = await account.readThreadWindow({
+        teamId: "Team0123456789012345678901",
+        channelId: "d".repeat(26),
+        rootId: "s".repeat(26),
+        collapsedThreads: true,
+        position: { kind: "latest" },
+        limit: 1,
+      });
+      if (
+        local.kind !== "ready" ||
+        local.down.kind !== "end" ||
+        local.replies[0]?.message !== "A new answer from a teammate"
+      )
+        throw Error(
+          "The new account connection could not read the committed thread tail",
+        );
       await waitFor(async () => {
         const draft = await account.readDraft({
           channelId: "d".repeat(26),
@@ -551,6 +572,127 @@ export async function checkThreadInboxWindow(url: string) {
       await account.close();
     }
     await controlStep(url, "inbox-verify");
+  }
+
+  async function checkThreadRevisit() {
+    await controlStep(url, "revisit-start");
+    // Open a fresh workspace for this independently populated followed list.
+    flushSync(() => root.render(<App key="six-visits" language="en" />));
+    await ui.findByText("Town fixture message", {}, { timeout: 10000 });
+    openChannelNavigation(host, "Channels");
+    click(await ui.findByRole("button", { name: /^Threads/ }));
+    const select = async (label: string) => {
+      const opener = await ui.findByRole("button", {
+        name: new RegExp("Discussion " + label),
+      });
+      if (!android) opener.focus({ preventScroll: true });
+      click(opener);
+      const pane = await ui.findByRole("complementary", { name: "Thread" });
+      await within(pane).findByText(`Reading ${label} reply 1`);
+      return pane;
+    };
+    const close = async (pane: HTMLElement) => {
+      click(within(pane).getByRole("button", { name: "Close thread" }));
+      await waitFor(() => {
+        if (pane.isConnected) throw Error("The prior thread is still open");
+      });
+    };
+    const pane = await fixtureStep("revisit-first", () => select("A"));
+    const draft = "Return to this reply after five other discussions";
+    const field = await within(pane).findByRole<HTMLTextAreaElement>(
+      "textbox",
+      { name: "Reply in thread…" },
+    );
+    flushSync(() => fireEvent.input(field, { target: { value: draft } }));
+    const anchor = (element: HTMLElement) =>
+      within(element)
+        .getByText("Reading A reply 20")
+        .closest<HTMLElement>("[data-post-id]");
+    const row = anchor(pane);
+    const feed = pane.querySelector<HTMLElement>(".thread-feed");
+    if (!row || !feed) throw Error("Missing reading position");
+    // Measure the settled reading line after the first page's entrance motion.
+    await Promise.allSettled(
+      feed
+        .getAnimations({ subtree: true })
+        .filter(
+          (motion) =>
+            motion instanceof CSSAnimation &&
+            motion.animationName === "thread-replies-enter",
+        )
+        .map((motion) => motion.finished),
+    );
+    feed.scrollTop +=
+      row.getBoundingClientRect().top -
+      feed.getBoundingClientRect().top -
+      feed.clientHeight / 4;
+    fireEvent.scroll(feed);
+    const top =
+      row.getBoundingClientRect().top - feed.getBoundingClientRect().top;
+    if (
+      top < 0 ||
+      top >= feed.clientHeight ||
+      feed.scrollTop <= 0 ||
+      feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 2
+    )
+      throw Error(
+        `The reading line is outside the scrollable middle: line=${top}, top=${feed.scrollTop}, viewport=${feed.clientHeight}, content=${feed.scrollHeight}`,
+      );
+    const compact =
+      (host.querySelector(".channels-frame")?.clientWidth ?? 0) <= 740;
+    if (compact) await close(pane);
+    for (const label of "BCDEF") {
+      const next = await fixtureStep("revisit-" + label.toLowerCase(), () =>
+        select(label),
+      );
+      if (within(next).queryByDisplayValue(draft))
+        throw Error("Another discussion displayed A’s draft");
+      if (compact) await close(next);
+    }
+    await controlStep(url, "revisit-hold");
+    try {
+      const reading = await fixtureStep("revisit-return", () => select("A"));
+      await fixtureStep("waiting-for-revalidation", () =>
+        controlStep(url, "revisit-wait"),
+      );
+      await fixtureStep("restoring-reading-line", () =>
+        waitFor(
+          () => {
+            const restored = anchor(reading);
+            const scroller = reading.querySelector(".thread-feed");
+            if (
+              !restored ||
+              !scroller ||
+              Math.abs(
+                restored.getBoundingClientRect().top -
+                  scroller.getBoundingClientRect().top -
+                  top,
+              ) > 4
+            )
+              throw Error(
+                `Returning across six discussions moved the reading line from ${top} to ${restored && scroller ? restored.getBoundingClientRect().top - scroller.getBoundingClientRect().top : "missing"}`,
+              );
+          },
+          { timeout: 3000, onTimeout: (error) => error },
+        ),
+      );
+      await within(reading).findByDisplayValue(draft);
+      if (
+        !android &&
+        document.activeElement !==
+          ui.getByRole("button", { name: /Discussion A/ })
+      )
+        throw Error(
+          "Returning to the thread stole focus from the selected inbox row",
+        );
+      await fixtureStep("closing-revisited-thread", () => close(reading));
+    } finally {
+      await controlStep(url, "revisit-release");
+    }
+    await controlStep(url, "revisit-end");
+    openChannelNavigation(host, "Channels");
+    click(ui.getByRole("button", { name: "Town Square" }));
+    await ui.findByText("Town fixture message");
   }
 
   async function checkChannelThreadScroll() {
@@ -735,6 +877,9 @@ export async function checkThreadInboxWindow(url: string) {
   try {
     // The channel checks reuse this signed window, each with its own deadline.
     await fixtureStep("thread-inbox-window", checkInbox);
+    await fixtureStep("six-thread-revisit", () =>
+      withVisibleTestWindow(checkThreadRevisit),
+    );
     if (!android)
       await fixtureStep("channel-thread-scroll", () =>
         withVisibleTestWindow(checkChannelThreadScroll),
