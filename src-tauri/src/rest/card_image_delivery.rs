@@ -99,39 +99,68 @@ fn exact_file(base: &Url, url: &Url) -> Option<Request> {
     representation.request(base, id).ok()
 }
 
+fn image_path_segment(encoded: &str) -> Option<Vec<u8>> {
+    let segment = percent_encoding::percent_decode_str(encoded).collect::<Vec<_>>();
+    // Reject separators and dot segments even if an intermediary decodes the path.
+    (!matches!(segment.as_slice(), b"" | b"." | b"..")
+        && !segment
+            .iter()
+            .any(|byte| byte.is_ascii_control() || b"/\\%;?#".contains(byte)))
+    .then_some(segment)
+}
+
+fn installation_path<'a>(base: &Url, url: &'a Url) -> Option<impl Iterator<Item = &'a str>> {
+    if url.origin() != base.origin() {
+        return None;
+    }
+    let mut segments = url.path_segments()?;
+    for mount in base.path().trim_end_matches('/').split('/').skip(1) {
+        let requested = image_path_segment(segments.next()?)?;
+        if requested != image_path_segment(mount)? {
+            return None;
+        }
+    }
+    Some(segments)
+}
+
 fn plugin_image(base: &Url, url: &Url) -> bool {
-    if url.origin() != base.origin()
-        || url.scheme() != "https"
-        || url.query_pairs().any(|(name, _)| name == "access_token")
+    if url.scheme() != "https" || url.query_pairs().any(|(name, _)| name == "access_token") {
+        return false;
+    }
+    let Some(mut path) = installation_path(base, url).map(Iterator::peekable) else {
+        return false;
+    };
+    if path.next().and_then(image_path_segment).as_deref() != Some(b"plugins") {
+        return false;
+    }
+    let Some(id) = path.next().and_then(image_path_segment) else {
+        return false;
+    };
+    if !id
+        .into_iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
     {
         return false;
     }
-    let Some((id, resource)) = url
-        .path()
-        .strip_prefix(base.path().trim_end_matches('/'))
-        .and_then(|path| path.strip_prefix("/plugins/"))
-        .and_then(|path| path.split_once('/'))
-    else {
-        return false;
-    };
-    let id = percent_encoding::percent_decode_str(id).collect::<Vec<_>>();
-    !matches!(id.as_slice(), b"" | b"." | b"..")
-        && id
-            .into_iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-        && (resource.is_empty()
-            || resource
-                .strip_suffix('/')
-                .unwrap_or(resource)
-                .split('/')
-                .all(|segment| {
-                    let decoded = percent_encoding::percent_decode_str(segment).collect::<Vec<_>>();
-                    // Reject separators and dot segments even if an intermediary decodes the path.
-                    !matches!(decoded.as_slice(), b"" | b"." | b"..")
-                        && !decoded
-                            .iter()
-                            .any(|byte| byte.is_ascii_control() || b"/\\%;?#".contains(byte))
-                }))
+    while let Some(segment) = path.next() {
+        if segment.is_empty() && path.peek().is_none() {
+            break;
+        }
+        if image_path_segment(segment).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_image_proxy(base: &Url, url: &Url) -> bool {
+    installation_path(base, url).is_some_and(|path| {
+        path.map(image_path_segment).eq([
+            Some(b"api".to_vec()),
+            Some(b"v4".to_vec()),
+            Some(b"image".to_vec()),
+        ])
+    })
 }
 
 fn unambiguous_image_path(raw: &str) -> bool {
@@ -188,7 +217,7 @@ fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryErr
     if url.origin() != base.origin() {
         return Ok(Target::External(url));
     }
-    if url.path() != proxy_route(base).path() {
+    if url.path() != proxy_route(base).path() && !is_image_proxy(base, &url) {
         return local_target(base, url, raw, None);
     }
     let mut query = url.query_pairs();

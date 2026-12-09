@@ -46,6 +46,9 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
         "/workspace/plugins/other-plugin/images/board%20cover?size=small",
         "/workspace/plugins/other-plugin/images/board/?size=small",
         "/workspace/plugins/other-plugin/?size=small",
+        "/workspace/plugins/other-plugin?size=small",
+        "/workspace/%70lugins/other-plugin/images/board?size=small",
+        "/%77orkspace/plugins/other-plugin/images/board?size=small",
         "/workspace/plugins/%6Fther-plugin/images/board?size=small",
     ] {
         let url = base.join(path).unwrap();
@@ -71,12 +74,25 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
         matches!(selected_target(&base, path_relative.as_str()), Ok(Target::Plugin(selected)) if selected == expected)
     );
 
+    let escaped_proxy = path_relative
+        .as_str()
+        .replace("/workspace/api/v4/image", "/%77orkspace/api/v4/%69mage");
+    assert!(
+        matches!(selected_target(&base, &escaped_proxy), Ok(Target::Plugin(selected)) if selected == expected)
+    );
+    let escaped_mount = Url::parse("https://chat.example.test/%77orkspace/").unwrap();
+    assert!(
+        matches!(selected_target(&escaped_mount, expected.as_str()), Ok(Target::Plugin(selected)) if selected == expected)
+    );
+
     let image = "/workspace/plugins/other-plugin/images/chart";
     for raw in [
         "/plugins/other-plugin/images/chart",
         "/workspaces/plugins/other-plugin/images/chart",
         "/workspace/plugins-other/other-plugin/images/chart",
-        "/workspace/plugins/other-plugin",
+        "/workspace/plugins",
+        "/workspace%2fother/plugins/other-plugin",
+        "/workspace/%70lugins%2fother-plugin/board",
         "/workspace/plugins/other-plugin//",
         "/workspace/plugins/other-plugin/images/chart//",
         "/workspace/plugins/other-plugin/images//chart",
