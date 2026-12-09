@@ -103,10 +103,10 @@ export async function checkOpenChannelEvents(
         const root = createRoot(host),
           room = within(host);
         const options = { container: host, timeout: 5000, interval: 15 };
+        const itemSelector = (id: string) =>
+          `.channels-conversation .timeline-scroll [data-post-id='${id.repeat(26)}']`;
         const item = (id: string) =>
-          host.querySelector<HTMLElement>(
-            `.channels-conversation .timeline-scroll [data-post-id='${id.repeat(26)}']`,
-          );
+          host.querySelector<HTMLElement>(itemSelector(id));
         const expectEdit = (step: string) =>
           waitFor(() => {
             if (
@@ -453,6 +453,13 @@ export async function checkOpenChannelEvents(
                 {},
                 options,
               );
+              for (const id of ["a", "z", "v", "u"]) {
+                const restored = host.querySelectorAll(itemSelector(id));
+                if (restored.length !== 1)
+                  throw Error(
+                    `Replaying after Android Home rendered ${restored.length} rows for ${id}`,
+                  );
+              }
               if (document.visibilityState !== "visible")
                 throw Error("Android did not restore the same signed view");
             }

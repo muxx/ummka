@@ -1003,9 +1003,16 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           () => Boolean(socket),
           "Android did not resume its signed observer",
         );
-        assert.deepEqual(socketConnects, [0, checkpoint]);
+        assert.equal(socketConnects.length, 2);
+        const from = socketConnects[1];
+        // The visible channel may paint before the ordered native batch is acknowledged.
+        // Every reconnect must replay the held frame, even when it also replays earlier ones.
+        assert(
+          from > 0 && from <= checkpoint,
+          `Skipped the held post on Android resume from ${from} (held frame ${checkpoint})`,
+        );
         console.log(
-          `Signed Android Home cancelled the held read and resumed at sequence ${checkpoint}`,
+          `Signed Android Home cancelled the held read and resumed at sequence ${from}, replaying held frame ${checkpoint}`,
         );
       } else if (op === "background-baseline") {
         assert.deepEqual(socketConnects, [0]);
