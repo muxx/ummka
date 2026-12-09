@@ -105,35 +105,22 @@ function fieldInput(field: HTMLTextAreaElement): Input {
   };
 }
 
-// A textarea edit leaves the text after the caret intact. Keep the end of the
-// editable slug separate from punctuation and prose that were there at selection.
-function editedChannelEnd(
+// A punctuation mark already to the right of a picked channel belongs to prose.
+// Map it through this textarea edit, whose unchanged suffix begins at the caret.
+function moveChannelSeparator(
   previous: string,
   value: string,
   caret: number,
-  start: number,
-  end: number,
+  addressEnd: number,
+  separator: number,
 ) {
-  const previousCaret = caret + previous.length - value.length;
-  let limit = caret + Math.max(0, end - previousCaret);
-  if (
-    caret >= end &&
-    previousCaret > end &&
-    previous.slice(start, end) === value.slice(start, end)
-  ) {
-    if (caret === end) {
-      // Removing the delimiter can join a word that was already to its right.
-      limit = value.length;
-    } else if (
-      previous[end] === value[end] ||
-      (/^\p{P}$/u.test(previous.charAt(end)) &&
-        /^\p{P}+$/u.test(value.slice(end, caret)))
-    ) {
-      return end;
-    }
-  }
-  const added = /^[a-z0-9_-]+/i.exec(value.slice(start, limit));
-  return start + (added?.[0].length ?? 0);
+  const delta = value.length - previous.length;
+  if (caret - delta <= separator) return separator + delta;
+  let at = addressEnd;
+  while (at <= separator && at < caret && previous[at] === value[at]) at++;
+  if (at > separator) return separator;
+  if (at < caret && /^\p{P}/u.test(value.slice(at))) return at;
+  return undefined;
 }
 
 // /invite parses space-separated arguments. Match only a username argument at the caret.
@@ -199,7 +186,7 @@ export function useComposerSuggestions({
   const [pickedMention, setPickedMention] = useState<{
     from: number;
     text: string;
-    channelEnd?: number;
+    separator?: number;
   } | null>(null);
   const current = useRef<Input | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -276,8 +263,10 @@ export function useComposerSuggestions({
     ) {
       const end = term.from + pickedMention.text.length;
       if (
-        pickedMention.channelEnd !== undefined
-          ? eligible.start <= end || eligible.start > pickedMention.channelEnd
+        channel
+          ? (pickedMention.separator !== undefined &&
+              eligible.start > pickedMention.separator) ||
+            !/^[a-z0-9_-]+$/i.test(eligible.message.slice(end, eligible.start))
           : pickedMention.text.endsWith(" ") || eligible.start === end
       )
         return null;
@@ -579,16 +568,16 @@ export function useComposerSuggestions({
     if (pickedMention && value !== message) {
       if (!value.startsWith(pickedMention.text, pickedMention.from)) {
         setPickedMention(null);
-      } else if (pickedMention.channelEnd !== undefined) {
-        const channelEnd = editedChannelEnd(
+      } else if (pickedMention.separator !== undefined) {
+        const separator = moveChannelSeparator(
           message,
           value,
           node.selectionStart,
           pickedMention.from + pickedMention.text.length,
-          pickedMention.channelEnd,
+          pickedMention.separator,
         );
-        if (channelEnd !== pickedMention.channelEnd)
-          setPickedMention({ ...pickedMention, channelEnd });
+        if (separator !== pickedMention.separator)
+          setPickedMention({ ...pickedMention, separator });
       }
     }
     const commandInput = source && value.startsWith("/");
@@ -661,7 +650,7 @@ export function useComposerSuggestions({
       setPickedMention({
         from: option.from,
         text: option.channel ? option.completion : completion,
-        channelEnd: option.channel
+        separator: beforePunctuation
           ? option.from + option.completion.length
           : undefined,
       });
