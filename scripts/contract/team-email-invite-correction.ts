@@ -85,8 +85,11 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
   // Both senders skip the address if saving its invitation token fails.
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/email/email.go#L455-L483
   // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/email/email.go#L492-L520
+  // Both handlers lowercase the addresses before building receipts in order.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1451-L1453
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1688-L1690
   response.description =
-    "Invitation receipts by email address. An `error` of `null` means Mattermost reported no error for the address. It does not confirm SMTP handoff because Mattermost can skip an address after a token write fails. A batch SMTP failure can attach `api.team.invite_members.unable_to_send_email.app_error` or `api.team.invite_members.unable_to_send_email_with_defaults.app_error` to every address that passed validation, including addresses already delivered to SMTP. Treat delivery for those addresses as unknown and avoid automatic retries.";
+    "Invitation receipts in request order. Mattermost lowercases each submitted address. Multiple inputs can produce the same receipt email. An `error` of `null` means Mattermost reported no error for the address. It does not confirm SMTP handoff because Mattermost can skip an address after a token write fails. A batch SMTP failure can attach `api.team.invite_members.unable_to_send_email.app_error` or `api.team.invite_members.unable_to_send_email_with_defaults.app_error` to every address that passed validation, including addresses already delivered to SMTP. Treat delivery for those addresses as unknown and avoid automatic retries.";
   responseMedia.schema = {
     type: "array",
     items: { $ref: "#/components/schemas/EmailInviteWithError" },

@@ -19,12 +19,13 @@ export async function checkTeamEmailInvite(
     "Content-Type": "application/json",
   };
   const users = new TeamsApi(admin);
-  const goodAddress = "team-invite-receipt@example.test";
+  const enteredAddress = "Team-invite-Receipt@Example.test";
+  const goodAddress = enteredAddress.toLowerCase();
   const rejectedAddress = "team-invite-rejected@blocked.example.test";
   const request = {
     teamId,
     graceful: true,
-    inviteUsersToTeamRequest: { emails: [goodAddress, rejectedAddress] },
+    inviteUsersToTeamRequest: { emails: [enteredAddress, rejectedAddress] },
   } satisfies InviteUsersToTeamOperationRequest;
 
   async function recipients() {
@@ -101,13 +102,13 @@ export async function checkTeamEmailInvite(
     const result = await users.inviteUsersToTeamRaw(request);
     assert.equal(result.raw.status, 200);
     const events = await result.value();
-    assert.equal(events.length, 2);
-    const byAddress = new Map(
-      events.map((event) => [event.email, event.error]),
+    assert.deepEqual(
+      events.map(({ email }) => email),
+      [goodAddress, rejectedAddress],
     );
-    assert.equal(byAddress.get(goodAddress), null);
+    assert.equal(events[0].error, null);
     assert.equal(
-      byAddress.get(rejectedAddress)?.id,
+      events[1].error?.id,
       "api.team.invite_members.invalid_email.app_error",
     );
     assert.deepEqual(await recipients(), [...before, goodAddress]);

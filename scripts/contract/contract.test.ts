@@ -1404,7 +1404,7 @@ test("the required email invite receipt error accepts explicit null", () => {
   });
 });
 
-test("email invitation receipts describe the limits of SMTP confirmation", () => {
+test("email invitation receipts describe address matching and the limits of SMTP confirmation", () => {
   const description = String(
     at(contract, [
       "paths",
@@ -1414,6 +1414,12 @@ test("email invitation receipts describe the limits of SMTP confirmation", () =>
       "200",
       "description",
     ]),
+  );
+  assert.match(description, /receipts in request order/u);
+  assert.match(description, /Mattermost lowercases each submitted address/u);
+  assert.match(
+    description,
+    /Multiple inputs can produce the same receipt email/u,
   );
   assert.match(description, /`null` means Mattermost reported no error/u);
   assert.match(description, /does not confirm SMTP handoff/u);
