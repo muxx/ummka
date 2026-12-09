@@ -1379,6 +1379,19 @@ test("the required email invite receipt error accepts explicit null", () => {
   });
 });
 
+test("the email invitation contract declares disabled invitations as 501", () => {
+  assert.deepEqual(
+    at(contract, [
+      "paths",
+      "/api/v4/teams/{team_id}/invite/email",
+      "post",
+      "responses",
+      "501",
+    ]),
+    { $ref: "#/components/responses/NotImplemented" },
+  );
+});
+
 test("retains the catalog operations, security and transitive models", () => {
   for (const { file, path, method } of catalog) {
     const key = [path, method.toLowerCase()];

@@ -12,7 +12,8 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
   const result = structuredClone(source);
   const body = object(result.requestBody, id);
   const media = object(object(body.content, id)["application/json"], id);
-  const response = object(object(result.responses, id)["200"], id);
+  const responses = object(result.responses, id);
+  const response = object(responses["200"], id);
   const responseMedia = object(
     object(response.content, id)["application/json"],
     id,
@@ -68,6 +69,10 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
     type: "array",
     items: { $ref: "#/components/schemas/EmailInviteWithError" },
   };
+  // Both versions return this AppError before sending mail when disabled.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1375-L1378
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1600-L1603
+  responses["501"] = { $ref: "#/components/responses/NotImplemented" };
   return result;
 }
 
