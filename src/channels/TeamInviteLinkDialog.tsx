@@ -59,6 +59,8 @@ type LinkState =
   | { kind: "loading" | "unavailable" | "denied" | "failed" | "offline" }
   | { kind: "ready"; url: string };
 
+type CopyFeedback = { kind: "copied" | "copyFailed"; sequence: number };
+
 export function TeamInviteLinkDialog({
   account,
   teamId,
@@ -90,9 +92,7 @@ export function TeamInviteLinkDialog({
   const copying = useRef<AbortSignal | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<LinkState>({ kind: "loading" });
-  const [feedback, setFeedback] = useState<"copied" | "copyFailed" | null>(
-    null,
-  );
+  const [feedback, setFeedback] = useState<CopyFeedback | null>(null);
   const onSessionIssue = useEffectEvent(sessionIssue);
   const shown: LinkState = !allowed
     ? { kind: "denied" }
@@ -155,12 +155,18 @@ export function TeamInviteLinkDialog({
     const signal = read.current?.signal;
     if (!url || !signal || copying.current === signal) return;
     const current = () => !signal.aborted;
+    function announce(kind: CopyFeedback["kind"]) {
+      if (current())
+        setFeedback((previous) => ({
+          kind,
+          sequence: (previous?.sequence ?? 0) + 1,
+        }));
+    }
     copying.current = signal;
     try {
-      if ((await copyToClipboard(url, current)) && current())
-        setFeedback("copied");
+      if (await copyToClipboard(url, current)) announce("copied");
     } catch {
-      if (current()) setFeedback("copyFailed");
+      announce("copyFailed");
     } finally {
       if (copying.current === signal) copying.current = null;
     }
@@ -249,11 +255,13 @@ export function TeamInviteLinkDialog({
         </section>
         <div
           className="team-invite-link-feedback"
-          data-error={feedback === "copyFailed" || undefined}
+          data-error={feedback?.kind === "copyFailed" || undefined}
         >
           <span aria-hidden="true">{text.copyFailed}</span>
-          <span role="status">
-            {feedback && allowed && online ? text[feedback] : null}
+          <span role="status" aria-atomic="true">
+            {feedback && allowed && online && (
+              <span key={feedback.sequence}>{text[feedback.kind]}</span>
+            )}
           </span>
         </div>
       </div>

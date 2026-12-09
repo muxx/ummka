@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
@@ -140,6 +141,31 @@ test("retry re-reads the exact team and a clipboard failure stays in the dialog"
   expect(copyButton(dialog)).toBe(copy);
   expect(dialog.getByText(url)).toBeTruthy();
 });
+
+test.each([
+  { message: "Link copied", denied: false },
+  { message: "Couldn’t copy the link.", denied: true },
+])(
+  "announces the repeated clipboard result $message",
+  async ({ message, denied }) => {
+    const { read, open, writeText } = show();
+    read.mockResolvedValue(url);
+    if (denied) writeText.mockRejectedValue(new Error("Clipboard denied"));
+    const dialog = open();
+    await dialog.findByText(url);
+    const copy = copyButton(dialog);
+    const status = dialog.getByRole("status");
+    fireEvent.click(copy);
+    const first = await within(status).findByText(message);
+    fireEvent.click(copy);
+    await waitFor(() =>
+      expect(within(status).getByText(message)).not.toBe(first),
+    );
+    expect(dialog.getByRole("status")).toBe(status);
+    expect(copyButton(dialog)).toBe(copy);
+    expect(writeText.mock.calls).toEqual([[url], [url]]);
+  },
+);
 
 test("drops the former team's reply and clears the current link on loss of permission", async () => {
   const { read, open, update, writeText } = show();
