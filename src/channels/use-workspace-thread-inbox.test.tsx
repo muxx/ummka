@@ -138,20 +138,17 @@ test.each(["request", "list"])(
       message: "Read in the former window",
     };
     act(() => {
-      model.parkWindow({
-        place: { top: 15, atEnd: false },
-        replies: {
-          root,
-          replies: [reply],
-          up: { status: "end" },
-          down: { status: "end" },
-          cardRevisions: new Map(),
-        },
+      model.rememberPlace({
+        channelId: root.channelId,
+        rootId: root.id,
+        rootCreatedAt: root.createAt,
+        place: { id: reply.id, top: 15, atEnd: false },
       });
       void result.current.choose(row);
       result.current.registerWindow(root.id, capture);
     });
-    expect(result.current.selection?.parked?.replies.replies).toEqual([reply]);
+    expect(result.current.selection?.parked?.place.id).toBe(reply.id);
+    act(() => result.current.localRead(root.id, true));
     const signal = inspect.mock.lastCall?.[3];
     expect(signal?.aborted).toBe(false);
 
@@ -167,7 +164,7 @@ test.each(["request", "list"])(
       retainedAccessRevoked: true,
     };
     expect(result.current.selection).toEqual(denial);
-    expect(model.takeWindow(root.channelId, root.id)).toBeUndefined();
+    expect(model.readingPlace(root.channelId, root.id)).toBeUndefined();
     expect(signal?.aborted).toBe(true);
     expect(onSessionIssue).not.toHaveBeenCalled();
     if (source === "list") {
@@ -230,15 +227,11 @@ test("returning to the section reopens the selected reading and retires it on re
   act(() => {
     void result.current.choose(row);
     result.current.registerWindow(root.id, () =>
-      model.parkWindow({
+      model.rememberPlace({
         place,
-        replies: {
-          root,
-          replies: [reply],
-          up: { status: "end" },
-          down: { status: "end" },
-          cardRevisions: new Map(),
-        },
+        channelId: root.channelId,
+        rootId: root.id,
+        rootCreatedAt: root.createAt,
       }),
     );
   });
@@ -250,7 +243,7 @@ test("returning to the section reopens the selected reading and retires it on re
   expect(result.current.selectedId).toBe(root.id);
   expect(result.current.selection?.parked).toMatchObject({
     place,
-    replies: { replies: [reply] },
+    rootId: root.id,
   });
   await act(async () =>
     acceptOld({
@@ -263,6 +256,7 @@ test("returning to the section reopens the selected reading and retires it on re
     }),
   );
   expect(result.current.selection?.opening).toBe(true);
+  act(() => result.current.localRead(root.id, true));
   await act(async () =>
     refuseReturn(new ResponseError(new Response(null, { status: 403 }))),
   );

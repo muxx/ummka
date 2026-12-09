@@ -13,10 +13,7 @@ import type {
   LiveHistoryAccess,
   LocalPost,
 } from "../mattermost/local-history.ts";
-import type {
-  RemovedThreadRoot,
-  RetainedThreadReplies,
-} from "./thread-reply-window.ts";
+import type { RemovedThreadRoot } from "./thread-reply-window.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
 type Account = ReturnType<typeof accountFollowedThreads>;
@@ -47,18 +44,18 @@ export type ThreadReadingPlace = {
   id?: string;
   offset?: number;
   atEnd: boolean;
+  createAt?: number;
   previousId?: string;
   nextId?: string;
   composerHeight?: number;
   focus?: { kind: "reply"; id: string } | { kind: "feed" | "editor" };
 };
-export type ParkedThreadWindow = {
-  replies: RetainedThreadReplies;
+export type ThreadVisitPlace = {
+  channelId: string;
+  rootId: string;
+  rootCreatedAt: number;
   place: ThreadReadingPlace;
 };
-const parkedWindowLimit = 4;
-const windowKey = (channelId: string, id: string) =>
-  JSON.stringify([channelId, id]);
 type Key = ThreadInboxTab | "totals";
 type Status =
   | "idle"
@@ -196,7 +193,7 @@ export function openThreadInbox(
     string,
     { order: number; post: Row["post"]; limitedChannel?: string }
   >();
-  const parked = new Map<string, ParkedThreadWindow>();
+  const places = new Map<string, ThreadVisitPlace>();
   // A reaction list survives partial post updates and carries its read order with it.
   const reactionReadTimes = new WeakMap<
     NonNullable<LocalPost["reactions"]>,
@@ -246,7 +243,7 @@ export function openThreadInbox(
     roots.clear();
     deniedRoots.clear();
     removedRoots.clear();
-    parked.clear();
+    places.clear();
     syncHistorySubscriptions();
   }
   function withObservedRoots(rows: Row[], filter: ThreadInboxTab) {
@@ -327,10 +324,7 @@ export function openThreadInbox(
     } else observeRoot(row.id, row.post, order);
   }
   function discardRootWindow(id: string) {
-    for (const [key, window] of parked) {
-      if (window.replies.root.id === id) parked.delete(key);
-    }
-    syncHistorySubscriptions();
+    places.delete(id);
   }
   function denyRoot(id: string) {
     if (closed || deniedRoots.has(id)) return false;
@@ -374,9 +368,7 @@ export function openThreadInbox(
   }
   function syncHistorySubscriptions() {
     if (!subscribeToHistory) return;
-    const channels = new Set(
-      [...parked.values()].map(({ replies }) => replies.root.channelId),
-    );
+    const channels = new Set<string>();
     for (const root of roots.values()) {
       const channel = root.post?.channelId ?? root.limitedChannel;
       if (channel) channels.add(channel);
@@ -394,7 +386,7 @@ export function openThreadInbox(
           channelId,
           (_source, changes, _order, signedReadStartedAt, reaction, access) => {
             if (changes?.length || access?.length || reaction)
-              observeParkedPosts(
+              observePreviews(
                 channelId,
                 changes ?? [],
                 signedReadStartedAt,
@@ -438,7 +430,7 @@ export function openThreadInbox(
       );
     }
   }
-  function observeParkedPosts(
+  function observePreviews(
     channelId: string,
     changes: readonly ChannelPostChange[],
     signedReadStartedAt?: number,
@@ -504,72 +496,37 @@ export function openThreadInbox(
         previewsChanged = true;
       }
     }
+    for (const [id, entry] of roots) {
+      const root = entry.post;
+      if (root?.channelId !== channelId) continue;
+      const change = byId.get(id);
+      if (change?.kind === "remove") {
+        previewsChanged = denyRoot(id) || previewsChanged;
+      } else {
+        const next = update(root, change);
+        if (next !== root) {
+          observeRoot(id, next, ++pageReadOrder);
+          previewsChanged = true;
+        }
+      }
+    }
+    for (const [id, visit] of places) {
+      if (visit.channelId !== channelId) continue;
+      if (
+        byId.get(id)?.kind === "remove" ||
+        access.some((rule) =>
+          rule.kind === "cutoff"
+            ? (!rule.rootId || rule.rootId === id) &&
+              visit.rootCreatedAt <= rule.time
+            : rule.postId === id,
+        )
+      )
+        places.delete(id);
+    }
     if (previewsChanged) {
       updatePageRoots();
+      syncHistorySubscriptions();
       publish();
-    }
-    for (const [key, window] of parked) {
-      const { root, replies, cardRevisions } = window.replies;
-      if (root.channelId !== channelId) continue;
-      const withheld = (post: LocalPost) =>
-        access.some((restriction) =>
-          restriction.kind === "cutoff"
-            ? (!restriction.rootId || restriction.rootId === root.id) &&
-              post.createAt <= restriction.time
-            : post.id === restriction.postId,
-        );
-      const removed = (post: LocalPost) =>
-        withheld(post) || byId.get(post.id)?.kind === "remove";
-      const rootChange = byId.get(root.id);
-      if (removed(root)) {
-        revokeRoot(root.id);
-        continue;
-      }
-      const nextRoot = update(root, rootChange);
-      const nextReplies = replies.flatMap((reply) => {
-        const change = byId.get(reply.id);
-        return removed(reply) ? [] : [update(reply, change)];
-      });
-      if (
-        nextRoot === root &&
-        nextReplies.length === replies.length &&
-        nextReplies.every((reply, index) => reply === replies[index])
-      )
-        continue;
-      const nextCardRevisions = new Map(cardRevisions);
-      for (const reply of replies) {
-        if (removed(reply)) nextCardRevisions.delete(reply.id);
-      }
-      const place = window.place;
-      const id = place.id;
-      const index = replies.findIndex((reply) => reply.id === id);
-      const newId =
-        index >= 0 && removed(replies[index])
-          ? (
-              replies.slice(index + 1).find((reply) => !removed(reply)) ??
-              nextReplies.at(-1)
-            )?.id
-          : id;
-      const focused = place.focus;
-      const focus =
-        focused?.kind === "reply" &&
-        replies.some((reply) => reply.id === focused.id && removed(reply))
-          ? { kind: "feed" as const }
-          : place.focus;
-      parked.set(key, {
-        place: { ...place, id: newId, focus },
-        replies: {
-          ...window.replies,
-          root: nextRoot,
-          replies: nextReplies,
-          cardRevisions: nextCardRevisions,
-        },
-      });
-      if (nextRoot !== root && roots.has(root.id)) {
-        observeRoot(root.id, nextRoot, ++pageReadOrder);
-        updatePageRoots();
-        publish();
-      }
     }
   }
   function updatePageRoots() {
@@ -587,7 +544,6 @@ export function openThreadInbox(
     if (selectedId) referenced.add(selectedId);
     for (const filter of tabs)
       for (const { id } of pages[filter].rows ?? []) referenced.add(id);
-    for (const { replies } of parked.values()) referenced.add(replies.root.id);
     for (const id of roots.keys()) {
       if (referenced.has(id)) continue;
       roots.delete(id);
@@ -1032,47 +988,27 @@ export function openThreadInbox(
       }
     },
     restrictWindows(channelId: string, access: LiveHistoryAccess) {
-      observeParkedPosts(channelId, [], undefined, [access]);
+      observePreviews(channelId, [], undefined, [access]);
     },
-    keepChannelWindows(joined: ReadonlySet<string>) {
-      for (const [key, { replies }] of parked)
-        if (!joined.has(replies.root.channelId)) parked.delete(key);
-      syncHistorySubscriptions();
+    keepChannelPlaces(joined: ReadonlySet<string>) {
+      for (const [id, place] of places)
+        if (!joined.has(place.channelId)) places.delete(id);
     },
-    knownLastReply(channelId: string, rootId: string, lastReplyAt: number) {
-      const window = parked.get(windowKey(channelId, rootId))?.replies;
-      const last = window?.replies.at(-1);
-      return window?.down.status === "end" && last?.createAt === lastReplyAt
-        ? last
-        : undefined;
+    readingPlace(channelId: string, rootId: string) {
+      const visit = places.get(rootId);
+      return visit?.channelId === channelId ? visit : undefined;
     },
-    takeWindow(channelId: string, id: string) {
-      const key = windowKey(channelId, id);
-      const window = parked.get(key);
-      parked.delete(key);
-      syncHistorySubscriptions();
-      return window;
-    },
-    parkWindow(window: ParkedThreadWindow) {
-      const { id, channelId } = window.replies.root;
+    rememberPlace(visit: ThreadVisitPlace) {
       if (
-        closed ||
-        deniedRoots.has(id) ||
-        roots.get(id)?.post === null ||
-        counts.status === "forbidden" ||
-        counts.status === "unauthorized" ||
-        counts.status === "session"
+        !closed &&
+        !deniedRoots.has(visit.rootId) &&
+        !removedRoots.has(visit.rootId) &&
+        roots.get(visit.rootId)?.post !== null &&
+        counts.status !== "forbidden" &&
+        counts.status !== "unauthorized" &&
+        counts.status !== "session"
       )
-        return;
-      const key = windowKey(channelId, id);
-      parked.delete(key);
-      parked.set(key, window);
-      if (parked.size > parkedWindowLimit) {
-        const oldest = parked.keys().next();
-        if (!oldest.done) parked.delete(oldest.value);
-        pruneRoots();
-      }
-      syncHistorySubscriptions();
+        places.set(visit.rootId, visit);
     },
     beginRootRead() {
       const order = ++pageReadOrder;
@@ -1091,8 +1027,8 @@ export function openThreadInbox(
       for (const [id, entry] of removedRoots)
         if (entry?.row.removedRoot?.channelId === channelId && denyRoot(id))
           changed = true;
-      for (const [key, window] of parked)
-        if (window.replies.root.channelId === channelId) parked.delete(key);
+      for (const [id, place] of places)
+        if (place.channelId === channelId && denyRoot(id)) changed = true;
       syncHistorySubscriptions();
       if (changed) {
         updatePageRoots();

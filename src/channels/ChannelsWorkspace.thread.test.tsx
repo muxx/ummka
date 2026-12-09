@@ -260,6 +260,7 @@ function mount(
     serverVersion?: string;
     restrictDirectMessage?: "team";
     eventSlot?: { current: OpenEventTarget | null };
+    deletedRoots?: ReadonlyMap<string, string>;
     typing?: boolean;
     incomingTyping?: Connection["incomingTyping"];
     fileActions?: Partial<
@@ -660,7 +661,13 @@ function mount(
     verifySelectedPostReactions:
       vi.fn<Connection["verifySelectedPostReactions"]>(),
     readThreadPage,
-    readThreadWindow: vi.fn(threadHistoryFixture(readThreadPage)),
+    readThreadWindow: vi.fn(
+      threadHistoryFixture(
+        readThreadPage,
+        changes.subscribe,
+        options.deletedRoots,
+      ),
+    ),
     setThreadFollowing: vi
       .fn<Connection["setThreadFollowing"]>()
       .mockResolvedValue(),
@@ -7176,7 +7183,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
 
-test("a replacement RID opens cold and discards the old window's late reply", async () => {
+test("a replacement RID for the same owner reads disk and discards the old visit’s late reply", async () => {
   const account = mount(true);
   const source = unreadInbox(account);
   const prior = {
@@ -7232,11 +7239,9 @@ test("a replacement RID opens cold and discards the old window's late reply", as
   expect(oldSignal?.aborted).toBe(true);
   await list();
   pane = await open();
-  await pane.findByText("Loading messages…");
-  expect(pane.queryByText("Only on the closed RID")).toBeNull();
+  await pane.findByText("Only on the closed RID");
+  expect(pane.queryByText("Loading messages…")).toBeNull();
   await act(async () => delayed.resolve());
-  expect(pane.queryByText("Only on the new RID")).toBeNull();
-  await act(async () => cold.resolve());
   await pane.findByText("Only on the new RID");
 });
 
@@ -8421,7 +8426,13 @@ test("a denied live channel read removes the open messages and the thread compos
 
 function liveWorkspace(collapsed = true, second = false, viewer?: string) {
   const slot: { current: OpenEventTarget | null } = { current: null };
-  const account = mount(collapsed, true, { eventSlot: slot, second, viewer });
+  const deletedRoots = new Map<string, string>();
+  const account = mount(collapsed, true, {
+    eventSlot: slot,
+    second,
+    viewer,
+    deletedRoots,
+  });
   const target = () => {
     if (!slot.current) throw Error("No current channel event consumer");
     return slot.current;
@@ -8436,6 +8447,10 @@ function liveWorkspace(collapsed = true, second = false, viewer?: string) {
       >["changes"]
     ) {
       const current = target();
+      // The native event receiver commits the signed deletion before notifying a view.
+      for (const change of changes)
+        if (change.kind === "deleted" && change.rootId === null)
+          deletedRoots.set(change.postId, change.channelId);
       await act(async () =>
         current.apply({ kind: "posts", changes }, current.signal),
       );
@@ -19118,7 +19133,7 @@ test.each([
         await screen.findByRole("complementary", { name: "Thread" }),
       );
       await pane.findByText("Reply number 61");
-      expect(pane.getByText("Already read reply")).toBeTruthy();
+      expect(pane.queryByText("Already read reply")).toBeNull();
       expect(account.readThreadPage).not.toHaveBeenCalled();
       await act(async () =>
         nextMark.resolve({
@@ -19166,25 +19181,8 @@ test.each([
   },
 );
 
-test("a retained page stays visible until scrolling reaches an earlier unread reply", async () => {
+test("a late unread mark before a saved window fetches the first unread without scrolling", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  let scrollToOlder: (() => void) | undefined;
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      constructor(private callback: IntersectionObserverCallback) {}
-      observe(target: Element) {
-        if (target.getAttribute("data-thread-edge") === "up")
-          scrollToOlder = () =>
-            this.callback(
-              [{ target, isIntersecting: true } as IntersectionObserverEntry],
-              this as unknown as IntersectionObserver,
-            );
-      }
-      disconnect() {}
-      unobserve() {}
-    },
-  );
   const account = mount(true);
   const post = inboxRow(account);
   account.readFollowedThreads.mockResolvedValue({
@@ -19217,22 +19215,25 @@ test("a retained page stays visible until scrolling reaches an earlier unread re
   };
   const refresh = deferred<void>();
   const root = { ...post, rootId: "", messageSource: undefined };
-  account.readThreadPage.mockImplementation(async ({ direction, cursor }) =>
-    direction === "down"
-      ? refresh.promise.then(() => ({
-          ...page,
-          root,
-          replies: [tail],
-          next: null,
-        }))
-      : cursor
-        ? { ...page, root, replies: [first], next: null }
-        : {
+  account.readThreadPage.mockImplementation(
+    async ({ direction, cursor, fromCreateAt }) =>
+      direction === "down"
+        ? refresh.promise.then(() => ({
             ...page,
             root,
-            replies: [last],
-            next: { id: last.id, createAt: last.createAt },
-          },
+            replies: fromCreateAt === 200 ? [first, last, tail] : [tail],
+            next: null,
+          }))
+        : fromCreateAt === 201
+          ? { ...page, root, replies: [], next: null }
+          : cursor
+            ? { ...page, root, replies: [first], next: null }
+            : {
+                ...page,
+                root,
+                replies: [last],
+                next: { id: last.id, createAt: last.createAt },
+              },
   );
   account.markFollowedThreadRead.mockResolvedValue({
     id: post.id,
@@ -19267,19 +19268,10 @@ test("a retained page stays visible until scrolling reaches an earlier unread re
       unreadMentions: 0,
     }),
   );
-  const feed = pane.getByLabelText("Replies");
-  Object.defineProperties(feed, {
-    clientHeight: { value: 200 },
-    scrollHeight: { value: 800 },
-  });
-  feed.scrollTop = 100;
-  fireEvent.scroll(feed);
-  await act(async () => refresh.resolve());
-  await pane.findByText(tail.message);
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
-  expect(scrollToOlder).toBeTruthy();
-  await act(async () => scrollToOlder?.());
+  await act(async () => refresh.resolve());
+  await pane.findByText(tail.message);
   await pane.findByText(first.message);
   expect(
     pane

@@ -4,9 +4,16 @@ import type {
   ThreadWindowQuery,
 } from "../mattermost/local-history.ts";
 import type { ThreadReadingPlace } from "./thread-inbox.ts";
+import { type ThreadPage, threadHistorySeed } from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
-type Reader = Pick<WorkspaceConnection, "readThreadWindow">;
+type Reader = Pick<
+  WorkspaceConnection,
+  | "readThreadWindow"
+  | "readThreadPage"
+  | "readPostAnchor"
+  | "readPostDestination"
+>;
 export type ThreadAddress = Pick<
   ThreadWindowQuery,
   "teamId" | "channelId" | "rootId" | "collapsedThreads"
@@ -21,15 +28,61 @@ export async function readSavedThread(
   lastViewedAt: number | undefined,
   signal: AbortSignal,
 ) {
+  let rechecked = false;
   async function read(position: ThreadWindowQuery["position"]) {
     signal.throwIfAborted();
-    const result = await account.readThreadWindow({
-      ...address,
-      position,
-      limit: 120,
-    });
+    const query = { ...address, position, limit: 120 };
+    const result = await account.readThreadWindow(query);
     signal.throwIfAborted();
-    return result;
+    if (
+      result.kind !== "unavailable" ||
+      result.reason === "deleted" ||
+      rechecked ||
+      navigator.onLine === false
+    )
+      return result;
+    rechecked = true;
+    // Keep a saved denial in force until new signed observations establish an
+    // accessible body and a locally readable window for this visit.
+    const id = position.kind === "around" ? position.postId : address.rootId;
+    try {
+      if (result.reason === "team" || result.reason === "channel") {
+        const destination = await account.readPostDestination(id, signal);
+        if (
+          !destination.channel.joined ||
+          destination.channel.id !== address.channelId ||
+          (destination.team &&
+            (!destination.team.joined ||
+              destination.team.id !== address.teamId))
+        )
+          return result;
+      }
+      const anchor = await account.readPostAnchor(id, signal);
+      if (
+        !anchor.post ||
+        anchor.channelId !== address.channelId ||
+        (anchor.post.rootId ?? anchor.post.id) !== address.rootId
+      )
+        return result;
+      const cursor =
+        id !== address.rootId
+          ? { id, createAt: anchor.post.createAt }
+          : undefined;
+      await account.readThreadPage(
+        { ...address, direction: "up", cursor },
+        signal,
+      );
+      signal.throwIfAborted();
+      return await account.readThreadWindow(query);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof ResponseError) {
+        await error.response.body?.cancel().catch(() => {});
+        if (error.response.status === 403 || error.response.status === 404)
+          return result;
+      }
+      throw error;
+    }
   }
   if (replyId)
     return { snapshot: await read({ kind: "around", postId: replyId }) };
@@ -38,7 +91,8 @@ export async function readSavedThread(
     for (const id of [place.id, place.nextId, place.previousId]) {
       if (!id) continue;
       const snapshot = await read({ kind: "around", postId: id });
-      if (snapshot.kind === "unavailable") return { snapshot };
+      if (snapshot.kind === "unavailable" && snapshot.reason !== "reply")
+        return { snapshot };
       if (snapshot.kind === "ready")
         return {
           snapshot,
@@ -62,7 +116,10 @@ export async function readSavedThread(
 // Each UI page is signed by Mattermost and committed by the account bridge.
 // Only bodies from the subsequent visible local window enter the discussion.
 export function threadHistoryAccount(
-  connection: WorkspaceConnection,
+  connection: Pick<
+    WorkspaceConnection,
+    "readThreadPage" | "readThreadWindow" | "readSavedProfiles" | "lifetime"
+  >,
   teamId: string,
 ) {
   return {
@@ -71,23 +128,27 @@ export function threadHistoryAccount(
     async readThreadPage(
       query: Parameters<WorkspaceConnection["readThreadPage"]>[0],
       signal?: AbortSignal,
-    ): ReturnType<WorkspaceConnection["readThreadPage"]> {
+    ): Promise<ThreadPage> {
       const page = await connection.readThreadPage(query, signal);
       if (page.kind !== "page") return page;
       const middle = page.replies[Math.floor(page.replies.length / 2)];
-      const position: ThreadWindowQuery["position"] = middle
-        ? { kind: "around", postId: middle.id }
-        : query.cursor
-          ? { kind: "around", postId: query.cursor.id }
-          : query.fromCreateAt
-            ? {
-                kind: "unread",
-                lastViewedAt:
-                  query.fromCreateAt - (query.direction === "up" ? 1 : 0),
-              }
-            : query.direction === "up"
-              ? { kind: "latest" }
-              : { kind: "unread", lastViewedAt: 0 };
+      let position: ThreadWindowQuery["position"];
+      if (middle) position = { kind: "around", postId: middle.id };
+      // An empty forward page proves the tail. Its excluded cursor may already be gone.
+      else if (query.direction === "down" && !page.next)
+        position = { kind: "latest" };
+      else if (query.cursor)
+        position = { kind: "around", postId: query.cursor.id };
+      else if (query.fromCreateAt)
+        position = {
+          kind: "unread",
+          lastViewedAt: query.fromCreateAt - (query.direction === "up" ? 1 : 0),
+        };
+      else
+        position =
+          query.direction === "up"
+            ? { kind: "latest" }
+            : { kind: "unread", lastViewedAt: 0 };
       const snapshot = await connection.readThreadWindow({
         channelId: query.channelId,
         rootId: query.rootId,
@@ -97,16 +158,33 @@ export function threadHistoryAccount(
         limit: 120,
       });
       signal?.throwIfAborted();
-      if (snapshot.kind === "unavailable")
-        throw new ResponseError(
-          new Response(null, { status: 403 }),
-          "Thread is unavailable.",
-        );
+      if (snapshot.kind === "unavailable") {
+        if (snapshot.reason !== "reply")
+          return { kind: "unavailable", reason: snapshot.reason };
+        const cursor = middle ?? query.cursor;
+        if (!cursor)
+          throw new TypeError("SQLite refused a reply without a reply anchor.");
+        return {
+          kind: "unavailable",
+          reason: "reply",
+          cursor: { id: cursor.id, createAt: cursor.createAt },
+        };
+      }
       if (snapshot.kind !== "ready")
         throw new Error("Committed thread window is no longer available.");
       const bodies = new Map(snapshot.replies.map((row) => [row.id, row]));
       return {
         ...page,
+        stored: threadHistorySeed(snapshot, (direction, cursor) =>
+          connection.readThreadWindow({
+            teamId,
+            channelId: query.channelId,
+            rootId: query.rootId,
+            collapsedThreads: query.collapsedThreads,
+            position: { kind: direction === "up" ? "before" : "after", cursor },
+            limit: 60,
+          }),
+        ),
         root: { ...page.root, storedBody: snapshot.root },
         replies: page.replies.flatMap((row) => {
           const body = bodies.get(row.id);

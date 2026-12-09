@@ -37,7 +37,7 @@ const inaccessiblePage = Symbol("Inaccessible thread page");
 export type ThreadReadCommands = {
   account: Pick<
     Awaited<ReturnType<typeof openAccountRestConnection>>,
-    "lifetime" | "readThreadPage"
+    "lifetime" | "readThreadPage" | "readThreadWindow"
   >;
   reads: AccountThreadReads;
   teamId: string;
@@ -126,13 +126,25 @@ export function ThreadActions({
   const empty = !unread && replyCount === 0;
   const available = () =>
     !account.lifetime.aborted && !model?.isRootUnavailable(rootId);
-  async function lastReply(model: ThreadInboxModel, signal: AbortSignal) {
-    const saved =
-      currentLastReply?.() ??
-      (lastReplyAt === undefined
-        ? undefined
-        : model.knownLastReply(channelId, rootId, lastReplyAt));
-    if (saved) return saved;
+  async function lastReply(signal: AbortSignal) {
+    const current = currentLastReply?.();
+    if (current) return current;
+    if (lastReplyAt !== undefined) {
+      const saved = await account.readThreadWindow({
+        ...target,
+        collapsedThreads: true,
+        position: { kind: "latest" },
+        limit: 1,
+      });
+      signal.throwIfAborted();
+      if (!available()) return null;
+      if (saved.kind === "unavailable") throw inaccessiblePage;
+      if (saved.kind === "ready" && saved.down.kind === "end") {
+        const last = saved.replies.at(-1);
+        if (last?.createAt === lastReplyAt)
+          return { id: last.id, rootId, createAt: last.createAt };
+      }
+    }
     report(text.findingLastReply, "progress");
     let cursor: ThreadPageRequest["cursor"];
     do {
@@ -234,7 +246,7 @@ export function ThreadActions({
               ? { kind: "read" }
               : {
                   kind: "unread",
-                  lastPost: (signal) => lastReply(model, signal),
+                  lastPost: lastReply,
                 },
             unknown,
           );

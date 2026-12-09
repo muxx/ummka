@@ -65,7 +65,7 @@ import {
   useTimelinePostFormat,
 } from "./TimelinePost.tsx";
 import { openThreadFollowControl } from "./thread-follow-control.ts";
-import type { ParkedThreadWindow, ThreadReadingPlace } from "./thread-inbox.ts";
+import type { ThreadReadingPlace, ThreadVisitPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import {
   compareReplies,
@@ -184,9 +184,9 @@ type InboxWindow = {
   restoreFocus?: boolean;
 };
 type ReadingWindow = {
-  take?: (channelId: string, rootId: string) => ParkedThreadWindow | undefined;
-  retained?: ParkedThreadWindow;
-  park: (window: ParkedThreadWindow) => void;
+  take?: (channelId: string, rootId: string) => ThreadVisitPlace | undefined;
+  retained?: ThreadVisitPlace;
+  park: (window: ThreadVisitPlace) => void;
   register: (id: string, capture: () => void) => () => void;
 };
 type Props = {
@@ -260,7 +260,7 @@ export function ThreadPane(props: Props) {
     reader: Reader;
     following?: Following;
     restoredRoot?: LocalPost;
-    retained?: ParkedThreadWindow;
+    retained?: ThreadVisitPlace;
   } | null>(null);
   const rootId = post.rootId ?? post.id;
   const read = useThreadPaneRead(
@@ -276,7 +276,7 @@ export function ThreadPane(props: Props) {
   );
   const [opening, setOpening] = useState<{
     post: Props["post"];
-    retained?: ParkedThreadWindow;
+    retained?: ThreadVisitPlace;
     lastViewedAt?: number;
     snapshot?: SavedThread;
   }>();
@@ -301,12 +301,12 @@ export function ThreadPane(props: Props) {
   useLayoutEffect(() => {
     const controller = new AbortController();
     const initial = initialPosition.current;
+    setOpeningFailure(undefined);
     if (deleted || prepared) {
       setOpening({ post: removedRoot ?? initial.post });
       return;
     }
     const previous = selectedWindow ?? take?.(initial.post.channelId, rootId);
-    setOpeningFailure(undefined);
     void readSavedThread(
       connection,
       { channelId: initial.post.channelId, teamId, rootId, collapsedThreads },
@@ -318,7 +318,7 @@ export function ThreadPane(props: Props) {
       ({ snapshot, place }) => {
         if (controller.signal.aborted) return;
         if (snapshot.kind === "unavailable") {
-          rejectLocalRead();
+          if (snapshot.reason !== "reply") rejectLocalRead();
           setOpeningFailure("forbidden");
           return;
         }
@@ -363,7 +363,7 @@ export function ThreadPane(props: Props) {
         scope,
         published?.rootId
           ? published
-          : lastViewedAt !== undefined
+          : snapshot && lastViewedAt !== undefined
             ? { lastViewedAt, userId }
             : undefined,
         published?.rootId === null ? published : undefined,
@@ -432,14 +432,22 @@ export function ThreadPane(props: Props) {
         const rows = reader.getSnapshot().replies;
         const index = rows.findIndex((row) => row.id === place.id);
         if (index >= 0) {
+          place.createAt = rows[index].createAt;
           place.previousId = rows[index - 1]?.id;
           place.nextId = rows[index + 1]?.id;
         }
       }
-      const replies = place && reader.retain(place);
-      if (place && replies)
+      const current = reader.getSnapshot();
+      if (
+        place &&
+        current.root &&
+        !current.unavailable &&
+        (reader.hasStoredWindow || reader.hasReadPage())
+      )
         park({
-          replies,
+          rootId,
+          channelId,
+          rootCreatedAt: current.root.createAt,
           place: {
             ...place,
             focus: focus.current,
@@ -508,8 +516,7 @@ export function ThreadPane(props: Props) {
   const observeBeforeOpen = Boolean(
     props.reading?.inbox &&
       !removedRoot &&
-      (session.restoredRoot ||
-        (!prepared && !post.rootId && !opening?.snapshot)),
+      (session.restoredRoot || (!prepared && !post.rootId)),
   );
   const personalUnread = collapsedThreads
     ? read.visit &&
@@ -620,7 +627,7 @@ function ThreadContent({
   checkView?: (signal: AbortSignal, onRevoked: () => void) => Promise<void>;
   reader: Reader;
   following?: Following;
-  retained?: ParkedThreadWindow;
+  retained?: ThreadVisitPlace;
   feedRef: { current: ThreadFeed | null };
   focusRef: { current: ThreadReadingPlace["focus"] };
   composerRef: { current: HTMLDivElement | null };
@@ -1438,7 +1445,7 @@ function ThreadEdge({
     observer.observe(target);
     return () => observer.disconnect();
   }, [online, edge.status, direction, reader]);
-  if (edge.status === "end") return null;
+  if (edge.status === "end" || edge.status === "restricted") return null;
   const failed = edge.status === "error";
   const description =
     edge.status === "loading"

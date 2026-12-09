@@ -588,7 +588,9 @@ export function fixture({
     applyChannelPostEvents: vi.fn<Account["applyChannelPostEvents"]>(),
     readSavedPost: vi.fn().mockResolvedValue(root),
     readThreadPage,
-    readThreadWindow: vi.fn(threadHistoryFixture(readThreadPage)),
+    readThreadWindow: vi.fn(
+      threadHistoryFixture(readThreadPage, changes.subscribe),
+    ),
   };
   if (launch) vi.mocked(getDeviceLaunchContext).mockImplementation(launch);
   else

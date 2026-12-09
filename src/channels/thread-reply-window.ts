@@ -40,11 +40,22 @@ import {
   workspaceFailure,
 } from "./workspace-data.ts";
 
-type Account = Pick<
-  Awaited<ReturnType<typeof openAccountRestConnection>>,
-  "lifetime" | "readThreadPage" | "readSavedProfiles"
+type NativeAccount = Awaited<ReturnType<typeof openAccountRestConnection>>;
+type NativeThreadPage = Awaited<ReturnType<NativeAccount["readThreadPage"]>>;
+type SavedRefusal = Extract<
+  import("../mattermost/local-history.ts").LocalThreadWindow,
+  { kind: "unavailable" }
 >;
-type ThreadPage = Awaited<ReturnType<Account["readThreadPage"]>>;
+export type ThreadPage =
+  | (NativeThreadPage & { stored?: StoredThreadSeed })
+  | { kind: "unavailable"; reason: Exclude<SavedRefusal["reason"], "reply"> }
+  | { kind: "unavailable"; reason: "reply"; cursor: Cursor };
+type Account = Pick<NativeAccount, "lifetime" | "readSavedProfiles"> & {
+  readThreadPage(
+    query: ThreadPageRequest,
+    signal?: AbortSignal,
+  ): Promise<ThreadPage>;
+};
 export type ReplyPageObserver = (
   before: readonly LocalPost[],
   received: readonly LocalPost[],
@@ -63,7 +74,7 @@ type Direction = ThreadPageRequest["direction"];
 type ReadKind = "initial" | "retained" | "edge";
 type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
 type Edge =
-  | { status: "ready" | "end" | "loading" }
+  | { status: "ready" | "end" | "restricted" | "loading" }
   | { status: "error"; error: unknown; reason: HistoryPageFailure };
 
 interface ReplyWindow {
@@ -89,11 +100,10 @@ interface ReplyWindow {
 type RetainedEdge = {
   fromCreateAt?: number;
   local?: ReadLocalEdge;
-  status: "ready" | "end";
+  status: "ready" | "end" | "restricted";
   cursor?: Cursor;
 };
-export type RetainedThreadReplies = {
-  resumeFromMark?: true;
+export type StoredThreadSeed = {
   root: LocalPost;
   replies: readonly LocalPost[];
   isFollowing?: boolean;
@@ -107,8 +117,8 @@ type ReadLocalEdge = (
   cursor: Cursor,
 ) => Promise<import("../mattermost/local-history.ts").LocalThreadWindow>;
 function localEdge(side: ThreadWindowEdge, read: ReadLocalEdge): RetainedEdge {
-  return side.kind === "end"
-    ? { status: "end" }
+  return side.kind === "end" || side.kind === "restricted"
+    ? { status: side.kind }
     : {
         status: "ready",
         ...("cursor" in side && { cursor: side.cursor }),
@@ -119,7 +129,7 @@ function localEdge(side: ThreadWindowEdge, read: ReadLocalEdge): RetainedEdge {
 export function threadHistorySeed(
   window: import("./read-saved-thread.ts").SavedThread,
   read: ReadLocalEdge,
-): RetainedThreadReplies {
+): StoredThreadSeed {
   return {
     root: window.root,
     replies: window.replies,
@@ -128,7 +138,6 @@ export function threadHistorySeed(
     cardRevisions: new Map(),
   };
 }
-const retainedReplyLimit = 120;
 const cursorFor = ({ id, createAt }: LocalPost): Cursor => ({ id, createAt });
 
 type ThreadPost = Post & {
@@ -216,14 +225,14 @@ export function openThreadReplyWindow(
   scope: Scope,
   start?: LocalPost | ReadBoundary,
   initialRoot?: LocalPost,
-  saved?: RetainedThreadReplies | RestoredThread,
+  saved?: StoredThreadSeed | RestoredThread,
   removedRoot?: RemovedThreadRoot,
 ) {
   const { channelId, rootId, collapsedThreads } = scope;
   const parked = saved && "up" in saved ? saved : undefined;
-  const retained = parked?.resumeFromMark ? undefined : parked;
+  const retained = parked;
   const restored = saved && "awaitingBody" in saved ? saved : undefined;
-  const hasRestoredBodies = Boolean(restored || parked?.resumeFromMark);
+  const hasRestoredBodies = Boolean(restored);
   let unread = start && "lastViewedAt" in start ? { ...start } : undefined;
   const focused = start && "id" in start ? start : undefined;
   if (
@@ -264,6 +273,7 @@ export function openThreadReplyWindow(
   let opened: Promise<void> | undefined;
   let readReplies = false;
   let readForwardPage = false;
+  let openingAtUnread = false;
   const edges = unread && boundaryEdges(unread.lastViewedAt);
   let state: ReplyWindow = {
     root: saved?.root ?? initialRoot ?? null,
@@ -436,7 +446,29 @@ export function openThreadReplyWindow(
     stop("limited", cutoff);
     return false;
   }
-  function visiblePage(page: ThreadPage) {
+  function restrictReply(direction: Direction, cursor: Cursor) {
+    // The local cursor lost access while this page was being read. Keep the
+    // permitted side of the window and keep observing the root.
+    withheld.add(cursor.id);
+    verified.delete(cursor.id);
+    delete localEdges[direction];
+    cursors[direction] = undefined;
+    publish({
+      ...state,
+      replies: state.replies.filter((row) =>
+        direction === "up"
+          ? compareReplies(row, cursor) > 0
+          : compareReplies(row, cursor) < 0,
+      ),
+      [direction]: { status: "restricted" },
+    });
+  }
+  function visiblePage(page: ThreadPage, direction: Direction) {
+    if (page.kind === "unavailable") {
+      if (page.reason === "reply") restrictReply(direction, page.cursor);
+      else stop(page.reason === "deleted" ? "deleted" : "forbidden");
+      return;
+    }
     if (page.kind === "inaccessible") {
       // getPostThread omits all posts when the thread is outside the history limit.
       stop("limited", page.firstInaccessiblePostTime);
@@ -564,6 +596,55 @@ export function openThreadReplyWindow(
           reactionObservation: acceptedReactionObservation,
         };
   }
+  function storedView(
+    seed: StoredThreadSeed,
+    direction: Direction,
+    observed: LocalPost,
+    projected: readonly LocalPost[],
+  ) {
+    const other = direction === "up" ? "down" : "up";
+    const opposite = state[other];
+    // The other opening request owns its retry cursor and keyboard control.
+    const preserve =
+      opposite.status === "loading" || opposite.status === "error";
+    for (const side of ["up", "down"] as const) {
+      if (side === other && preserve) continue;
+      localEdges[side] = seed[side];
+      cursors[side] = seed[side].cursor;
+    }
+    const byId = new Map(projected.map((row) => [row.id, row]));
+    const replies = seed.replies.filter(canShow).map((row) => {
+      seen.add(row.id);
+      return withCommittedEdits(
+        mergePostObservation(row, byId.get(row.id) ?? row, "refresh"),
+      );
+    });
+    // Signed paging excludes its anchor. A confirmed permalink remains visible
+    // while the first adjacent pages establish its local window.
+    if (
+      focus &&
+      canShow(focus) &&
+      !replies.some((row) => row.id === focus.id) &&
+      state.replies.some((row) => row.id === focus.id) &&
+      (seed.up.cursor?.id === focus.id ||
+        seed.down.cursor?.id === focus.id ||
+        (replies[0] &&
+          compareReplies(replies[0], focus) < 0 &&
+          compareReplies(replies[replies.length - 1], focus) > 0))
+    ) {
+      replies.push(byId.get(focus.id) ?? focus);
+      replies.sort(compareReplies);
+    }
+    return {
+      root: withCommittedEdits(
+        mergePostObservation(seed.root, observed, "refresh"),
+      ),
+      replies,
+      up: { status: seed.up.status },
+      down: { status: seed.down.status },
+      ...(preserve && { [other]: opposite }),
+    };
+  }
   async function read(direction: Direction, kind: ReadKind) {
     const quietly = kind === "retained";
     const savedEdge = localEdges[direction];
@@ -572,11 +653,15 @@ export function openThreadReplyWindow(
       signal.throwIfAborted();
       // Full observations of the same post version are ordered by dispatch, not completion.
       const stamp = ++observation;
-      if (kind === "edge" && savedEdge?.local && cursors[direction]) {
-        const part = await savedEdge.local(direction, cursors[direction]);
+      const cursor = cursors[direction];
+      if (kind === "edge" && savedEdge?.local && cursor) {
+        const part = await savedEdge.local(direction, cursor);
         signal.throwIfAborted();
         if (part.kind === "unavailable") {
-          stop("forbidden");
+          if (part.reason === "reply") {
+            restrictReply(direction, cursor);
+            finish(direction);
+          } else stop(part.reason === "deleted" ? "deleted" : "forbidden");
           return;
         }
         if (part.kind === "ready") {
@@ -589,10 +674,30 @@ export function openThreadReplyWindow(
               rows.set(row.id, row);
               seen.add(row.id);
             }
+          const ordered = [...rows.values()].sort(compareReplies);
+          const trimmed = ordered.length > 120;
+          const replies = trimmed
+            ? direction === "up"
+              ? ordered.slice(0, 120)
+              : ordered.slice(-120)
+            : ordered;
+          const opposite = direction === "up" ? "down" : "up";
+          if (trimmed) {
+            const row =
+              direction === "up" ? replies[replies.length - 1] : replies[0];
+            const cursor = cursorFor(row);
+            localEdges[opposite] = {
+              status: "ready",
+              cursor,
+              local: savedEdge.local,
+            };
+            cursors[opposite] = cursor;
+          }
           finish(direction, {
             ...state,
-            replies: [...rows.values()].sort(compareReplies),
-            [direction]: { status: next.kind === "end" ? "end" : "ready" },
+            replies,
+            ...(trimmed && { [opposite]: { status: "ready" } }),
+            [direction]: { status: localEdges[direction].status },
           });
           return;
         }
@@ -619,8 +724,11 @@ export function openThreadReplyWindow(
         signal,
       );
       if (signal.aborted) return;
-      const visible = visiblePage(page);
-      if (!visible) return;
+      const visible = visiblePage(page, direction);
+      if (!visible) {
+        if (!signal.aborted) finish(direction);
+        return;
+      }
       const { root, replies: candidates } = visible;
       const labels = preparePageAuthors(root, candidates, signal);
       if (labels) await labels;
@@ -662,6 +770,7 @@ export function openThreadReplyWindow(
       if (direction === "down") readForwardPage = true;
       delete localEdges[direction];
       cursors[direction] = visible.page.next ?? undefined;
+      const observedRoot = merge(state.root, root, "refresh", stamp);
       finish(direction, {
         ...state,
         savedAuthorsPrepared: true,
@@ -672,9 +781,11 @@ export function openThreadReplyWindow(
           }),
         ...(newReply && { newReply: { id: newReply.id, source: "reopened" } }),
         isFollowing: observedFollowing(visible.page.root.isFollowing, stamp),
-        root: merge(state.root, root, "refresh", stamp),
+        root: observedRoot,
         replies,
         [direction]: { status: visible.page.next ? "ready" : "end" },
+        ...(visible.page.stored &&
+          storedView(visible.page.stored, direction, observedRoot, replies)),
       });
     } catch (error) {
       if (lifetime.signal.aborted) return;
@@ -833,7 +944,7 @@ export function openThreadReplyWindow(
       );
       attempt.throwIfAborted();
       if (lifetime.signal.aborted) return;
-      visible = visiblePage(page);
+      visible = visiblePage(page, reconcile ? "down" : "up");
       if (!visible) return;
       gap = Boolean(
         !reconcile &&
@@ -949,6 +1060,8 @@ export function openThreadReplyWindow(
       down: extendsEnd
         ? { status: reconcile && page.next ? "ready" : "end" }
         : state.down,
+      ...(page.stored &&
+        storedView(page.stored, reconcile ? "down" : "up", newestRoot, rows)),
     });
   }
   if (removedRoot) stop("deleted");
@@ -1153,77 +1266,16 @@ export function openThreadReplyWindow(
         storedReactions.set(root.id, BigInt(projected.reactionObservation));
       if (projected !== previous) publish({ ...state, root: projected });
     },
-    retain(place?: {
-      id?: string;
-      atEnd?: boolean;
-    }): RetainedThreadReplies | null {
-      if (
-        lifetime.signal.aborted ||
-        state.unavailable ||
-        !state.root ||
-        (!parked && !readReplies && !(restored && state.replies.length))
-      )
-        return null;
-      const { root, replies, isFollowing } = state;
-      const index = place?.atEnd
-        ? replies.length - 1
-        : replies.findIndex((row) => row.id === place?.id);
-      const start = Math.max(
-        0,
-        Math.min(
-          index - retainedReplyLimit / 2,
-          replies.length - retainedReplyLimit,
-        ),
-      );
-      const end = start + retainedReplyLimit;
-      const kept = replies.slice(start, end);
-      const oldest = kept[0];
-      const newest = kept.at(-1);
-      // A restored body may lie beyond a page still in flight. Preserve the
-      // visible slice, but only resume its cursors when both edges cover it.
-      const resumeFromMark =
-        hasRestoredBodies &&
-        (!readReplies ||
-          (state.up.status !== "end" &&
-            (!cursors.up ||
-              (oldest && compareReplies(oldest, cursors.up) < 0))) ||
-          (state.down.status !== "end" &&
-            (!cursors.down ||
-              (newest && compareReplies(newest, cursors.down) > 0))));
-      const cardRevisions = new Map<string, CardRevision>();
-      for (const { id } of [root, ...kept]) {
-        const revision = cardsByPost.get(id);
-        if (revision) cardRevisions.set(id, revision);
-      }
-      return {
-        root,
-        replies: kept,
-        ...(resumeFromMark && { resumeFromMark: true }),
-        isFollowing,
-        savedAuthorsPrepared: state.savedAuthorsPrepared,
-        up:
-          start > 0
-            ? { status: "ready", cursor: cursorFor(kept[0]) }
-            : {
-                status: state.up.status === "end" ? "end" : "ready",
-                cursor: cursors.up,
-              },
-        down:
-          end < replies.length
-            ? { status: "ready", cursor: cursorFor(kept[kept.length - 1]) }
-            : {
-                status: state.down.status === "end" ? "end" : "ready",
-                cursor: cursors.down,
-              },
-        cardRevisions,
-      };
-    },
     getUnreadPosition(boundary = unread) {
       if (!boundary || lifetime.signal.aborted) return null;
       // A parked slice can start after a mark moved back on another device.
       if (
         retained &&
         state.up.status !== "end" &&
+        !(
+          localEdges.up?.fromCreateAt !== undefined &&
+          localEdges.up.fromCreateAt - 1 <= boundary.lastViewedAt
+        ) &&
         (!state.replies.length ||
           state.replies[0].createAt > boundary.lastViewedAt)
       )
@@ -1235,7 +1287,7 @@ export function openThreadReplyWindow(
       );
       // Restored replies can be visible beyond the contiguous signed page.
       if (
-        hasRestoredBodies &&
+        (hasRestoredBodies || openingAtUnread) &&
         boundary.lastViewedAt < Number.MAX_SAFE_INTEGER &&
         (!readForwardPage ||
           (first && cursors.down && compareReplies(first, cursors.down) > 0))
@@ -1267,24 +1319,38 @@ export function openThreadReplyWindow(
       if (
         !opened &&
         boundary &&
-        opensAtEnd &&
+        (opensAtEnd ||
+          (retained &&
+            !focused &&
+            state.up.status !== "end" &&
+            (!state.replies.length ||
+              state.replies[0].createAt > boundary.lastViewedAt))) &&
         !readReplies &&
         !lifetime.signal.aborted
       ) {
         if (!validBoundary(boundary))
           throw new TypeError("Invalid Mattermost thread boundary.");
         unread = { ...boundary };
+        openingAtUnread = true;
         opensAtEnd = false;
+        cursors.up = cursors.down = undefined;
+        delete localEdges.up;
+        delete localEdges.down;
         state = { ...state, ...boundaryEdges(boundary.lastViewedAt) };
       }
-      opened ??= retained
-        ? load("down", state.down.status, "retained")
-        : opensAtEnd
-          ? load("up", "ready", "initial")
-          : Promise.all([
-              load("up", "ready", "initial"),
-              load("down", "ready", "initial"),
-            ]).then(() => {});
+      const refreshSide =
+        retained && !retained.replies.length && retained.down.status === "end"
+          ? "up"
+          : "down";
+      opened ??=
+        retained && (localEdges.up || localEdges.down)
+          ? load(refreshSide, state[refreshSide].status, "retained")
+          : opensAtEnd
+            ? load("up", "ready", "initial")
+            : Promise.all([
+                load("up", "ready", "initial"),
+                load("down", "ready", "initial"),
+              ]).then(() => {});
       return opened;
     },
     more: (direction: Direction) => load(direction, "ready"),

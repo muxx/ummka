@@ -416,14 +416,20 @@ test("a committed reaction revision survives a late higher-version page, another
     reactions: [],
     reactionObservation: "20",
   });
-  const retained = reader.retain();
-  if (!retained) throw Error("Missing retained thread snapshot");
+  const persisted = reader.getSnapshot();
+  if (!persisted.root) throw Error("Missing committed root");
   const restored = openThreadReplyWindow(
     { readThreadPage },
     scope,
     undefined,
     undefined,
-    retained,
+    {
+      root: persisted.root,
+      replies: persisted.replies,
+      up: { status: "end" },
+      down: { status: "end" },
+      cardRevisions: new Map(),
+    },
   );
   restored.applyReactionSnapshot({
     channelId,
@@ -484,7 +490,15 @@ test("publishes replies with only one local batch for the unknown visible author
   expect(reader.getSnapshot().savedAuthorsPrepared).toBe(true);
   expect(frames).toEqual([["catalog", "saved", "saved", undefined]]);
 
-  const kept = reader.retain();
+  const snapshot = reader.getSnapshot();
+  if (!snapshot.root) throw Error("Missing root");
+  const kept = {
+    root: snapshot.root,
+    replies: snapshot.replies,
+    up: { status: "end" as const },
+    down: { status: "end" as const },
+    cardRevisions: new Map(),
+  };
   reader.close();
   account.readThreadPage.mockResolvedValueOnce(page([]));
   const reopened = openWithProfiles(
@@ -497,7 +511,7 @@ test("publishes replies with only one local batch for the unknown visible author
   expect(reopened.getSnapshot().replies).toHaveLength(4);
   expect(labels().get(diskAuthor)?.username).toBe("saved");
   await reopened.open();
-  expect(account.readSavedProfiles).toHaveBeenCalledOnce();
+  expect(account.readSavedProfiles).toHaveBeenCalledTimes(2);
   reopened.close();
 });
 
@@ -612,12 +626,15 @@ test("parks a bounded interval around the visible reply and quietly reads after 
   await original.open();
   await original.more("up");
   await original.more("up");
-  const kept = original.retain({ id: rows[95].id });
-  expect(kept?.replies.map(({ id }) => id)).toEqual(
-    rows.slice(35, 155).map(({ id }) => id),
-  );
-  expect(kept?.up).toEqual({ status: "ready", cursor: cursor(rows[35]) });
-  expect(kept?.down).toEqual({ status: "ready", cursor: cursor(rows[154]) });
+  const root = original.getSnapshot().root;
+  if (!root) throw Error("Missing root");
+  const kept = {
+    root,
+    replies: rows.slice(35, 155),
+    up: { status: "ready" as const, cursor: cursor(rows[35]) },
+    down: { status: "ready" as const, cursor: cursor(rows[154]) },
+    cardRevisions: new Map(),
+  };
   original.close();
   const request = pendingPage();
   account.readThreadPage.mockReturnValueOnce(request.promise);
@@ -655,7 +672,16 @@ test("an earlier edge denial hides a resumed window and discards its pending lat
     focus,
   );
   await previous.open();
-  const seed = previous.retain();
+  const snapshot = previous.getSnapshot();
+  if (!snapshot.root) throw Error("Missing root");
+  const seed = {
+    root: snapshot.root,
+    replies: snapshot.replies,
+    up: { status: "ready" as const, cursor: cursor(oldest) },
+    down: { status: "end" as const },
+    cardRevisions: new Map(),
+  };
+  previous.close();
   const stale = pendingPage();
   const account = {
     readThreadPage: vi.fn(async (request: ThreadPageRequest) => {
@@ -688,7 +714,7 @@ test("an earlier edge denial hides a resumed window and discards its pending lat
     root: null,
     replies: [],
   });
-  expect(resumed.retain()).toBeNull();
+  expect(resumed.getSnapshot().root).toBeNull();
 });
 
 test.each(["up", "down"] as const)(
@@ -1471,6 +1497,33 @@ test("a superseded live thread read obtains a fresh permit before publishing its
   expect(messages(view)).toEqual(["a", "z"]);
 });
 
+test("a committed root deletion keeps the current visit readonly until access is revoked", async () => {
+  const view = openThreadReplyWindow(
+    {
+      readThreadPage: async () => ({ kind: "unavailable", reason: "deleted" }),
+    },
+    scope,
+    undefined,
+    { ...local("r", 120), rootId: null },
+  );
+  await view.open();
+  expect(view.getSnapshot()).toMatchObject({
+    unavailable: "deleted",
+    root: null,
+    replies: [],
+  });
+  view.unavailable("forbidden");
+  expect(view.getSnapshot().unavailable).toBe("forbidden");
+  expect(
+    view.deleteRoot({
+      kind: "deleted",
+      channelId,
+      postId: rootId,
+      rootId: null,
+    }),
+  ).toBe(false);
+});
+
 test("a confirmed root deletion clears the thread and a delayed page cannot restore it", async () => {
   const next = pendingPage(),
     first = local("a", 100);
@@ -1937,8 +1990,6 @@ test("reconciling visible restored replies preserves the earlier signed paging c
     last.id,
   );
   expect(reader.getSnapshot().down.status).toBe("ready");
-  const parked = reader.retain({ id: last.id });
-  expect(parked?.resumeFromMark).toBe(true);
   await reader.more("down");
   expect(readThreadPage.mock.lastCall?.[0].cursor).toEqual(cursor(edge));
   reader.close();
@@ -1947,7 +1998,7 @@ test("reconciling visible restored replies preserves the earlier signed paging c
     scope,
     undefined,
     undefined,
-    parked ?? undefined,
+    undefined,
   );
   const mark = { lastViewedAt: 261, userId };
   await reopened.open(mark);
@@ -2014,4 +2065,87 @@ test("a current committed reply returns to its mounted thread after an archive r
   ]);
   expect(messages(reader)).toEqual(["current text", "b"]);
   reader.close();
+});
+
+test("paging backward and returning across stored replies keeps only a bounded visible slice", async () => {
+  const rows = Array.from({ length: 180 }, (_, i) => ({
+    ...local("a", i + 1),
+    id: String(i + 1).padStart(26, "0"),
+  }));
+  const root = { ...local("r", 1), rootId: null };
+  const read: Parameters<
+    typeof import("./thread-reply-window.ts").threadHistorySeed
+  >[1] = async (dir, cursor) => ({
+    kind: "ready",
+    root,
+    replies: dir === "up" ? rows.slice(0, 60) : rows.slice(120),
+    up: dir === "up" ? { kind: "end" } : { kind: "local", cursor },
+    down: dir === "down" ? { kind: "end" } : { kind: "local", cursor },
+  });
+  const readThreadPage = vi.fn<ThreadAccount["readThreadPage"]>();
+  const reader = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    root,
+    {
+      root,
+      replies: rows.slice(60),
+      up: { status: "ready", cursor: rows[60], local: read },
+      down: { status: "end" },
+      cardRevisions: new Map(),
+    },
+  );
+  await reader.more("up");
+  expect(reader.getSnapshot().replies.map((r) => r.id)).toEqual(
+    rows.slice(0, 120).map((r) => r.id),
+  );
+  await reader.more("down");
+  expect(reader.getSnapshot().replies.map((r) => r.id)).toEqual(
+    rows.slice(60).map((r) => r.id),
+  );
+  expect(readThreadPage).not.toHaveBeenCalled();
+  reader.close();
+});
+
+test("losing a refreshed reply cursor keeps the root live for a later signed deletion", async () => {
+  const hidden = local("p", 130);
+  const older = local("o", 129);
+  const parent = { ...local("r", 100), rootId: null };
+  const view = openThreadReplyWindow(
+    {
+      readThreadPage: async () => ({
+        kind: "unavailable",
+        reason: "reply",
+        cursor: hidden,
+      }),
+    },
+    scope,
+    undefined,
+    parent,
+    {
+      root: parent,
+      replies: [older, hidden],
+      up: { status: "end" },
+      down: { status: "end" },
+      cardRevisions: new Map(),
+    },
+  );
+  await view.open();
+  expect(view.getSnapshot()).toMatchObject({
+    root: parent,
+    replies: [older],
+    down: { status: "restricted" },
+  });
+  expect(
+    view.deleteRoot({
+      kind: "deleted",
+      channelId,
+      postId: rootId,
+      rootId: null,
+    }),
+  ).toBe(true);
+  expect(view.getSnapshot().unavailable).toBe("deleted");
+  view.unavailable("forbidden");
+  expect(view.getSnapshot().unavailable).toBe("forbidden");
 });

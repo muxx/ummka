@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { json, text } from "node:stream/consumers";
 import { respondToAccount } from "./account.ts";
+import { threadRevisitFixture } from "./thread-revisit.ts";
 import { respondToWorkspace } from "./workspace.ts";
 
 function signal() {
@@ -60,6 +61,7 @@ export function threadInboxWindowFixture(
     update_at: created,
     message,
   });
+  const revisit = threadRevisitFixture(channel, team, other);
   const original = make(root, "## Release checklist", 500, other);
   const old = make("a".repeat(26), "Earlier answer", 550, other);
   const own = make("b".repeat(26), "My later answer", 562, me);
@@ -95,6 +97,7 @@ export function threadInboxWindowFixture(
     if (!url.pathname.startsWith(prefix)) return false;
     const path = url.pathname.slice(prefix.length),
       query = Object.fromEntries(url.searchParams);
+    if (await revisit(req, res, path, query)) return true;
     const unread = following && viewed < 563 ? 1 : 0;
     const mark = `users/me/teams/${team}/threads/${root}/read/`;
     function send(
