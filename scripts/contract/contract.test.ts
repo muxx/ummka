@@ -1368,6 +1368,31 @@ test("team batch receipts allow each required member or error field to be null",
   }
 });
 
+test("the invitation request accepts only the email address list shared by both servers", () => {
+  const operation = at(contract, [
+    "paths",
+    "/api/v4/teams/{team_id}/invite/email",
+    "post",
+  ]);
+  assert.deepEqual(
+    at(operation, ["requestBody", "content", "application/json", "schema"]),
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["emails"],
+      properties: {
+        emails: { type: "array", items: { type: "string" }, minItems: 1 },
+      },
+    },
+  );
+  const parameters = at(operation, ["parameters"]) as Fields[];
+  const graceful = parameters.find(({ name }) => name === "graceful");
+  assert.equal(
+    graceful?.description,
+    "Returns an individual outcome for each submitted email address in a successful response.",
+  );
+});
+
 test("the required email invite receipt error accepts explicit null", () => {
   const receipt = ["components", "schemas", "EmailInviteWithError"];
   assert.deepEqual(at(contract, [...receipt, "required"]), ["email", "error"]);

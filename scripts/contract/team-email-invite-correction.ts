@@ -3,6 +3,9 @@ import { type Fields, object } from "./objects.ts";
 import { nullableReceiptField } from "./team-member-correction.ts";
 
 // Both handlers decode a MemberInvite and return per-address results in graceful mode.
+// Preset profiles are outside the common request shape.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/member_invite.go#L11-L15
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/member_invite.go#L12-L26
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1419-L1530
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1656-L1781
 export function correctTeamEmailInvite(source: Fields, newer: Fields) {
@@ -56,12 +59,15 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
     );
   result.parameters.push({
     ...graceful,
+    description:
+      "Returns an individual outcome for each submitted email address in a successful response.",
     required: true,
     schema: { type: "boolean", enum: [true] },
     "x-typescript-boolean-literal": "true",
   });
   media.schema = {
     type: "object",
+    additionalProperties: false,
     required: ["emails"],
     properties: { emails: { ...emails, minItems: 1 } },
   };
