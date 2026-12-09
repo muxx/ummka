@@ -22,6 +22,44 @@ const platform: DesktopNotificationPlatform = {
   clear: async () => {},
 };
 
+const change = {
+  kind: "created",
+  channelId: "channel",
+  postId: "post",
+  rootId: null,
+  audience: { mentioned: true, following: false },
+  notification: {},
+} as const;
+
+function openAccount(
+  notifications: ReturnType<typeof desktopNotifications>,
+  server: string,
+  rid: number,
+) {
+  const account = {
+    serverUrl: server,
+    userId: "same-user",
+    connection: {
+      rid,
+      lifetime: new AbortController().signal,
+      subscribeDesktopReads: () => () => {},
+      readDesktopUnread: async () => ({
+        collapsed: true,
+        mentions: 0,
+        unread: false,
+      }),
+      prepareDesktopPost: async ({ postId }: { postId: string }) => ({
+        ...change,
+        postId,
+        title: "Hi",
+        siteName: "Shared company",
+      }),
+    },
+  } as unknown as AccountEventSource;
+  notifications.listener.opened(account);
+  return account;
+}
+
 test("switching readers and signing out only affects that recipient's notifications", async () => {
   const post = vi
     .fn<DesktopNotificationPlatform["post"]>()
@@ -36,40 +74,8 @@ test("switching readers and signing out only affects that recipient's notificati
     post,
     clear,
   });
-  const change = {
-    kind: "created",
-    channelId: "channel",
-    postId: "post",
-    rootId: null,
-    audience: { mentioned: true, following: false },
-    notification: {},
-  } as const;
-  const open = (server: string, rid: number) => {
-    const account = {
-      serverUrl: server,
-      userId: "same-user",
-      connection: {
-        rid,
-        lifetime: new AbortController().signal,
-        subscribeDesktopReads: () => () => {},
-        readDesktopUnread: async () => ({
-          collapsed: true,
-          mentions: 0,
-          unread: false,
-        }),
-        prepareDesktopPost: async ({ postId }: { postId: string }) => ({
-          ...change,
-          postId,
-          title: "Hi",
-          siteName: "Shared company",
-        }),
-      },
-    } as unknown as AccountEventSource;
-    notifications.listener.opened(account);
-    return account;
-  };
-  const north = open("https://chat.test/team", 1),
-    south = open("http://chat.test/team", 2);
+  const north = openAccount(notifications, "https://chat.test/team", 1),
+    south = openAccount(notifications, "http://chat.test/team", 2);
   const oldReader = notifications.registerReading(
     north.serverUrl,
     north.userId,
@@ -152,4 +158,47 @@ test("startup clears cards of missing and replaced logins but keeps the active r
     [missing, "old-user"],
     [replaced, "old-user"],
   ]);
+});
+
+test("sign-out retries before the same login posts again while another recipient can deliver", async () => {
+  const events: string[] = [];
+  let unreachable = true;
+  const clear = vi.fn(async () => {
+    if (unreachable) throw new Error("notification_service_unavailable");
+    events.push("withdrawn");
+  });
+  const notifications = desktopNotifications("en", {
+    ...platform,
+    clear,
+    post: async (rid) => {
+      events.push("posted " + rid);
+      return true;
+    },
+  });
+  const owner = new AbortController();
+  try {
+    await notifications.reconcileRecipients(owner.signal);
+    const old = openAccount(notifications, "https://north.test", 1);
+    notifications.listener.closed(old.serverUrl, old.userId, true);
+    await vi.waitFor(() => expect(clear).toHaveBeenCalledOnce());
+    const next = openAccount(notifications, old.serverUrl, 2);
+    const other = openAccount(notifications, "https://south.test", 3);
+    for (const account of [next, other]) {
+      notifications.listener.notice(
+        account,
+        { kind: "posts", changes: [change] },
+        account.connection.lifetime,
+      );
+    }
+    await vi.waitFor(() => expect(events).toEqual(["posted 3"]));
+    unreachable = false;
+    await vi.waitFor(
+      () => expect(events).toEqual(["posted 3", "withdrawn", "posted 2"]),
+      { timeout: 3500 },
+    );
+    notifications.listener.closed(next.serverUrl, next.userId, false);
+    notifications.listener.closed(other.serverUrl, other.userId, false);
+  } finally {
+    owner.abort();
+  }
 });

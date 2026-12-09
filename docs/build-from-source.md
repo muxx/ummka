@@ -25,6 +25,10 @@ Linux CI checks the GTK fields and their keyboard and pointer states against an 
 
 On GNOME Flashback, disable Show Banners while Ummka is minimized. A subsequent mention should produce neither a popup nor sound. Re-enable the setting without focusing Ummka. The next eligible mention should appear. Linux CI also uses a private D-Bus service that accepts new cards while withholding replies to withdrawal requests, to check that startup recovers within one time budget.
 
+Only the availability check may activate the desktop notification service. Discovery and policy requests have a one-second deadline. Delivery looks up the current owner without activating a replacement, so a service transition leaves the worker available to withdraw the previous owner's cards. The [private-bus checks](../scripts/check-linux-notifications.sh) exercise this with a service that releases its name immediately after posting.
+
+Sign out and sign back in to the same account while the service is refusing withdrawals. Once it responds, the old cards should disappear before that account delivers new ones. Other recipients should continue to receive notifications throughout. The [coordinator tests](../src/mattermost/desktop-notifications.test.ts) exercise this ordering. In Plasma the application plays the melody on its own stream. Do Not Disturb silences it, while muting only the separate Notification Sounds stream can leave it audible.
+
 Close Ummka normally with unread cards in the notification center. They should disappear. Then repeat with a forced stop after delivery, dismiss one card while Ummka is stopped and relaunch the same profile. Its remaining cards should disappear and other applications’ cards should stay. A crash while the daemon is still assigning an ID can leave the pending card until manual dismissal. `make check-linux` also exercises replacement, a delayed close signal, reading and clicking against Dunst on a private session bus.
 
 **macOS on Apple Silicon.** Install Xcode with the macOS SDK. CI uses Xcode 26.6. Run the checks and open the release bundle.

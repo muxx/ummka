@@ -649,6 +649,31 @@ function observeAccount(
   };
 }
 
+async function retryCenter<T>(
+  signal: AbortSignal,
+  operation: () => Promise<T>,
+): Promise<T> {
+  let delay = 1000;
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      return await operation();
+    } catch {
+      signal.throwIfAborted();
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(finish, delay);
+        function finish() {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", finish);
+          resolve();
+        }
+        signal.addEventListener("abort", finish, { once: true });
+      });
+      delay = Math.min(delay * 2, 60_000);
+    }
+  }
+}
+
 export function desktopNotifications(
   locale: EntryLanguage,
   platform: DesktopNotificationPlatform,
@@ -657,6 +682,7 @@ export function desktopNotifications(
   const accounts = new Map<string, ReturnType<typeof observeAccount>>();
   // Keep old-login removals ahead of subsequent additions for the same recipient.
   const centerWrites = new Map<string, Promise<void>>();
+  let lifetime = new AbortController().signal;
   async function writeCenter<T>(
     server: string,
     user: string,
@@ -756,42 +782,30 @@ export function desktopNotifications(
       accounts.delete(server);
       unread.delete(server);
       update();
-      if (removed)
+      if (removed) {
+        const signal = lifetime;
+        // Hold only this recipient's slot until its old cards have been withdrawn.
         void writeCenter(server, user, () =>
-          platform.clear(server, user),
-        ).catch(() =>
-          console.warn("Could not remove the signed-out account notifications"),
-        );
+          retryCenter(signal, () => platform.clear(server, user)),
+        ).catch(() => {
+          if (!signal.aborted)
+            console.warn(
+              "Could not remove the signed-out account notifications",
+            );
+        });
+      }
     },
   };
   return {
     listener,
     async reconcileRecipients(signal: AbortSignal) {
-      async function retry<T>(operation: () => Promise<T>): Promise<T> {
-        let delay = 1000;
-        for (;;) {
-          signal.throwIfAborted();
-          try {
-            return await operation();
-          } catch {
-            signal.throwIfAborted();
-            await new Promise<void>((resolve) => {
-              const timer = setTimeout(finish, delay);
-              function finish() {
-                clearTimeout(timer);
-                signal.removeEventListener("abort", finish);
-                resolve();
-              }
-              signal.addEventListener("abort", finish, { once: true });
-            });
-            delay = Math.min(delay * 2, 60_000);
-          }
-        }
-      }
-      const owners = await retry(() => platform.deliveredRecipients());
+      lifetime = signal;
+      const owners = await retryCenter(signal, () =>
+        platform.deliveredRecipients(),
+      );
       await Promise.all(
         owners.map(({ server, user }) =>
-          retry(() =>
+          retryCenter(signal, () =>
             writeCenter(server, user, async () => {
               signal.throwIfAborted();
               const current = await platform.currentAccountId(server);
