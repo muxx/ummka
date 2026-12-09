@@ -21,6 +21,10 @@ Saving a file uses a GTK dialog on Linux, including on KDE. CI exercises the dia
 
 Linux CI checks the GTK fields and their keyboard and pointer states against an in-memory test store. It separately installs the .deb without recommended packages on clean Ubuntu with a desktop keyring, signs in to the Mattermost fixture and restarts the application. The same channel must reopen without entering credentials. Browser sign-in on Linux is still under development.
 
+**Linux notification checks.** Sign in to two test servers with the same Mattermost site name. Minimize Ummka and have another user mention both recipients in a test channel. On GNOME and Plasma, check that each banner shows its server address. Click one and verify the account, channel and post that opens. In the account's notification settings, choose a melody. After the three-second sound interval, send another mention and compare it with the settings preview. Repeat with the desktop's Do Not Disturb enabled and check for silence.
+
+Close Ummka normally with unread cards in the notification center. They should disappear. Then repeat with a forced stop after delivery, dismiss one card while Ummka is stopped and relaunch the same profile. Its remaining cards should disappear and other applications’ cards should stay. A crash while the daemon is still assigning an ID can leave the pending card until manual dismissal. `make check-linux` also exercises replacement, a delayed close signal, reading and clicking against Dunst on a private session bus.
+
 **macOS on Apple Silicon.** Install Xcode with the macOS SDK. CI uses Xcode 26.6. Run the checks and open the release bundle.
 
 ```sh

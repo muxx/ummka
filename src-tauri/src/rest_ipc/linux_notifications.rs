@@ -1,4 +1,6 @@
 mod audio;
+mod delivery;
+use delivery::Deliveries;
 mod receipts;
 use super::notification::{ClearFilter, PostNotice, bundled_sound, signed_owner};
 use crate::sessions::Account;
@@ -8,7 +10,7 @@ use receipts::Receipts;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 use tauri::{AppHandle, Manager, ResourceId, Runtime, Webview};
 use tokio::sync::oneshot;
 
@@ -19,7 +21,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 // Commands and daemon signals share one queue. A click received while Notify is
 // waiting for its reply is dispatched only after its assigned ID is recorded.
 type Job = Box<dyn FnOnce(&mut Center) + Send>;
-struct Sender(mpsc::Sender<Job>);
+struct Sender(Mutex<Option<mpsc::Sender<Job>>>);
 
 struct Card {
     account: Account,
@@ -31,6 +33,7 @@ struct Card {
     created: u64,
     threshold: u64,
     action: Action,
+    replaced_at: u64,
 }
 
 #[derive(Default)]
@@ -81,6 +84,7 @@ impl Card {
 
 struct Center {
     stopping: bool,
+    deliveries: Deliveries,
     receipts: Receipts,
     resources: PathBuf,
     bus: gio::DBusConnection,
@@ -207,6 +211,11 @@ impl Center {
                 created: notice.create_at,
                 threshold: notice.clear_on_read_at,
                 action,
+                replaced_at: if id == previous {
+                    self.deliveries.confirmed()
+                } else {
+                    0
+                },
             },
         );
         Ok(true)
@@ -259,6 +268,7 @@ impl Center {
                 match name.as_deref() {
                     Some(
                         "org.freedesktop.Notifications.Error.UnknownNotification"
+                        | "org.freedesktop.Notifications.InvalidId"
                         | "org.freedesktop.DBus.Error.NameHasNoOwner"
                         | "org.freedesktop.DBus.Error.ServiceUnknown",
                     ) => Ok(()),
@@ -273,12 +283,19 @@ impl Center {
         owner: String,
         name: &str,
         params: glib::Variant,
+        delivered: u64,
     ) -> Option<(Account, String, String)> {
         if name == "NotificationClosed" {
-            if let Some((id, _)) = params.get::<(u32, u32)>()
-                && self.cards.remove(&(owner.clone(), id)).is_some()
-                && self.receipts.remove(&owner, id).is_err()
-            {
+            let (id, _) = params.get::<(u32, u32)>()?;
+            let key = (owner, id);
+            let card = self.cards.get_mut(&key)?;
+            if delivered < card.replaced_at {
+                // A dismissed ID was reused for a new instance of the same post.
+                card.action = Action::default();
+                return None;
+            }
+            self.cards.remove(&key);
+            if self.receipts.remove(&key.0, id).is_err() {
                 eprintln!("Could not retire a closed notification receipt");
             }
             return None;
@@ -307,31 +324,16 @@ fn bus_id(bus: &gio::DBusConnection) -> Result<String> {
     .ok_or("invalid_notification_bus")
 }
 
-fn subscribe_actions(
-    bus: &gio::DBusConnection,
-    receive: impl Fn(String, String, glib::Variant) + 'static,
-) {
-    bus.signal_subscribe(
-        Some(SERVICE),
-        Some(SERVICE),
-        None,
-        Some(PATH),
-        None,
-        gio::DBusSignalFlags::NONE,
-        move |_, owner, _, _, name, params| {
-            receive(owner.to_owned(), name.to_owned(), params.clone())
-        },
-    );
-}
-
 pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
     let (send, receive) = mpsc::channel::<Job>();
     let signals = send.clone();
     let handle = app.clone();
-    subscribe_actions(&bus, move |owner, name, params| {
+    let deliveries = Deliveries::default();
+    deliveries.listen(&bus, move |owner, name, params, delivered| {
         let app = handle.clone();
         let _ = signals.send(Box::new(move |center| {
-            let Some((account, href, token)) = center.signal(owner, &name, params) else {
+            let Some((account, href, token)) = center.signal(owner, &name, params, delivered)
+            else {
                 return;
             };
             let handle = app.clone();
@@ -365,9 +367,15 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
                 && !old.is_empty()
             {
                 let _ = changes.send(Box::new(move |center| {
-                    center.cards.retain(|(owner, _), _| owner != &old);
-                    if center.receipts.forget_owner(&old).is_err() {
-                        eprintln!("Could not retire notification receipts for a stopped service");
+                    let result = center.receipts.pending().and_then(|keys| {
+                        center.close_keys(
+                            keys.into_iter()
+                                .filter(|(owner, _)| owner == &old)
+                                .collect(),
+                        )
+                    });
+                    if result.is_err() {
+                        eprintln!("Could not withdraw notifications from the previous service");
                     }
                 }));
             }
@@ -388,6 +396,7 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
         };
         let mut center = Center {
             stopping: false,
+            deliveries,
             receipts,
             resources,
             bus,
@@ -408,16 +417,18 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
             }
         }
     });
-    app.manage(Sender(send));
+    app.manage(Sender(Mutex::new(Some(send))));
 }
 
 pub(crate) fn shutdown(app: &AppHandle) {
     let Some(sender) = app.try_state::<Sender>() else {
         return;
     };
+    let Some(sender) = sender.0.lock().unwrap().take() else {
+        return;
+    };
     let (done, finished) = mpsc::sync_channel(1);
     if sender
-        .0
         .send(Box::new(move |center| {
             center.stopping = true;
             let result = center
@@ -427,10 +438,7 @@ pub(crate) fn shutdown(app: &AppHandle) {
             let _ = done.send(result);
         }))
         .is_ok()
-        && !matches!(
-            finished.recv_timeout(std::time::Duration::from_secs(3)),
-            Ok(Ok(()))
-        )
+        && !matches!(finished.recv(), Ok(Ok(())))
     {
         eprintln!("Notification cleanup will resume on the next launch");
     }
@@ -446,6 +454,10 @@ async fn with_center<R: Runtime, T: Send + 'static>(
     let (reply, result) = oneshot::channel();
     sender
         .0
+        .lock()
+        .unwrap()
+        .as_ref()
+        .ok_or("notification_service_unavailable")?
         .send(Box::new(move |center| {
             let _ = reply.send(operation(center));
         }))
@@ -579,7 +591,7 @@ mod service_tests {
             team: "preview".into(),
             create_at: 20,
             clear_on_read_at: 30,
-            title: "Channel".into(),
+            title: "south.example · Channel".into(),
             body: "Test post".into(),
             sound: None,
         }
@@ -593,20 +605,23 @@ mod service_tests {
         let receipts = Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap();
         let mut center = Center {
             stopping: false,
+            deliveries: Deliveries::default(),
             receipts,
             bus,
             cards: BTreeMap::new(),
             resources: PathBuf::new(),
         };
         let (signals, received) = mpsc::channel();
-        subscribe_actions(&center.bus, move |owner, name, params| {
-            let _ = signals.send((owner, name, params));
-        });
+        center
+            .deliveries
+            .listen(&center.bus, move |owner, name, params, order| {
+                let _ = signals.send((owner, name, params, order));
+            });
         let owner = center.server().unwrap();
         let north = Account::new("https://north.example", "dddddddddddddddddddddddddd").unwrap();
         let south = Account::new("https://south.example", "eeeeeeeeeeeeeeeeeeeeeeeeee").unwrap();
         let mut north_notice = notice();
-        north_notice.title = "North · Channel".into();
+        north_notice.title = "north.example · Channel".into();
         assert!(center.post(north.clone(), north_notice).unwrap());
         assert!(center.post(south.clone(), notice()).unwrap());
         let key = center
@@ -621,10 +636,22 @@ mod service_tests {
             assert_eq!(center.cards.len(), 2);
             assert!(center.cards.contains_key(&key));
         }
+        // Dunst reuses a dismissed replaces_id. Deliver its queued close only
+        // after posting the reminder, exactly as with a blocked worker.
+        center.close_card(&key.0, key.1).unwrap();
+        assert!(center.post(south.clone(), notice()).unwrap());
+        let (sender, name, params, order) = received
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(name, "NotificationClosed");
+        assert!(order < center.deliveries.confirmed());
+        center.signal(sender, &name, params, order);
+        assert!(center.cards.contains_key(&key));
+        assert!(center.receipts.pending().unwrap().contains(&key));
         // A dismissed card's closed signal can already be queued behind a read sweep.
         let mut earlier = notice();
         earlier.post_id = "ffffffffffffffffffffffffff".into();
-        earlier.title = "North · Channel".into();
+        earlier.title = "north.example · Channel".into();
         earlier.body = "Earlier message".into();
         assert!(center.post(north.clone(), earlier).unwrap());
         let stale = center
@@ -647,7 +674,7 @@ mod service_tests {
         let action = (key.1, "default").to_variant();
         assert!(
             center
-                .signal(":1.other".into(), "ActionInvoked", action.clone())
+                .signal(":1.other".into(), "ActionInvoked", action.clone(), u64::MAX)
                 .is_none()
         );
         assert!(
@@ -655,7 +682,8 @@ mod service_tests {
                 .signal(
                     owner.clone(),
                     "ActivationToken",
-                    (key.1, "launch").to_variant()
+                    (key.1, "launch").to_variant(),
+                    u64::MAX
                 )
                 .is_none()
         );
@@ -673,8 +701,8 @@ mod service_tests {
                 "Dunst did not deliver the click"
             );
             glib::MainContext::default().iteration(false);
-            if let Ok((sender, name, params)) = received.try_recv()
-                && let Some(target) = center.signal(sender, &name, params)
+            if let Ok((sender, name, params, order)) = received.try_recv()
+                && let Some(target) = center.signal(sender, &name, params, order)
             {
                 break target;
             }
@@ -685,10 +713,15 @@ mod service_tests {
         assert_eq!(token, "launch");
         assert!(
             center
-                .signal(owner.clone(), "ActionInvoked", action)
+                .signal(owner.clone(), "ActionInvoked", action, u64::MAX)
                 .is_none()
         );
-        center.signal(owner, "NotificationClosed", (key.1, 2u32).to_variant());
+        center.signal(
+            owner,
+            "NotificationClosed",
+            (key.1, 2u32).to_variant(),
+            u64::MAX,
+        );
         assert!(center.cards.is_empty());
     }
 }

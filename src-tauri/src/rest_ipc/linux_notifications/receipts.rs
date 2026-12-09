@@ -77,16 +77,6 @@ impl Receipts {
             .map_err(|_| "notification_receipts_unavailable")
     }
 
-    pub(super) fn forget_owner(&self, owner: &str) -> Result<()> {
-        self.db
-            .execute(
-                "DELETE FROM receipts WHERE bus=?1 AND owner=?2",
-                params![self.bus, owner],
-            )
-            .map(|_| ())
-            .map_err(|_| "notification_receipts_unavailable")
-    }
-
     pub(super) fn pending(&self) -> Result<Vec<(String, u32)>> {
         let mut query = self
             .db
@@ -120,7 +110,7 @@ mod tests {
             a.pending().unwrap(),
             vec![(":1.2".into(), 9), (":1.4".into(), 7)]
         );
-        a.forget_owner(":1.2").unwrap();
+        a.remove(":1.2", 9).unwrap();
         assert_eq!(a.pending().unwrap(), vec![(":1.4".into(), 7)]);
         assert_eq!(b.pending().unwrap(), vec![(":1.2".into(), 7)]);
     }
