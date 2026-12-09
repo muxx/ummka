@@ -531,6 +531,24 @@ test("invites guests with fixed channels and decodes each signed result", async 
     api.inviteGuestsToTeam({ ...request, graceful: false as unknown as true }),
     RequiredError,
   );
+  const missingBody = {
+    name: "RequiredError",
+    field: "inviteGuestsToTeamRequest",
+  };
+  await assert.rejects(
+    // @ts-expect-error JavaScript callers can omit the required body.
+    api.inviteGuestsToTeam({ teamId, graceful: true }),
+    missingBody,
+  );
+  await assert.rejects(
+    api.inviteGuestsToTeam({
+      teamId,
+      graceful: true,
+      // @ts-expect-error JavaScript callers can pass a null body.
+      inviteGuestsToTeamRequest: null,
+    }),
+    missingBody,
+  );
   for (const field of ["emails", "channels"] as const) {
     await assert.rejects(
       api.inviteGuestsToTeam({

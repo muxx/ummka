@@ -1,8 +1,8 @@
 --- a/apis.mustache
 +++ b/apis.mustache
-@@ -178,4 +178,28 @@
-         {{/allParams}}
-         {{/hasContentTypeRequestVariants}}
+@@ -205,3 +205,27 @@
+         {{/required}}
+         {{/queryParams}}
 +        {{#vendorExtensions.x-typescript-fetch-enforce-body-min-items}}
 +        {{#bodyParams}}
 +        {{#minItems}}
@@ -27,5 +27,4 @@
 +        {{/required}}
 +        {{/bodyParams}}
 +        {{/vendorExtensions.x-typescript-fetch-enforce-body-min-items}}
-         {{^hasContentTypeRequestVariants}}
-         {{#allParams}}
+         const queryParameters: any = {};
