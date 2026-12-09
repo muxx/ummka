@@ -85,6 +85,17 @@ export async function checkTeamEmailInvite(
     );
     assert.deepEqual(await recipients(), [...before, goodAddress]);
 
+    const skippedAddress = "team-invite-token-failure@example.test";
+    const skipped = await users.inviteUsersToTeamRaw({
+      ...request,
+      inviteUsersToTeamRequest: { emails: [skippedAddress] },
+    });
+    assert.equal(skipped.raw.status, 200);
+    assert.deepEqual(await skipped.value(), [
+      { email: skippedAddress, error: null },
+    ]);
+    assert.deepEqual(await recipients(), [...before, goodAddress]);
+
     const acceptedBySmtp = "team-invite-smtp-accepted@example.test";
     const refusedBySmtp = "team-invite-smtp-refused@example.test";
     const partial = await users.inviteUsersToTeamRaw({
@@ -121,6 +132,6 @@ export async function checkTeamEmailInvite(
     await configure(enabled, domains);
   }
   console.log(
-    `Mattermost ${version} verified signed invitations, partial receipts and the ambiguous batch SMTP failure after delivery.`,
+    `Mattermost ${version} verified partial invitation receipts, a null error without SMTP handoff, and a batch SMTP failure after one handoff.`,
   );
 }

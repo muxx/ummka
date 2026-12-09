@@ -25,5 +25,8 @@ compose up -d --wait --wait-timeout 180 database images gitlab smtp mattermost
 compose exec -T database psql -U ummka -d mattermost -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO roles (id, name, displayname, description, createat, updateat, deleteat, permissions, schememanaged, builtin)
 VALUES (repeat('f', 26), 'fixture_channel_member', 'Fixture channel member', '', 1, 1, 0, '', false, false);
+-- Fail one synthetic address before SMTP without affecting other fixture tokens.
+ALTER TABLE tokens ADD CONSTRAINT fixture_skip_team_invitation
+CHECK (extra NOT LIKE '%team-invite-token-failure@example.test%');
 SQL
 compose run --rm --no-deps -T probe sh -ec "tar -xf - && exec node scripts/contract/compatibility/history.ts '$1'" <"$sources"

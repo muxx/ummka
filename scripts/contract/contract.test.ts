@@ -1404,7 +1404,7 @@ test("the required email invite receipt error accepts explicit null", () => {
   });
 });
 
-test("email invitation receipts describe uncertain delivery after a batch SMTP failure", () => {
+test("email invitation receipts describe the limits of SMTP confirmation", () => {
   const description = String(
     at(contract, [
       "paths",
@@ -1415,6 +1415,8 @@ test("email invitation receipts describe uncertain delivery after a batch SMTP f
       "description",
     ]),
   );
+  assert.match(description, /`null` means Mattermost reported no error/u);
+  assert.match(description, /does not confirm SMTP handoff/u);
   assert.match(description, /unable_to_send_email\.app_error/u);
   assert.match(description, /unable_to_send_email_with_defaults\.app_error/u);
   assert.match(
