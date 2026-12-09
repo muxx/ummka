@@ -145,7 +145,14 @@ test("uses a saved neighbor before trying to revalidate a deleted reading anchor
   expect(account.readPostAnchor).not.toHaveBeenCalled();
 });
 
-test.each(["server", "SQLite", "profiles", "prepared return", "restored end"])(
+test.each([
+  "server",
+  "SQLite",
+  "cursor check",
+  "profiles",
+  "prepared return",
+  "restored end",
+])(
   "restores the current reading place after a delayed %s projection",
   async (stage) => {
     const atEnd = stage === "restored end";
@@ -178,8 +185,13 @@ test.each(["server", "SQLite", "profiles", "prepared return", "restored end"])(
         };
       }),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
-        async ({ position }) => {
-          if (stage === "SQLite" || atEnd) await held;
+        async ({ position, limit }) => {
+          if (
+            stage === "SQLite" ||
+            atEnd ||
+            (stage === "cursor check" && limit === 1)
+          )
+            await held;
           return {
             kind: "ready",
             root,
@@ -277,7 +289,9 @@ test.each(["server", "SQLite", "profiles", "prepared return", "restored end"])(
       expect(account.readThreadWindow).not.toHaveBeenCalled();
     else
       await vi.waitFor(() =>
-        expect(account.readThreadWindow).toHaveBeenCalledOnce(),
+        expect(account.readThreadWindow).toHaveBeenCalledTimes(
+          stage === "cursor check" ? 2 : 1,
+        ),
       );
     visible = rows[11].id;
     release();
@@ -649,10 +663,11 @@ test("revoking a local cursor while author profiles load keeps only its accessib
   reader.close();
 });
 
-test.each(["SQLite", "during author load"] as const)(
+test.each(["SQLite", "during author load", "interior reply"] as const)(
   "a signed forward page keeps its permitted side when its cursor is refused by %s",
   async (stage) => {
     const rows = numberedReplies(12);
+    let refused = false;
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -660,7 +675,7 @@ test.each(["SQLite", "during author load"] as const)(
     const account = {
       lifetime: new AbortController().signal,
       readSavedProfiles: vi.fn(async () => {
-        if (stage === "during author load") await held;
+        if (stage !== "SQLite") await held;
         return { profiles: {}, usernames: {} };
       }),
       readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
@@ -684,9 +699,14 @@ test.each(["SQLite", "during author load"] as const)(
           return {
             kind: "ready",
             root,
-            replies: rows.slice(6),
+            replies:
+              stage === "interior reply"
+                ? refused
+                  ? rows.slice(0, 8)
+                  : rows
+                : rows.slice(6),
             up: { kind: "remote", cursor: rows[6] },
-            down: { kind: "end" },
+            down: refused ? { kind: "restricted" } : { kind: "end" },
           };
         },
       ),
@@ -705,17 +725,21 @@ test.each(["SQLite", "during author load"] as const)(
       },
     );
     const pending = reader.more("down");
-    if (stage === "during author load") {
+    if (stage !== "SQLite") {
       await vi.waitFor(() =>
         expect(account.readSavedProfiles).toHaveBeenCalledOnce(),
       );
-      reader.restrictHistory({ kind: "unavailable", postId: rows[5].id });
+      refused = true;
+      reader.restrictHistory({
+        kind: "unavailable",
+        postId: rows[stage === "interior reply" ? 8 : 5].id,
+      });
     }
     release();
     await pending;
     expect(reader.getSnapshot()).toMatchObject({
       root,
-      replies: rows.slice(0, 5),
+      replies: rows.slice(0, stage === "interior reply" ? 8 : 5),
       down: { status: "restricted" },
     });
     reader.close();

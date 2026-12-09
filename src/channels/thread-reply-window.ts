@@ -51,6 +51,7 @@ export type ThreadPage =
       stored?: StoredThreadSeed;
       signedReplyIds?: ReadonlySet<string>;
       continuation?: Cursor;
+      recheckAccess?: () => Promise<ThreadPage>;
       recheckPlace?: () => Promise<ThreadPage> | undefined;
     })
   | { kind: "unavailable"; reason: Exclude<SavedRefusal["reason"], "reply"> }
@@ -329,6 +330,7 @@ export function openThreadReplyWindow(
   const deleted = new Set<string>();
   const withheld = new Set<string>();
   const confirmedBelowCutoff = new Set<string>();
+  let accessRevision = 0;
   let cutoff = 0;
   let inaccessibleRootAt = removedRoot?.createAt;
   let observedUnavailable:
@@ -464,6 +466,7 @@ export function openThreadReplyWindow(
   function restrictReply(direction: Direction, cursor: Cursor) {
     // The local cursor lost access while this page was being read. Keep the
     // permitted side of the window and keep observing the root.
+    if (!withheld.has(cursor.id)) accessRevision++;
     withheld.add(cursor.id);
     verified.delete(cursor.id);
     delete localEdges[direction];
@@ -508,6 +511,7 @@ export function openThreadReplyWindow(
     page: ThreadPage,
     direction: Direction,
     signal: AbortSignal,
+    revision: number,
     skipReplies?: (
       visible: NonNullable<ReturnType<typeof visiblePage>>,
     ) => boolean,
@@ -522,10 +526,13 @@ export function openThreadReplyWindow(
           : (visible.page.stored?.replies ?? visible.replies),
         signal,
       );
-      if (!labels) return visible;
-      await labels;
+      if (labels) await labels;
       signal.throwIfAborted();
-      const recheck = visible.page.recheckPlace?.();
+      const recheck =
+        revision !== accessRevision && visible.page.recheckAccess
+          ? visible.page.recheckAccess()
+          : visible.page.recheckPlace?.();
+      revision = accessRevision;
       if (!recheck) return visible;
       page = await recheck;
       signal.throwIfAborted();
@@ -808,6 +815,7 @@ export function openThreadReplyWindow(
           ? { cursor: cursors[direction] }
           : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
       };
+      const revision = accessRevision;
       const page = await account.readThreadPage(
         query,
         signal,
@@ -816,7 +824,12 @@ export function openThreadReplyWindow(
           : quietly,
       );
       if (signal.aborted) return;
-      const visible = await prepareVisiblePage(page, direction, signal);
+      const visible = await prepareVisiblePage(
+        page,
+        direction,
+        signal,
+        revision,
+      );
       if (!visible || !acceptsContinuation(visible.page, direction)) {
         if (!signal.aborted) finish(direction);
         return;
@@ -930,6 +943,7 @@ export function openThreadReplyWindow(
     const changed = new Map(changes.map((row) => [row.id, row]));
     for (const row of relevant) {
       if (row.kind === "deleted") {
+        if (!deleted.has(row.postId)) accessRevision++;
         deleted.add(row.postId);
         reminderEdits.delete(row.postId);
         channelMentionEdits.delete(row.postId);
@@ -1030,6 +1044,7 @@ export function openThreadReplyWindow(
       );
 
     try {
+      const revision = accessRevision;
       const page = await retryPostObservation(
         () =>
           account.readThreadPage(
@@ -1049,6 +1064,7 @@ export function openThreadReplyWindow(
         page,
         reconcile ? "down" : "up",
         signal,
+        revision,
         lacksOverlap,
       );
       if (!visible) return;
@@ -1204,6 +1220,7 @@ export function openThreadReplyWindow(
           access.time <= cutoff
         )
           return;
+        accessRevision++;
         cutoff = access.time;
         for (const [id, row] of archived)
           if (row && row.createAt <= cutoff) archived.set(id, null);
@@ -1230,6 +1247,7 @@ export function openThreadReplyWindow(
           return;
         }
         if (archived.has(access.postId)) archived.set(access.postId, null);
+        if (!withheld.has(access.postId)) accessRevision++;
         withheld.add(access.postId);
         reminderEdits.delete(access.postId);
         channelMentionEdits.delete(access.postId);

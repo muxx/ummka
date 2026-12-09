@@ -1456,14 +1456,10 @@ function ThreadEdge({
 }) {
   const marker = useRef<HTMLDivElement>(null);
   const text = copy[locale];
+  const local = reader.hasLocalEdge(direction);
   useEffect(() => {
     const target = marker.current;
-    if (
-      (!online && !reader.hasLocalEdge(direction)) ||
-      edge.status !== "ready" ||
-      !target
-    )
-      return;
+    if ((!online && !local) || edge.status !== "ready" || !target) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting))
@@ -1473,7 +1469,7 @@ function ThreadEdge({
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [online, edge.status, direction, reader]);
+  }, [online, local, edge.status, direction, reader]);
   if (edge.status === "end" || edge.status === "restricted") return null;
   const failed = edge.status === "error";
   const description =

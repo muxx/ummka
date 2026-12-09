@@ -238,6 +238,12 @@ export function threadHistoryAccount(
         const next = lookup();
         return next ? project(next) : undefined;
       }
+      async function recheckAccess() {
+        const position = requestPosition();
+        snapshot = await readWindow(position);
+        checkedLatest = position.kind === "latest";
+        return project();
+      }
       async function project(next = lookup()): Promise<ThreadPage> {
         while (next) {
           signal?.throwIfAborted();
@@ -286,6 +292,8 @@ export function threadHistoryAccount(
             return access.reason === "reply"
               ? { ...access, cursor: continuation }
               : { kind: "unavailable", reason: access.reason };
+          const moved = lookup();
+          if (moved) return project(moved);
         }
         const bodies = new Map(snapshot.replies.map((row) => [row.id, row]));
         return {
@@ -293,6 +301,7 @@ export function threadHistoryAccount(
           signedReplyIds,
           continuation,
           recheckPlace,
+          recheckAccess,
           stored: threadHistorySeed(snapshot, (direction, cursor) =>
             connection.readThreadWindow({
               teamId,

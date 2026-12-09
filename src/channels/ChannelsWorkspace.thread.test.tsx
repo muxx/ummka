@@ -24819,3 +24819,78 @@ test.each([true, false])(
     }
   },
 );
+
+test("an offline thread can page back after a local continuation trims its older replies", async () => {
+  const edges = new Map<string, () => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      private side?: string;
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(node: Element) {
+        const side = node.getAttribute("data-thread-edge");
+        if (!side) return;
+        this.side = side;
+        edges.set(side, () =>
+          this.callback(
+            [
+              {
+                target: node,
+                isIntersecting: true,
+              } as IntersectionObserverEntry,
+            ],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      disconnect() {
+        if (this.side) edges.delete(this.side);
+      }
+    },
+  );
+  const account = mount(true);
+  const rows = Array.from({ length: 180 }, (_, i) => ({
+    ...reply,
+    id: String(i + 1).padStart(26, "p"),
+    rootId: root.id,
+    messageSource: null,
+    createAt: root.createAt + i + 1,
+    updateAt: root.createAt + i + 1,
+    message: "Cached row " + (i + 1),
+  }));
+  account.readThreadWindow.mockImplementation(async ({ position }) => {
+    const replies =
+      position.kind === "after"
+        ? rows.slice(120)
+        : position.kind === "before"
+          ? rows.slice(0, 60)
+          : rows.slice(0, 120);
+    return {
+      kind: "ready",
+      root: localRoot(),
+      replies,
+      up: { kind: "remote", cursor: replies[0] },
+      down:
+        position.kind === "after"
+          ? { kind: "end" }
+          : { kind: "local", cursor: replies[replies.length - 1] },
+    };
+  });
+  const open = await screen.findByRole("button", {
+    name: /Open thread, 1 reply/,
+  });
+  await act(async () => account.setOnline(false));
+  fireEvent.click(open);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(rows[0].message);
+  await waitFor(() => expect(edges.has("down")).toBe(true));
+  expect(edges.has("up")).toBe(false);
+  await act(async () => edges.get("down")?.());
+  await pane.findByText(rows[179].message);
+  await waitFor(() => expect(edges.has("up")).toBe(true));
+  await act(async () => edges.get("up")?.());
+  await pane.findByText(rows[0].message);
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+});
