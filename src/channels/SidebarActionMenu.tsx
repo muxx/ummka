@@ -167,14 +167,17 @@ export function SidebarActionMenu({
     const previous = lastFocused.current;
     if (
       box?.open &&
+      !busy &&
       previous &&
-      !box.contains(previous) &&
       (document.activeElement === document.body ||
         document.activeElement === box)
-    )
-      (backButton.current ?? closeButton.current)?.focus({
-        preventScroll: true,
-      });
+    ) {
+      const target = box.contains(previous)
+        ? previous
+        : (backButton.current ?? closeButton.current);
+      if (target && !target.matches(":disabled"))
+        target.focus({ preventScroll: true });
+    }
   });
   return (
     <WindowDialog

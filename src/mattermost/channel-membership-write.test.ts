@@ -66,6 +66,22 @@ test("changes the admin flag after reading the addressed channel member", async 
   );
 });
 
+test("accepts the exact signed role without repeating a role write", async () => {
+  const { channels, fetchApi } = setup();
+  fetchApi.mockResolvedValueOnce(
+    Response.json({ ...member, scheme_admin: true }),
+  );
+  await expect(
+    changeChannelMember(channels, actor, address, {
+      kind: "role",
+      admin: true,
+    }),
+  ).resolves.toEqual({ kind: "applied" });
+  expect(fetchApi.mock.calls.map(([, options]) => options?.method)).toEqual([
+    "GET",
+  ]);
+});
+
 test("keeps the role write addressed to the member checked before selection changes", async () => {
   const { channels, fetchApi } = setup();
   const selected = { ...address };
@@ -92,14 +108,14 @@ test("keeps the role write addressed to the member checked before selection chan
 });
 
 test.each([
-  { scheme_guest: true },
-  { scheme_guest: "true" },
-  { scheme_guest: undefined },
-  { scheme_user: false },
-  { user_id: actor },
+  [{ scheme_guest: true }, "ineligible"],
+  [{ scheme_guest: "true" }, "ineligible"],
+  [{ scheme_guest: undefined }, "ineligible"],
+  [{ scheme_user: false }, "ineligible"],
+  [{ user_id: actor }, "unconfirmed"],
 ])(
   "makes no role write when membership cannot identify a regular participant (%j)",
-  async (changes) => {
+  async (changes, result) => {
     const { channels, fetchApi } = setup();
     fetchApi.mockResolvedValueOnce(Response.json({ ...member, ...changes }));
     await expect(
@@ -107,7 +123,7 @@ test.each([
         kind: "role",
         admin: true,
       }),
-    ).resolves.toEqual({ kind: "unconfirmed" });
+    ).resolves.toEqual({ kind: result });
     expect(fetchApi).toHaveBeenCalledOnce();
   },
 );
@@ -150,6 +166,32 @@ test("checks exact membership after a lost response and distinguishes denial fro
   await expect(readChannelMemberState(channels, address)).rejects.toThrow(
     "different channel member",
   );
+});
+
+test("treats a signed missing role target as absent without sending a write", async () => {
+  const { channels, fetchApi } = setup();
+  fetchApi
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          id: "app.channel.get_member.missing.app_error",
+          status_code: 404,
+        },
+        { status: 404 },
+      ),
+    )
+    .mockResolvedValueOnce(new Response("Not found", { status: 404 }));
+  const promote = { kind: "role", admin: true } as const;
+  await expect(
+    changeChannelMember(channels, actor, address, promote),
+  ).resolves.toEqual({ kind: "absent" });
+  await expect(
+    changeChannelMember(channels, actor, address, promote),
+  ).resolves.toEqual({ kind: "unconfirmed" });
+  expect(fetchApi.mock.calls.map(([, options]) => options?.method)).toEqual([
+    "GET",
+    "GET",
+  ]);
 });
 
 test("keeps a confirmed false role distinct from missing or malformed role fields", async () => {

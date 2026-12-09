@@ -14,6 +14,9 @@
 .channel-list-state[data-edge] .panel-state--pending {
   border-block-start: 1px solid var(--divider);
 }
+.channel-list-state .panel-state .panel-state__action {
+  min-height: 44px;
+}
 .channel-list-more {
   min-height: 51px;
   margin-inline: 16px;

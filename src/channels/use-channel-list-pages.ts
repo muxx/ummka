@@ -17,15 +17,18 @@ import {
 import { workspaceFailure } from "./workspace-data.ts";
 
 type Status = "loading" | "ready" | "failed" | "denied";
+type PageTarget = { id: string; direction?: "earlier" | "later" };
+type RefreshPosition = { follow?: PageTarget; removalId?: string };
 type Read = {
   kind: "first" | "refresh" | "edge";
   pages: readonly number[];
   retry?: boolean;
-};
+} & RefreshPosition;
 type State<Row> = {
   status: Status;
   pages: readonly ListPage<Row>[];
   request: Read;
+  recoveredPrevious?: boolean;
 };
 
 function initial<Row>(previous?: PageReading<Row>): State<Row> {
@@ -120,11 +123,53 @@ export function useChannelListPages<Row>({
     async function run(attempt: Read) {
       try {
         const received: ListPage<Row>[] = [];
+        let recoveredPrevious = false;
         for (const page of attempt.pages) {
           const next = await read(page, signal);
           signal.throwIfAborted();
           received.push(next);
           if (next.next === null) break;
+        }
+        if (
+          attempt.removalId &&
+          received.at(-1)?.next === null &&
+          received.every(({ rows }) => !rows.length)
+        ) {
+          for (let page = received[0].page - 1; page >= 0; page--) {
+            const previous = await read(page, signal);
+            signal.throwIfAborted();
+            if (previous.rows.length || page === 0) {
+              received.splice(0, received.length, { ...previous, next: null });
+              recoveredPrevious = true;
+              break;
+            }
+          }
+        }
+        const follow = attempt.follow;
+        if (
+          follow?.direction &&
+          !received.some(({ rows }) =>
+            rows.some((row) => id(row) === follow.id),
+          )
+        ) {
+          const earlier = follow.direction === "earlier";
+          let page = earlier ? 0 : received[received.length - 1].next;
+          while (page !== null && (!earlier || page < received[0].page)) {
+            const result = await read(page, signal);
+            signal.throwIfAborted();
+            if (result.rows.some((row) => id(row) === follow.id)) {
+              const edge = earlier
+                ? received[0]
+                : received[received.length - 1];
+              if (earlier && result.next === edge.page)
+                received.unshift(result);
+              else if (!earlier && result.page === edge.next)
+                received.push(result);
+              else received.splice(0, received.length, result);
+              break;
+            }
+            page = result.next;
+          }
         }
         const last = received[received.length - 1];
         const end = last.next === null ? last.page : null;
@@ -151,7 +196,7 @@ export function useChannelListPages<Row>({
             pages.every(({ rows }) => rows.length === 0)
           )
             return initial();
-          return { ...old, status: "ready", pages };
+          return { ...old, status: "ready", pages, recoveredPrevious };
         });
       } catch (cause) {
         if (signal.aborted) return;
@@ -186,7 +231,7 @@ export function useChannelListPages<Row>({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [request, online, history, channelId, query]);
+  }, [request, online, history, channelId, query, id]);
 
   const rows = useMemo(() => pageRows(state.pages, id), [state.pages, id]);
   const first = state.pages[0]?.page ?? 0;
@@ -202,6 +247,17 @@ export function useChannelListPages<Row>({
           }
         : old,
     );
+  }
+  function refresh(position?: RefreshPosition) {
+    setState((old) => ({
+      ...old,
+      status: "loading",
+      request: {
+        kind: "refresh",
+        pages: old.pages.length ? old.pages.map(({ page }) => page) : [0],
+        ...position,
+      },
+    }));
   }
   function retry() {
     setState((old) =>
@@ -237,6 +293,7 @@ export function useChannelListPages<Row>({
     next,
     more,
     retry,
+    refresh,
     remember,
     start: start?.place,
     acrossBefore: request?.kind === "edge" && request.pages[0] < first,

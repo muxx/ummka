@@ -17,6 +17,17 @@ export function channelManagementAccess(
   return {
     createPublic: permission("team", "create_public_channel"),
     createPrivate: permission("team", "create_private_channel"),
+    members: active
+      ? permission(
+          channel,
+          isPublic
+            ? "manage_public_channel_members"
+            : "manage_private_channel_members",
+        )
+      : "denied",
+    memberRoles: active
+      ? permission(channel, "manage_channel_roles")
+      : "denied",
     editProperties: active
       ? permission(
           channel,

@@ -5054,6 +5054,77 @@ test("the wide member button shares the overview count and returns focus after r
   expect(account.readChannelMemberCount).toHaveBeenCalledOnce();
 });
 
+test("confirmed roster changes refresh the wide member count without a WebSocket event", async () => {
+  resizeWorkspace(901);
+  let count = 7;
+  const { account } = fixture({ readMemberCount: async () => count });
+  account.readSavedTeamRoles.mockResolvedValue({
+    systemRoles: "",
+    definitions: [
+      {
+        name: "writer",
+        permissions: [
+          "create_post",
+          "read_channel_content",
+          "manage_public_channel_members",
+        ],
+      },
+    ],
+  });
+  const candidate = channelProfile({
+    id: "x".repeat(26),
+    username: "candidate",
+  });
+  const rosterMember = {
+    profile: candidate,
+    schemeAdmin: false,
+    schemeGuest: false,
+    roles: "channel_user",
+  };
+  const write = vi.fn(async (_address, action: { kind: string }) => {
+    count += action.kind === "add" ? 1 : -1;
+    return { kind: "applied" };
+  });
+  Object.assign(account, {
+    changeChannelMember: write,
+    readChannelMemberCandidates: vi
+      .fn()
+      .mockResolvedValue({ profiles: [candidate], nextPage: null }),
+  });
+  account.readChannelMemberDirectory.mockImplementation(async () => ({
+    members: count === 8 ? [rosterMember] : [],
+    nextPage: null,
+  }));
+  fireEvent.click(await screen.findByRole("button", { name: "Members · 7" }));
+  const roster = within(
+    await screen.findByRole("complementary", { name: "Members" }),
+  );
+  fireEvent.click(await roster.findByRole("button", { name: "Add members" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Add members" }),
+  );
+  fireEvent.click(await picker.findByRole("checkbox", { name: /candidate/ }));
+  fireEvent.click(picker.getByRole("button", { name: "Add" }));
+  await screen.findByRole("button", { name: "Members · 8" });
+  await roster.findByText("@candidate");
+  fireEvent.click(roster.getByRole("button", { name: "Manage" }));
+  fireEvent.click(
+    roster.getByRole("button", { name: "Actions for candidate" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove from channel" }));
+  const confirmation = within(
+    await screen.findByRole("dialog", { name: "Remove from channel?" }),
+  );
+  fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
+  await screen.findByRole("button", { name: "Members · 7" });
+  await waitFor(() => expect(roster.queryByText("@candidate")).toBeNull());
+  expect(account.readChannelMemberCount).toHaveBeenCalledTimes(3);
+  expect(write.mock.calls.map(([, action]) => action.kind)).toEqual([
+    "add",
+    "remove",
+  ]);
+});
+
 test.each(["P", "G", "D"] as const)(
   "wide member entry respects conversation kind %s",
   async (homeKind) => {

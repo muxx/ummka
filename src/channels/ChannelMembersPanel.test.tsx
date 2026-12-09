@@ -5,12 +5,14 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { ChannelMembersPanel } from "./ChannelMembersPanel.tsx";
+import "./workspace-dom.test-utils.ts";
 
 type Props = ComponentProps<typeof ChannelMembersPanel>;
 const member = (username: string, guest = false) => ({
@@ -19,6 +21,7 @@ const member = (username: string, guest = false) => ({
     username,
     firstName: username,
     lastName: "Example",
+    ...(guest && { roles: "system_guest" }),
   }),
   schemeGuest: guest,
   schemeAdmin: false,
@@ -42,6 +45,37 @@ function setup() {
   };
   return { props, read };
 }
+function management() {
+  const members =
+    vi.fn<NonNullable<Props["management"]>["account"]["changeChannelMember"]>();
+  const check =
+    vi.fn<
+      NonNullable<Props["management"]>["account"]["readChannelMemberState"]
+    >();
+  const candidates =
+    vi.fn<
+      NonNullable<Props["management"]>["account"]["readChannelMemberCandidates"]
+    >();
+  return {
+    api: {
+      account: {
+        changeChannelMember: members,
+        readChannelMemberState: check,
+        readChannelMemberCandidates: candidates,
+      },
+      teamId: "t".repeat(26),
+      viewer: "v".repeat(26),
+      members: true,
+      roles: true,
+      report: vi.fn(),
+      membershipChanged: vi.fn(),
+    },
+    members,
+    check,
+    candidates,
+  };
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -241,3 +275,841 @@ test.each([true, false])(
     ]);
   },
 );
+
+test("shows role and removal based on their independent channel grants", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  read
+    .mockResolvedValueOnce({ members: [ada, lin], nextPage: null })
+    .mockResolvedValueOnce({
+      members: [{ ...ada, schemeAdmin: true }, lin],
+      nextPage: null,
+    });
+  members.mockResolvedValue({ kind: "applied" });
+  render(
+    <ChannelMembersPanel {...props} management={{ ...api, members: false }} />,
+  );
+  await screen.findByText("ada Example");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  expect(screen.queryByRole("button", { name: "Add members" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Actions for lin Example" }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  );
+  expect(
+    screen.queryByRole("button", { name: "Remove from channel" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Make channel admin" }));
+  await screen.findByText("Admin");
+  expect(members).toHaveBeenCalledExactlyOnceWith(
+    { channelId: props.channelId, userId: ada.profile.id },
+    { kind: "role", admin: true },
+    expect.any(AbortSignal),
+  );
+});
+
+test("keeps the failed candidates selected after a partial add", async () => {
+  const { props, read } = setup();
+  const { api, members, check, candidates } = management();
+  const other = member("eve").profile;
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates.mockResolvedValue({
+    profiles: [lin.profile, other],
+    nextPage: null,
+  });
+  members
+    .mockResolvedValueOnce({ kind: "applied" })
+    .mockResolvedValueOnce({ kind: "unconfirmed" });
+  check.mockResolvedValue({ kind: "absent" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add members" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /lin Example/ }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /eve Example/ }));
+  const picker = await screen.findByRole("dialog", { name: "Add members" });
+  const button = () => picker.querySelector<HTMLButtonElement>("footer button");
+  const add = button();
+  if (!add) throw Error("Missing add action");
+  fireEvent.click(add);
+  await screen.findByText(/Added 1 of 2/);
+  expect(screen.queryByRole("checkbox", { name: /lin Example/ })).toBeNull();
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", { name: /eve Example/ })
+      .checked,
+  ).toBe(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+  await screen.findByText("The change wasn’t applied.");
+  expect(members).toHaveBeenCalledTimes(2);
+  expect(check).toHaveBeenCalledExactlyOnceWith(
+    { channelId: props.channelId, userId: other.id },
+    expect.any(AbortSignal),
+  );
+});
+
+test("keeps keyboard focus on a demoted member after the roster reorders", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  const cat = { ...member("cat"), schemeAdmin: true };
+  read
+    .mockResolvedValueOnce({
+      members: [{ ...ada, schemeAdmin: true }, cat, lin],
+      nextPage: null,
+    })
+    .mockResolvedValueOnce({ members: [cat, ada, lin], nextPage: null });
+  members.mockResolvedValue({ kind: "applied" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("ada Example");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  const action = screen.getByRole("button", {
+    name: "Actions for ada Example",
+  });
+  action.focus();
+  fireEvent.click(action);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove channel admin role" }),
+  );
+  await waitFor(() =>
+    expect(screen.getAllByRole("listitem")[0].textContent).toContain(
+      "cat Example",
+    ),
+  );
+  expect(document.activeElement).toBe(action);
+});
+
+test.each(["applied", "unconfirmed", "retry"] as const)(
+  "follows a demoted member onto the next signed roster page (%s)",
+  async (kind) => {
+    const { props, read } = setup();
+    const { api, members } = management();
+    const admins = Array.from({ length: 100 }, (_, index) => ({
+      ...member(`admin${index}`),
+      schemeAdmin: true,
+    }));
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    read.mockResolvedValueOnce({
+      members: [{ ...ada, schemeAdmin: true }, ...admins.slice(0, 99)],
+      nextPage: 1,
+    });
+    if (kind === "retry") read.mockRejectedValueOnce(new Error("offline"));
+    read
+      .mockResolvedValueOnce({ members: admins, nextPage: 1 })
+      .mockResolvedValueOnce({ members: [ada], nextPage: null });
+    members.mockResolvedValue({ kind: kind === "retry" ? "applied" : kind });
+    render(<ChannelMembersPanel {...props} management={api} />);
+    await screen.findByText("ada Example");
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+    const action = screen.getByRole("button", {
+      name: "Actions for ada Example",
+    });
+    action.focus();
+    fireEvent.click(action);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove channel admin role" }),
+    );
+    if (kind === "unconfirmed") {
+      await screen.findByText(/The result is unconfirmed/);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    }
+    if (kind === "retry")
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => {
+      const last = screen.getAllByRole("listitem").at(-1);
+      if (!last) throw Error("Missing last channel member");
+      expect(last?.textContent).toContain("ada Example");
+      expect(within(last).queryByText("Admin")).toBeNull();
+    });
+    expect(document.activeElement).toBe(action);
+    expect(members).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls.map(([, query]) => query)).toEqual([
+      { kind: "page", page: 0 },
+      { kind: "page", page: 0 },
+      ...(kind === "retry" ? [{ kind: "page", page: 0 }] : []),
+      { kind: "page", page: 1 },
+    ]);
+  },
+);
+
+test("returns from the header retry to the edited member within a roster search", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  const admins = [{ ...ada, schemeAdmin: true }, lin];
+  read
+    .mockResolvedValueOnce({ members: admins, nextPage: null })
+    .mockResolvedValueOnce({ members: admins, nextPage: null })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ members: [lin, ada], nextPage: null });
+  members.mockResolvedValue({ kind: "applied" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("@ada");
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "example" },
+  });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  const action = screen.getByRole("button", {
+    name: "Actions for ada Example",
+  });
+  action.focus();
+  fireEvent.click(action);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove channel admin role" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  await waitFor(() => {
+    expect(screen.queryByText("Admin")).toBeNull();
+    expect(document.activeElement).toBe(action);
+  });
+  expect(read.mock.calls.map(([, query]) => query)).toEqual([
+    { kind: "page", page: 0 },
+    { kind: "search", term: "example" },
+    { kind: "search", term: "example" },
+    { kind: "search", term: "example" },
+  ]);
+  expect(members).toHaveBeenCalledTimes(1);
+});
+
+test("keeps the scrolled position when a focused member is above the next-page boundary", async () => {
+  const { props, read } = setup();
+  const { api } = management();
+  const eve = member("eve");
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  read
+    .mockResolvedValueOnce({ members: [ada, lin], nextPage: 1 })
+    .mockResolvedValueOnce({ members: [eve], nextPage: null });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  const more = await screen.findByRole("button", { name: "Show more members" });
+  const pane = more.parentElement;
+  if (!pane) throw Error("Missing scroll pane");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  const action = screen.getByRole("button", {
+    name: "Actions for ada Example",
+  });
+  const [first, second] = screen.getAllByRole("listitem");
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 100, 400, 100),
+  );
+  vi.spyOn(first, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 400, 44),
+  );
+  vi.spyOn(second, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 120, 400, 44),
+  );
+  vi.spyOn(action, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(330, 0, 44, 44),
+  );
+  action.focus();
+  pane.scrollTop = 720;
+  fireEvent.click(more);
+  await screen.findByText("@eve");
+  expect(pane.scrollTop).toBe(720);
+  expect(document.activeElement).toBe(action);
+});
+
+test("announces a pending candidate page and offers a retry after the read failed", async () => {
+  const { props, read } = setup();
+  const { api, candidates } = management();
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  let rejectNext: ((reason: Error) => void) | undefined;
+  candidates
+    .mockResolvedValueOnce({ profiles: [lin.profile], nextPage: 1 })
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectNext = reject;
+        }),
+    );
+  render(<ChannelMembersPanel {...props} management={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add members" }));
+  const search = within(
+    await screen.findByRole("dialog", { name: "Add members" }),
+  );
+  const more = await search.findByRole("button", { name: "Show more people" });
+  expect(more.classList.contains("channel-list-more")).toBe(true);
+  more.focus();
+  fireEvent.click(more);
+  const pending = await search.findByRole("button", { name: "Loading more…" });
+  expect(pending.getAttribute("aria-disabled")).toBe("true");
+  expect(search.queryByRole("button", { name: "Show more people" })).toBeNull();
+  await act(async () => rejectNext?.(new Error("offline")));
+  const retry = await search.findByRole("button", { name: "Try again" });
+  expect(retry.classList.contains("panel-state__action")).toBe(true);
+  expect(document.activeElement).toBe(retry);
+  expect(fireEvent.keyDown(retry, { key: "Enter", repeat: true })).toBe(false);
+  expect(candidates).toHaveBeenCalledTimes(2);
+  expect(search.queryByRole("button", { name: "Show more people" })).toBeNull();
+});
+
+test("rereads the first candidate page after a confirmed partial add", async () => {
+  const { props, read } = setup();
+  const { api, members, candidates } = management();
+  const people = Array.from(
+    { length: 101 },
+    (_, index) => member(`candidate${index}`).profile,
+  );
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates.mockImplementation(async (_team, _channel, query) => {
+    if (query.kind !== "page") throw Error("Unexpected candidate search");
+    const start = query.page * 100;
+    return {
+      profiles: people.slice(start, start + 100),
+      nextPage: people.length > start + 100 ? query.page + 1 : null,
+    };
+  });
+  members
+    .mockImplementationOnce(async () => {
+      people.shift();
+      return { kind: "applied" };
+    })
+    .mockResolvedValueOnce({
+      kind: "refused",
+      refusal: { status: 403, code: "fixture_refusal", message: "Forbidden" },
+    });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add members" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Add members" }),
+  );
+  fireEvent.click(
+    await picker.findByRole("checkbox", { name: /candidate0 Example/ }),
+  );
+  const held = await picker.findByRole<HTMLInputElement>("checkbox", {
+    name: /candidate1 Example/,
+  });
+  fireEvent.click(held);
+  await picker.findByRole("button", { name: "Show more people" });
+  fireEvent.click(picker.getByRole("button", { name: "Add" }));
+  await picker.findByText(/Added 1 of 2/);
+  await picker.findByRole("checkbox", { name: /candidate100 Example/ });
+  expect(
+    picker.queryByRole("checkbox", { name: /candidate0 Example/ }),
+  ).toBeNull();
+  expect(held.checked).toBe(true);
+  expect(picker.queryByRole("button", { name: "Show more people" })).toBeNull();
+  expect(candidates.mock.calls.map(([, , query]) => query)).toEqual([
+    { kind: "page", page: 0, cursor: undefined },
+    { kind: "page", page: 0, cursor: undefined },
+  ]);
+});
+
+test("refreshes and focuses a surviving row after a confirmed departure during role assignment", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  read
+    .mockResolvedValueOnce({ members: [ada, lin], nextPage: null })
+    .mockResolvedValueOnce({ members: [lin], nextPage: null });
+  members.mockResolvedValue({ kind: "absent" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("@ada");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Make channel admin" }));
+  await waitFor(() =>
+    expect(api.report).toHaveBeenCalledWith(
+      "This person is no longer in the channel.",
+      { tone: "info" },
+    ),
+  );
+  await waitFor(() => expect(screen.queryByText("@ada")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByText("@lin").closest("li"));
+  expect(members).toHaveBeenCalledTimes(1);
+});
+
+test.each(["role", "remove"] as const)(
+  "locks only the confirmed member's controls while its roster refresh is pending (%s)",
+  async (kind) => {
+    const { props, read } = setup();
+    const { api, members } = management();
+    let finishRefresh: ((page: Page) => void) | undefined;
+    read
+      .mockResolvedValueOnce({ members: [ada, lin], nextPage: null })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRefresh = resolve;
+          }),
+      );
+    members.mockResolvedValue({ kind: "applied" });
+    render(<ChannelMembersPanel {...props} management={api} />);
+    await screen.findByText("@ada");
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+    const action = screen.getByRole("button", {
+      name: "Actions for ada Example",
+    });
+    fireEvent.click(action);
+    if (kind === "role") {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Make channel admin" }),
+      );
+    } else {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Remove from channel" }),
+      );
+      const confirmation = within(
+        await screen.findByRole("dialog", { name: "Remove from channel?" }),
+      );
+      fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
+    }
+    await waitFor(() =>
+      expect(api.report).toHaveBeenCalledWith("Channel members updated.", {
+        tone: "success",
+      }),
+    );
+    expect(action.getAttribute("aria-disabled")).toBe("true");
+    expect(
+      screen
+        .getByRole("button", { name: "Actions for lin Example" })
+        .hasAttribute("aria-disabled"),
+    ).toBe(false);
+    fireEvent.click(action);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(members).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      finishRefresh?.({
+        members: kind === "role" ? [{ ...ada, schemeAdmin: true }, lin] : [lin],
+        nextPage: null,
+      }),
+    );
+    if (kind === "role")
+      expect(action.hasAttribute("aria-disabled")).toBe(false);
+    else
+      expect(
+        screen.queryByRole("button", { name: "Actions for ada Example" }),
+      ).toBeNull();
+  },
+);
+
+test("reports successful additions when the roster filter keeps the added person out of view", async () => {
+  const { props, read } = setup();
+  const { api, members, candidates } = management();
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates.mockResolvedValue({ profiles: [lin.profile], nextPage: null });
+  members.mockResolvedValue({ kind: "applied" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("@ada");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "ada" } });
+  await waitFor(() =>
+    expect(read).toHaveBeenCalledWith(
+      props.channelId,
+      { kind: "search", term: "ada" },
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add members" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Add members" }),
+  );
+  fireEvent.click(await picker.findByRole("checkbox", { name: /lin Example/ }));
+  fireEvent.click(picker.getByRole("button", { name: "Add" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Add members" })).toBeNull(),
+  );
+  expect(screen.queryByText("@lin")).toBeNull();
+  expect(api.report).toHaveBeenCalledWith("Added 1 of 1 members.", {
+    tone: "success",
+  });
+});
+
+test.each(["unconfirmed", "refused"] as const)(
+  "returns keyboard focus to the role recovery action (%s)",
+  async (kind) => {
+    const { props, read } = setup();
+    const { api, members, check } = management();
+    read.mockResolvedValue({ members: [ada, lin], nextPage: null });
+    let finishWrite: (() => void) | undefined;
+    members.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishWrite = () =>
+            resolve(
+              kind === "unconfirmed"
+                ? { kind }
+                : {
+                    kind,
+                    refusal: {
+                      status: 403,
+                      code: "fixture_refusal",
+                      message: "Forbidden",
+                    },
+                  },
+            );
+        }),
+    );
+    render(<ChannelMembersPanel {...props} management={api} />);
+    await screen.findByText("@ada");
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for ada Example" }),
+    );
+    const command = screen.getByRole("button", { name: "Make channel admin" });
+    command.focus();
+    fireEvent.click(command);
+    // Browsers move focus off the command while its fieldset is inert.
+    command.blur();
+    expect(document.activeElement).toBe(document.body);
+    if (!finishWrite) throw Error("The write did not start.");
+    await act(finishWrite);
+    const recovery = screen.getByRole("button", {
+      name: kind === "unconfirmed" ? "Check" : "Try again",
+    });
+    expect(document.activeElement).toBe(recovery);
+    expect(fireEvent.keyDown(recovery, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    expect(members).toHaveBeenCalledTimes(1);
+    expect(check).not.toHaveBeenCalled();
+  },
+);
+
+test("retains a member's independent removal action after a role refusal", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  read
+    .mockResolvedValueOnce({ members: [ada, lin], nextPage: null })
+    .mockResolvedValueOnce({ members: [lin], nextPage: null });
+  members
+    .mockResolvedValueOnce({
+      kind: "refused",
+      refusal: { status: 403, code: "fixture_refusal", message: "Forbidden" },
+    })
+    .mockResolvedValueOnce({ kind: "applied" });
+  const view = render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("ada Example");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Make channel admin" }));
+  await screen.findByRole("button", { name: "Try again" });
+  view.rerender(
+    <ChannelMembersPanel {...props} management={{ ...api, roles: false }} />,
+  );
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Remove from channel" }));
+  const confirmation = await screen.findByRole("dialog", {
+    name: "Remove from channel?",
+  });
+  expect(within(confirmation).queryByRole("status")).toBeNull();
+  fireEvent.click(within(confirmation).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(screen.queryByText("ada Example")).toBeNull());
+  expect(members.mock.calls.map(([, action]) => action)).toEqual([
+    { kind: "role", admin: true },
+    { kind: "remove" },
+  ]);
+});
+
+test.each([
+  [{ defaultChannel: true }, "lin", "build"],
+  [{ groupConstrained: true }, "build", "lin"],
+] as const)(
+  "removes only the permitted guest or bot in a restricted roster (%j)",
+  async (restriction, removable, protectedMember) => {
+    const { props, read } = setup();
+    const { api } = management();
+    const bot = member("build");
+    bot.profile.isBot = true;
+    read.mockResolvedValue({ members: [ada, lin, bot], nextPage: null });
+    render(
+      <ChannelMembersPanel
+        {...props}
+        management={{ ...api, roles: false, ...restriction }}
+      />,
+    );
+    await screen.findByText("ada Example");
+    expect(screen.getByRole("button", { name: "Add members" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+    expect(
+      screen.queryByRole("button", { name: "Actions for ada Example" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: `Actions for ${protectedMember} Example`,
+      }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: `Actions for ${removable} Example` }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Remove from channel" }),
+    ).toBeTruthy();
+  },
+);
+
+test("closing an unconfirmed removal refreshes the signed roster without another write", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  let finishRefresh: ((page: Page) => void) | undefined;
+  read
+    .mockResolvedValueOnce({ members: [ada, lin], nextPage: null })
+    .mockImplementationOnce(
+      () =>
+        new Promise<Page>((resolve) => {
+          finishRefresh = resolve;
+        }),
+    );
+  members.mockResolvedValue({ kind: "unconfirmed" });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("ada Example");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  const action = screen.getByRole("button", {
+    name: "Actions for ada Example",
+  });
+  fireEvent.click(action);
+  fireEvent.click(screen.getByRole("button", { name: "Remove from channel" }));
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "Remove from channel?" }),
+  );
+  fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
+  await confirmation.findByText(/The result is unconfirmed/);
+  expect(
+    fireEvent.keyDown(confirmation.getByRole("button", { name: "Check" }), {
+      key: "Enter",
+      repeat: true,
+    }),
+  ).toBe(false);
+  fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(action);
+  expect(fireEvent.keyDown(action, { key: "Enter", repeat: true })).toBe(false);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await act(async () => finishRefresh?.({ members: [lin], nextPage: null }));
+  await waitFor(() => expect(screen.queryByText("ada Example")).toBeNull());
+  expect(screen.getByText("lin Example")).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("listitem"));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(members).toHaveBeenCalledTimes(1);
+});
+
+test.each(["direct", "retry"] as const)(
+  "focuses the last row of the previous page when a removal empties a deep window (%s)",
+  async (path) => {
+    const { props, read } = setup();
+    const { api, members } = management();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const saved = new Map([
+      [
+        props.channelId,
+        {
+          query: "",
+          pages: [{ page: 2, rows: [ada], next: null }],
+          place: { ids: [ada.profile.id], index: 0, offset: 0, visible: 1 },
+        },
+      ],
+    ]);
+    let previousPage: ((page: Page) => void) | undefined;
+    read.mockResolvedValueOnce({ members: [ada], nextPage: null });
+    if (path === "retry") read.mockRejectedValueOnce(new Error("offline"));
+    read
+      .mockResolvedValueOnce({ members: [], nextPage: null })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            previousPage = resolve;
+          }),
+      );
+    members.mockResolvedValue({ kind: "unconfirmed" });
+    render(<ChannelMembersPanel {...props} history={saved} management={api} />);
+    await screen.findByText("@ada");
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for ada Example" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove from channel" }),
+    );
+    const confirmation = within(
+      await screen.findByRole("dialog", { name: "Remove from channel?" }),
+    );
+    fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
+    await confirmation.findByText(/The result is unconfirmed/);
+    fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+    if (path === "retry") {
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      fireEvent.click(retry);
+      expect(document.activeElement).toBe(retry);
+    } else {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Actions for ada Example" }),
+      );
+    }
+    await waitFor(() => expect(previousPage).toBeDefined());
+    const eve = member("eve");
+    await act(async () => previousPage?.({ members: [lin, eve], nextPage: 2 }));
+    expect(document.activeElement).toBe(
+      (await screen.findByText("@eve")).closest("li"),
+    );
+    expect(read.mock.calls.map(([, query]) => query)).toEqual([
+      { kind: "page", page: 2 },
+      { kind: "page", page: 2 },
+      ...(path === "retry" ? [{ kind: "page", page: 2 }] : []),
+      { kind: "page", page: 1 },
+    ]);
+    const earlier = screen.getByRole("button", { name: "Show more members" });
+    expect(
+      earlier.compareDocumentPosition(screen.getByText("@eve")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(members).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("keeps the adjacent loaded member focused after retrying a removal refresh", async () => {
+  const { props, read } = setup();
+  const { api, members } = management();
+  const eve = member("eve");
+  const saved = new Map([
+    [
+      props.channelId,
+      {
+        query: "",
+        pages: [
+          { page: 0, rows: [lin, eve], next: 1 },
+          { page: 1, rows: [ada], next: null },
+        ],
+        place: {
+          ids: [lin.profile.id, eve.profile.id, ada.profile.id],
+          index: 2,
+          offset: 0,
+          visible: 1,
+        },
+      },
+    ],
+  ]);
+  read
+    .mockResolvedValueOnce({ members: [lin, eve], nextPage: 1 })
+    .mockResolvedValueOnce({ members: [ada], nextPage: null })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ members: [lin, eve], nextPage: 1 })
+    .mockResolvedValueOnce({ members: [], nextPage: null });
+  members.mockResolvedValue({ kind: "unconfirmed" });
+  render(<ChannelMembersPanel {...props} history={saved} management={api} />);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove from channel" }));
+  const confirmation = within(
+    await screen.findByRole("dialog", { name: "Remove from channel?" }),
+  );
+  fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
+  await confirmation.findByText(/The result is unconfirmed/);
+  fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.queryByText("@ada")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByText("@eve").closest("li"));
+  expect(members).toHaveBeenCalledTimes(1);
+});
+
+test("keeps a federated member visible without offering roster actions", async () => {
+  const { props, read } = setup();
+  const { api } = management();
+  const remote = {
+    ...member("remote"),
+    profile: channelProfile({
+      id: "f".repeat(26),
+      username: "remote",
+      firstName: "Remote",
+      remoteId: "r".repeat(26),
+    }),
+  };
+  read.mockResolvedValue({ members: [remote, ada], nextPage: null });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("@remote");
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  expect(
+    screen.queryByRole("button", { name: "Actions for Remote" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Actions for ada Example" }),
+  ).toBeTruthy();
+});
+
+test("a held Enter cannot retry a refused add or reopen the picker", async () => {
+  const { props, read } = setup();
+  const { api, members, candidates } = management();
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates.mockResolvedValue({ profiles: [lin.profile], nextPage: null });
+  members.mockResolvedValue({
+    kind: "refused",
+    refusal: { status: 403, code: "fixture_refusal", message: "Forbidden" },
+  });
+  render(<ChannelMembersPanel {...props} management={api} />);
+  const opener = await screen.findByRole("button", { name: "Add members" });
+  fireEvent.click(opener);
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Add members" }),
+  );
+  fireEvent.click(await picker.findByRole("checkbox", { name: /lin Example/ }));
+  const add = picker.getByRole("button", { name: /^Add$/ });
+  add.focus();
+  fireEvent.click(add);
+  const retry = await picker.findByRole("button", { name: "Try again" });
+  expect(document.activeElement).toBe(retry);
+  expect(fireEvent.keyDown(retry, { key: "Enter", repeat: true })).toBe(false);
+  expect(members).toHaveBeenCalledOnce();
+  fireEvent.click(picker.getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(opener);
+  expect(fireEvent.keyDown(opener, { key: "Enter", repeat: true })).toBe(false);
+});
+
+test("checks an uncertain add after the write grant is revoked and leaves unsent candidates selected", async () => {
+  const { props, read } = setup();
+  const { api, candidates, check, members } = management();
+  const eve = member("eve");
+  read.mockResolvedValue({ members: [ada], nextPage: null });
+  candidates.mockResolvedValue({
+    profiles: [lin.profile, eve.profile],
+    nextPage: null,
+  });
+  members.mockResolvedValueOnce({ kind: "unconfirmed" });
+  check.mockResolvedValue({ kind: "member", admin: false });
+  const view = render(<ChannelMembersPanel {...props} management={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add members" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /lin Example/ }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /eve Example/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+  const verify = await screen.findByRole("button", { name: "Check" });
+  view.rerender(
+    <ChannelMembersPanel {...props} management={{ ...api, members: false }} />,
+  );
+  expect(verify.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(verify);
+  expect(check).toHaveBeenCalledExactlyOnceWith(
+    { channelId: props.channelId, userId: lin.profile.id },
+    expect.any(AbortSignal),
+  );
+  const add = await screen.findByRole("button", { name: /^Add$/ });
+  expect(add.getAttribute("aria-disabled")).toBe("true");
+  expect(members).toHaveBeenCalledTimes(1);
+  view.rerender(<ChannelMembersPanel {...props} management={api} />);
+  await screen.findByText("Added 1 of 2 members.");
+  expect(
+    (
+      await screen.findByRole<HTMLInputElement>("checkbox", {
+        name: /eve Example/,
+      })
+    ).checked,
+  ).toBe(true);
+  expect(add.getAttribute("aria-disabled")).toBeNull();
+});

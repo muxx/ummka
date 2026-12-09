@@ -12,6 +12,12 @@ const snapshot: TeamRoleSnapshot = {
     { name: "private_creator", permissions: ["create_private_channel"] },
     { name: "public_creator", permissions: ["create_public_channel"] },
     { name: "lead", permissions: ["manage_team"] },
+    { name: "public_members", permissions: ["manage_public_channel_members"] },
+    {
+      name: "private_members",
+      permissions: ["manage_private_channel_members"],
+    },
+    { name: "channel_roles", permissions: ["manage_channel_roles"] },
     {
       name: "console",
       permissions: ["sysconsole_write_user_management_channels"],
@@ -39,6 +45,8 @@ const room = {
   deleteAt: 0,
 };
 const deniedChannelActions = {
+  members: "denied",
+  memberRoles: "denied",
   editProperties: "denied",
   archive: "denied",
   restore: "denied",
@@ -101,6 +109,36 @@ test("the default channel can be edited and keeps its archive protection", () =>
   expect(channelManagementAccess(check, other).archive).toBe("allowed");
 });
 
+test("member grants follow the channel type independently of channel roles and archive protection", () => {
+  const check = savedChannelPermissions(snapshot, "member");
+  const town = { ...room, name: "town-square", roles: "public_members" };
+  expect(channelManagementAccess(check, town)).toMatchObject({
+    members: "allowed",
+    memberRoles: "denied",
+    archive: "denied",
+  });
+  expect(
+    channelManagementAccess(check, {
+      ...room,
+      kind: "P",
+      roles: "public_members channel_roles",
+    }),
+  ).toMatchObject({
+    members: "denied",
+    memberRoles: "allowed",
+  });
+  expect(
+    channelManagementAccess(check, {
+      ...room,
+      kind: "P",
+      roles: "private_members",
+    }),
+  ).toMatchObject({
+    members: "allowed",
+    memberRoles: "denied",
+  });
+});
+
 test("restore uses team management separately from channel deletion and the system console", () => {
   const archived = { ...room, roles: "public_editor lead", deleteAt: 1 };
   expect(
@@ -147,6 +185,8 @@ test("missing role evidence remains unknown only for applicable actions", () => 
   expect(channelManagementAccess(check, room)).toEqual({
     createPublic: "unknown",
     createPrivate: "unknown",
+    members: "unknown",
+    memberRoles: "unknown",
     editProperties: "unknown",
     archive: "unknown",
     restore: "denied",

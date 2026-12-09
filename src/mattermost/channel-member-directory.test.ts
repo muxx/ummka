@@ -85,6 +85,21 @@ test("empty search is channel-scoped and does not read memberships", async () =>
     term: "bird",
   });
 });
+
+test("keeps signed federated membership even when the profile has no remote alias", async () => {
+  const { api } = config(
+    [{ ...profile(1), remote_id: id(2) }],
+    [membership(1)],
+  );
+  const { members } = await readChannelMemberDirectory(api, channel, {
+    kind: "page",
+    page: 0,
+  });
+  expect(members[0]?.profile).toMatchObject({
+    isRemote: true,
+    remoteUsername: "",
+  });
+});
 test.each([
   [membership(1), membership(1)],
   [membership(99)],

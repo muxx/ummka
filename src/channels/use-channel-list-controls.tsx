@@ -1,5 +1,10 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import {
+  nearestChannelListItem,
+  revealChannelListItem,
+} from "./ChannelListPosition.tsx";
 import {
   ChannelListStatus,
   channelListCopy,
@@ -16,6 +21,7 @@ export function useChannelListControls<Row>({
   heading,
   search,
   hidden,
+  automatic = true,
   online,
   language,
   copy,
@@ -27,6 +33,7 @@ export function useChannelListControls<Row>({
   heading: RefObject<HTMLHeadingElement | null>;
   search?: RefObject<HTMLInputElement | null>;
   hidden?: boolean;
+  automatic?: boolean;
   online: boolean;
   language: EntryLanguage;
   copy: { more: string; loading: string; denied: string };
@@ -35,7 +42,8 @@ export function useChannelListControls<Row>({
 }) {
   const { state, rows, before, next, acrossBefore, rechecking, readingMore } =
     reading;
-  const { status } = state;
+  const { status, recoveredPrevious } = state;
+  const followedId = state.request.follow?.id;
   const t = channelListCopy[language];
   const loading = online && status === "loading";
   const failed = status === "failed";
@@ -44,20 +52,27 @@ export function useChannelListControls<Row>({
   const above = edge && acrossBefore;
   const enough = status === "ready" && online && !hidden;
   const [retrying, setRetrying] = useState(false);
-  const keepFocus = useRef<number | null>(null);
+  const keepFocus = useRef<{
+    index: number;
+    removal?: { ids: string[]; index: number };
+  } | null>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const headerRetry = useRef<HTMLButtonElement>(null);
   const noticeHeading = useRef<HTMLHeadingElement>(null);
   function more(page: number, button: HTMLButtonElement) {
     if (button === document.activeElement)
-      keepFocus.current = page === before ? 0 : rows.length;
+      keepFocus.current = { index: page === before ? 0 : rows.length };
     reading.more(page);
   }
-  const first = useNextPageButton(enough ? before : null, more, true);
-  const last = useNextPageButton(enough ? next : null, more);
+  const first = useNextPageButton(
+    enough && automatic ? before : null,
+    more,
+    true,
+  );
+  const last = useNextPageButton(enough && automatic ? next : null, more);
   useLayoutEffect(() => {
     if (loading || hidden) return;
-    const index = keepFocus.current;
+    const pending = keepFocus.current;
     keepFocus.current = null;
     const active = document.activeElement;
     if (retrying) setRetrying(false);
@@ -71,7 +86,7 @@ export function useChannelListControls<Row>({
       return;
     }
     if (
-      index === null ||
+      pending === null ||
       (active !== document.body &&
         active !== retryButton.current &&
         active !== headerRetry.current &&
@@ -79,9 +94,40 @@ export function useChannelListControls<Row>({
         active !== last.current)
     )
       return;
-    const cards = scroll.current?.querySelectorAll<HTMLElement>(
+    const pane = scroll.current;
+    const cards = pane?.querySelectorAll<HTMLElement>(
       "[data-channel-list-row]",
     );
+    if (status === "ready" && pane && cards?.length) {
+      const followed = followedId
+        ? Array.from(cards).find(
+            (row) => row.dataset.channelListRow === followedId,
+          )
+        : undefined;
+      if (followed) {
+        const action =
+          followed.querySelector<HTMLButtonElement>(
+            "[data-channel-list-action]",
+          ) ?? followed;
+        action.focus({ preventScroll: true });
+        revealChannelListItem(pane, action);
+        return;
+      }
+      if (pending.removal) {
+        const { ids, index } = pending.removal;
+        const neighbor = nearestChannelListItem(pane, ids, index);
+        if (neighbor) {
+          neighbor.focus({ preventScroll: true });
+          revealChannelListItem(pane, neighbor);
+          return;
+        }
+      }
+      if (recoveredPrevious) {
+        pane.scrollTop = pane.scrollHeight;
+        cards.item(cards.length - 1).focus({ preventScroll: true });
+        return;
+      }
+    }
     const preferred = state.request.kind === "first" ? search?.current : null;
     const target =
       status === "failed"
@@ -89,23 +135,25 @@ export function useChannelListControls<Row>({
           ? headerRetry.current
           : retryButton.current
         : (preferred ??
-          cards?.item(index) ??
+          cards?.item(pending.index) ??
           noticeHeading.current ??
           last.current ??
           cards?.item(cards.length - 1) ??
           heading.current);
     const focusTarget = target?.hasAttribute("data-channel-list-row")
       ? (target.querySelector<HTMLButtonElement>(
-          'button:enabled:not([aria-disabled="true"])',
+          'button:enabled:not([aria-disabled="true"]), input[type="checkbox"]:enabled',
         ) ?? (target.hasAttribute("tabindex") ? target : heading.current))
       : target;
     focusTarget?.focus({ preventScroll: true });
   }, [
     first,
+    followedId,
     heading,
     hidden,
     last,
     loading,
+    recoveredPrevious,
     retrying,
     scroll,
     search,
@@ -118,7 +166,19 @@ export function useChannelListControls<Row>({
   function repeat(button: HTMLButtonElement | null) {
     if (!button || retrying) return;
     button.focus({ preventScroll: true });
-    keepFocus.current = edge && !above ? rows.length : 0;
+    const removalId = state.request.removalId;
+    const cards = removalId
+      ? scroll.current?.querySelectorAll<HTMLElement>("[data-channel-list-row]")
+      : undefined;
+    const ids = Array.from(
+      cards ?? [],
+      (row) => row.dataset.channelListRow ?? "",
+    );
+    const removalIndex = removalId ? ids.indexOf(removalId) : -1;
+    keepFocus.current = {
+      index: edge && !above ? rows.length : 0,
+      removal: removalIndex >= 0 ? { ids, index: removalIndex } : undefined,
+    };
     setRetrying(true);
     reading.retry();
   }
@@ -171,6 +231,7 @@ export function useChannelListControls<Row>({
         aria-busy={waiting || undefined}
         aria-disabled={!enough || waiting || undefined}
         disabled={!enough && !waiting}
+        onKeyDown={(event) => guardButtonActivation(event, !enough || waiting)}
         onClick={(event) => {
           if (enough && page !== null) more(page, event.currentTarget);
         }}
@@ -196,6 +257,7 @@ export function useChannelListControls<Row>({
             type="button"
             aria-busy={retrying || undefined}
             aria-disabled={retrying || undefined}
+            onKeyDown={(event) => guardButtonActivation(event, retrying)}
             onClick={() => repeat(headerRetry.current)}
           >
             {retrying ? t.retrying : t.retry}

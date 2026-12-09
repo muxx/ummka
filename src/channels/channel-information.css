@@ -180,3 +180,51 @@ button.channel-member-row {
   height: 44px;
   margin: 0;
 }
+
+.channel-member-management {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px 0;
+}
+
+.channel-member-management > button {
+  min-height: 32px;
+  padding-inline: 12px;
+  border: 1px solid var(--strong-divider);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--canvas);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.channel-member-management > button:enabled:hover {
+  background: var(--row-hover);
+}
+
+.channel-member-list > .channel-member-managed-row {
+  display: flex;
+  align-items: center;
+}
+
+.channel-member-action {
+  flex: none;
+  margin-inline-end: 8px;
+}
+
+.channel-members-panel[data-mobile]
+  :is(.channel-member-management > button, .channel-member-action) {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+@media (max-width: 740px) {
+  .channel-member-management {
+    flex-direction: column;
+  }
+  .channel-member-management > button,
+  .channel-member-action {
+    min-height: 44px;
+  }
+}

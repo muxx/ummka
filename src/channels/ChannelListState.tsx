@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import "./channel-list-state.css";
@@ -84,6 +85,9 @@ export function ChannelListStatus({
                   ref={retry.button}
                   aria-busy={retry.running || undefined}
                   aria-disabled={retry.running || undefined}
+                  onKeyDown={(event) =>
+                    guardButtonActivation(event, retry.running)
+                  }
                   onClick={() => {
                     if (!retry.running) retry.read();
                   }}

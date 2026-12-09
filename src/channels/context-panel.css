@@ -68,7 +68,8 @@
   overflow-wrap: anywhere;
 }
 .context-panel-header__status > button {
-  position: relative;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -102,14 +103,6 @@
   }
   .context-panel-header__actions {
     display: none;
-  }
-  .context-panel-header__status > button::before {
-    content: "";
-    position: absolute;
-    inset-inline: 0;
-    inset-block-end: -4px;
-    min-inline-size: 44px;
-    block-size: max(44px, 100%);
   }
 }
 
