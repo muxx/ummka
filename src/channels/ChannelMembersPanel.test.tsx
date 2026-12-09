@@ -849,72 +849,85 @@ test("closing an unconfirmed removal refreshes the signed roster without another
   expect(members).toHaveBeenCalledTimes(1);
 });
 
-test("focuses the last row of the previous page when a removal empties a deep window", async () => {
-  const { props, read } = setup();
-  const { api, members } = management();
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  const saved = new Map([
-    [
-      props.channelId,
-      {
-        query: "",
-        pages: [{ page: 2, rows: [ada], next: null }],
-        place: { ids: [ada.profile.id], index: 0, offset: 0, visible: 1 },
+test.each(["direct", "retry"] as const)(
+  "focuses the last row of the previous page when a removal empties a deep window (%s)",
+  async (path) => {
+    const { props, read } = setup();
+    const { api, members } = management();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
       },
-    ],
-  ]);
-  let previousPage: ((page: Page) => void) | undefined;
-  read
-    .mockResolvedValueOnce({ members: [ada], nextPage: null })
-    .mockResolvedValueOnce({ members: [], nextPage: null })
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          previousPage = resolve;
-        }),
     );
-  members.mockResolvedValue({ kind: "unconfirmed" });
-  render(<ChannelMembersPanel {...props} history={saved} management={api} />);
-  await screen.findByText("@ada");
-  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
-  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Actions for ada Example" }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Remove from channel" }));
-  const confirmation = within(
-    await screen.findByRole("dialog", { name: "Remove from channel?" }),
-  );
-  fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
-  await confirmation.findByText(/The result is unconfirmed/);
-  fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(previousPage).toBeDefined());
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Actions for ada Example" }),
-  );
-  const eve = member("eve");
-  await act(async () => previousPage?.({ members: [lin, eve], nextPage: 2 }));
-  expect(document.activeElement).toBe(
-    (await screen.findByText("@eve")).closest("li"),
-  );
-  expect(read.mock.calls.map(([, query]) => query)).toEqual([
-    { kind: "page", page: 2 },
-    { kind: "page", page: 2 },
-    { kind: "page", page: 1 },
-  ]);
-  const earlier = screen.getByRole("button", { name: "Show more members" });
-  expect(
-    earlier.compareDocumentPosition(screen.getByText("@eve")) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  expect(members).toHaveBeenCalledTimes(1);
-});
+    const saved = new Map([
+      [
+        props.channelId,
+        {
+          query: "",
+          pages: [{ page: 2, rows: [ada], next: null }],
+          place: { ids: [ada.profile.id], index: 0, offset: 0, visible: 1 },
+        },
+      ],
+    ]);
+    let previousPage: ((page: Page) => void) | undefined;
+    read.mockResolvedValueOnce({ members: [ada], nextPage: null });
+    if (path === "retry") read.mockRejectedValueOnce(new Error("offline"));
+    read
+      .mockResolvedValueOnce({ members: [], nextPage: null })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            previousPage = resolve;
+          }),
+      );
+    members.mockResolvedValue({ kind: "unconfirmed" });
+    render(<ChannelMembersPanel {...props} history={saved} management={api} />);
+    await screen.findByText("@ada");
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for ada Example" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove from channel" }),
+    );
+    const confirmation = within(
+      await screen.findByRole("dialog", { name: "Remove from channel?" }),
+    );
+    fireEvent.click(confirmation.getByRole("button", { name: "Remove" }));
+    await confirmation.findByText(/The result is unconfirmed/);
+    fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+    if (path === "retry") {
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      fireEvent.click(retry);
+      expect(document.activeElement).toBe(retry);
+    } else {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Actions for ada Example" }),
+      );
+    }
+    await waitFor(() => expect(previousPage).toBeDefined());
+    const eve = member("eve");
+    await act(async () => previousPage?.({ members: [lin, eve], nextPage: 2 }));
+    expect(document.activeElement).toBe(
+      (await screen.findByText("@eve")).closest("li"),
+    );
+    expect(read.mock.calls.map(([, query]) => query)).toEqual([
+      { kind: "page", page: 2 },
+      { kind: "page", page: 2 },
+      ...(path === "retry" ? [{ kind: "page", page: 2 }] : []),
+      { kind: "page", page: 1 },
+    ]);
+    const earlier = screen.getByRole("button", { name: "Show more members" });
+    expect(
+      earlier.compareDocumentPosition(screen.getByText("@eve")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(members).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("keeps a federated member visible without offering roster actions", async () => {
   const { props, read } = setup();

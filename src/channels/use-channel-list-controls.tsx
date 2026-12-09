@@ -38,7 +38,7 @@ export function useChannelListControls<Row>({
 }) {
   const { state, rows, before, next, acrossBefore, rechecking, readingMore } =
     reading;
-  const { status } = state;
+  const { status, recoveredPrevious } = state;
   const t = channelListCopy[language];
   const loading = online && status === "loading";
   const failed = status === "failed";
@@ -89,6 +89,16 @@ export function useChannelListControls<Row>({
     const cards = scroll.current?.querySelectorAll<HTMLElement>(
       "[data-channel-list-row]",
     );
+    if (
+      status === "ready" &&
+      recoveredPrevious &&
+      cards?.length &&
+      scroll.current
+    ) {
+      scroll.current.scrollTop = scroll.current.scrollHeight;
+      cards.item(cards.length - 1).focus({ preventScroll: true });
+      return;
+    }
     const preferred = state.request.kind === "first" ? search?.current : null;
     const target =
       status === "failed"
@@ -113,6 +123,7 @@ export function useChannelListControls<Row>({
     hidden,
     last,
     loading,
+    recoveredPrevious,
     retrying,
     scroll,
     search,

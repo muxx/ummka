@@ -133,10 +133,10 @@
   line-height: 1.15;
   cursor: pointer;
 }
-.recipient-picker__row:hover:not(:has([aria-disabled="true"])) {
+.recipient-picker__row:hover:not(:has(:disabled, [aria-disabled="true"])) {
   background: var(--row-hover);
 }
-.recipient-picker__row:has([aria-disabled="true"]) {
+.recipient-picker__row:has(:disabled, [aria-disabled="true"]) {
   cursor: default;
 }
 .recipient-picker__row > input {
