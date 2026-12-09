@@ -70,7 +70,7 @@ impl From<TransportError> for CardImageDeliveryError {
 
 enum Target {
     File(Request),
-    Plugin(Url),
+    Plugin { url: Url, requires_proxy: bool },
     External(Url),
 }
 
@@ -189,17 +189,28 @@ fn local_target(
         && unambiguous_image_path(source)
         && wrapper.is_none_or(unambiguous_image_path)
     {
-        Ok(Target::Plugin(url))
+        Ok(Target::Plugin {
+            url,
+            requires_proxy: false,
+        })
     } else {
         Err(CardImageDeliveryError::InvalidSource)
     }
 }
 
+fn is_path_only(raw: &str) -> bool {
+    !raw.starts_with('/')
+        && !raw
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .contains(':')
+}
+
 fn image_url(base: &Url, raw: &str, from_proxy: bool) -> Result<Url, CardImageDeliveryError> {
-    let first_segment = raw.split(['/', '?', '#']).next().unwrap_or_default();
     let url = if raw.starts_with('/') {
         base.join(raw)
-    } else if from_proxy && !first_segment.contains(':') {
+    } else if from_proxy && is_path_only(raw) {
         // Mattermost resolves a path-only proxy argument from its origin.
         base.join("/").and_then(|origin| origin.join(raw))
     } else {
@@ -213,7 +224,18 @@ fn image_url(base: &Url, raw: &str, from_proxy: bool) -> Result<Url, CardImageDe
 
 fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryError> {
     use CardImageDeliveryError::InvalidSource;
-    let url = image_url(base, raw, false)?;
+    let bare = is_path_only(raw);
+    let url = image_url(base, raw, bare)?;
+    if bare {
+        return if plugin_image(base, &url) && unambiguous_image_path(raw) {
+            Ok(Target::Plugin {
+                url,
+                requires_proxy: true,
+            })
+        } else {
+            Err(InvalidSource)
+        };
+    }
     if url.origin() != base.origin() {
         return Ok(Target::External(url));
     }
@@ -452,7 +474,15 @@ impl RestConnection {
     ) -> Result<DeliveredImage, CardImageDeliveryError> {
         let (mut request, plugin) = match target {
             Target::File(request) => (request, false),
-            Target::Plugin(url) => (Request::new(Method::GET, url), true),
+            Target::Plugin {
+                url,
+                requires_proxy,
+            } => {
+                if requires_proxy && !self.card_image_proxy_enabled().await? {
+                    return Err(CardImageDeliveryError::InvalidSource);
+                }
+                (Request::new(Method::GET, url), true)
+            }
             Target::External(url) => return anonymous_image(url, anonymous, cache).await,
         };
         let account = self

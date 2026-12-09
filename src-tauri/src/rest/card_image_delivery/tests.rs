@@ -58,7 +58,7 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
         relative.query_pairs_mut().append_pair("url", path);
         for raw in [path, url.as_str(), wrapped.as_str(), relative.as_str()] {
             assert!(
-                matches!(selected_target(&base, raw), Ok(Target::Plugin(selected)) if selected == url)
+                matches!(selected_target(&base, raw), Ok(Target::Plugin { url: selected, requires_proxy: false }) if selected == url)
             );
         }
     }
@@ -71,19 +71,28 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
         .join("/workspace/plugins/other-plugin/board?size=small")
         .unwrap();
     assert!(
-        matches!(selected_target(&base, path_relative.as_str()), Ok(Target::Plugin(selected)) if selected == expected)
+        matches!(selected_target(&base, path_relative.as_str()), Ok(Target::Plugin { url: selected, requires_proxy: false }) if selected == expected)
     );
 
     let escaped_proxy = path_relative
         .as_str()
         .replace("/workspace/api/v4/image", "/%77orkspace/api/v4/%69mage");
     assert!(
-        matches!(selected_target(&base, &escaped_proxy), Ok(Target::Plugin(selected)) if selected == expected)
+        matches!(selected_target(&base, &escaped_proxy), Ok(Target::Plugin { url: selected, requires_proxy: false }) if selected == expected)
     );
     let escaped_mount = Url::parse("https://chat.example.test/%77orkspace/").unwrap();
     assert!(
-        matches!(selected_target(&escaped_mount, expected.as_str()), Ok(Target::Plugin(selected)) if selected == expected)
+        matches!(selected_target(&escaped_mount, expected.as_str()), Ok(Target::Plugin { url: selected, requires_proxy: false }) if selected == expected)
     );
+
+    assert!(matches!(
+        selected_target(&base, "workspace/plugins/other-plugin/board?size=small"),
+        Ok(Target::Plugin { url: selected, requires_proxy: true }) if selected == expected
+    ));
+    assert!(matches!(
+        selected_target(&base, "plugins/other-plugin/board"),
+        Err(CardImageDeliveryError::InvalidSource)
+    ));
 
     let image = "/workspace/plugins/other-plugin/images/chart";
     for raw in [
