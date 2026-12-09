@@ -24,6 +24,8 @@ pub enum CredentialError {
         #[serde(skip)]
         generation: [u8; 16],
     },
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    ResetIncomplete,
     SessionUnavailable,
 }
 
@@ -38,6 +40,10 @@ impl fmt::Display for CredentialError {
                 "The saved login for this account's local history is missing"
             }
             Self::HistoryStorageUnavailable => "Local history storage is unavailable",
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::ResetIncomplete => {
+                "Local history cleanup or credential publication did not finish"
+            }
             Self::SessionUnavailable => "The Mattermost account session is unavailable",
             Self::StorageUnavailable => "The platform credential store is unavailable",
         })
@@ -90,6 +96,8 @@ impl From<CredentialError> for crate::rest::TransportError {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             CredentialError::MissingHistoryCredential { .. } => Self::HistoryStorageUnavailable,
             CredentialError::HistoryStorageUnavailable => Self::HistoryStorageUnavailable,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            CredentialError::ResetIncomplete => Self::HistoryStorageUnavailable,
             CredentialError::SessionUnavailable => Self::SessionUnavailable,
             CredentialError::StorageUnavailable => Self::CredentialStorageUnavailable,
         }
@@ -207,6 +215,49 @@ fn single_account(mut ids: Vec<String>) -> Result<Option<String>, CredentialErro
     Ok(ids.pop())
 }
 
+#[derive(Clone, Copy)]
+pub enum LoginHistory {
+    Keep,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Reset([u8; 16]),
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl LoginHistory {
+    // The writer stays held from observation through cleanup and publication of the new login.
+    pub(crate) fn check(
+        self,
+        observed: Result<bool, CredentialError>,
+    ) -> Result<bool, CredentialError> {
+        match (self, observed) {
+            (Self::Keep, result) => result,
+            (
+                Self::Reset(expected),
+                Err(CredentialError::MissingHistoryCredential { generation }),
+            ) if generation == expected => Ok(false),
+            (Self::Reset(_), Ok(_) | Err(CredentialError::MissingHistoryCredential { .. })) => {
+                Err(CredentialError::SessionUnavailable)
+            }
+            (Self::Reset(_), Err(error)) => Err(error),
+        }
+    }
+
+    fn publish<T>(
+        self,
+        root: &std::path::Path,
+        cache: &std::path::Path,
+        account: &Account,
+        save: impl FnOnce() -> Result<T, CredentialError>,
+    ) -> Result<T, CredentialError> {
+        match self {
+            Self::Keep => save(),
+            Self::Reset(_) => files::remove(root, cache, account)
+                .and_then(|()| save())
+                .map_err(|_| CredentialError::ResetIncomplete),
+        }
+    }
+}
+
 /// Native, per-account credential storage. Call these blocking operations off the UI thread.
 pub trait CredentialStore {
     /// Atomically refuse a different user at the same installation, or persist this login. Return the local history generation when bound.
@@ -214,6 +265,14 @@ pub trait CredentialStore {
         &self,
         account: &Account,
         token: &SessionToken,
+    ) -> Result<Option<[u8; 16]>, CredentialError> {
+        self.persist(account, token, LoginHistory::Keep)
+    }
+    fn persist(
+        &self,
+        account: &Account,
+        token: &SessionToken,
+        history: LoginHistory,
     ) -> Result<Option<[u8; 16]>, CredentialError>;
     fn open_history(
         &self,

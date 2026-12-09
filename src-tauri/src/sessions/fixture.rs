@@ -59,7 +59,15 @@ impl CredentialStore for Arc<TestVault> {
         }
         Ok(existing)
     }
-    fn save(&self, a: &Account, t: &SessionToken) -> Result<Option<[u8; 16]>, CredentialError> {
+    fn persist(
+        &self,
+        a: &Account,
+        t: &SessionToken,
+        history: crate::credentials::LoginHistory,
+    ) -> Result<Option<[u8; 16]>, CredentialError> {
+        if !matches!(history, crate::credentials::LoginHistory::Keep) {
+            return Err(CredentialError::SessionUnavailable);
+        }
         self.saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if let Some((started, release)) = self.save_gate.lock().unwrap().take() {
             started.send(()).unwrap();

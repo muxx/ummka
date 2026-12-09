@@ -449,3 +449,30 @@
 .entry-session-actions .entry-primary {
   width: auto;
 }
+
+.entry-reset-copy {
+  margin-block: 8px 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+.entry-reset-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+.entry-reset-actions .entry-primary {
+  width: auto;
+  font-weight: inherit;
+  background: var(--danger-fill);
+  color: var(--on-danger);
+}
+.entry-reset-actions .entry-primary:hover:not([aria-disabled="true"]) {
+  background: var(--danger-fill);
+  filter: brightness(0.94);
+}
+@media (max-width: 480px) {
+  .entry-reset-actions {
+    flex-direction: column;
+  }
+}

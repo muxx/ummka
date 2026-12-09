@@ -15,6 +15,15 @@ export const sessionText = {
     storage: "Couldn’t read or save this device’s account data.",
     retry: "Try again",
     waiting: "Continue in your browser",
+    resetVerify:
+      "Couldn’t verify this sign-in with Mattermost. Local history was kept. Sign in again.",
+    resetLocked:
+      "Local history was kept. Unlock the system password store and sign in again.",
+    resetStorage: "Couldn’t check your local history. Your data was kept.",
+    resetCleanup:
+      "Couldn’t finish the reset. Local drafts and downloaded attachments may already have been deleted. Sign in again.",
+    resetRevoke:
+      "Mattermost hasn’t confirmed that the temporary session was closed.",
     cancel: "Cancel sign-in",
     cancelling: "Finishing sign-in…",
     unsupported: "This device has no browser that supports secure sign-in.",
@@ -34,6 +43,14 @@ export const sessionText = {
       "Не удалось прочитать или сохранить данные аккаунта на устройстве.",
     retry: "Повторить",
     waiting: "Продолжите вход в браузере",
+    resetVerify:
+      "Не удалось проверить вход на сервере. Локальная история сохранена. Войдите снова.",
+    resetLocked:
+      "Локальная история сохранена. Разблокируйте системное хранилище паролей и войдите снова.",
+    resetStorage: "Не удалось проверить локальную историю. Данные сохранены.",
+    resetCleanup:
+      "Не удалось завершить очистку. Локальные черновики и скачанные вложения уже могли удалиться. Войдите снова.",
+    resetRevoke: "Сервер не подтвердил завершение временного сеанса.",
     cancel: "Отменить вход",
     cancelling: "Завершаем вход…",
     unsupported: "На устройстве нет браузера с поддержкой защищённого входа.",

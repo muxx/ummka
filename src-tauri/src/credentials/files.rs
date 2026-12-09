@@ -45,6 +45,28 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn reports_incomplete_reset_if_publishing_the_credential_fails_after_purge() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let id = "abcdefghijklmnopqrstuvwxyz";
+        let account = Account::new("https://chat.example.test", id).unwrap();
+        let mut history =
+            AccountHistory::open_with_cache(root.path(), cache.path(), &account).unwrap();
+        history.save_draft(id, None, None, "local only").unwrap();
+        let result = super::super::LoginHistory::Reset([1; 16]).publish(
+            root.path(),
+            cache.path(),
+            &account,
+            || Err::<(), _>(CredentialError::StorageUnavailable),
+        );
+        assert_eq!(result, Err(CredentialError::ResetIncomplete));
+        assert_eq!(
+            history.read_draft(id, None),
+            Err(crate::history::HistoryError::StaleOwner)
+        );
+    }
+
+    #[test]
     fn only_a_renewal_keeps_ready_files_and_a_rejected_login_leaves_them_alone() {
         let root = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();

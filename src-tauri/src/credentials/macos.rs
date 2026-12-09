@@ -132,37 +132,41 @@ impl MacCredentialStore {
 }
 
 impl CredentialStore for MacCredentialStore {
-    fn save(
+    fn persist(
         &self,
         account: &Account,
         token: &SessionToken,
+        history: super::LoginHistory,
     ) -> Result<Option<[u8; 16]>, CredentialError> {
         let _guard = super::desktop_write_guard(&self.writer)?;
         let root = self.private_root()?;
-        let present = super::has_login_for_save(
+        let observed = super::has_login_for_save(
             root,
             account,
             || self.account_ids(account.installation()),
             || self.ensure_unlocked(),
-        )?;
-        super::files::prepare_login(root, &self.cache, account, present)?;
-        let service = self.service(account.installation());
-        match self
-            .keychain
-            .add_generic_password(&service, account.user_id(), token.secret())
-        {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == errSecDuplicateItem => {
-                let (_, mut item) = self
-                    .keychain
-                    .find_generic_password(&service, account.user_id())
-                    .map_err(|_| CredentialError::StorageUnavailable)?;
-                item.set_password(token.secret())
-                    .map_err(|_| CredentialError::StorageUnavailable)
-            }
-            Err(_) => Err(CredentialError::StorageUnavailable),
-        }?;
-        Ok(None)
+        );
+        let present = history.check(observed)?;
+        history.publish(root, &self.cache, account, || {
+            super::files::prepare_login(root, &self.cache, account, present)?;
+            let service = self.service(account.installation());
+            match self
+                .keychain
+                .add_generic_password(&service, account.user_id(), token.secret())
+            {
+                Ok(()) => Ok(()),
+                Err(e) if e.code() == errSecDuplicateItem => {
+                    let (_, mut item) = self
+                        .keychain
+                        .find_generic_password(&service, account.user_id())
+                        .map_err(|_| CredentialError::StorageUnavailable)?;
+                    item.set_password(token.secret())
+                        .map_err(|_| CredentialError::StorageUnavailable)
+                }
+                Err(_) => Err(CredentialError::StorageUnavailable),
+            }?;
+            Ok(None)
+        })
     }
 
     fn open_history(

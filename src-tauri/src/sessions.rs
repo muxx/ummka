@@ -234,11 +234,11 @@ impl AccountSessions {
         }))
     }
 
-    async fn change<T: Send + 'static>(
+    async fn change<T: Send + 'static, E: From<CredentialError> + Send + 'static>(
         &self,
         installation: String,
-        action: impl FnOnce(&SessionState) -> Result<T, TransportError> + Send + 'static,
-    ) -> Result<T, TransportError> {
+        action: impl FnOnce(&SessionState) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E> {
         let state = self.0.clone();
         // Dropping the IPC waiter cannot interrupt a committed change before retirement.
         tauri::async_runtime::spawn_blocking(move || {
@@ -247,7 +247,7 @@ impl AccountSessions {
             action(&state)
         })
         .await
-        .map_err(|_| TransportError::CredentialStorageUnavailable)?
+        .map_err(|_| CredentialError::StorageUnavailable)?
     }
 
     /// Accept only the result of a verified native login. No renderer command takes a token.
@@ -257,18 +257,24 @@ impl AccountSessions {
         user_id: &str,
         raw: &str,
     ) -> Result<(), TransportError> {
-        self.activate_verified(Account::new(base, user_id)?, SessionToken::new(raw)?)
-            .await
+        self.activate_verified(
+            Account::new(base, user_id)?,
+            SessionToken::new(raw)?,
+            crate::credentials::LoginHistory::Keep,
+        )
+        .await
+        .map_err(Into::into)
     }
 
     pub(crate) async fn activate_verified(
         &self,
         account: Account,
-        token: SessionToken,
-    ) -> Result<(), TransportError> {
+        mut token: SessionToken,
+        history: crate::credentials::LoginHistory,
+    ) -> Result<(), CredentialError> {
         self.change(account.installation().to_owned(), move |state| {
-            let mut token = token;
-            token.history_generation = (state.open_store)()?.save(&account, &token)?;
+            let store = (state.open_store)()?;
+            token.history_generation = store.persist(&account, &token, history)?;
             let next = AccountSession::new(account.clone(), token);
             state.replace(account, Some(next));
             Ok(())

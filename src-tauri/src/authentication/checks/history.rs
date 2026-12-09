@@ -6,6 +6,8 @@ use crate::sessions::AccountSessions;
 use std::path::Path;
 
 mod originals;
+#[cfg(target_os = "macos")]
+mod reset;
 
 const USER: &str = "Abc01234567890123456789012";
 
@@ -238,6 +240,10 @@ pub(super) async fn check(
         Err(HistoryError::StaleOwner)
     );
     assert!(second.account_ids(&client.base).await?.is_empty());
+    #[cfg(target_os = "macos")]
+    reset::check(client, &root)
+        .await
+        .map_err(|error| format!("desktop history reset: {error}"))?;
     originals::check(client, base, &root).await?;
     crate::realtime::checks::posted_delivery(&client.http, &first, base).await
 }

@@ -26,6 +26,11 @@ export async function handleAuth(
           "history-a",
           "form-mfa",
           "browser-ten",
+          "reset-cancel",
+          "reset-confirm",
+          "reset-locked",
+          "reset-expired",
+          "reset-stale",
           "browser-expired",
           "browser-invalid",
           "browser-not-saved",
@@ -33,7 +38,10 @@ export async function handleAuth(
         ].some((name) => auth === `Bearer fixture-grant-${name}`),
     );
     visits.push(`me-${auth.slice("Bearer fixture-grant-".length)}`);
-    if (auth === "Bearer fixture-grant-browser-expired") {
+    if (
+      auth === "Bearer fixture-grant-browser-expired" ||
+      auth === "Bearer fixture-grant-reset-expired"
+    ) {
       response.writeHead(401, { "Content-Type": "application/json" }).end(
         JSON.stringify({
           id: "sign_in.expired",
@@ -168,7 +176,7 @@ export async function handleAuth(
   }
 }
 
-export function checkAuthVisits(visits: string[]) {
+export function checkAuthVisits(visits: string[], android: boolean) {
   assert.deepEqual(visits, [
     "login-ordinary",
     "logout-ordinary",
@@ -261,5 +269,22 @@ export function checkAuthVisits(visits: string[]) {
     "logout-history-unreadable",
     "login-history-final",
     "logout-history-final",
+    ...(android
+      ? []
+      : [
+          "me-reset-cancel",
+          "logout-reset-cancel",
+          "login-reset-locked",
+          "me-reset-locked",
+          "logout-reset-locked",
+          "login-reset-expired",
+          "me-reset-expired",
+          "logout-reset-expired",
+          "me-reset-stale",
+          "me-reset-confirm",
+          "me-reset-confirm",
+          "me-reset-stale",
+          "logout-reset-stale",
+        ]),
   ]);
 }

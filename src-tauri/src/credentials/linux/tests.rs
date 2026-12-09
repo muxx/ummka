@@ -94,6 +94,67 @@ fn saved_session_process() {
             assert_eq!(sessions.current_account_id(BASE).await.unwrap(), None);
             assert!(sessions.restore(PEER, USER).await.is_ok());
         }),
+        "confirmed-history-reset" => {
+            use crate::credentials::LoginHistory;
+            use crate::history::originals::OriginalStart;
+            use std::os::unix::fs::MetadataExt;
+            let store = store();
+            let account = Account::new("https://chat.example.test/reset", USER).unwrap();
+            let generation = store.save(&account, &token("old")).unwrap().unwrap();
+            let mut history = store
+                .open_history(&account, &store.read(&account).unwrap().unwrap())
+                .unwrap();
+            history
+                .save_draft(USER, None, None, "keep unless confirmed")
+                .unwrap();
+            let OriginalStart::Write(attempt, file) = history.start_original(USER).unwrap() else {
+                panic!("unexpected cached original")
+            };
+            drop(file);
+            let original = history.publish_original(attempt, || Ok(())).unwrap();
+            store
+                .keyring
+                .item(&account)
+                .unwrap()
+                .unwrap()
+                .delete()
+                .unwrap();
+            let mut wrong = generation;
+            wrong[0] ^= 1;
+            assert_eq!(
+                store.persist(&account, &token("stale"), LoginHistory::Reset(wrong)),
+                Err(CredentialError::SessionUnavailable)
+            );
+            assert_eq!(original.metadata().unwrap().nlink(), 1);
+            assert_eq!(
+                history.read_draft(USER, None).unwrap().message,
+                "keep unless confirmed"
+            );
+            let next = store
+                .persist(
+                    &account,
+                    &token("verified"),
+                    LoginHistory::Reset(generation),
+                )
+                .unwrap()
+                .unwrap();
+            assert_ne!(next, generation);
+            assert_eq!(original.metadata().unwrap().nlink(), 0);
+            let saved = store.read(&account).unwrap().unwrap();
+            assert_eq!(saved.secret(), b"verified");
+            let mut fresh = store.open_history(&account, &saved).unwrap();
+            assert!(fresh.read_draft(USER, None).unwrap().message.is_empty());
+            fresh.save_draft(USER, None, None, "new draft").unwrap();
+            assert_eq!(
+                store.persist(
+                    &account,
+                    &token("duplicate"),
+                    LoginHistory::Reset(generation)
+                ),
+                Err(CredentialError::SessionUnavailable)
+            );
+            assert_eq!(fresh.read_draft(USER, None).unwrap().message, "new draft");
+        }
         "fresh-after-removal" => tauri::async_runtime::block_on(async {
             assert!(matches!(
                 sessions.activate(BASE, USER, "same-owner").await,
@@ -168,13 +229,20 @@ fn saved_session_process() {
             let base = std::env::var("UMMKA_KEYRING_TEST_BASE").unwrap();
             let account = Account::new(&base, USER).unwrap();
             store
-                .save_login(&account, |destination, generation| {
-                    store
-                        .keyring
-                        .save(destination, &account, &token("interrupted"), generation)?;
-                    // Stop after Secret Service accepted the write but before SQLite committed.
-                    std::process::exit(78);
-                })
+                .save_login(
+                    &account,
+                    crate::credentials::LoginHistory::Keep,
+                    |destination, generation| {
+                        store.keyring.save(
+                            destination,
+                            &account,
+                            &token("interrupted"),
+                            generation,
+                        )?;
+                        // Stop after Secret Service accepted the write but before SQLite committed.
+                        std::process::exit(78);
+                    },
+                )
                 .unwrap();
             panic!("interrupted login returned");
         }
@@ -409,30 +477,34 @@ fn saved_session_process() {
             };
             file.write_all(b"original in progress").unwrap();
             drop(file);
-            let failed = store.save_login(&account, |destination, generation| {
-                assert_ne!(Some(generation), current.history_generation);
-                let result = std::process::Command::new("gdbus")
-                    .args([
-                        "call",
-                        "--session",
-                        "--dest",
-                        "org.freedesktop.secrets",
-                        "--object-path",
-                        "/org/freedesktop/secrets",
-                        "--method",
-                        "org.freedesktop.Secret.Service.Lock",
-                        "['/org/freedesktop/secrets/aliases/default']",
-                    ])
-                    .output()
-                    .unwrap();
-                assert!(result.status.success());
-                store.keyring.save(
-                    destination,
-                    &account,
-                    &token("rejected-renewal"),
-                    generation,
-                )
-            });
+            let failed = store.save_login(
+                &account,
+                crate::credentials::LoginHistory::Keep,
+                |destination, generation| {
+                    assert_ne!(Some(generation), current.history_generation);
+                    let result = std::process::Command::new("gdbus")
+                        .args([
+                            "call",
+                            "--session",
+                            "--dest",
+                            "org.freedesktop.secrets",
+                            "--object-path",
+                            "/org/freedesktop/secrets",
+                            "--method",
+                            "org.freedesktop.Secret.Service.Lock",
+                            "['/org/freedesktop/secrets/aliases/default']",
+                        ])
+                        .output()
+                        .unwrap();
+                    assert!(result.status.success());
+                    store.keyring.save(
+                        destination,
+                        &account,
+                        &token("rejected-renewal"),
+                        generation,
+                    )
+                },
+            );
             assert_eq!(failed, Err(CredentialError::StorageUnavailable));
             history.publish_original(attempt, || Ok(())).unwrap();
             let mut original = Vec::new();

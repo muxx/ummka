@@ -17,6 +17,8 @@ pub enum SignInError {
         cause: TransportError,
         revocation: Revocation,
     },
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    ResetRequired(std::sync::Arc<super::history_reset::PendingReset>),
     Interrupted,
 }
 
@@ -33,6 +35,8 @@ impl fmt::Display for SignInError {
                     }
                 })
             }
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::ResetRequired(_) => f.write_str("Local history reset requires confirmation"),
             Self::Interrupted => f.write_str("Native sign-in was interrupted"),
         }
     }
@@ -67,16 +71,35 @@ impl NativeAuthentication {
         sessions: &AccountSessions,
         grant: LoginGrant,
     ) -> Result<Account, SignInError> {
-        if let Err(cause) = sessions
-            .activate_verified(grant.account.clone(), grant.token.clone())
-            .await
+        let saved = sessions
+            .activate_verified(
+                grant.account.clone(),
+                grant.token.clone(),
+                crate::credentials::LoginHistory::Keep,
+            )
+            .await;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Err(crate::credentials::CredentialError::MissingHistoryCredential { generation }) =
+            saved
         {
-            let revocation = match self.logout(&grant).await {
-                Ok(()) => Revocation::Confirmed,
-                Err(_) => Revocation::Unconfirmed,
-            };
-            return Err(SignInError::NotSaved { cause, revocation });
+            return Err(SignInError::ResetRequired(
+                super::history_reset::PendingReset::new(self.clone(), grant, generation),
+            ));
+        }
+        let result = saved.map_err(Into::into);
+        if let Err(cause) = result {
+            return Err(SignInError::NotSaved {
+                cause,
+                revocation: self.revoke(&grant).await,
+            });
         }
         Ok(grant.account)
+    }
+
+    pub(super) async fn revoke(&self, grant: &LoginGrant) -> Revocation {
+        match self.logout(grant).await {
+            Ok(()) => Revocation::Confirmed,
+            Err(_) => Revocation::Unconfirmed,
+        }
     }
 }

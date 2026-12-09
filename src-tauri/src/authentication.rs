@@ -16,6 +16,8 @@ pub mod browser;
 #[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
 pub(crate) mod checks;
 pub mod form;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod history_reset;
 mod sign_in;
 mod sign_out;
 pub mod system_browser;
@@ -52,6 +54,8 @@ impl From<TransportError> for AuthError {
 }
 
 pub struct LoginGrant {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    username: Option<String>,
     account: Account,
     token: SessionToken,
 }
@@ -159,12 +163,19 @@ impl NativeAuthentication {
         #[derive(Deserialize)]
         struct Identity {
             id: String,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            username: Option<String>,
         }
 
         let identity: Identity = body(response).await?;
         let account =
             Account::new(&self.base, &identity.id).map_err(|_| AuthError::InvalidResponse)?;
-        Ok(LoginGrant { account, token })
+        Ok(LoginGrant {
+            account,
+            token,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            username: identity.username,
+        })
     }
 
     pub async fn logout(&self, grant: &LoginGrant) -> Result<(), AuthError> {
