@@ -1047,7 +1047,36 @@ async function checkComposerTyping(
     try {
       await control("typing-replay-prepare");
       await control("typing-replay-held");
-      await messageArrived("Reply replayed before the typing-policy update");
+      try {
+        await messageArrived("Reply replayed before the typing-policy update");
+      } catch (error) {
+        const post = await account.readSavedPost(
+          channelId,
+          "typingreply".padEnd(26, "0"),
+        );
+        const thread = await account.readThreadWindow({
+          teamId: "t".repeat(26),
+          channelId,
+          rootId: "typingroot".padEnd(26, "0"),
+          collapsedThreads: true,
+          position: { kind: "latest" },
+          limit: 10,
+        });
+        throw Error(
+          "Replayed typing reply did not appear before pong: " +
+            JSON.stringify({
+              saved: post?.message,
+              thread:
+                thread.kind === "ready"
+                  ? thread.replies.map((r) => r.message)
+                  : thread.kind,
+              pane: inspectThreadPane(
+                document.querySelector(".channels-thread"),
+              ),
+            }),
+          { cause: error },
+        );
+      }
       await audienceIs(undefined, "during a same-queue replay before its pong");
       await waitFor(() => {
         const status = replayAudience.snapshot().status;

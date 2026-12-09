@@ -1220,18 +1220,18 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       } else if (op === "delete-root") {
         const post = rows.get(one);
         assert(post && !pendingRootDeletion);
-        // Focus is tested on the signed deletion path. An overlapping exact
-        // HTTP 404 would instead retire the editor as unavailable.
+        // A new channel or thread page must already omit the deleted bodies.
+        // Release a concurrent exact refusal only after the editor has seen
+        // the signed deletion, so the two transitions are tested in order.
         pendingRootDeletion = true;
+        remove(post);
+        for (const child of rows.values()) {
+          if (child.root_id === one) remove(child);
+        }
         emit("post_deleted", post);
       } else if (op === "root-deletion-observed") {
-        const post = rows.get(one);
-        assert(post && pendingRootDeletion);
+        assert(pendingRootDeletion);
         pendingRootDeletion = false;
-        remove(post);
-        for (const reply of rows.values()) {
-          if (reply.root_id === one) remove(reply);
-        }
       } else if (op === "delete-reply" || op === "delete-second") {
         const id = op === "delete-reply" ? reply : two;
         const post = rows.get(id);
@@ -1599,6 +1599,15 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         if (separateLatest && !cursor && !q.has("since"))
           page.prev_post_id = "m".repeat(26);
         return send(page);
+      }
+      if (
+        pendingRootDeletion &&
+        (path === "posts/" + one || path === "posts/" + one + "/thread")
+      ) {
+        await until(
+          () => !pendingRootDeletion,
+          "The editor did not consume the signed root deletion",
+        );
       }
       const threadRoot = scenario === "typing" ? typingRoot : one;
       if (path === `posts/${threadRoot}/thread`) {
