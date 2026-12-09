@@ -63,6 +63,11 @@ export async function checkTeamEmailInvite(
     await configure(false, "example.test");
     await refused(users.inviteUsersToTeam(request), 501);
     await configure(true, "example.test");
+    const missingTeam = "z".repeat(26);
+    await refused(
+      users.inviteUsersToTeam({ ...request, teamId: missingTeam }),
+      404,
+    );
     await refused(new TeamsApi(outsider).inviteUsersToTeam(request), 403);
     assert.deepEqual(await recipients(), before);
 

@@ -1379,17 +1379,22 @@ test("the required email invite receipt error accepts explicit null", () => {
   });
 });
 
-test("the email invitation contract declares disabled invitations as 501", () => {
-  assert.deepEqual(
-    at(contract, [
-      "paths",
-      "/api/v4/teams/{team_id}/invite/email",
-      "post",
-      "responses",
-      "501",
-    ]),
-    { $ref: "#/components/responses/NotImplemented" },
-  );
+test("the email invitation contract declares missing teams, post-delivery errors, and disabled invitations", () => {
+  const responses = [
+    "paths",
+    "/api/v4/teams/{team_id}/invite/email",
+    "post",
+    "responses",
+  ];
+  assert.deepEqual(at(contract, [...responses, "404"]), {
+    $ref: "#/components/responses/NotFound",
+  });
+  assert.deepEqual(at(contract, [...responses, "500"]), {
+    $ref: "#/components/responses/InternalServerError",
+  });
+  assert.deepEqual(at(contract, [...responses, "501"]), {
+    $ref: "#/components/responses/NotImplemented",
+  });
 });
 
 test("retains the catalog operations, security and transitive models", () => {

@@ -69,6 +69,14 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
     type: "array",
     items: { $ref: "#/components/schemas/EmailInviteWithError" },
   };
+  // The missing team is reported before delivery. A reminder-job failure can
+  // produce a 500 after mail has already gone out, without address receipts.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1342-L1350
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1525-L1533
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/jobs/jobs.go#L37-L47
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/jobs/jobs.go#L38-L48
+  responses["404"] = { $ref: "#/components/responses/NotFound" };
+  responses["500"] = { $ref: "#/components/responses/InternalServerError" };
   // Both versions return this AppError before sending mail when disabled.
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1375-L1378
   // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1600-L1603
