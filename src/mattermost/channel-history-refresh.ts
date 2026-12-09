@@ -4,7 +4,7 @@ import type {
   PostList,
   PostsApi,
 } from "../../vendor/mattermost/index.js";
-import { channelHistoryPage } from "./channel-history-page.ts";
+import { channelHistoryPage, historyPageSize } from "./channel-history-page.ts";
 import {
   attachChannelMentionSnapshot,
   type ChannelMentionSnapshots,
@@ -113,7 +113,7 @@ function checkRequest(request: ChannelRefreshRequest) {
     (!isMattermostId(request.parentId) || request.parentId === request.postId)
   )
     throw new TypeError("Invalid parent of focused reply.");
-  const size = request.perPage ?? 60;
+  const size = request.perPage ?? historyPageSize;
   if (!Number.isInteger(size) || size < 1 || size > 200)
     throw new RangeError("Expected a channel page size between 1 and 200.");
 }
@@ -157,7 +157,7 @@ async function fetchPage(
           postId: anchorId,
           ...mode,
           direction: "down",
-          perPage: 60,
+          perPage: historyPageSize,
         },
         { signal },
       ),
@@ -177,7 +177,7 @@ async function fetchPage(
     query.since = request.since;
   } else {
     query.page = 0;
-    query.perPage = request.perPage ?? 60;
+    query.perPage = request.perPage ?? historyPageSize;
     if (request.kind === "before" || request.kind === "after")
       query[request.kind] = request.postId;
   }

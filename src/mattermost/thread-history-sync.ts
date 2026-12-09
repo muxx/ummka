@@ -1,0 +1,186 @@
+import type { LocalThreadWindow, ThreadWindowQuery } from "./local-history.ts";
+import type { ThreadPageRequest } from "./thread-page.ts";
+
+export type ThreadHistoryAddress = Omit<
+  ThreadWindowQuery,
+  "position" | "limit"
+>;
+type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
+type Page = { kind: "inaccessible" } | { kind: "page"; next: Cursor | null };
+type Job = {
+  address: ThreadHistoryAddress;
+  signal: AbortController;
+  refresh: boolean;
+  fromVisit: boolean;
+  forward?: Cursor;
+  previous?: string;
+  verify?: boolean;
+  older?: Cursor;
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+};
+
+// Each turn commits at most one REST page. Jobs rotate between turns; navigation
+// may consume a committed window without waiting for the account queue to drain.
+export function accountThreadHistorySync(
+  lifetime: AbortSignal,
+  read: (query: ThreadWindowQuery) => Promise<LocalThreadWindow>,
+  fetch: (query: ThreadPageRequest, signal: AbortSignal) => Promise<Page>,
+) {
+  const jobs = new Map<string, Job>();
+  let running = false;
+  let opening: string | undefined;
+  const keyOf = (a: ThreadHistoryAddress) =>
+    JSON.stringify([a.teamId, a.channelId, a.rootId, a.collapsedThreads]);
+
+  async function step(job: Job) {
+    const { address, signal: controller } = job;
+    const signal = controller.signal;
+    let query: ThreadPageRequest;
+    if (job.verify) {
+      query = { ...address, direction: "up", cursor: job.older };
+    } else if (job.forward) {
+      query = { ...address, direction: "down", cursor: job.forward };
+    } else {
+      const refresh = job.refresh;
+      job.refresh = false;
+      const snapshot = await read({
+        ...address,
+        limit: 1,
+        position: { kind: refresh ? "latest" : "oldestInLatest" },
+      });
+      signal.throwIfAborted();
+      if (snapshot.kind === "unavailable") return true;
+      if (snapshot.kind === "missing") {
+        query = { ...address, direction: "up" };
+      } else if (refresh) {
+        const last = snapshot.replies.at(-1);
+        if (snapshot.down.kind === "restricted") return true;
+        query = last
+          ? {
+              ...address,
+              direction: "down",
+              cursor: { id: last.id, createAt: last.createAt },
+            }
+          : { ...address, direction: "up" };
+      } else {
+        const edge = snapshot.up;
+        if (
+          edge.kind === "end" ||
+          edge.kind === "restricted" ||
+          (snapshot.down.kind === "restricted" && !snapshot.replies.length)
+        )
+          return !job.refresh;
+        if (edge.kind !== "remote" && edge.kind !== "time")
+          throw Error("Expected the beginning of the stored thread window.");
+        query = {
+          ...address,
+          direction: "up",
+          ...(edge.kind === "time"
+            ? { fromCreateAt: edge.fromCreateAt }
+            : { cursor: edge.cursor }),
+        };
+      }
+    }
+    const token = JSON.stringify([
+      query.direction,
+      query.cursor,
+      query.fromCreateAt,
+    ]);
+    if (token === job.previous)
+      throw Error("Thread synchronization did not advance.");
+    job.previous = token;
+    const page = await fetch(query, signal);
+    signal.throwIfAborted();
+    if (page.kind === "inaccessible") return true;
+    if (job.verify && query.direction === "up") {
+      job.older = page.next ?? undefined;
+      job.verify = !!page.next;
+      return !job.verify && !job.refresh;
+    }
+    job.forward =
+      query.direction === "down" ? (page.next ?? undefined) : undefined;
+    return false;
+  }
+
+  async function drain() {
+    if (running) return;
+    running = true;
+    try {
+      while (jobs.size) {
+        const first = jobs.entries().next();
+        if (first.done) break;
+        const key = opening && jobs.has(opening) ? opening : first.value[0];
+        opening = undefined;
+        const job = jobs.get(key);
+        if (!job) continue;
+        let complete: boolean;
+        try {
+          complete = await step(job);
+        } catch (error) {
+          if (jobs.get(key) === job) jobs.delete(key);
+          job.reject(error);
+          continue;
+        }
+        if (jobs.get(key) !== job) continue;
+        jobs.delete(key);
+        if (complete) job.resolve();
+        else jobs.set(key, job);
+      }
+    } finally {
+      running = false;
+    }
+  }
+
+  function cancel(
+    matches: (address: ThreadHistoryAddress, fromVisit: boolean) => boolean,
+  ) {
+    for (const [key, job] of jobs) {
+      if (!matches(job.address, job.fromVisit)) continue;
+      jobs.delete(key);
+      job.signal.abort();
+      job.reject(job.signal.signal.reason);
+    }
+  }
+  lifetime.addEventListener("abort", () => cancel(() => true), { once: true });
+  return {
+    ensure(
+      address: ThreadHistoryAddress,
+      refresh = true,
+      verify = false,
+      visit = false,
+    ) {
+      lifetime.throwIfAborted();
+      const key = keyOf(address);
+      if (visit) opening = key;
+      const existing = jobs.get(key);
+      if (existing) {
+        if (visit) existing.fromVisit = true;
+        if (verify) existing.verify = true;
+        if (refresh) {
+          existing.refresh = true;
+          existing.previous = undefined;
+        }
+        return existing.promise;
+      }
+      const promise: Promise<void> = new Promise<void>((resolve, reject) => {
+        jobs.set(key, {
+          address,
+          refresh,
+          fromVisit: visit,
+          verify,
+          signal: new AbortController(),
+          resolve,
+          reject,
+          get promise() {
+            return promise;
+          },
+        });
+      });
+      void drain();
+      return promise;
+    },
+    cancel,
+  };
+}

@@ -77,6 +77,7 @@ test("an empty forward refresh reads the signed tail even when its old reply cur
   const account = {
     lifetime: new AbortController().signal,
     readSavedProfiles: vi.fn(),
+    completeThreadHistory: vi.fn(async () => {}),
     readThreadPage: vi
       .fn()
       .mockResolvedValue({ kind: "page", root, replies: [], next: null }),

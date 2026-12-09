@@ -4,6 +4,7 @@ import {
   eventProfileIds,
   isChannelSystemEvent,
 } from "../mattermost/channel-event-details.ts";
+import { historyPageSize as channelPageSize } from "../mattermost/channel-history-page.ts";
 import { isArchivedPostResponse } from "../mattermost/channel-post-event-history.ts";
 import { directPartnerId } from "../mattermost/channel-profiles.ts";
 import {
@@ -185,7 +186,8 @@ export function workspaceProfileQuery(
   return { ids: [...ids], usernames: [...usernames] };
 }
 
-export const channelPageSize = 60;
+export { channelPageSize };
+
 type EventCountConnection = Pick<
   Connection,
   "refreshChannelHistory" | "readPostAnchor" | "subscribeToChannelHistory"

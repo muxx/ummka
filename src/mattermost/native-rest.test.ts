@@ -2632,6 +2632,7 @@ test("opens a native account by installation and user ID", async () => {
     "clearWorkingServerDraft",
     "close",
     "closeKnownConversation",
+    "completeThreadHistory",
     "composerTyping",
     "confirmPostDelivery",
     "createChannelBookmark",

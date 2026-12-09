@@ -118,10 +118,15 @@ export async function readSavedThread(
 export function threadHistoryAccount(
   connection: Pick<
     WorkspaceConnection,
-    "readThreadPage" | "readThreadWindow" | "readSavedProfiles" | "lifetime"
+    | "readThreadPage"
+    | "readThreadWindow"
+    | "readSavedProfiles"
+    | "completeThreadHistory"
+    | "lifetime"
   >,
   teamId: string,
 ) {
+  let filling = false;
   return {
     lifetime: connection.lifetime,
     readSavedProfiles: connection.readSavedProfiles,
@@ -131,6 +136,20 @@ export function threadHistoryAccount(
     ): Promise<ThreadPage> {
       const page = await connection.readThreadPage(query, signal);
       if (page.kind !== "page") return page;
+      if (!filling) {
+        filling = true;
+        const { channelId, rootId, collapsedThreads } = query;
+        const freshTail =
+          query.direction === "up" && !query.cursor && !query.fromCreateAt;
+        void connection
+          .completeThreadHistory(
+            { teamId, channelId, rootId, collapsedThreads },
+            !freshTail,
+          )
+          .catch(() => {
+            filling = false;
+          });
+      }
       const middle = page.replies[Math.floor(page.replies.length / 2)];
       let position: ThreadWindowQuery["position"];
       if (middle) position = { kind: "around", postId: middle.id };

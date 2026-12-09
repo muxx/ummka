@@ -311,6 +311,7 @@ import {
 } from "./saved-post-state.ts";
 import { readSearchTimezone } from "./search-timezone.ts";
 import { canonicalServerUrl } from "./server-url.ts";
+import { shareThreadPage } from "./shared-thread-page.ts";
 import {
   type SidebarDisplaySetting,
   updateSidebarDisplaySetting,
@@ -350,6 +351,7 @@ import {
   type SidebarSelectionReceipt,
   type StoredTeamSidebar,
 } from "./team-sidebar.ts";
+import { accountThreadHistorySync } from "./thread-history-sync.ts";
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
 import {
   loadVisibleProfiles,
@@ -2070,6 +2072,226 @@ export async function openAccountRestConnection(
       if (ticket !== undefined) savedPosts.finishRead(ticket);
     }
   }
+  function fetchThreadHistoryPage(
+    query: ThreadPageRequest,
+    signal?: AbortSignal,
+  ) {
+    const signedReadStartedAt = performance.now();
+    return readWhileOpen(async () => {
+      signal?.throwIfAborted();
+      const { channelId, rootId } = query;
+      const load = await historyWriter.begin(channelId);
+      let page: Awaited<ReturnType<typeof readThreadPage>>;
+      let changes: ReturnType<typeof channelPostChange>[] = [];
+      try {
+        if (retired) throw "cancelled";
+        page = await readThreadPage(posts, query, signal);
+        signal?.throwIfAborted();
+        if (page.kind === "page") {
+          changes = [page.root, ...page.replies].map((post) =>
+            channelPostChange(channelId, post.id, post, {
+              reactionCoverage: "complete",
+              acknowledgementCoverage: "complete",
+              reminderCoverage: "complete",
+            }),
+          );
+        }
+      } catch (error) {
+        if (!retired && !signal?.aborted && deniesPost(error)) {
+          try {
+            await historyChanges.publishAfterCommit(async () => {
+              const result = await invoke<PostEventWrite>(
+                "store_channel_history_changes",
+                {
+                  rid,
+                  load,
+                  changes: [],
+                  archived: [rootId],
+                },
+              );
+              if (
+                result.kind === "superseded" ||
+                !result.archived?.includes(rootId)
+              ) {
+                throw new PostObservationSuperseded();
+              }
+              historyChanges.notifyAccess(channelId, signal, {
+                kind: "unavailable",
+                postId: rootId,
+              });
+            });
+          } catch (replacement) {
+            if (error instanceof ResponseError) await releaseErrorBody(error);
+            throw replacement;
+          }
+        } else await historyWriter.cancel(load);
+        throw error;
+      }
+      return historyChanges.publishAfterCommit(async () => {
+        if (retired || signal?.aborted) {
+          await historyWriter.cancel(load);
+          throw retired ?? signal?.reason;
+        }
+        if (page.kind === "inaccessible") {
+          const result = await historyWriter.store(load, {
+            channelId,
+            collapsedThreads: false,
+            source: { kind: "thread", rootId },
+            order: [],
+            changes: [],
+            firstInaccessiblePostTime: page.firstInaccessiblePostTime,
+          });
+          const access = withheldBodies(result.withheld) ?? [];
+          if (result.kind !== "superseded")
+            access.push({
+              kind: "cutoff",
+              rootId,
+              time: page.firstInaccessiblePostTime,
+            });
+          historyChanges.notify(
+            channelId,
+            signal,
+            undefined,
+            undefined,
+            undefined,
+            access.length ? access : undefined,
+          );
+          if (result.kind === "superseded")
+            throw new PostObservationSuperseded();
+          return page;
+        }
+        const stored = await historyWriter.store<
+          | {
+              kind: "thread";
+              newerBodies?: Record<string, LocalPost>;
+              pendingPostIds?: Record<string, string>;
+              cards: (CardSnapshot | null)[];
+              reactions: (ReactionSnapshot | null)[];
+              acknowledgements: (PostAcknowledgements | null)[];
+              reminders?: (StoredPostReminder | null)[];
+            }
+          | { kind: "superseded" }
+        >(load, {
+          channelId,
+          collapsedThreads: false,
+          source: {
+            kind: "thread",
+            rootId,
+            page: {
+              collapsed: query.collapsedThreads,
+              direction: query.direction,
+              cursor: query.cursor,
+              fromCreateAt: query.fromCreateAt,
+              limit: query.perPage ?? 60,
+              next: page.next,
+            },
+          },
+          order: [],
+          changes,
+        });
+        const accepted = new Set(stored.confirmed);
+        const confirmed = changes
+          .filter((post) => accepted.has(post.id))
+          .map((post) =>
+            attachChannelMentionSnapshot(post, stored.channelMentionSnapshots),
+          );
+        const superseded =
+          stored.kind === "superseded" ||
+          (!accepted.has(rootId) && !stored.newerBodies?.[rootId]);
+        if (
+          !superseded &&
+          (stored.cards.length !== changes.length ||
+            stored.reactions.length !== changes.length ||
+            stored.acknowledgements.length !== changes.length ||
+            (stored.reminders && stored.reminders.length !== changes.length))
+        )
+          throw new TypeError("Incomplete cached thread observations.");
+        if (!superseded && !signal?.aborted)
+          publishedEmoji.observePosts(
+            [page.root, ...page.replies].filter((post) =>
+              accepted.has(post.id),
+            ),
+          );
+        if (!superseded || confirmed.length)
+          historyChanges.notify(
+            channelId,
+            signal,
+            historyChangesForNotice(confirmed),
+            undefined,
+            signedReadStartedAt,
+          );
+        if (stored.reactionUpdates)
+          publishPageReactions(
+            committedPageReactions(confirmed, stored.reactionUpdates),
+            signedReadStartedAt,
+          );
+        if (superseded) throw new PostObservationSuperseded();
+        const attachObservations = (
+          post: typeof page.root,
+          index: number,
+        ): typeof post & {
+          storedBody?: LocalPost;
+          cards?: readonly IntegrationCard[];
+          cardRevision?: CardRevision;
+          reactionObservation?: string;
+          acknowledgements?: PostAcknowledgements;
+        } & Partial<StoredPostReminder & StoredChannelMentions> => {
+          const snapshot = stored.cards[index];
+          const reactions = stored.reactions[index];
+          const winner = stored.newerBodies?.[post.id];
+          const current = winner
+            ? {
+                ...winner,
+                storedBody: winner,
+                rootId: winner.rootId ?? "",
+                messageSource: winner.messageSource ?? undefined,
+                deleteAt: 0,
+                isFollowing: post.isFollowing,
+              }
+            : post;
+          return {
+            ...current,
+            pendingPostId: stored.pendingPostIds?.[post.id],
+            reactions: reactions?.reactions,
+            reactionObservation: reactions?.observation,
+            acknowledgements: stored.acknowledgements[index] ?? undefined,
+            ...stored.channelMentionSnapshots?.[post.id],
+            ...(current.type === "reminder" && stored.reminders?.[index]),
+            cards: snapshot?.cards,
+            cardRevision: snapshot
+              ? {
+                  updateAt: snapshot.updateAt,
+                  dispatch: snapshot.dispatch,
+                }
+              : undefined,
+          };
+        };
+        return {
+          ...page,
+          root: attachObservations(page.root, 0),
+          replies: page.replies.flatMap((post, index) =>
+            accepted.has(post.id) || stored.newerBodies?.[post.id]
+              ? [attachObservations(post, index + 1)]
+              : [],
+          ),
+        };
+      });
+    }, signal);
+  }
+  function readStoredThreadWindow(query: ThreadWindowQuery) {
+    return readWhileOpen(() =>
+      invoke<LocalThreadWindow>("read_thread_window", { rid, query }),
+    );
+  }
+  const sharedThreadPage = shareThreadPage(
+    fetchThreadHistoryPage,
+    accountLifetime.signal,
+  );
+  const threadHistorySync = accountThreadHistorySync(
+    accountLifetime.signal,
+    readStoredThreadWindow,
+    sharedThreadPage,
+  );
   const api = {
     ...connection,
     imageSources,
@@ -2607,212 +2829,11 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    readThreadPage(query: ThreadPageRequest, signal?: AbortSignal) {
-      const signedReadStartedAt = performance.now();
-      return readWhileOpen(async () => {
-        signal?.throwIfAborted();
-        const { channelId, rootId } = query;
-        const load = await historyWriter.begin(channelId);
-        let page: Awaited<ReturnType<typeof readThreadPage>>;
-        let changes: ReturnType<typeof channelPostChange>[] = [];
-        try {
-          if (retired) throw "cancelled";
-          page = await readThreadPage(posts, query, signal);
-          signal?.throwIfAborted();
-          if (page.kind === "page") {
-            changes = [page.root, ...page.replies].map((post) =>
-              channelPostChange(channelId, post.id, post, {
-                reactionCoverage: "complete",
-                acknowledgementCoverage: "complete",
-                reminderCoverage: "complete",
-              }),
-            );
-          }
-        } catch (error) {
-          if (!retired && !signal?.aborted && deniesPost(error)) {
-            try {
-              await historyChanges.publishAfterCommit(async () => {
-                const result = await invoke<PostEventWrite>(
-                  "store_channel_history_changes",
-                  {
-                    rid,
-                    load,
-                    changes: [],
-                    archived: [rootId],
-                  },
-                );
-                if (
-                  result.kind === "superseded" ||
-                  !result.archived?.includes(rootId)
-                ) {
-                  throw new PostObservationSuperseded();
-                }
-                historyChanges.notifyAccess(channelId, signal, {
-                  kind: "unavailable",
-                  postId: rootId,
-                });
-              });
-            } catch (replacement) {
-              if (error instanceof ResponseError) await releaseErrorBody(error);
-              throw replacement;
-            }
-          } else await historyWriter.cancel(load);
-          throw error;
-        }
-        return historyChanges.publishAfterCommit(async () => {
-          if (retired || signal?.aborted) {
-            await historyWriter.cancel(load);
-            throw retired ?? signal?.reason;
-          }
-          if (page.kind === "inaccessible") {
-            const result = await historyWriter.store(load, {
-              channelId,
-              collapsedThreads: false,
-              source: { kind: "thread", rootId },
-              order: [],
-              changes: [],
-              firstInaccessiblePostTime: page.firstInaccessiblePostTime,
-            });
-            const access = withheldBodies(result.withheld) ?? [];
-            if (result.kind !== "superseded")
-              access.push({
-                kind: "cutoff",
-                rootId,
-                time: page.firstInaccessiblePostTime,
-              });
-            historyChanges.notify(
-              channelId,
-              signal,
-              undefined,
-              undefined,
-              undefined,
-              access.length ? access : undefined,
-            );
-            if (result.kind === "superseded")
-              throw new PostObservationSuperseded();
-            return page;
-          }
-          const stored = await historyWriter.store<
-            | {
-                kind: "thread";
-                newerBodies?: Record<string, LocalPost>;
-                pendingPostIds?: Record<string, string>;
-                cards: (CardSnapshot | null)[];
-                reactions: (ReactionSnapshot | null)[];
-                acknowledgements: (PostAcknowledgements | null)[];
-                reminders?: (StoredPostReminder | null)[];
-              }
-            | { kind: "superseded" }
-          >(load, {
-            channelId,
-            collapsedThreads: false,
-            source: {
-              kind: "thread",
-              rootId,
-              page: {
-                collapsed: query.collapsedThreads,
-                direction: query.direction,
-                cursor: query.cursor,
-                fromCreateAt: query.fromCreateAt,
-                limit: query.perPage ?? 60,
-                next: page.next,
-              },
-            },
-            order: [],
-            changes,
-          });
-          const accepted = new Set(stored.confirmed);
-          const confirmed = changes
-            .filter((post) => accepted.has(post.id))
-            .map((post) =>
-              attachChannelMentionSnapshot(
-                post,
-                stored.channelMentionSnapshots,
-              ),
-            );
-          const superseded =
-            stored.kind === "superseded" ||
-            (!accepted.has(rootId) && !stored.newerBodies?.[rootId]);
-          if (
-            !superseded &&
-            (stored.cards.length !== changes.length ||
-              stored.reactions.length !== changes.length ||
-              stored.acknowledgements.length !== changes.length ||
-              (stored.reminders && stored.reminders.length !== changes.length))
-          )
-            throw new TypeError("Incomplete cached thread observations.");
-          if (!superseded && !signal?.aborted)
-            publishedEmoji.observePosts(
-              [page.root, ...page.replies].filter((post) =>
-                accepted.has(post.id),
-              ),
-            );
-          if (!superseded || confirmed.length)
-            historyChanges.notify(
-              channelId,
-              signal,
-              historyChangesForNotice(confirmed),
-              undefined,
-              signedReadStartedAt,
-            );
-          if (stored.reactionUpdates)
-            publishPageReactions(
-              committedPageReactions(confirmed, stored.reactionUpdates),
-              signedReadStartedAt,
-            );
-          if (superseded) throw new PostObservationSuperseded();
-          const attachObservations = (
-            post: typeof page.root,
-            index: number,
-          ): typeof post & {
-            storedBody?: LocalPost;
-            cards?: readonly IntegrationCard[];
-            cardRevision?: CardRevision;
-            reactionObservation?: string;
-            acknowledgements?: PostAcknowledgements;
-          } & Partial<StoredPostReminder & StoredChannelMentions> => {
-            const snapshot = stored.cards[index];
-            const reactions = stored.reactions[index];
-            const winner = stored.newerBodies?.[post.id];
-            const current = winner
-              ? {
-                  ...winner,
-                  storedBody: winner,
-                  rootId: winner.rootId ?? "",
-                  messageSource: winner.messageSource ?? undefined,
-                  deleteAt: 0,
-                  isFollowing: post.isFollowing,
-                }
-              : post;
-            return {
-              ...current,
-              pendingPostId: stored.pendingPostIds?.[post.id],
-              reactions: reactions?.reactions,
-              reactionObservation: reactions?.observation,
-              acknowledgements: stored.acknowledgements[index] ?? undefined,
-              ...stored.channelMentionSnapshots?.[post.id],
-              ...(current.type === "reminder" && stored.reminders?.[index]),
-              cards: snapshot?.cards,
-              cardRevision: snapshot
-                ? {
-                    updateAt: snapshot.updateAt,
-                    dispatch: snapshot.dispatch,
-                  }
-                : undefined,
-            };
-          };
-          return {
-            ...page,
-            root: attachObservations(page.root, 0),
-            replies: page.replies.flatMap((post, index) =>
-              accepted.has(post.id) || stored.newerBodies?.[post.id]
-                ? [attachObservations(post, index + 1)]
-                : [],
-            ),
-          };
-        });
-      }, signal);
-    },
+    readThreadPage: sharedThreadPage,
+    completeThreadHistory: (
+      address: import("./thread-history-sync.ts").ThreadHistoryAddress,
+      refresh = true,
+    ) => threadHistorySync.ensure(address, refresh, false, true),
     readSearchTimezone(signal?: AbortSignal) {
       return readWhileOpen(
         () => readSearchTimezone(config, userId, signal),
@@ -4275,11 +4296,7 @@ export async function openAccountRestConnection(
         invoke<LocalPost | null>("read_saved_post", { rid, channelId, postId }),
       );
     },
-    readThreadWindow(query: ThreadWindowQuery) {
-      return readWhileOpen(() =>
-        invoke<LocalThreadWindow>("read_thread_window", { rid, query }),
-      );
-    },
+    readThreadWindow: readStoredThreadWindow,
     readChannelWindow(query: ChannelWindowQuery) {
       return readWhileOpen(() =>
         invoke<LocalChannelWindow | null>("read_channel_window", {

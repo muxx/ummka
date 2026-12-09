@@ -40,6 +40,12 @@ The native thread query accepts 1–120 replies. It selects a window, pages its 
 
 A WebSocket event can announce a reply or change a known body. A single event does not establish a page of consecutive replies. A followed-thread list supplies a root preview and unread counts. Receiving the preview does not populate that thread's reply window. Databases upgraded from an earlier format can contain individual replies before any window has been established. [REST and native bridge](../src/mattermost/native-rest.ts) · [Post writes](../src-tauri/src/history/posts.rs) · [Thread window writes](../src-tauri/src/history/thread_windows.rs) · [Body access](../src-tauri/src/history/read_access.rs)
 
+## Reading a full thread
+
+Opening a thread starts a fill from the newest confirmed window to the earliest accessible reply. Each network page holds up to 60 replies.
+
+The fill worker rotates between threads after every page. A visit can promote its thread for the next turn. When the pane and worker need the same page, they share the signed request. Closing the pane releases its interest while the account can continue. SQLite commits each page separately, so a restart resumes from the remaining boundaries. The mounted reader holds a bounded slice and its reading position. [Thread worker](../src/mattermost/thread-history-sync.ts) · [Shared requests](../src/mattermost/shared-thread-page.ts)
+
 ## Tracing a visible reload
 
 Check the selected RID, team, channel, root, collapsed-threads mode and requested position. Distinguish the local `read_thread_window` result from the network destination check and the signed page request. A network request during a warm switch is expected. The regression is a saved, permitted window disappearing while that request is pending. Exercise a return with the network held, a fresh connection, a known empty page, a gap and a revoked root. [Reply reader](../src/channels/thread-reply-window.ts) · [Workspace integration tests](../src/channels/ChannelsWorkspace.thread.test.tsx) · [Native window tests](../src-tauri/src/history/checks/windows.rs)
