@@ -35,9 +35,18 @@ const team = {
   displayName: "Aurora",
   preferenceRank: null,
 };
-const searchAccount = {
-  readRecentTeamSearches: async () => [],
-} as SearchAccount;
+const searchAccount: SearchAccount = {
+  readRecentTeamSearches: vi.fn().mockResolvedValue([]),
+  readSearchAuthors: vi.fn(),
+  readSearchChannels: vi.fn(),
+  readJoinedTeams: vi.fn(),
+  forgetTeamSearch: vi.fn(),
+  rememberTeamSearch: vi.fn(),
+  readSearchTimezone: vi.fn(),
+  readPostSearchPage: vi.fn(),
+  readChannelFile: vi.fn(),
+  readFileSearchPage: vi.fn(),
+};
 
 function Sidebar({
   userId,
