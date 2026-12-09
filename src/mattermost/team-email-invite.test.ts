@@ -24,38 +24,38 @@ function account(body: unknown, status = 200) {
   };
 }
 
-test("correlates mixed invitation receipts by address through one signed request", async () => {
-  const { api, fetchApi, signal } = account([
-    {
-      email: rejected,
-      error: {
-        id: "api.team.invite_members.invalid_email.app_error",
-        status_code: 400,
-      },
-    },
-    { email: good, error: null },
-  ]);
-  await expect(
-    inviteTeamEmails(api, teamId, ["  ANNA@example.test ", rejected], signal),
-  ).resolves.toEqual({
-    kind: "results",
-    results: new Map([
-      [good, "accepted"],
-      [rejected, "refused"],
-    ]),
-  });
-  expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
-    `https://workspace.example.test/chat/api/v4/teams/${teamId}/invite/email?graceful=true`,
-    expect.objectContaining({
-      method: "POST",
-      body: JSON.stringify({ emails: addresses }),
-      headers: expect.objectContaining({
-        Authorization: "Bearer fixture-account",
+test.each([
+  "api.team.invite_members.invalid_email.app_error",
+  "api.team.invite_members.account_deactivated.app_error",
+])(
+  "correlates mixed invitation receipts by address through one signed request (%s)",
+  async (id) => {
+    const { api, fetchApi, signal } = account([
+      { email: rejected, error: { id, status_code: 400 } },
+      { email: good, error: null },
+    ]);
+    await expect(
+      inviteTeamEmails(api, teamId, ["  ANNA@example.test ", rejected], signal),
+    ).resolves.toEqual({
+      kind: "results",
+      results: new Map([
+        [good, "accepted"],
+        [rejected, "refused"],
+      ]),
+    });
+    expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
+      `https://workspace.example.test/chat/api/v4/teams/${teamId}/invite/email?graceful=true`,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ emails: addresses }),
+        headers: expect.objectContaining({
+          Authorization: "Bearer fixture-account",
+        }),
+        signal,
       }),
-      signal,
-    }),
-  );
-});
+    );
+  },
+);
 
 test("keeps an omitted receipt error unconfirmed without retrying the batch", async () => {
   const { api, fetchApi, signal } = account([
@@ -133,6 +133,17 @@ test.each([
   await expect(
     inviteTeamEmails(api, teamId, addresses, signal),
   ).resolves.toEqual({ kind: "unconfirmed" });
+  expect(fetchApi).toHaveBeenCalledOnce();
+});
+
+test("keeps invitation receipts unconfirmed on an unexpected success status", async () => {
+  const { api, fetchApi, signal } = account(
+    [{ email: good, error: null }],
+    201,
+  );
+  await expect(inviteTeamEmails(api, teamId, [good], signal)).resolves.toEqual({
+    kind: "unconfirmed",
+  });
   expect(fetchApi).toHaveBeenCalledOnce();
 });
 
