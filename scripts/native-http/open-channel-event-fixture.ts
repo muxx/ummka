@@ -226,10 +226,11 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
     removedAt.set(post.id, post.create_at);
     rows.delete(post.id);
   }
-  async function until(check: () => boolean, detail: string) {
+  async function until(check: () => boolean, detail: string | (() => string)) {
     const until = Date.now() + 5000;
     while (!check()) {
-      assert(Date.now() < until, detail);
+      if (Date.now() >= until)
+        assert.fail(typeof detail === "function" ? detail() : detail);
       await new Promise((resolve) => setTimeout(resolve, 8));
     }
   }
@@ -954,6 +955,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         assert(!socket);
         const post = rows.get(one);
         assert(post);
+        exactReads = 0;
         post.message = `First event message (${op})`;
         post.update_at++;
         post.edit_at = post.update_at;
@@ -961,7 +963,8 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       } else if (op === "resumed-edit") {
         await until(
           () => socketConnects.at(-1) === seq && exactReads === 1,
-          "A resumed connection did not reapply the edit by exact ID",
+          () =>
+            `A resumed connection did not reapply the edit by exact ID (connections ${socketConnects.join(", ")}, expected sequence ${seq}, exact reads ${exactReads})`,
         );
       } else if (op === "android-home") {
         assert(foregroundAndroid && socket);

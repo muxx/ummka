@@ -56,7 +56,7 @@ type Owner = {
   page(
     request: ChannelRefreshRequest,
     signal: AbortSignal,
-  ): Promise<HistoryPageReceipt>;
+  ): Promise<HistoryPageReceipt & { cutoff?: number }>;
   post(
     channelId: string,
     changes: HistoryPostAddress[],
@@ -332,14 +332,14 @@ export function accountHistorySync(
               const written = await owner.post(channelId, rows, signal);
               signal.throwIfAborted();
               await registration;
-              receipts.commit(rows, written);
+              let head: { collapsed: boolean; cutoff?: number } | undefined;
               if (
                 rows.some(
                   (r) =>
                     r.kind === "created" && (!state.collapsed || !r.rootId),
                 )
-              )
-                await owner.page(
+              ) {
+                const page = await owner.page(
                   {
                     kind: "latest",
                     channelId,
@@ -347,6 +347,9 @@ export function accountHistorySync(
                   },
                   signal,
                 );
+                head = { collapsed: state.collapsed, cutoff: page.cutoff };
+              }
+              receipts.commit(rows, { ...written, head });
               for (const id of new Set(rows.map((r) => r.rootId ?? r.postId))) {
                 const a = state.threads.get(id);
                 if (
@@ -361,6 +364,7 @@ export function accountHistorySync(
                 result: { kind: "applied" },
                 changes: [],
                 refused: rows.map((r) => r.postId),
+                channelDenied: true,
               });
             }
             signal.throwIfAborted();
@@ -414,6 +418,7 @@ export function accountHistorySync(
         },
         (e) => {
           if (!signal.aborted) {
+            receipts.cancel(e);
             recover = true;
             later(e);
           }

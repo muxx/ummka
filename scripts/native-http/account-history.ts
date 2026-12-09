@@ -67,7 +67,9 @@ export function accountHistoryFixture() {
         assert.equal(served.size, 26);
         assert(channelPages.has(channel));
         assert(
-          !received.some((p) => p.endsWith("/view") || p.includes("/read/")),
+          !received.some(
+            (p) => p.endsWith("/view") || /\/read(?:\/|$)/u.test(p),
+          ),
         );
         res.writeHead(204).end();
         return true;
@@ -99,8 +101,8 @@ export function accountHistoryFixture() {
             delete_at: 0,
             reply_count: row === last ? 131 : 0,
             last_reply_at: 2000,
-            last_viewed_at: 0,
-            unread_replies: 0,
+            last_viewed_at: row === last ? replies[123].create_at : 0,
+            unread_replies: row === last ? 7 : 0,
             unread_mentions: 0,
             is_urgent: false,
             participants: [],

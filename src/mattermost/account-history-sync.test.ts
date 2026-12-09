@@ -234,6 +234,33 @@ test.each(["old tail", "head saved before interruption"])(
   },
 );
 
+test("the open channel shares the signed head for the announced root and receives its cutoff", async () => {
+  const { sync, owner, created, lifetime } = fixture(100);
+  const event = { ...created("3"), rootId: null };
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  owner.page.mockResolvedValue({
+    order: [],
+    changes: [],
+    oldest: 100,
+    updated: 100,
+    limited: true,
+    cutoff: 75,
+  } as HistoryPageReceipt & { cutoff: number });
+  await sync.notice({ kind: "posts", changes: [event] });
+  const result = readEventReceipt([event], lifetime.signal, true);
+  sync.online(true);
+  await expect(result).resolves.toMatchObject({
+    head: { collapsed: true, cutoff: 75 },
+  });
+  expect(
+    owner.page.mock.calls.filter(([q]) => q.kind === "latest"),
+  ).toHaveLength(1);
+  expect(
+    (await readEventReceipt([event], lifetime.signal, false))?.head,
+  ).toBeUndefined();
+  lifetime.abort();
+});
+
 test("62 changes at the same millisecond keep the old mark until every live ID is accounted for", async () => {
   const { sync, owner, store, lifetime, channelId } = fixture(100);
   const changes = Array.from({ length: 62 }, (_, index) => {

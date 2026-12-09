@@ -4451,10 +4451,11 @@ export async function openAccountRestConnection(
             updated: 0,
             oldest: Infinity,
             limited: true,
+            cutoff: result.channelCutoff ?? result.firstInaccessiblePostTime,
           };
         if (!receipt || result.kind === "superseded")
           throw new PostObservationSuperseded();
-        return receipt;
+        return { ...receipt, cutoff: result.firstInaccessiblePostTime };
       },
       async post(channel, changes, signal) {
         const result = await api.applyChannelPostEvents(

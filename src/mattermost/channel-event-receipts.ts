@@ -3,7 +3,10 @@ import type {
   HistoryPostAddress,
 } from "./channel-post-event-history.ts";
 
-type Projection = Awaited<ReturnType<typeof applyPostEventHistory>>;
+type Projection = Awaited<ReturnType<typeof applyPostEventHistory>> & {
+  head?: { collapsed: boolean; cutoff?: number };
+  channelDenied?: boolean;
+};
 type Receipt = {
   channelId: string;
   revision?: string;
@@ -56,6 +59,7 @@ export function accountPostReceipts() {
           result: { kind: "applied" },
           changes: [],
           refused: [postId],
+          channelDenied: true,
         });
         waiting.delete(postId);
       }
@@ -70,6 +74,7 @@ export function accountPostReceipts() {
 export function readEventReceipt(
   rows: readonly HistoryPostAddress[],
   signal: AbortSignal,
+  headMode?: boolean,
 ) {
   const results = new Set(rows.map((row) => published.get(row)));
   if (!results.size || results.has(undefined)) return;
@@ -87,6 +92,11 @@ export function readEventReceipt(
       const changes: Projection["changes"] = [];
       const refused: string[] = [],
         archived: string[] = [];
+      const covered =
+        headMode !== undefined &&
+        commits.every((c) => c?.head?.collapsed === headMode);
+      const cutoff = Math.max(0, ...commits.map((c) => c?.head?.cutoff ?? 0));
+      const channelDenied = commits.some((c) => c?.channelDenied);
       for (const commit of commits) {
         if (!commit) throw Error("Missing channel event receipt");
         changes.push(...commit.changes.filter((row) => wanted.has(row.id)));
@@ -95,7 +105,16 @@ export function readEventReceipt(
           ...(commit.archived ?? []).filter((id) => wanted.has(id)),
         );
       }
-      return { result: { kind: "applied" }, changes, refused, archived };
+      return {
+        result: { kind: "applied" },
+        changes,
+        refused,
+        archived,
+        ...(covered && {
+          head: { collapsed: headMode, ...(cutoff && { cutoff }) },
+        }),
+        ...(channelDenied && { channelDenied }),
+      };
     } finally {
       signal.removeEventListener("abort", cancel);
     }
