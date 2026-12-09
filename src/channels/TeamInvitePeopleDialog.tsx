@@ -170,6 +170,7 @@ export function TeamInvitePeopleDialog({
     channelId: teamId,
     query: term,
     online: online && canAdd && Boolean(term),
+    keepRowsOffline: true,
     owner: account,
     id: candidateId,
     async load(page, signal) {
@@ -261,16 +262,28 @@ export function TeamInvitePeopleDialog({
     }
     try {
       if (checking) {
+        const verified: {
+          userId: string;
+          profile: Profile;
+          member: boolean;
+        }[] = [];
         for (const [userId, profile] of recipients) {
           const observed = await account.readTeamMemberState(
             { teamId, userId },
             signal,
           );
           signal.throwIfAborted();
-          if (observed.kind === "hidden") continue;
+          if (observed.kind !== "hidden")
+            verified.push({
+              userId,
+              profile,
+              member: observed.kind === "member",
+            });
+        }
+        for (const { userId, profile, member } of verified) {
           pending.delete(userId);
-          next.set(userId, observed.kind === "member" ? "added" : "absent");
-          if (observed.kind === "absent") remaining.set(userId, profile);
+          next.set(userId, member ? "added" : "absent");
+          if (!member) remaining.set(userId, profile);
         }
       } else {
         const result = await account.addTeamMembers(
@@ -321,7 +334,7 @@ export function TeamInvitePeopleDialog({
   }
 
   const rows = new Map([
-    ...(canAdd && online && term
+    ...(canAdd && term
       ? reading.rows.map((profile) => [profile.id, profile] as const)
       : []),
     ...selected,

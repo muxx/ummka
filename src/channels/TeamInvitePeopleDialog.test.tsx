@@ -49,7 +49,7 @@ function show() {
     report,
     opener,
     open(team = teamId, showLink = false) {
-      const view = render(
+      const picker = (online: boolean) => (
         <TeamInvitePeopleDialog
           account={account}
           teamId={team}
@@ -59,14 +59,18 @@ function show() {
           allowed
           showLink={showLink}
           linkAllowed={showLink}
-          online
+          online={online}
           opener={opener}
           close={() => view.unmount()}
           report={report}
           sessionIssue={vi.fn()}
-        />,
+        />
       );
-      return within(screen.getByRole("dialog", { name: "Invite people" }));
+      const view = render(picker(true));
+      return {
+        ...within(screen.getByRole("dialog", { name: "Invite people" })),
+        setOnline: (online: boolean) => view.rerender(picker(online)),
+      };
     },
   };
 }
@@ -88,6 +92,23 @@ test("keeps displayed results without restarting the same signed search", async 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("keeps fetched matches visible and disabled while offline", async () => {
+  const { open, account } = show();
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  dialog.setOnline(false);
+  const annaMatch = dialog.getByRole<HTMLInputElement>("checkbox", {
+    name: /Anna/,
+  });
+  const markMatch = dialog.getByRole<HTMLInputElement>("checkbox", {
+    name: /Mark/,
+  });
+  expect(annaMatch.checked).toBe(true);
+  expect(annaMatch.disabled && markMatch.disabled).toBe(true);
+  expect(account.searchTeamMemberCandidates).toHaveBeenCalledOnce();
 });
 
 test("the picker preserves partial outcomes and retries only the reselected member", async () => {
@@ -201,6 +222,46 @@ test("checks only the uncertain recipient after a partial result", async () => {
     expect.any(AbortSignal),
   );
   expect(report).toHaveBeenCalledExactlyOnceWith("Added to the team: 2", true);
+});
+
+test("Back between membership checks keeps every pending recipient for reopening", async () => {
+  const { open, account } = show();
+  let release!: () => void;
+  account.addTeamMembers.mockResolvedValue({ kind: "unconfirmed" });
+  account.readTeamMemberState
+    .mockResolvedValueOnce({ kind: "absent" })
+    .mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { kind: "hidden" };
+    })
+    .mockResolvedValueOnce({ kind: "absent" })
+    .mockResolvedValueOnce({ kind: "member", admin: false, guest: false });
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+  await waitFor(() =>
+    expect(account.readTeamMemberState).toHaveBeenCalledTimes(2),
+  );
+  fireEvent(
+    screen.getByRole("dialog"),
+    new Event("cancel", { cancelable: true }),
+  );
+  await act(async () => release());
+  const reopened = open();
+  fireEvent.click(reopened.getByRole("button", { name: "Check" }));
+  await reopened.findByText("Outside the team");
+  expect(
+    reopened.getByRole<HTMLInputElement>("checkbox", { name: /Anna/ }).checked,
+  ).toBe(true);
+  expect(account.addTeamMembers).toHaveBeenCalledOnce();
+  expect(
+    account.readTeamMemberState.mock.calls.map(([address]) => address.userId),
+  ).toEqual([anna.id, mark.id, anna.id, mark.id]);
 });
 
 test("closing the signed account during Check cannot report a partial result as success", async () => {
