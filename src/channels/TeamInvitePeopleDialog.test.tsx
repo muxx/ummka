@@ -28,8 +28,9 @@ const mark = channelProfile({
 });
 
 function show() {
+  const lifetime = new AbortController();
   const account = {
-    lifetime: new AbortController().signal,
+    lifetime: lifetime.signal,
     readTeamInviteLink: vi.fn<WorkspaceConnection["readTeamInviteLink"]>(),
     searchTeamMemberCandidates: vi
       .fn<WorkspaceConnection["searchTeamMemberCandidates"]>()
@@ -44,6 +45,7 @@ function show() {
   });
   return {
     account,
+    lifetime,
     report,
     opener,
     open(team = teamId, showLink = false) {
@@ -199,6 +201,68 @@ test("checks only the uncertain recipient after a partial result", async () => {
     expect.any(AbortSignal),
   );
   expect(report).toHaveBeenCalledExactlyOnceWith("Added to the team: 2", true);
+});
+
+test("closing the signed account during Check cannot report a partial result as success", async () => {
+  const { open, account, lifetime, report } = show();
+  account.addTeamMembers.mockResolvedValue({
+    kind: "results",
+    results: new Map([
+      [anna.id, { kind: "added" }],
+      [mark.id, { kind: "unconfirmed" }],
+    ]),
+  });
+  let release!: () => void;
+  account.readTeamMemberState.mockImplementation(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { kind: "member", admin: false, guest: false };
+  });
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+  expect(account.readTeamMemberState).toHaveBeenCalledOnce();
+  await act(async () => {
+    lifetime.abort();
+    release();
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(report).not.toHaveBeenCalled();
+});
+
+test("Back during an addition leaves only an explicit membership check", async () => {
+  const { open, account, opener, report } = show();
+  let release!: () => void;
+  account.addTeamMembers.mockImplementation(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return {
+      kind: "results",
+      results: new Map([[anna.id, { kind: "added" }]]),
+    };
+  });
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), {
+    target: { value: "anna" },
+  });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  fireEvent(
+    screen.getByRole("dialog"),
+    new Event("cancel", { cancelable: true }),
+  );
+  expect(account.addTeamMembers.mock.calls[0][2]?.aborted).toBe(true);
+  expect(document.activeElement).toBe(opener);
+  await act(async () => release());
+  expect(report).toHaveBeenCalledExactlyOnceWith("Unconfirmed: 1", false);
+  const reopened = open();
+  expect(reopened.getByRole("button", { name: "Check" })).toBeTruthy();
+  expect(account.addTeamMembers).toHaveBeenCalledOnce();
 });
 
 test("policy-managed teams keep the permitted invite link available", async () => {

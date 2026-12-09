@@ -1,4 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
@@ -146,6 +152,13 @@ export function TeamInvitePeopleDialog({
   const pending = pendingTeamInvites(account.lifetime, teamId);
   const term = query.trim().replace(/^@/u, "").trim();
   const canAdd = allowed && !refused && !policyUnavailable;
+  const notice = !canAdd
+    ? policyUnavailable
+      ? text.policyUnavailable
+      : text.denied
+    : !online
+      ? text.offline
+      : null;
   const link = useTeamInviteLink({
     account,
     teamId,
@@ -198,9 +211,23 @@ export function TeamInvitePeopleDialog({
     }));
   }, [opener]);
   useLayoutEffect(() => () => operation.current?.abort(), []);
+  const closeEndedAccount = useEffectEvent(() => finish());
+  useLayoutEffect(() => {
+    const lifetime = account.lifetime;
+    if (lifetime.aborted) {
+      closeEndedAccount();
+      return;
+    }
+    const close = () => closeEndedAccount();
+    lifetime.addEventListener("abort", close);
+    return () => lifetime.removeEventListener("abort", close);
+  }, [account.lifetime]);
+  useLayoutEffect(() => {
+    if (allowed) setRefused(false);
+  }, [allowed]);
 
   function dismiss() {
-    if (operation.current) return;
+    operation.current?.abort();
     if (pending.size) report(text.unknown(pending.size), false);
     finish();
   }
@@ -217,22 +244,24 @@ export function TeamInvitePeopleDialog({
     working !== null || !online || (!checking && (!canAdd || !selected.size));
 
   async function submit() {
-    if (blocked || operation.current) return;
+    if (blocked || operation.current || account.lifetime.aborted) return;
+    const recipients = new Map(checking ? pending : selected);
+    if (!recipients.size) return;
     const controller = new AbortController();
     operation.current = controller;
-    const { signal } = controller;
+    const signal = AbortSignal.any([controller.signal, account.lifetime]);
     setWorking(checking ? "check" : "add");
     const next = new Map(outcomes);
     const remaining = new Map(selected);
-    setSubmitted(new Map([...submitted, ...(checking ? pending : selected)]));
+    setSubmitted(new Map([...submitted, ...recipients]));
     // Record the write before dispatch so leaving the team cannot replay it.
     if (!checking) {
-      for (const [userId, profile] of selected) pending.set(userId, profile);
+      for (const [userId, profile] of recipients) pending.set(userId, profile);
       remaining.clear();
     }
     try {
       if (checking) {
-        for (const [userId, profile] of pending) {
+        for (const [userId, profile] of recipients) {
           const observed = await account.readTeamMemberState(
             { teamId, userId },
             signal,
@@ -246,7 +275,7 @@ export function TeamInvitePeopleDialog({
       } else {
         const result = await account.addTeamMembers(
           teamId,
-          [...selected.keys()],
+          [...recipients.keys()],
           signal,
         );
         signal.throwIfAborted();
@@ -259,7 +288,7 @@ export function TeamInvitePeopleDialog({
           }
         } else if (result.kind === "refused") {
           if (result.refusal.status === 403) setRefused(true);
-          for (const userId of selected.keys()) {
+          for (const userId of recipients.keys()) {
             pending.delete(userId);
             next.set(userId, "failed");
           }
@@ -292,9 +321,10 @@ export function TeamInvitePeopleDialog({
   }
 
   const rows = new Map([
-    ...(term
+    ...(canAdd && online && term
       ? reading.rows.map((profile) => [profile.id, profile] as const)
-      : selected),
+      : []),
+    ...selected,
     ...[...submitted].filter(
       ([, profile]) =>
         !term ||
@@ -360,16 +390,10 @@ export function TeamInvitePeopleDialog({
             <DialogCloseButton
               className="channels-icon-action"
               label={linkText.close}
-              disabled={Boolean(working)}
               onClick={dismiss}
             />
           ) : (
-            <button
-              type="button"
-              className="form-action"
-              disabled={Boolean(working)}
-              onClick={dismiss}
-            >
+            <button type="button" className="form-action" onClick={dismiss}>
               {linkText.cancel}
             </button>
           ))}
@@ -383,7 +407,6 @@ export function TeamInvitePeopleDialog({
           <DialogCloseButton
             className="channels-icon-action"
             label={linkText.close}
-            disabled={Boolean(working)}
             onClick={dismiss}
           />
         )}
@@ -448,73 +471,67 @@ export function TeamInvitePeopleDialog({
         aria-busy={controls.loading || undefined}
       >
         {canAdd && online && controls.top}
-        {canAdd &&
-          online &&
-          [...rows].map(([userId, profile]) => {
-            const person = teammateName(profile, nameFormat);
-            const outcome = outcomes.get(userId);
-            return (
-              <label
-                key={userId}
-                className="recipient-picker__row"
-                data-channel-list-row={userId}
-              >
-                <input
-                  type="checkbox"
-                  checked={selected.has(userId) || pending.has(userId)}
-                  disabled={
-                    Boolean(working) ||
-                    Boolean(pending.size) ||
-                    (atLimit && !selected.has(userId)) ||
-                    outcome === "added"
-                  }
-                  onChange={(event) => {
-                    const next = new Map(selected);
-                    if (event.target.checked) next.set(userId, profile);
-                    else next.delete(userId);
-                    setSelected(next);
-                  }}
-                />
-                <span className="recipient-picker__avatar" aria-hidden="true">
-                  <ProfileAvatar profile={profile}>
-                    {initials(person)}
-                  </ProfileAvatar>
-                </span>
-                <span className="recipient-picker__person">
-                  {person}
-                  <small>@{profile.username}</small>
-                  <small>
-                    {pending.has(userId)
-                      ? text.unknownRow
-                      : outcome === "added"
-                        ? text.confirmedRow
-                        : outcome === "failed"
-                          ? text.failedRow
-                          : outcome === "absent"
-                            ? text.absent
-                            : null}
-                  </small>
-                </span>
-              </label>
-            );
-          })}
-        {!canAdd ? (
-          <p className="invite-people-dialog__status" role="status">
-            {policyUnavailable ? text.policyUnavailable : text.denied}
-          </p>
-        ) : !online ? (
-          <p className="invite-people-dialog__status" role="status">
-            {text.offline}
-          </p>
-        ) : term ? (
-          controls.bottom
-        ) : (
-          !rows.size && (
-            <p className="invite-people-dialog__status" role="status">
-              {text.prompt}
-            </p>
-          )
-        )}
+        {[...rows].map(([userId, profile]) => {
+          const person = teammateName(profile, nameFormat);
+          const outcome = outcomes.get(userId);
+          return (
+            <label
+              key={userId}
+              className="recipient-picker__row"
+              data-channel-list-row={userId}
+            >
+              <input
+                type="checkbox"
+                checked={selected.has(userId) || pending.has(userId)}
+                disabled={
+                  !canAdd ||
+                  !online ||
+                  Boolean(working) ||
+                  Boolean(pending.size) ||
+                  (atLimit && !selected.has(userId)) ||
+                  outcome === "added"
+                }
+                onChange={(event) => {
+                  const next = new Map(selected);
+                  if (event.target.checked) next.set(userId, profile);
+                  else next.delete(userId);
+                  setSelected(next);
+                }}
+              />
+              <span className="recipient-picker__avatar" aria-hidden="true">
+                <ProfileAvatar profile={profile}>
+                  {initials(person)}
+                </ProfileAvatar>
+              </span>
+              <span className="recipient-picker__person">
+                {person}
+                <small>@{profile.username}</small>
+                <small>
+                  {pending.has(userId)
+                    ? text.unknownRow
+                    : outcome === "added"
+                      ? text.confirmedRow
+                      : outcome === "failed"
+                        ? text.failedRow
+                        : outcome === "absent"
+                          ? text.absent
+                          : null}
+                </small>
+              </span>
+            </label>
+          );
+        })}
+        <div role="status">
+          {notice && <p className="invite-people-dialog__status">{notice}</p>}
+        </div>
+        {!notice &&
+          (term
+            ? controls.bottom
+            : !rows.size && (
+                <p className="invite-people-dialog__status" role="status">
+                  {text.prompt}
+                </p>
+              ))}
       </div>
       {!isMobile && (
         <footer className="recipient-picker__footer">
