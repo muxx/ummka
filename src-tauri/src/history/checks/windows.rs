@@ -3117,3 +3117,44 @@ mod thread_evidence {
         Ok(())
     }
 }
+
+#[test]
+fn destination_completion_is_scoped_to_its_target_root_and_membership() -> Result<(), HistoryError>
+{
+    use crate::history::CachedPostRead;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+    let unseen_reply = store.begin_cached_post_observation(C.into())?;
+    let mut initial = page(WindowSource::Latest, &[(C, 30), (B, 20), (A, 10)]);
+    if let PostChange::Save(reply) = &mut initial.changes[0] {
+        reply.root_id = Some(B.into());
+    }
+    apply(&mut store, &initial)?;
+    let survivor = store.begin_cached_post_observation(A.into())?;
+    let root = store.begin_cached_post_observation(B.into())?;
+    let reply = store.begin_cached_post_observation(C.into())?;
+    let mut change = page(WindowSource::Since { since: 1 }, &[]);
+    change.order.push(B.into());
+    change.changes.push(PostChange::Remove {
+        id: B.into(),
+        channel_id: CHANNEL.into(),
+    });
+    apply(&mut store, &change)?;
+    assert!(matches!(
+        store.observe_destination(survivor, CHANNEL.into(), true, None)?,
+        CachedPostRead::Uncached
+    ));
+    for pending in [root, reply, unseen_reply] {
+        assert!(matches!(
+            store.observe_destination(pending, CHANNEL.into(), true, None)?,
+            CachedPostRead::Superseded
+        ));
+    }
+    let pending = store.begin_cached_post_observation(A.into())?;
+    store.set_permalink_membership(CHANNEL, false)?;
+    assert!(matches!(
+        store.observe_destination(pending, CHANNEL.into(), true, None)?,
+        CachedPostRead::Superseded
+    ));
+    Ok(())
+}

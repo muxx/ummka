@@ -30,9 +30,7 @@ impl super::AccountHistory {
             )?;
             let order = super::posts::reserve_observation(tx)?;
             for (channel, post, is_root) in deleted {
-                if *is_root {
-                    record_root_deletion(tx, channel, post, order)?;
-                }
+                record_post_deletion(tx, channel, post, *is_root, order)?;
                 deny.execute(params![channel, post])?;
             }
             Ok(())
@@ -48,21 +46,32 @@ impl super::AccountHistory {
     }
 }
 
-// Keep only the address and evidence required to classify a deleted discussion.
+// A destination can be reserved before a reply or its root is first cached.
+// Keep the affected IDs after deleting their bodies. Only a signed root
+// deletion authorizes the readonly thread editor.
 // An event replay must not move this observation beyond a later access refusal.
-pub(super) fn record_root_deletion(
+pub(super) fn record_post_deletion(
     tx: &Transaction<'_>,
     channel: &str,
-    root: &str,
+    post: &str,
+    is_root: bool,
     order: i64,
 ) -> rusqlite::Result<()> {
-    tx.prepare_cached("INSERT INTO thread_root_deletion(channel_id,root_id,created,observation)
+    if is_root {
+        tx.prepare_cached(
+            "INSERT INTO history_post_deletion(channel_id,post_id,observation,is_root)
+            SELECT channel_id,id,?3,0 FROM history_post WHERE channel_id=?1 AND root_id=?2
+            ON CONFLICT(channel_id,post_id) DO NOTHING",
+        )?
+        .execute(params![channel, post, order])?;
+    }
+    tx.prepare_cached("INSERT INTO history_post_deletion(channel_id,post_id,created,observation,is_root)
         VALUES(?1,?2,coalesce(
             (SELECT create_at FROM history_post WHERE channel_id=?1 AND id=?2 AND root_id IS NULL),
-            (SELECT point_created FROM history_body_access WHERE channel_id=?1 AND post_id=?2 AND point_root_id IS NULL)),?3)
-        ON CONFLICT(channel_id,root_id) DO UPDATE SET
+            (SELECT point_created FROM history_body_access WHERE channel_id=?1 AND post_id=?2 AND point_root_id IS NULL)),?3,?4)
+        ON CONFLICT(channel_id,post_id) DO UPDATE SET is_root=max(is_root,excluded.is_root),
             observation=min(observation,excluded.observation),created=coalesce(created,excluded.created)")?
-        .execute(params![channel, root, order])?;
+        .execute(params![channel, post, order, is_root])?;
     Ok(())
 }
 

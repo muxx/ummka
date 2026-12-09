@@ -222,10 +222,10 @@ impl Query {
         if let Some(permitted) = tx.prepare_cached(
             "SELECT NOT EXISTS(SELECT 1 FROM permalink_team_departure t
                 WHERE t.team_id=?3 AND t.observation>=d.observation)
-             AND NOT EXISTS(SELECT 1 FROM history_body_access b WHERE b.post_id=d.root_id AND b.denied_at>d.observation)
+             AND NOT EXISTS(SELECT 1 FROM history_body_access b WHERE b.post_id=d.post_id AND b.denied_at>d.observation)
              AND NOT EXISTS(SELECT 1 FROM history_access a WHERE a.channel_id=d.channel_id
-                AND a.thread_id IN ('',d.root_id) AND a.cutoff>0 AND a.cutoff>=coalesce(d.created,0))
-             FROM thread_root_deletion d WHERE d.channel_id=?1 AND d.root_id=?2")?
+                AND a.thread_id IN ('',d.post_id) AND a.cutoff>0 AND a.cutoff>=coalesce(d.created,0))
+             FROM history_post_deletion d WHERE d.channel_id=?1 AND d.post_id=?2 AND d.is_root")?
             .query_row(params![channel, root, team], |r| r.get::<_,bool>(0)).optional()? {
             return Ok(Slice::Unavailable { reason: if permitted { Denial::Deleted } else { Denial::Root } });
         }

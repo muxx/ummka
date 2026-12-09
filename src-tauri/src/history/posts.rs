@@ -752,13 +752,14 @@ fn last_channel_invalidation(tx: &Transaction<'_>, channel: &str) -> rusqlite::R
 
 struct KnownPostChannel {
     id: String,
+    root_id: Option<String>,
     stored: bool,
 }
 
 // A point read can establish the channel without inserting a timeline row.
 pub(super) const KNOWN_POST_CHANNEL: &str =
-    "SELECT channel_id,1 FROM history_post WHERE id=?1
-     UNION ALL SELECT channel_id,0 FROM history_body_access WHERE post_id=?1 AND channel_id IS NOT NULL
+    "SELECT channel_id,1,root_id FROM history_post WHERE id=?1
+     UNION ALL SELECT channel_id,0,point_root_id FROM history_body_access WHERE post_id=?1 AND channel_id IS NOT NULL
      LIMIT 1";
 
 fn known_post_channel(
@@ -770,6 +771,7 @@ fn known_post_channel(
             Ok(KnownPostChannel {
                 id: row.get(0)?,
                 stored: row.get(1)?,
+                root_id: row.get(2)?,
             })
         })
         .optional()
@@ -1043,10 +1045,11 @@ impl AccountHistory {
                             ThreadSummary::invalidate_event(tx, channel, root)?
                                 .then(|| root.clone())
                         } else {
-                            super::read_access::record_root_deletion(
+                            super::read_access::record_post_deletion(
                                 tx,
                                 channel,
                                 &target.id,
+                                true,
                                 load.history.observation_order,
                             )?;
                             // Even an unsaved editor needs a new revision after this deletion.
@@ -1133,9 +1136,19 @@ impl AccountHistory {
                 "SELECT 1 FROM channel_team_observation
                  WHERE channel_id=?1 AND observation>?2 AND (team_id IS NOT ?3 OR NOT ?4)",
             )?.exists(params![channel, order, team.as_ref().map(|(id, _)| id), channel_joined])?;
+            // The info endpoint returns membership but no root ID. A reply can
+            // disappear with its root between dispatch and completion.
+            let prior_root = ticket.channel_revision.as_ref().and_then(|(post, _)| post.root_id.as_deref());
+            let current = known_post_channel(tx, &ticket.post_id)?;
+            let current_root = current.as_ref().and_then(|post| post.root_id.as_deref());
+            let target_changed = tx.prepare_cached(
+                "SELECT 1 FROM history_post_deletion WHERE channel_id=?1 AND post_id IN (?2,?3,?4) AND observation>?5
+                 UNION ALL SELECT 1 FROM history_body_access WHERE post_id IN (?2,?3,?4) AND denied_at>?5",
+            )?.exists(params![channel, ticket.post_id, prior_root, current_root, order])?;
             if sidebar_disagrees
+                || target_changed
                 || newer_disagrees("channel", &channel, channel_joined)?
-                || last_channel_invalidation(tx, &channel)?.is_some_and(|stamp| stamp > order)
+                || membership_revision(tx, &channel)?.is_some_and(|stamp| stamp > order)
             {
                 return Ok(CachedPostRead::Superseded);
             }
@@ -2197,14 +2210,18 @@ fn write_changes<'a>(
              WHERE channel_id=?1 AND point_root_id=?2 AND point_at IS NOT NULL",
         )?;
         for &id in &removals {
-            if tx
+            let is_root = tx
                 .prepare_cached(
                     "SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2 AND root_id IS NULL",
                 )?
-                .exists(params![id, channel])?
-            {
-                super::read_access::record_root_deletion(tx, channel, id, load.observation_order)?;
-            }
+                .exists(params![id, channel])?;
+            super::read_access::record_post_deletion(
+                tx,
+                channel,
+                id,
+                is_root,
+                load.observation_order,
+            )?;
             removed.insert(id.to_owned());
             for affected_id in affected.query_map(params![channel, id], |r| r.get(0))? {
                 removed.insert(affected_id?);
