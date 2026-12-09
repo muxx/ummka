@@ -54,7 +54,8 @@ export function accountThreadHistorySync(
     const { address, signal: controller } = job;
     const signal = controller.signal;
     let query: ThreadPageRequest;
-    if (job.verify) {
+    const verifying = job.verify;
+    if (verifying) {
       query = { ...address, direction: "up", cursor: job.older };
     } else if (job.forward) {
       query = { ...address, direction: "down", cursor: job.forward };
@@ -87,7 +88,7 @@ export function accountThreadHistorySync(
           edge.kind === "restricted" ||
           (snapshot.down.kind === "restricted" && !snapshot.replies.length)
         )
-          return !job.refresh;
+          return !job.refresh && !job.verify;
         if (edge.kind !== "remote" && edge.kind !== "time")
           throw Error("Expected the beginning of the stored thread window.");
         query = {
@@ -110,7 +111,14 @@ export function accountThreadHistorySync(
     const page = await fetch(query, signal);
     signal.throwIfAborted();
     if (page.kind === "inaccessible") return true;
-    if (job.verify && query.direction === "up") {
+    // A verification joining an in-flight older page still needs the signed head.
+    if (
+      verifying ||
+      (job.verify &&
+        query.direction === "up" &&
+        !query.cursor &&
+        query.fromCreateAt === undefined)
+    ) {
       job.older = page.next ?? undefined;
       job.verify = !!page.next;
       return !job.verify && !job.refresh;

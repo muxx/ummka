@@ -151,3 +151,44 @@ test("a thread-page rate limit pauses other queued fills for Retry-After", async
     vi.useRealTimers();
   }
 });
+
+test.each(["stored end", "older page"] as const)(
+  "a full verification joining a held %s starts at the signed head",
+  async (stage) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = vi.fn(async (): Promise<LocalThreadWindow> => {
+      if (stage === "stored end") await held;
+      return {
+        kind: "ready",
+        root: row(0),
+        replies: [row(61)],
+        up:
+          stage === "stored end"
+            ? { kind: "end" }
+            : { kind: "remote", cursor: cursor(61) },
+        down: { kind: "end" },
+      };
+    });
+    const fetch = vi.fn(async (q: ThreadPageRequest) => {
+      if (q.cursor?.id === "61") await held;
+      return { kind: "page" as const, next: q.cursor ? null : cursor(120) };
+    });
+    const sync = accountThreadHistorySync(
+      new AbortController().signal,
+      read,
+      fetch,
+    );
+    const started = sync.ensure(address, false);
+    if (stage === "older page")
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expect(sync.ensure(address, false, true)).toBe(started);
+    release();
+    await started;
+    expect(fetch.mock.calls.map(([q]) => q.cursor?.id)).toEqual(
+      stage === "stored end" ? [undefined, "120"] : ["61", undefined, "120"],
+    );
+  },
+);
