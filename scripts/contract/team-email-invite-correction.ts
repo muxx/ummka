@@ -195,6 +195,9 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
   // The guest senders also skip failed token writes and attach SMTP errors to the batch.
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/email/email.go#L557-L596
   // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/email/email.go#L603-L647
+  // Both guest handlers lowercase addresses before building receipts in order.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1572-L1592
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1833-L1853
   response.description = emailInviteReceiptDescription;
   responseMedia.schema = {
     type: "array",
