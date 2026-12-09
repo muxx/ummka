@@ -38,6 +38,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.invite-people-dialog__body {
+  flex: 1;
+}
 .invite-people-dialog__link {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

@@ -485,7 +485,7 @@ export function TeamInvitePeopleDialog({
           />
         )}
       </header>
-      <div ref={scroll} className="modal-scroll">
+      <div ref={scroll} className="modal-scroll invite-people-dialog__body">
         {showLink && (
           <div className="invite-people-dialog__link">
             <div>
