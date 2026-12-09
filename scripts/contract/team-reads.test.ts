@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { json } from "node:stream/consumers";
 import { test } from "node:test";
 import { createRestTransport } from "../../src/mattermost/rest-transport.ts";
 import {
@@ -376,6 +377,55 @@ test("preserves repeated and foreign batch receipts and enforces graceful mode",
       [userId, userId, teamId, null, null],
       [userId, null, null, "duplicate.app_error", 400],
       [foreign, foreign, teamId, null, null],
+    ],
+  );
+});
+
+test("the generated email invitation requires graceful mode and reads mixed receipts", async (t) => {
+  const sent = "candidate@example.test";
+  const refused = "other@blocked.example.test";
+  const emails = [sent, refused];
+  const requests: unknown[] = [];
+  const { base } = await listen(t, async (req, res) => {
+    requests.push([
+      req.method,
+      req.url,
+      req.headers.authorization,
+      await json(req),
+    ]);
+    res.writeHead(200, { "Content-Type": "application/json" }).end(
+      JSON.stringify([
+        { email: sent, error: null },
+        { email: refused, error: { id: "fixture.refused", status_code: 400 } },
+      ]),
+    );
+  });
+  const teams = new TeamsApi(
+    new Configuration({
+      ...createRestTransport(`${base}/team/chat`, fetch),
+      accessToken: "synthetic-session",
+    }),
+  );
+  const request = { teamId, inviteUsersToTeamRequest: { emails } };
+  await assert.rejects(
+    teams.inviteUsersToTeam({ ...request, graceful: false as unknown as true }),
+    RequiredError,
+  );
+  assert.equal(requests.length, 0);
+  const result = await teams.inviteUsersToTeam({ ...request, graceful: true });
+  assert.deepEqual(requests, [
+    [
+      "POST",
+      `/team/chat/api/v4/teams/${teamId}/invite/email?graceful=true`,
+      "Bearer synthetic-session",
+      { emails },
+    ],
+  ]);
+  assert.deepEqual(
+    result.map(({ email, error }) => [email, error?.id ?? null]),
+    [
+      [sent, null],
+      [refused, "fixture.refused"],
     ],
   );
 });

@@ -88,6 +88,14 @@
   {
     "file": "teams.yaml",
     "method": "POST",
+    "path": "/api/v4/teams/{team_id}/invite/email",
+    "id": "InviteUsersToTeam",
+    "body": "json",
+    "errorBody": "confirmMutationRefusal"
+  },
+  {
+    "file": "teams.yaml",
+    "method": "POST",
     "path": "/api/v4/teams/{team_id}/members/batch",
     "id": "AddTeamMembers",
     "body": "json",

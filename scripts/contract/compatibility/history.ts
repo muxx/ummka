@@ -145,6 +145,7 @@ import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import { checkSyncedDrafts } from "./synced-drafts.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 import { checkTeamChannelSearch } from "./team-channel-search.ts";
+import { checkTeamEmailInvite } from "./team-email-invite.ts";
 import { checkTeamIcon } from "./team-icon.ts";
 import { checkTeamInviteLink } from "./team-invite-link.ts";
 import { checkTeamMemberAddition } from "./team-member-addition.ts";
@@ -2316,6 +2317,13 @@ await checkTeamMemberRoles(
 await checkTeamInviteLink(
   session,
   new Configuration({ basePath: base, accessToken: readerToken }),
+  new Configuration({ basePath: base, accessToken: observerToken }),
+  rolesFixtureTeam.id,
+  token,
+  version,
+);
+await checkTeamEmailInvite(
+  session,
   new Configuration({ basePath: base, accessToken: observerToken }),
   rolesFixtureTeam.id,
   token,

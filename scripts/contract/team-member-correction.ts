@@ -93,7 +93,7 @@ export const teamMemberAdditionRequest = {
   properties: { team_id: { type: "string" }, user_id: { type: "string" } },
 };
 
-function nullableReceiptField(model: "TeamMember" | "AppError") {
+export function nullableReceiptField(model: "TeamMember" | "AppError") {
   return {
     oneOf: [
       { $ref: `#/components/schemas/${model}` },

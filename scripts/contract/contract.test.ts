@@ -120,6 +120,7 @@ import {
 } from "./sidebar-corrections.ts";
 import { correctSinglePost } from "./single-post-correction.ts";
 import { readSource, snapshotSources } from "./sources.ts";
+import { correctTeamEmailInvite } from "./team-email-invite-correction.ts";
 import {
   correctTeamIcon,
   correctTeamIconVersion,
@@ -1367,6 +1368,108 @@ test("team batch receipts allow each required member or error field to be null",
   }
 });
 
+test("the invitation request accepts only the email address list shared by both servers", () => {
+  const operation = at(contract, [
+    "paths",
+    "/api/v4/teams/{team_id}/invite/email",
+    "post",
+  ]);
+  assert.deepEqual(
+    at(operation, ["requestBody", "content", "application/json", "schema"]),
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["emails"],
+      properties: {
+        emails: { type: "array", items: { type: "string" }, minItems: 1 },
+      },
+    },
+  );
+  const parameters = at(operation, ["parameters"]) as Fields[];
+  const graceful = parameters.find(({ name }) => name === "graceful");
+  assert.equal(
+    graceful?.description,
+    "Returns a receipt for each email address when the request completes with HTTP 200.",
+  );
+});
+
+test("the required email invite receipt error accepts explicit null", () => {
+  const receipt = ["components", "schemas", "EmailInviteWithError"];
+  assert.deepEqual(at(contract, [...receipt, "required"]), ["email", "error"]);
+  assert.deepEqual(at(contract, [...receipt, "properties", "error"]), {
+    oneOf: [
+      { $ref: "#/components/schemas/AppError" },
+      { type: "object", nullable: true, enum: [null] },
+    ],
+  });
+});
+
+test("email invitation receipts describe address matching and the limits of SMTP confirmation", () => {
+  const description = String(
+    at(contract, [
+      "paths",
+      "/api/v4/teams/{team_id}/invite/email",
+      "post",
+      "responses",
+      "200",
+      "description",
+    ]),
+  );
+  assert.match(description, /receipts in request order/u);
+  assert.match(description, /Mattermost lowercases each submitted address/u);
+  assert.match(
+    description,
+    /Multiple inputs can produce the same receipt email/u,
+  );
+  assert.match(description, /`null` means Mattermost reported no error/u);
+  assert.match(description, /does not confirm SMTP handoff/u);
+  assert.match(description, /unable_to_send_email\.app_error/u);
+  assert.match(description, /unable_to_send_email_with_defaults\.app_error/u);
+  assert.match(
+    description,
+    /Treat delivery for those addresses as unknown and avoid automatic retries/u,
+  );
+});
+
+test("the email invitation contract declares missing teams, post-delivery errors, and disabled invitations", () => {
+  const responses = [
+    "paths",
+    "/api/v4/teams/{team_id}/invite/email",
+    "post",
+    "responses",
+  ];
+  assert.deepEqual(at(contract, [...responses, "404"]), {
+    $ref: "#/components/responses/NotFound",
+  });
+  const internalError = at(contract, [...responses, "500"]);
+  assert.match(
+    String(at(internalError, ["description"])),
+    /Delivery is unknown\..*after SMTP handoff.*scheduling a reminder.*Avoid automatic retries/u,
+  );
+  assert.deepEqual(
+    at(internalError, ["content", "application/json", "schema"]),
+    { $ref: "#/components/schemas/AppError" },
+  );
+  assert.deepEqual(at(contract, [...responses, "501"]), {
+    $ref: "#/components/responses/NotImplemented",
+  });
+});
+
+test("the email invitation contract describes the rate limit without promising retry times", () => {
+  const operation = at(contract, [
+    "paths",
+    "/api/v4/teams/{team_id}/invite/email",
+    "post",
+  ]);
+  assert.match(
+    String(at(operation, ["description"])),
+    /HTTP 413 with `app\.email\.rate_limit_exceeded\.app_error` before sending any mail\. The AppError leaves retry and reset times unspecified\./u,
+  );
+  assert.deepEqual(at(operation, ["responses", "413"]), {
+    $ref: "#/components/responses/TooLarge",
+  });
+});
+
 test("retains the catalog operations, security and transitive models", () => {
   for (const { file, path, method } of catalog) {
     const key = [path, method.toLowerCase()];
@@ -1463,6 +1566,8 @@ test("retains the catalog operations, security and transitive models", () => {
       );
     if (source.operationId === "AddTeamMember")
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
+    if (source.operationId === "InviteUsersToTeam")
+      expected = correctTeamEmailInvite(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddTeamMembers") {
       expected = correctTeamMemberAddition(source, read("teams-12.1.0.yaml"));
       const body = at(actual, [
@@ -1792,6 +1897,7 @@ test("retains the catalog operations, security and transitive models", () => {
       "CreateScheduledPostRequest",
       "Draft",
       "DraftUpsertRequest",
+      "EmailInviteWithError",
       "Emoji",
       "FileInfo",
       "FileInfoList",
@@ -4388,13 +4494,18 @@ test("channel archive and restore use only their channel ID and an empty body", 
   }
 });
 
-test("scopes special error handling to membership, own status mutations and an empty join request", () => {
+test("scopes special error handling to invitations, membership, own status mutations and an empty join request", () => {
   const marked = catalog.filter(
     (operation) => operation.errorBody !== undefined,
   );
   assert.deepEqual(
     marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
     [
+      [
+        "POST",
+        "/api/v4/teams/{team_id}/invite/email",
+        "confirmMutationRefusal",
+      ],
       [
         "POST",
         "/api/v4/teams/{team_id}/members/batch",

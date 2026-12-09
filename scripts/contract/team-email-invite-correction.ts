@@ -1,0 +1,127 @@
+import { isDeepStrictEqual } from "node:util";
+import { type Fields, object } from "./objects.ts";
+import { nullableReceiptField } from "./team-member-correction.ts";
+
+// Both handlers decode a MemberInvite and return per-address results in graceful mode.
+// Preset profiles are outside the common request shape.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/member_invite.go#L11-L15
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/member_invite.go#L12-L26
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1419-L1530
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1656-L1781
+export function correctTeamEmailInvite(source: Fields, newer: Fields) {
+  const path = "/api/v4/teams/{team_id}/invite/email";
+  const id = "InviteUsersToTeam";
+  const reference = object(object(newer[path], path).post, id);
+  const result = structuredClone(source);
+  const body = object(result.requestBody, id);
+  const media = object(object(body.content, id)["application/json"], id);
+  const responses = object(result.responses, id);
+  const response = object(responses["200"], id);
+  const responseMedia = object(
+    object(response.content, id)["application/json"],
+    id,
+  );
+  const referenceBody = object(reference.requestBody, id);
+  const referenceMedia = object(
+    object(referenceBody.content, id)["application/json"],
+    id,
+  );
+  const forms = object(referenceMedia.schema, id).oneOf;
+  const parameters = reference.parameters;
+  const emails = { type: "array", items: { type: "string" } };
+  if (
+    source.operationId !== id ||
+    reference.operationId !== id ||
+    body.required !== true ||
+    referenceBody.required !== true ||
+    !isDeepStrictEqual(media.schema, emails) ||
+    !isDeepStrictEqual(source.responses, reference.responses) ||
+    !Array.isArray(forms) ||
+    !Array.isArray(parameters) ||
+    !Array.isArray(result.parameters)
+  )
+    throw Error("Review the pinned InviteUsersToTeam contract on both servers");
+  const request = object(forms[1], id);
+  const graceful = parameters
+    .map((item) => object(item, id))
+    .find((item) => item.name === "graceful");
+  if (
+    !isDeepStrictEqual(request.required, ["emails"]) ||
+    !isDeepStrictEqual(
+      object(object(request.properties, id).emails, id).items,
+      emails.items,
+    ) ||
+    graceful?.in !== "query" ||
+    !isDeepStrictEqual(graceful.schema, { type: "boolean" })
+  )
+    throw Error(
+      "Review the object request and graceful parameter for InviteUsersToTeam",
+    );
+  // Both versions reject a rate-limited batch before the send loop.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/email/email.go#L411-L422
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1443-L1445
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/email/email.go#L451-L462
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1745-L1747
+  result.description =
+    "Invites new users to a team by email. Requires `invite_user` and `add_user_to_team` for the team. A rate-limited batch returns HTTP 413 with `app.email.rate_limit_exceeded.app_error` before sending any mail. The AppError leaves retry and reset times unspecified.";
+  result.parameters.push({
+    ...graceful,
+    description:
+      "Returns a receipt for each email address when the request completes with HTTP 200.",
+    required: true,
+    schema: { type: "boolean", enum: [true] },
+    "x-typescript-boolean-literal": "true",
+  });
+  body.description = "Email addresses to invite to the team.";
+  media.schema = {
+    type: "object",
+    additionalProperties: false,
+    required: ["emails"],
+    properties: { emails: { ...emails, minItems: 1 } },
+  };
+  // The sender stops at the first SMTP error and applies that error to the batch.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1424-L1439
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1726-L1741
+  // Both senders skip the address if saving its invitation token fails.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/email/email.go#L455-L483
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/email/email.go#L492-L520
+  // Both handlers lowercase the addresses before building receipts in order.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1451-L1453
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1688-L1690
+  response.description =
+    "Invitation receipts in request order. Mattermost lowercases each submitted address. Multiple inputs can produce the same receipt email. An `error` of `null` means Mattermost reported no error for the address. It does not confirm SMTP handoff because Mattermost can skip an address after a token write fails. A batch SMTP failure can attach `api.team.invite_members.unable_to_send_email.app_error` or `api.team.invite_members.unable_to_send_email_with_defaults.app_error` to every address that passed validation, including addresses already delivered to SMTP. Treat delivery for those addresses as unknown and avoid automatic retries.";
+  responseMedia.schema = {
+    type: "array",
+    items: { $ref: "#/components/schemas/EmailInviteWithError" },
+  };
+  // The missing team is reported before delivery. A reminder-job failure can
+  // produce a 500 after mail has already gone out, without address receipts.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1342-L1350
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1525-L1533
+  responses["404"] = { $ref: "#/components/responses/NotFound" };
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1504-L1515
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1755-L1766
+  responses["500"] = {
+    description:
+      "Delivery is unknown. A server error can occur after SMTP handoff, for example while scheduling a reminder. The response carries no per-address receipts. Avoid automatic retries to prevent duplicate invitations.",
+    content: {
+      "application/json": { schema: { $ref: "#/components/schemas/AppError" } },
+    },
+  };
+  // Both versions return this AppError before sending mail when disabled.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1375-L1378
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1600-L1603
+  responses["501"] = { $ref: "#/components/responses/NotImplemented" };
+  return result;
+}
+
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/team_member.go#L71-L75
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/team_member.go#L71-L75
+export const teamEmailInviteResult = {
+  type: "object",
+  required: ["email", "error"],
+  properties: {
+    email: { type: "string" },
+    error: nullableReceiptField("AppError"),
+  },
+};
