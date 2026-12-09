@@ -28,6 +28,8 @@ export function ChannelFromJSONTyped(json, ignoreDiscriminator) {
         'shared': json['shared'] === undefined ? undefined : json['shared'] === null ? null : json['shared'],
         'groupConstrained': json['group_constrained'] === undefined ? undefined : json['group_constrained'] === null ? null : json['group_constrained'],
         'discoverable': json['discoverable'] == null ? undefined : json['discoverable'],
+        'policyEnforced': json['policy_enforced'] == null ? undefined : json['policy_enforced'],
+        'policyActions': json['policy_actions'] == null ? undefined : json['policy_actions'],
     };
 }
 export function ChannelToJSON(json) {
@@ -57,5 +59,7 @@ export function ChannelToJSONTyped(value, ignoreDiscriminator = false) {
         'shared': value['shared'],
         'group_constrained': value['groupConstrained'],
         'discoverable': value['discoverable'],
+        'policy_enforced': value['policyEnforced'],
+        'policy_actions': value['policyActions'],
     };
 }

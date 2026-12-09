@@ -156,6 +156,8 @@ export function correctSidebarSchema(name: string, source: Fields): Fields {
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/team.go#L42
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/channel.go#L96-L98
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/channel.go#L102-L104
+// Channel policy actions are omitted when not populated by the 12.1 read.
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/channel.go#L106-L115
 export function correctDirectoryFlags(
   name: "Team" | "Channel",
   source: Fields,
@@ -163,10 +165,23 @@ export function correctDirectoryFlags(
 ): Fields {
   const components = object(newerDefinitions.components, "newer components");
   const schemas = object(components.schemas, "newer schemas");
+  const nullableFlag = { type: "boolean", nullable: true };
   const fields =
     name === "Channel"
-      ? ["shared", "group_constrained", "discoverable"]
-      : ["group_constrained", "policy_enforced"];
+      ? {
+          shared: nullableFlag,
+          group_constrained: nullableFlag,
+          discoverable: { type: "boolean" },
+          policy_enforced: { type: "boolean" },
+          policy_actions: {
+            type: "object",
+            additionalProperties: { type: "boolean" },
+          },
+        }
+      : {
+          group_constrained: nullableFlag,
+          policy_enforced: { type: "boolean" },
+        };
   for (const model of [source, object(schemas[name], name)]) {
     const props = object(model.properties, name + " properties");
     if (
@@ -176,7 +191,7 @@ export function correctDirectoryFlags(
       throw Error(
         "Review the " + name + " definition against the pinned sources",
       );
-    for (const field of fields)
+    for (const field of Object.keys(fields))
       if (Object.hasOwn(props, field))
         throw Error(
           "Review the " +
@@ -186,13 +201,11 @@ export function correctDirectoryFlags(
             " correction against the pinned sources",
         );
   }
-  const properties = { ...object(source.properties, name + " properties") };
-  // Discoverable and team policy enforcement are non-pointer bools on 12.1
-  // and absent from the 10.10 models.
-  for (const field of fields)
-    properties[field] =
-      field === "discoverable" || field === "policy_enforced"
-        ? { type: "boolean" }
-        : { type: "boolean", nullable: true };
-  return { ...source, properties };
+  return {
+    ...source,
+    properties: {
+      ...object(source.properties, name + " properties"),
+      ...fields,
+    },
+  };
 }

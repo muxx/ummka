@@ -11,6 +11,7 @@ import { type MarkChannelsReadForUser200Response } from '../models/MarkChannelsR
 import { type OrderedSidebarCategories } from '../models/OrderedSidebarCategories.js';
 import { type PatchChannelRequest } from '../models/PatchChannelRequest.js';
 import { type PostList } from '../models/PostList.js';
+import { type SearchChannelsRequest } from '../models/SearchChannelsRequest.js';
 import { type SidebarCategoryWithChannels } from '../models/SidebarCategoryWithChannels.js';
 import { type StatusOK } from '../models/StatusOK.js';
 import { type SubmitChannelJoinRequestRequest } from '../models/SubmitChannelJoinRequestRequest.js';
@@ -132,6 +133,10 @@ export interface RemoveUserFromChannelRequest {
 }
 export interface RestoreChannelRequest {
     channelId: string;
+}
+export interface SearchChannelsOperationRequest {
+    teamId: string;
+    searchChannelsRequest: SearchChannelsRequest;
 }
 export interface SubmitChannelJoinRequestOperationRequest {
     channelId: string;
@@ -266,6 +271,9 @@ export declare class ChannelsApi extends runtime.BaseAPI {
     restoreChannelRequestOpts(requestParameters: RestoreChannelRequest): Promise<runtime.RequestOpts>;
     restoreChannelRaw(requestParameters: RestoreChannelRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Channel>>;
     restoreChannel(requestParameters: RestoreChannelRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Channel>;
+    searchChannelsRequestOpts(requestParameters: SearchChannelsOperationRequest): Promise<runtime.RequestOpts>;
+    searchChannelsRaw(requestParameters: SearchChannelsOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<Channel>>>;
+    searchChannels(requestParameters: SearchChannelsOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<Channel>>;
     submitChannelJoinRequestRequestOpts(requestParameters: SubmitChannelJoinRequestOperationRequest): Promise<runtime.RequestOpts>;
     submitChannelJoinRequestRaw(requestParameters: SubmitChannelJoinRequestOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<SubmitChannelJoinRequestResult>>;
     submitChannelJoinRequest(requestParameters: SubmitChannelJoinRequestOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<SubmitChannelJoinRequestResult>;

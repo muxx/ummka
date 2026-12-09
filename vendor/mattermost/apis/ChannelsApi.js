@@ -11,6 +11,7 @@ import { MarkChannelsReadForUser200ResponseFromJSON, } from '../models/MarkChann
 import { OrderedSidebarCategoriesFromJSON, } from '../models/OrderedSidebarCategories.js';
 import { PatchChannelRequestToJSON, } from '../models/PatchChannelRequest.js';
 import { PostListFromJSON, } from '../models/PostList.js';
+import { SearchChannelsRequestToJSON, } from '../models/SearchChannelsRequest.js';
 import { SidebarCategoryWithChannelsFromJSON, SidebarCategoryWithChannelsToJSON, } from '../models/SidebarCategoryWithChannels.js';
 import { StatusOKFromJSON, } from '../models/StatusOK.js';
 import { SubmitChannelJoinRequestRequestToJSON, } from '../models/SubmitChannelJoinRequestRequest.js';
@@ -1026,6 +1027,42 @@ export class ChannelsApi extends runtime.BaseAPI {
     }
     async restoreChannel(requestParameters, initOverrides) {
         const response = await this.restoreChannelRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async searchChannelsRequestOpts(requestParameters) {
+        if (requestParameters['teamId'] == null) {
+            throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling searchChannels().');
+        }
+        if (requestParameters['searchChannelsRequest'] == null) {
+            throw new runtime.RequiredError('searchChannelsRequest', 'Required parameter "searchChannelsRequest" was null or undefined when calling searchChannels().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/teams/{team_id}/channels/search`;
+        urlPath = urlPath.replace('{team_id}', encodeURIComponent(String(requestParameters['teamId'])));
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+            body: SearchChannelsRequestToJSON(requestParameters['searchChannelsRequest']),
+        };
+    }
+    async searchChannelsRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.searchChannelsRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => jsonValue.map(ChannelFromJSON));
+    }
+    async searchChannels(requestParameters, initOverrides) {
+        const response = await this.searchChannelsRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async submitChannelJoinRequestRequestOpts(requestParameters) {

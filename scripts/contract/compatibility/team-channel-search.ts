@@ -71,6 +71,26 @@ export async function checkTeamChannelSearch(
     userId: "me",
   });
   assert.ok(!memberships.some((c) => c.id === open));
+  assert.equal(memberships.find((c) => c.id === own)?.policyEnforced, false);
+  async function searchPublic(term: string) {
+    const response = await api.searchChannelsRaw({
+      teamId: home,
+      searchChannelsRequest: { term },
+    });
+    assert.equal(response.raw.status, 200);
+    return response.value();
+  }
+  const publicMatches = await searchPublic("findable");
+  assert.deepEqual(
+    publicMatches.map((c) => c.id),
+    [open],
+  );
+  assert.equal(publicMatches[0].policyEnforced, false);
+  assert.equal(publicMatches[0].policyActions, undefined);
+  assert.deepEqual(await searchPublic("zzznomatches"), []);
+  console.log(
+    `Mattermost ${version} verified the guest channel search and channel policy fields.`,
+  );
   // The search modifier lists joined conversations. The directory also offers
   // public channels the reader could join.
   const searchChannels = (teamId: string, name: string) =>
