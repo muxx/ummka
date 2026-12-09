@@ -258,24 +258,42 @@ function EntryRoute({
         {inbox.notice(false, { blockingStartup: true })}
       </>
     );
+  if (typeof launch === "object" && launch.status !== "ready") {
+    return (
+      <ServerSignIn
+        connect={inbox.connect}
+        language={language}
+        savedServer={
+          launch.status === "sign_in_required" ? launch.serverUrl : undefined
+        }
+        link={inbox.request}
+        linkResult={inbox.entryResult}
+        noticeForServer={(visibleServer) =>
+          inbox.notice(true, { visibleServer })
+        }
+        installations={
+          inbox.installations ??
+          (launch.status === "sign_in_required"
+            ? launch.installations
+            : undefined)
+        }
+        selectSaved={inbox.selectSaved}
+        onAccountChanged={reopen}
+      />
+    );
+  }
   const request =
     inbox.request?.target.serverUrl === address ? inbox.request : undefined;
-  const needsSignIn =
-    typeof launch === "object" && launch.status === "sign_in_required";
-  const signInLink = needsSignIn ? request : undefined;
   const opening =
     typeof launch === "object" &&
     launch.status === "ready" &&
     inbox.opening?.serverUrl === launch.serverUrl
       ? inbox.opening
       : undefined;
-  const resultInEntry =
-    launch === "reading" ||
-    (typeof launch === "object" && launch.status !== "ready");
   const notice =
-    signInLink || (resultInEntry && inbox.entryResult)
+    launch === "reading" && inbox.entryResult
       ? null
-      : inbox.notice(needsSignIn, {
+      : inbox.notice(false, {
           visibleServer: address,
           blockingStartup: launch === "reading",
         });
@@ -355,25 +373,6 @@ function EntryRoute({
         </PublishedLinkNavigation.Provider>
       );
     }
-    return (
-      <ServerSignIn
-        connect={inbox.connect}
-        language={language}
-        savedServer={
-          launch.status === "sign_in_required" ? launch.serverUrl : undefined
-        }
-        link={inbox.request}
-        linkResult={inbox.entryResult}
-        installations={
-          inbox.installations ??
-          (launch.status === "sign_in_required"
-            ? launch.installations
-            : undefined)
-        }
-        selectSaved={inbox.selectSaved}
-        onAccountChanged={reopen}
-      />
-    );
   }
   return (
     <>

@@ -1,4 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform";
 import { useWorkspaceBack } from "../channels/use-workspace-back";
@@ -53,6 +59,7 @@ export function ServerSignIn({
   savedServer,
   link,
   linkResult,
+  noticeForServer,
   installations,
   selectSaved,
   connect,
@@ -63,6 +70,7 @@ export function ServerSignIn({
   savedServer?: string;
   link?: SignInLink & { target: { serverUrl: string } };
   linkResult?: EntryLinkResult;
+  noticeForServer?: (visibleServer?: string) => ReactNode;
   installations?: readonly string[];
   selectSaved?: (serverUrl: string) => Promise<void>;
   connect: (serverUrl: string, signal: AbortSignal) => Promise<void>;
@@ -247,8 +255,19 @@ export function ServerSignIn({
         ? { label: text.backToServers, activate: backToServers }
         : undefined;
   useWorkspaceBack(false, back?.activate ?? null);
-  if (step.name === "servers") {
+  const visibleServer =
+    "profile" in step ? step.profile.serverUrl : savedServer;
+  const formLink = visibleServer === link?.target.serverUrl ? link : undefined;
+  function withNotice(form: ReactNode) {
     return (
+      <>
+        {form}
+        {!formLink && !linkResult && noticeForServer?.(visibleServer)}
+      </>
+    );
+  }
+  if (step.name === "servers") {
+    return withNotice(
       <SavedServerPicker
         language={language}
         currentUrl={step.profile.serverUrl}
@@ -271,26 +290,24 @@ export function ServerSignIn({
           returnToField.current = true;
           setStep({ name: "address", picker: step });
         }}
-      />
+      />,
     );
   }
   if (step.name === "profile") {
-    const profileLink =
-      step.profile.serverUrl === link?.target.serverUrl ? link : undefined;
     const savedInstallations = step.picker?.installations ?? installations;
-    return (
+    return withNotice(
       <SignInMethods
         key={step.profile.serverUrl}
         profile={step.profile}
         language={language}
-        link={profileLink}
+        link={formLink}
         linkResult={linkResult}
         restored={step.restored}
         returnFromPicker={step.returnFromPicker}
         onOtherServer={
           selectSaved &&
           savedInstallations &&
-          (profileLink ? savedInstallations.length > 1 : step.restored)
+          (formLink ? savedInstallations.length > 1 : step.restored)
             ? () =>
                 setStep({
                   name: "servers",
@@ -312,7 +329,7 @@ export function ServerSignIn({
                 setStep({ name: "address", picker: step.picker });
               }
         }
-      />
+      />,
     );
   }
   const busy = step.name === "checking";
@@ -323,7 +340,7 @@ export function ServerSignIn({
     issue !== "missing" &&
     issue !== "storage" &&
     issue !== "keyring";
-  return (
+  return withNotice(
     <EntryWindow
       notice={
         linkResult && (
@@ -401,15 +418,15 @@ export function ServerSignIn({
           {busy ? text.busy : text.go}
         </button>
       </form>
-      {link && !picker && (
+      {formLink && !picker && (
         <button
           className="entry-secondary entry-decline-link"
           type="button"
-          onClick={link.dismiss}
+          onClick={formLink.dismiss}
         >
           {text.declineLink}
         </button>
       )}
-    </EntryWindow>
+    </EntryWindow>,
   );
 }
