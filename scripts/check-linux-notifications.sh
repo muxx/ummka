@@ -20,6 +20,7 @@ check recovery_preserves_stalled_receipts_and_accepts_new_delivery gjs scripts/c
 check quitting_cancels_the_probe_before_withdrawing_a_delivered_card gjs scripts/check-linux-notification-stall.js probe
 check quitting_during_withdrawal_spends_one_budget_and_preserves_receipts gjs scripts/check-linux-notification-stall.js
 check signout_withdraws_while_the_notification_service_withholds_capabilities gjs scripts/check-linux-notification-stall.js probe
+check delivered_action_opens_before_the_next_delivery_reply gjs scripts/check-linux-notification-stall.js delivery
 check read_withdrawal_routes_the_click_that_preceded_its_reply gjs scripts/check-linux-notification-stall.js click
 
 # A marker distinguishes a real bus activation from an ordinary missing owner.

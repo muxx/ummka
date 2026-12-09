@@ -8,11 +8,31 @@ const xml = `<node><interface name="${name}">
     ${["s", "u", "s", "s", "s", "as", "a{sv}", "i"].map((type) => `<arg type="${type}" direction="in"/>`).join("")}
     <arg type="u" direction="out"/>
   </method>
+  <method name="ReleaseDelivery"/>
   <method name="CloseNotification"><arg type="u" direction="in"/></method>
 </interface></node>`;
 const releaseOnDelivery = ARGV[0] === "release";
 const clickOnClose = ARGV[0] === "click";
 const stallProbe = ARGV[0] === "probe";
+const stallDelivery = ARGV[0] === "delivery";
+let heldDelivery;
+
+function click(invocation, id, token) {
+  const conn = invocation.get_connection();
+  for (const [signal, value] of [
+    ["ActivationToken", token],
+    ["ActionInvoked", "default"],
+  ]) {
+    conn.emit_signal(
+      invocation.get_sender(),
+      "/org/freedesktop/Notifications",
+      name,
+      signal,
+      new GLib.Variant("(us)", [id, value]),
+    );
+  }
+}
+
 let card = 0;
 let waiting = false;
 const daemon = Gio.DBusExportedObject.wrapJSObject(xml, {
@@ -29,7 +49,14 @@ const daemon = Gio.DBusExportedObject.wrapJSObject(xml, {
     "1",
     "1.2",
   ],
-  Notify() {
+  NotifyAsync(args, invocation) {
+    if (stallDelivery && card && !args[1]) {
+      heldDelivery = invocation;
+      click(invocation, card, "already-delivered");
+      click(invocation, card, "duplicate");
+      click(invocation, card + 1, "awaiting-reply");
+      return;
+    }
     if (releaseOnDelivery) {
       daemon
         .get_connection()
@@ -46,28 +73,21 @@ const daemon = Gio.DBusExportedObject.wrapJSObject(xml, {
         );
     }
     card = 10;
-    return card;
+    invocation.return_value(new GLib.Variant("(u)", [args[1] || card]));
+  },
+  ReleaseDelivery() {
+    if (!heldDelivery) throw new Error("No held delivery");
+    heldDelivery.return_value(new GLib.Variant("(u)", [++card]));
+    heldDelivery = null;
   },
   CloseNotificationAsync([id], invocation) {
     if (clickOnClose) {
-      const conn = invocation.get_connection();
-      for (const [signal, value] of [
-        ["ActivationToken", "click-before-close"],
-        ["ActionInvoked", "default"],
-      ]) {
-        conn.emit_signal(
-          invocation.get_sender(),
-          "/org/freedesktop/Notifications",
-          name,
-          signal,
-          new GLib.Variant("(us)", [id, value]),
-        );
-      }
-    } else if (!stallProbe && !releaseOnDelivery) {
+      click(invocation, id, "click-before-close");
+    } else if (!stallProbe && !releaseOnDelivery && !stallDelivery) {
       waiting = true;
       return;
     }
-    if (id !== card) throw new Error("Unexpected card");
+    if (id !== card && !stallDelivery) throw new Error("Unexpected card");
     card = 0;
     invocation.return_value(null);
   },
