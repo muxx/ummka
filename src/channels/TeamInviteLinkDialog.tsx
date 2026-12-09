@@ -14,7 +14,7 @@ import {
   useModalDialog,
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import { PanelRetry, PanelState } from "./PanelState.tsx";
+import { PanelState } from "./PanelState.tsx";
 import { copyToClipboard } from "./post-action-scope.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -86,7 +86,7 @@ export function TeamInviteLinkDialog({
   const linkLabel = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const copy = useRef<HTMLButtonElement>(null);
+  const action = useRef<HTMLButtonElement>(null);
   const read = useRef<AbortController | null>(null);
   const copying = useRef<AbortSignal | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -101,8 +101,10 @@ export function TeamInviteLinkDialog({
       ? { kind: "offline" }
       : state;
   const url = shown.kind === "ready" ? shown.url : null;
+  const canRetry = shown.kind === "failed";
+  const copyLabel = isMobile && !isAndroid ? text.copy : text.copyLink;
 
-  useModalDialog(dialog, isMobile ? heading : copy, { preventScroll: true });
+  useModalDialog(dialog, isMobile ? heading : action, { preventScroll: true });
   useLayoutEffect(() => {
     const node = dialog.current;
     if (!node || isMobile) return;
@@ -206,14 +208,18 @@ export function TeamInviteLinkDialog({
       }
       action={
         <button
-          ref={copy}
+          ref={action}
           type="button"
-          className="form-action"
+          className="form-action team-invite-link-action"
           data-tone="primary"
-          aria-disabled={!url}
-          onClick={() => void copyLink()}
+          aria-disabled={!url && !canRetry}
+          onClick={() => {
+            if (canRetry) setAttempt((value) => value + 1);
+            else void copyLink();
+          }}
         >
-          {isMobile && !isAndroid ? text.copy : text.copyLink}
+          <span aria-hidden={canRetry}>{copyLabel}</span>
+          <span aria-hidden={!canRetry}>{text.retry}</span>
         </button>
       }
     >
@@ -240,18 +246,6 @@ export function TeamInviteLinkDialog({
               role="status"
               message={text[shown.kind]}
               quiet
-              action={
-                shown.kind === "failed" && (
-                  <PanelRetry
-                    onClick={() => {
-                      copy.current?.focus({ preventScroll: true });
-                      setAttempt((value) => value + 1);
-                    }}
-                  >
-                    {text.retry}
-                  </PanelRetry>
-                )
-              }
             />
           )}
         </section>
