@@ -464,13 +464,22 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
         let oldest: Option<i64> =
             tx.query_row(oldest_sql, params![CHANNEL, false], |r| r.get(0))?;
         assert_eq!(oldest, Some(1));
+        // Flat-mode members cannot supply the collapsed-mode boundary.
+        // The v2 point body at time 1 remains readable in either mode.
+        assert_eq!(
+            tx.query_row(oldest_sql, params![CHANNEL, true], |r| r
+                .get::<_, Option<i64>>(0))?,
+            Some(1)
+        );
         let steps = tx
             .prepare(&format!("EXPLAIN QUERY PLAN {oldest_sql}"))?
             .query_map(params![CHANNEL, false], |r| r.get::<_, String>(3))?
             .collect::<rusqlite::Result<Vec<_>>>()?
             .join(" ");
         assert!(
-            steps.contains("history_window_order") && !steps.contains("SCAN history_window_post"),
+            steps.contains("history_window_order")
+                && steps.contains("history_body_time")
+                && !steps.contains("SCAN history_window_post"),
             "{steps}"
         );
         let mut lookup = tx.prepare(&format!(

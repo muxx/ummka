@@ -579,8 +579,12 @@ test("the foreground receives each post only from its accepted journal revision"
   lifetime.abort();
 });
 
-test("a cold restricted channel still prepares accessible followed threads", async () => {
+test("a cold restricted channel prepares followed threads and rechecks omitted bodies", async () => {
   const { sync, owner, store, address, lifetime } = fixture();
+  const omitted = "o".repeat(26);
+  store.members.mockImplementation(async (_channel, _root, after) =>
+    after ? [] : [omitted],
+  );
   owner.page.mockResolvedValue({
     order: [address.rootId],
     changes: [],
@@ -604,6 +608,7 @@ test("a cold restricted channel still prepares accessible followed threads", asy
     "latest",
     "latest",
   ]);
+  await vi.waitFor(() => expect(owner.verifyPost.mock.calls).toHaveLength(2));
   lifetime.abort();
 });
 
@@ -1067,5 +1072,76 @@ test("archiving a channel retires active subscription work while preserving a vi
   fill.resolve();
   await vi.waitFor(() => expect(owner.catalog).toHaveBeenCalledTimes(2));
   expect(owner.thread).toHaveBeenCalledOnce();
+  lifetime.abort();
+});
+
+test("replacing the socket preserves a signed catalog rate limit", async () => {
+  vi.useFakeTimers();
+  const { sync, owner, lifetime } = fixture(100);
+  try {
+    owner.catalog.mockRejectedValueOnce(
+      new ResponseError(
+        new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+      ),
+    );
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await sync.notice({ kind: "reconcile" });
+    await vi.advanceTimersByTimeAsync(118999);
+    expect(owner.catalog).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(owner.catalog).toHaveBeenCalledTimes(2);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("archive interrupts a held channel head before the next page or point verification", async () => {
+  const { sync, owner, store, address, lifetime } = fixture(100);
+  const started = pending<void>(),
+    head = pending<void>();
+  const rows = Array.from({ length: 61 }, (_, i) => {
+    const id = String(i).padStart(26, "0");
+    return { id, rootId: id, createAt: 200 - i, version: 200 - i };
+  });
+  const base = {
+    order: rows.map((r) => r.id),
+    changes: rows,
+    oldest: 140,
+    updated: 200,
+    limited: true,
+  };
+  owner.page.mockImplementation(async (q) => {
+    if (q.kind === "since") return base;
+    started.resolve();
+    await head.promise;
+    return {
+      ...base,
+      order: base.order.slice(0, 60),
+      changes: rows.slice(0, 60),
+      oldest: 141,
+      limited: false,
+    };
+  });
+  sync.online(true);
+  await started.promise;
+  owner.catalog.mockResolvedValue({
+    collapsed: true,
+    channels: new Map(),
+    threads: new Map(),
+  });
+  await sync.notice({
+    kind: "channelStateChanged",
+    channelId: address.channelId,
+    archived: true,
+  });
+  head.resolve();
+  await vi.waitFor(() => expect(owner.catalog).toHaveBeenCalledTimes(2));
+  expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([
+    "since",
+    "latest",
+  ]);
+  expect(store.members).not.toHaveBeenCalled();
   lifetime.abort();
 });

@@ -8,9 +8,11 @@ use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-pub(super) const OLDEST_MEMBER: &str =
-    "SELECT min((SELECT min(created) FROM history_window_post WHERE window_id=w.id))
-       FROM history_window w WHERE channel_id=?1 AND collapsed=?2";
+pub(super) const OLDEST_MEMBER: &str = "SELECT min(t) FROM (
+       SELECT min((SELECT min(created) FROM history_window_post WHERE window_id=w.id)) AS t
+       FROM history_window w WHERE channel_id=?1 AND collapsed=?2
+       UNION ALL SELECT min(create_at) FROM history_visible_post WHERE channel_id=?1 AND create_at>0
+     )";
 
 pub(super) const OLDEST_THREAD_MEMBER: &str =
     "SELECT min(t) FROM (

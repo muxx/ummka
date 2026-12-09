@@ -110,6 +110,8 @@ export function accountHistorySync(
   let retry: ReturnType<typeof setTimeout> | undefined;
   let backoff = 1000;
   let retryAt = 0;
+  let rateLimited = false;
+  let activeChannel: { id: string; controller: AbortController } | undefined;
   let queueGeneration: number | undefined;
   let requested = false;
   let recover = false;
@@ -176,8 +178,10 @@ export function accountHistorySync(
       signal.throwIfAborted();
       const ids = await store.members(channelId, rootId, after);
       if (!ids.length) return;
-      for (const id of ids)
+      for (const id of ids) {
+        signal.throwIfAborted();
         if (!confirmed.has(id)) await owner.verifyPost(channelId, id, signal);
+      }
       after = ids[ids.length - 1];
     }
   }
@@ -188,6 +192,10 @@ export function accountHistorySync(
   ) {
     const collapsedThreads = state.collapsed;
     const scope = { channelId, collapsedThreads };
+    const readPage = (query: ChannelRefreshRequest) => {
+      signal.throwIfAborted();
+      return owner.page(query, signal);
+    };
     let boundary = await store.checkpoint(channelId, collapsedThreads);
     const checkpoint = async (
       receipt: HistoryPageReceipt,
@@ -204,17 +212,18 @@ export function accountHistorySync(
         throw new PostObservationSuperseded();
       return next;
     };
+    let cutHead: HistoryPageReceipt | undefined;
     if (!boundary?.updated) {
-      // Format 89 can already have disjoint windows. Changes to any of those
-      // bodies may predate the first signed head read by this installation.
+      // Older formats may contain disjoint windows and separately saved point reads.
       const earliest = await store.oldestMember(channelId, collapsedThreads);
-      const first = await owner.page({ ...scope, kind: "latest" }, signal);
+      const first = await readPage({ ...scope, kind: "latest" });
       if (first.limited) {
         signal.throwIfAborted();
         const open = { ...boundary, updated: 0, ids: [], incomplete: true };
         if (!(await store.advance(channelId, collapsedThreads, boundary, open)))
           throw new PostObservationSuperseded();
         boundary = open;
+        cutHead = first;
       } else
         boundary = await checkpoint(
           {
@@ -240,6 +249,7 @@ export function accountHistorySync(
       }
       // A signed channel delta also covers replies. Its lower bound comes from
       // SQLite, so old thread pages can fill independently of channel recovery.
+      signal.throwIfAborted();
       if (!state.threads.has(address.rootId)) continue;
       const fill = prepare(
         address,
@@ -255,24 +265,23 @@ export function accountHistorySync(
     const mark = boundary.updated;
     // While the channel head is cut, the signed thread pages are the only
     // reconciliation evidence. A subsequent reconnect must check them again.
-    if (!mark) return;
+    if (!mark) {
+      if (cutHead) await verifySavedBodies(channelId, null, cutHead, signal);
+      return;
+    }
     const tail = await owner.tail(channelId, collapsedThreads);
-    const delta = await owner.page(
-      {
-        channelId,
-        collapsedThreads: false,
-        skipFetchThreads: true,
-        kind: "since",
-        since: Math.max(
+    const delta = await readPage({
+      channelId,
+      collapsedThreads: false,
+      skipFetchThreads: true,
+      kind: "since",
+      since: Math.max(
+        1,
+        Object.values(threadMarks).reduce((min, t) => Math.min(min, t), mark) -
           1,
-          Object.values(threadMarks).reduce(
-            (min, t) => Math.min(min, t),
-            mark,
-          ) - 1,
-        ),
-      },
-      signal,
-    );
+      ),
+    });
+    signal.throwIfAborted();
     const known = new Set(boundary.ids);
     const fresh = delta.changes.filter(
       (row) =>
@@ -302,7 +311,7 @@ export function accountHistorySync(
     };
     if (delta.limited) await keepOpen();
     if (delta.limited || expected.size) {
-      let page = await owner.page({ ...scope, kind: "latest" }, signal);
+      let page = await readPage({ ...scope, kind: "latest" });
       let previousTime = Infinity;
       for (;;) {
         for (const row of page.changes) expected.delete(row.id);
@@ -320,10 +329,7 @@ export function accountHistorySync(
           .find((row) => row.createAt > page.oldest);
         if (!pivot || pivot.createAt >= previousTime) break;
         previousTime = pivot.createAt;
-        page = await owner.page(
-          { ...scope, kind: "before", postId: pivot.id },
-          signal,
-        );
+        page = await readPage({ ...scope, kind: "before", postId: pivot.id });
       }
     }
     if (delta.limited) {
@@ -503,10 +509,17 @@ export function accountHistorySync(
       }
       if (checking) {
         for (const channelId of state.channels.keys()) {
+          const controller = new AbortController();
+          activeChannel = { id: channelId, controller };
           try {
-            await refreshChannel(channelId, state, signal);
+            await refreshChannel(
+              channelId,
+              state,
+              AbortSignal.any([signal, controller.signal]),
+            );
           } catch (error) {
             signal.throwIfAborted();
+            if (controller.signal.aborted) continue;
             if (error instanceof ResponseError && error.response.status === 429)
               throw error;
             if (
@@ -536,6 +549,8 @@ export function accountHistorySync(
             }
             if (error instanceof ResponseError) void releaseErrorBody(error);
             failure ??= { cause: error };
+          } finally {
+            activeChannel = undefined;
           }
         }
       }
@@ -550,10 +565,12 @@ export function accountHistorySync(
     const deadline = Date.now() + wait;
     if (retry && (!serverWait || deadline <= retryAt)) return;
     clearTimeout(retry);
+    rateLimited = serverWait > 0;
     retryAt = deadline;
     backoff = Math.min(backoff * 2, 60000);
     retry = setTimeout(() => {
       retry = undefined;
+      rateLimited = false;
       wake();
     }, wait);
   }
@@ -591,8 +608,10 @@ export function accountHistorySync(
       });
   }
   function stopDrain() {
-    clearTimeout(retry);
-    retry = undefined;
+    if (!rateLimited || lifetime.aborted) {
+      clearTimeout(retry);
+      retry = undefined;
+    }
     if (lifetime.aborted) receipts.cancel(lifetime.reason);
     connection?.abort();
     connection = undefined;
@@ -719,6 +738,8 @@ export function accountHistorySync(
       } else if (notice.kind === "channelStateChanged") {
         catalogRevision++;
         if (notice.archived) {
+          if (activeChannel?.id === notice.channelId)
+            activeChannel.controller.abort();
           catalog?.channels.delete(notice.channelId);
           if (catalog)
             for (const [id, address] of catalog.threads)
