@@ -10,7 +10,7 @@ const addresses = [good, rejected];
 function account(body: unknown, status = 200) {
   const fetchApi = vi
     .fn<typeof fetch>()
-    .mockResolvedValue(Response.json(body, { status }));
+    .mockImplementation(async () => Response.json(body, { status }));
   return {
     fetchApi,
     api: new TeamsApi(
@@ -240,18 +240,45 @@ test("sends guest emails with the selected channels and no passwordless option",
   expect(fetchApi).toHaveBeenCalledOnce();
 });
 
-test("recognizes the guest license refusal without retrying", async () => {
+test.each([
+  [501, "api.team.invite_members.disabled.app_error", "disabled"],
+  [501, "api.team.invite_guests_to_channels.license.error", "unconfirmed"],
+  [501, "api.team.invite_guests_to_channels.disabled.error", "unconfirmed"],
+  [403, "api.team.invite_guests_to_channels.disabled.error", "unconfirmed"],
+] as const)(
+  "classifies invitation setting and license refusals per endpoint (%s %s)",
+  async (status, id, memberOutcome) => {
+    const { api, fetchApi, signal } = account(
+      { id, status_code: status },
+      status,
+    );
+    await expect(
+      inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
+    ).resolves.toEqual({ kind: "disabled" });
+    await expect(
+      inviteTeamEmails(api, teamId, [good], signal),
+    ).resolves.toEqual({
+      kind: memberOutcome,
+    });
+    expect(fetchApi).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("recognizes a channel rejection only for a guest invitation", async () => {
   const { api, fetchApi, signal } = account(
     {
-      id: "api.team.invite_guests_to_channels.license.error",
-      status_code: 501,
+      id: "api.team.invite_guests.channel_in_invalid_team.app_error",
+      status_code: 400,
     },
-    501,
+    400,
   );
   await expect(
     inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
-  ).resolves.toEqual({ kind: "disabled" });
-  expect(fetchApi).toHaveBeenCalledOnce();
+  ).resolves.toMatchObject({ kind: "refused" });
+  await expect(inviteTeamEmails(api, teamId, [good], signal)).resolves.toEqual({
+    kind: "unconfirmed",
+  });
+  expect(fetchApi).toHaveBeenCalledTimes(2);
 });
 
 test.each([

@@ -15,7 +15,7 @@ export function inviteTeamEmails(
   addresses: readonly string[],
   signal: AbortSignal,
 ) {
-  return sendTeamInvitations(teamId, addresses, signal, (emails) =>
+  return sendTeamInvitations("members", teamId, addresses, signal, (emails) =>
     teams.inviteUsersToTeamRaw(
       {
         teamId,
@@ -42,7 +42,7 @@ export function inviteTeamGuests(
     !channels.every(isMattermostId)
   )
     throw new TypeError("Invalid team guest invitation channels.");
-  return sendTeamInvitations(teamId, addresses, signal, (emails) =>
+  return sendTeamInvitations("guests", teamId, addresses, signal, (emails) =>
     teams.inviteGuestsToTeamRaw(
       {
         teamId,
@@ -55,6 +55,7 @@ export function inviteTeamGuests(
 }
 
 async function sendTeamInvitations(
+  audience: "members" | "guests",
   teamId: string,
   addresses: readonly string[],
   signal: AbortSignal,
@@ -105,8 +106,11 @@ async function sendTeamInvitations(
       signal.throwIfAborted();
       const unavailable =
         refusal?.code === "api.team.invite_members.disabled.app_error" ||
-        refusal?.code === "api.team.invite_guests_to_channels.disabled.error" ||
-        refusal?.code === "api.team.invite_guests_to_channels.license.error";
+        (audience === "guests" &&
+          (refusal?.code ===
+            "api.team.invite_guests_to_channels.disabled.error" ||
+            refusal?.code ===
+              "api.team.invite_guests_to_channels.license.error"));
       return unavailable
         ? ({ kind: "disabled" } as const)
         : ({ kind: "unconfirmed" } as const);
@@ -117,6 +121,7 @@ async function sendTeamInvitations(
     if (result.kind === "refused") {
       const { status, code } = result.refusal;
       if (
+        audience === "guests" &&
         status === 403 &&
         code === "api.team.invite_guests_to_channels.disabled.error"
       )
@@ -127,7 +132,8 @@ async function sendTeamInvitations(
           code === "app.team.get_by_invite_id.finding.app_error") ||
         (status === 413 &&
           code === "app.email.rate_limit_exceeded.app_error") ||
-        (status === 400 &&
+        (audience === "guests" &&
+          status === 400 &&
           (code ===
             "api.team.invite_guests.channel_in_invalid_team.app_error" ||
             code ===
