@@ -45,8 +45,9 @@ export function selectStringFields<K extends string>(
   fields: readonly K[],
 ) {
   const values: Partial<Record<K, string>> = {};
+  const available = new Set(Object.keys(source));
   for (const field of fields) {
-    if (!Object.hasOwn(source, field)) continue;
+    if (!available.has(field)) continue;
     const value = source[field];
     if (typeof value !== "string") throw invalid();
     values[field] = value;

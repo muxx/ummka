@@ -330,6 +330,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             password_page::present_password_sign_in,
             #[cfg(target_os = "linux")]
             password_page::dismiss_password_sign_in,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            authentication::history_reset::resolve_history_reset,
             browser_ipc::sign_in_with_browser,
             browser_ipc::cancel_browser_sign_in,
             registry_ipc::list_installations,
@@ -533,6 +535,10 @@ pub fn run() {
         return;
     };
     app.run(move |app, event| {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if matches!(event, tauri::RunEvent::Exit) {
+            authentication::history_reset::finish_before_exit();
+        }
         #[cfg(target_os = "linux")]
         match event {
             tauri::RunEvent::Ready => profile_window.ready(app),

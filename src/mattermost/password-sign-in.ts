@@ -4,6 +4,8 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { inspectInstallation } from "./inspect-installation";
 
 type Presentation = {
+  initialLogin?: string;
+  initialMessage?: string;
   serverUrl: string;
   siteName: string;
   loginLabel: string;
@@ -18,6 +20,11 @@ type Presentation = {
 
 type Outcome = (
   | { status: "back" | "cancelled" }
+  | {
+      status: "reset_required";
+      prompt: import("./history-reset").ResetPrompt;
+      login: string;
+    }
   | { status: "signed_in"; user_id: string }
 ) & { keyboard_navigation: boolean };
 

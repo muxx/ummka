@@ -34,6 +34,18 @@ impl Keyring {
         })
     }
 
+    pub(super) fn ensure_searchable(&self) -> Result<(), CredentialError> {
+        // SearchItems covers all collections; a locked one can hide matching attributes.
+        let collections = self.service.get_all_collections()?;
+        if collections.is_empty() {
+            return Err(CredentialError::StorageUnavailable);
+        }
+        for collection in collections {
+            collection.ensure_unlocked()?;
+        }
+        Ok(())
+    }
+
     fn attributes<'a>(
         &'a self,
         installation: &'a str,

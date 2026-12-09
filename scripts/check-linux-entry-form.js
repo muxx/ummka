@@ -75,6 +75,14 @@ function control(role, name) {
   );
 }
 
+function hasText(node, text) {
+  return (
+    node.get_name() === text ||
+    (node.get_text_iface() &&
+      Atspi.Text.prototype.get_text.call(node, 0, -1) === text)
+  );
+}
+
 function enter(role, name, value) {
   if (!control(role, name).grab_focus())
     throw new Error(`Cannot focus ${name}`);
@@ -130,6 +138,69 @@ switch (ARGV[1]) {
     control(Atspi.Role.PUSH_BUTTON, "Local team");
     break;
   }
+  case "submit-before-close":
+    enter(
+      Atspi.Role.PASSWORD_TEXT,
+      "Password",
+      GLib.getenv("PREVIEW_PASSWORD"),
+    );
+    break;
+  case "history-handoff-close":
+  case "history-reset-close":
+  case "history-reset": {
+    const method = control(Atspi.Role.PUSH_BUTTON, "Email or username");
+    if (!method.do_action(0)) throw new Error("Cannot reopen password sign-in");
+    enter(Atspi.Role.TEXT, "Email or username", "preview");
+    if (ARGV[1] === "history-handoff-close") {
+      control(Atspi.Role.PASSWORD_TEXT, "Password");
+      break;
+    }
+    const submit = () =>
+      enter(
+        Atspi.Role.PASSWORD_TEXT,
+        "Password",
+        GLib.getenv("PREVIEW_PASSWORD"),
+      );
+    submit();
+    control(Atspi.Role.PUSH_BUTTON, "Delete and sign in");
+    const cancel = control(Atspi.Role.PUSH_BUTTON, "Cancel");
+    if (!cancel.get_state_set().contains(Atspi.StateType.FOCUSED))
+      throw new Error("Cancel did not receive focus on the reset screen");
+    if (ARGV[1] === "history-reset-close") break;
+    Gio.Subprocess.new(
+      ["xdotool", "key", "Escape"],
+      Gio.SubprocessFlags.NONE,
+    ).wait_check(null);
+    const field = control(Atspi.Role.TEXT, "Email or username");
+    if (Atspi.Text.prototype.get_text.call(field, 0, -1) !== "preview")
+      throw new Error("Reset cancellation lost the login");
+    const password = control(Atspi.Role.PASSWORD_TEXT, "Password");
+    if (Atspi.Text.prototype.get_text.call(password, 0, -1) !== "")
+      throw new Error("Reset cancellation retained the password");
+    submit();
+    const confirm = control(Atspi.Role.PUSH_BUTTON, "Delete and sign in");
+    const successfulLogins = () => {
+      const [, log] = GLib.file_get_contents("/gate/logins.log");
+      return new TextDecoder()
+        .decode(log)
+        .split("\n")
+        .filter((status) => status === "200").length;
+    };
+    const issued = successfulLogins();
+    if (!issued || !confirm.do_action(0))
+      throw new Error("Cannot confirm reset");
+    waitFor(
+      (node) =>
+        (node.get_role() === Atspi.Role.PUSH_BUTTON &&
+          node.get_name() === "Preview") ||
+        (node.get_role() === Atspi.Role.LANDMARK &&
+          node.get_name() === "Town Square"),
+      "the authenticated account after reset",
+    );
+    if (successfulLogins() !== issued)
+      throw new Error("Reset requested another server login");
+    break;
+  }
   case "saved-teams":
     control(Atspi.Role.PUSH_BUTTON, "Preview");
     control(Atspi.Role.PUSH_BUTTON, "Local team");
@@ -148,6 +219,52 @@ switch (ARGV[1]) {
       throw new Error("Cannot choose the preview team");
     control(Atspi.Role.LANDMARK, "Town Square");
     break;
+  case "queued-links": {
+    const waiting = (node) =>
+      hasText(
+        node,
+        "One more link is waiting. It’ll open when you select Close.",
+      );
+    const titles = [
+      "This link can’t be opened",
+      "Ummka can’t open this type of link yet",
+    ];
+    function notice(withQueue, expected) {
+      return waitFor(
+        (node) =>
+          node.get_role() === Atspi.Role.STATUS_BAR &&
+          Boolean(find(node, waiting)) === withQueue &&
+          expected.some((title) =>
+            find(node, (child) => hasText(child, title)),
+          ),
+        "a distinct startup link notice",
+      );
+    }
+    const first = notice(true, titles);
+    const received = titles.find((title) =>
+      find(first, (child) => hasText(child, title)),
+    );
+    if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
+      throw new Error("Cannot close the first link notice");
+    notice(
+      false,
+      titles.filter((title) => title !== received),
+    );
+    if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
+      throw new Error("Cannot close the second link notice");
+    break;
+  }
+  case "external-links": {
+    control(Atspi.Role.LANDMARK, "Link checks");
+    waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.ARTICLE &&
+        node.get_state_set().contains(Atspi.StateType.FOCUSED) &&
+        find(node, (child) => hasText(child, "Link arrival text")),
+      "the linked message",
+    );
+    break;
+  }
   case "restore":
     control(Atspi.Role.LANDMARK, "Town Square");
     break;

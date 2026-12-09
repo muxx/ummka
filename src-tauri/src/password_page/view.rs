@@ -1,4 +1,4 @@
-use super::{Appearance, Language, LoginIdentifier, OpenError, Outcome, Presentation};
+use super::{Appearance, Language, LoginIdentifier, OpenError, Presentation};
 use crate::authentication::{
     AuthError, Revocation, SignInError,
     form::{PasswordForm, PasswordFormError, PasswordResult, PasswordStage},
@@ -10,6 +10,8 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::oneshot;
+
+type Outcome = super::Outcome<Arc<crate::authentication::history_reset::PendingReset>>;
 
 fn label(text: &str) -> Label {
     Label::builder()
@@ -60,6 +62,7 @@ fn field(parent: &GtkBox, name: &str, purpose: gtk::InputPurpose) -> (Entry, Lab
 pub(super) struct Page {
     pub(super) root: gtk::EventBox,
     language: Language,
+    initial_message: Option<String>,
     form: Arc<PasswordForm>,
     ldap_only: bool,
     back: Button,
@@ -260,6 +263,9 @@ impl Page {
             gtk::InputPurpose::FreeForm
         };
         let (login, login_error) = field(&password_fields, &p.login_label, purpose);
+        if let Some(initial) = &p.initial_login {
+            login.set_text(initial);
+        }
         login.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
         let (password, password_error) = field(
             &password_fields,
@@ -340,6 +346,7 @@ impl Page {
         Ok(Rc::new(Self {
             root,
             language: lang,
+            initial_message: p.initial_message,
             form,
             ldap_only: matches!(identifiers.as_slice(), [LoginIdentifier::Ldap]),
             back,
@@ -399,6 +406,9 @@ impl Page {
             }));
         self.root.show_all();
         self.stage(false);
+        if let Some(message) = &self.initial_message {
+            self.show_error(&self.password, &self.error, message);
+        }
         recv.await.map_err(|_| OpenError::Unavailable)
     }
 
@@ -561,6 +571,7 @@ impl Page {
         let field = if second { &self.code } else { &self.password };
         let lang = self.language;
         let message = match err {
+            SignIn(SignInError::ResetRequired(prompt)) => return self.finish(Outcome::ResetRequired { prompt, login: self.login.text().to_string() }),
             MissingLogin => return self.show_error(
                 &self.login, &self.login_error, lang.text("Enter your login.", "Введите логин."),
             ),

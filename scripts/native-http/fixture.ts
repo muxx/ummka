@@ -138,26 +138,35 @@ export async function startFixture(
   const pooled: Socket[] = [];
   const sockets = new Set<Socket>();
   const events = new EventEmitter();
-  const logoutEvents = new EventEmitter();
-  const logoutGates = new Map(
-    ["out-dismiss", "out-race", "history-rejected", "history-old-out"].map(
-      (name) =>
-        [
-          name,
-          {
-            received: once(logoutEvents, `${name}-received`),
-            release: once(logoutEvents, `${name}-release`),
-          },
-        ] as const,
-    ),
+  const authGates = new Map(
+    [
+      "out-dismiss",
+      "out-race",
+      "history-rejected",
+      "history-old-out",
+      "late-login",
+      "lock-during-verification",
+      "password-quitting",
+    ].map((name) => {
+      const events = new EventEmitter();
+      return [
+        name,
+        {
+          events,
+          received: once(events, "received"),
+          release: once(events, "release"),
+        },
+      ] as const;
+    }),
   );
-  const beforeLogout = async (name: string) => {
-    const gate = logoutGates.get(name);
+  const waitForAuthGate = async (name: string) => {
+    const gate = authGates.get(name);
     if (gate) {
-      logoutEvents.emit(`${name}-received`);
+      gate.events.emit("received");
       await gate.release;
     }
   };
+  const browserIdentityReceived = once(events, "browser-identity-received");
   const detachedRevoked = once(events, "detached-revoked");
   const receivedHeaders = once(events, "received-headers");
   const closedHeaders = once(events, "closed-headers");
@@ -196,21 +205,41 @@ export async function startFixture(
     );
     if (control) {
       const [, name, step] = control;
-      const gate = logoutGates.get(name);
+      const gate = authGates.get(name);
       assert(gate);
       if (step === "received") void gate.received.then(() => ok(response));
       else {
-        logoutEvents.emit(`${name}-release`);
+        gate.events.emit("release");
         ok(response);
       }
+      return;
+    }
+    if (path === "/auth-check/expire-waiting-reset") {
+      authVisits.push("expire-waiting-reset");
+      ok(response);
+      return;
+    }
+    if (path === "/auth-check/browser-identity-received") {
+      void browserIdentityReceived.then(() => ok(response));
       return;
     }
     if (path === "/auth-check/detached-revoked") {
       void detachedRevoked.then(() => ok(response));
       return;
     }
+    if (
+      path === `${authPrefix}me` &&
+      request.headers.authorization === "Bearer fixture-grant-browser-quitting"
+    ) {
+      assert.equal(request.method, "GET");
+      authVisits.push("me-browser-quitting");
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.write('{"id":');
+      events.emit("browser-identity-received");
+      return;
+    }
     if (path?.startsWith(authPrefix)) {
-      void handleAuth(request, response, authVisits, beforeLogout).then(
+      void handleAuth(request, response, authVisits, waitForAuthGate).then(
         (loggedOut) => {
           if (loggedOut === "detached") events.emit("detached-revoked");
         },
@@ -378,7 +407,7 @@ export async function startFixture(
       ca: certs.ca,
       close,
       verify(android: boolean) {
-        checkAuthVisits(authVisits);
+        checkAuthVisits(authVisits, android);
         eventStream.verify();
         fileTransfers.verify(!android);
         originals.verify(android);

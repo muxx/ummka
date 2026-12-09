@@ -1620,7 +1620,7 @@ pub(super) fn version(connection: &Connection) -> rusqlite::Result<i64> {
     connection.pragma_query_value(None, "user_version", |row| row.get(0))
 }
 
-fn inspect(
+pub(super) fn inspect(
     connection: &Connection,
     installation: &str,
     migrations: &[Migration],
