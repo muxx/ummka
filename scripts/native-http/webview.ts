@@ -2951,7 +2951,10 @@ export function webviewServers(
       { multipleBrowserTeams: true, emptyBrowserTeams },
     );
     if (account) {
-      if (account !== "workspace-command-catalog") {
+      if (
+        account !== "workspace-command-catalog" &&
+        account !== "history-followed-catalog"
+      ) {
         visits.push(
           reconnectingDesignRoles && account === "browser-action-confirmed"
             ? "design-reconnect-profile"

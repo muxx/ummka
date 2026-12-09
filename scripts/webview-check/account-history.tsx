@@ -1,9 +1,8 @@
+import { waitFor } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { targetPlatform } from "../../src/build-platform.ts";
 import { AccountTeamWindow } from "../../src/entry/AccountTeamWindow.tsx";
-import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
-import { waitFor } from "@testing-library/dom";
 import { accountEventConnections } from "../../src/mattermost/account-event-connections.ts";
 import {
   forgetInstallation,
@@ -13,6 +12,7 @@ import {
   openAccountRestConnection,
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
+import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 import { fixtureStep } from "./fixture-step.ts";
 
 export async function checkAccountHistory(server: string) {

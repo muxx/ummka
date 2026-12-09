@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { targetPlatform } from "../build-platform.ts";
 import {
   releaseAbortSignal,
   withAbortSignals,
@@ -359,6 +360,7 @@ export function useAccountPostObserver(
           },
           connectionChanged,
           () => active.current?.channelId ?? null,
+          targetPlatform === "android" ? "workspace" : undefined,
         )
         .catch((error) => {
           if (owner.signal.aborted) return;

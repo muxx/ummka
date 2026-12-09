@@ -162,6 +162,7 @@ test("restores the visible reply after a delayed signed page expands a 120-row w
   const account = {
     lifetime: new AbortController().signal,
     readSavedProfiles: vi.fn(),
+    completeThreadHistory: vi.fn(async () => {}),
     readThreadPage: vi.fn(async () => {
       await held;
       return {

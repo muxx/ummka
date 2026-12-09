@@ -1366,6 +1366,19 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         return send([]);
       }
       const teamRoute = `users/me/teams/${team}`;
+      if (
+        path === `${teamRoute}/threads` &&
+        url.searchParams.get("threadsOnly") === "true"
+      ) {
+        assert.equal(req.method, "GET");
+        assert.deepEqual(Object.fromEntries(url.searchParams), {
+          per_page: "25",
+          extended: "true",
+          threadsOnly: "true",
+          unread: "false",
+        });
+        return send({ total: 0, threads: [] });
+      }
       if (path === "users/me/teams")
         return send([
           { id: team, name: "polar", display_name: "Polar", delete_at: 0 },

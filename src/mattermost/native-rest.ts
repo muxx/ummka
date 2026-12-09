@@ -2341,9 +2341,9 @@ export async function openAccountRestConnection(
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
       onReader?: (active: boolean) => void,
       viewChannel?: () => string | null,
-      postedAck?: boolean,
+      owner?: "desktop" | "workspace",
     ) {
-      const observesHistory = Boolean(postedAck || (isAndroid && viewChannel));
+      const observesHistory = owner !== undefined;
       let readerActive = false;
       let foregroundSince = -Infinity;
       const visibilityChanged = () => {
@@ -2424,7 +2424,7 @@ export async function openAccountRestConnection(
               onReader?.(active);
               if (!active) incomingTyping.clear();
             },
-            postedAck,
+            owner === "desktop",
             viewChannel
               ? isAndroid
                 ? "workspace"

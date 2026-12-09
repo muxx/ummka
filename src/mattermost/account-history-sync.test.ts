@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { accountHistorySync } from "./account-history-sync.ts";
 import type {
   ChannelRefreshRequest,
@@ -384,4 +385,31 @@ test("a first fresh socket after REST preparation reconciles once for its genera
     owner.page.mock.calls.filter(([q]) => q.kind === "since"),
   ).toHaveLength(2);
   lifetime.abort();
+});
+
+test("an event-triggered fill retries only after the server's two-minute delay", async () => {
+  vi.useFakeTimers();
+  const { sync, owner, address, lifetime } = fixture(150);
+  try {
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(0);
+    owner.thread.mockClear();
+    owner.thread.mockRejectedValueOnce(
+      new ResponseError(
+        new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+      ),
+    );
+    await sync.notice({
+      kind: "followedThreadsChanged",
+      change: "updated",
+      address: { channelId: address.channelId, threadId: address.rootId },
+    });
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(owner.thread).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(owner.thread).toHaveBeenCalledTimes(2);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
 });

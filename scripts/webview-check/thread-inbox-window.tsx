@@ -18,7 +18,6 @@ import {
   openAccountRestConnection,
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
-import { checkAccountHistory } from "./account-history.tsx";
 import { openChannelNavigation } from "./account-team-window.tsx";
 import { checkArchiveChannelWindow } from "./archive-channel-window.ts";
 import {
@@ -885,9 +884,6 @@ export async function checkThreadInboxWindow(url: string) {
 
   try {
     // The channel checks reuse this signed window, each with its own deadline.
-    await fixtureStep("unopened-account-history", () =>
-      checkAccountHistory(new URL("/account-history", url).href),
-    );
     await fixtureStep("thread-inbox-window", checkInbox);
     await fixtureStep("six-thread-revisit", () =>
       withVisibleTestWindow(checkThreadRevisit),
