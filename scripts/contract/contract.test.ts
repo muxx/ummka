@@ -1499,13 +1499,21 @@ test("the guest invitation contract limits request fields and declares the licen
   );
   for (const [status, response] of [
     ["404", "NotFound"],
-    ["500", "InternalServerError"],
     ["501", "NotImplemented"],
   ]) {
     assert.deepEqual(at(operation, ["responses", status]), {
       $ref: `#/components/responses/${response}`,
     });
   }
+  const internalError = at(operation, ["responses", "500"]);
+  assert.match(
+    String(at(internalError, ["description"])),
+    /Delivery is unknown\..*after SMTP handoff.*Avoid automatic retries/u,
+  );
+  assert.deepEqual(
+    at(internalError, ["content", "application/json", "schema"]),
+    { $ref: "#/components/schemas/AppError" },
+  );
 });
 
 test("retains the catalog operations, security and transitive models", () => {

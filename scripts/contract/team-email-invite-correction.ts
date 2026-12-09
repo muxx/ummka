@@ -204,7 +204,15 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1482-L1502
   // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1784-L1804
   responses["404"] = { $ref: "#/components/responses/NotFound" };
-  responses["500"] = { $ref: "#/components/responses/InternalServerError" };
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1588-L1609
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1849-L1870
+  responses["500"] = {
+    description:
+      "Delivery is unknown. A server error can occur while encoding receipts after SMTP handoff. The response carries no per-address receipts. Avoid automatic retries to prevent duplicate invitations.",
+    content: {
+      "application/json": { schema: { $ref: "#/components/schemas/AppError" } },
+    },
+  };
   // The handlers return 501 when the license or guest invitations are absent.
   responses["501"] = { $ref: "#/components/responses/NotImplemented" };
   return result;
