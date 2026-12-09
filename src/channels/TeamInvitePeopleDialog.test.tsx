@@ -344,17 +344,19 @@ test("closing the signed account during Check cannot report a partial result as 
   expect(report).not.toHaveBeenCalled();
 });
 
-test("Back during an addition leaves only an explicit membership check", async () => {
+test("Check after Back waits for the dispatched addition before reading membership", async () => {
   const { open, account, opener, report } = show();
   let release!: () => void;
   account.addTeamMembers.mockImplementation(async () => {
     await new Promise<void>((resolve) => {
       release = resolve;
     });
-    return {
-      kind: "results",
-      results: new Map([[anna.id, { kind: "added" }]]),
-    };
+    return { kind: "unconfirmed" };
+  });
+  account.readTeamMemberState.mockResolvedValue({
+    kind: "member",
+    admin: false,
+    guest: false,
   });
   const dialog = open();
   fireEvent.change(dialog.getByRole("searchbox"), {
@@ -366,12 +368,16 @@ test("Back during an addition leaves only an explicit membership check", async (
     screen.getByRole("dialog"),
     new Event("cancel", { cancelable: true }),
   );
-  expect(account.addTeamMembers.mock.calls[0][2]?.aborted).toBe(true);
+  expect(account.addTeamMembers.mock.calls[0][2]).toBe(account.lifetime);
+  expect(account.lifetime.aborted).toBe(false);
   expect(document.activeElement).toBe(opener);
-  await act(async () => release());
   expect(report).toHaveBeenCalledExactlyOnceWith("Unconfirmed: 1", false);
   const reopened = open();
-  expect(reopened.getByRole("button", { name: "Check" })).toBeTruthy();
+  fireEvent.click(reopened.getByRole("button", { name: "Check" }));
+  expect(account.readTeamMemberState).not.toHaveBeenCalled();
+  await act(async () => release());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(account.readTeamMemberState).toHaveBeenCalledOnce();
   expect(account.addTeamMembers).toHaveBeenCalledOnce();
 });
 

@@ -150,7 +150,8 @@ export function TeamInvitePeopleDialog({
   const [working, setWorking] = useState<"add" | "check" | null>(null);
   const [refused, setRefused] = useState(false);
   const [policyUnavailable, setPolicyUnavailable] = useState(false);
-  const pending = pendingTeamInvites(account.lifetime, teamId);
+  const teamInvites = pendingTeamInvites(account.lifetime, teamId);
+  const { pending } = teamInvites;
   const term = query.trim().replace(/^@/u, "").trim();
   const canAdd = allowed && !refused && !policyUnavailable;
   const notice = !canAdd
@@ -263,12 +264,37 @@ export function TeamInvitePeopleDialog({
     }
     try {
       if (checking) {
+        const earlierWrite = teamInvites.write;
+        const receipt = earlierWrite && (await earlierWrite);
+        signal.throwIfAborted();
+        if (receipt?.kind === "unauthorized") {
+          sessionIssue("unauthorized");
+          return;
+        }
+        if (receipt?.kind === "refused" && receipt.refusal.status === 403)
+          setRefused(true);
         const verified: {
           userId: string;
           profile: Profile;
-          member: boolean;
+          outcome: "added" | "absent" | "failed";
         }[] = [];
         for (const [userId, profile] of recipients) {
+          const result =
+            receipt?.kind === "results"
+              ? receipt.results.get(userId)
+              : undefined;
+          if (
+            receipt?.kind === "refused" ||
+            result?.kind === "refused" ||
+            result?.kind === "added"
+          ) {
+            verified.push({
+              userId,
+              profile,
+              outcome: result?.kind === "added" ? "added" : "failed",
+            });
+            continue;
+          }
           try {
             const observed = await account.readTeamMemberState(
               { teamId, userId },
@@ -279,7 +305,7 @@ export function TeamInvitePeopleDialog({
               verified.push({
                 userId,
                 profile,
-                member: observed.kind === "member",
+                outcome: observed.kind === "member" ? "added" : "absent",
               });
           } catch (error) {
             signal.throwIfAborted();
@@ -287,18 +313,22 @@ export function TeamInvitePeopleDialog({
             if (issue === "session" || issue === "unauthorized") throw error;
           }
         }
-        for (const { userId, profile, member } of verified) {
+        for (const { userId, profile, outcome } of verified) {
           pending.delete(userId);
-          next.set(userId, member ? "added" : "absent");
-          if (!member) remaining.set(userId, profile);
+          next.set(userId, outcome);
+          if (outcome === "absent") remaining.set(userId, profile);
         }
+        if (teamInvites.write === earlierWrite) teamInvites.write = undefined;
       } else {
-        const result = await account.addTeamMembers(
+        const write = account.addTeamMembers(
           teamId,
           [...recipients.keys()],
-          signal,
+          account.lifetime,
         );
+        teamInvites.write = write;
+        const result = await write;
         signal.throwIfAborted();
+        teamInvites.write = undefined;
         if (result.kind === "unauthorized") sessionIssue("unauthorized");
         if (result.kind === "results") {
           for (const [userId, outcome] of result.results) {
@@ -316,6 +346,7 @@ export function TeamInvitePeopleDialog({
       }
     } catch (error) {
       if (signal.aborted) return;
+      teamInvites.write = undefined;
       const issue = workspaceFailure(error, "network");
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
     } finally {
