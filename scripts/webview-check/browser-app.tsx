@@ -976,6 +976,23 @@ async function checkBrowserSearchAndChannels(
     return { status, width, height };
   });
   await setAvatarPresence(host, false);
+  // Closing full-screen Settings gives the sidebar a fresh intersection result.
+  // An absent badge before that result could still be caused by the overlay.
+  let visible = false;
+  const visibility = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting ?? entry.intersectionRatio > 0;
+  });
+  visibility.observe(directAvatar);
+  try {
+    await waitFor(() => {
+      if (!visible) throw Error("Waiting for the direct avatar after Settings");
+    });
+  } finally {
+    visibility.disconnect();
+  }
+  await new Promise<void>((ready) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => ready())),
+  );
   await waitFor(() => {
     if (accountPresence() !== shown.status)
       throw Error(
