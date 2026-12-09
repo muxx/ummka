@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { Configuration, TeamsApi } from "../../vendor/mattermost/index.js";
-import { inviteTeamEmails } from "./team-email-invite.ts";
+import { inviteTeamEmails, inviteTeamGuests } from "./team-email-invite.ts";
 
 const teamId = "t".repeat(26);
 const good = "anna@example.test";
@@ -211,4 +211,44 @@ test("validates addresses before dispatch and respects account cancellation", as
     inviteTeamEmails(api, teamId, addresses, cancelled.signal),
   ).rejects.toThrow("aborted");
   expect(fetchApi).not.toHaveBeenCalled();
+});
+
+test("sends guest emails with the selected channels and no passwordless option", async () => {
+  const { api, fetchApi, signal } = account([{ email: good, error: null }]);
+  const channel = "c".repeat(26);
+  await expect(
+    inviteTeamGuests(api, teamId, [channel], [good], signal),
+  ).resolves.toEqual({
+    kind: "results",
+    results: new Map([[good, "accepted"]]),
+  });
+  expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
+    `https://workspace.example.test/chat/api/v4/teams/${teamId}/invite-guests/email?graceful=true`,
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ emails: [good], channels: [channel] }),
+      signal,
+    }),
+  );
+  expect(() => inviteTeamGuests(api, teamId, [], [good], signal)).toThrow(
+    TypeError,
+  );
+  expect(() =>
+    inviteTeamGuests(api, teamId, [channel, channel], [good], signal),
+  ).toThrow(TypeError);
+  expect(fetchApi).toHaveBeenCalledOnce();
+});
+
+test("recognizes the guest license refusal without retrying", async () => {
+  const { api, fetchApi, signal } = account(
+    {
+      id: "api.team.invite_guests_to_channels.license.error",
+      status_code: 501,
+    },
+    501,
+  );
+  await expect(
+    inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
+  ).resolves.toEqual({ kind: "disabled" });
+  expect(fetchApi).toHaveBeenCalledOnce();
 });

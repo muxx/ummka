@@ -2656,6 +2656,7 @@ test("opens a native account by installation and user ID", async () => {
     "imageSources",
     "incomingTyping",
     "inviteTeamEmails",
+    "inviteTeamGuests",
     "isPostSending",
     "isSavedPostPending",
     "lifetime",

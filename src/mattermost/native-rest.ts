@@ -324,7 +324,7 @@ import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
-import { inviteTeamEmails } from "./team-email-invite.ts";
+import { inviteTeamEmails, inviteTeamGuests } from "./team-email-invite.ts";
 import { readTeamInviteLink } from "./team-invite-link.ts";
 import {
   addTeamMembers,
@@ -3317,6 +3317,24 @@ export async function openAccountRestConnection(
     ) {
       return runAccountRequest(
         (active) => inviteTeamEmails(teamsApi, teamId, emailAddresses, active),
+        signal,
+      );
+    },
+    inviteTeamGuests(
+      teamId: string,
+      channelIds: readonly string[],
+      emailAddresses: readonly string[],
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) =>
+          inviteTeamGuests(
+            teamsApi,
+            teamId,
+            channelIds,
+            emailAddresses,
+            active,
+          ),
         signal,
       );
     },

@@ -9,11 +9,56 @@ export function teamInviteEmail(value: string) {
 
 type EmailResult = "accepted" | "refused" | "unconfirmed";
 
-export async function inviteTeamEmails(
+export function inviteTeamEmails(
   teams: TeamsApi,
   teamId: string,
   addresses: readonly string[],
   signal: AbortSignal,
+) {
+  return sendTeamInvitations(teamId, addresses, signal, (emails) =>
+    teams.inviteUsersToTeamRaw(
+      {
+        teamId,
+        graceful: true,
+        inviteUsersToTeamRequest: { emails },
+      },
+      { signal },
+    ),
+  );
+}
+
+export function inviteTeamGuests(
+  teams: TeamsApi,
+  teamId: string,
+  channelIds: readonly string[],
+  addresses: readonly string[],
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const channels = [...new Set(channelIds)];
+  if (
+    !channels.length ||
+    channels.length !== channelIds.length ||
+    !channels.every(isMattermostId)
+  )
+    throw new TypeError("Invalid team guest invitation channels.");
+  return sendTeamInvitations(teamId, addresses, signal, (emails) =>
+    teams.inviteGuestsToTeamRaw(
+      {
+        teamId,
+        graceful: true,
+        inviteGuestsToTeamRequest: { emails, channels },
+      },
+      { signal },
+    ),
+  );
+}
+
+async function sendTeamInvitations(
+  teamId: string,
+  addresses: readonly string[],
+  signal: AbortSignal,
+  request: (emails: string[]) => ReturnType<TeamsApi["inviteUsersToTeamRaw"]>,
 ) {
   signal.throwIfAborted();
   const requested = new Set<string>();
@@ -26,14 +71,7 @@ export async function inviteTeamEmails(
     requested.add(email);
   }
   try {
-    const reply = await teams.inviteUsersToTeamRaw(
-      {
-        teamId,
-        graceful: true,
-        inviteUsersToTeamRequest: { emails: [...requested] },
-      },
-      { signal },
-    );
+    const reply = await request([...requested]);
     if (reply.raw.status !== 200) {
       void reply.raw.body?.cancel().catch(() => {});
       return { kind: "unconfirmed" } as const;
@@ -65,7 +103,11 @@ export async function inviteTeamEmails(
     if (error instanceof ResponseError && error.response.status === 501) {
       const refusal = await readMutationRefusal(error.response);
       signal.throwIfAborted();
-      return refusal?.code === "api.team.invite_members.disabled.app_error"
+      const unavailable =
+        refusal?.code === "api.team.invite_members.disabled.app_error" ||
+        refusal?.code === "api.team.invite_guests_to_channels.disabled.error" ||
+        refusal?.code === "api.team.invite_guests_to_channels.license.error";
+      return unavailable
         ? ({ kind: "disabled" } as const)
         : ({ kind: "unconfirmed" } as const);
     }
@@ -75,10 +117,21 @@ export async function inviteTeamEmails(
     if (result.kind === "refused") {
       const { status, code } = result.refusal;
       if (
+        status === 403 &&
+        code === "api.team.invite_guests_to_channels.disabled.error"
+      )
+        return { kind: "disabled" } as const;
+      if (
         (status === 403 && code === "api.context.permissions.app_error") ||
         (status === 404 &&
           code === "app.team.get_by_invite_id.finding.app_error") ||
-        (status === 413 && code === "app.email.rate_limit_exceeded.app_error")
+        (status === 413 &&
+          code === "app.email.rate_limit_exceeded.app_error") ||
+        (status === 400 &&
+          (code ===
+            "api.team.invite_guests.channel_in_invalid_team.app_error" ||
+            code ===
+              "api.team.invite_guests.policy_enforced_channel.app_error"))
       )
         return result;
       return { kind: "unconfirmed" } as const;
