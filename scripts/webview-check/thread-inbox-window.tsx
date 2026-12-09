@@ -18,7 +18,7 @@ import {
   openAccountRestConnection,
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
-import { checkAccountHistory } from "./account-history.ts";
+import { checkAccountHistory } from "./account-history.tsx";
 import { openChannelNavigation } from "./account-team-window.tsx";
 import { checkArchiveChannelWindow } from "./archive-channel-window.ts";
 import {

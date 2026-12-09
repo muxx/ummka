@@ -1,3 +1,4 @@
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { LocalThreadWindow, ThreadWindowQuery } from "./local-history.ts";
 import type { ThreadPageRequest } from "./thread-page.ts";
 
@@ -21,6 +22,19 @@ type Job = {
   reject: (error: unknown) => void;
 };
 
+export function historyRetryAfter(error: unknown) {
+  if (!(error instanceof ResponseError) || error.response.status !== 429)
+    return 0;
+  const value = error.response.headers.get("retry-after");
+  if (!value) return 0;
+  return Math.max(
+    0,
+    /^\d+$/.test(value)
+      ? Number(value) * 1000
+      : Date.parse(value) - Date.now() || 0,
+  );
+}
+
 // Each turn commits at most one REST page. Jobs rotate between turns; navigation
 // may consume a committed window without waiting for the account queue to drain.
 export function accountThreadHistorySync(
@@ -30,6 +44,8 @@ export function accountThreadHistorySync(
 ) {
   const jobs = new Map<string, Job>();
   let running = false;
+  let resumeAt = 0;
+  let resumeTimer: ReturnType<typeof setTimeout> | undefined;
   let opening: string | undefined;
   const keyOf = (a: ThreadHistoryAddress) =>
     JSON.stringify([a.teamId, a.channelId, a.rootId, a.collapsedThreads]);
@@ -109,6 +125,14 @@ export function accountThreadHistorySync(
     running = true;
     try {
       while (jobs.size) {
+        const wait = resumeAt - Date.now();
+        if (wait > 0) {
+          resumeTimer ??= setTimeout(() => {
+            resumeTimer = undefined;
+            void drain();
+          }, wait);
+          break;
+        }
         const first = jobs.entries().next();
         if (first.done) break;
         const key = opening && jobs.has(opening) ? opening : first.value[0];
@@ -119,6 +143,7 @@ export function accountThreadHistorySync(
         try {
           complete = await step(job);
         } catch (error) {
+          resumeAt = Math.max(resumeAt, Date.now() + historyRetryAfter(error));
           if (jobs.get(key) === job) jobs.delete(key);
           job.reject(error);
           continue;
@@ -143,7 +168,14 @@ export function accountThreadHistorySync(
       job.reject(job.signal.signal.reason);
     }
   }
-  lifetime.addEventListener("abort", () => cancel(() => true), { once: true });
+  lifetime.addEventListener(
+    "abort",
+    () => {
+      clearTimeout(resumeTimer);
+      cancel(() => true);
+    },
+    { once: true },
+  );
   return {
     ensure(
       address: ThreadHistoryAddress,

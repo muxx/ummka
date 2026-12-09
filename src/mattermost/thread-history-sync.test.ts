@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type {
   LocalPost,
   LocalThreadWindow,
@@ -119,4 +120,34 @@ test("unfollowing cancels background work but keeps a fill requested by a visit"
   sync.cancel((_address, fromVisit) => !fromVisit);
   await Promise.all([cancelled, expect(visited).resolves.toBeUndefined()]);
   account.abort();
+});
+
+test("a thread-page rate limit pauses other queued fills for Retry-After", async () => {
+  vi.useFakeTimers();
+  const lifetime = new AbortController();
+  try {
+    const limited = new ResponseError(
+      new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+    );
+    const page = vi
+      .fn()
+      .mockRejectedValueOnce(limited)
+      .mockResolvedValue({ kind: "inaccessible" });
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async () => ({ kind: "missing" }),
+      page,
+    );
+    const first = worker.ensure(address);
+    const other = worker.ensure({ ...address, rootId: "other" });
+    await expect(first).rejects.toBe(limited);
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(page).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    await other;
+    expect(page).toHaveBeenCalledTimes(2);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
 });

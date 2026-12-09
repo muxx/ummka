@@ -140,7 +140,8 @@ export function threadHistoryAccount(
         filling = true;
         const { channelId, rootId, collapsedThreads } = query;
         const freshTail =
-          query.direction === "up" && !query.cursor && !query.fromCreateAt;
+          (query.direction === "up" && !query.cursor && !query.fromCreateAt) ||
+          (query.direction === "down" && !page.next);
         void connection
           .completeThreadHistory(
             { teamId, channelId, rootId, collapsedThreads },

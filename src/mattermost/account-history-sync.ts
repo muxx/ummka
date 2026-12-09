@@ -10,7 +10,10 @@ import type {
   applyPostEventHistory,
   HistoryPostAddress,
 } from "./channel-post-event-history.ts";
-import type { ThreadHistoryAddress } from "./thread-history-sync.ts";
+import {
+  historyRetryAfter,
+  type ThreadHistoryAddress,
+} from "./thread-history-sync.ts";
 
 type Catalog = {
   collapsed: boolean;
@@ -19,7 +22,12 @@ type Catalog = {
 };
 type Work = HistoryPostAddress & { revision: string };
 type SavedMember = { id: string; createAt: number; rootId: string | null };
-type Boundary = { updated: number; ids: string[]; incomplete?: boolean };
+type Boundary = {
+  updated: number;
+  ids: string[];
+  incomplete?: boolean;
+  threads?: Record<string, number>;
+};
 type Store = {
   queue(changes: HistoryPostAddress[]): Promise<string>;
   pending(except: string[]): Promise<Work[]>;
@@ -54,6 +62,10 @@ type Owner = {
     changes: HistoryPostAddress[],
     signal: AbortSignal,
   ): ReturnType<typeof applyPostEventHistory>;
+  prime(
+    address: ThreadHistoryAddress,
+    signal: AbortSignal,
+  ): Promise<{ updated: number; verify: boolean } | null>;
   tail(channelId: string, collapsed: boolean): Promise<string | undefined>;
   verifyPost(postId: string, signal: AbortSignal): Promise<void>;
   thread(
@@ -78,17 +90,25 @@ export function accountHistorySync(
   let running: Promise<void> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let backoff = 1000;
+  let retryAt = 0;
+  let queueGeneration: number | undefined;
   let requested = false;
   let recover = false;
   const refreshRoots = new Set<string>();
   const activeFills = new Map<string, Promise<void>>();
-  function prepare(address: ThreadHistoryAddress, refresh = true) {
+  function prepare(
+    address: ThreadHistoryAddress,
+    refresh = true,
+    verify = false,
+  ) {
     const active = connection;
-    const pending = owner.thread(address, refresh);
-    if (activeFills.get(address.rootId) === pending) return;
+    const pending = verify
+      ? owner.thread(address, refresh, true)
+      : owner.thread(address, refresh);
+    if (activeFills.get(address.rootId) === pending) return pending;
     activeFills.set(address.rootId, pending);
     void pending
-      .catch(() => {
+      .catch((error) => {
         if (
           active &&
           active === connection &&
@@ -96,13 +116,14 @@ export function accountHistorySync(
           catalog?.threads.has(address.rootId)
         ) {
           refreshRoots.add(address.rootId);
-          later();
+          later(error);
         }
       })
       .finally(() => {
         if (activeFills.get(address.rootId) === pending)
           activeFills.delete(address.rootId);
       });
+    return pending;
   }
   async function refreshChannel(
     channelId: string,
@@ -112,12 +133,16 @@ export function accountHistorySync(
     const collapsedThreads = state.collapsed;
     const scope = { channelId, collapsedThreads };
     let boundary = await store.checkpoint(channelId, collapsedThreads);
-    const checkpoint = async (receipt: HistoryPageReceipt) => {
+    const checkpoint = async (
+      receipt: HistoryPageReceipt,
+      threads?: Record<string, number>,
+    ) => {
       const updated = Math.max(receipt.updated, boundary?.updated ?? 0);
       const ids = new Set(boundary?.updated === updated ? boundary.ids : []);
       for (const row of receipt.changes)
         if (row.version === updated) ids.add(row.id);
-      const next = { updated, ids: [...ids].sort() };
+      const next: Boundary = { updated, ids: [...ids].sort() };
+      if (threads && Object.keys(threads).length) next.threads = threads;
       signal.throwIfAborted();
       if (!(await store.advance(channelId, collapsedThreads, boundary, next)))
         throw Error("History checkpoint changed during recovery");
@@ -134,12 +159,24 @@ export function accountHistorySync(
       }
       boundary = await checkpoint(first);
     }
-    // A restart after a partially filled first window resumes its missing
-    // pages before the overlapping delta can confirm the channel checkpoint.
+    const threadMarks: Record<string, number> = Object.create(null);
+    const fills: Promise<void>[] = [];
     for (const address of state.threads.values()) {
-      if (address.channelId === channelId)
-        await activeFills.get(address.rootId);
+      if (address.channelId !== channelId) continue;
+      const saved = boundary.threads?.[address.rootId];
+      if (saved !== undefined) {
+        threadMarks[address.rootId] = saved;
+        fills.push(prepare(address, false));
+      } else {
+        const first = await owner.prime(address, signal);
+        signal.throwIfAborted();
+        if (first) {
+          threadMarks[address.rootId] = first.updated;
+          fills.push(prepare(address, false, first.verify));
+        }
+      }
     }
+    await Promise.all(fills);
     const mark = boundary.updated;
     if (!mark) return;
     const tail = await owner.tail(channelId, collapsedThreads);
@@ -149,14 +186,24 @@ export function accountHistorySync(
         collapsedThreads: false,
         skipFetchThreads: true,
         kind: "since",
-        since: Math.max(1, mark - 1),
+        since: Math.max(
+          1,
+          Object.values(threadMarks).reduce(
+            (min, t) => Math.min(min, t),
+            mark,
+          ) - 1,
+        ),
       },
       signal,
     );
     const known = new Set(boundary.ids);
     const fresh = delta.changes.filter(
       (row) =>
-        row.version > mark || (row.version === mark && !known.has(row.id)),
+        row.version > mark ||
+        (row.version === mark && !known.has(row.id)) ||
+        (threadMarks[row.rootId] !== undefined &&
+          threadMarks[row.rootId] < mark &&
+          row.version >= threadMarks[row.rootId]),
     );
     const expected = new Set(
       fresh
@@ -185,7 +232,7 @@ export function accountHistorySync(
         if (
           page.limited ||
           page.order.length < historyPageSize ||
-          (tail && page.order.includes(tail)) ||
+          (!expected.size && tail && page.order.includes(tail)) ||
           page.oldest < mark
         )
           break;
@@ -223,7 +270,10 @@ export function accountHistorySync(
       await keepOpen();
       return;
     }
-    await checkpoint(delta);
+    for (const id of Object.keys(threadMarks)) {
+      threadMarks[id] = Math.max(threadMarks[id], mark, delta.updated);
+    }
+    await checkpoint(delta, threadMarks);
   }
   async function drain(signal: AbortSignal) {
     while (requested) {
@@ -256,10 +306,6 @@ export function accountHistorySync(
         await store.retain([...state.channels.keys()]);
         receipts.retain(state.channels);
         signal.throwIfAborted();
-        // Reading the saved beginning is local for an already complete thread.
-        // On reconnect it also resumes a fill interrupted without a later event.
-        for (const a of state.threads.values())
-          prepare(a, Boolean(catalog && !catalog.threads.has(a.rootId)));
         catalog = state;
       }
       const state = catalog;
@@ -344,18 +390,13 @@ export function accountHistorySync(
     }
   }
   function later(error?: unknown) {
-    if (retry || !connection || lifetime.aborted) return;
-    let wait = backoff;
-    if (error instanceof ResponseError && error.response.status === 429) {
-      const value = error.response.headers.get("retry-after");
-      if (value)
-        wait = Math.max(
-          wait,
-          /^\d+$/.test(value)
-            ? 1000 * Number(value)
-            : Date.parse(value) - Date.now() || 0,
-        );
-    }
+    if (!connection || lifetime.aborted) return;
+    const serverWait = historyRetryAfter(error);
+    const wait = Math.max(backoff, serverWait);
+    const deadline = Date.now() + wait;
+    if (retry && (!serverWait || deadline <= retryAt)) return;
+    clearTimeout(retry);
+    retryAt = deadline;
     backoff = Math.min(backoff * 2, 60000);
     retry = setTimeout(() => {
       retry = undefined;
@@ -398,6 +439,12 @@ export function accountHistorySync(
   }
   lifetime.addEventListener("abort", disconnect, { once: true });
   return {
+    freshQueue(generation: number) {
+      if (queueGeneration === generation || lifetime.aborted) return;
+      queueGeneration = generation;
+      recover = true;
+      wake();
+    },
     online(ready: boolean) {
       if (!ready) {
         disconnect();

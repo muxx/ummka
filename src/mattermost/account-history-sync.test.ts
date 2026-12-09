@@ -66,6 +66,7 @@ function fixture(initial: number | null = null) {
         limited: false,
       }),
     ),
+    prime: vi.fn(async () => ({ updated: initial ?? 100, verify: false })),
     tail: vi.fn(async (): Promise<string | undefined> => undefined),
     post: vi.fn(async () => ({
       result: { kind: "applied" as const },
@@ -186,48 +187,51 @@ test("the open view receives the signed journal result for its actual event", as
   lifetime.abort();
 });
 
-test("reconnect joins the three pages containing 131 missed channel posts", async () => {
-  const { sync, owner, store, lifetime, channelId } = fixture(150);
-  const rows = Array.from({ length: 132 }, (_, i) => {
-    const id = String(i + 1).padStart(26, "0");
-    return { id, rootId: id, version: i + 150, createAt: i + 150 };
-  }).reverse();
-  const old = rows[rows.length - 1];
-  owner.tail.mockResolvedValue(old.id);
-  owner.page.mockImplementation(async (q) => {
-    let changes = rows;
-    if (q.kind === "latest") changes = rows.slice(0, 60);
-    if (q.kind === "before") {
-      const cursor = rows.find((row) => row.id === q.postId);
-      if (!cursor) throw Error("Unknown channel cursor");
-      changes = rows
-        .filter((row) => row.createAt < cursor.createAt)
-        .slice(0, 60);
-    }
-    return {
-      order: changes.map((r) => r.id),
-      changes,
-      oldest: changes[changes.length - 1].createAt,
-      updated: changes[0].version,
-      limited: false,
-    };
-  });
-  sync.online(true);
-  await vi.waitFor(() => expect(store.advance).toHaveBeenCalled());
-  expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([
-    "since",
-    "latest",
-    "before",
-    "before",
-  ]);
-  expect(store.advance).toHaveBeenCalledExactlyOnceWith(
-    channelId,
-    true,
-    { updated: 150, ids: [] },
-    { updated: 281, ids: [rows[0].id] },
-  );
-  lifetime.abort();
-});
+test.each(["old tail", "head saved before interruption"])(
+  "reconnect joins three pages of 131 missed channel posts with %s",
+  async (saved) => {
+    const { sync, owner, store, lifetime, channelId } = fixture(150);
+    const rows = Array.from({ length: 132 }, (_, i) => {
+      const id = String(i + 1).padStart(26, "0");
+      return { id, rootId: id, version: i + 150, createAt: i + 150 };
+    }).reverse();
+    const old = rows[rows.length - 1];
+    owner.tail.mockResolvedValue(saved === "old tail" ? old.id : rows[0].id);
+    owner.page.mockImplementation(async (q) => {
+      let changes = rows;
+      if (q.kind === "latest") changes = rows.slice(0, 60);
+      if (q.kind === "before") {
+        const cursor = rows.find((row) => row.id === q.postId);
+        if (!cursor) throw Error("Unknown channel cursor");
+        changes = rows
+          .filter((row) => row.createAt < cursor.createAt)
+          .slice(0, 60);
+      }
+      return {
+        order: changes.map((r) => r.id),
+        changes,
+        oldest: changes[changes.length - 1].createAt,
+        updated: changes[0].version,
+        limited: false,
+      };
+    });
+    sync.online(true);
+    await vi.waitFor(() => expect(store.advance).toHaveBeenCalled());
+    expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([
+      "since",
+      "latest",
+      "before",
+      "before",
+    ]);
+    expect(store.advance).toHaveBeenCalledExactlyOnceWith(
+      channelId,
+      true,
+      { updated: 150, ids: [] },
+      { updated: 281, ids: [rows[0].id], threads: { ["r".repeat(26)]: 281 } },
+    );
+    lifetime.abort();
+  },
+);
 
 test("62 changes at the same millisecond keep the old mark until every live ID is accounted for", async () => {
   const { sync, owner, store, lifetime, channelId } = fixture(100);
@@ -268,6 +272,7 @@ test("62 changes at the same millisecond keep the old mark until every live ID i
   expect(store.advance).toHaveBeenLastCalledWith(channelId, true, open, {
     updated: 125,
     ids: changes.slice(60).map((r) => r.id),
+    threads: { ["r".repeat(26)]: 125 },
   });
   lifetime.abort();
 });
@@ -325,5 +330,58 @@ test("leaving a channel stops its visited threads and preserves a visit elsewher
   const predicate = owner.cancel.mock.calls[0][0];
   expect(predicate(address, true)).toBe(true);
   expect(predicate({ ...address, channelId: "another" }, true)).toBe(false);
+  lifetime.abort();
+});
+
+test("upgrading a complete older followed thread reconciles its edit before publishing channel and thread marks", async () => {
+  const { sync, owner, store, channelId, address, lifetime } = fixture();
+  owner.prime.mockResolvedValue({ updated: 100, verify: true });
+  owner.page.mockImplementation(async (q) => {
+    const changes =
+      q.kind === "since"
+        ? [
+            {
+              id: "p".repeat(26),
+              rootId: address.rootId,
+              version: 150,
+              createAt: 70,
+            },
+          ]
+        : [];
+    return {
+      order: changes.map((r) => r.id),
+      changes,
+      oldest: 200,
+      updated: q.kind === "latest" ? 200 : 150,
+      limited: false,
+    };
+  });
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledTimes(2));
+  expect(owner.thread).toHaveBeenCalledWith(address, false, true);
+  expect(owner.page).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "since", since: 99 }),
+    expect.any(AbortSignal),
+  );
+  expect(owner.thread).toHaveBeenCalledWith(address, true);
+  expect(store.advance).toHaveBeenLastCalledWith(
+    channelId,
+    true,
+    { updated: 200, ids: [] },
+    { updated: 200, ids: [], threads: { [address.rootId]: 200 } },
+  );
+  lifetime.abort();
+});
+
+test("a first fresh socket after REST preparation reconciles once for its generation", async () => {
+  const { sync, owner, store, lifetime } = fixture(150);
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledTimes(1));
+  sync.freshQueue(2);
+  sync.freshQueue(2);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledTimes(2));
+  expect(
+    owner.page.mock.calls.filter(([q]) => q.kind === "since"),
+  ).toHaveLength(2);
   lifetime.abort();
 });

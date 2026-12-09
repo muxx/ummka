@@ -1,3 +1,8 @@
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { targetPlatform } from "../../src/build-platform.ts";
+import { AccountTeamWindow } from "../../src/entry/AccountTeamWindow.tsx";
+import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 import { waitFor } from "@testing-library/dom";
 import { accountEventConnections } from "../../src/mattermost/account-event-connections.ts";
 import {
@@ -11,16 +16,38 @@ import {
 import { fixtureStep } from "./fixture-step.ts";
 
 export async function checkAccountHistory(server: string) {
-  const account = accountEventConnections({
-    opened() {},
-    closed() {},
-    notice() {},
-  });
+  const account =
+    targetPlatform === "android"
+      ? null
+      : accountEventConnections({
+          opened() {},
+          closed() {},
+          notice() {},
+        });
   const user = "f".repeat(26);
   const channelId = "d".repeat(26);
   // Start the same account observer as a remembered login with no open view.
   await rememberInstallation(server);
-  account.reconcile([server], null);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const window = createRoot(host);
+  if (account) account.reconcile([server], null);
+  else
+    flushSync(() =>
+      window.render(
+        <AccountTeamWindow
+          serverUrl={server}
+          userId={user}
+          language="en"
+          threadReads={createThreadReadCoordination()}
+          onSessionEnded={() => {
+            throw Error("Prepared Android account retired");
+          }}
+        >
+          {() => null}
+        </AccountTeamWindow>,
+      ),
+    );
   const observer = await fixtureStep("background-account-open", () =>
     openAccountRestConnection(server, user),
   );
@@ -83,7 +110,9 @@ export async function checkAccountHistory(server: string) {
       await control.close();
     }
   } finally {
-    account.close();
+    flushSync(() => window.unmount());
+    host.remove();
+    account?.close();
     await observer.close();
     await forgetInstallation(server);
   }

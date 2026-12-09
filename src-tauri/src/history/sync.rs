@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::{AccountHistory, HistoryError, posts::reserve_observation};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, params};
@@ -42,6 +44,8 @@ pub(crate) struct Work {
 pub(crate) struct Boundary {
     updated: i64,
     ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    threads: BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     incomplete: bool,
 }
@@ -240,11 +244,18 @@ impl Operation {
             } => {
                 validate(&channel_id)?;
                 history.read(|tx| {
-                    let stored=tx.query_row("SELECT updated,boundary_ids,incomplete FROM history_sync_checkpoint WHERE channel_id=?1 AND collapsed=?2", params![channel_id,collapsed],|r|{
-                        let json=r.get::<_,String>(1)?;
-                        let ids=serde_json::from_str(&json).map_err(|_|rusqlite::Error::InvalidQuery)?;
-                        Ok(Boundary{updated:r.get(0)?,ids,incomplete:r.get(2)?})
-                    }).optional()?;
+                    let stored = tx.query_row(
+                        "SELECT updated, boundary_ids, incomplete, thread_marks FROM history_sync_checkpoint
+                         WHERE channel_id=?1 AND collapsed=?2",
+                        params![channel_id, collapsed],
+                        |row| {
+                            let ids = serde_json::from_str(&row.get::<_, String>(1)?)
+                                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+                            let threads = serde_json::from_str(&row.get::<_, String>(3)?)
+                                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+                            Ok(Boundary { updated: row.get(0)?, ids, incomplete: row.get(2)?, threads })
+                        },
+                    ).optional()?;
                     Ok(State::Checkpoint(stored))
                 })
             }
@@ -258,19 +269,39 @@ impl Operation {
                 if next.updated < expected.as_ref().map_or(0, |p| p.updated)
                     || !(0..(1 << 53)).contains(&next.updated)
                     || next.ids.iter().any(|id| !is_mattermost_id(id))
+                    || next
+                        .threads
+                        .iter()
+                        .any(|(id, mark)| !is_mattermost_id(id) || !(0..(1 << 53)).contains(mark))
                     || next.ids.windows(2).any(|p| p[0] >= p[1])
                 {
                     return Err(HistoryError::InvalidPost);
                 }
-                let encode = |b: &Boundary| {
-                    serde_json::to_string(&b.ids).map_err(|_| rusqlite::Error::InvalidQuery)
+                let encode = |b: &Boundary| -> rusqlite::Result<(String, String)> {
+                    let ids =
+                        serde_json::to_string(&b.ids).map_err(|_| rusqlite::Error::InvalidQuery)?;
+                    let threads = serde_json::to_string(&b.threads)
+                        .map_err(|_| rusqlite::Error::InvalidQuery)?;
+                    Ok((ids, threads))
                 };
-                history.write(|tx|{
-                    let ids=encode(&next)?;
-                    let changed=if let Some(old)=expected {
-                        tx.execute("UPDATE history_sync_checkpoint SET updated=?3,boundary_ids=?4,incomplete=?7 WHERE channel_id=?1 AND collapsed=?2 AND updated=?5 AND boundary_ids=?6 AND incomplete=?8",params![channel_id,collapsed,next.updated,ids,old.updated,encode(&old)?,next.incomplete,old.incomplete])?
-                    } else { tx.execute("INSERT OR IGNORE INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids,incomplete) VALUES(?1,?2,?3,?4,?5)",params![channel_id,collapsed,next.updated,ids,next.incomplete])? };
-                    Ok(State::Changed(changed>0))
+                history.write(|tx| {
+                    let (ids, threads) = encode(&next)?;
+                    let changed = if let Some(old) = expected {
+                        let (old_ids, old_threads) = encode(&old)?;
+                        tx.execute(
+                            "UPDATE history_sync_checkpoint SET updated=?3,boundary_ids=?4,incomplete=?5,thread_marks=?6
+                             WHERE channel_id=?1 AND collapsed=?2 AND updated=?7 AND boundary_ids=?8 AND incomplete=?9 AND thread_marks=?10",
+                            params![channel_id, collapsed, next.updated, ids, next.incomplete, threads,
+                                    old.updated, old_ids, old.incomplete, old_threads],
+                        )?
+                    } else {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids,incomplete,thread_marks)
+                             VALUES(?1,?2,?3,?4,?5,?6)",
+                            params![channel_id, collapsed, next.updated, ids, next.incomplete, threads],
+                        )?
+                    };
+                    Ok(State::Changed(changed > 0))
                 })
             }
         }
@@ -323,7 +354,16 @@ mod tests {
         assert_eq!(run(&mut own, advance(Value::Null, 999))?, false);
         assert_eq!(run(&mut own, checkpoint.clone())?, gap);
         assert_eq!(run(&mut own, advance(before_gap, 456))?, false);
-        assert_eq!(run(&mut own, advance(gap, 456))?, true);
+        let mut reconciled = advance(gap, 456);
+        reconciled["next"]["threads"] = json!({post: 400});
+        assert_eq!(run(&mut own, reconciled)?, true);
+        drop(own);
+        let mut own = AccountHistory::open(path.path(), &owner)?;
+        let saved = run(&mut own, checkpoint.clone())?;
+        assert_eq!(saved["threads"][post], 400);
+        let mut stale = saved.clone();
+        stale["threads"][post] = json!(399);
+        assert_eq!(run(&mut own, advance(stale, 501))?, false);
         assert_eq!(run(&mut own, finish(&pending))?, true);
         assert!(matches!(
             AccountHistory::open(path.path(), &peer),

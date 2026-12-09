@@ -2343,6 +2343,7 @@ export async function openAccountRestConnection(
       viewChannel?: () => string | null,
       postedAck?: boolean,
     ) {
+      const observesHistory = Boolean(postedAck || (isAndroid && viewChannel));
       let readerActive = false;
       let foregroundSince = -Infinity;
       const visibilityChanged = () => {
@@ -2403,6 +2404,8 @@ export async function openAccountRestConnection(
             (change) => {
               if (change.kind === "policyChanged") {
                 if (change.policyGeneration < policyGeneration) return;
+                if (change.freshQueue && observesHistory)
+                  historySync.freshQueue(change.policyGeneration);
                 if (change.policyGeneration > policyGeneration) {
                   policyGeneration = change.policyGeneration;
                   liveTyping = null;
@@ -2427,7 +2430,7 @@ export async function openAccountRestConnection(
                 ? "workspace"
                 : "channelVisits"
               : undefined,
-            postedAck
+            observesHistory
               ? {
                   notice: historySync.notice,
                   online(ready) {
@@ -4465,6 +4468,26 @@ export async function openAccountRestConnection(
           await this.verifyPost(postId, signal);
         }
         return result;
+      },
+      async prime(address, signal) {
+        const prior = await readStoredThreadWindow({
+          ...address,
+          position: { kind: "latest" },
+          limit: 1,
+        });
+        const page = await sharedThreadPage(
+          { ...address, direction: "up" },
+          signal,
+        );
+        if (page.kind !== "page") return null;
+        const updated = [page.root, ...page.replies].reduce(
+          (max, row) => Math.max(max, row.updateAt ?? row.createAt),
+          0,
+        );
+        return {
+          updated,
+          verify: prior.kind === "ready" && Boolean(page.next),
+        };
       },
       async tail(channelId, collapsedThreads) {
         const page = await api.readChannelWindow({

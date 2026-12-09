@@ -104,5 +104,9 @@ test("an empty forward refresh reads the signed tail even when its old reply cur
     direction: "down",
     cursor: { id: reply.id, createAt: reply.createAt },
   });
+  expect(account.completeThreadHistory).toHaveBeenCalledWith(
+    expect.objectContaining({ rootId: root.id }),
+    false,
+  );
   expect(page).toMatchObject({ kind: "page", stored: { root, replies: [] } });
 });
