@@ -129,6 +129,57 @@ test("cancels once after receiving the native request ID and restores keyboard f
   );
   expect(screen.queryByRole("alert")).toBeNull();
 });
+test.each([true, false])(
+  "waits for revocation after browser dismissal misses the handoff (confirmed: %s)",
+  async (confirmed) => {
+    let returnPrompt!: (reason: unknown) => void;
+    let finishRevocation!: () => void;
+    signIn.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          returnPrompt = reject;
+        }),
+    );
+    cancel.mockResolvedValue(false);
+    resolve.mockImplementation(
+      () =>
+        new Promise((done, reject) => {
+          finishRevocation = () =>
+            confirmed
+              ? done({ status: "cancelled" })
+              : reject({
+                  kind: "failed",
+                  reason: "revoke",
+                  revocation_confirmed: false,
+                });
+        }),
+    );
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Google" }));
+    await act(async () => signIn.mock.calls[0][2]("browser-attempt"));
+    fireEvent.click(screen.getByText("Cancel sign-in", { selector: "button" }));
+    await act(async () =>
+      returnPrompt({
+        kind: "reset_required",
+        prompt: { rid: 17, username: "anna" },
+      }),
+    );
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(17, false);
+    expect(screen.getByRole("status").textContent).toContain(
+      "Finishing sign-in",
+    );
+    await act(async () => finishRevocation());
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Google" }),
+    );
+    if (confirmed) expect(screen.queryByRole("alert")).toBeNull();
+    else
+      expect(screen.getByRole("alert").textContent).toContain(
+        "hasn’t confirmed",
+      );
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
 test.each([
   [{ kind: "browser", cause: "unsupported" }, "supports secure sign-in"],
   [{ kind: "browser", cause: "unavailable" }, "open the system browser"],

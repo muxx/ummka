@@ -190,30 +190,38 @@ export function SignInMethods({
   }, []);
 
   function presentReset(request: Attempt, prompt: ResetPrompt, login?: string) {
-    if (operation.current !== request || request.cancelling) {
+    if (operation.current !== request) {
       void resolveHistoryReset(prompt.rid, false).catch(() => {});
-      if (operation.current === request) {
-        operation.current = null;
-        setWaiting(null);
-        setCancelling(false);
-      }
       return;
     }
     request.reset = prompt;
+    if (request.cancelling) {
+      void finishReset(request, prompt, false);
+      return;
+    }
     request.login = login;
     setWaiting(null);
     setReset(prompt);
   }
 
-  async function decide(confirm: boolean) {
+  function decide(confirm: boolean) {
     const request = operation.current;
     if (!request?.reset || request.cancelling) return;
+    void finishReset(request, request.reset, confirm);
+  }
+
+  async function finishReset(
+    request: Attempt,
+    prompt: ResetPrompt,
+    confirm: boolean,
+  ) {
     request.cancelling = true;
     setCancelling(true);
     try {
-      const result = await resolveHistoryReset(request.reset.rid, confirm);
+      const result = await resolveHistoryReset(prompt.rid, confirm);
       if (operation.current !== request) return;
       operation.current = null;
+      setWaiting(null);
       setReset(undefined);
       setCancelling(false);
       if (result.status === "signed_in") {
@@ -223,7 +231,7 @@ export function SignInMethods({
           siteName: profile.siteName.trim(),
         });
       } else if (result.status === "superseded" && result.same_user) {
-        setSuperseded(request.reset.username);
+        setSuperseded(prompt.username);
       } else if (
         result.status === "cancelled" &&
         !confirm &&
@@ -236,6 +244,7 @@ export function SignInMethods({
     } catch (error) {
       if (operation.current !== request) return;
       operation.current = null;
+      setWaiting(null);
       setCancelling(false);
       setReset(undefined);
       const detail = explainSignInError(error, labels);
@@ -262,7 +271,7 @@ export function SignInMethods({
     try {
       await request.dismiss(request.id);
     } catch {
-      if (operation.current === request) {
+      if (operation.current === request && !request.reset) {
         request.cancelling = false;
         setCancelling(false);
         setMessage(labels.unavailable);
