@@ -215,6 +215,7 @@ import {
   TeamInviteLinkDialog,
   teamInviteCopy,
 } from "./TeamInviteLinkDialog.tsx";
+import { TeamInvitePeopleDialog } from "./TeamInvitePeopleDialog.tsx";
 import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
@@ -309,6 +310,7 @@ const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
 type AccountOverlay =
   | { kind: "account" }
   | { kind: "menu"; opener: HTMLButtonElement; focusTeamChoice?: boolean }
+  | { kind: "team-invite-people"; opener: HTMLButtonElement; showLink: boolean }
   | {
       kind:
         | "team"
@@ -927,6 +929,8 @@ export function ChannelsWorkspace({
   );
   const canInvite =
     !directoryDenied && permission("team", "invite_user") === "allowed";
+  const canAddTeamMember =
+    !directoryDenied && permission("team", "add_user_to_team") === "allowed";
   const positionRequest = position?.request;
   const focusRequest =
     positionRequest?.kind === "focus" ? positionRequest : undefined;
@@ -6877,12 +6881,20 @@ export function ChannelsWorkspace({
               }
             />
           )}
-          {canInvite && (
+          {(canInvite || canAddTeamMember) && (
             <SidebarMenuItem
               icon="send"
               label={teamInviteCopy[language].title}
               onClick={() =>
-                setAccountOverlay({ ...accountOverlay, kind: "team-invite" })
+                setAccountOverlay(
+                  canAddTeamMember
+                    ? {
+                        kind: "team-invite-people",
+                        opener: accountOverlay.opener,
+                        showLink: canInvite,
+                      }
+                    : { kind: "team-invite", opener: accountOverlay.opener },
+                )
               }
             />
           )}
@@ -6953,6 +6965,28 @@ export function ChannelsWorkspace({
           online={online}
           opener={accountOverlay.opener}
           close={() => setAccountOverlay(null)}
+          sessionIssue={sessionIssue}
+        />
+      )}
+      {accountOverlay?.kind === "team-invite-people" && (
+        <TeamInvitePeopleDialog
+          account={connection}
+          teamId={team.id}
+          name={teamName}
+          nameFormat={settings?.nameFormat ?? "username"}
+          language={language}
+          allowed={canAddTeamMember}
+          showLink={accountOverlay.showLink}
+          linkAllowed={canInvite}
+          online={online}
+          opener={accountOverlay.opener}
+          close={() => setAccountOverlay(null)}
+          report={(message, confirmed) =>
+            reportFeedback(message, {
+              tone: confirmed ? "success" : "info",
+              scope: "account",
+            })
+          }
           sessionIssue={sessionIssue}
         />
       )}

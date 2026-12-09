@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest";
 import { Configuration, TeamsApi } from "../../vendor/mattermost/index.js";
 import {
   addTeamMembers,
+  readTeamInviteMemberships,
   searchTeamMemberCandidates,
   TeamCandidatePolicyUnavailable,
 } from "./team-member-addition.ts";
@@ -89,6 +90,42 @@ test("a private team with a policy marker stops before an unverified candidate r
   expect(fetchApi.mock.calls.map(([url]) => url)).toEqual([
     `${endpoint}/api/v4/teams/${teamId}`,
   ]);
+});
+
+test("checks active membership with one signed request and accepts redacted roles", async () => {
+  const fetchApi = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      Response.json([{ team_id: teamId, user_id: first, delete_at: -1 }]),
+    );
+  const teams = new TeamsApi(
+    new Configuration({ basePath: endpoint, accessToken: "signed", fetchApi }),
+  );
+  await expect(
+    readTeamInviteMemberships(teams, teamId, [first, second], signal),
+  ).resolves.toEqual(new Set([first]));
+  expect(fetchApi).toHaveBeenCalledOnce();
+  const [url, request] = fetchApi.mock.calls[0];
+  expect(url).toBe(`${endpoint}/api/v4/teams/${teamId}/members/ids`);
+  expect(request?.method).toBe("POST");
+  expect(new Headers(request?.headers).get("authorization")).toBe(
+    "Bearer signed",
+  );
+  expect(JSON.parse(request?.body as string)).toEqual([first, second]);
+});
+
+test("rejects confirmations outside the requested membership scope", async () => {
+  const fetchApi = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      Response.json([{ team_id: teamId, user_id: second, delete_at: 0 }]),
+    );
+  const teams = new TeamsApi(
+    new Configuration({ basePath: endpoint, fetchApi }),
+  );
+  await expect(
+    readTeamInviteMemberships(teams, teamId, [first], signal),
+  ).rejects.toThrow("Invalid Mattermost team membership confirmation.");
 });
 
 test("reports success, refusal and a concurrent addition conflict separately", async () => {
