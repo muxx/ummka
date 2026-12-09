@@ -140,8 +140,20 @@ test("rejects an invalid selection without signing and treats contradictory rece
     .fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json([success, success], { status: 201 }))
     .mockResolvedValueOnce(
+      Response.json([success, { ...success, user_id: second }], {
+        status: 201,
+      }),
+    )
+    .mockResolvedValueOnce(
       Response.json(
-        [{ ...success, member: { ...success.member, team_id: second } }],
+        [
+          success,
+          {
+            user_id: second,
+            member: { team_id: viewer, user_id: second, delete_at: 0 },
+            error: null,
+          },
+        ],
         { status: 201 },
       ),
     );
@@ -153,14 +165,10 @@ test("rejects an invalid selection without signing and treats contradictory rece
       addTeamMembers(teams, viewer, teamId, invalid, signal),
     ).rejects.toThrow(TypeError);
   expect(fetchApi).not.toHaveBeenCalled();
-  await expect(
-    addTeamMembers(teams, viewer, teamId, [first, second], signal),
-  ).resolves.toEqual({ kind: "unconfirmed" });
-  await expect(
-    addTeamMembers(teams, viewer, teamId, [first], signal),
-  ).resolves.toEqual({
-    kind: "results",
-    results: new Map([[first, { kind: "unconfirmed" }]]),
-  });
-  expect(fetchApi).toHaveBeenCalledTimes(2);
+  for (const receiptIssue of ["duplicate", "foreign member", "foreign team"])
+    await expect(
+      addTeamMembers(teams, viewer, teamId, [first, second], signal),
+      receiptIssue,
+    ).resolves.toEqual({ kind: "unconfirmed" });
+  expect(fetchApi).toHaveBeenCalledTimes(3);
 });

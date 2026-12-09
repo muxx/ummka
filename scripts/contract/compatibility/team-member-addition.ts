@@ -19,7 +19,7 @@ function forbidden(error: unknown) {
 
 export async function checkTeamMemberAddition(
   admin: Configuration,
-  outsider: Configuration,
+  outsider: { config: Configuration; userId: string },
   teamId: string,
   candidate: { id: string; username: string },
   adminId: string,
@@ -47,7 +47,7 @@ export async function checkTeamMemberAddition(
     });
     assert.ok(candidatesWithoutPolicy.some(({ id }) => id === candidate.id));
     await assert.rejects(
-      new UsersApi(outsider).getUsers({
+      new UsersApi(outsider.config).getUsers({
         notInTeam: teamId,
         abacMatchOnly: true,
         term: candidate.username,
@@ -71,7 +71,7 @@ export async function checkTeamMemberAddition(
     addTeamMemberRequest: [target],
   };
   await assert.rejects(
-    new TeamsApi(outsider).addTeamMembers(single),
+    new TeamsApi(outsider.config).addTeamMembers(single),
     forbidden,
   );
 
@@ -107,6 +107,18 @@ export async function checkTeamMemberAddition(
     await teams.removeTeamMember(target);
   }
   const active = new AbortController().signal;
+  const denied = await addTeamMembers(
+    new TeamsApi(outsider.config),
+    outsider.userId,
+    teamId,
+    [target.userId],
+    active,
+  );
+  assert.equal(denied.kind, "refused");
+  assert.equal(denied.refusal.status, 403);
+  assert.deepEqual(await readTeamMemberState(teams, target), {
+    kind: "absent",
+  });
   const candidates = await searchTeamMemberCandidates(
     admin,
     teamId,

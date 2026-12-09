@@ -120,14 +120,17 @@ export async function addTeamMembers(
     if (!Array.isArray(rows) || rows.length !== requested.size)
       return { kind: "unconfirmed" } as const;
     for (const { userId, member, error } of rows) {
-      if (!requested.has(userId) || results.has(userId))
+      if (
+        !requested.has(userId) ||
+        results.has(userId) ||
+        (member != null &&
+          (member.teamId !== teamId || member.userId !== userId))
+      )
         return { kind: "unconfirmed" } as const;
       const { id: code, message, statusCode: status } = error ?? {};
       if (
         error === null &&
-        member?.teamId === teamId &&
-        member.userId === userId &&
-        (member.deleteAt === 0 || member.deleteAt === -1)
+        (member?.deleteAt === 0 || member?.deleteAt === -1)
       ) {
         results.set(userId, { kind: "added" });
       } else if (
