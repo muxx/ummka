@@ -313,6 +313,9 @@ test("cold root waits until the focused row enters the actual viewport; the next
     reply.id,
   ]);
 });
+const hasBackgroundAccounts =
+  targetPlatform === "darwin" || targetPlatform === "linux";
+
 test.each([false, true])(
   "cold link switches accounts and releases connections at the platform boundary (resolved before switch: %s)",
   async (beforeSwitch) => {
@@ -357,7 +360,7 @@ test.each([false, true])(
       expect(unused.close).not.toHaveBeenCalled();
       await act(async () => releaseOld.resolve());
     }
-    expect(unused.close).toHaveBeenCalledTimes(usesMacOSOverlay ? 0 : 1);
+    expect(unused.close).toHaveBeenCalledTimes(hasBackgroundAccounts ? 0 : 1);
     expect(unused.readJoinedTeams).not.toHaveBeenCalled();
     expect(unused.refreshJoinedTeams).not.toHaveBeenCalled();
     expect(unused.readChannelWindow).not.toHaveBeenCalled();
@@ -482,7 +485,7 @@ test.each(["ready peer", "signed-out peer", "old lookup failed"])(
     const open = vi.mocked(openAccountRestConnection);
     try {
       await lookupStarted.promise;
-      if (usesMacOSOverlay)
+      if (hasBackgroundAccounts)
         await waitFor(() =>
           expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser),
         );
@@ -526,15 +529,17 @@ test.each(["ready peer", "signed-out peer", "old lookup failed"])(
       await act(async () => releaseLookup.resolve());
     }
     expect(open.mock.calls.filter(([url]) => url === nested)).toEqual(
-      outcome === "signed-out peer" && !usesMacOSOverlay
+      outcome === "signed-out peer" && !hasBackgroundAccounts
         ? []
         : [[nested, otherUser]],
     );
     expect(open.mock.calls.filter(([url]) => url === base)).toEqual(
-      usesMacOSOverlay && outcome !== "old lookup failed" ? [[base, user]] : [],
+      hasBackgroundAccounts && outcome !== "old lookup failed"
+        ? [[base, user]]
+        : [],
     );
     expect(account.close).toHaveBeenCalledTimes(
-      usesMacOSOverlay && outcome === "signed-out peer" ? 1 : 0,
+      hasBackgroundAccounts && outcome === "signed-out peer" ? 1 : 0,
     );
   },
 );
@@ -593,14 +598,14 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
 
     expect(retired.readJoinedTeams).not.toHaveBeenCalled();
     const peerCalls =
-      changedServer && usesMacOSOverlay ? [[nested, otherUser]] : [];
+      changedServer && hasBackgroundAccounts ? [[nested, otherUser]] : [];
     expect(open.mock.calls).toEqual([
       ...peerCalls,
       [base, user],
       [latestServer, latestUser],
     ]);
     expect(retired.close).toHaveBeenCalledTimes(
-      changedServer && usesMacOSOverlay ? 0 : 1,
+      changedServer && hasBackgroundAccounts ? 0 : 1,
     );
     if (replacedAgain) {
       const notice = await screen.findByRole("complementary", {
@@ -8029,7 +8034,48 @@ test("adding a favorite after a cross-team system reply link preserves the ancho
   expect(acks).toEqual([{ id: "favorite-link", row: reply.id, thread: true }]);
 });
 
-test("a Mac banner opens the post under the recorded login when the team path is another saved installation", async () => {
+test("a desktop banner received in another open account fetches the post only for its recipient", async () => {
+  const { account } = boot();
+  const readAnchor = account.readPostAnchor.getMockImplementation();
+  if (!readAnchor) throw Error("missing post fixture");
+  const peer = {
+    ...account,
+    rid: 10,
+    lifetime: new AbortController().signal,
+    readPostAnchor: vi.fn(readAnchor),
+  };
+  type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+  vi.mocked(openAccountRestConnection).mockImplementation(
+    async (server, id) => {
+      if (server === base && id === user)
+        return account as unknown as Connection;
+      if (server === nested && id === otherUser)
+        return peer as unknown as Connection;
+      throw Error("unexpected notification recipient");
+    },
+  );
+
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  expect(selected).toBe(base);
+  act(() => {
+    queue.push({
+      id: "peer-card",
+      href: href(root.id, nested),
+      recipient: { serverUrl: nested, userId: otherUser },
+    });
+    wake?.();
+  });
+  await waitFor(() =>
+    expect(acks).toEqual([{ id: "peer-card", row: root.id, thread: false }]),
+  );
+  expect(selected).toBe(nested);
+  expect(peer.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
+    root.id,
+    expect.anything(),
+  );
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+});
+test("a desktop banner opens the post under the recorded login when the team path is another saved installation", async () => {
   saved = [base, base + "/winter"];
   queue.push({
     id: "notification",
@@ -8045,7 +8091,7 @@ test("a Mac banner opens the post under the recorded login when the team path is
     expect.anything(),
   );
 });
-test("a Mac banner for a former login is rejected before fetching a post", async () => {
+test("a desktop banner for a former login is rejected before fetching a post", async () => {
   queue.push({
     id: "stale",
     href: href(root.id),

@@ -13,6 +13,7 @@
     "entry": [
       "scripts/check-linux-exiting-profile.js",
       "scripts/check-linux-entry-form.js",
+      "scripts/check-linux-notification-stall.js",
       "src-tauri/src/rest_ipc/tests/linux_draft_picker.js",
       "scripts/webview-check/check.ts",
       "scripts/webview-check/linux-brand/check.js",

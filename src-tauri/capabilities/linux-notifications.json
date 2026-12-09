@@ -1,0 +1,19 @@
+{
+  "identifier": "linux-notifications",
+  "description": "Manage system notifications for the signed main view.",
+  "local": true,
+  "webviews": [
+    "main"
+  ],
+  "platforms": [
+    "linux"
+  ],
+  "permissions": [
+    "allow-linux-notifications-available",
+    "allow-linux-notification-audio-allowed",
+    "allow-post-linux-notification",
+    "allow-clear-linux-notifications",
+    "allow-delivered-linux-posts",
+    "allow-delivered-linux-recipients"
+  ]
+}

@@ -17,17 +17,21 @@ impl WindowState {
         match self {
             Self::Starting(pending) => *pending = Some(token),
             Self::Ready(window) => {
-                if !token.is_empty() {
-                    window.set_startup_id(&token);
-                }
-                window.present();
+                present(window, &token);
             }
         }
     }
 }
 
+pub(crate) fn present(window: &gtk::ApplicationWindow, token: &str) {
+    if !token.is_empty() {
+        window.set_startup_id(token);
+    }
+    window.present();
+}
+
 pub(crate) struct ProfileWindow {
-    _registration: gio::Application,
+    registration: gio::Application,
     state: Rc<RefCell<WindowState>>,
 }
 
@@ -80,7 +84,7 @@ impl ProfileWindow {
             return Ok(None);
         }
         Ok(Some(Self {
-            _registration: registration,
+            registration,
             state,
         }))
     }
@@ -88,6 +92,9 @@ impl ProfileWindow {
     pub fn ready(&self, app: &tauri::AppHandle) {
         let window = app.get_webview_window("main").expect("missing main window");
         let window = window.gtk_window().expect("missing GTK window");
+        if let Some(bus) = self.registration.dbus_connection() {
+            crate::rest_ipc::linux_notifications::install(app, bus);
+        }
         let mut state = self.state.borrow_mut();
         if let WindowState::Starting(Some(token)) =
             std::mem::replace(&mut *state, WindowState::Ready(window))
@@ -98,12 +105,7 @@ impl ProfileWindow {
 }
 
 fn owner_disappeared(error: &glib::Error) -> bool {
-    // gio 0.18 exposes the D-Bus error name through its C binding.
-    let name: Option<glib::GString> = unsafe {
-        from_glib_full(gio::ffi::g_dbus_error_get_remote_error(
-            error.to_glib_none().0,
-        ))
-    };
+    let name = remote_error_name(error);
     matches!(
         name.as_deref(),
         Some(
@@ -112,4 +114,13 @@ fn owner_disappeared(error: &glib::Error) -> bool {
                 | "org.freedesktop.DBus.Error.NoReply"
         )
     )
+}
+
+pub(crate) fn remote_error_name(error: &glib::Error) -> Option<glib::GString> {
+    // gio 0.18 exposes the D-Bus error name through its C binding.
+    unsafe {
+        from_glib_full(gio::ffi::g_dbus_error_get_remote_error(
+            error.to_glib_none().0,
+        ))
+    }
 }

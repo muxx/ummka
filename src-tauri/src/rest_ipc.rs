@@ -26,12 +26,16 @@ mod history_check;
 pub(crate) mod image_pixels;
 pub(crate) mod image_resource;
 mod image_resource_raster;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux_notifications;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_notifications;
 pub(crate) mod media;
 pub(crate) mod membership;
 #[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
 pub(crate) mod mobile_file_policy_check;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) mod notification;
 pub(crate) mod original_acquisition;
 #[cfg(target_os = "android")]
 pub(crate) mod original_viewer;

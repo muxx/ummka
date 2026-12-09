@@ -111,12 +111,24 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             app_updates::download_app_update,
             #[cfg(target_os = "macos")]
             app_updates::install_app_update,
+            #[cfg(target_os = "linux")]
+            rest_ipc::linux_notifications::linux_notifications_available,
+            #[cfg(target_os = "linux")]
+            rest_ipc::linux_notifications::linux_notification_audio_allowed,
+            #[cfg(target_os = "linux")]
+            rest_ipc::linux_notifications::post_linux_notification,
+            #[cfg(target_os = "linux")]
+            rest_ipc::linux_notifications::clear_linux_notifications,
+            #[cfg(target_os = "linux")]
+            rest_ipc::linux_notifications::delivered_linux_posts,
+            #[cfg(target_os = "linux")]
+            rest_ipc::linux_notifications::delivered_linux_recipients,
             #[cfg(target_os = "macos")]
             rest_ipc::mac_notifications::mac_badges_enabled,
             #[cfg(target_os = "macos")]
             rest_ipc::mac_notifications::mac_can_play_notification_audio,
-            #[cfg(target_os = "macos")]
-            rest_ipc::mac_notifications::mac_has_other_login,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            rest_ipc::notification::desktop_has_other_login,
             #[cfg(target_os = "macos")]
             rest_ipc::mac_notifications::authorize_mac_notifications,
             #[cfg(target_os = "macos")]
@@ -520,8 +532,10 @@ pub fn run() {
     };
     app.run(move |app, event| {
         #[cfg(target_os = "linux")]
-        if let tauri::RunEvent::Ready = event {
-            profile_window.ready(app);
+        match event {
+            tauri::RunEvent::Ready => profile_window.ready(app),
+            tauri::RunEvent::Exit => rest_ipc::linux_notifications::shutdown(app),
+            _ => {}
         }
         #[cfg(target_os = "macos")]
         match event {

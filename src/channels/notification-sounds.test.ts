@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { createNotificationSoundPreview } from "./notification-sound-preview.ts";
 import {
-  createNotificationSoundPreview,
   notificationSounds,
   notificationSoundUrl,
 } from "./notification-sounds.ts";

@@ -39,7 +39,9 @@ const empty = (): Changes => ({
   reconcileCards: false,
   peers: false,
 });
+type DeliveryMark = { run: string; sequence: number };
 type ClearFilter = {
+  deliveredThrough?: DeliveryMark;
   channel?: string;
   post?: string;
   root?: string;
@@ -57,13 +59,18 @@ type Card = Exclude<
 type Thread = Parameters<Connection["readFollowedThreadState"]>[0];
 
 export type DesktopNotificationPlatform = {
+  titleSource: "siteName" | "address";
+  availability: "perDelivery" | "untilFocus";
   authorize(): Promise<boolean>;
   badgesEnabled(): Promise<boolean>;
   setBadgeLabel(label: string | undefined): Promise<void>;
   hasOtherLogin(rid: number): Promise<boolean>;
   currentAccountId(server: string): Promise<string | null>;
   canPlayAudio(): Promise<boolean>;
-  post(rid: number, notice: Card): Promise<boolean>;
+  post(
+    rid: number,
+    notice: Card & { delivery: DeliveryMark },
+  ): Promise<boolean>;
   clear(server: string, user: string, filter?: ClearFilter): Promise<void>;
   deliveredPosts(rid: number): Promise<(Thread & { postId: string })[]>;
   deliveredRecipients(): Promise<{ server: string; user: string }[]>;
@@ -87,12 +94,19 @@ async function bannerTitle(
   siteName: string,
 ) {
   if (!(await platform.hasOtherLogin(account.connection.rid))) return title;
-  const name = siteName?.trim();
   const server = new URL(account.serverUrl);
+  const origin =
+    platform.titleSource === "address" && server.protocol === "http:"
+      ? server.origin
+      : server.host;
+  const address = origin + server.pathname.replace(/\/$/u, "");
+  const name = siteName?.trim();
   const label =
-    name && name.toLowerCase() !== "mattermost"
+    platform.titleSource === "siteName" &&
+    name &&
+    name.toLowerCase() !== "mattermost"
       ? name
-      : server.host + server.pathname.replace(/\/$/u, "");
+      : address;
   return `${label} · ${title}`;
 }
 
@@ -108,6 +122,8 @@ function observeAccount(
 ) {
   const owner = new AbortController();
   const signal = AbortSignal.any([owner.signal, account.connection.lifetime]);
+  const deliveryRun = crypto.randomUUID();
+  let deliverySequence = 0;
   const seen = new Set<string>();
   let pending = empty();
   let collapsed = true;
@@ -329,6 +345,7 @@ function observeAccount(
               (sound) =>
                 platform.post(account.connection.rid, {
                   ...content,
+                  delivery: { run: deliveryRun, sequence: ++deliverySequence },
                   title,
                   sound,
                 }),
@@ -509,9 +526,21 @@ function observeAccount(
   function dismiss(filter: ClearFilter) {
     if (signal.aborted) return;
     for (const post of evaluating) post.cleared.push(filter);
-    void updateCenter(() =>
-      platform.clear(account.serverUrl, account.userId, filter),
-    ).catch(() => console.warn("Could not clear desktop notifications"));
+    // Capture the first attempt's position in this observer's ordered writes.
+    // A replacement may reuse both the post ID and the system notification ID.
+    let boundary: DeliveryMark | undefined;
+    const clear = () => {
+      signal.throwIfAborted();
+      const scope = boundary
+        ? { ...filter, deliveredThrough: boundary }
+        : filter;
+      boundary ??= { run: deliveryRun, sequence: deliverySequence };
+      return platform.clear(account.serverUrl, account.userId, scope);
+    };
+    void retryCenter(signal, () => updateCenter(clear)).catch(() => {
+      if (!signal.aborted)
+        console.warn("Could not clear desktop notifications");
+    });
   }
   // Ordinary posts are unique by post ID. Reminders are unique by the server's event position.
   function remember(id: string) {
@@ -640,14 +669,40 @@ function observeAccount(
   };
 }
 
+async function retryCenter<T>(
+  signal: AbortSignal,
+  operation: () => Promise<T>,
+): Promise<T> {
+  let delay = 1000;
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      return await operation();
+    } catch {
+      signal.throwIfAborted();
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(finish, delay);
+        function finish() {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", finish);
+          resolve();
+        }
+        signal.addEventListener("abort", finish, { once: true });
+      });
+      delay = Math.min(delay * 2, 60_000);
+    }
+  }
+}
+
 export function desktopNotifications(
   locale: EntryLanguage,
   platform: DesktopNotificationPlatform,
 ) {
-  const audio = desktopNotificationAudio();
+  const audio = desktopNotificationAudio(platform.canPlayAudio);
   const accounts = new Map<string, ReturnType<typeof observeAccount>>();
   // Keep old-login removals ahead of subsequent additions for the same recipient.
   const centerWrites = new Map<string, Promise<void>>();
+  let lifetime = new AbortController().signal;
   async function writeCenter<T>(
     server: string,
     user: string,
@@ -681,8 +736,8 @@ export function desktopNotifications(
   let badge: Promise<void> = Promise.resolve();
   let label: string | undefined;
   let badgesAllowed = false;
-  function authorize() {
-    permission ??= platform
+  function checkPermission() {
+    return platform
       .authorize()
       .then(async (allowed) => {
         badgesAllowed = await platform.badgesEnabled();
@@ -690,6 +745,10 @@ export function desktopNotifications(
         return allowed;
       })
       .catch(() => false);
+  }
+  function authorize() {
+    if (platform.availability === "perDelivery") return checkPermission();
+    permission ??= checkPermission();
     return permission;
   }
   function update() {
@@ -743,42 +802,30 @@ export function desktopNotifications(
       accounts.delete(server);
       unread.delete(server);
       update();
-      if (removed)
+      if (removed) {
+        const signal = lifetime;
+        // Hold only this recipient's slot until its old cards have been withdrawn.
         void writeCenter(server, user, () =>
-          platform.clear(server, user),
-        ).catch(() =>
-          console.warn("Could not remove the signed-out account notifications"),
-        );
+          retryCenter(signal, () => platform.clear(server, user)),
+        ).catch(() => {
+          if (!signal.aborted)
+            console.warn(
+              "Could not remove the signed-out account notifications",
+            );
+        });
+      }
     },
   };
   return {
     listener,
     async reconcileRecipients(signal: AbortSignal) {
-      async function retry<T>(operation: () => Promise<T>): Promise<T> {
-        let delay = 1000;
-        for (;;) {
-          signal.throwIfAborted();
-          try {
-            return await operation();
-          } catch {
-            signal.throwIfAborted();
-            await new Promise<void>((resolve) => {
-              const timer = setTimeout(finish, delay);
-              function finish() {
-                clearTimeout(timer);
-                signal.removeEventListener("abort", finish);
-                resolve();
-              }
-              signal.addEventListener("abort", finish, { once: true });
-            });
-            delay = Math.min(delay * 2, 60_000);
-          }
-        }
-      }
-      const owners = await retry(() => platform.deliveredRecipients());
+      lifetime = signal;
+      const owners = await retryCenter(signal, () =>
+        platform.deliveredRecipients(),
+      );
       await Promise.all(
         owners.map(({ server, user }) =>
-          retry(() =>
+          retryCenter(signal, () =>
             writeCenter(server, user, async () => {
               signal.throwIfAborted();
               const current = await platform.currentAccountId(server);

@@ -1,19 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { desktopNotificationAccounts } from "./desktop-notification-accounts.ts";
 import type { DesktopNotificationPlatform } from "./desktop-notifications.ts";
 
-import { getCurrentAccountId } from "./native-rest.ts";
-
 export const macNotificationCenter: DesktopNotificationPlatform = {
+  availability: "untilFocus",
+  titleSource: "siteName",
   authorize: () => invoke("authorize_mac_notifications"),
   badgesEnabled: () => invoke("mac_badges_enabled"),
   setBadgeLabel: (label) => getCurrentWindow().setBadgeLabel(label),
-  currentAccountId: (server) => getCurrentAccountId(server),
-  hasOtherLogin: (rid) =>
-    invoke<boolean>("mac_has_other_login", { rid }).catch((error: unknown) => {
-      if (error === "credential_storage_unavailable") return true;
-      throw error;
-    }),
+  ...desktopNotificationAccounts,
   // Without a confirmed Focus status the system banner owns the sound.
   canPlayAudio: () =>
     invoke<boolean>("mac_can_play_notification_audio").catch(() => false),

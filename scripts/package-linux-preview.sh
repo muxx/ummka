@@ -5,6 +5,13 @@ set -eu
 CARGO_TARGET_DIR=$(cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 --no-deps |
   node -p "JSON.parse(require('node:fs').readFileSync(0, 'utf8')).target_directory")
 export CARGO_TARGET_DIR
+# The desktop sound service reads PCM WAV, including on libcanberra desktops.
+sounds=src-tauri/target/linux-notification-sounds
+mkdir -p "$sounds"
+for input in public/sounds/notifications/*.mp3; do
+    name=$(basename "$input" .mp3)
+    mpg123 -q -w "$sounds/$name.wav" "$input"
+done
 # The preview has no updater. Keep the executable byte-identical to the tested host.
 npm run tauri -- bundle --no-binary-patching --debug --bundles deb --target "${CARGO_BUILD_TARGET:?run make package-linux-preview}" --ci
 version=$(node -p "require('./package.json').version")

@@ -1,11 +1,9 @@
-import {
-  createNotificationSoundPreview,
-  notificationSounds,
-} from "../channels/notification-sounds.ts";
+import { createNotificationSoundPreview } from "../channels/notification-sound-preview.ts";
+import { notificationSounds } from "../channels/notification-sounds.ts";
 
 /** All accounts in one desktop client share Mattermost Desktop's three-second sound interval. */
-export function desktopNotificationAudio() {
-  const player = createNotificationSoundPreview();
+export function desktopNotificationAudio(mayStart?: () => Promise<boolean>) {
+  const player = createNotificationSoundPreview(mayStart);
   let nextSoundAt = -Infinity;
   let pendingSystemSound: Promise<void> | undefined;
 
