@@ -490,18 +490,20 @@ export function TeamInvitePeopleDialog({
             <div>
               <strong>{linkText.link}</strong>
               <p
+                className="invite-people-dialog__link-address"
                 role="status"
                 aria-atomic="true"
                 dir={link.url ? "ltr" : undefined}
               >
-                {link.feedback ? (
+                {link.shown.kind === "ready"
+                  ? link.shown.url
+                  : linkText[link.shown.kind]}
+              </p>
+              <p role="status" aria-atomic="true">
+                {link.feedback && (
                   <span key={link.feedback.sequence}>
                     {linkText[link.feedback.kind]}
                   </span>
-                ) : link.shown.kind === "ready" ? (
-                  link.shown.url
-                ) : (
-                  linkText[link.shown.kind]
                 )}
               </p>
             </div>

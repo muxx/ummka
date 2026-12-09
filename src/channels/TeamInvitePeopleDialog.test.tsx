@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { TeamCandidatePolicyUnavailable } from "../mattermost/team-member-addition.ts";
 import { TeamInvitePeopleDialog } from "./TeamInvitePeopleDialog.tsx";
@@ -556,6 +557,42 @@ test("Check after Back waits for the dispatched addition before reading membersh
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(account.readTeamInviteMemberships).toHaveBeenCalledOnce();
   expect(account.addTeamMembers).toHaveBeenCalledOnce();
+});
+
+test("the picker keeps the signed URL after a clipboard refusal and retry", async () => {
+  const { open, account } = show();
+  const url =
+    "https://mattermost.example.test/team/signup_user_complete/?id=invite";
+  account.readTeamInviteLink.mockResolvedValue(url);
+  const writeText = vi
+    .fn<(value: string) => Promise<void>>()
+    .mockRejectedValueOnce(new Error("Fixture clipboard refused"))
+    .mockResolvedValueOnce(undefined);
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  const clipboardAllowed = vi
+    .spyOn(clipboardPolicy, "readClipboardAllowed")
+    .mockResolvedValue(true);
+  try {
+    const dialog = open(teamId, true);
+    const address = await dialog.findByText(url);
+    const copy = dialog.getByRole("button", { name: "Copy link" });
+    fireEvent.click(copy);
+    const error = await dialog.findByText("Couldn’t copy the link.");
+    expect(error.closest('[role="status"]')).not.toBe(address);
+    expect(dialog.getByText(url)).toBe(address);
+    fireEvent.click(copy);
+    await dialog.findByText("Link copied");
+    expect(dialog.getByText(url)).toBe(address);
+    expect(writeText.mock.calls).toEqual([[url], [url]]);
+  } finally {
+    clipboardAllowed.mockRestore();
+    if (previous) Object.defineProperty(navigator, "clipboard", previous);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 });
 
 test("policy-managed teams keep the permitted invite link available", async () => {

@@ -55,10 +55,14 @@
 .invite-people-dialog__link p {
   margin: 0;
   color: var(--muted);
-  overflow: hidden;
+}
+.invite-people-dialog__link-address {
+  overflow-x: auto;
+  scrollbar-width: none;
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: text;
+  -webkit-user-select: text;
 }
 .invite-people-dialog__link button,
 .invite-people-dialog__primary {
