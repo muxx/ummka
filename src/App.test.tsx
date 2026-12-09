@@ -20,6 +20,10 @@ import {
 } from "./mattermost/inspect-installation";
 import { connectInstallation } from "./mattermost/installation-registry";
 
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
+}));
+
 vi.mock("./mattermost/inspect-installation", async (original) => ({
   ...(await original<typeof import("./mattermost/inspect-installation")>()),
   inspectInstallation: vi.fn(),
