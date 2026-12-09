@@ -114,19 +114,23 @@ fn plugin_image(base: &Url, url: &Url) -> bool {
     else {
         return false;
     };
-    let resource = resource.strip_suffix('/').unwrap_or(resource);
     !matches!(id, "" | "." | "..")
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-        && resource.split('/').all(|segment| {
-            let decoded = percent_encoding::percent_decode_str(segment).collect::<Vec<_>>();
-            // Reject separators and dot segments even if an intermediary decodes the path.
-            !matches!(decoded.as_slice(), b"" | b"." | b"..")
-                && !decoded
-                    .iter()
-                    .any(|byte| byte.is_ascii_control() || b"/\\%;?#".contains(byte))
-        })
+        && (resource.is_empty()
+            || resource
+                .strip_suffix('/')
+                .unwrap_or(resource)
+                .split('/')
+                .all(|segment| {
+                    let decoded = percent_encoding::percent_decode_str(segment).collect::<Vec<_>>();
+                    // Reject separators and dot segments even if an intermediary decodes the path.
+                    !matches!(decoded.as_slice(), b"" | b"." | b"..")
+                        && !decoded
+                            .iter()
+                            .any(|byte| byte.is_ascii_control() || b"/\\%;?#".contains(byte))
+                }))
 }
 
 fn unambiguous_image_path(raw: &str) -> bool {

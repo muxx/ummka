@@ -412,7 +412,7 @@ async fn published_plugin_images_use_only_the_installation_cookie_and_refuse_red
         "/plugins/com.mattermost.plugin-scrumer-retailcrm/api/v1/sprint/charts/{CHANNEL}/425/2026-12-09"
     );
     let hours = format!("{chart}/hours.png");
-    let other = "/plugins/com.example.reports/image/?style=compact";
+    let other = "/plugins/com.example.reports/?style=compact";
     let redirect = "/plugins/com.example.reports/redirect";
     let base = format!("https://{}", server.listener.local_addr().unwrap());
     let mut proxy = reqwest::Url::parse(&format!("{base}/api/v4/image")).unwrap();
