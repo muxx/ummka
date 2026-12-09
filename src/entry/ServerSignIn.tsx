@@ -61,7 +61,7 @@ export function ServerSignIn({
 }: {
   language: EntryLanguage;
   savedServer?: string;
-  link?: SignInLink;
+  link?: SignInLink & { target: { serverUrl: string } };
   linkResult?: EntryLinkResult;
   installations?: readonly string[];
   selectSaved?: (serverUrl: string) => Promise<void>;
@@ -254,7 +254,7 @@ export function ServerSignIn({
         currentUrl={step.profile.serverUrl}
         currentName={step.profile.siteName}
         installations={step.installations}
-        linkedUrl={link ? savedServer : undefined}
+        linkedUrl={link?.target.serverUrl}
         focusAdd={step.focusAdd === true}
         onChoose={step.choose}
         onClose={() =>
@@ -276,7 +276,7 @@ export function ServerSignIn({
   }
   if (step.name === "profile") {
     const profileLink =
-      step.profile.serverUrl === savedServer ? link : undefined;
+      step.profile.serverUrl === link?.target.serverUrl ? link : undefined;
     const savedInstallations = step.picker?.installations ?? installations;
     return (
       <SignInMethods

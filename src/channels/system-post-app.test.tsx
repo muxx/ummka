@@ -1184,6 +1184,43 @@ test("the cold entry shows the count for its own head and closing keeps the addr
   expect(account.readPostDestination).not.toHaveBeenCalled();
 });
 
+test("a link to the server just connected updates its open methods and can be dismissed in place", async () => {
+  sessions.delete(base);
+  saved = [];
+  fixture({
+    launch: async () =>
+      saved.length
+        ? { status: "sign_in_required", serverUrl: base, installations: saved }
+        : { status: "first_launch" },
+  });
+  vi.mocked(inspectInstallation).mockImplementationOnce(async () => {
+    saved = [base];
+    return {
+      serverUrl: base,
+      siteName: "Winter",
+      version: "10.10.1",
+      passwordIdentifiers: ["email"],
+      ssoProviders: ["gitlab"],
+      guestMagicLink: false,
+    };
+  });
+  const field = await screen.findByRole("textbox", { name: "Server address" });
+  fireEvent.change(field, { target: { value: base } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  const method = { name: targetPlatform === "linux" ? "Email" : "GitLab" };
+  const button = await screen.findByRole("button", method);
+  act(() => enqueue("warm", href(root.id)));
+  await screen.findByRole("heading", { name: "Sign in to open the message" });
+  expect(screen.getByRole("button", method)).toBe(button);
+  expect(acks).toEqual([]);
+  closeLink();
+  await screen.findByRole("heading", {
+    name: "How would you like to sign in?",
+  });
+  expect(screen.getByRole("button", method)).toBe(button);
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["warm"]));
+});
+
 test("a warm outcome preserves typing and an address error, then leaves after successful connection", async () => {
   saved = [];
   fixture({

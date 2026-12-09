@@ -348,14 +348,13 @@ function EntryRoute({
         savedServer={
           launch.status === "sign_in_required" ? launch.serverUrl : undefined
         }
-        link={signInLink}
+        link={inbox.request}
         linkResult={inbox.entryResult}
         installations={
-          signInLink
-            ? inbox.installations
-            : launch.status === "sign_in_required"
-              ? launch.installations
-              : undefined
+          inbox.installations ??
+          (launch.status === "sign_in_required"
+            ? launch.installations
+            : undefined)
         }
         selectSaved={inbox.selectSaved}
         onAccountChanged={reopen}
