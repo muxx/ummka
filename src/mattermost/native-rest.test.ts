@@ -5610,6 +5610,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
               EnableFileSearch: "false",
               ...(limit !== undefined && { MinimumHashtagLength: "5" }),
               EnableMobileFileUpload: mobile,
+              EnableEmailInvitations: mobile,
               MaxFileSize: limit,
               WebsocketURL: "",
               WebsocketSecurePort: "443",
@@ -5673,6 +5674,9 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
       ).resolves.toBe(true);
       const { server } = await account.readWorkspaceSettings();
       expect(server?.minimumHashtagLength).toBe(bytes === undefined ? 3 : 5);
+      expect(server?.emailInvitationsEnabled).toBe(
+        flag === "true" ? true : undefined,
+      );
       const kind = !bytes
         ? "unknown"
         : platform === "android" && flag === "false"
