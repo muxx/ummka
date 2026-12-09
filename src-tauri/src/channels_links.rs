@@ -92,7 +92,13 @@ impl ChannelsLinks {
 
 /// Keep the queue available to a late subscriber. Only the main view gets a wakeup.
 #[cfg_attr(
-    not(any(test, target_os = "android", target_os = "macos", target_os = "ios")),
+    not(any(
+        test,
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios"
+    )),
     expect(
         dead_code,
         reason = "The native link adapter has yet to be connected on this platform"
@@ -119,12 +125,13 @@ pub(crate) fn deliver<R: Runtime>(
 }
 
 // A system notification carries its original login even when the main window has switched accounts.
-#[cfg(any(target_os = "macos", all(test, desktop)))]
+#[cfg(any(target_os = "macos", target_os = "linux", all(test, desktop)))]
 pub(crate) fn open_notification<R: Runtime>(
     app: &AppHandle<R>,
     server: &str,
     user: &str,
     href: &str,
+    activate: impl FnOnce(),
 ) {
     let Ok(owner) = Account::new(server, user) else {
         return;
@@ -132,14 +139,7 @@ pub(crate) fn open_notification<R: Runtime>(
     let Ok(url) = Url::parse(href) else {
         return;
     };
-    deliver(app, [url], Some(&owner), || {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window
-                .unminimize()
-                .and_then(|()| window.show())
-                .and_then(|()| window.set_focus());
-        }
-    });
+    deliver(app, [url], Some(&owner), activate);
 }
 
 pub(crate) fn receive<R: Runtime>(_app: &AppHandle<R>, _event: RunEvent) {

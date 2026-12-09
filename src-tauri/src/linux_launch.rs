@@ -17,17 +17,21 @@ impl WindowState {
         match self {
             Self::Starting(pending) => *pending = Some(token),
             Self::Ready(window) => {
-                if !token.is_empty() {
-                    window.set_startup_id(&token);
-                }
-                window.present();
+                present(window, &token);
             }
         }
     }
 }
 
+pub(crate) fn present(window: &gtk::ApplicationWindow, token: &str) {
+    if !token.is_empty() {
+        window.set_startup_id(token);
+    }
+    window.present();
+}
+
 pub(crate) struct ProfileWindow {
-    _registration: gio::Application,
+    registration: gio::Application,
     state: Rc<RefCell<WindowState>>,
 }
 
@@ -80,7 +84,7 @@ impl ProfileWindow {
             return Ok(None);
         }
         Ok(Some(Self {
-            _registration: registration,
+            registration,
             state,
         }))
     }
@@ -88,6 +92,9 @@ impl ProfileWindow {
     pub fn ready(&self, app: &tauri::AppHandle) {
         let window = app.get_webview_window("main").expect("missing main window");
         let window = window.gtk_window().expect("missing GTK window");
+        if let Some(bus) = self.registration.dbus_connection() {
+            crate::rest_ipc::linux_notifications::install(app, bus);
+        }
         let mut state = self.state.borrow_mut();
         if let WindowState::Starting(Some(token)) =
             std::mem::replace(&mut *state, WindowState::Ready(window))

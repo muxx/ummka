@@ -62,19 +62,13 @@ impl MacCredentialStore {
             .ok_or(CredentialError::StorageUnavailable)
     }
 
-    pub(crate) fn has_other_login(
+    pub(super) fn has_other_login(
         &self,
         source: &str,
         installations: impl FnOnce() -> Result<Vec<String>, CredentialError>,
     ) -> Result<bool, CredentialError> {
-        // Read registry membership and Keychain attributes as one snapshot of Ummka's saved logins.
-        let _guard = super::desktop_write_guard(&self.writer)?;
-        for server in installations()? {
-            if server != source && !self.account_ids(&server)?.is_empty() {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let _writer = super::desktop_write_guard(&self.writer)?;
+        super::other_login_in_registry(self, source, installations)
     }
 
     fn remove_entry(

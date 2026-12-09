@@ -25,9 +25,9 @@ fn close(view: &Webview<MockRuntime>, rid: ResourceId) -> Result<(), Value> {
     invoke(view, "close_rest_connection", LOCAL, json!({"rid": rid})).map(drop)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
-fn mac_banner_login_lookup_uses_the_local_main_capability() {
+fn desktop_banner_login_lookup_uses_the_local_main_capability() {
     use crate::sessions::fixture;
     use tauri::utils::config::AppDirectoriesOverride;
 
@@ -61,7 +61,8 @@ fn mac_banner_login_lookup_uses_the_local_main_capability() {
         json!({"serverUrl": SERVER}),
     )
     .unwrap();
-    let lookup = |view, origin| invoke(view, "mac_has_other_login", origin, json!({"rid": rid}));
+    let lookup =
+        |view, origin| invoke(view, "desktop_has_other_login", origin, json!({"rid": rid}));
     assert!(!lookup(main, LOCAL).unwrap().deserialize::<bool>().unwrap());
     for (view, origin) in [
         (&sibling(main), LOCAL),

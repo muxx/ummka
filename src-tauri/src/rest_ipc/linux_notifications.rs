@@ -1,0 +1,518 @@
+use super::notification::{ClearFilter, PostNotice, bundled_sound, signed_owner};
+use crate::sessions::Account;
+use gtk::prelude::*;
+use gtk::{gio, glib};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use tauri::{AppHandle, Manager, ResourceId, Runtime, Webview};
+use tokio::sync::oneshot;
+
+const SERVICE: &str = "org.freedesktop.Notifications";
+const PATH: &str = "/org/freedesktop/Notifications";
+type Result<T> = std::result::Result<T, &'static str>;
+
+// Commands and daemon signals share one queue. A click received while Notify is
+// waiting for its reply is dispatched only after its assigned ID is recorded.
+type Job = Box<dyn FnOnce(&mut Center) + Send>;
+struct Sender(mpsc::Sender<Job>);
+
+struct Card {
+    account: Account,
+    href: String,
+    channel: String,
+    post: String,
+    root: String,
+    team: String,
+    created: u64,
+    threshold: u64,
+    action: Action,
+}
+
+#[derive(Default)]
+struct Action {
+    opened: bool,
+    token: String,
+}
+
+impl Action {
+    fn receive(&mut self, signal: &str, value: String) -> Option<String> {
+        if self.opened {
+            return None;
+        }
+        match signal {
+            "ActivationToken" => self.token = value,
+            "ActionInvoked" if value == "default" => {
+                self.opened = true;
+                return Some(std::mem::take(&mut self.token));
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
+impl Card {
+    fn matches(&self, filter: &ClearFilter) -> bool {
+        self.account.installation() == filter.server
+            && self.account.user_id() == filter.user
+            && filter.channel.as_ref().is_none_or(|id| id == &self.channel)
+            && filter.post.as_ref().is_none_or(|id| id == &self.post)
+            && filter.root.as_ref().is_none_or(|id| id == &self.root)
+            && filter.thread.as_ref().is_none_or(|id| id == &self.root)
+            && (filter.threads_only != Some(true) || !self.root.is_empty())
+            && filter
+                .visited_through
+                .is_none_or(|time| self.created <= time)
+            && filter
+                .through
+                .is_none_or(|time| self.created.max(self.threshold) <= time)
+            && filter.views.as_ref().is_none_or(|views| {
+                views
+                    .get(&self.channel)
+                    .is_some_and(|time| self.created.max(self.threshold) <= *time)
+            })
+    }
+}
+
+struct Center {
+    resources: PathBuf,
+    bus: gio::DBusConnection,
+    // Both names and card numbers are local to this specific bus connection.
+    cards: BTreeMap<(String, u32), Card>,
+}
+
+impl Center {
+    fn call(
+        &self,
+        owner: &str,
+        method: &str,
+        params: Option<&glib::Variant>,
+        reply: &str,
+    ) -> Result<glib::Variant> {
+        self.bus
+            .call_sync(
+                Some(owner),
+                PATH,
+                SERVICE,
+                method,
+                params,
+                Some(glib::VariantTy::new(reply).expect("static D-Bus type")),
+                gio::DBusCallFlags::NO_AUTO_START,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .map_err(|_| "notification_service_unavailable")
+    }
+
+    fn server(&self) -> Result<String> {
+        let proxy = gio::DBusProxy::new_sync(
+            &self.bus,
+            gio::DBusProxyFlags::DO_NOT_LOAD_PROPERTIES
+                | gio::DBusProxyFlags::DO_NOT_CONNECT_SIGNALS,
+            None,
+            Some(SERVICE),
+            PATH,
+            SERVICE,
+            gio::Cancellable::NONE,
+        )
+        .map_err(|_| "notification_service_unavailable")?;
+        proxy
+            .name_owner()
+            .map(|name| name.to_string())
+            .ok_or("notification_service_unavailable")
+    }
+
+    fn capabilities(&self, owner: &str) -> Result<Vec<String>> {
+        self.call(owner, "GetCapabilities", None, "(as)")?
+            .get::<(Vec<String>,)>()
+            .map(|(names,)| names)
+            .ok_or("invalid_notification_reply")
+    }
+
+    fn post(&mut self, account: Account, notice: PostNotice) -> Result<bool> {
+        let href = notice.href(&account)?;
+        let owner = self.server()?;
+        let caps = self.capabilities(&owner)?;
+        if !caps.iter().any(|name| name == "actions") {
+            return Ok(false);
+        }
+        let body = if caps.iter().any(|name| name == "body-markup") {
+            glib::markup_escape_text(&notice.body).to_string()
+        } else {
+            notice.body
+        };
+        let previous = self
+            .cards
+            .iter()
+            .find(|((sender, _), card)| {
+                sender == &owner && card.account == account && card.post == notice.post_id
+            })
+            .map_or(0, |((_, id), _)| *id);
+        let mut hints = BTreeMap::from([("desktop-entry", "Ummka".to_variant())]);
+        if let Some(sound) = bundled_sound(notice.sound.as_deref()) {
+            let file = self.resources.join("sounds").join(format!("{sound}.wav"));
+            hints.insert(
+                "sound-file",
+                file.to_str()
+                    .ok_or("notification_sound_unavailable")?
+                    .to_variant(),
+            );
+        } else {
+            hints.insert("suppress-sound", true.to_variant());
+        }
+        let params = (
+            "Ummka",
+            previous,
+            "ummka",
+            notice.title,
+            body,
+            vec!["default", ""],
+            hints,
+            -1i32,
+        )
+            .to_variant();
+        let (id,) = self
+            .call(&owner, "Notify", Some(&params), "(u)")?
+            .get::<(u32,)>()
+            .ok_or("invalid_notification_reply")?;
+        if id == 0 {
+            return Err("invalid_notification_reply");
+        }
+        let action = self
+            .cards
+            .remove(&(owner.clone(), previous))
+            .filter(|_| previous == id)
+            .map(|card| card.action)
+            .unwrap_or_default();
+        self.cards.insert(
+            (owner, id),
+            Card {
+                account,
+                href,
+                channel: notice.channel_id,
+                post: notice.post_id,
+                root: notice.root_id.unwrap_or_default(),
+                team: notice.delivery_team_id,
+                created: notice.create_at,
+                threshold: notice.clear_on_read_at,
+                action,
+            },
+        );
+        Ok(true)
+    }
+
+    fn clear(&mut self, filter: &ClearFilter) -> Result<()> {
+        let keys: Vec<_> = self
+            .cards
+            .iter()
+            .filter(|(_, card)| card.matches(filter))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for (owner, id) in keys {
+            self.call(&owner, "CloseNotification", Some(&(id,).to_variant()), "()")?;
+            self.cards.remove(&(owner, id));
+        }
+        Ok(())
+    }
+
+    fn signal(
+        &mut self,
+        owner: String,
+        name: &str,
+        params: glib::Variant,
+    ) -> Option<(Account, String, String)> {
+        if name == "NotificationClosed" {
+            if let Some((id, _)) = params.get::<(u32, u32)>() {
+                self.cards.remove(&(owner, id));
+            }
+            return None;
+        }
+        let (id, value) = params.get::<(u32, String)>()?;
+        let card = self.cards.get_mut(&(owner, id))?;
+        let token = card.action.receive(name, value)?;
+        Some((card.account.clone(), card.href.clone(), token))
+    }
+}
+
+pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
+    let (send, receive) = mpsc::channel::<Job>();
+    let signals = send.clone();
+    let handle = app.clone();
+    bus.signal_subscribe(
+        Some(SERVICE),
+        Some(SERVICE),
+        None,
+        Some(PATH),
+        None,
+        gio::DBusSignalFlags::NONE,
+        move |_, owner, _, _, name, params| {
+            let (owner, name, params) = (owner.to_owned(), name.to_owned(), params.clone());
+            let app = handle.clone();
+            let _ = signals.send(Box::new(move |center| {
+                let Some((account, href, token)) = center.signal(owner, &name, params) else {
+                    return;
+                };
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    crate::channels_links::open_notification(
+                        &handle,
+                        account.installation(),
+                        account.user_id(),
+                        &href,
+                        || {
+                            if let Some(window) = handle.get_webview_window("main")
+                                && let Ok(native) = window.gtk_window()
+                            {
+                                crate::linux_launch::present(&native, &token);
+                            }
+                        },
+                    );
+                });
+            }));
+        },
+    );
+    let changes = send.clone();
+    bus.signal_subscribe(
+        Some("org.freedesktop.DBus"),
+        Some("org.freedesktop.DBus"),
+        Some("NameOwnerChanged"),
+        Some("/org/freedesktop/DBus"),
+        Some(SERVICE),
+        gio::DBusSignalFlags::NONE,
+        move |_, _, _, _, _, params| {
+            if let Some((_, old, _)) = params.get::<(String, String, String)>()
+                && !old.is_empty()
+            {
+                let _ = changes.send(Box::new(move |center| {
+                    center.cards.retain(|(owner, _), _| owner != &old);
+                }));
+            }
+        },
+    );
+    let resources = app
+        .path()
+        .resource_dir()
+        .expect("missing application resources");
+    std::thread::spawn(move || {
+        let mut center = Center {
+            resources,
+            bus,
+            cards: BTreeMap::new(),
+        };
+        for job in receive {
+            job(&mut center);
+        }
+    });
+    app.manage(Sender(send));
+}
+
+async fn with_center<R: Runtime, T: Send + 'static>(
+    app: &AppHandle<R>,
+    operation: impl FnOnce(&mut Center) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let sender = app
+        .try_state::<Sender>()
+        .ok_or("notification_service_unavailable")?;
+    let (reply, result) = oneshot::channel();
+    sender
+        .0
+        .send(Box::new(move |center| {
+            let _ = reply.send(operation(center));
+        }))
+        .map_err(|_| "notification_service_unavailable")?;
+    result
+        .await
+        .map_err(|_| "notification_service_unavailable")?
+}
+
+#[tauri::command]
+pub(crate) async fn linux_notifications_available<R: Runtime>(app: AppHandle<R>) -> bool {
+    with_center(&app, |center| {
+        Ok(center
+            .capabilities(&center.server()?)?
+            .iter()
+            .any(|name| name == "actions"))
+    })
+    .await
+    .unwrap_or(false)
+}
+
+#[tauri::command]
+pub(crate) async fn post_linux_notification<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    notice: PostNotice,
+) -> Result<bool> {
+    let owner = signed_owner(&webview, rid)?;
+    with_center(webview.app_handle(), move |center| {
+        center.post(owner, notice)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn clear_linux_notifications<R: Runtime>(
+    app: AppHandle<R>,
+    filter: ClearFilter,
+) -> Result<()> {
+    filter.validate()?;
+    with_center(&app, move |center| center.clear(&filter)).await
+}
+
+#[tauri::command]
+pub(crate) async fn delivered_linux_posts<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+) -> Result<Vec<Value>> {
+    let owner = signed_owner(&webview, rid)?;
+    with_center(webview.app_handle(), move |center| {
+        let posts = center
+            .cards
+            .values()
+            .filter(|card| card.account == owner)
+            .map(|card| {
+                json!({
+                    "channelId": card.channel,
+                    "postId": card.post,
+                    "teamId": card.team,
+                    "rootId": card.root,
+                })
+            })
+            .collect();
+        Ok(posts)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn delivered_linux_recipients<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<Value>> {
+    if app.try_state::<Sender>().is_none() {
+        return Ok(Vec::new());
+    }
+    with_center(&app, |center| {
+        Ok(center
+            .cards
+            .values()
+            .map(|c| (c.account.installation(), c.account.user_id()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|(server, user)| json!({"server":server,"user":user}))
+            .collect())
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_first_default_action_consumes_the_cards_activation_token() {
+        let mut action = Action::default();
+        assert_eq!(action.receive("ActivationToken", "launch".into()), None);
+        assert_eq!(action.receive("ActionInvoked", "other".into()), None);
+        assert_eq!(
+            action.receive("ActionInvoked", "default".into()),
+            Some("launch".into())
+        );
+        assert_eq!(action.receive("ActivationToken", "late".into()), None);
+        assert_eq!(action.receive("ActionInvoked", "default".into()), None);
+        let mut other = Action::default();
+        assert_eq!(
+            other.receive("ActionInvoked", "default".into()),
+            Some(String::new())
+        );
+    }
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+    const POST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const CHANNEL: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn notice() -> PostNotice {
+        PostNotice {
+            post_id: POST.into(),
+            channel_id: CHANNEL.into(),
+            root_id: None,
+            delivery_team_id: "cccccccccccccccccccccccccc".into(),
+            team: "preview".into(),
+            create_at: 20,
+            clear_on_read_at: 30,
+            title: "Channel".into(),
+            body: "Test post".into(),
+            sound: None,
+        }
+    }
+
+    #[test]
+    #[ignore = "runs with a notification service on a private session bus"]
+    fn two_recipients_can_replace_read_and_activate_one_post_independently() {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+        let mut center = Center {
+            bus,
+            cards: BTreeMap::new(),
+            resources: PathBuf::new(),
+        };
+        let owner = center.server().unwrap();
+        let north = Account::new("https://north.example", "dddddddddddddddddddddddddd").unwrap();
+        let south = Account::new("https://south.example", "eeeeeeeeeeeeeeeeeeeeeeeeee").unwrap();
+        assert!(center.post(north.clone(), notice()).unwrap());
+        assert!(center.post(south.clone(), notice()).unwrap());
+        let key = center
+            .cards
+            .iter()
+            .find(|(_, card)| card.account == south)
+            .unwrap()
+            .0
+            .clone();
+        for _ in 0..2 {
+            assert!(center.post(south.clone(), notice()).unwrap());
+            assert_eq!(center.cards.len(), 2);
+            assert!(center.cards.contains_key(&key));
+        }
+        let mut filter: ClearFilter = serde_json::from_value(json!({
+            "server": north.installation(), "user": north.user_id(), "post": POST, "through": 25
+        }))
+        .unwrap();
+        center.clear(&filter).unwrap();
+        assert_eq!(center.cards.len(), 2);
+        filter.through = Some(30);
+        center.clear(&filter).unwrap();
+        assert_eq!(center.cards.len(), 1);
+        let action = (key.1, "default").to_variant();
+        assert!(
+            center
+                .signal(":1.other".into(), "ActionInvoked", action.clone())
+                .is_none()
+        );
+        assert!(
+            center
+                .signal(
+                    owner.clone(),
+                    "ActivationToken",
+                    (key.1, "launch").to_variant()
+                )
+                .is_none()
+        );
+        let (account, href, token) = center
+            .signal(owner.clone(), "ActionInvoked", action.clone())
+            .unwrap();
+        assert!(account == south);
+        assert_eq!(href, notice().href(&south).unwrap());
+        assert_eq!(token, "launch");
+        assert!(center.post(south, notice()).unwrap());
+        assert!(
+            center
+                .signal(owner.clone(), "ActionInvoked", action)
+                .is_none()
+        );
+        center.signal(owner, "NotificationClosed", (key.1, 2u32).to_variant());
+        assert!(center.cards.is_empty());
+    }
+}

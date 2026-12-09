@@ -15,6 +15,7 @@ import {
   type RegisterNotificationReading,
 } from "./mattermost/desktop-notifications.ts";
 import { getDeviceLaunchContext } from "./mattermost/device-launch";
+import { linuxNotificationCenter } from "./mattermost/linux-notifications.ts";
 import { macNotificationCenter } from "./mattermost/mac-notifications.ts";
 import { openAccountRestConnection } from "./mattermost/native-rest";
 import {
@@ -62,7 +63,9 @@ export function App({ language }: { language: EntryLanguage }) {
   const [notifications] = useState(() =>
     targetPlatform === "darwin"
       ? desktopNotifications(language, macNotificationCenter)
-      : null,
+      : targetPlatform === "linux"
+        ? desktopNotifications(language, linuxNotificationCenter)
+        : null,
   );
   const [accounts] = useState(
     () => notifications && accountEventConnections(notifications.listener),

@@ -85,6 +85,33 @@ pub(crate) fn for_application(_: &str) -> Result<Box<dyn CredentialStore>, Crede
     Err(CredentialError::StorageUnavailable)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn has_other_login(
+    application: &str,
+    source: &str,
+    installations: impl FnOnce() -> Result<Vec<String>, CredentialError>,
+) -> Result<bool, CredentialError> {
+    #[cfg(target_os = "macos")]
+    let store = mac_store(application)?;
+    #[cfg(target_os = "linux")]
+    let store = linux::LinuxCredentialStore::for_user(application)?;
+    store.has_other_login(source, installations)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn other_login_in_registry(
+    store: &dyn CredentialStore,
+    source: &str,
+    installations: impl FnOnce() -> Result<Vec<String>, CredentialError>,
+) -> Result<bool, CredentialError> {
+    for server in installations()? {
+        if server != source && !store.account_ids(&server)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 // A stable file serializes all desktop writers across processes, including history changes.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn desktop_write_guard(path: &std::path::Path) -> Result<std::fs::File, CredentialError> {

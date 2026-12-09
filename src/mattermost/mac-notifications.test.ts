@@ -19,7 +19,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   const show = vi.fn();
   const lookup = vi.fn<(rid: number) => Promise<boolean>>();
   vi.mocked(invoke).mockImplementation(async (name, args) => {
-    if (name === "mac_has_other_login")
+    if (name === "desktop_has_other_login")
       return (await lookup((args as { rid: number }).rid)) as never;
     if (name === "delivered_mac_posts") return [] as never;
     if (name === "post_mac_notification") await show(args);
@@ -624,7 +624,7 @@ test.each([true, false])(
       if (name === "delivered_mac_posts") return [] as never;
       if (name === "mac_can_play_notification_audio")
         return appPlayback as never;
-      if (name === "mac_has_other_login") return false as never;
+      if (name === "desktop_has_other_login") return false as never;
       if (name === "post_mac_notification") show(args);
       return true as never;
     });
@@ -726,7 +726,7 @@ test("a read during native submission clears the old card, then a confirmed visi
   });
   vi.mocked(invoke).mockImplementation(async (name, args) => {
     if (name === "delivered_mac_posts") return [] as never;
-    if (name === "mac_has_other_login") return false as never;
+    if (name === "desktop_has_other_login") return false as never;
     if (name === "clear_mac_notifications") cleared(args);
     if (name === "post_mac_notification") {
       submitted(args);
@@ -837,7 +837,7 @@ test.each(["submission", "second Focus check"])(
     let focusChecks = 0;
     vi.mocked(invoke).mockImplementation(async (name, args) => {
       if (name === "delivered_mac_posts") return [] as never;
-      if (name === "mac_has_other_login") return false as never;
+      if (name === "desktop_has_other_login") return false as never;
       if (name === "clear_mac_notifications") clear(args);
       if (
         (name === "mac_can_play_notification_audio" &&
@@ -931,7 +931,7 @@ test.each(["rejected", "accepted", "second channel opened"])(
     const soundPermission = vi.fn();
     vi.mocked(invoke).mockImplementation(async (name, args) => {
       if (name === "delivered_mac_posts") return [] as never;
-      if (name === "mac_has_other_login") return false as never;
+      if (name === "desktop_has_other_login") return false as never;
       if (name === "mac_can_play_notification_audio") {
         soundPermission();
         return false as never;

@@ -1,0 +1,16 @@
+{
+  "identifier": "desktop-notification-account",
+  "description": "Identify other saved logins and report notification delivery for the signed main view.",
+  "local": true,
+  "webviews": [
+    "main"
+  ],
+  "platforms": [
+    "macOS",
+    "linux"
+  ],
+  "permissions": [
+    "allow-desktop-has-other-login",
+    "allow-report-post-notification"
+  ]
+}

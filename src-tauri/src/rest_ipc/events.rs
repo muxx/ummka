@@ -366,7 +366,11 @@ pub(crate) async fn report_post_notification<R: Runtime>(
         post_id,
         status,
         reason,
-        user_agent: "Ummka (macOS)",
+        user_agent: if cfg!(target_os = "linux") {
+            "Ummka (Linux)"
+        } else {
+            "Ummka (macOS)"
+        },
     };
     Ok(writer.send((receipt, sent)).await.is_ok() && completed.await.is_ok())
 }
@@ -1065,7 +1069,8 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
             &mut applied,
             active,
             EventSettings {
-                posted_ack: cfg!(target_os = "macos") && posted_ack == Some(true),
+                posted_ack: cfg!(any(target_os = "macos", target_os = "linux"))
+                    && posted_ack == Some(true),
                 ..Default::default()
             },
             sink,

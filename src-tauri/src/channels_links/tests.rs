@@ -221,9 +221,9 @@ fn notification_clicks_before_the_window_exists_keep_each_recipient_of_the_same_
     // The team path of one server may also be another installation. Only the recorded
     // recipient can disambiguate a notification when parsing its link.
     let north_href = format!("{north}/south/pl/{}", "p".repeat(26));
-    super::open_notification(app.handle(), north, "invalid", &north_href);
-    super::open_notification(app.handle(), north, &anna, &north_href);
-    super::open_notification(app.handle(), south, &boris, &href);
+    super::open_notification(app.handle(), north, "invalid", &north_href, || {});
+    super::open_notification(app.handle(), north, &anna, &north_href, || {});
+    super::open_notification(app.handle(), south, &boris, &href, || {});
 
     let state = inbox.0.lock().unwrap();
     let deliveries = serde_json::to_value(&state.links).unwrap();

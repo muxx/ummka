@@ -40,6 +40,15 @@ impl LinuxCredentialStore {
         desktop_write_guard(&self.root.join("session-writes.lock"))
     }
 
+    pub(super) fn has_other_login(
+        &self,
+        source: &str,
+        installations: impl FnOnce() -> Result<Vec<String>, CredentialError>,
+    ) -> Result<bool, CredentialError> {
+        let _writer = self.writer()?;
+        super::other_login_in_registry(self, source, installations)
+    }
+
     fn purge_unowned_originals(&self, account: &Account) -> Result<(), CredentialError> {
         OriginalLocations::new(&self.root, &self.root, account)
             .purge()

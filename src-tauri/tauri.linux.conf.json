@@ -8,6 +8,7 @@
     "linux": {
       "deb": {
         "section": "net",
+        "files": { "/usr/lib/Ummka/sounds/": "target/linux-notification-sounds/" },
         "desktopTemplate": "linux/Ummka.desktop.hbs",
         "depends": ["ca-certificates", "librsvg2-common"],
         "recommends": ["gnome-keyring"]
