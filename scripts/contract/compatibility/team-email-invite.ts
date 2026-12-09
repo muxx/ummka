@@ -128,10 +128,32 @@ export async function checkTeamEmailInvite(
       goodAddress,
       acceptedBySmtp,
     ]);
+
+    const snapshot = await recipients();
+    const emails = Array.from(
+      { length: 21 },
+      (_, index) => `team-invite-rate-${index}@example.test`,
+    );
+    const rateLimit = await users
+      .inviteUsersToTeam({
+        ...request,
+        inviteUsersToTeamRequest: { emails },
+      })
+      .catch((error: unknown) => {
+        assert.ok(error instanceof ResponseError);
+        return error.response;
+      });
+    assert.ok(rateLimit instanceof Response);
+    assert.equal(rateLimit.status, 413);
+    assert.equal(rateLimit.headers.get("Retry-After"), null);
+    const rateError = await rateLimit.json();
+    assert.equal(rateError.id, "app.email.rate_limit_exceeded.app_error");
+    assert.match(rateError.message, /<no value>.*<no value>/su);
+    assert.deepEqual(await recipients(), snapshot);
   } finally {
     await configure(enabled, domains);
   }
   console.log(
-    `Mattermost ${version} verified partial invitation receipts, a null error without SMTP handoff, and a batch SMTP failure after one handoff.`,
+    `Mattermost ${version} verified partial invitation receipts, a null error without SMTP handoff, a batch SMTP failure after one handoff, and a rate limit before delivery with no retry timing.`,
   );
 }

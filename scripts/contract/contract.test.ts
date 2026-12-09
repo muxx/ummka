@@ -1443,6 +1443,21 @@ test("the email invitation contract declares missing teams, post-delivery errors
   });
 });
 
+test("the email invitation contract describes the rate limit without promising retry times", () => {
+  const operation = at(contract, [
+    "paths",
+    "/api/v4/teams/{team_id}/invite/email",
+    "post",
+  ]);
+  assert.match(
+    String(at(operation, ["description"])),
+    /HTTP 413 with `app\.email\.rate_limit_exceeded\.app_error` before sending any mail\. The AppError leaves retry and reset times unspecified\./u,
+  );
+  assert.deepEqual(at(operation, ["responses", "413"]), {
+    $ref: "#/components/responses/TooLarge",
+  });
+});
+
 test("retains the catalog operations, security and transitive models", () => {
   for (const { file, path, method } of catalog) {
     const key = [path, method.toLowerCase()];

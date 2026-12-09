@@ -57,6 +57,13 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
     throw Error(
       "Review the object request and graceful parameter for InviteUsersToTeam",
     );
+  // Both versions reject a rate-limited batch before the send loop.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/email/email.go#L411-L422
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1443-L1445
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/email/email.go#L451-L462
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1745-L1747
+  result.description =
+    "Invites new users to a team by email. Requires `invite_user` and `add_user_to_team` for the team. A rate-limited batch returns HTTP 413 with `app.email.rate_limit_exceeded.app_error` before sending any mail. The AppError leaves retry and reset times unspecified.";
   result.parameters.push({
     ...graceful,
     description:
@@ -65,6 +72,7 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
     schema: { type: "boolean", enum: [true] },
     "x-typescript-boolean-literal": "true",
   });
+  body.description = "Email addresses to invite to the team.";
   media.schema = {
     type: "object",
     additionalProperties: false,
@@ -75,8 +83,8 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1424-L1439
   // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1726-L1741
   // Both senders skip the address if saving its invitation token fails.
-  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/email/email.go#L417-L438
-  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/email/email.go#L450-L471
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/email/email.go#L455-L483
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/email/email.go#L492-L520
   response.description =
     "Invitation receipts by email address. An `error` of `null` means Mattermost reported no error for the address. It does not confirm SMTP handoff because Mattermost can skip an address after a token write fails. A batch SMTP failure can attach `api.team.invite_members.unable_to_send_email.app_error` or `api.team.invite_members.unable_to_send_email_with_defaults.app_error` to every address that passed validation, including addresses already delivered to SMTP. Treat delivery for those addresses as unknown and avoid automatic retries.";
   responseMedia.schema = {
