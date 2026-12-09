@@ -119,6 +119,7 @@ export function TeamInvitePeopleDialog({
   showLink,
   linkAllowed,
   emailAllowed = false,
+  confirmedEmailPolicy,
   online,
   opener,
   close,
@@ -134,6 +135,7 @@ export function TeamInvitePeopleDialog({
   showLink: boolean;
   linkAllowed: boolean;
   emailAllowed?: boolean;
+  confirmedEmailPolicy?: object;
   online: boolean;
   opener: HTMLButtonElement;
   close: () => void;
@@ -151,7 +153,12 @@ export function TeamInvitePeopleDialog({
   const [mailResults, setMailResults] = useState(
     () => new Map<string, MailOutcome>(),
   );
-  const [mailUnavailable, setMailUnavailable] = useState(false);
+  const [emailPolicy, setEmailPolicy] = useState(confirmedEmailPolicy);
+  if (confirmedEmailPolicy && confirmedEmailPolicy !== emailPolicy)
+    setEmailPolicy(confirmedEmailPolicy);
+  const [disabledEmailPolicy, setDisabledEmailPolicy] = useState<
+    object | undefined | null
+  >(null);
   const [confirmingResend, setConfirmingResend] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -184,7 +191,10 @@ export function TeamInvitePeopleDialog({
     : !online
       ? text.offline
       : null;
-  const canSend = emailAllowed && allowed && !mailUnavailable;
+  const canSend =
+    emailAllowed &&
+    allowed &&
+    (disabledEmailPolicy === null || disabledEmailPolicy !== emailPolicy);
   const typedEmail = canSend ? teamInviteEmail(query) : null;
   const emails = new Set([
     ...(typedEmail ? [typedEmail] : []),
@@ -419,7 +429,7 @@ export function TeamInvitePeopleDialog({
         if (delivery.status === "fulfilled" && delivery.value) {
           const result = delivery.value;
           if (result.kind === "unauthorized") sessionIssue("unauthorized");
-          if (result.kind === "disabled") setMailUnavailable(true);
+          if (result.kind === "disabled") setDisabledEmailPolicy(emailPolicy);
           if (result.kind === "results") {
             for (const [email, outcome] of result.results)
               recordMail(email, outcome);

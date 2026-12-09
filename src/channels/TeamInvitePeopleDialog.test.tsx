@@ -53,7 +53,10 @@ function show() {
     report,
     opener,
     open(team = teamId, showLink = false, mail = false) {
-      const picker = (online: boolean) => (
+      let online = true;
+      let emailAllowed = mail;
+      let confirmedEmailPolicy: object | undefined = {};
+      const picker = () => (
         <TeamInvitePeopleDialog
           account={account}
           teamId={team}
@@ -63,7 +66,8 @@ function show() {
           allowed
           showLink={showLink}
           linkAllowed={showLink}
-          emailAllowed={mail}
+          emailAllowed={emailAllowed}
+          confirmedEmailPolicy={confirmedEmailPolicy}
           online={online}
           opener={opener}
           close={() => view.unmount()}
@@ -71,10 +75,18 @@ function show() {
           sessionIssue={vi.fn()}
         />
       );
-      const view = render(picker(true));
+      const view = render(picker());
       return {
         ...within(screen.getByRole("dialog", { name: "Invite people" })),
-        setOnline: (online: boolean) => view.rerender(picker(online)),
+        setOnline(next: boolean) {
+          online = next;
+          view.rerender(picker());
+        },
+        setEmailPolicy(allowed: boolean, confirmation?: object) {
+          emailAllowed = allowed;
+          confirmedEmailPolicy = confirmation;
+          view.rerender(picker());
+        },
       };
     },
   };
@@ -804,6 +816,46 @@ test.each([
       [address],
       expect.any(AbortSignal),
     );
+  },
+);
+
+test.each(["before", "after"])(
+  "a confirmed email policy refresh supersedes a disabled response arriving %s it",
+  async (timing) => {
+    const { open, account } = show();
+    let finish!: (result: { kind: "disabled" }) => void;
+    account.inviteTeamEmails.mockReturnValueOnce(
+      new Promise((resolve) => (finish = resolve)),
+    );
+    const dialog = open(teamId, false, true);
+    const search = dialog.getByRole("searchbox");
+    const invite = dialog.getByRole("button", { name: "Invite" });
+    fireEvent.change(search, { target: { value: "lin@example.test" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    fireEvent.click(invite);
+
+    if (timing === "before") {
+      finish({ kind: "disabled" });
+      await dialog.findByText("Couldn’t send");
+      dialog.setEmailPolicy(true);
+      expect(
+        dialog.getByRole<HTMLInputElement>("checkbox", { name: /lin@example/ })
+          .disabled,
+      ).toBe(true);
+    }
+    if (timing === "after") dialog.setEmailPolicy(false, {});
+    dialog.setEmailPolicy(true, {});
+    if (timing === "after") finish({ kind: "disabled" });
+    await dialog.findByText("Couldn’t send");
+    expect(
+      dialog.getByRole<HTMLInputElement>("checkbox", { name: /lin@example/ })
+        .disabled,
+    ).toBe(false);
+    fireEvent.change(search, { target: { value: "new@example.test" } });
+    expect(
+      dialog.getByRole("checkbox", { name: /new@example.*Email invitation/ }),
+    ).toBeTruthy();
+    expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
   },
 );
 

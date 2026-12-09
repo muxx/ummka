@@ -6987,6 +6987,7 @@ export function ChannelsWorkspace({
           showLink={accountOverlay.showLink}
           linkAllowed={canInvite}
           emailAllowed={canInviteByEmail}
+          confirmedEmailPolicy={policy.confirmedServerPolicy}
           online={online}
           opener={accountOverlay.opener}
           close={() => setAccountOverlay(null)}

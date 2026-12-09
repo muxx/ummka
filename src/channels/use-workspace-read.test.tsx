@@ -95,6 +95,27 @@ test("a preference write publishes a whole snapshot without restarting an active
   expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
 });
 
+test("a signed refresh confirms the same policy again while preference reads keep its confirmation", async () => {
+  const saved = snapshot("always_on", true);
+  const account = signedAccount(saved);
+  const { result } = renderHook(() => useAccountPolicy(account, true));
+  await waitFor(() =>
+    expect(result.current.confirmedServerPolicy).toBeDefined(),
+  );
+  const previous = result.current.confirmedServerPolicy;
+  await act(async () => account.changed());
+  expect(result.current.confirmedServerPolicy).toBe(previous);
+
+  const refreshed = deferred<boolean>();
+  account.refreshWorkspaceServerPolicy.mockReturnValueOnce(refreshed.promise);
+  act(result.current.retry);
+  expect(result.current.confirmedServerPolicy).toBeUndefined();
+  await act(async () => refreshed.resolve(true));
+  expect(result.current.server.status).toBe("ready");
+  expect(result.current.confirmedServerPolicy).toBeDefined();
+  expect(result.current.confirmedServerPolicy).not.toBe(previous);
+});
+
 test("a failed preference read cannot discard the successful refresh snapshot", async () => {
   const cached = snapshot("disabled", false);
   const refreshed = snapshot("always_on", true, true);
