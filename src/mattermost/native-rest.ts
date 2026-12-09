@@ -111,6 +111,7 @@ import {
   type DirectoryPageQuery,
   readChannelDirectoryPage,
   readGuestInviteChannelPolicies,
+  readGuestInvitePublicChannelEligibility,
   searchChannelDirectory,
   searchGuestInviteChannels,
 } from "./channel-directory-page.ts";
@@ -3000,6 +3001,22 @@ export async function openAccountRestConnection(
     readGuestInviteChannelPolicies(teamId: string, signal?: AbortSignal) {
       return readGuestChannelCatalog(
         (active) => readGuestInviteChannelPolicies(channels, teamId, active),
+        signal,
+      );
+    },
+    readGuestInvitePublicChannelEligibility(
+      teamId: string,
+      channelId: string,
+      signal?: AbortSignal,
+    ) {
+      return readGuestChannelCatalog(
+        (active) =>
+          readGuestInvitePublicChannelEligibility(
+            channels,
+            teamId,
+            channelId,
+            active,
+          ),
         signal,
       );
     },

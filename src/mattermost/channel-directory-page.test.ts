@@ -1,15 +1,16 @@
 import { expect, test, vi } from "vitest";
-import type { Channel } from "../../vendor/mattermost/index.js";
+import { type Channel, ResponseError } from "../../vendor/mattermost/index.js";
 import {
   readChannelDirectoryPage,
   readGuestInviteChannelPolicies,
+  readGuestInvitePublicChannelEligibility,
   searchChannelDirectory,
   searchGuestInviteChannels,
 } from "./channel-directory-page.ts";
 
 const teamId = "t".repeat(26);
 const query = { teamId, page: 0, kind: "public" } as const;
-function row(index: number): Channel {
+function row(index: number): Channel & { id: string } {
   return {
     id: String(index).padStart(26, "a"),
     type: "O",
@@ -92,6 +93,85 @@ test("loads policy decisions for joined team channels through the signed viewer 
   await expect(
     readGuestInviteChannelPolicies(channels, teamId, signal),
   ).rejects.toThrow("entry");
+});
+
+test("a guest point read uses only the channel ID and its current scope and membership policy", async () => {
+  const channel = row(1);
+  const signal = new AbortController().signal;
+  const getChannelRaw = vi.fn(async () => ({
+    raw: new Response(),
+    value: async () => channel,
+  }));
+  const read = () =>
+    readGuestInvitePublicChannelEligibility(
+      { getChannelRaw },
+      teamId,
+      channel.id,
+      signal,
+    );
+  await expect(read()).resolves.toBe(true);
+  expect(getChannelRaw).toHaveBeenCalledExactlyOnceWith(
+    { channelId: channel.id },
+    { signal },
+  );
+  for (const change of [
+    { type: "P" },
+    { teamId: "u".repeat(26) },
+    { deleteAt: 1 },
+    { policyEnforced: true },
+    { policyActions: { membership: true } },
+  ]) {
+    getChannelRaw.mockResolvedValueOnce({
+      raw: new Response(),
+      value: async () => ({ ...channel, ...change }),
+    });
+    await expect(read()).resolves.toBe(false);
+  }
+  getChannelRaw.mockResolvedValueOnce({
+    raw: new Response(),
+    value: async () => ({
+      ...channel,
+      policyEnforced: true,
+      policyActions: { upload_file: true },
+    }),
+  });
+  await expect(read()).resolves.toBe(true);
+  getChannelRaw.mockResolvedValueOnce({
+    raw: new Response(),
+    value: async () => row(2),
+  });
+  await expect(read()).rejects.toThrow("identity");
+});
+
+test("a guest point read distinguishes confirmed absence, temporary failure and cancellation", async () => {
+  const channelId = row(1).id;
+  const caller = new AbortController();
+  const getChannelRaw = vi.fn();
+  const read = () =>
+    readGuestInvitePublicChannelEligibility(
+      { getChannelRaw },
+      teamId,
+      channelId,
+      caller.signal,
+    );
+  for (const status of [403, 404]) {
+    const response = Response.json({}, { status });
+    getChannelRaw.mockRejectedValueOnce(new ResponseError(response));
+    await expect(read()).resolves.toBe(false);
+    expect(response.bodyUsed).toBe(true);
+  }
+  const temporary = new ResponseError(Response.json({}, { status: 500 }));
+  getChannelRaw.mockRejectedValueOnce(temporary);
+  await expect(read()).rejects.toBe(temporary);
+  const abortReason = new ResponseError(Response.json({}, { status: 403 }));
+  getChannelRaw.mockImplementationOnce(async () => {
+    caller.abort(abortReason);
+    throw abortReason;
+  });
+  await expect(read()).rejects.toBe(abortReason);
+  expect(abortReason.response.bodyUsed).toBe(false);
+  await expect(read()).rejects.toBe(abortReason);
+  expect(getChannelRaw).toHaveBeenCalledTimes(4);
 });
 
 test("a full page preserves server order and leaves the next page available", async () => {
