@@ -211,6 +211,10 @@ import {
   type DirectoryFocus,
   TeamChannelDirectory,
 } from "./TeamChannelDirectory.tsx";
+import {
+  TeamInviteLinkDialog,
+  teamInviteCopy,
+} from "./TeamInviteLinkDialog.tsx";
 import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
@@ -306,7 +310,12 @@ type AccountOverlay =
   | { kind: "account" }
   | { kind: "menu"; opener: HTMLButtonElement; focusTeamChoice?: boolean }
   | {
-      kind: "team" | "team-from-menu" | "create" | "team-members";
+      kind:
+        | "team"
+        | "team-from-menu"
+        | "create"
+        | "team-members"
+        | "team-invite";
       opener: HTMLButtonElement;
     };
 
@@ -771,10 +780,6 @@ export function ChannelsWorkspace({
       : null);
   const sidebarReturn =
     sidebarMenuOpen || Boolean(returnOpener?.closest(".channels-sidebar"));
-  useLayoutEffect(() => {
-    if (compact && sidebarReturn && page === "conversation")
-      setPage("navigation");
-  }, [compact, sidebarReturn, page, setPage]);
   const restoreDrawerFocus = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     const opener = restoreDrawerFocus.current;
@@ -920,6 +925,8 @@ export function ChannelsWorkspace({
   const directoryDenied = ["forbidden", "session", "unauthorized"].includes(
     status,
   );
+  const canInvite =
+    !directoryDenied && permission("team", "invite_user") === "allowed";
   const positionRequest = position?.request;
   const focusRequest =
     positionRequest?.kind === "focus" ? positionRequest : undefined;
@@ -3159,6 +3166,25 @@ export function ChannelsWorkspace({
     ? (selection.post ?? selection.removedRoot)
     : activeThread;
   const paneId = selection?.id ?? activeThread?.id;
+  const threadPaneId = !draftVisible && settings ? paneId : undefined;
+  useLayoutEffect(() => {
+    if (!compact || !sidebarReturn || drawerOpener) return;
+    const opener = bearButton.current ?? returnOpener;
+    if (threadPaneId && opener) {
+      setPage({ opener, covering: contentPage });
+    } else if (page === "conversation") {
+      setPage("navigation");
+    }
+  }, [
+    compact,
+    sidebarReturn,
+    drawerOpener,
+    returnOpener,
+    threadPaneId,
+    contentPage,
+    page,
+    setPage,
+  ]);
   function closeInboxThread() {
     publishedReading?.interrupt();
     position?.readingReturn?.thread?.close();
@@ -6304,9 +6330,9 @@ export function ChannelsWorkspace({
             : undefined
         }
         thread={
-          !draftVisible && paneId && settings
+          threadPaneId && settings
             ? {
-                id: paneId,
+                id: threadPaneId,
                 title: text.thread,
                 subtitle:
                   threadActionStatus ||
@@ -6851,6 +6877,15 @@ export function ChannelsWorkspace({
               }
             />
           )}
+          {canInvite && (
+            <SidebarMenuItem
+              icon="send"
+              label={teamInviteCopy[language].title}
+              onClick={() =>
+                setAccountOverlay({ ...accountOverlay, kind: "team-invite" })
+              }
+            />
+          )}
           {!directoryDenied &&
             (createPublic === "allowed" || createPrivate === "allowed") && (
               <SidebarMenuItem
@@ -6905,6 +6940,19 @@ export function ChannelsWorkspace({
           chooseConversation={(room, origin) =>
             chooseKnownConversation(room.id, origin, room, true)
           }
+          sessionIssue={sessionIssue}
+        />
+      )}
+      {accountOverlay?.kind === "team-invite" && (
+        <TeamInviteLinkDialog
+          account={connection}
+          teamId={team.id}
+          name={teamName}
+          language={language}
+          allowed={canInvite}
+          online={online}
+          opener={accountOverlay.opener}
+          close={() => setAccountOverlay(null)}
           sessionIssue={sessionIssue}
         />
       )}
