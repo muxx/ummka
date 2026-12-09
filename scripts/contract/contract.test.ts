@@ -1499,8 +1499,16 @@ test("the guest invitation contract describes the request, receipt, and refusals
   );
   assert.match(
     String(at(operation, ["responses", "200", "description"])),
-    /removes channels the inviter cannot manage.*subset of the submitted channels/u,
+    /removes channel IDs it cannot resolve and channels the inviter cannot manage.*subset of the submitted channels/u,
   );
+  const invalid = at(operation, ["responses", "400"]);
+  assert.match(
+    String(at(invalid, ["description"])),
+    /no channels remain after filtering.*before sending mail.*model\.guest\.is_valid\.channels\.app_error.*no per-address receipts/u,
+  );
+  assert.deepEqual(at(invalid, ["content", "application/json", "schema"]), {
+    $ref: "#/components/schemas/AppError",
+  });
   assert.deepEqual(at(operation, ["responses", "404"]), {
     $ref: "#/components/responses/NotFound",
   });

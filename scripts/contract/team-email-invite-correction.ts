@@ -202,10 +202,21 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
   // Both handlers filter requested channels by the inviter's channel membership permissions.
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/channel.go#L2887-L2906
   // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/channel.go#L3254-L3280
-  response.description = `${emailInviteReceiptDescription} Mattermost removes channels the inviter cannot manage. A receipt can acknowledge an invitation for a subset of the submitted channels. Each receipt contains the address and error fields.`;
+  response.description = `${emailInviteReceiptDescription} Mattermost removes channel IDs it cannot resolve and channels the inviter cannot manage. A receipt can acknowledge an invitation for a subset of the submitted channels. Each receipt contains the address and error fields.`;
   responseMedia.schema = {
     type: "array",
     items: { $ref: "#/components/schemas/EmailInviteWithError" },
+  };
+  // Both versions revalidate the filtered guest channels before sending mail.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1452-L1455
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1754-L1757
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/guest_invite.go#L35-L38
+  responses["400"] = {
+    description:
+      "Invalid request. If no channels remain after filtering, Mattermost rejects the request before sending mail with `model.guest.is_valid.channels.app_error` and returns no per-address receipts.",
+    content: {
+      "application/json": { schema: { $ref: "#/components/schemas/AppError" } },
+    },
   };
   // Both versions distinguish missing teams and accounts from internal errors.
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1482-L1502
