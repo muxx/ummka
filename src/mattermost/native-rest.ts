@@ -1647,10 +1647,11 @@ export async function openAccountRestConnection(
     read: (confirm: (people: readonly StatusPerson[]) => void) => Promise<T>,
     people: (result: T) => readonly StatusPerson[],
     signal?: AbortSignal,
+    options?: { recheckDenied?: boolean },
   ) {
     const observation = accountProfilesFor(
       accountLifetime.signal,
-    ).beginPeopleRead();
+    ).beginPeopleRead(options);
     const requiresGrant = new Set<string>();
     const confirm = (rows: readonly StatusPerson[]) => {
       signal?.throwIfAborted();
@@ -3139,6 +3140,7 @@ export async function openAccountRestConnection(
             () => readTeamMemberDirectory(config, teamId, query, active),
             ({ members }) => members.map(({ profile }) => profile),
             active,
+            { recheckDenied: true },
           ),
         signal,
       );

@@ -469,7 +469,11 @@ export function createWarmAuthorProfiles() {
       };
     },
     mountedStatusIds: () => statusViews.keys(),
-    beginPeopleRead() {
+    beginPeopleRead({
+      recheckDenied = false,
+    }: {
+      recheckDenied?: boolean;
+    } = {}) {
       const reader = new Set<string>();
       if (!closed) peopleReads.add(reader);
       return {
@@ -480,7 +484,7 @@ export function createWarmAuthorProfiles() {
           for (const { id, customStatus } of people) {
             if (reader.has(id)) continue;
             if (rows.get(id)?.profile === null) {
-              if (customStatus) requiresGrant.push(id);
+              if (customStatus || recheckDenied) requiresGrant.push(id);
               continue;
             }
             if (customStatus)

@@ -237,7 +237,15 @@ function TeamMemberRow({
   language: EntryLanguage;
   nameFormat: NameFormat;
 }) {
-  const { profile, role } = member;
+  const { profile: listed, role } = member;
+  const authors = scope && authorsFor(scope.account);
+  const restored = authors?.deniedThrough(listed.id)
+    ? authors.confirmed(listed.id)
+    : null;
+  const profile =
+    restored && (restored.updateAt ?? 0) >= (listed.updateAt ?? 0)
+      ? restored
+      : listed;
   const text = teamMembersCopy[language];
   const button = useRef<HTMLButtonElement>(null);
   const { open, card, sourceDenied } = useProfileTrigger(

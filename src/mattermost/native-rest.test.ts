@@ -6066,6 +6066,83 @@ test("a signed team directory read stays scoped and discards membership after ac
   }
 });
 
+test.each([true, false])(
+  "a signed team roster rechecks a denied profile without custom status (restored: %s)",
+  async (restored) => {
+    const userId = "u".repeat(26);
+    const teamId = "t".repeat(26);
+    const id = "a".repeat(26);
+    const listed = { id, username: "listed", updateAt: 100 };
+    const fresh = { id, username: "confirmed", updateAt: 101 };
+    const role = { kind: "hidden" };
+    ipc.mockResolvedValueOnce(45);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      userId,
+    );
+    const authors = accountProfilesFor(account.lifetime);
+    const refusal = authors.begin([id]);
+    refusal.observeVisibility({
+      [id]: { grantedThrough: "0", deniedThrough: "12" },
+    });
+    refusal.publish([id], () => undefined, "exact");
+    refusal.stop();
+    const profiles = vi
+      .spyOn(UsersApi.prototype, "getUsers")
+      .mockResolvedValue([listed]);
+    const members = vi
+      .spyOn(TeamsApi.prototype, "getTeamMembersByIds")
+      .mockResolvedValue([
+        {
+          teamId,
+          userId: id,
+          roles: "",
+          deleteAt: -1,
+          explicitRoles: "",
+          schemeAdmin: false,
+          schemeGuest: false,
+          schemeUser: false,
+        },
+      ]);
+    const exact = vi.spyOn(UsersApi.prototype, "getUserRaw");
+    if (restored)
+      exact.mockResolvedValue({
+        raw: new Response(),
+        value: async () => fresh,
+      });
+    else
+      exact.mockRejectedValue(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    const confirmed = { ...channelProfile(fresh), nameObservation: "13" };
+    ipc.mockResolvedValueOnce(13).mockResolvedValueOnce({
+      observation: "13",
+      profiles: restored ? [confirmed] : [],
+      visibility: {
+        [id]: restored
+          ? { grantedThrough: "13", deniedThrough: "12" }
+          : { grantedThrough: "0", deniedThrough: "13" },
+      },
+    });
+    try {
+      await expect(
+        account.readTeamMemberDirectory(teamId, { kind: "page", page: 0 }),
+      ).resolves.toMatchObject({ members: [{ profile: { id }, role }] });
+      expect(exact).toHaveBeenCalledExactlyOnceWith(
+        { userId: id },
+        { signal: expect.any(AbortSignal) },
+      );
+      expect(authors.confirmed(id)).toEqual(restored ? confirmed : null);
+      expect(authors.isDenied(id)).toBe(!restored);
+    } finally {
+      exact.mockRestore();
+      members.mockRestore();
+      profiles.mockRestore();
+      await account.close();
+    }
+  },
+);
+
 test("closing an account aborts a pending private roster before the next request", async () => {
   ipc.mockResolvedValueOnce(45);
   const account = await openAccountRestConnection(

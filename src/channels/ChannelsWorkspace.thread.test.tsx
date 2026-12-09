@@ -3694,6 +3694,66 @@ test.each(["profile", "background"] as const)(
   },
 );
 
+test("reopening the team roster after a renewed signed grant shows the confirmed profile", async () => {
+  const listed = channelProfile({
+    id: foreign,
+    username: "old-name",
+    updateAt: 100,
+  });
+  const confirmed = {
+    ...channelProfile({ id: foreign, username: "new-name", updateAt: 101 }),
+    nameObservation: "3",
+  };
+  const account = mount(true, true, { additionalProfiles: [listed] });
+  const authors = accountProfilesFor(account.lifetime);
+  const result = {
+    members: [{ profile: listed, role: { kind: "hidden" } as const }],
+    nextPage: null,
+  };
+  account.readTeamMemberDirectory.mockResolvedValueOnce(result);
+  account.readTeamMemberDirectory.mockImplementationOnce(async () => {
+    const read = authors.begin([foreign]);
+    read.observeVisibility({
+      [foreign]: { deniedThrough: "2", grantedThrough: "3" },
+    });
+    read.publish([foreign], () => confirmed, "exact");
+    read.stop();
+    return result;
+  });
+  account.refreshVisiblePerson.mockResolvedValue(confirmed);
+  const menu = await screen.findByRole("button", { name: /^Team menu,/ });
+  const open = async () => {
+    fireEvent.click(menu);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Team members" }),
+    );
+    return within(await screen.findByRole("dialog", { name: "Team members" }));
+  };
+  const first = await open();
+  const button = await first.findByRole("button", { name: /@old-name/ });
+  const refusal = authors.begin([foreign]);
+  act(() => {
+    refusal.observeVisibility({
+      [foreign]: { deniedThrough: "2", grantedThrough: "0" },
+    });
+    refusal.publish([foreign], () => undefined, "exact");
+  });
+  refusal.stop();
+  expect(first.getByRole("button", { name: "Profile unavailable" })).toBe(
+    button,
+  );
+  fireEvent.click(first.getByRole("button", { name: "Close" }));
+  const reopened = await open();
+  fireEvent.click(await reopened.findByRole("button", { name: /@new-name/ }));
+  expect(reopened.queryByText("@old-name")).toBeNull();
+  expect(reopened.queryByText("Profile unavailable")).toBeNull();
+  expect(
+    within(await screen.findByRole("dialog", { name: "Profile" })).getByText(
+      "@new-name",
+    ),
+  ).toBeTruthy();
+});
+
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
