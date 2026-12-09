@@ -143,13 +143,18 @@ export function TeamInvitePeopleDialog({
   const addButton = useRef<HTMLButtonElement>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const feedback = useRef<HTMLDivElement>(null);
   const operation = useRef<AbortController | null>(null);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(() => new Map<string, Profile>());
   const [outcomes, setOutcomes] = useState(
     () => new Map<string, "added" | "failed">(),
   );
-  const [latestResult, setLatestResult] = useState({ added: 0, failed: 0 });
+  const [latestResult, setLatestResult] = useState({
+    added: 0,
+    failed: 0,
+    revealPending: false,
+  });
   const [submitted, setSubmitted] = useState(() => new Map<string, Profile>());
   const [working, setWorking] = useState<"add" | "check" | null>(null);
   const [policyUnavailable, setPolicyUnavailable] = useState(false);
@@ -218,6 +223,16 @@ export function TeamInvitePeopleDialog({
     }));
   }, [opener]);
   useLayoutEffect(() => () => operation.current?.abort(), []);
+  useLayoutEffect(() => {
+    const pane = scroll.current;
+    const summary = feedback.current;
+    if (!isMobile || !latestResult.revealPending || !pane || !summary) return;
+    const viewport = pane.getBoundingClientRect();
+    const bounds = summary.getBoundingClientRect();
+    if (bounds.top < viewport.top || bounds.bottom > viewport.bottom)
+      pane.scrollTop += bounds.top - viewport.top;
+  }, [latestResult]);
+
   const closeEndedAccount = useEffectEvent(() => finish());
   useLayoutEffect(() => {
     const lifetime = account.lifetime;
@@ -375,7 +390,10 @@ export function TeamInvitePeopleDialog({
         target?.focus({ preventScroll: true });
       }
       setOutcomes(next);
-      setLatestResult(result);
+      setLatestResult({
+        ...result,
+        revealPending: !checking && verified.size < recipients.size,
+      });
       setSelected(remaining);
     }
   }
@@ -421,7 +439,7 @@ export function TeamInvitePeopleDialog({
     </button>
   );
   const status = (
-    <div className="invite-people-dialog__feedback">
+    <div ref={feedback} className="invite-people-dialog__feedback">
       <p
         className="invite-people-dialog__status"
         role="status"
