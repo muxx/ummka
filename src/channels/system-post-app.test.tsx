@@ -35,6 +35,7 @@ import {
   openAccountRestConnection,
 } from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
+import { presentPasswordSignIn } from "../mattermost/password-sign-in";
 import { createDirectoryReadQueue } from "../mattermost/sidebar-read-queue";
 import {
   type SidebarPreferences,
@@ -98,6 +99,10 @@ vi.mock("@tauri-apps/api/core", async (original) => ({
 vi.mock("../mattermost/inspect-installation.ts", async (original) => ({
   ...(await original<typeof import("../mattermost/inspect-installation.ts")>()),
   inspectInstallation: vi.fn(),
+}));
+vi.mock("../mattermost/password-sign-in", () => ({
+  presentPasswordSignIn: vi.fn(),
+  dismissPasswordSignIn: vi.fn(),
 }));
 vi.mock("../mattermost/browser-sign-in.ts", async (original) => ({
   ...(await original<typeof import("../mattermost/browser-sign-in.ts")>()),
@@ -1231,70 +1236,73 @@ test("a warm outcome preserves typing and an address error, then leaves after su
   ).toEqual([["connect_installation", { serverUrl: base }]]);
 });
 
-test("the known outcome remains through browser wait and cancellation and leaves on successful sign-in", async () => {
-  sessions.delete(base);
-  queue.push({ id: "A", href: unsupported });
-  vi.mocked(inspectInstallation).mockResolvedValueOnce({
-    serverUrl: base,
-    siteName: "Winter",
-    version: "10.10.1",
-    passwordIdentifiers: [],
-    ssoProviders: ["gitlab"],
-    guestMagicLink: false,
-  });
-  let rejectBrowser!: (error: unknown) => void;
-  vi.mocked(signInWithBrowser)
-    .mockImplementationOnce(
-      (_url, _provider, started) =>
-        new Promise((_resolve, reject) => {
-          rejectBrowser = reject;
-          started("pending-sign-in");
-        }),
-    )
-    .mockImplementationOnce(async () => {
-      sessions.set(base, user);
-      return user;
+test.skipIf(targetPlatform === "linux")(
+  "the known outcome remains through browser wait and cancellation and leaves on successful sign-in",
+  async () => {
+    sessions.delete(base);
+    queue.push({ id: "A", href: unsupported });
+    vi.mocked(inspectInstallation).mockResolvedValueOnce({
+      serverUrl: base,
+      siteName: "Winter",
+      version: "10.10.1",
+      passwordIdentifiers: [],
+      ssoProviders: ["gitlab"],
+      guestMagicLink: false,
     });
-  vi.mocked(cancelBrowserSignIn).mockImplementationOnce(async () => {
-    rejectBrowser({ kind: "browser", cause: "cancelled" });
-    return true;
-  });
+    let rejectBrowser!: (error: unknown) => void;
+    vi.mocked(signInWithBrowser)
+      .mockImplementationOnce(
+        (_url, _provider, started) =>
+          new Promise((_resolve, reject) => {
+            rejectBrowser = reject;
+            started("pending-sign-in");
+          }),
+      )
+      .mockImplementationOnce(async () => {
+        sessions.set(base, user);
+        return user;
+      });
+    vi.mocked(cancelBrowserSignIn).mockImplementationOnce(async () => {
+      rejectBrowser({ kind: "browser", cause: "cancelled" });
+      return true;
+    });
 
-  const { account } = boot();
-  const provider = { name: "Sign in with GitLab" };
-  const action = await screen.findByRole("button", provider);
-  const server = screen.getByRole("heading", { name: "Sign in again" });
-  expect(document.activeElement).toBe(isMobile ? server : action);
-  const outcome = screen
-    .getByText("Ummka can’t open this type of link yet")
-    .closest('[role="status"]');
-  expect(outcome?.textContent).toContain("a thread list on “Winter”");
-  expect(outcome?.textContent).not.toContain(unsupported);
-  expect(signInWithBrowser).not.toHaveBeenCalled();
+    const { account } = boot();
+    const provider = { name: "Sign in with GitLab" };
+    const action = await screen.findByRole("button", provider);
+    const server = screen.getByRole("heading", { name: "Sign in again" });
+    expect(document.activeElement).toBe(isMobile ? server : action);
+    const outcome = screen
+      .getByText("Ummka can’t open this type of link yet")
+      .closest('[role="status"]');
+    expect(outcome?.textContent).toContain("a thread list on “Winter”");
+    expect(outcome?.textContent).not.toContain(unsupported);
+    expect(signInWithBrowser).not.toHaveBeenCalled();
 
-  fireEvent.click(action);
-  const browser = screen.getByRole("heading", {
-    name: "Continue in your browser",
-  });
-  expect(document.activeElement).toBe(browser);
-  act(() => enqueue("B", foreign));
-  await screen.findByText(/One more link is waiting/);
-  expect(document.activeElement).toBe(browser);
-  expect(acks).toEqual([]);
+    fireEvent.click(action);
+    const browser = screen.getByRole("heading", {
+      name: "Continue in your browser",
+    });
+    expect(document.activeElement).toBe(browser);
+    act(() => enqueue("B", foreign));
+    await screen.findByText(/One more link is waiting/);
+    expect(document.activeElement).toBe(browser);
+    expect(acks).toEqual([]);
 
-  pressBack();
-  const returned = await screen.findByRole("button", provider);
-  expect(screen.getByText(/One more link is waiting/)).toBeTruthy();
-  expect(acks).toEqual([]);
-  fireEvent.click(returned);
-  await screen.findByRole("button", { name: "Don’t open this link" });
-  expect(screen.queryByRole("button", { name: /^Close$/u })).toBeNull();
-  expect(screen.queryByText(/One more link is waiting/)).toBeNull();
-  expect(acks.map(({ id }) => id)).toEqual(["A"]);
-  expect(account.readPostDestination).not.toHaveBeenCalled();
-  closeLink();
-  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["A", "B"]));
-});
+    pressBack();
+    const returned = await screen.findByRole("button", provider);
+    expect(screen.getByText(/One more link is waiting/)).toBeTruthy();
+    expect(acks).toEqual([]);
+    fireEvent.click(returned);
+    await screen.findByRole("button", { name: "Don’t open this link" });
+    expect(screen.queryByRole("button", { name: /^Close$/u })).toBeNull();
+    expect(screen.queryByText(/One more link is waiting/)).toBeNull();
+    expect(acks.map(({ id }) => id)).toEqual(["A"]);
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    closeLink();
+    await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["A", "B"]));
+  },
+);
 
 test("confirming a connection leaves a delivery that has not been shown for the next form", async () => {
   saved = [];
@@ -2109,86 +2117,115 @@ test("a pending post read stays silent and lets the next same URL complete in or
     ]),
   );
 });
-test("a saved server with a pending link keeps sign-in and dismissal in the same card", async () => {
-  saved = [base];
-  sessions.delete(base);
-  queue.push({ id: "1", href: href(root.id) });
-  vi.mocked(inspectInstallation).mockResolvedValueOnce({
-    serverUrl: base,
-    siteName: "Winter",
-    version: "10.10.1",
-    passwordIdentifiers: [],
-    ssoProviders: ["gitlab"],
-    guestMagicLink: false,
-  });
-  let cancelBrowser!: (error: unknown) => void;
-  vi.mocked(signInWithBrowser).mockImplementationOnce(
-    (_url, _provider, started) =>
-      new Promise((_resolve, reject) => {
-        cancelBrowser = reject;
-        started("browser-fixture");
-      }),
-  );
-  vi.mocked(cancelBrowserSignIn).mockImplementationOnce(async () => {
-    cancelBrowser({ kind: "browser", cause: "cancelled" });
-    return true;
-  });
-  const { account } = boot();
-  const linkTitle = await screen.findByRole("heading", {
-    name: "Sign in to open the message",
-  });
-  const form = within(screen.getByRole("main"));
-  const linkedProvider = () =>
-    form.getByRole("button", { name: "Sign in with GitLab" });
-  expect(form.getByText(new URL(base).host)).toBeTruthy();
-  expect(screen.queryByRole("complementary")).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: "Change server address" }),
-  ).toBeNull();
-  expect(screen.queryByRole("button", { name: "Another server" })).toBeNull();
-  expect(document.activeElement).toBe(isMobile ? linkTitle : linkedProvider());
+test.skipIf(targetPlatform === "linux")(
+  "a saved server with a pending link keeps sign-in and dismissal in the same card",
+  async () => {
+    saved = [base];
+    sessions.delete(base);
+    queue.push({ id: "1", href: href(root.id) });
+    vi.mocked(inspectInstallation).mockResolvedValueOnce({
+      serverUrl: base,
+      siteName: "Winter",
+      version: "10.10.1",
+      passwordIdentifiers: [],
+      ssoProviders: ["gitlab"],
+      guestMagicLink: false,
+    });
+    let cancelBrowser!: (error: unknown) => void;
+    vi.mocked(signInWithBrowser).mockImplementationOnce(
+      (_url, _provider, started) =>
+        new Promise((_resolve, reject) => {
+          cancelBrowser = reject;
+          started("browser-fixture");
+        }),
+    );
+    vi.mocked(cancelBrowserSignIn).mockImplementationOnce(async () => {
+      cancelBrowser({ kind: "browser", cause: "cancelled" });
+      return true;
+    });
+    const { account } = boot();
+    const linkTitle = await screen.findByRole("heading", {
+      name: "Sign in to open the message",
+    });
+    const form = within(screen.getByRole("main"));
+    const linkedProvider = () =>
+      form.getByRole("button", { name: "Sign in with GitLab" });
+    expect(form.getByText(new URL(base).host)).toBeTruthy();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Change server address" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Another server" })).toBeNull();
+    expect(document.activeElement).toBe(
+      isMobile ? linkTitle : linkedProvider(),
+    );
 
-  fireEvent.click(linkedProvider());
-  expect(signInWithBrowser).toHaveBeenCalledWith(
-    base,
-    "gitlab",
-    expect.any(Function),
-  );
-  expect(document.activeElement).toBe(
-    form.getByRole("heading", { name: "Continue in your browser" }),
-  );
-  fireEvent.click(form.getByRole("button", { name: "Cancel sign-in" }));
-  await form.findByText("Sign-in canceled");
-  const canceled = within(form.getByRole("status"));
-  expect(canceled.getByText("Sign-in canceled")).toBeTruthy();
-  expect(
-    canceled.getByText("The message will still open when you sign in."),
-  ).toBeTruthy();
-  expect(cancelBrowserSignIn).toHaveBeenCalledWith("browser-fixture");
-  expect(acks).toEqual([]);
-  expect(account.readPostDestination).not.toHaveBeenCalled();
-  expect(document.activeElement).toBe(
-    isMobile
-      ? form.getByRole("heading", { name: "Sign in to open the message" })
-      : linkedProvider(),
-  );
+    fireEvent.click(linkedProvider());
+    expect(signInWithBrowser).toHaveBeenCalledWith(
+      base,
+      "gitlab",
+      expect.any(Function),
+    );
+    expect(document.activeElement).toBe(
+      form.getByRole("heading", { name: "Continue in your browser" }),
+    );
+    fireEvent.click(form.getByRole("button", { name: "Cancel sign-in" }));
+    await form.findByText("Sign-in canceled");
+    const canceled = within(form.getByRole("status"));
+    expect(canceled.getByText("Sign-in canceled")).toBeTruthy();
+    expect(
+      canceled.getByText("The message will still open when you sign in."),
+    ).toBeTruthy();
+    expect(cancelBrowserSignIn).toHaveBeenCalledWith("browser-fixture");
+    expect(acks).toEqual([]);
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(
+      isMobile
+        ? form.getByRole("heading", { name: "Sign in to open the message" })
+        : linkedProvider(),
+    );
 
-  fireEvent.click(form.getByRole("button", { name: "Don’t open this link" }));
-  await waitFor(() => expect(acks.map((entry) => entry.id)).toEqual(["1"]));
-  const regularHeading = form.getByRole("heading", { name: "Sign in again" });
-  expect(document.activeElement).toBe(
-    isMobile ? regularHeading : linkedProvider(),
-  );
-  expect(
-    screen.queryByRole("button", { name: "Change server address" }),
-  ).toBeNull();
-  expect(form.getByRole("button", { name: "Another server" })).toBeTruthy();
-  expect(
-    form.queryByText("The message will still open when you sign in."),
-  ).toBeNull();
-  expect(selected).toBe(base);
-});
+    fireEvent.click(form.getByRole("button", { name: "Don’t open this link" }));
+    await waitFor(() => expect(acks.map((entry) => entry.id)).toEqual(["1"]));
+    const regularHeading = form.getByRole("heading", { name: "Sign in again" });
+    expect(document.activeElement).toBe(
+      isMobile ? regularHeading : linkedProvider(),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Change server address" }),
+    ).toBeNull();
+    expect(form.getByRole("button", { name: "Another server" })).toBeTruthy();
+    expect(
+      form.queryByText("The message will still open when you sign in."),
+    ).toBeNull();
+    expect(selected).toBe(base);
+  },
+);
 
+const desktopPassword = targetPlatform === "linux";
+const signInButton = {
+  name: desktopPassword ? "Email" : "Sign in with GitLab",
+};
+function acceptCurrentLogin(installation: string, userId: string) {
+  function signedIn() {
+    sessions.set(installation, userId);
+    return userId;
+  }
+  if (desktopPassword) {
+    vi.mocked(presentPasswordSignIn).mockImplementationOnce(async () => ({
+      status: "signed_in",
+      user_id: signedIn(),
+      keyboard_navigation: false,
+    }));
+  } else {
+    vi.mocked(signInWithBrowser).mockImplementationOnce(
+      async (_url, _provider, started) => {
+        started("signed-link-fixture");
+        return signedIn();
+      },
+    );
+  }
+}
 function signInForPendingPost(options: Parameters<typeof boot>[0] = {}) {
   sessions.delete(base);
   queue.push({ id: "first", href: href(root.id) });
@@ -2196,24 +2233,16 @@ function signInForPendingPost(options: Parameters<typeof boot>[0] = {}) {
     serverUrl: base,
     siteName: "Winter",
     version: "10.10.1",
-    passwordIdentifiers: [],
+    passwordIdentifiers: ["email"],
     ssoProviders: ["gitlab"],
     guestMagicLink: false,
   });
-  vi.mocked(signInWithBrowser).mockImplementationOnce(
-    async (_url, _provider, started) => {
-      started("signed-link-fixture");
-      sessions.set(base, user);
-      return user;
-    },
-  );
+  acceptCurrentLogin(base, user);
   return boot(options);
 }
 
 async function openSignInForPost() {
-  const provider = await screen.findByRole("button", {
-    name: "Sign in with GitLab",
-  });
+  const provider = await screen.findByRole("button", signInButton);
   fireEvent.click(provider);
   return screen.findByRole("heading", { name: "Opening the message" });
 }
@@ -2270,7 +2299,9 @@ test("dismissing a signed opening preserves sign-in, discards its late reply and
   act(() => enqueue("next", href(reply.id)));
   await waitFor(() => expect(acks.at(-1)?.row).toBe(reply.id));
   expect(acks.map(({ id }) => id)).toEqual(["first", "next"]);
-  expect(signInWithBrowser).toHaveBeenCalledOnce();
+  expect(
+    desktopPassword ? presentPasswordSignIn : signInWithBrowser,
+  ).toHaveBeenCalledOnce();
 });
 
 test("offline startup keeps the outbox read when the selected channel history arrives first", async () => {
@@ -2369,7 +2400,9 @@ test("offline signed opening retries the same pending delivery only after the us
   expect(
     account.readPostDestination.mock.calls.map(([postId]) => postId),
   ).toEqual([root.id, root.id]);
-  expect(signInWithBrowser).toHaveBeenCalledOnce();
+  expect(
+    desktopPassword ? presentPasswordSignIn : signInWithBrowser,
+  ).toHaveBeenCalledOnce();
 });
 
 test("changing accounts while opening a signed link prevents the old response from opening a post", async () => {
@@ -2527,37 +2560,40 @@ test.each([false, true])(
     }
   },
 );
-test("cancelled SSO keeps the head until authentication on that installation", async () => {
-  sessions.delete(nested);
-  queue.push({ id: "1", href: href(root.id, nested) });
-  vi.mocked(inspectInstallation).mockImplementation(async (serverUrl) => ({
-    serverUrl,
-    siteName: "Nested",
-    version: "10.10.1",
-    passwordIdentifiers: [],
-    ssoProviders: ["gitlab"],
-    guestMagicLink: false,
-  }));
-  vi.mocked(signInWithBrowser)
-    .mockRejectedValueOnce({ kind: "browser", cause: "cancelled" })
-    .mockImplementationOnce(async () => {
-      sessions.set(nested, otherUser);
-      return otherUser;
-    });
-  const { account } = boot();
-  const linkedProvider = { name: "Sign in with GitLab" };
-  fireEvent.click(await screen.findByRole("button", linkedProvider));
-  await screen.findByRole("button", linkedProvider);
-  expect(acks).toEqual([]);
-  expect(account.readPostDestination).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", linkedProvider));
-  await waitFor(() => expect(acks[0]?.row).toBe(root.id));
-  expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(openAccountRestConnection)).toHaveBeenCalledWith(
-    nested,
-    otherUser,
-  );
-});
+test.skipIf(targetPlatform === "linux")(
+  "cancelled SSO keeps the head until authentication on that installation",
+  async () => {
+    sessions.delete(nested);
+    queue.push({ id: "1", href: href(root.id, nested) });
+    vi.mocked(inspectInstallation).mockImplementation(async (serverUrl) => ({
+      serverUrl,
+      siteName: "Nested",
+      version: "10.10.1",
+      passwordIdentifiers: [],
+      ssoProviders: ["gitlab"],
+      guestMagicLink: false,
+    }));
+    vi.mocked(signInWithBrowser)
+      .mockRejectedValueOnce({ kind: "browser", cause: "cancelled" })
+      .mockImplementationOnce(async () => {
+        sessions.set(nested, otherUser);
+        return otherUser;
+      });
+    const { account } = boot();
+    const linkedProvider = { name: "Sign in with GitLab" };
+    fireEvent.click(await screen.findByRole("button", linkedProvider));
+    await screen.findByRole("button", linkedProvider);
+    expect(acks).toEqual([]);
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", linkedProvider));
+    await waitFor(() => expect(acks[0]?.row).toBe(root.id));
+    expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(openAccountRestConnection)).toHaveBeenCalledWith(
+      nested,
+      otherUser,
+    );
+  },
+);
 
 test("choosing a neighboring installation leaves the original target pending until explicit continuation", async () => {
   sessions.delete(nested);
@@ -2566,14 +2602,11 @@ test("choosing a neighboring installation leaves the original target pending unt
     serverUrl,
     siteName: "Fixture",
     version: "10.10.1",
-    passwordIdentifiers: [],
+    passwordIdentifiers: ["email"],
     ssoProviders: ["gitlab"],
     guestMagicLink: false,
   }));
-  vi.mocked(signInWithBrowser).mockImplementationOnce(async () => {
-    sessions.set(nested, otherUser);
-    return otherUser;
-  });
+  acceptCurrentLogin(nested, otherUser);
   const { account } = boot();
   fireEvent.click(
     await screen.findByRole("button", { name: "Another server" }),
@@ -2601,9 +2634,7 @@ test("choosing a neighboring installation leaves the original target pending unt
       screen.getByRole("complementary", { name: "Message link" }),
     ).getByRole("button", { name: "Try again" }),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Sign in with GitLab" }),
-  );
+  fireEvent.click(await screen.findByRole("button", signInButton));
   await waitFor(() => expect(acks[0]?.row).toBe(root.id));
   expect(account.readPostDestination).toHaveBeenCalledTimes(1);
 });
@@ -2720,7 +2751,11 @@ test("Add server submits through the existing address form without consuming the
     target: { value: third },
   });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await screen.findByRole("button", { name: "Sign in with GitLab" });
+  await screen.findByText(
+    targetPlatform === "linux"
+      ? "Not yet available in Ummka for Linux"
+      : "Sign in with GitLab",
+  );
   expect(selected).toBe(third);
   expect(invoke).toHaveBeenCalledWith("connect_installation", {
     serverUrl: third,
@@ -3339,7 +3374,11 @@ test("a manual server choice wins an earlier native link selection and keeps the
     return result;
   });
   const { account } = boot();
-  await screen.findByRole("button", { name: "Sign in with GitLab" });
+  await screen.findByText(
+    targetPlatform === "linux"
+      ? "Not yet available in Ummka for Linux"
+      : "Sign in with GitLab",
+  );
   act(() => enqueue("1", href(reply.id, nested)));
   await waitFor(() => expect(releaseSelection).toBeTypeOf("function"));
   fireEvent.click(screen.getByRole("button", { name: "Another server" }));

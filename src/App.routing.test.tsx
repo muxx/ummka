@@ -35,6 +35,7 @@ import {
   type SavedProfiles,
 } from "./mattermost/native-rest";
 import { outgoingRowState } from "./mattermost/outgoing-row-state.ts";
+import { presentPasswordSignIn } from "./mattermost/password-sign-in";
 import { watchSystemChannelsLinks } from "./mattermost/system-channels-links";
 import type { SidebarSelectionReceipt } from "./mattermost/team-sidebar.ts";
 
@@ -61,6 +62,10 @@ vi.mock("./mattermost/installation-registry", () => ({
 vi.mock("./mattermost/native-rest", () => ({
   openAccountRestConnection: vi.fn(),
   getCurrentAccountId: vi.fn(),
+}));
+vi.mock("./mattermost/password-sign-in", () => ({
+  presentPasswordSignIn: vi.fn(),
+  dismissPasswordSignIn: vi.fn(),
 }));
 vi.mock("./mattermost/browser-sign-in", () => ({
   signInWithBrowser: vi.fn(),
@@ -119,6 +124,7 @@ afterEach(() => {
 test.each([true, false])(
   "only carries a known installation name into the verified signed route (%s)",
   async (sameAccount) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
     const current = sameAccount ? user : "x".repeat(26);
     launch
       .mockResolvedValueOnce({
@@ -132,7 +138,12 @@ test.each([true, false])(
         userId: current,
         installations: [origin],
       });
-    inspect.mockResolvedValue(profile);
+    inspect.mockResolvedValue({ ...profile, passwordIdentifiers: ["email"] });
+    vi.mocked(presentPasswordSignIn).mockResolvedValue({
+      status: "signed_in",
+      user_id: user,
+      keyboard_navigation: false,
+    });
     const signed = vi.mocked(signInWithBrowser).mockResolvedValue(user);
     const open = vi.mocked(openAccountRestConnection);
     open.mockResolvedValue({
@@ -150,13 +161,20 @@ test.each([true, false])(
       close: async () => {},
     } as unknown as Awaited<ReturnType<typeof openAccountRestConnection>>);
     render(<App language="en" />);
-    fireEvent.click(await screen.findByRole("button", { name: /GitLab/ }));
-    await screen.findByRole("heading", { name: "No teams yet" });
-    expect(signed).toHaveBeenCalledExactlyOnceWith(
-      origin,
-      "gitlab",
-      expect.any(Function),
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: targetPlatform === "linux" ? "Email" : /GitLab/,
+      }),
     );
+    await screen.findByRole("heading", { name: "No teams yet" });
+    if (targetPlatform === "linux")
+      expect(presentPasswordSignIn).toHaveBeenCalledOnce();
+    else
+      expect(signed).toHaveBeenCalledExactlyOnceWith(
+        origin,
+        "gitlab",
+        expect.any(Function),
+      );
     expect(open).toHaveBeenCalledExactlyOnceWith(origin, current);
     expect(screen.getByText(tooltipText(origin)).textContent).toBe(
       "chat.example.test/Work",
@@ -376,7 +394,8 @@ test.skipIf(targetPlatform !== "linux")(
       "keyring is running and unlocked",
     );
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByRole("button", { name: /GitLab/ });
+    await screen.findByText("Not yet available in Ummka for Linux");
+    expect(screen.getByText("GitLab")).toBeTruthy();
     expect(launch).toHaveBeenCalledTimes(2);
   },
 );
@@ -1600,7 +1619,7 @@ test("an explicit device selection completes before another address can be submi
       }),
   );
   render(<App language="en" />);
-  await screen.findByRole("button", { name: "Sign in with GitLab" });
+  await screen.findByRole("heading", { name: "Sign in again" });
   fireEvent.click(screen.getByRole("button", { name: "Another server" }));
   fireEvent.click(screen.getByRole("button", { name: "Add server" }));
   const field = screen.getByRole<HTMLInputElement>("textbox");
@@ -1619,7 +1638,7 @@ test("an explicit device selection completes before another address can be submi
   expect(connectInstallation).toHaveBeenCalledOnce();
   await act(async () => finish());
   expect(document.activeElement).toBe(
-    isMobile
+    isMobile || targetPlatform === "linux"
       ? screen.getByRole("heading", { name: "How would you like to sign in?" })
       : screen.getByRole("button", { name: "Sign in with GitLab" }),
   );

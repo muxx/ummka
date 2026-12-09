@@ -133,15 +133,25 @@ test("submits once, shows only the verified methods and restores the typed addre
   const heading = screen.getByRole("heading", {
     name: "How would you like to sign in?",
   });
-  const provider = screen.getByRole("button", { name: "Sign in with GitLab" });
-  expect(document.activeElement).toBe(isMobile ? heading : provider);
   expect(screen.getByText(profile.siteName)).toBeTruthy();
   expect(screen.getByText(tooltipText(profile.serverUrl)).textContent).toBe(
     "chat.example.org/Team",
   );
-  expect(provider.getAttribute("aria-describedby")).toBe(
-    screen.getByText(/opens in your browser/).id,
-  );
+  if (targetPlatform === "linux") {
+    expect(document.activeElement).toBe(heading);
+    expect(
+      screen.getByText("Not yet available in Ummka for Linux"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /GitLab/ })).toBeNull();
+  } else {
+    const provider = screen.getByRole("button", {
+      name: "Sign in with GitLab",
+    });
+    expect(document.activeElement).toBe(isMobile ? heading : provider);
+    expect(provider.getAttribute("aria-describedby")).toBe(
+      screen.getByText(/opens in your browser/).id,
+    );
+  }
   fireEvent.click(
     screen.getByRole("button", { name: "Change server address" }),
   );
@@ -219,13 +229,18 @@ test.each([
         .map((item) => item.getAttribute("aria-label") ?? item.textContent),
     ).toEqual([
       "Change server address",
-      ...(targetPlatform === "linux" ? ["AD/LDAP username"] : []),
-      "Office 365",
-      "OpenID Connect",
-      "SAML",
-      "Google",
+      ...(targetPlatform === "linux"
+        ? ["AD/LDAP username"]
+        : ["Office 365", "OpenID Connect", "SAML", "Google"]),
       "Cancel",
     ]);
+    if (targetPlatform === "linux") {
+      const providers = ["Office 365", "OpenID Connect", "SAML", "Google"];
+      for (const name of providers)
+        expect(screen.getByText(name).parentElement?.textContent).toContain(
+          "Not yet available in Ummka for Linux",
+        );
+    }
     expect(screen.getAllByText("Unavailable in Ummka")).toHaveLength(
       targetPlatform === "linux" ? 1 : 2,
     );
