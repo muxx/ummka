@@ -22,9 +22,7 @@ export async function checkTeamInviteLinkLayouts() {
   }
 }
 
-export async function checkTeamInviteLinkLayout(
-  language: EntryLanguage = "en",
-) {
+async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
   const host = document.createElement("div");
   const opener = document.createElement("button");
   opener.type = "button";
@@ -66,6 +64,7 @@ export async function checkTeamInviteLinkLayout(
     const copy = screen.getByRole("button", {
       name: isMobile && !isAndroid ? text.copy : text.copyLink,
     });
+    const toolbar = isMobile && !isAndroid;
     const controls = [title, copy];
     const before = controls.map((control) => control.getBoundingClientRect());
     const expectStableControls = () => {
@@ -77,7 +76,13 @@ export async function checkTeamInviteLinkLayout(
         )
           throw Error(`The invite dialog moved ${control.textContent}`);
       });
+      if (toolbar)
+        checkToolbarText(title, [
+          screen.getByRole("button", { name: text.cancel }),
+          copy,
+        ]);
     };
+    expectStableControls();
     failRead(new TypeError("Offline fixture"));
     const retry = await screen.findByRole("button", { name: text.retry });
     if (retry !== copy) throw Error("Retry did not keep the primary action");
@@ -106,5 +111,46 @@ export async function checkTeamInviteLinkLayout(
     root.unmount();
     opener.remove();
     host.remove();
+  }
+}
+
+function checkToolbarText(title: HTMLElement, buttons: HTMLElement[]) {
+  const bounds = title.getBoundingClientRect();
+  const actions = buttons.map((button) => button.getBoundingClientRect());
+  const range = document.createRange();
+  for (const part of title.querySelectorAll("span, small")) {
+    range.selectNodeContents(part);
+    const lines = [...range.getClientRects()];
+    if (
+      !lines.length ||
+      lines.some(
+        (line) =>
+          line.width === 0 ||
+          line.left < bounds.left - 1 ||
+          line.right > bounds.right + 1 ||
+          actions.some(
+            (action) =>
+              line.left < action.right &&
+              line.right > action.left &&
+              line.top < action.bottom &&
+              line.bottom > action.top,
+          ),
+      )
+    )
+      throw Error(`The iPhone invite heading is clipped or overlaps an action`);
+  }
+  for (const action of buttons) {
+    const label = action.querySelector('[aria-hidden="false"]') ?? action;
+    range.selectNodeContents(label);
+    const button = action.getBoundingClientRect();
+    const text = range.getBoundingClientRect();
+    if (
+      text.width === 0 ||
+      text.left < button.left ||
+      text.right > button.right ||
+      text.top < button.top ||
+      text.bottom > button.bottom
+    )
+      throw Error("The iPhone invite action label is clipped");
   }
 }

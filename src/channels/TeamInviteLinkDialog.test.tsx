@@ -113,14 +113,21 @@ test("keeps the copy button in place while reading and copies only after activat
 
 test("retry re-reads the exact team and a clipboard failure stays in the dialog", async () => {
   const { read, open, writeText } = show();
+  const pending = deferredLink();
   read
     .mockRejectedValueOnce(new Error("Offline request"))
-    .mockResolvedValueOnce(url);
+    .mockReturnValueOnce(pending.promise);
   writeText.mockRejectedValueOnce(new Error("Clipboard denied"));
   const dialog = open();
   const copy = copyButton(dialog);
-  fireEvent.click(await dialog.findByRole("button", { name: "Retry" }));
+  const retry = await dialog.findByRole<HTMLButtonElement>("button", {
+    name: "Retry",
+  });
+  retry.focus();
+  fireEvent.click(retry);
   expect(document.activeElement).toBe(copy);
+  expect(copy.getAttribute("aria-disabled")).toBe("true");
+  pending.resolve(url);
   await dialog.findByText(url);
   expect(read.mock.calls.map(([requested]) => requested)).toEqual([
     teamId,

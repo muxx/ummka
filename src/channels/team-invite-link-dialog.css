@@ -113,3 +113,24 @@
 .team-invite-link-dialog[data-platform="ios"] > .team-invite-link-content {
   padding-block-end: 16px;
 }
+.team-invite-link-dialog[data-platform="ios"] {
+  container: team-invite-link / inline-size;
+}
+@container team-invite-link (inline-size < 22rem) {
+  .team-invite-link-dialog[data-platform="ios"][data-presentation="task"]
+    > .window-dialog__heading[data-confirmation-toolbar] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    & > h2 {
+      grid-area: 1 / 1 / 2 / -1;
+      overflow-wrap: anywhere;
+    }
+    & > button:first-child {
+      grid-area: 2 / 1;
+      justify-self: start;
+    }
+    & > h2 + button {
+      grid-area: 2 / 2;
+      justify-self: end;
+    }
+  }
+}
