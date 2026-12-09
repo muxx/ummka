@@ -38,7 +38,8 @@ export async function readTeamProfile(
     signal.throwIfAborted();
     return teamProfile(team, teamId);
   } catch (error) {
-    if (error instanceof ResponseError) void releaseErrorBody(error);
+    if (error instanceof ResponseError && error !== signal.reason)
+      await releaseErrorBody(error);
     signal.throwIfAborted();
     throw error;
   }
