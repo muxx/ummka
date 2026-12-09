@@ -86,6 +86,36 @@ export async function checkTeamInviteLink(
       (await readTeamInviteLink(member, teamId, active)) === null,
       "The signed account retained a revoked invite link",
     );
+
+    const ordinary = permissions.filter(
+      (permission) => !["manage_team", "invite_user"].includes(permission),
+    );
+    for (const grant of ["invite_user", "manage_team"]) {
+      await setPermissions([...ordinary, grant]);
+      await assert.rejects(
+        memberTeams.regenerateTeamInviteId({ teamId }),
+        (error) => {
+          if (!(error instanceof ResponseError)) return false;
+          void error.response.body?.cancel().catch(() => {});
+          return error.response.status === 403;
+        },
+        `A member with only ${grant} could regenerate the invite code`,
+      );
+    }
+    await setPermissions([...ordinary, "manage_team", "invite_user"]);
+    const before = await memberTeams.getTeam({ teamId });
+    assert.ok(
+      before.inviteId === team.invite_id,
+      "A refused write changed the invite code",
+    );
+    const updated = await memberTeams.regenerateTeamInviteId({ teamId });
+    const confirmed = await memberTeams.getTeam({ teamId });
+    assert.equal(updated.id, teamId);
+    assert.equal(confirmed.id, teamId);
+    assert.ok(
+      confirmed.inviteId && confirmed.inviteId !== before.inviteId,
+      "The signed write did not regenerate the invite code",
+    );
   } finally {
     await setPermissions(permissions);
   }
@@ -99,6 +129,6 @@ export async function checkTeamInviteLink(
     return error.response.status === 403;
   });
   console.log(
-    `Mattermost ${version} verified exact team reads and invite code visibility under signed team grants.`,
+    `Mattermost ${version} verified team invite-code reads and rotation under signed team grants.`,
   );
 }
