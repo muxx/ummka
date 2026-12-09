@@ -114,6 +114,7 @@ fn plugin_image(base: &Url, url: &Url) -> bool {
     else {
         return false;
     };
+    let resource = resource.strip_suffix('/').unwrap_or(resource);
     !matches!(id, "" | "." | "..")
         && id
             .bytes()

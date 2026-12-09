@@ -44,6 +44,7 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
     for path in [
         "/workspace/plugins/com.mattermost.plugin-scrumer-retailcrm/api/v1/sprint/charts/channel/425/2026-12-09/hours.png",
         "/workspace/plugins/other-plugin/images/board%20cover?size=small",
+        "/workspace/plugins/other-plugin/images/board/?size=small",
     ] {
         let url = base.join(path).unwrap();
         let mut wrapped = proxy_route(&base);
@@ -64,6 +65,8 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
         "/workspace/plugins-other/other-plugin/images/chart",
         "/workspace/plugins/other-plugin",
         "/workspace/plugins/other-plugin/",
+        "/workspace/plugins/other-plugin/images/chart//",
+        "/workspace/plugins/other-plugin/images//chart",
         "/workspace/plugins//images/chart",
         "/workspace/plugins/nested%2fid/chart",
         "/workspace/plugins/other-plugin/%252e%252e%252fchart",
