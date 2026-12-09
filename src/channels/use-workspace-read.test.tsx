@@ -109,7 +109,7 @@ test("a signed refresh confirms the same policy again while preference reads kee
   const refreshed = deferred<boolean>();
   account.refreshWorkspaceServerPolicy.mockReturnValueOnce(refreshed.promise);
   act(result.current.retry);
-  expect(result.current.confirmedServerPolicy).toBeUndefined();
+  expect(result.current.confirmedServerPolicy).toBe(previous);
   await act(async () => refreshed.resolve(true));
   expect(result.current.server.status).toBe("ready");
   expect(result.current.confirmedServerPolicy).toBeDefined();

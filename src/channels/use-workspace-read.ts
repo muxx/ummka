@@ -415,10 +415,9 @@ export function useAccountPolicy(
   );
   return {
     server,
-    ...(serverStatus === "ready" &&
-      state.confirmedServerPolicy && {
-        confirmedServerPolicy: state.confirmedServerPolicy,
-      }),
+    ...(state.confirmedServerPolicy && {
+      confirmedServerPolicy: state.confirmedServerPolicy,
+    }),
     user: state.value?.preferences ?? null,
     userReadFailed: !isPreviousResult && state.userReadFailed,
     reloadUser,

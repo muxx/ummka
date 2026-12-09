@@ -3732,37 +3732,65 @@ test("the open team invite follows the confirmed email invitation setting", asyn
   expect(picker.queryByRole("checkbox", { name: /lin@example/ })).toBeNull();
 });
 
-test("the team menu picker receives a fresh confirmation of the same email setting", async () => {
-  const account = mount(true, true, {
-    directoryPermissions: ["invite_user", "add_user_to_team"],
-  });
-  account.readTeamInviteLink.mockResolvedValue(
-    "https://chat.example.test/join",
-  );
-  account.inviteTeamEmails.mockResolvedValueOnce({ kind: "disabled" });
-  const server = {
-    status: "ready",
-    value: workspaceServerPolicy({ EnableEmailInvitations: "true" }, {}),
-  } as const;
-  account.setServerPolicy(server, {});
-  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
-  const picker = within(
-    await screen.findByRole("dialog", { name: "Invite people" }),
-  );
-  const search = picker.getByRole("searchbox");
-  fireEvent.change(search, { target: { value: "lin@example.test" } });
-  fireEvent.keyDown(search, { key: "Enter" });
-  fireEvent.click(picker.getByRole("button", { name: "Invite" }));
-  await picker.findByText("Couldn’t send");
-  const address = picker.getByRole<HTMLInputElement>("checkbox", {
-    name: /lin@example/,
-  });
-  expect(address.disabled).toBe(true);
+test.each(["open", "reopened"])(
+  "the team menu picker receives a fresh confirmation of the same email setting (%s)",
+  async (pickerState) => {
+    const account = mount(true, true, {
+      directoryPermissions: ["invite_user", "add_user_to_team"],
+    });
+    account.readTeamInviteLink.mockResolvedValue(
+      "https://chat.example.test/join",
+    );
+    account.inviteTeamEmails.mockResolvedValueOnce({ kind: "disabled" });
+    const server = {
+      status: "ready",
+      value: workspaceServerPolicy({ EnableEmailInvitations: "true" }, {}),
+    } as const;
+    account.setServerPolicy(server, {});
+    fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Invite people" }),
+    );
+    const picker = within(
+      await screen.findByRole("dialog", { name: "Invite people" }),
+    );
+    const search = picker.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "lin@example.test" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    fireEvent.click(picker.getByRole("button", { name: "Invite" }));
+    await picker.findByText("Couldn’t send");
+    const address = picker.getByRole<HTMLInputElement>("checkbox", {
+      name: /lin@example/,
+    });
+    expect(address.disabled).toBe(true);
 
-  account.setServerPolicy(server, {});
-  expect(address.disabled).toBe(false);
-});
+    const confirmation = {};
+    if (pickerState === "open") {
+      account.setServerPolicy(server, confirmation);
+      expect(address.disabled).toBe(false);
+      return;
+    }
+    fireEvent.click(picker.getByRole("button", { name: "Close" }));
+    account.setServerPolicy(server, confirmation);
+    account.setServerPolicy({ ...server, status: "refreshing" }, confirmation);
+    fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Invite people" }),
+    );
+    const reopened = within(
+      await screen.findByRole("dialog", { name: "Invite people" }),
+    );
+    fireEvent.change(reopened.getByRole("searchbox"), {
+      target: { value: "new@example.test" },
+    });
+    expect(
+      reopened.getByRole("checkbox", { name: /new@example.*Email invitation/ }),
+    ).toBeTruthy();
+    expect(
+      reopened.queryByText("Email invitations are turned off on this server."),
+    ).toBeNull();
+  },
+);
 
 test("the team menu gives a guest the signed roster and returns focus to the updated profile row", async () => {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(914);

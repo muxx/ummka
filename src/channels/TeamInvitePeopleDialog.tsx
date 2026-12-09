@@ -431,7 +431,22 @@ export function TeamInvitePeopleDialog({
                   accountInvites.emailPolicy === emailPolicy
                 )
                   accountInvites.disabledEmailPolicy = emailPolicy;
+                if (result.kind === "results") {
+                  for (const [email, outcome] of result.results)
+                    recordMail(email, outcome);
+                } else if (
+                  result.kind === "refused" ||
+                  result.kind === "disabled" ||
+                  result.kind === "unauthorized"
+                ) {
+                  for (const email of addresses) recordMail(email, "refused");
+                }
                 return result;
+              })
+              .finally(() => {
+                if (signal.aborted) return;
+                setPickedEmails(new Set());
+                setMailResults(new Map(nextMail));
               })
           : undefined;
         const [membership, delivery] = await Promise.allSettled([
@@ -446,20 +461,11 @@ export function TeamInvitePeopleDialog({
           if (issue === "session" || issue === "unauthorized")
             sessionIssue(issue);
         }
-        if (delivery.status === "fulfilled" && delivery.value) {
-          const result = delivery.value;
-          if (result.kind === "unauthorized") sessionIssue("unauthorized");
-          if (result.kind === "results") {
-            for (const [email, outcome] of result.results)
-              recordMail(email, outcome);
-          } else if (
-            result.kind === "refused" ||
-            result.kind === "disabled" ||
-            result.kind === "unauthorized"
-          ) {
-            for (const email of addresses) recordMail(email, "refused");
-          }
-        }
+        if (
+          delivery.status === "fulfilled" &&
+          delivery.value?.kind === "unauthorized"
+        )
+          sessionIssue("unauthorized");
         const result =
           membership.status === "fulfilled" ? membership.value : undefined;
         if (result?.kind === "unauthorized") sessionIssue("unauthorized");
@@ -494,7 +500,6 @@ export function TeamInvitePeopleDialog({
     const added = [...next.values()].filter(
       (value) => value === "added",
     ).length;
-    if (deliver) setPickedEmails(new Set());
     const accepted = [...nextMail.values()].filter(
       (value) => value === "accepted",
     ).length;
@@ -524,7 +529,6 @@ export function TeamInvitePeopleDialog({
         revealPending: !checking && verified.size < recipients.size,
       });
       if (!checking) setSelected(remaining);
-      setMailResults(nextMail);
     }
   }
 
@@ -550,15 +554,27 @@ export function TeamInvitePeopleDialog({
     : latestResult.added
       ? `${text.added(latestResult.added)}.`
       : "";
-  const messages = [
-    receiptMessage,
-    emailAllowed && emailDisabled ? emailText.disabled : "",
-    mailResults.size
-      ? emailText.outcome(acceptedMail, failedMail, unknownMail)
-      : "",
-    checkFailed ? text.checkFailed : "",
-    countMessage,
-  ].filter(Boolean);
+  const disabledMessage =
+    emailAllowed && emailDisabled ? emailText.disabled : "";
+  const progress =
+    working === "check"
+      ? text.checking
+      : pickedEmails.size
+        ? emailText.sending
+        : text.sending;
+  const messages = (
+    working
+      ? [progress, disabledMessage]
+      : [
+          receiptMessage,
+          disabledMessage,
+          mailResults.size
+            ? emailText.outcome(acceptedMail, failedMail, unknownMail)
+            : "",
+          checkFailed ? text.checkFailed : "",
+          countMessage,
+        ]
+  ).filter(Boolean);
   function pickEmail(email: string, selected: boolean) {
     const next = new Set(pickedEmails);
     if (selected) next.add(email);
@@ -590,18 +606,12 @@ export function TeamInvitePeopleDialog({
         role="status"
         aria-atomic="true"
       >
-        {working
-          ? working === "check"
-            ? text.checking
-            : pickedEmails.size
-              ? emailText.sending
-              : text.sending
-          : messages.map((message, index) => (
-              <span key={message}>
-                {index > 0 && " "}
-                {message}
-              </span>
-            ))}
+        {messages.map((message, index) => (
+          <span key={message}>
+            {index > 0 && " "}
+            {message}
+          </span>
+        ))}
       </p>
       {showCheck && (
         <button

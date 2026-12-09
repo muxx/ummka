@@ -907,6 +907,11 @@ test("a disabled email result survives a team switch during a mixed submission",
   );
   expect(account.addTeamMembers).toHaveBeenCalledOnce();
   expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
+  expect(dialog.getByText("Adding…")).toBeTruthy();
+  expect(
+    dialog.getByText("Email invitations are turned off on this server."),
+  ).toBeTruthy();
+  expect(dialog.queryByText("Sending…")).toBeNull();
   dialog.unmount();
 
   const switched = open(otherTeam, false, true);
