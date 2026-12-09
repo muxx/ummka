@@ -57,6 +57,28 @@ test("correlates mixed invitation receipts by address through one signed request
   );
 });
 
+test.each([undefined, 500])(
+  "keeps a refusal receipt unconfirmed with AppError status %s",
+  async (statusCode) => {
+    const { api, fetchApi, signal } = account([
+      {
+        email: rejected,
+        error: {
+          id: "api.team.invite_members.invalid_email.app_error",
+          status_code: statusCode,
+        },
+      },
+    ]);
+    await expect(
+      inviteTeamEmails(api, teamId, [rejected], signal),
+    ).resolves.toEqual({
+      kind: "results",
+      results: new Map([[rejected, "unconfirmed"]]),
+    });
+    expect(fetchApi).toHaveBeenCalledOnce();
+  },
+);
+
 test.each([
   "api.team.invite_members.unable_to_send_email.app_error",
   "api.team.invite_members.unable_to_send_email_with_defaults.app_error",

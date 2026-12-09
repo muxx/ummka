@@ -50,8 +50,9 @@ export async function inviteTeamEmails(
         return { kind: "unconfirmed" } as const;
       const code = row.error?.id;
       const denied =
-        code === "api.team.invite_members.invalid_email.app_error" ||
-        code === "api.team.invite_members.account_deactivated.app_error";
+        row.error?.statusCode === 400 &&
+        (code === "api.team.invite_members.invalid_email.app_error" ||
+          code === "api.team.invite_members.account_deactivated.app_error");
       // A null error is an acceptance receipt even when SMTP was skipped.
       results.set(
         email,

@@ -6383,9 +6383,14 @@ test("switching the signed account off cancels the scoped team candidate read an
   }
 });
 
-test.each(["member addition", "email invitation"] as const)(
-  "caller cancellation releases one dispatched signed team %s",
-  async (kind) => {
+test.each([
+  ["caller", "member addition"],
+  ["caller", "email invitation"],
+  ["account closure", "email invitation"],
+  ["account closure without a caller signal", "email invitation"],
+] as const)(
+  "%s cancels one dispatched signed team %s",
+  async (action, kind) => {
     const teamId = "t".repeat(26);
     const userId = "a".repeat(26);
     const base = "https://chat.example.test/team";
@@ -6417,7 +6422,9 @@ test.each(["member addition", "email invitation"] as const)(
         : account.inviteTeamEmails(
             teamId,
             ["anna@example.test"],
-            caller.signal,
+            action === "account closure without a caller signal"
+              ? undefined
+              : caller.signal,
           );
     const route = kind === "member addition" ? "members/batch" : "invite/email";
     void pending.catch(() => {});
@@ -6432,14 +6439,17 @@ test.each(["member addition", "email invitation"] as const)(
           }),
         ),
       );
-      caller.abort(reason);
+      if (action === "caller") caller.abort(reason);
+      else await account.close();
       await vi.waitFor(() =>
         expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
           connection: 9,
           exchange: 27,
         }),
       );
-      await expect(pending).rejects.toBe(reason);
+      await expect(pending).rejects.toBe(
+        action === "caller" ? reason : "cancelled",
+      );
       expect(
         ipc.mock.calls.filter(([command]) => command === "send_rest_request"),
       ).toHaveLength(1);

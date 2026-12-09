@@ -154,13 +154,24 @@ export async function checkTeamEmailInvite(
       { length: 21 },
       (_, index) => `team-invite-rate-${index}@example.test`,
     );
-    const rateLimit = await inviteTeamEmails(users, teamId, emails, signal);
+    const timing: { header: string | null; message: string }[] = [];
+    const observed = users.withPostMiddleware(async ({ response }) => {
+      const error = await response.json();
+      timing.push({
+        header: response.headers.get("Retry-After"),
+        message: error.message,
+      });
+    });
+    const rateLimit = await inviteTeamEmails(observed, teamId, emails, signal);
     assert.equal(rateLimit.kind, "refused");
     assert.equal(rateLimit.refusal.status, 413);
     assert.equal(
       rateLimit.refusal.code,
       "app.email.rate_limit_exceeded.app_error",
     );
+    assert.equal(timing.length, 1);
+    assert.equal(timing[0].header, null);
+    assert.match(timing[0].message, /<no value>.*<no value>/su);
     assert.deepEqual(await recipients(), snapshot);
   } finally {
     await configure(enabled, domains);
