@@ -57,7 +57,8 @@ const daemon = Gio.DBusExportedObject.wrapJSObject(xml, {
   NotifyAsync(args, invocation) {
     if (stallDelivery || stallReplacement) {
       const previous = args[1];
-      if (previous && !active.has(previous)) throw new Error("Unknown replaces_id");
+      if (previous && !active.has(previous))
+        throw new Error("Unknown replaces_id");
       const id = previous || nextId++;
       if ((stallDelivery && id === 11) || (stallReplacement && previous)) {
         heldDelivery = { invocation, id };
