@@ -119,7 +119,6 @@ test("scopes author presence to reading areas that are visible", async () => {
     collapse() {},
   };
   const modal = document.createElement("dialog");
-  modal.dataset.presentation = "task";
   try {
     const view = render(
       <ChannelsFrame {...props} searchDrawer={searchDrawer} />,
@@ -137,7 +136,7 @@ test("scopes author presence to reading areas that are visible", async () => {
     expect(view.getByText("Conversation").dataset.covered).toBe("false");
     expect(view.getByText("Results").dataset.covered).toBe("false");
     await act(async () => {
-      modal.dataset.presentation = "screen";
+      modal.setAttribute("data-covers-viewport", "");
     });
     expect(view.getByText("Conversation").dataset.covered).toBe("true");
     expect(view.getByText("Results").dataset.covered).toBe("true");

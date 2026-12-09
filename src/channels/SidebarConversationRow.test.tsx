@@ -13,8 +13,14 @@ import * as platform from "../build-platform.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelsFrame } from "./ChannelsFrame.tsx";
 import { DisplayPreferences } from "./display-preferences.ts";
+import {
+  AttachmentWindow,
+  PublishedAttachments,
+  useAttachmentWindow,
+} from "./PublishedAttachments.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import {
   type SearchAccount,
@@ -47,6 +53,37 @@ const searchAccount: SearchAccount = {
   readChannelFile: vi.fn(),
   readFileSearchPage: vi.fn(),
 };
+const note = {
+  id: "f".repeat(26),
+  name: "notes.md",
+  mimeType: "text/markdown",
+};
+const attachmentPost: LocalPost = {
+  id: "a".repeat(26),
+  channelId: "c".repeat(26),
+  userId: "p".repeat(26),
+  rootId: null,
+  createAt: 1,
+  updateAt: 1,
+  editAt: 0,
+  message: "",
+  messageSource: null,
+  hashtags: "",
+  isPinned: false,
+  type: "",
+  attachments: { fileIds: [note.id], files: [note] },
+};
+const attachmentOwner = {
+  online: true,
+  sessionIssue: vi.fn(),
+  connection: {
+    canDecodeAttachments: true,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    readMessageDocument: vi.fn().mockResolvedValue("# Notes"),
+  },
+};
 
 function Sidebar({
   userId,
@@ -61,6 +98,11 @@ function Sidebar({
   const input = useRef<HTMLInputElement>(null);
   const closeChoices = useRef<(() => boolean) | null>(null);
   const retainedDraft = useRef<SearchDraft | null>(null);
+  const attachments = useAttachmentWindow(
+    attachmentOwner,
+    "channel",
+    "General",
+  );
   const finder = useWorkspaceQuickSwitch(
     {
       connection: {
@@ -124,7 +166,13 @@ function Sidebar({
           </>
         }
       >
-        {null}
+        <AttachmentWindow value={attachments}>
+          <PublishedAttachments
+            post={attachmentPost}
+            language="en"
+            authorName="Vera"
+          />
+        </AttachmentWindow>
       </ChannelsFrame>
       {finder.dialog}
       {searchOpen && (
@@ -365,8 +413,22 @@ test("shares the avatar setting and pauses a visible peer behind full-screen nav
     expect(watch).toHaveBeenCalledTimes(4);
     expect(stop).toHaveBeenCalledTimes(3);
 
+    const attachment = view.getByRole("button", {
+      name: /Open attachment notes\.md/,
+    });
+    fireEvent.click(attachment);
+    const preview = await view.findByRole("dialog", { name: "notes.md" });
+    await within(preview).findByRole("heading", { name: "Notes" });
+    expect(avatar.hasAttribute("data-presence")).toBe(false);
+    expect(stop).toHaveBeenCalledTimes(4);
+    fireEvent.click(within(preview).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(visibility.has(avatar)).toBe(true));
+    await act(async () => visibility.get(avatar)?.(true));
+    expect(watch).toHaveBeenCalledTimes(5);
+    expect(avatar.getAttribute("data-presence")).toBe("away");
+
     view.rerender(sidebar(false));
-    expect(stop).toHaveBeenNthCalledWith(4, [peer]);
+    expect(stop).toHaveBeenNthCalledWith(5, [peer]);
     expect(visibility.size).toBe(0);
     expect(avatar.hasAttribute("data-presence")).toBe(false);
     expect(row.hasAttribute("aria-description")).toBe(false);

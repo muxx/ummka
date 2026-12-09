@@ -270,6 +270,7 @@ export function PublishedReaderDialog({
   return (
     <WindowDialog
       presentation="screen"
+      coversViewport
       ref={dialog}
       className={`post-reader-screen ${className}`}
       data-reader-thread={opening.inThread || undefined}

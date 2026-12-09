@@ -361,6 +361,7 @@ function CardImageViewer({
   return createPortal(
     <WindowDialog
       presentation="screen"
+      coversViewport
       ref={dialog}
       className="media-viewer media-gallery published-card-viewer"
       aria-labelledby={heading}

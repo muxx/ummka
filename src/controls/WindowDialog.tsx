@@ -108,6 +108,7 @@ export function DialogCloseButton({
 
 export function WindowDialog({
   presentation,
+  coversViewport = isMobile && presentation === "screen",
   className,
   onBackdropDismiss,
   onCancel,
@@ -118,6 +119,7 @@ export function WindowDialog({
   ...props
 }: DialogProps & {
   presentation: Presentation;
+  coversViewport?: boolean;
   onBackdropDismiss?: () => void;
 }) {
   const backdropPress = useRef<{ id: number; released: boolean } | null>(null);
@@ -179,6 +181,7 @@ export function WindowDialog({
         if (isAndroid && presentation === "screen") syncAndroidSystemBars();
       }}
       className={className ? `window-dialog ${className}` : "window-dialog"}
+      data-covers-viewport={coversViewport || undefined}
       data-presentation={isMobile ? presentation : undefined}
       data-platform={isMobile ? (isAndroid ? "android" : "ios") : undefined}
     />
