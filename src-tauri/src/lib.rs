@@ -33,6 +33,10 @@ pub mod sessions;
 pub use rest_ipc::draft_files;
 #[cfg(target_os = "linux")]
 mod linux_file_dialog;
+#[cfg(target_os = "linux")]
+mod linux_launch;
+#[cfg(target_os = "linux")]
+mod linux_profile;
 mod system_presentation;
 mod update_statistics;
 #[cfg(any(feature = "webview-check", test))]
@@ -495,6 +499,11 @@ pub fn run() {
     }
     #[cfg(all(feature = "webview-check", target_os = "macos"))]
     let config = rest_ipc::file_export::panel_check::configure(config);
+    // GTK consumes the launcher's startup ID during initialization.
+    #[cfg(target_os = "linux")]
+    let startup_id = std::env::var("XDG_ACTIVATION_TOKEN")
+        .or_else(|_| std::env::var("DESKTOP_STARTUP_ID"))
+        .unwrap_or_default();
     let app = build(Builder::default(), config).expect("could not start ummka");
     #[cfg(target_os = "macos")]
     if std::env::current_exe().ok().is_some_and(|path| {
@@ -503,7 +512,17 @@ pub fn run() {
     }) {
         rest_ipc::mac_notifications::install(app.handle());
     }
+    #[cfg(target_os = "linux")]
+    let Some(profile_window) = linux_launch::ProfileWindow::register(&app, &startup_id)
+        .expect("could not register the Linux profile window")
+    else {
+        return;
+    };
     app.run(move |app, event| {
+        #[cfg(target_os = "linux")]
+        if let tauri::RunEvent::Ready = event {
+            profile_window.ready(app);
+        }
         #[cfg(target_os = "macos")]
         match event {
             tauri::RunEvent::Ready => {

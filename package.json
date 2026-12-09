@@ -11,6 +11,7 @@
   "packageManager": "npm@11.20.0",
   "knip": {
     "entry": [
+      "scripts/check-linux-exiting-profile.js",
       "scripts/check-linux-entry-form.js",
       "src-tauri/src/rest_ipc/tests/linux_draft_picker.js",
       "scripts/webview-check/check.ts",

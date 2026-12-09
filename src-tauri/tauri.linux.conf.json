@@ -8,6 +8,7 @@
     "linux": {
       "deb": {
         "section": "net",
+        "desktopTemplate": "linux/Ummka.desktop.hbs",
         "depends": ["ca-certificates", "librsvg2-common"],
         "recommends": ["gnome-keyring"]
       }

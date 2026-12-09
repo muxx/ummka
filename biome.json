@@ -5,7 +5,7 @@
       "src/**",
       "src-tauri/src/rest_ipc/tests/linux_draft_picker.js",
       "scripts/contract/**",
-      "scripts/check-linux-entry-form.js",
+      "scripts/check-linux-*.js",
       "scripts/native-http/**",
       "scripts/release-app-links*.ts",
       "scripts/webview-check/**",

@@ -7,9 +7,7 @@ use super::{
 use crate::history::{AccountHistory, HistoryDatabase, HistoryError, originals::OriginalLocations};
 use crate::sessions::{Account, SessionToken};
 use keyring::Keyring;
-use sha2::{Digest, Sha256};
-use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub(super) struct LinuxCredentialStore {
     keyring: Keyring,
@@ -31,24 +29,10 @@ struct ExpectedLogin<'a> {
 
 impl LinuxCredentialStore {
     pub(super) fn for_user(application: &str) -> Result<Self, CredentialError> {
-        if Path::new(application).file_name() != Some(std::ffi::OsStr::new(application)) {
-            return Err(CredentialError::InvalidEntry);
-        }
-        let root = dirs::data_local_dir()
-            .ok_or(CredentialError::StorageUnavailable)?
-            .join(application);
-        std::fs::create_dir_all(&root).map_err(|_| CredentialError::StorageUnavailable)?;
-        let root = root
-            .canonicalize()
-            .map_err(|_| CredentialError::StorageUnavailable)?;
-        // The lock, keyring items and cached originals share this data profile, even through symlinks.
-        let profile: String = Sha256::digest(root.as_os_str().as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let profile = crate::linux_profile::LinuxProfile::open(application)?;
         Ok(Self {
-            root,
-            keyring: Keyring::connect(application, profile)?,
+            root: profile.root,
+            keyring: Keyring::connect(application, profile.key)?,
         })
     }
 
