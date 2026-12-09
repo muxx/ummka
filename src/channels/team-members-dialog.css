@@ -7,6 +7,10 @@
 .team-member-picker .channel-member-row {
   padding-inline: 8px;
 }
+.team-member-picker .channel-member-row[tabindex="-1"] {
+  cursor: default;
+  background: none;
+}
 .team-member-picker[data-presentation="screen"] .channel-member-row {
   min-height: 44px;
 }

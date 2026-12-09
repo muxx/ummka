@@ -240,7 +240,6 @@ function TeamMemberRow({
   const { profile, role } = member;
   const text = teamMembersCopy[language];
   const button = useRef<HTMLButtonElement>(null);
-  const row = useRef<HTMLLIElement>(null);
   const { open, card, sourceDenied } = useProfileTrigger(
     profile.id,
     scope,
@@ -248,7 +247,6 @@ function TeamMemberRow({
     {
       key: profile.id,
       element: button,
-      fallback: row,
     },
   );
   const name = teammateName(profile, nameFormat);
@@ -261,31 +259,36 @@ function TeamMemberRow({
           : undefined
       : undefined;
   return (
-    <li ref={row} data-channel-list-row={profile.id} tabIndex={-1}>
-      {sourceDenied ? (
-        <span className="channel-member-row">{text.profileUnavailable}</span>
-      ) : (
-        <button
-          type="button"
-          className="channel-member-row"
-          ref={button}
-          aria-haspopup="dialog"
-          aria-disabled={!open || undefined}
-          onKeyDown={(event) => guardButtonActivation(event)}
-          onClick={(event) => open?.(event.currentTarget)}
-        >
-          <span aria-hidden="true" className="timeline-avatar">
-            <ProfileAvatar profile={profile}>{initials(name)}</ProfileAvatar>
-          </span>
-          <span>
-            <span className="team-member-name">
-              <strong>{name}</strong>
-              {label && <small className="channel-member-guest">{label}</small>}
+    <li data-channel-list-row={profile.id}>
+      <button
+        type="button"
+        className="channel-member-row"
+        ref={button}
+        aria-haspopup={sourceDenied ? undefined : "dialog"}
+        aria-disabled={!open || undefined}
+        tabIndex={sourceDenied ? -1 : undefined}
+        onKeyDown={(event) => guardButtonActivation(event, !open)}
+        onClick={(event) => open?.(event.currentTarget)}
+      >
+        {sourceDenied ? (
+          text.profileUnavailable
+        ) : (
+          <>
+            <span aria-hidden="true" className="timeline-avatar">
+              <ProfileAvatar profile={profile}>{initials(name)}</ProfileAvatar>
             </span>
-            <span className="channel-member-handle">@{profile.username}</span>
-          </span>
-        </button>
-      )}
+            <span>
+              <span className="team-member-name">
+                <strong>{name}</strong>
+                {label && (
+                  <small className="channel-member-guest">{label}</small>
+                )}
+              </span>
+              <span className="channel-member-handle">@{profile.username}</span>
+            </span>
+          </>
+        )}
+      </button>
       {card}
     </li>
   );

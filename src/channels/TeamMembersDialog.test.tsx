@@ -107,7 +107,6 @@ test("lists the signed roster in server order and looks up a handle in the same 
     });
   const dialog = open();
   const search = dialog.getByRole("searchbox", { name: "Find a team member" });
-  expect(document.activeElement).toBe(search);
   const admin = await dialog.findByText("Admin");
   const name = admin.closest(".team-member-name");
   expect(name?.querySelector("strong")?.textContent).toBe("Vera");

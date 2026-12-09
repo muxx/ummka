@@ -3635,41 +3635,64 @@ test("sending a message from a team member profile closes the roster and focuses
   expect(account.openRecipientConversation).not.toHaveBeenCalled();
 });
 
-test("a confirmed profile refusal clears the team roster row and preserves its focus target", async () => {
-  const person = channelProfile({
-    id: foreign,
-    username: "vera",
-    firstName: "Vera",
-  });
-  const account = mount(true, true, { additionalProfiles: [person] });
-  account.readTeamMemberDirectory.mockResolvedValue({
-    members: [
-      {
-        profile: person,
-        role: { kind: "known", schemeAdmin: true, schemeGuest: false },
-      },
-    ],
-    nextPage: null,
-  });
-  account.refreshVisiblePerson.mockRejectedValueOnce(
-    new ResponseError(new Response(null, { status: 403 })),
-  );
-  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "Team members" }));
-  const roster = within(
-    await screen.findByRole("dialog", { name: "Team members" }),
-  );
-  fireEvent.click(await roster.findByRole("button", { name: /@vera/ }));
-  const profile = within(
-    await screen.findByRole("dialog", { name: "Profile" }),
-  );
-  await profile.findByRole("heading", { name: "Profile unavailable" });
-  fireEvent.click(profile.getByRole("button", { name: "Close" }));
-  const row = roster.getByRole("listitem");
-  expect(row.textContent).toBe("Profile unavailable");
-  expect(row.querySelector("button, img")).toBeNull();
-  expect(document.activeElement).toBe(row);
-});
+test.each(["profile", "background"] as const)(
+  "a confirmed %s refusal clears the team roster row and preserves focus",
+  async (source) => {
+    const person = channelProfile({
+      id: foreign,
+      username: "vera",
+      firstName: "Vera",
+    });
+    const account = mount(true, true, { additionalProfiles: [person] });
+    account.readTeamMemberDirectory.mockResolvedValue({
+      members: [
+        {
+          profile: person,
+          role: { kind: "known", schemeAdmin: true, schemeGuest: false },
+        },
+      ],
+      nextPage: null,
+    });
+    account.refreshVisiblePerson.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Team members" }),
+    );
+    const roster = within(
+      await screen.findByRole("dialog", { name: "Team members" }),
+    );
+    const row = await roster.findByRole("button", { name: /@vera/ });
+    row.focus();
+    if (source === "profile") {
+      fireEvent.click(row);
+      const profile = within(
+        await screen.findByRole("dialog", { name: "Profile" }),
+      );
+      await profile.findByRole("heading", { name: "Profile unavailable" });
+      fireEvent.click(profile.getByRole("button", { name: "Close" }));
+    } else {
+      const read = accountProfilesFor(account.lifetime).begin([person.id]);
+      act(() => read.publish([person.id], () => undefined, "exact"));
+      read.stop();
+    }
+    const unavailable = roster.getByRole("button", {
+      name: "Profile unavailable",
+    });
+    expect(unavailable).toBe(row);
+    expect(document.activeElement).toBe(row);
+    expect(unavailable.getAttribute("aria-disabled")).toBe("true");
+    expect(unavailable.tabIndex).toBe(-1);
+    expect(unavailable.querySelector("img")).toBeNull();
+    expect(fireEvent.keyDown(unavailable, { key: "Enter" })).toBe(false);
+    fireEvent.click(unavailable);
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(
+      source === "profile" ? 1 : 0,
+    );
+  },
+);
 
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
