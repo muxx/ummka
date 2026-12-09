@@ -1197,28 +1197,31 @@ test.each([
     );
   },
 );
-test("restyling the dash before adjacent prose keeps the selected link closed", async () => {
-  const mentions = channelSource();
-  render(<Editor mentions={mentions} />);
-  const field = input();
-  field.focus();
-  typeAt(field, "~диз—next steps", 4);
-  fireEvent.keyDown(field, { key: "Enter" });
-  const slug = "~design-review";
-  expect(field.value).toBe(slug + "—next steps");
-  fireEvent.change(field, {
-    target: {
-      value: slug + "-next steps",
-      selectionStart: slug.length + 1,
-      selectionEnd: slug.length + 1,
-    },
-  });
-  typeAt(field, field.value, slug.length + 5);
-  expect(field.getAttribute("aria-describedby")).toBeNull();
-  expect(screen.queryByRole("listbox")).toBeNull();
-  await settle();
-  expect(mentions.channels.search).not.toHaveBeenCalled();
-});
+test.each(["—", "— ", "—\u00a0"])(
+  "restyling the dash %j before adjacent prose keeps the selected link closed",
+  async (separator) => {
+    const mentions = channelSource();
+    render(<Editor mentions={mentions} />);
+    const field = input();
+    field.focus();
+    typeAt(field, "~диз" + separator + "next steps", 4);
+    fireEvent.keyDown(field, { key: "Enter" });
+    const slug = "~design-review";
+    expect(field.value).toBe(slug + separator + "next steps");
+    fireEvent.change(field, {
+      target: {
+        value: slug + "-next steps",
+        selectionStart: slug.length + 1,
+        selectionEnd: slug.length + 1,
+      },
+    });
+    typeAt(field, field.value, slug.length + 5);
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await settle();
+    expect(mentions.channels.search).not.toHaveBeenCalled();
+  },
+);
 test("stale signed matches disappear on term or permission changes; archives belong only to members", async () => {
   const mentions = channelSource();
   mentions.channels.archives = true;
