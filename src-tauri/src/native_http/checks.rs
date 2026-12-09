@@ -355,6 +355,7 @@ async fn check_wire(
 
     let h2 = format!("https://127.0.0.1:{http2}");
     assert_eq!(expect_ok(&client, &h2, "warm").await?, Version::HTTP_2);
+    crate::realtime::checks::resume(&client, &h2).await?;
     let (one, two) = tokio::try_join!(
         expect_ok(&client, &h2, "one"),
         expect_ok(&client, &h2, "two")
@@ -368,8 +369,10 @@ async fn check_wire(
 async fn wire() -> CheckResult {
     let pem = std::fs::read(std::env::var("UMMKA_HTTP_TEST_CA")?)?;
     let ca = reqwest::Certificate::from_pem(&pem)?;
-    let http =
-        || NativeHttp::from_builder(reqwest::Client::builder().tls_certs_merge([ca.clone()]));
+    let http = || {
+        let ca = ca.clone();
+        NativeHttp::with_policy(move |builder| builder.tls_certs_merge([ca.clone()]))
+    };
     check_wire(
         http()?,
         |base| RestConnection::with_client(base, http),

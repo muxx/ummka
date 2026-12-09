@@ -136,7 +136,7 @@ fn open_transport(base: &str) -> Result<RestConnection, TransportError> {
         let path = std::env::var_os("UMMKA_HTTP_TEST_CA").ok_or(TransportError::Network)?;
         let pem = std::fs::read(path).map_err(|_| TransportError::Network)?;
         let ca = reqwest::Certificate::from_pem(&pem).map_err(|_| TransportError::Network)?;
-        NativeHttp::from_builder(reqwest::Client::builder().tls_certs_merge([ca]))
+        NativeHttp::with_policy(move |builder| builder.tls_certs_merge([ca.clone()]))
     })
 }
 

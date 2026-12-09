@@ -292,20 +292,23 @@ export async function startFixture(
 
   let sessions = 0;
   const paths: string[] = [];
-  const blocked: http2.Http2Stream[] = [];
-  const h2 = http2.createSecureServer(certs.trusted);
+  const blocked: http2.Http2ServerResponse[] = [];
+  const h2 = http2.createSecureServer({ ...certs.trusted, allowHTTP1: true });
+  h2.on("upgrade", (request, socket) => eventStream.upgrade(request, socket));
   h2.on("session", () => {
     sessions++;
   });
-  h2.on("stream", (stream, headers) => {
-    const path = String(headers[":path"]);
+  h2.on("request", (req, res) => {
+    const path = req.url;
     observe("http2", path);
     paths.push(path);
-    if (path === "/warm") stream.end("OK");
-    else {
-      blocked.push(stream);
+    if (path === "/warm") res.end("OK");
+    else if (path === "/one" || path === "/two") {
+      blocked.push(res);
       if (blocked.length === 2)
         for (const pending of blocked) pending.end("OK");
+    } else {
+      res.writeHead(400).end();
     }
   });
 

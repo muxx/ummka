@@ -131,7 +131,7 @@ async fn check_deletion(cached: bool, removed: &str, expected: Result<(), CardIm
     writer.apply_channel_page(load, &initial).unwrap();
 
     let connection = RestConnection::with_client(base, || {
-        NativeHttp::from_builder(reqwest::Client::builder().no_proxy().tls_certs_only([]))
+        NativeHttp::with_policy(move |builder| builder.no_proxy().tls_certs_only([]))
     })
     .unwrap();
     let window = Arc::new(CardImageWindow {
