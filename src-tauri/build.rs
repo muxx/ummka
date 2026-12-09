@@ -117,6 +117,7 @@ fn main() {
         "mac_can_play_notification_audio",
         "desktop_has_other_login",
         "linux_notifications_available",
+        "linux_notification_audio_allowed",
         "post_linux_notification",
         "clear_linux_notifications",
         "delivered_linux_posts",

@@ -114,6 +114,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             #[cfg(target_os = "linux")]
             rest_ipc::linux_notifications::linux_notifications_available,
             #[cfg(target_os = "linux")]
+            rest_ipc::linux_notifications::linux_notification_audio_allowed,
+            #[cfg(target_os = "linux")]
             rest_ipc::linux_notifications::post_linux_notification,
             #[cfg(target_os = "linux")]
             rest_ipc::linux_notifications::clear_linux_notifications,

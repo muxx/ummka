@@ -1,3 +1,4 @@
+mod audio;
 mod receipts;
 use super::notification::{ClearFilter, PostNotice, bundled_sound, signed_owner};
 use crate::sessions::Account;
@@ -452,6 +453,13 @@ async fn with_center<R: Runtime, T: Send + 'static>(
     result
         .await
         .map_err(|_| "notification_service_unavailable")?
+}
+
+#[tauri::command]
+pub(crate) async fn linux_notification_audio_allowed<R: Runtime>(app: AppHandle<R>) -> bool {
+    with_center(&app, |center| center.app_audio_allowed())
+        .await
+        .unwrap_or(false)
 }
 
 #[tauri::command]

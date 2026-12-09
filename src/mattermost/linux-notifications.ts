@@ -5,8 +5,7 @@ import type { DesktopNotificationPlatform } from "./desktop-notifications.ts";
 export const linuxNotificationCenter: DesktopNotificationPlatform = {
   ...desktopNotificationAccounts,
   authorize: () => invoke("linux_notifications_available"),
-  // The desktop notification service owns sound and Do Not Disturb.
-  canPlayAudio: async () => false,
+  canPlayAudio: () => invoke<boolean>("linux_notification_audio_allowed"),
   badgesEnabled: async () => false,
   setBadgeLabel: async () => {},
   post: (rid, notice) => invoke("post_linux_notification", { rid, notice }),

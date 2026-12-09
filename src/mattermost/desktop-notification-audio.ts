@@ -1,7 +1,5 @@
-import {
-  createNotificationSoundPreview,
-  notificationSounds,
-} from "../channels/notification-sounds.ts";
+import { createNotificationSoundPreview } from "../channels/notification-sound-preview.ts";
+import { notificationSounds } from "../channels/notification-sounds.ts";
 
 /** All accounts in one desktop client share Mattermost Desktop's three-second sound interval. */
 export function desktopNotificationAudio() {

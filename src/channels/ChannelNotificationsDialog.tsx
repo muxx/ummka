@@ -13,7 +13,7 @@ import { ChannelNotificationFields } from "./ChannelNotificationFields.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { notificationCopy } from "./channel-notification-copy.ts";
 import { ChannelNotificationForm } from "./channel-notification-form.ts";
-import { createNotificationSoundPreview } from "./notification-sounds.ts";
+import { createNotificationSoundPreview } from "./notification-sound-preview.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./channel-notifications-dialog.css";
