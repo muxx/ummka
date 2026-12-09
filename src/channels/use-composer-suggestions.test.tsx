@@ -1140,6 +1140,34 @@ test.each(["", "-"])(
     );
   },
 );
+test("consuming retained punctuation can start a slug edit, while a surviving dash stays a separator", async () => {
+  const mentions = channelSource();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  const slug = "~design-review";
+  typeAt(field, "~диз-- next steps", 4);
+  fireEvent.keyDown(field, { key: "Enter" });
+  fireEvent.change(field, {
+    target: {
+      value: slug + "- next steps",
+      selectionStart: slug.length,
+      selectionEnd: slug.length,
+    },
+  });
+  typeAt(field, field.value, slug.length + 1);
+  expect(field.getAttribute("aria-describedby")).toBeNull();
+  expect(screen.queryByRole("listbox")).toBeNull();
+  typeAt(field, "~диз,", 4);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe(slug + ",");
+  typeAt(field, slug + "-ops");
+  await waitFor(() =>
+    expect(mentions.channels.search.mock.lastCall?.[1]).toBe(
+      "design-review-ops",
+    ),
+  );
+});
 test("stale signed matches disappear on term or permission changes; archives belong only to members", async () => {
   const mentions = channelSource();
   mentions.channels.archives = true;
