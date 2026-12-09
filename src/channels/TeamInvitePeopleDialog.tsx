@@ -31,7 +31,10 @@ import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import { SearchMark } from "./SearchMark.tsx";
 import { teamInviteCopy } from "./TeamInviteLinkDialog.tsx";
-import { pendingTeamInvites } from "./team-invite-additions.ts";
+import {
+  accountTeamInvites,
+  pendingTeamInvites,
+} from "./team-invite-additions.ts";
 import { teamInviteEmailCopy } from "./team-invite-email-copy.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
@@ -153,12 +156,12 @@ export function TeamInvitePeopleDialog({
   const [mailResults, setMailResults] = useState(
     () => new Map<string, MailOutcome>(),
   );
-  const [emailPolicy, setEmailPolicy] = useState(confirmedEmailPolicy);
-  if (confirmedEmailPolicy && confirmedEmailPolicy !== emailPolicy)
-    setEmailPolicy(confirmedEmailPolicy);
-  const [disabledEmailPolicy, setDisabledEmailPolicy] = useState<
-    object | undefined | null
-  >(null);
+  const accountInvites = accountTeamInvites(account.lifetime);
+  const emailPolicy = confirmedEmailPolicy ?? accountInvites.emailPolicy;
+  const { disabledEmailPolicy } = accountInvites;
+  useLayoutEffect(() => {
+    if (confirmedEmailPolicy) accountInvites.emailPolicy = confirmedEmailPolicy;
+  }, [accountInvites, confirmedEmailPolicy]);
   const [confirmingResend, setConfirmingResend] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -429,7 +432,11 @@ export function TeamInvitePeopleDialog({
         if (delivery.status === "fulfilled" && delivery.value) {
           const result = delivery.value;
           if (result.kind === "unauthorized") sessionIssue("unauthorized");
-          if (result.kind === "disabled") setDisabledEmailPolicy(emailPolicy);
+          if (
+            result.kind === "disabled" &&
+            accountInvites.emailPolicy === emailPolicy
+          )
+            accountInvites.disabledEmailPolicy = emailPolicy;
           if (result.kind === "results") {
             for (const [email, outcome] of result.results)
               recordMail(email, outcome);

@@ -31,6 +31,7 @@ const mark = channelProfile({
 
 function show() {
   const lifetime = new AbortController();
+  const initialPolicy = {};
   const account = {
     lifetime: lifetime.signal,
     readTeamInviteLink: vi.fn<WorkspaceConnection["readTeamInviteLink"]>(),
@@ -55,7 +56,7 @@ function show() {
     open(team = teamId, showLink = false, mail = false) {
       let online = true;
       let emailAllowed = mail;
-      let confirmedEmailPolicy: object | undefined = {};
+      let confirmedEmailPolicy: object | undefined = initialPolicy;
       const picker = () => (
         <TeamInvitePeopleDialog
           account={account}
@@ -858,6 +859,29 @@ test.each(["before", "after"])(
     expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
   },
 );
+
+test("a disabled email setting stays blocked when the picker is reopened", async () => {
+  const { open, account } = show();
+  account.inviteTeamEmails.mockResolvedValueOnce({ kind: "disabled" });
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "lin@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  await dialog.findByText("Couldn’t send");
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+
+  const reopened = open(otherTeam, false, true);
+  fireEvent.change(reopened.getByRole("searchbox"), {
+    target: { value: "lin@example.test" },
+  });
+  expect(reopened.queryByRole("checkbox", { name: /lin@example/ })).toBeNull();
+  reopened.setEmailPolicy(true, {});
+  expect(
+    reopened.getByRole("checkbox", { name: /lin@example.*Email invitation/ }),
+  ).toBeTruthy();
+  expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
+});
 
 test("checking membership never restores a candidate cleared by team policy", async () => {
   const { open, account } = show();
