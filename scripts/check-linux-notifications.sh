@@ -20,3 +20,16 @@ check quitting_cancels_the_probe_before_withdrawing_a_delivered_card gjs scripts
 check quitting_during_withdrawal_spends_one_budget_and_preserves_receipts gjs scripts/check-linux-notification-stall.js
 check signout_withdraws_while_the_notification_service_withholds_capabilities gjs scripts/check-linux-notification-stall.js probe
 check read_withdrawal_routes_the_click_that_preceded_its_reply gjs scripts/check-linux-notification-stall.js click
+
+# A marker distinguishes a real bus activation from an ordinary missing owner.
+activation_dir=$(mktemp -d)
+trap 'rm -rf "$activation_dir"' EXIT
+export XDG_DATA_HOME="$activation_dir"
+export UMMKA_ACTIVATION_MARKER="$activation_dir/activated"
+mkdir -p "$activation_dir/dbus-1/services"
+cat > "$activation_dir/dbus-1/services/org.freedesktop.Notifications.service" <<SERVICE
+[D-BUS Service]
+Name=org.freedesktop.Notifications
+Exec=/usr/bin/touch "$UMMKA_ACTIVATION_MARKER"
+SERVICE
+check worker_withdraws_from_the_previous_owner_without_activating_a_replacement gjs scripts/check-linux-notification-stall.js release

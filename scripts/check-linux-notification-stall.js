@@ -10,6 +10,7 @@ const xml = `<node><interface name="${name}">
   </method>
   <method name="CloseNotification"><arg type="u" direction="in"/></method>
 </interface></node>`;
+const releaseOnDelivery = ARGV[0] === "release";
 const clickOnClose = ARGV[0] === "click";
 const stallProbe = ARGV[0] === "probe";
 let card = 0;
@@ -29,6 +30,21 @@ const daemon = Gio.DBusExportedObject.wrapJSObject(xml, {
     "1.2",
   ],
   Notify() {
+    if (releaseOnDelivery) {
+      daemon
+        .get_connection()
+        .call_sync(
+          "org.freedesktop.DBus",
+          "/org/freedesktop/DBus",
+          "org.freedesktop.DBus",
+          "ReleaseName",
+          new GLib.Variant("(s)", [name]),
+          null,
+          0,
+          1000,
+          null,
+        );
+    }
     card = 10;
     return card;
   },
@@ -47,7 +63,7 @@ const daemon = Gio.DBusExportedObject.wrapJSObject(xml, {
           new GLib.Variant("(us)", [id, value]),
         );
       }
-    } else if (!stallProbe) {
+    } else if (!stallProbe && !releaseOnDelivery) {
       waiting = true;
       return;
     }

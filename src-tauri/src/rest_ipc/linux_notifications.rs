@@ -134,22 +134,32 @@ impl DesktopService {
             .map_err(|_| "notification_service_unavailable")
     }
 
+    fn bus_request(
+        &self,
+        method: &str,
+        params: glib::Variant,
+        reply: &str,
+    ) -> Result<glib::Variant> {
+        self.bus
+            .call_sync(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                method,
+                Some(&params),
+                Some(glib::VariantTy::new(reply).expect("static D-Bus type")),
+                gio::DBusCallFlags::NO_AUTO_START,
+                PROBE_TIMEOUT_MS,
+                Some(&self.probes),
+            )
+            .map_err(|_| "notification_service_unavailable")
+    }
+
     fn server(&self) -> Result<String> {
-        let proxy = gio::DBusProxy::new_sync(
-            &self.bus,
-            gio::DBusProxyFlags::DO_NOT_LOAD_PROPERTIES
-                | gio::DBusProxyFlags::DO_NOT_CONNECT_SIGNALS,
-            None,
-            Some(SERVICE),
-            PATH,
-            SERVICE,
-            Some(&self.probes),
-        )
-        .map_err(|_| "notification_service_unavailable")?;
-        proxy
-            .name_owner()
-            .map(|name| name.to_string())
-            .ok_or("notification_service_unavailable")
+        self.bus_request("GetNameOwner", (SERVICE,).to_variant(), "(s)")?
+            .get::<(String,)>()
+            .map(|(owner,)| owner)
+            .ok_or("invalid_notification_reply")
     }
 
     fn capabilities(&self, owner: &str) -> Result<Vec<String>> {
@@ -160,6 +170,8 @@ impl DesktopService {
     }
 
     fn available(&self) -> Result<bool> {
+        // Activation belongs to preflight, outside the ordered card worker.
+        self.bus_request("StartServiceByName", (SERVICE, 0u32).to_variant(), "(u)")?;
         let owner = self.server()?;
         Ok(self.banners_allowed(&owner)?
             && self
@@ -703,6 +715,39 @@ mod service_tests {
             body: "Test post".into(),
             sound: None,
         }
+    }
+
+    #[test]
+    #[ignore = "runs with a name-releasing service and an activation marker on a private bus"]
+    fn worker_withdraws_from_the_previous_owner_without_activating_a_replacement() {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let mut center = Center {
+            signals: mpsc::channel().1,
+            receipts: Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap(),
+            service: DesktopService {
+                bus,
+                probes: gio::Cancellable::new(),
+            },
+            deliveries: Deliveries::default(),
+            cards: BTreeMap::new(),
+            resources: PathBuf::new(),
+        };
+        let account = Account::new("https://south.example", "eeeeeeeeeeeeeeeeeeeeeeeeee").unwrap();
+        assert!(center.service.available().unwrap());
+        assert!(center.post(account.clone(), notice()).unwrap());
+        assert!(center.post(account.clone(), notice()).is_err());
+        let filter = serde_json::from_value(
+            json!({"server":account.installation(), "user":account.user_id()}),
+        )
+        .unwrap();
+        center.clear(&filter).unwrap();
+        assert!(center.receipts.pending().unwrap().is_empty());
+        let marker = PathBuf::from(std::env::var_os("UMMKA_ACTIVATION_MARKER").unwrap());
+        assert!(!marker.exists(), "delivery tried to start another daemon");
+        // Verify that the bus really has an activatable replacement.
+        assert!(center.service.available().is_err());
+        assert!(marker.is_file());
     }
 
     #[test]
