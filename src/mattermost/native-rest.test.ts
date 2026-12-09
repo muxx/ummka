@@ -2760,6 +2760,7 @@ test("opens a native account by installation and user ID", async () => {
     "readSyncedDrafts",
     "readTeamDirectory",
     "readTeamImage",
+    "readTeamInviteLink",
     "readTeamMemberDirectory",
     "readTeamMemberState",
     "readTeamSidebar",
@@ -6219,6 +6220,56 @@ test.each([true, false])(
     }
   },
 );
+
+test("the signed team invite link keeps the account installation prefix and rereads the current code", async () => {
+  const teamId = "t".repeat(26);
+  const inviteId = "i".repeat(26);
+  const team = { id: teamId, deleteAt: 0, inviteId };
+  const installation = "https://chat.example.test/install";
+  ipc.mockResolvedValueOnce(45);
+  const account = await openAccountRestConnection(installation, "u".repeat(26));
+  const read = vi
+    .spyOn(TeamsApi.prototype, "getTeam")
+    .mockResolvedValueOnce(team)
+    .mockResolvedValueOnce({ ...team, inviteId: "" })
+    .mockResolvedValueOnce({ ...team, groupConstrained: true })
+    .mockResolvedValueOnce({ ...team, deleteAt: 90 })
+    .mockResolvedValueOnce({ ...team, id: "z".repeat(26) })
+    .mockResolvedValueOnce({ ...team, inviteId: "invalid/code" });
+  try {
+    await expect(account.readTeamInviteLink(teamId)).resolves.toBe(
+      `${installation}/signup_user_complete/?id=${inviteId}`,
+    );
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await expect(account.readTeamInviteLink(teamId)).resolves.toBeNull();
+    }
+    await expect(account.readTeamInviteLink(teamId)).rejects.toThrow(
+      "Unexpected Mattermost team invite response.",
+    );
+    await expect(account.readTeamInviteLink(teamId)).rejects.toThrow(
+      "Invalid Mattermost team invite code.",
+    );
+    expect(read).toHaveBeenCalledTimes(6);
+    for (const [request, options] of read.mock.calls) {
+      expect(request).toEqual({ teamId });
+      expect(options).toEqual({ signal: expect.any(AbortSignal) });
+    }
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+      "open_rest_connection",
+    ]);
+    let respond!: (result: typeof team) => void;
+    read.mockReturnValueOnce(new Promise((resolve) => (respond = resolve)));
+    const caller = new AbortController();
+    const reason = new Error("The team menu closed");
+    const request = account.readTeamInviteLink(teamId, caller.signal);
+    caller.abort(reason);
+    respond(team);
+    await expect(request).rejects.toBe(reason);
+  } finally {
+    read.mockRestore();
+    await account.close();
+  }
+});
 
 test("closing an account aborts a pending private roster before the next request", async () => {
   ipc.mockResolvedValueOnce(45);

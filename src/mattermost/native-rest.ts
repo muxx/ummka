@@ -322,6 +322,7 @@ import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
+import { readTeamInviteLink } from "./team-invite-link.ts";
 import {
   readTeamMemberDirectory,
   type TeamMemberQuery,
@@ -3186,6 +3187,12 @@ export async function openAccountRestConnection(
     readTeamImage(team: TeamImageIdentity, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) => readTeamImage(config, team, active),
+        signal,
+      );
+    },
+    readTeamInviteLink(teamId: string, signal?: AbortSignal) {
+      return runAccountRequest(
+        (active) => readTeamInviteLink(config, teamId, active),
         signal,
       );
     },
