@@ -518,6 +518,59 @@ test.each([
   },
 );
 
+test("keeps a missing removal check available after a failed page and refreshes after a hidden read", async () => {
+  const { api, change, check } = management({ roles: false });
+  const { read, open } = show(false, api);
+  const target = { profile: vera, role: member };
+  const other = { profile: lin, role: member };
+  let endPage!: (error: ResponseError) => void;
+  read
+    .mockResolvedValueOnce({ members: [target, other], nextPage: 1 })
+    .mockResolvedValueOnce({ members: [other], nextPage: 1 })
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        endPage = reject;
+      }),
+    )
+    .mockResolvedValueOnce({ members: [target, other], nextPage: null });
+  change.mockResolvedValueOnce({ kind: "unconfirmed" });
+  check.mockResolvedValue({ kind: "hidden" });
+  const list = open();
+  fireEvent.click(
+    await list.findByRole("button", { name: "Actions for Vera" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove from team" }));
+  const removal = within(
+    screen.getByRole("dialog", { name: "Remove from team?" }),
+  );
+  fireEvent.click(removal.getByRole("button", { name: "Remove" }));
+  fireEvent.click(await removal.findByRole("button", { name: "Check" }));
+  const pending = await list.findByRole("button", { name: "Check actions" });
+  fireEvent.click(list.getByRole("button", { name: "Show more" }));
+  expect(list.getByRole("button", { name: "Check actions" })).toBe(pending);
+  endPage(new ResponseError(new Response(null, { status: 503 })));
+  await list.findByRole("button", { name: "Try again" });
+  expect(list.getByRole("button", { name: "Check actions" })).toBe(pending);
+  pending.focus();
+  fireEvent.click(pending);
+  await list.findByText("Unconfirmed: 1.");
+  const action = await list.findByRole("button", { name: "Actions for Vera" });
+  expect(list.queryByRole("button", { name: "Check actions" })).toBeNull();
+  expect(document.activeElement).toBe(
+    list.getByRole("heading", { name: "Team members" }),
+  );
+  fireEvent.click(action);
+  expect(screen.getByRole("button", { name: "Check" })).toBeTruthy();
+  expect(change).toHaveBeenCalledOnce();
+  expect(check).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls.map(([, query]) => query)).toEqual([
+    { kind: "page", page: 0 },
+    { kind: "page", page: 0 },
+    { kind: "page", page: 1 },
+    { kind: "page", page: 0 },
+  ]);
+});
+
 test("blocks changed role actions until a reappearing member is refreshed", async () => {
   const { api, change, check } = management();
   const { read, open } = show(false, api);

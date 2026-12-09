@@ -254,8 +254,7 @@ export function TeamMembersDialog({
       rosterMember && !denied ? management : undefined,
     );
   const recovery = selectedId ? management?.checks.get(selectedId) : undefined;
-  const mayCheckMissing =
-    !denied && (reading.state.status === "ready" || reading.rechecking);
+  const mayCheckMissing = !denied && reading.state.pages.length > 0;
   const listedIds = new Set(rows.map(memberId));
   const missingChecks =
     mayCheckMissing && management
@@ -321,8 +320,8 @@ export function TeamMembersDialog({
         const ids = confirmed.map(([id]) => id);
         setPending((current) => new Set([...current, ...ids]));
         for (const id of ids) management.checks.delete(id);
-        reading.refresh();
       }
+      reading.refresh();
       const applied = confirmed.filter(([id]) => resolved.get(id)).length;
       setFeedback(
         memberText.checked(
