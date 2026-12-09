@@ -1,9 +1,6 @@
 export interface PatchTeamRequest {
     displayName?: string;
     description?: string;
-    companyName?: string;
-    inviteId?: string;
-    allowOpenInvite?: boolean;
 }
 export declare function instanceOfPatchTeamRequest(value: object): value is PatchTeamRequest;
 export declare function PatchTeamRequestFromJSON(json: any): PatchTeamRequest;

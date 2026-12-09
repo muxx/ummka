@@ -11,9 +11,6 @@ export function PatchTeamRequestFromJSONTyped(json, ignoreDiscriminator) {
     return {
         'displayName': json['display_name'] == null ? undefined : json['display_name'],
         'description': json['description'] == null ? undefined : json['description'],
-        'companyName': json['company_name'] == null ? undefined : json['company_name'],
-        'inviteId': json['invite_id'] == null ? undefined : json['invite_id'],
-        'allowOpenInvite': json['allow_open_invite'] == null ? undefined : json['allow_open_invite'],
     };
 }
 export function PatchTeamRequestToJSON(json) {
@@ -26,8 +23,5 @@ export function PatchTeamRequestToJSONTyped(value, ignoreDiscriminator = false) 
     return {
         'display_name': value['displayName'],
         'description': value['description'],
-        'company_name': value['companyName'],
-        'invite_id': value['inviteId'],
-        'allow_open_invite': value['allowOpenInvite'],
     };
 }

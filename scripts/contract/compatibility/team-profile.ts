@@ -64,6 +64,10 @@ export async function checkTeamProfile(
       memberTeams.patchTeam(request(displayName)),
       status(403),
     );
+    await assert.rejects(
+      teams.patchTeam({ ...request(displayName), teamId: "z".repeat(26) }),
+      status(404),
+    );
     await setPermissions([...baseline, "manage_team"]);
 
     const renamed = await memberTeams.patchTeamRaw(request(displayName));

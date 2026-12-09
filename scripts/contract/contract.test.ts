@@ -135,6 +135,7 @@ import {
   correctTeamMemberRequest,
   correctTeamMemberSchemeRolesRequest,
 } from "./team-member-correction.ts";
+import { correctTeamProfile } from "./team-profile-correction.ts";
 import {
   correctThreadListModel,
   correctThreadListQuery,
@@ -1535,6 +1536,33 @@ test("the guest invitation contract describes the request, receipt, and refusals
   );
 });
 
+test("the team profile request limits writes to the display name and description", () => {
+  const operation = at(contract, [
+    "paths",
+    "/api/v4/teams/{team_id}/patch",
+    "put",
+  ]);
+  const schema = at(operation, [
+    "requestBody",
+    "content",
+    "application/json",
+    "schema",
+  ]);
+  assert.equal(at(schema, ["additionalProperties"]), false);
+  assert.equal(at(schema, ["minProperties"]), 1);
+  assert.deepEqual(
+    Object.keys(object(at(schema, ["properties"]), "team profile")).sort(),
+    ["description", "display_name"],
+  );
+  assert.equal(at(schema, ["properties", "display_name", "maxLength"]), 64);
+  assert.deepEqual(at(operation, ["responses", "404"]), {
+    $ref: "#/components/responses/NotFound",
+  });
+  assert.deepEqual(at(operation, ["responses", "500"]), {
+    $ref: "#/components/responses/InternalServerError",
+  });
+});
+
 test("retains the catalog operations, security and transitive models", () => {
   for (const { file, path, method } of catalog) {
     const key = [path, method.toLowerCase()];
@@ -1629,6 +1657,8 @@ test("retains the catalog operations, security and transitive models", () => {
         source,
         object(at(read("status-12.1.0.yaml"), key), path),
       );
+    if (source.operationId === "PatchTeam")
+      expected = correctTeamProfile(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddTeamMember")
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "InviteUsersToTeam")
