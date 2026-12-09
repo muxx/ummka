@@ -156,61 +156,67 @@ test("releases a denied signed channel membership read before returning its stat
   });
 });
 
-test("cancelling an in-flight membership read keeps the caller's response body available", async () => {
-  const channelId = "c".repeat(26);
-  const userId = "b".repeat(26);
-  let finish!: (chunk: ArrayBuffer) => void;
-  const bodyRead = new Promise<ArrayBuffer>((resolve) => {
-    finish = resolve;
-  });
-  ipc.mockImplementation(async (command) => {
-    switch (command) {
-      case "open_rest_connection":
-        return 9;
-      case "prepare_rest_request":
-        return 27;
-      case "send_rest_request":
-        return { status: 200, headers: [], hasBody: true };
-      case "read_rest_body":
-        return bodyRead;
-      case "cancel_rest_request":
-      case "close_rest_connection":
-        return;
-      default:
-        throw Error(command);
-    }
-  });
-  const account = await openAccountRestConnection(
-    "https://chat.example.test/team",
-    "a".repeat(26),
-  );
-  const caller = new AbortController();
-  const reason = new ResponseError(
-    new Response("caller response", { status: 403 }),
-  );
-  const pending = account
-    .readChannelMemberState({ channelId, userId }, caller.signal)
-    .catch((error: unknown) => error);
-  try {
-    await vi.waitFor(() =>
-      expect(ipc).toHaveBeenCalledWith(
-        "read_rest_body",
-        expect.objectContaining({ connection: 9, exchange: 27 }),
-      ),
-    );
-    caller.abort(reason);
-    expect(await pending).toBe(reason);
-    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
-      connection: 9,
-      exchange: 27,
+test.each(["membership", "invite link"] as const)(
+  "cancelling an in-flight %s read keeps the caller's response body available",
+  async (kind) => {
+    const channelId = "c".repeat(26);
+    const userId = "b".repeat(26);
+    const teamId = "t".repeat(26);
+    let finish!: (chunk: ArrayBuffer) => void;
+    const bodyRead = new Promise<ArrayBuffer>((resolve) => {
+      finish = resolve;
     });
-    await expect(reason.response.text()).resolves.toBe("caller response");
-  } finally {
-    finish(new ArrayBuffer(0));
-    await pending;
-    await account.close();
-  }
-});
+    ipc.mockImplementation(async (command) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 9;
+        case "prepare_rest_request":
+          return 27;
+        case "send_rest_request":
+          return { status: 200, headers: [], hasBody: true };
+        case "read_rest_body":
+          return bodyRead;
+        case "cancel_rest_request":
+        case "close_rest_connection":
+          return;
+        default:
+          throw Error(command);
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/team",
+      "a".repeat(26),
+    );
+    const caller = new AbortController();
+    const reason = new ResponseError(
+      new Response("caller response", { status: 403 }),
+    );
+    const read =
+      kind === "membership"
+        ? account.readChannelMemberState({ channelId, userId }, caller.signal)
+        : account.readTeamInviteLink(teamId, caller.signal);
+    const pending = read.catch((error: unknown) => error);
+    try {
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith(
+          "read_rest_body",
+          expect.objectContaining({ connection: 9, exchange: 27 }),
+        ),
+      );
+      caller.abort(reason);
+      expect(await pending).toBe(reason);
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: 9,
+        exchange: 27,
+      });
+      await expect(reason.response.text()).resolves.toBe("caller response");
+    } finally {
+      finish(new ArrayBuffer(0));
+      await pending;
+      await account.close();
+    }
+  },
+);
 
 test("settled channel member reads and writes release their abort listeners on older WebViews", async () => {
   const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
@@ -6267,6 +6273,50 @@ test("the signed team invite link keeps the account installation prefix and rere
     await expect(request).rejects.toBe(reason);
   } finally {
     read.mockRestore();
+    await account.close();
+  }
+});
+
+test("the signed team invite read awaits native cleanup before rejecting an HTTP refusal", async () => {
+  let confirmCancellation!: () => void;
+  const cancelled = new Promise<void>((complete) => {
+    confirmCancellation = complete;
+  });
+  const rejection = vi.fn((error: unknown) => error);
+  ipc.mockImplementation(async (command) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 9;
+      case "prepare_rest_request":
+        return 27;
+      case "send_rest_request":
+        return { status: 403, headers: [], hasBody: true };
+      case "cancel_rest_request":
+        return cancelled;
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error(command);
+    }
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/team",
+    "a".repeat(26),
+  );
+  const response = account.readTeamInviteLink("t".repeat(26)).catch(rejection);
+  try {
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: 9,
+        exchange: 27,
+      }),
+    );
+    expect(rejection).not.toHaveBeenCalled();
+    confirmCancellation();
+    expect(await response).toMatchObject({ response: { status: 403 } });
+  } finally {
+    confirmCancellation();
+    await response;
     await account.close();
   }
 });

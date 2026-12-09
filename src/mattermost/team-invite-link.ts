@@ -38,7 +38,8 @@ export async function readTeamInviteLink(
     link.searchParams.set("id", inviteId);
     return link.href;
   } catch (error) {
-    if (error instanceof ResponseError) void releaseErrorBody(error);
+    if (error instanceof ResponseError && error !== signal.reason)
+      await releaseErrorBody(error);
     signal.throwIfAborted();
     throw error;
   }
