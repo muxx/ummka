@@ -3237,9 +3237,11 @@ test("going back from an empty pins list restores details above an addressed sea
   fireEvent.click(screen.getByRole("button", { name: "Back to channel info" }));
   const pins = await screen.findByRole("button", { name: "Pinned messages" });
   expect(document.activeElement).toBe(pins);
+  // The pane is mounted before its SQLite reply window finishes loading.
+  account.readThreadPage.mockReturnValue(new Promise(() => {}));
   fireEvent.keyDown(window, { key: "Escape" });
   const thread = await screen.findByRole("complementary", { name: "Thread" });
-  expect(within(thread).getByText(reply.message)).toBeTruthy();
+  expect(await within(thread).findByText(reply.message)).toBeTruthy();
 });
 
 test("a refused pins list still returns to its source row", async () => {
