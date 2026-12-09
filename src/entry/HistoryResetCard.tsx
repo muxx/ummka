@@ -58,9 +58,11 @@ export function HistoryResetCard({
     return (
       <>
         <h1 className="entry-ordinary-title">{text.signed}</h1>
-        <p>
-          {text.account} <bdi>@{signedInUsername}</bdi>.
-        </p>
+        {signedInUsername && (
+          <p>
+            {text.account} <bdi>@{signedInUsername}</bdi>.
+          </p>
+        )}
         {warning && (
           <p id={warningId} className="entry-error" role="alert">
             {warning}

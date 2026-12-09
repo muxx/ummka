@@ -60,6 +60,11 @@ export async function handleAuth(
     }
     response.end(
       JSON.stringify({
+        ...(auth === "Bearer fixture-grant-reset-stale" && {
+          username: visits.includes("me-reset-confirm")
+            ? "renamed"
+            : "original",
+        }),
         id:
           auth === "Bearer fixture-grant-peer-admitted"
             ? "b".repeat(26)

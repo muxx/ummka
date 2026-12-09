@@ -140,7 +140,7 @@ export function SignInMethods({
   const [waiting, setWaiting] = useState<Provider | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [reset, setReset] = useState<ResetPrompt>();
-  const [superseded, setSuperseded] = useState<string>();
+  const [superseded, setSuperseded] = useState<{ username: string | null }>();
   const [message, setMessage] = useState("");
   const [cancelled, setCancelled] = useState<{
     provider: Method;
@@ -232,7 +232,7 @@ export function SignInMethods({
         });
       } else if (result.status === "superseded") {
         if (!result.revocation_confirmed) setMessage(labels.resetRevoke);
-        if (result.same_user) setSuperseded(prompt.username);
+        if (result.same_user) setSuperseded({ username: result.username });
       } else if (
         result.status === "cancelled" &&
         !confirm &&
@@ -455,7 +455,7 @@ export function SignInMethods({
           key={reset?.rid ?? "superseded"}
           language={language}
           prompt={reset}
-          signedInUsername={superseded}
+          signedInUsername={superseded?.username ?? undefined}
           warning={message}
           busy={cancelling}
           onDecide={decide}

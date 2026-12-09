@@ -504,13 +504,14 @@ test.each([true, false])(
     resolve.mockResolvedValue({
       status: "superseded",
       same_user: true,
+      username: "anna.north",
       revocation_confirmed: revoked,
     });
     await openReset();
     fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
     const next = await screen.findByRole("button", { name: "Continue" });
     expect(screen.getByText(/You can continue as/).textContent).toBe(
-      "You can continue as @anna.",
+      "You can continue as @anna.north.",
     );
     expect(document.activeElement).toBe(next);
     if (revoked) expect(screen.queryByRole("alert")).toBeNull();
@@ -525,10 +526,28 @@ test.each([true, false])(
   },
 );
 
+test("can continue without a username when the server confirms only the account ID", async () => {
+  resolve.mockResolvedValue({
+    status: "superseded",
+    same_user: true,
+    username: null,
+    revocation_confirmed: true,
+  });
+  await openReset();
+  fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
+  const next = await screen.findByRole("button", { name: "Continue" });
+  expect(screen.queryByText(/You can continue as/)).toBeNull();
+  expect(next.getAttribute("aria-describedby")).toBeNull();
+  expect(document.activeElement).toBe(next);
+  fireEvent.click(next);
+  expect(changed).toHaveBeenCalledExactlyOnceWith();
+});
+
 test("returns to sign-in methods with the logout warning for a different account", async () => {
   resolve.mockResolvedValue({
     status: "superseded",
     same_user: false,
+    username: null,
     revocation_confirmed: false,
   });
   await openReset();

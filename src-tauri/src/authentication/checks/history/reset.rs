@@ -124,6 +124,7 @@ pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckRe
         stale.resolve(&accounts, true).await,
         Ok(Resolution::Superseded {
             same_user: true,
+            username: Some("renamed".into()),
             revocation_confirmed: true
         })
     );
@@ -131,6 +132,7 @@ pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckRe
         unconfirmed.resolve(&accounts, true).await,
         Ok(Resolution::Superseded {
             same_user: true,
+            username: None,
             revocation_confirmed: false
         })
     );

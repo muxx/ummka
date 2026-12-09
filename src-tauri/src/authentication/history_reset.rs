@@ -96,6 +96,7 @@ pub(crate) enum Resolution {
     },
     Superseded {
         same_user: bool,
+        username: Option<String>,
         revocation_confirmed: bool,
     },
     Cancelled,
@@ -206,7 +207,7 @@ impl PendingReset {
 }
 
 impl NativeAuthentication {
-    async fn verify_reset(&self, grant: &LoginGrant) -> Result<(), AuthError> {
+    async fn verify_reset(&self, grant: &mut LoginGrant) -> Result<(), AuthError> {
         let mut request = self.request_at(reqwest::Method::GET, "/api/v4/users/me");
         grant.token.authorize(&mut request);
         let response = self
@@ -216,17 +217,21 @@ impl NativeAuthentication {
         if verified.account != grant.account {
             return Err(AuthError::InvalidResponse);
         }
+        grant.username = verified.username.filter(|name| !name.trim().is_empty());
         Ok(())
     }
     async fn finish_reset(
         &self,
-        grant: LoginGrant,
+        mut grant: LoginGrant,
         generation: [u8; 16],
         decision: Option<AccountSessions>,
     ) -> Result<Resolution, ResetError> {
         use crate::credentials::CredentialError;
         let result = if let Some(sessions) = decision {
-            if !matches!(until_exit(self.verify_reset(&grant)).await, Some(Ok(()))) {
+            if !matches!(
+                until_exit(self.verify_reset(&mut grant)).await,
+                Some(Ok(()))
+            ) {
                 Err(Failure::Verify)
             } else {
                 match publish(&sessions, &grant, LoginHistory::reset(generation)).await {
@@ -257,6 +262,7 @@ impl NativeAuthentication {
         match result {
             Ok(Some(same_user)) => Ok(Resolution::Superseded {
                 same_user,
+                username: grant.username.filter(|_| same_user),
                 revocation_confirmed,
             }),
             Ok(None) if revocation_confirmed => Ok(Resolution::Cancelled),
@@ -289,6 +295,7 @@ pub(crate) async fn resolve_history_reset<R: Runtime>(
                 return match selection {
                     Ok(_) => Ok(Resolution::Superseded {
                         same_user: false,
+                        username: None,
                         revocation_confirmed: true,
                     }),
                     Err(_) => Err(ResetError::Failed {
