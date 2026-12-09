@@ -51,7 +51,9 @@ pub(crate) fn finish_before_exit() {
     HANDOFFS.close();
     if !HANDOFFS.is_empty() {
         tauri::async_runtime::block_on(async {
-            let _ = tokio::time::timeout(super::AUTH_REQUEST_TIMEOUT, HANDOFFS.wait()).await;
+            // A successful login can deliver its token after Quit. Its logout is
+            // a second HTTP request with its own deadline.
+            let _ = tokio::time::timeout(2 * super::AUTH_REQUEST_TIMEOUT, HANDOFFS.wait()).await;
         });
     }
 }

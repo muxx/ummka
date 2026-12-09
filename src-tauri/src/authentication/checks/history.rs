@@ -270,7 +270,8 @@ pub(crate) async fn quit_during_identity(
     let accounts = sessions(&root);
     let browser = BrowserSignIn::new(client.clone(), BrowserProvider::GitLab);
     let callback = "io.github.muxx.ummka.auth://callback?MMAUTHTOKEN=fixture-grant-browser-quitting&MMCSRF=fixture-csrf".to_owned();
-    let pending = tokio::spawn(async move { browser.complete(&accounts, callback).await });
+    let browser_accounts = accounts.clone();
+    let pending = tokio::spawn(async move { browser.complete(&browser_accounts, callback).await });
     let received = reqwest::Request::new(
         reqwest::Method::GET,
         format!("{base}/auth-check/browser-identity-received").parse()?,
@@ -278,13 +279,33 @@ pub(crate) async fn quit_during_identity(
     let response =
         tokio::time::timeout(std::time::Duration::from_secs(8), http.send(received)).await??;
     assert!(response.status().is_success());
-    tokio::time::timeout(
-        std::time::Duration::from_secs(8),
-        tokio::task::spawn_blocking(crate::authentication::history_reset::finish_before_exit),
-    )
-    .await??;
+    let password_client = client.clone();
+    let password = tokio::spawn(async move {
+        password_client
+            .sign_in(&accounts, input("password-quitting"))
+            .await
+    });
+    sign_out::control(&client, base, "late-login", "received").await?;
+    let quitting = tokio::time::Instant::now();
+    let shutdown =
+        tokio::task::spawn_blocking(crate::authentication::history_reset::finish_before_exit);
     assert!(matches!(
-        pending.await?,
+        tokio::time::timeout(Duration::from_secs(8), pending).await??,
+        Err(SignInError::Authentication(AuthError::Transport(
+            TransportError::SessionUnavailable
+        )))
+    ));
+    // Both HTTP legs complete within their individual timeouts. Together they
+    // span the first deadline, when a single shared timeout used to terminate Quit.
+    tokio::time::sleep_until(quitting + AUTH_REQUEST_TIMEOUT / 2).await;
+    sign_out::control(&client, base, "late-login", "release").await?;
+    sign_out::control(&client, base, "password-quitting", "received").await?;
+    tokio::time::sleep_until(quitting + AUTH_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+    assert!(!shutdown.is_finished(), "Quit abandoned the pending logout");
+    sign_out::control(&client, base, "password-quitting", "release").await?;
+    tokio::time::timeout(Duration::from_secs(8), shutdown).await??;
+    assert!(matches!(
+        password.await?,
         Err(SignInError::Authentication(AuthError::Transport(
             TransportError::SessionUnavailable
         )))
