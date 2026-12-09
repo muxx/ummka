@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -68,6 +69,23 @@ function show() {
 }
 
 afterEach(cleanup);
+
+test("keeps displayed results without restarting the same signed search", async () => {
+  vi.useFakeTimers();
+  try {
+    const { open, account } = show();
+    const dialog = open();
+    fireEvent.change(dialog.getByRole("searchbox"), {
+      target: { value: "anna" },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(dialog.getByRole("checkbox", { name: /Anna/ })).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    expect(account.searchTeamMemberCandidates).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test("the picker preserves partial outcomes and retries only the reselected member", async () => {
   const { open, account, report, opener } = show();

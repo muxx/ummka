@@ -85,6 +85,8 @@ const invitePeopleCopy = {
 type Profile = Awaited<
   ReturnType<WorkspaceConnection["searchTeamMemberCandidates"]>
 >[number];
+const candidateId = (profile: Profile) => profile.id;
+
 type Connection = Pick<
   WorkspaceConnection,
   | "lifetime"
@@ -156,7 +158,7 @@ export function TeamInvitePeopleDialog({
     query: term,
     online: online && canAdd && Boolean(term),
     owner: account,
-    id: ({ id: userId }: Profile) => userId,
+    id: candidateId,
     async load(page, signal) {
       try {
         const rows = await account.searchTeamMemberCandidates(
