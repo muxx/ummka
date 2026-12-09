@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  AppErrorFromJSON,
   type Configuration,
   type InviteUsersToTeamOperationRequest,
   ResponseError,
@@ -43,12 +44,21 @@ export async function checkTeamEmailInvite(
     assert.equal(response.status, 200);
     await response.body?.cancel();
   }
-  async function refused(operation: Promise<unknown>, status: number) {
-    await assert.rejects(operation, (error: unknown) => {
-      if (!(error instanceof ResponseError)) return false;
-      void error.response.body?.cancel().catch(() => {});
-      return error.response.status === status;
+  async function requireError(
+    operation: Promise<unknown>,
+    status: number,
+    id: string,
+  ) {
+    const response = await operation.catch((error: unknown) => {
+      assert.ok(error instanceof ResponseError);
+      return error.response;
     });
+    assert.ok(response instanceof Response);
+    assert.equal(response.status, status);
+    const body = AppErrorFromJSON(await response.json());
+    assert.equal(body.statusCode, status);
+    assert.equal(body.id, id);
+    return { headers: response.headers, message: body.message ?? "" };
   }
 
   const config = await fetch(`${admin.basePath}/api/v4/config`, { headers });
@@ -61,14 +71,23 @@ export async function checkTeamEmailInvite(
   const before = await recipients();
   try {
     await configure(false, "example.test");
-    await refused(users.inviteUsersToTeam(request), 501);
+    await requireError(
+      users.inviteUsersToTeam(request),
+      501,
+      "api.team.invite_members.disabled.app_error",
+    );
     await configure(true, "example.test");
     const missingTeam = "z".repeat(26);
-    await refused(
+    await requireError(
       users.inviteUsersToTeam({ ...request, teamId: missingTeam }),
       404,
+      "app.team.get_by_invite_id.finding.app_error",
     );
-    await refused(new TeamsApi(outsider).inviteUsersToTeam(request), 403);
+    await requireError(
+      new TeamsApi(outsider).inviteUsersToTeam(request),
+      403,
+      "api.context.permissions.app_error",
+    );
     assert.deepEqual(await recipients(), before);
 
     const result = await users.inviteUsersToTeamRaw(request);
@@ -129,31 +148,42 @@ export async function checkTeamEmailInvite(
       acceptedBySmtp,
     ]);
 
+    const reminderFailure = "team-invite-reminder-failure@example.test";
+    await requireError(
+      users.inviteUsersToTeam({
+        ...request,
+        inviteUsersToTeamRequest: { emails: [reminderFailure] },
+      }),
+      500,
+      "app.job.save.app_error",
+    );
+    assert.deepEqual(await recipients(), [
+      ...before,
+      goodAddress,
+      acceptedBySmtp,
+      reminderFailure,
+    ]);
+
     const snapshot = await recipients();
     const emails = Array.from(
       { length: 21 },
       (_, index) => `team-invite-rate-${index}@example.test`,
     );
-    const rateLimit = await users
-      .inviteUsersToTeam({
+    const rateLimit = await requireError(
+      users.inviteUsersToTeam({
         ...request,
         inviteUsersToTeamRequest: { emails },
-      })
-      .catch((error: unknown) => {
-        assert.ok(error instanceof ResponseError);
-        return error.response;
-      });
-    assert.ok(rateLimit instanceof Response);
-    assert.equal(rateLimit.status, 413);
+      }),
+      413,
+      "app.email.rate_limit_exceeded.app_error",
+    );
     assert.equal(rateLimit.headers.get("Retry-After"), null);
-    const rateError = await rateLimit.json();
-    assert.equal(rateError.id, "app.email.rate_limit_exceeded.app_error");
-    assert.match(rateError.message, /<no value>.*<no value>/su);
+    assert.match(rateLimit.message, /<no value>.*<no value>/su);
     assert.deepEqual(await recipients(), snapshot);
   } finally {
     await configure(enabled, domains);
   }
   console.log(
-    `Mattermost ${version} verified partial invitation receipts, a null error without SMTP handoff, a batch SMTP failure after one handoff, and a rate limit before delivery with no retry timing.`,
+    `Mattermost ${version} verified partial invitation receipts, a null error without SMTP handoff, a batch SMTP failure, HTTP 500 after SMTP handoff, and a rate limit before delivery with no retry timing.`,
   );
 }

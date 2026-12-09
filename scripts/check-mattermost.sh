@@ -28,5 +28,8 @@ VALUES (repeat('f', 26), 'fixture_channel_member', 'Fixture channel member', '',
 -- Fail one synthetic address before SMTP without affecting other fixture tokens.
 ALTER TABLE tokens ADD CONSTRAINT fixture_skip_team_invitation
 CHECK (extra NOT LIKE '%team-invite-token-failure@example.test%');
+-- Fail the reminder write for one synthetic invitation after SMTP handoff.
+ALTER TABLE jobs ADD CONSTRAINT fixture_fail_invitation_reminder
+CHECK (data::text NOT LIKE '%team-invite-reminder-failure@example.test%');
 SQL
 compose run --rm --no-deps -T probe sh -ec "tar -xf - && exec node scripts/contract/compatibility/history.ts '$1'" <"$sources"
