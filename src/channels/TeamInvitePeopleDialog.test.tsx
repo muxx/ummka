@@ -673,7 +673,7 @@ test("correlates mixed member and email outcomes without looking up membership f
   account.inviteTeamEmails.mockResolvedValueOnce({
     kind: "results",
     results: new Map([
-      [target, "sent"],
+      [target, "accepted"],
       [denied, "refused"],
     ]),
   });
@@ -690,7 +690,7 @@ test("correlates mixed member and email outcomes without looking up membership f
     fireEvent.keyDown(search, { key: "Enter" });
   }
   fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
-  await dialog.findByText("Invitation sent");
+  await dialog.findByText("Accepted by server");
   expect(dialog.getByText("Couldn’t send")).toBeTruthy();
   expect(dialog.getByText("In the team")).toBeTruthy();
   expect(account.inviteTeamEmails).toHaveBeenCalledExactlyOnceWith(
@@ -714,7 +714,7 @@ test("keeps enabled email invitations available when member search is policy-man
   );
   account.inviteTeamEmails.mockResolvedValueOnce({
     kind: "results",
-    results: new Map([[address, "sent"]]),
+    results: new Map([[address, "accepted"]]),
   });
   const dialog = open(teamId, false, true);
   const search = dialog.getByRole<HTMLInputElement>("searchbox");

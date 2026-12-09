@@ -193,13 +193,13 @@ export function TeamInvitePeopleDialog({
     ...mailResults.keys(),
     ...pickedEmails,
   ]);
-  const sentMail = [...mailResults.values()].filter(
-    (value) => value === "sent",
+  const acceptedMail = [...mailResults.values()].filter(
+    (value) => value === "accepted",
   ).length;
   const failedMail = [...mailResults.values()].filter(
     (value) => value === "refused",
   ).length;
-  const unknownMail = mailResults.size - sentMail - failedMail;
+  const unknownMail = mailResults.size - acceptedMail - failedMail;
   const link = useTeamInviteLink({
     account,
     teamId,
@@ -464,18 +464,21 @@ export function TeamInvitePeopleDialog({
       (value) => value === "added",
     ).length;
     if (deliver) setPickedEmails(new Set());
-    const sent = [...nextMail.values()].filter(
-      (value) => value === "sent",
+    const accepted = [...nextMail.values()].filter(
+      (value) => value === "accepted",
     ).length;
     if (
-      (added || sent) &&
+      (added || accepted) &&
       !pending.size &&
       !remaining.size &&
       (!pickedEmails.size || deliver) &&
-      sent === nextMail.size &&
+      accepted === nextMail.size &&
       [...next.values()].every((value) => value === "added")
     ) {
-      report(sent ? emailText.completed(added, sent) : text.added(added), true);
+      report(
+        accepted ? emailText.completed(added, accepted) : text.added(added),
+        true,
+      );
       finish();
     } else {
       if (
@@ -524,7 +527,7 @@ export function TeamInvitePeopleDialog({
   const messages = [
     receiptMessage,
     mailResults.size
-      ? emailText.outcome(sentMail, failedMail, unknownMail)
+      ? emailText.outcome(acceptedMail, failedMail, unknownMail)
       : "",
     checkFailed ? text.checkFailed : "",
     countMessage,
@@ -706,7 +709,7 @@ export function TeamInvitePeopleDialog({
                 return;
               if (
                 (atLimit && !pickedEmails.has(typedEmail)) ||
-                mailResults.get(typedEmail) === "sent"
+                mailResults.get(typedEmail) === "accepted"
               )
                 return;
               event.preventDefault();
@@ -736,7 +739,7 @@ export function TeamInvitePeopleDialog({
                   disabled={
                     Boolean(working) ||
                     !online ||
-                    outcome === "sent" ||
+                    outcome === "accepted" ||
                     (!picked && (!canSend || atLimit))
                   }
                   onChange={(event) => pickEmail(email, event.target.checked)}
@@ -839,7 +842,7 @@ export function TeamInvitePeopleDialog({
   );
 }
 
-type MailOutcome = "sent" | "refused" | "unconfirmed";
+type MailOutcome = "accepted" | "refused" | "unconfirmed";
 
 function TeamInviteEmailConfirmation({
   text,

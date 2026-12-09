@@ -5,13 +5,13 @@ export const teamInviteEmailCopy = {
     prompt: "Find people outside the team or enter an email address.",
     email: "Email invitation",
     sending: "Sending…",
-    sent: "Invitation sent",
+    accepted: "Accepted by server",
     refused: "Couldn’t send",
     unconfirmed: "Result unconfirmed",
-    outcome: (sent: number, failed: number, unchecked: number) =>
-      `Sent: ${sent}. Failed: ${failed}. Unconfirmed: ${unchecked}.`,
+    outcome: (accepted: number, failed: number, unchecked: number) =>
+      `Accepted: ${accepted}. Failed: ${failed}. Unconfirmed: ${unchecked}.`,
     completed: (members: number, emails: number) =>
-      `Added to the team: ${members}. Invitations sent: ${emails}.`,
+      `Added to the team: ${members}. Invitations accepted: ${emails}.`,
     outstanding: (count: number) =>
       `Unconfirmed invitations: ${count}. Emails may have been sent.`,
     resendTitle: "Send another invitation?",
@@ -26,13 +26,13 @@ export const teamInviteEmailCopy = {
     prompt: "Найдите людей вне команды или введите адрес почты.",
     email: "Приглашение по почте",
     sending: "Отправляем…",
-    sent: "Письмо отправлено",
+    accepted: "Принято сервером",
     refused: "Не удалось отправить",
     unconfirmed: "Результат не подтверждён",
-    outcome: (sent: number, failed: number, unchecked: number) =>
-      `Отправлено: ${sent}. Не удалось: ${failed}. Не подтверждено: ${unchecked}.`,
+    outcome: (accepted: number, failed: number, unchecked: number) =>
+      `Принято: ${accepted}. Не удалось: ${failed}. Не подтверждено: ${unchecked}.`,
     completed: (members: number, emails: number) =>
-      `Добавлено в команду: ${members}. Отправлено приглашений: ${emails}.`,
+      `Добавлено в команду: ${members}. Принято приглашений: ${emails}.`,
     outstanding: (count: number) =>
       `Не подтверждено приглашений: ${count}. Письма могли быть отправлены.`,
     resendTitle: "Отправить письмо ещё раз?",
