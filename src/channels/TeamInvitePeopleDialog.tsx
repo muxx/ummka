@@ -1,0 +1,512 @@
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { isAndroid, isMobile } from "../build-platform.ts";
+import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
+import {
+  DialogCloseButton,
+  useDialogViewport,
+  useModalDialog,
+  WindowDialog,
+} from "../controls/WindowDialog.tsx";
+import type { EntryLanguage } from "../entry/language.ts";
+import {
+  type NameFormat,
+  teammateName,
+} from "../mattermost/channel-profiles.ts";
+import { teamMemberAdditionLimit } from "../mattermost/team-member-addition.ts";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { initials } from "./profile-initials.ts";
+import { SearchMark } from "./SearchMark.tsx";
+import { teamInviteCopy } from "./TeamInviteLinkDialog.tsx";
+import { pendingTeamInvites } from "./team-invite-additions.ts";
+import { useChannelListControls } from "./use-channel-list-controls.tsx";
+import { useChannelListPages } from "./use-channel-list-pages.ts";
+import { useTeamInviteLink } from "./use-team-invite-link.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { workspaceFailure } from "./workspace-data.ts";
+import "./team-invite-people-dialog.css";
+
+const invitePeopleCopy = {
+  en: {
+    add: "Add",
+    check: "Check",
+    search: "Find people",
+    placeholder: "Name or @username",
+    prompt: "Find people who aren’t in the team yet.",
+    empty: "No matching people outside the team.",
+    denied: "You don’t have permission to add people to this team.",
+    offline: "Connect to the internet to find people.",
+    loading: "Searching…",
+    more: "Show more",
+    sending: "Adding…",
+    checking: "Checking…",
+    selected: (count: number) => `Selected: ${count}`,
+    added: (count: number) => `Added to the team: ${count}`,
+    mixed: (added: number, failed: number) =>
+      `Added: ${added}. Couldn’t add: ${failed}.`,
+    unknown: (count: number) => `Unconfirmed: ${count}`,
+    confirmedRow: "In the team",
+    failedRow: "Couldn’t add",
+    unknownRow: "Result unconfirmed",
+    absent: "Outside the team",
+    limit: `You can select up to ${teamMemberAdditionLimit} people.`,
+  },
+  ru: {
+    add: "Добавить",
+    check: "Проверить",
+    search: "Поиск людей",
+    placeholder: "Имя или @имя пользователя",
+    prompt: "Найдите людей, которых нет в команде.",
+    empty: "Нет подходящих людей вне команды.",
+    denied: "У вас нет права добавлять людей в эту команду.",
+    offline: "Подключитесь к сети, чтобы найти людей.",
+    loading: "Ищем…",
+    more: "Показать ещё",
+    sending: "Добавляем…",
+    checking: "Проверяем…",
+    selected: (count: number) => `Выбрано: ${count}`,
+    added: (count: number) => `Участников добавлено: ${count}`,
+    mixed: (added: number, failed: number) =>
+      `Добавлено: ${added}. Не удалось добавить: ${failed}.`,
+    unknown: (count: number) => `Результат не подтверждён: ${count}`,
+    confirmedRow: "В команде",
+    failedRow: "Не удалось добавить",
+    unknownRow: "Результат не подтверждён",
+    absent: "Не в команде",
+    limit: `Можно выбрать до ${teamMemberAdditionLimit} человек.`,
+  },
+};
+
+type Profile = Awaited<
+  ReturnType<WorkspaceConnection["searchTeamMemberCandidates"]>
+>[number];
+type Connection = Pick<
+  WorkspaceConnection,
+  | "lifetime"
+  | "readTeamInviteLink"
+  | "searchTeamMemberCandidates"
+  | "addTeamMembers"
+  | "readTeamMemberState"
+>;
+
+export function TeamInvitePeopleDialog({
+  account,
+  teamId,
+  name,
+  nameFormat,
+  language,
+  allowed,
+  showLink,
+  linkAllowed,
+  online,
+  opener,
+  close,
+  report,
+  sessionIssue,
+}: {
+  account: Connection;
+  teamId: string;
+  name: string;
+  nameFormat: NameFormat;
+  language: EntryLanguage;
+  allowed: boolean;
+  showLink: boolean;
+  linkAllowed: boolean;
+  online: boolean;
+  opener: HTMLButtonElement;
+  close: () => void;
+  report: (message: string, confirmed: boolean) => void;
+  sessionIssue: (issue: "session" | "unauthorized") => void;
+}) {
+  const text = invitePeopleCopy[language];
+  const linkText = teamInviteCopy[language];
+  const id = useId();
+  const teamLabel = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const operation = useRef<AbortController | null>(null);
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState(() => new Map<string, Profile>());
+  const [outcomes, setOutcomes] = useState(
+    () => new Map<string, "added" | "failed" | "absent">(),
+  );
+  const [submitted, setSubmitted] = useState(() => new Map<string, Profile>());
+  const [working, setWorking] = useState<"add" | "check" | null>(null);
+  const [refused, setRefused] = useState(false);
+  const pending = pendingTeamInvites(account.lifetime, teamId);
+  const term = query.trim().replace(/^@/u, "").trim();
+  const canAdd = allowed && !refused;
+  const link = useTeamInviteLink({
+    account,
+    teamId,
+    allowed: showLink && linkAllowed,
+    online,
+    sessionIssue,
+  });
+  const reading = useChannelListPages({
+    channelId: teamId,
+    query: term,
+    online: online && canAdd && Boolean(term),
+    owner: account,
+    id: ({ id: userId }: Profile) => userId,
+    async load(page, signal) {
+      const rows = await account.searchTeamMemberCandidates(
+        teamId,
+        term,
+        signal,
+      );
+      return { page, rows, next: null };
+    },
+    sessionIssue,
+  });
+  const controls = useChannelListControls({
+    reading,
+    scroll,
+    heading,
+    search,
+    automatic: false,
+    language,
+    copy: text,
+    online: online && canAdd && Boolean(term),
+    empty: { title: text.empty },
+  });
+  useModalDialog(dialog, isMobile ? heading : search, { preventScroll: true });
+  useDialogViewport(dialog);
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!node || isMobile) return;
+    return observeAnchoredMenu(node, () => ({
+      element: opener,
+      align: "left",
+    }));
+  }, [opener]);
+  useLayoutEffect(() => () => operation.current?.abort(), []);
+
+  function dismiss() {
+    if (operation.current) return;
+    if (pending.size) report(text.unknown(pending.size), false);
+    finish();
+  }
+
+  function finish() {
+    link.cancel();
+    dialog.current?.close();
+    close();
+    if (opener.isConnected) opener.focus({ preventScroll: true });
+  }
+
+  const checking = working ? working === "check" : pending.size > 0;
+  const blocked =
+    working !== null || !online || (!checking && (!canAdd || !selected.size));
+
+  async function submit() {
+    if (blocked || operation.current) return;
+    const controller = new AbortController();
+    operation.current = controller;
+    const { signal } = controller;
+    setWorking(checking ? "check" : "add");
+    const next = new Map(outcomes);
+    const remaining = new Map(selected);
+    setSubmitted(new Map([...submitted, ...(checking ? pending : selected)]));
+    // Record the write before dispatch so leaving the team cannot replay it.
+    if (!checking) {
+      for (const [userId, profile] of selected) pending.set(userId, profile);
+      remaining.clear();
+    }
+    try {
+      if (checking) {
+        for (const [userId, profile] of pending) {
+          const observed = await account.readTeamMemberState(
+            { teamId, userId },
+            signal,
+          );
+          signal.throwIfAborted();
+          if (observed.kind === "hidden") continue;
+          pending.delete(userId);
+          next.set(userId, observed.kind === "member" ? "added" : "absent");
+          if (observed.kind === "absent") remaining.set(userId, profile);
+        }
+      } else {
+        const result = await account.addTeamMembers(
+          teamId,
+          [...selected.keys()],
+          signal,
+        );
+        signal.throwIfAborted();
+        if (result.kind === "unauthorized") sessionIssue("unauthorized");
+        if (result.kind === "results") {
+          for (const [userId, outcome] of result.results) {
+            if (outcome.kind === "unconfirmed") continue;
+            pending.delete(userId);
+            next.set(userId, outcome.kind === "added" ? "added" : "failed");
+          }
+        } else if (result.kind === "refused") {
+          if (result.refusal.status === 403) setRefused(true);
+          for (const userId of selected.keys()) {
+            pending.delete(userId);
+            next.set(userId, "failed");
+          }
+        }
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      const issue = workspaceFailure(error, "network");
+      if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
+    } finally {
+      if (operation.current === controller) operation.current = null;
+      if (!signal.aborted) setWorking(null);
+    }
+    if (signal.aborted) return;
+    const added = [...next.values()].filter(
+      (value) => value === "added",
+    ).length;
+    if (
+      added &&
+      !pending.size &&
+      !remaining.size &&
+      [...next.values()].every((value) => value === "added")
+    ) {
+      report(text.added(added), true);
+      finish();
+    } else {
+      setOutcomes(next);
+      setSelected(remaining);
+    }
+  }
+
+  const rows = new Map([
+    ...(term
+      ? reading.rows.map((profile) => [profile.id, profile] as const)
+      : selected),
+    ...[...submitted].filter(
+      ([, profile]) =>
+        !term ||
+        `${teammateName(profile, nameFormat)} ${profile.username}`
+          .toLowerCase()
+          .includes(term.toLowerCase()),
+    ),
+    ...pending,
+  ]);
+  const added = [...outcomes.values()].filter(
+    (value) => value === "added",
+  ).length;
+  const failed = [...outcomes.values()].filter(
+    (value) => value === "failed",
+  ).length;
+  const atLimit = selected.size >= teamMemberAdditionLimit;
+  const primary = (
+    <button
+      type="button"
+      className="form-action invite-people-dialog__primary"
+      data-tone="primary"
+      aria-disabled={blocked}
+      aria-busy={working !== null || undefined}
+      onKeyDown={(event) => guardButtonActivation(event, blocked)}
+      onClick={() => void submit()}
+    >
+      {checking ? text.check : text.add}
+    </button>
+  );
+  const status = (
+    <p className="invite-people-dialog__status" role="status">
+      {working
+        ? checking
+          ? text.checking
+          : text.sending
+        : pending.size
+          ? text.unknown(pending.size)
+          : atLimit
+            ? text.limit
+            : failed
+              ? text.mixed(added, failed)
+              : selected.size
+                ? text.selected(selected.size)
+                : ""}
+    </p>
+  );
+  return (
+    <WindowDialog
+      ref={dialog}
+      className="modal-layout invite-people-dialog recipient-picker"
+      presentation={isMobile ? "screen" : "popover"}
+      aria-labelledby={id}
+      aria-describedby={teamLabel}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+      onBackdropDismiss={dismiss}
+    >
+      <header className="invite-people-dialog__header">
+        {isMobile &&
+          (isAndroid ? (
+            <DialogCloseButton
+              className="channels-icon-action"
+              label={linkText.close}
+              disabled={Boolean(working)}
+              onClick={dismiss}
+            />
+          ) : (
+            <button
+              type="button"
+              className="form-action"
+              disabled={Boolean(working)}
+              onClick={dismiss}
+            >
+              {linkText.cancel}
+            </button>
+          ))}
+        <h2 ref={heading} tabIndex={-1}>
+          <span id={id}>{linkText.title}</span>
+          <small id={teamLabel}>{name}</small>
+        </h2>
+        {isMobile ? (
+          primary
+        ) : (
+          <DialogCloseButton
+            className="channels-icon-action"
+            label={linkText.close}
+            disabled={Boolean(working)}
+            onClick={dismiss}
+          />
+        )}
+      </header>
+      {showLink && (
+        <div className="invite-people-dialog__link">
+          <div>
+            <strong>{linkText.link}</strong>
+            <p
+              role="status"
+              aria-atomic="true"
+              dir={link.url ? "ltr" : undefined}
+            >
+              {link.feedback ? (
+                <span key={link.feedback.sequence}>
+                  {linkText[link.feedback.kind]}
+                </span>
+              ) : link.shown.kind === "ready" ? (
+                link.shown.url
+              ) : (
+                linkText[link.shown.kind]
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="form-action"
+            aria-label={
+              link.shown.kind === "failed" ? linkText.retry : linkText.copyLink
+            }
+            aria-disabled={!link.url && link.shown.kind !== "failed"}
+            onKeyDown={(event) =>
+              guardButtonActivation(
+                event,
+                !link.url && link.shown.kind !== "failed",
+              )
+            }
+            onClick={() =>
+              link.shown.kind === "failed" ? link.retry() : void link.copyLink()
+            }
+          >
+            {link.shown.kind === "failed" ? linkText.retry : linkText.copy}
+          </button>
+        </div>
+      )}
+      <label className="recipient-picker__search">
+        <SearchMark />
+        <input
+          ref={search}
+          type="search"
+          aria-label={text.search}
+          placeholder={text.placeholder}
+          value={query}
+          readOnly={Boolean(working) || !canAdd}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </label>
+      {isMobile && status}
+      <div
+        ref={scroll}
+        className="modal-scroll recipient-picker__results"
+        aria-busy={controls.loading || undefined}
+      >
+        {canAdd && online && controls.top}
+        {canAdd &&
+          online &&
+          [...rows].map(([userId, profile]) => {
+            const person = teammateName(profile, nameFormat);
+            const outcome = outcomes.get(userId);
+            return (
+              <label
+                key={userId}
+                className="recipient-picker__row"
+                data-channel-list-row={userId}
+              >
+                <input
+                  type="checkbox"
+                  checked={selected.has(userId) || pending.has(userId)}
+                  disabled={
+                    Boolean(working) ||
+                    Boolean(pending.size) ||
+                    (atLimit && !selected.has(userId)) ||
+                    outcome === "added"
+                  }
+                  onChange={(event) => {
+                    const next = new Map(selected);
+                    if (event.target.checked) next.set(userId, profile);
+                    else next.delete(userId);
+                    setSelected(next);
+                  }}
+                />
+                <span className="recipient-picker__avatar" aria-hidden="true">
+                  <ProfileAvatar profile={profile}>
+                    {initials(person)}
+                  </ProfileAvatar>
+                </span>
+                <span className="recipient-picker__person">
+                  {person}
+                  <small>@{profile.username}</small>
+                  <small>
+                    {pending.has(userId)
+                      ? text.unknownRow
+                      : outcome === "added"
+                        ? text.confirmedRow
+                        : outcome === "failed"
+                          ? text.failedRow
+                          : outcome === "absent"
+                            ? text.absent
+                            : null}
+                  </small>
+                </span>
+              </label>
+            );
+          })}
+        {!canAdd ? (
+          <p className="invite-people-dialog__status" role="status">
+            {text.denied}
+          </p>
+        ) : !online ? (
+          <p className="invite-people-dialog__status" role="status">
+            {text.offline}
+          </p>
+        ) : term ? (
+          controls.bottom
+        ) : (
+          !rows.size && (
+            <p className="invite-people-dialog__status" role="status">
+              {text.prompt}
+            </p>
+          )
+        )}
+      </div>
+      {!isMobile && (
+        <footer className="recipient-picker__footer">
+          {status}
+          {primary}
+        </footer>
+      )}
+    </WindowDialog>
+  );
+}

@@ -1,0 +1,76 @@
+.invite-people-dialog {
+  width: min(420px, calc(100% - 24px));
+  height: min(560px, 85dvh);
+  max-width: var(--anchored-menu-max-width, 100%);
+  max-height: var(--anchored-menu-max-height, 100%);
+}
+.invite-people-dialog[data-anchored-menu-positioned] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+}
+.invite-people-dialog[data-presentation="screen"] {
+  width: 100%;
+  height: var(--window-dialog-viewport-height, 100dvh);
+  max-height: var(--window-dialog-viewport-height, 100dvh);
+}
+.invite-people-dialog__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--divider);
+}
+.invite-people-dialog__header h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 1rem;
+}
+.invite-people-dialog__header h2 small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.invite-people-dialog__link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  min-block-size: 58px;
+  margin: 0 16px;
+  border-bottom: 1px solid var(--divider);
+  font-size: 0.83rem;
+}
+.invite-people-dialog__link p {
+  margin: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+.invite-people-dialog__link button,
+.invite-people-dialog__primary {
+  min-inline-size: 96px;
+}
+.invite-people-dialog[data-platform] .invite-people-dialog__header button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.invite-people-dialog__status {
+  min-block-size: 2lh;
+  margin: 0 16px;
+  color: var(--muted);
+  font-size: 0.83rem;
+}
+.invite-people-dialog :is(header, footer) .invite-people-dialog__status {
+  margin: 0;
+}

@@ -1,0 +1,153 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { TeamInvitePeopleDialog } from "./TeamInvitePeopleDialog.tsx";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import "./workspace-dom.test-utils.ts";
+
+const teamId = "t".repeat(26);
+const otherTeam = "s".repeat(26);
+const anna = channelProfile({
+  id: "a".repeat(26),
+  username: "anna",
+  firstName: "Anna",
+});
+const mark = channelProfile({
+  id: "m".repeat(26),
+  username: "mark",
+  firstName: "Mark",
+});
+
+function show() {
+  const account = {
+    lifetime: new AbortController().signal,
+    readTeamInviteLink: vi.fn<WorkspaceConnection["readTeamInviteLink"]>(),
+    searchTeamMemberCandidates: vi
+      .fn<WorkspaceConnection["searchTeamMemberCandidates"]>()
+      .mockResolvedValue([anna, mark]),
+    addTeamMembers: vi.fn<WorkspaceConnection["addTeamMembers"]>(),
+    readTeamMemberState: vi.fn<WorkspaceConnection["readTeamMemberState"]>(),
+  };
+  const report = vi.fn();
+  render(<button type="button">Team menu</button>);
+  const opener = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Team menu",
+  });
+  return {
+    account,
+    report,
+    opener,
+    open(team = teamId, showLink = false) {
+      const view = render(
+        <TeamInvitePeopleDialog
+          account={account}
+          teamId={team}
+          name="Winter"
+          nameFormat="full_name"
+          language="en"
+          allowed
+          showLink={showLink}
+          linkAllowed={showLink}
+          online
+          opener={opener}
+          close={() => view.unmount()}
+          report={report}
+          sessionIssue={vi.fn()}
+        />,
+      );
+      return within(screen.getByRole("dialog", { name: "Invite people" }));
+    },
+  };
+}
+
+afterEach(cleanup);
+
+test("the picker preserves partial outcomes and retries only the reselected member", async () => {
+  const { open, account, report, opener } = show();
+  account.addTeamMembers
+    .mockResolvedValueOnce({
+      kind: "results",
+      results: new Map([
+        [anna.id, { kind: "added" }],
+        [
+          mark.id,
+          {
+            kind: "refused",
+            refusal: { status: 400, code: "fixture.refused", message: null },
+          },
+        ],
+      ]),
+    })
+    .mockResolvedValueOnce({
+      kind: "results",
+      results: new Map([[mark.id, { kind: "added" }]]),
+    });
+  const dialog = open();
+  expect(account.searchTeamMemberCandidates).not.toHaveBeenCalled();
+  expect(account.readTeamInviteLink).not.toHaveBeenCalled();
+  const search = dialog.getByRole("searchbox", { name: "Find people" });
+  fireEvent.change(search, { target: { value: "a" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
+  fireEvent.change(search, { target: { value: "" } });
+  const action = dialog.getByRole("button", { name: "Add" });
+  fireEvent.click(action);
+  await dialog.findByText("Added: 1. Couldn’t add: 1.");
+  expect(
+    dialog.getByRole<HTMLInputElement>("checkbox", { name: /Anna/ }).disabled,
+  ).toBe(true);
+  expect(
+    dialog.getByRole<HTMLInputElement>("checkbox", { name: /Mark/ }).checked,
+  ).toBe(false);
+  expect(report).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
+  fireEvent.click(action);
+  await screen.findByRole("button", { name: "Team menu" });
+  expect(document.activeElement).toBe(opener);
+  expect(report).toHaveBeenCalledExactlyOnceWith("Added to the team: 2", true);
+  expect(
+    account.addTeamMembers.mock.calls.map(([team, users]) => [team, users]),
+  ).toEqual([
+    [teamId, [anna.id, mark.id]],
+    [teamId, [mark.id]],
+  ]);
+});
+
+test("checks only the original team's pending batch after reopening", async () => {
+  const { open, account } = show();
+  account.addTeamMembers.mockResolvedValue({ kind: "unconfirmed" });
+  account.readTeamMemberState
+    .mockResolvedValueOnce({ kind: "hidden" })
+    .mockResolvedValueOnce({ kind: "member", admin: false, guest: false });
+  const first = open();
+  fireEvent.change(first.getByRole("searchbox"), { target: { value: "anna" } });
+  fireEvent.click(await first.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.click(first.getByRole("button", { name: "Add" }));
+  fireEvent.click(await first.findByRole("button", { name: "Check" }));
+  await first.findByText("Unconfirmed: 1");
+  fireEvent(
+    screen.getByRole("dialog"),
+    new Event("cancel", { cancelable: true }),
+  );
+  const other = open(otherTeam);
+  expect(other.queryByRole("button", { name: "Check" })).toBeNull();
+  fireEvent(
+    screen.getByRole("dialog"),
+    new Event("cancel", { cancelable: true }),
+  );
+  const reopened = open();
+  fireEvent.click(reopened.getByRole("button", { name: "Check" }));
+  expect(account.addTeamMembers).toHaveBeenCalledOnce();
+  expect(
+    account.readTeamMemberState.mock.calls.map(([address]) => address),
+  ).toEqual([
+    { teamId, userId: anna.id },
+    { teamId, userId: anna.id },
+  ]);
+});

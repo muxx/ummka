@@ -10,7 +10,7 @@ import { isMattermostId } from "./model-fields.ts";
 import { type MutationRefusal, mutationFailure } from "./mutation-error.ts";
 
 const candidateLimit = 100;
-const teamBatchLimit = 256;
+export const teamMemberAdditionLimit = 256;
 const concurrentAddition =
   "app.team.join_user_to_team.save_member.conflict.app_error";
 
@@ -97,7 +97,7 @@ export async function addTeamMembers(
     !isMattermostId(teamId) ||
     !isMattermostId(viewer) ||
     !requested.size ||
-    requested.size > teamBatchLimit ||
+    requested.size > teamMemberAdditionLimit ||
     requested.size !== userIds.length ||
     [...requested].some((id) => !isMattermostId(id) || id === viewer)
   )

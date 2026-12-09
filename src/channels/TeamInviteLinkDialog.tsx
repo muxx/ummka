@@ -1,10 +1,4 @@
-import {
-  useEffectEvent,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
@@ -15,9 +9,8 @@ import {
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { PanelState } from "./PanelState.tsx";
-import { copyToClipboard } from "./post-action-scope.ts";
+import { useTeamInviteLink } from "./use-team-invite-link.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import { workspaceFailure } from "./workspace-data.ts";
 import "./team-invite-link-dialog.css";
 
 export const teamInviteCopy = {
@@ -55,12 +48,6 @@ export const teamInviteCopy = {
   },
 };
 
-type LinkState =
-  | { kind: "loading" | "unavailable" | "denied" | "failed" | "offline" }
-  | { kind: "ready"; url: string };
-
-type CopyFeedback = { kind: "copied" | "copyFailed"; sequence: number };
-
 export function TeamInviteLinkDialog({
   account,
   teamId,
@@ -88,18 +75,13 @@ export function TeamInviteLinkDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const action = useRef<HTMLButtonElement>(null);
-  const read = useRef<AbortController | null>(null);
-  const copying = useRef<AbortSignal | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<LinkState>({ kind: "loading" });
-  const [feedback, setFeedback] = useState<CopyFeedback | null>(null);
-  const onSessionIssue = useEffectEvent(sessionIssue);
-  const shown: LinkState = !allowed
-    ? { kind: "denied" }
-    : !online
-      ? { kind: "offline" }
-      : state;
-  const url = shown.kind === "ready" ? shown.url : null;
+  const { shown, url, copyLink, feedback, retry, cancel } = useTeamInviteLink({
+    account,
+    teamId,
+    allowed,
+    online,
+    sessionIssue,
+  });
   const canRetry = shown.kind === "failed";
   const copyLabel = isMobile && !isAndroid ? text.copy : text.copyLink;
 
@@ -112,64 +94,12 @@ export function TeamInviteLinkDialog({
       align: "left",
     }));
   }, [opener]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Retry starts a fresh signed read for the same team.
-  useLayoutEffect(() => {
-    setState({ kind: "loading" });
-    setFeedback(null);
-    if (!allowed || !online) return;
-    const controller = new AbortController();
-    read.current = controller;
-    const { signal } = controller;
-    void account.readTeamInviteLink(teamId, signal).then(
-      (link) => {
-        if (!signal.aborted)
-          setState(
-            link ? { kind: "ready", url: link } : { kind: "unavailable" },
-          );
-      },
-      (error: unknown) => {
-        if (signal.aborted) return;
-        const issue = workspaceFailure(error, "network");
-        if (issue === "session" || issue === "unauthorized")
-          onSessionIssue(issue);
-        setState({
-          kind:
-            issue === "network" || issue === "storage" ? "failed" : "denied",
-        });
-      },
-    );
-    return () => {
-      controller.abort();
-      read.current = null;
-    };
-  }, [account, allowed, online, teamId, attempt]);
 
   function dismiss() {
-    read.current?.abort();
+    cancel();
     dialog.current?.close();
     close();
     if (opener.isConnected) opener.focus({ preventScroll: true });
-  }
-
-  async function copyLink() {
-    const signal = read.current?.signal;
-    if (!url || !signal || copying.current === signal) return;
-    const current = () => !signal.aborted;
-    function announce(kind: CopyFeedback["kind"]) {
-      if (current())
-        setFeedback((previous) => ({
-          kind,
-          sequence: (previous?.sequence ?? 0) + 1,
-        }));
-    }
-    copying.current = signal;
-    try {
-      if (await copyToClipboard(url, current)) announce("copied");
-    } catch {
-      announce("copyFailed");
-    } finally {
-      if (copying.current === signal) copying.current = null;
-    }
   }
 
   return (
@@ -219,7 +149,7 @@ export function TeamInviteLinkDialog({
           data-tone="primary"
           aria-disabled={!url && !canRetry}
           onClick={() => {
-            if (canRetry) setAttempt((value) => value + 1);
+            if (canRetry) retry();
             else void copyLink();
           }}
         >
@@ -259,7 +189,7 @@ export function TeamInviteLinkDialog({
         >
           <span aria-hidden="true">{text.copyFailed}</span>
           <span role="status" aria-atomic="true">
-            {feedback && allowed && online && (
+            {feedback && (
               <span key={feedback.sequence}>{text[feedback.kind]}</span>
             )}
           </span>
