@@ -5388,7 +5388,7 @@ export function webviewServers(
           ...Array<string>(bareMentions).fill("live-composer-mention-empty"),
         );
         // Each external media activity resumes the app and refreshes the signed sidebar.
-        for (let i = 0; i < 4; i++)
+        for (let i = 0; i < 3; i++)
           expected.push("live-categories", "live-channels", "live-members");
         for (let slot = 1; slot <= 8; slot++)
           expected.push("composer-slot" + slot + "-1");

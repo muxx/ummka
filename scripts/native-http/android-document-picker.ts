@@ -206,16 +206,6 @@ export async function driveAndroidMedia(
     (...args: string[]) => within(mediaDriverTimeout, ...args),
     { within },
   );
-  if (accept && media === "gallery")
-    await input(
-      "shell",
-      "am",
-      "broadcast",
-      "-n",
-      app + "/muxx.ummka.DocumentPickerSignal",
-      "-a",
-      "ummka.fixture.DOCUMENTS_SEED",
-    );
   if (media === "camera")
     await input(
       "shell",
@@ -241,8 +231,10 @@ export async function driveAndroidMedia(
   await waitForFocus(
     media === "camera" ? "com.android.camera2" : "providers.media",
   );
-  if (accept) await mediaControls(input).chooseMedia(media, deadline);
-  else await input("shell", "input", "keyevent", "KEYCODE_BACK");
+  if (accept) {
+    assert.equal(media, "camera");
+    await mediaControls(input).chooseMedia(media);
+  } else await input("shell", "input", "keyevent", "KEYCODE_BACK");
   await waitForFocus(app);
 }
 
@@ -370,10 +362,12 @@ export async function checkDocumentPicker(
     await chooseMedia("gallery");
     await waitStage("take-photo");
     await chooseMedia("camera");
+    await waitStage("select-gallery-pair");
+    await chooseMedia("gallery", performance.now() + mediaDriverTimeout);
     await waitStage("checked");
     await waitUi(returnedToApp, "return to ummka after reopening");
     console.log(
-      "Android DocumentsUI returned one and multiple readable documents, survived rotation and closed on Back and owner cancellation. Gallery and camera returned readable image bytes.",
+      "Android DocumentsUI returned readable documents, survived rotation and closed on Back and owner cancellation. Gallery and camera returned readable image bytes. Gallery returned the photo and video within the two-item limit.",
     );
   } finally {
     await adb("shell", "wm", "user-rotation", "lock", "0");

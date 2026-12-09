@@ -239,10 +239,22 @@ async function acceptAndroidMedia(
   const before = field.value;
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
   try {
-    ui.getByRole<HTMLButtonElement>("button", {
+    const opener = ui.getByRole<HTMLButtonElement>("button", {
       name: media === "gallery" ? "Open gallery" : "Take a photo",
-    }).focus();
-    await driveComposerMedia(control, media, "selection");
+    });
+    opener.focus();
+    if (media === "gallery") {
+      await waitFor(() =>
+        check(
+          opener.getAttribute("aria-disabled") !== "true",
+          "Gallery opener is busy",
+        ),
+      );
+      await invoke("prepare_draft_picker_fixture", {
+        choice: "composerGallery",
+      });
+      flushSync(() => opener.click());
+    } else await driveComposerMedia(control, media, "selection");
     const rows = await waitFor(
       () => {
         const uploaded = ui

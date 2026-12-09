@@ -18,6 +18,8 @@ pub(crate) enum Choice {
     DraftPhoto,
     ComposerPair,
     ComposerExisting,
+    #[cfg(target_os = "android")]
+    ComposerGallery,
     ComposerReply,
     #[cfg(target_os = "macos")]
     ComposerPaste {
@@ -34,6 +36,11 @@ pub(crate) enum Choice {
 
 static NEXT: Mutex<Option<Choice>> = Mutex::new(None);
 static LATE_PICKER: Mutex<Option<Uuid>> = Mutex::new(None);
+
+#[cfg(target_os = "android")]
+pub(super) fn gallery_prepared() -> bool {
+    matches!(*NEXT.lock().unwrap(), Some(Choice::ComposerGallery))
+}
 
 #[tauri::command]
 pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
@@ -157,6 +164,8 @@ pub(super) fn show<R: Runtime>(
             "composer-slot8",
         ],
         Choice::ComposerPair => &["composer-slow", "composer-ready", "composer-held"],
+        #[cfg(target_os = "android")]
+        Choice::ComposerGallery => &["composer-gallery", "composer-video"],
         Choice::ComposerReply => &["composer-reply"],
         Choice::Cancel => {
             ACTIVE.deliver(id, Err(PresentationError::Cancelled));

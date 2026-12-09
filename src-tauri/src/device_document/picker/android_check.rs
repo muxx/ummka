@@ -105,6 +105,29 @@ pub(crate) async fn run<R: Runtime>(window: &WebviewWindow<R>) {
                 return Err("selected media content");
             }
         }
+        println!("UMMKA_PICKER_STAGE select-gallery-pair");
+        let items = pick_for_draft_files(window, &owner, Some(Media::Gallery), 2)
+            .await
+            .map_err(|_| "select-gallery-pair")?;
+        let [first, second] = items.try_into().map_err(|_| "two gallery selections")?;
+        let first = first
+            .into_source()
+            .await
+            .map_err(|_| "gallery photo metadata")?;
+        let second = second
+            .into_source()
+            .await
+            .map_err(|_| "gallery video metadata")?;
+        let mut extensions = [first.info(), second.info()]
+            .map(|info| info.name.rsplit_once('.').map(|(_, extension)| extension));
+        extensions.sort_unstable();
+        if extensions != [Some("mp4"), Some("png")]
+            || [first.info(), second.info()]
+                .iter()
+                .any(|info| info.size.is_none_or(|size| size <= 32))
+        {
+            return Err("gallery photo and video metadata");
+        }
         Ok(())
     };
     match tokio::time::timeout(Duration::from_secs(210), check).await {
