@@ -17,7 +17,7 @@ import {
 import { workspaceFailure } from "./workspace-data.ts";
 
 type Status = "loading" | "ready" | "failed" | "denied";
-type PageTarget = { id: string; direction: "earlier" | "later" };
+type PageTarget = { id: string; direction?: "earlier" | "later" };
 type RefreshPosition = { follow?: PageTarget; recoverPrevious?: boolean };
 type Read = {
   kind: "first" | "refresh" | "edge";
@@ -147,7 +147,7 @@ export function useChannelListPages<Row>({
         }
         const follow = attempt.follow;
         if (
-          follow &&
+          follow?.direction &&
           !received.some(({ rows }) =>
             rows.some((row) => id(row) === follow.id),
           )

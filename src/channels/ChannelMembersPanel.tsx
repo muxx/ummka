@@ -214,9 +214,9 @@ export function ChannelMembersPanel({
     reading.refresh({
       recoverPrevious: removal !== undefined,
       follow:
-        !term && admin !== undefined
-          ? { id, direction: admin ? "earlier" : "later" }
-          : undefined,
+        admin === undefined
+          ? undefined
+          : { id, direction: term ? undefined : admin ? "earlier" : "later" },
     });
     if (message) management?.report(message, { tone });
   }
@@ -534,6 +534,7 @@ function MemberRow({
         <button
           type="button"
           className="channels-icon-action channel-member-action"
+          data-channel-list-action=""
           aria-haspopup="dialog"
           aria-label={channelMemberManagementCopy[language].actions(name)}
           aria-disabled={reconciling || undefined}

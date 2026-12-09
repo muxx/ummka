@@ -56,6 +56,14 @@ function restore(pane: HTMLElement, place: RowPlace) {
     place.offset;
 }
 
+export function revealChannelListItem(pane: HTMLElement, target: HTMLElement) {
+  const bounds = target.getBoundingClientRect();
+  const viewport = pane.getBoundingClientRect();
+  if (bounds.top < viewport.top) pane.scrollTop += bounds.top - viewport.top;
+  else if (bounds.bottom > viewport.bottom)
+    pane.scrollTop += bounds.bottom - viewport.bottom;
+}
+
 type Props = {
   scroll: RefObject<HTMLElement | null>;
   rows: unknown;
@@ -166,12 +174,7 @@ export class ChannelListPosition extends Component<
       const { ids, index, visible } = snapshot.place;
       const focusedIndex = ids.indexOf(revealFocusedRow);
       if (focusedIndex < index || focusedIndex >= index + visible) return;
-      const bounds = snapshot.focused.getBoundingClientRect();
-      const viewport = pane.getBoundingClientRect();
-      if (bounds.top < viewport.top)
-        pane.scrollTop += bounds.top - viewport.top;
-      else if (bounds.bottom > viewport.bottom)
-        pane.scrollTop += bounds.bottom - viewport.bottom;
+      revealChannelListItem(pane, snapshot.focused);
     }
   }
 

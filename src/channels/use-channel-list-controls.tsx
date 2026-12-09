@@ -1,6 +1,7 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import { revealChannelListItem } from "./ChannelListPosition.tsx";
 import {
   ChannelListStatus,
   channelListCopy,
@@ -39,6 +40,7 @@ export function useChannelListControls<Row>({
   const { state, rows, before, next, acrossBefore, rechecking, readingMore } =
     reading;
   const { status, recoveredPrevious } = state;
+  const followedId = state.request.follow?.id;
   const t = channelListCopy[language];
   const loading = online && status === "loading";
   const failed = status === "failed";
@@ -86,18 +88,30 @@ export function useChannelListControls<Row>({
         active !== last.current)
     )
       return;
-    const cards = scroll.current?.querySelectorAll<HTMLElement>(
+    const pane = scroll.current;
+    const cards = pane?.querySelectorAll<HTMLElement>(
       "[data-channel-list-row]",
     );
-    if (
-      status === "ready" &&
-      recoveredPrevious &&
-      cards?.length &&
-      scroll.current
-    ) {
-      scroll.current.scrollTop = scroll.current.scrollHeight;
-      cards.item(cards.length - 1).focus({ preventScroll: true });
-      return;
+    if (status === "ready" && pane && cards?.length) {
+      const followed = followedId
+        ? Array.from(cards).find(
+            (row) => row.dataset.channelListRow === followedId,
+          )
+        : undefined;
+      if (followed) {
+        const action =
+          followed.querySelector<HTMLButtonElement>(
+            "[data-channel-list-action]",
+          ) ?? followed;
+        action.focus({ preventScroll: true });
+        revealChannelListItem(pane, action);
+        return;
+      }
+      if (recoveredPrevious) {
+        pane.scrollTop = pane.scrollHeight;
+        cards.item(cards.length - 1).focus({ preventScroll: true });
+        return;
+      }
     }
     const preferred = state.request.kind === "first" ? search?.current : null;
     const target =
@@ -119,6 +133,7 @@ export function useChannelListControls<Row>({
     focusTarget?.focus({ preventScroll: true });
   }, [
     first,
+    followedId,
     heading,
     hidden,
     last,
