@@ -168,6 +168,7 @@ export function useComposerSuggestions({
   const [pickedMention, setPickedMention] = useState<{
     from: number;
     text: string;
+    separator: string;
   } | null>(null);
   const current = useRef<Input | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -240,13 +241,18 @@ export function useComposerSuggestions({
       return null;
     if (
       pickedMention?.from === term.from &&
-      eligible.message.startsWith(pickedMention.text, term.from) &&
-      (pickedMention.text.endsWith(" ") ||
-        (channel
-          ? eligible.start >= term.from + pickedMention.text.length
-          : eligible.start === term.from + pickedMention.text.length))
-    )
-      return null;
+      eligible.message.startsWith(pickedMention.text, term.from)
+    ) {
+      const end = term.from + pickedMention.text.length;
+      const next = eligible.message.charAt(end);
+      if (
+        channel
+          ? eligible.start >= end &&
+            (next === pickedMention.separator || !/[a-z0-9_-]/i.test(next))
+          : pickedMention.text.endsWith(" ") || eligible.start === end
+      )
+        return null;
+    }
     return { kind: channel ? "channel" : "mention", term } as const;
   }, [
     recipient,
@@ -590,7 +596,13 @@ export function useComposerSuggestions({
         ? option.completion
         : `${option.completion} `;
     if (option.mention || option.channel)
-      setPickedMention({ from: option.from, text: completion });
+      setPickedMention({
+        from: option.from,
+        text: option.channel ? option.completion : completion,
+        separator: completion.endsWith(" ")
+          ? " "
+          : node.value.charAt(eligible.start),
+      });
     const caret = option.from + completion.length;
     let prefix = node.value.slice(0, option.from);
     let suffix = node.value.slice(eligible.start);

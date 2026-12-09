@@ -995,24 +995,58 @@ test("a later person trigger takes over after a channel, including after selecti
   typeAt(field, "See ~qa (@ali");
   expect(await screen.findByRole("option", { name: /@alice/ })).toBeTruthy();
 });
-test("a channel after punctuation stays completed as the caret advances", async () => {
+test("replacing a completed channel's separator with a comma keeps prose out of directory searches", async () => {
   const mentions = channelSource();
   render(<Editor mentions={mentions} />);
   const field = input();
   field.focus();
-  typeAt(field, "See:~диз—next", 8);
-  expect(
-    await screen.findByRole("option", { name: /~design-review/ }),
-  ).toBeTruthy();
+  typeAt(field, "Перейдём в ~диз");
   fireEvent.keyDown(field, { key: "Enter" });
-  expect(field.value).toBe("See:~design-review—next");
-  typeAt(field, field.value, "See:~design-review—".length);
+  expect(field.value).toBe("Перейдём в ~design-review ");
+
+  const address = field.value.trimEnd();
+  typeAt(field, address);
+  typeAt(field, address + ",");
+  typeAt(field, address + ", там продолжим разговор");
+  expect(field.getAttribute("aria-describedby")).toBeNull();
   expect(screen.queryByRole("listbox")).toBeNull();
-  typeAt(field, field.value + " ~диз");
-  expect(
-    await screen.findByRole("option", { name: /~design-review/ }),
-  ).toBeTruthy();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  expect(mentions.channels.search).not.toHaveBeenCalled();
+
+  typeAt(field, field.value + " ~qa");
+  await screen.findByRole("option", { name: /~qa/ });
+  await waitFor(() =>
+    expect(mentions.channels.search.mock.lastCall?.[1]).toBe("qa"),
+  );
+  typeAt(field, address + "-ops");
+  await waitFor(() =>
+    expect(mentions.channels.search.mock.lastCall?.[1]).toBe(
+      "design-review-ops",
+    ),
+  );
 });
+test.each(["—", "-"])(
+  "a channel before %s stays completed as the caret advances",
+  async (separator) => {
+    const mentions = channelSource();
+    render(<Editor mentions={mentions} />);
+    const field = input();
+    field.focus();
+    typeAt(field, `See:~диз${separator}next`, 8);
+    expect(
+      await screen.findByRole("option", { name: /~design-review/ }),
+    ).toBeTruthy();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe(`See:~design-review${separator}next`);
+    typeAt(field, field.value, `See:~design-review${separator}`.length);
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeAt(field, field.value + " ~диз");
+    expect(
+      await screen.findByRole("option", { name: /~design-review/ }),
+    ).toBeTruthy();
+  },
+);
 test("stale signed matches disappear on term or permission changes; archives belong only to members", async () => {
   const mentions = channelSource();
   mentions.channels.archives = true;
