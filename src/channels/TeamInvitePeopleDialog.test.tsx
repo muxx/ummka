@@ -38,6 +38,7 @@ function show() {
       .fn<WorkspaceConnection["searchTeamMemberCandidates"]>()
       .mockResolvedValue([anna, mark]),
     addTeamMembers: vi.fn<WorkspaceConnection["addTeamMembers"]>(),
+    inviteTeamEmails: vi.fn<WorkspaceConnection["inviteTeamEmails"]>(),
     readTeamInviteMemberships:
       vi.fn<WorkspaceConnection["readTeamInviteMemberships"]>(),
   };
@@ -51,7 +52,7 @@ function show() {
     lifetime,
     report,
     opener,
-    open(team = teamId, showLink = false) {
+    open(team = teamId, showLink = false, mail = false) {
       const picker = (online: boolean) => (
         <TeamInvitePeopleDialog
           account={account}
@@ -62,6 +63,8 @@ function show() {
           allowed
           showLink={showLink}
           linkAllowed={showLink}
+          showEmail={mail}
+          emailAllowed={mail}
           online={online}
           opener={opener}
           close={() => view.unmount()}
@@ -661,4 +664,76 @@ test("policy-managed teams keep the permitted invite link available", async () =
   fireEvent.click(dialog.getByRole("button", { name: "Add" }));
   expect(account.addTeamMembers).not.toHaveBeenCalled();
   expect(account.searchTeamMemberCandidates).toHaveBeenCalledOnce();
+});
+
+test("correlates mixed member and email outcomes without looking up membership for addresses", async () => {
+  const { open, account } = show();
+  const target = "anna@example.test";
+  const denied = "mark@blocked.example.test";
+  account.inviteTeamEmails.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([
+      [target, "sent"],
+      [denied, "refused"],
+    ]),
+  });
+  account.addTeamMembers.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([[anna.id, { kind: "added" }]]),
+  });
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /@anna/ }));
+  for (const address of [target, denied]) {
+    fireEvent.change(search, { target: { value: address } });
+    fireEvent.keyDown(search, { key: "Enter" });
+  }
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  await dialog.findByText("Invitation sent");
+  expect(dialog.getByText("Couldn’t send")).toBeTruthy();
+  expect(dialog.getByText("In the team")).toBeTruthy();
+  expect(account.inviteTeamEmails).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    [target, denied],
+    expect.any(AbortSignal),
+  );
+  expect(account.addTeamMembers).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    [anna.id],
+    expect.any(AbortSignal),
+  );
+  expect(account.readTeamInviteMemberships).not.toHaveBeenCalled();
+});
+
+test("warns before resending an unconfirmed email and clears it on a fresh opening", async () => {
+  const { open, account, report } = show();
+  const address = "lin@example.test";
+  account.inviteTeamEmails.mockResolvedValueOnce({ kind: "unconfirmed" });
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: address } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  const invite = dialog.getByRole("button", { name: "Invite" });
+  fireEvent.click(invite);
+  await dialog.findByText("Result unconfirmed");
+  fireEvent.click(dialog.getByRole("checkbox", { name: /lin@example.test/ }));
+  fireEvent.click(invite);
+  const confirm = screen.getByRole("dialog", {
+    name: "Send another invitation?",
+  });
+  const cancel = within(confirm).getByRole("button", { name: "Don’t send" });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
+  expect(account.readTeamInviteMemberships).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(report).toHaveBeenCalledWith(
+    "Unconfirmed invitations: 1. Emails may have been sent.",
+    false,
+  );
+  const reopened = open(teamId, false, true);
+  expect(
+    reopened.queryByRole("checkbox", { name: /lin@example.test/ }),
+  ).toBeNull();
 });

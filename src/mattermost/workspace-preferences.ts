@@ -20,6 +20,7 @@ type Settings = {
   EnableEmojiPicker?: string;
   SendPushNotifications?: string;
   SendEmailNotifications?: string;
+  EnableEmailInvitations?: string;
   EnableUserStatuses?: string;
   EnableCustomUserStatuses?: string;
   EnableLastActiveTime?: string;
@@ -301,6 +302,7 @@ export type ServerPolicy = {
   linkPreviewsEnabled?: boolean;
   emojiPickerEnabled?: boolean;
   notificationDelivery?: { push?: boolean; email?: boolean };
+  emailInvitationsEnabled?: true;
   scheduledPostsEnabled?: boolean;
   recurringScheduledPostsEnabled?: boolean;
   syncedDraftsAllowed?: boolean;
@@ -389,6 +391,9 @@ export function workspaceServerPolicy(
     }),
     ...(config.EnableLastActiveTime === "true" && {
       lastActiveTimeEnabled: true,
+    }),
+    ...(config.EnableEmailInvitations === "true" && {
+      emailInvitationsEnabled: true,
     }),
     userStatusesEnabled: config.EnableUserStatuses !== "false",
     ...(config.EnableCustomUserStatuses === "true" && {

@@ -87,6 +87,12 @@
 .invite-people-dialog__primary {
   min-inline-size: 96px;
 }
+.invite-people-dialog__primary[data-email] {
+  min-inline-size: 112px;
+}
+.invite-people-dialog .recipient-picker__person bdi {
+  overflow-wrap: anywhere;
+}
 .invite-people-dialog[data-platform] .invite-people-dialog__header button {
   min-width: 44px;
   min-height: 44px;

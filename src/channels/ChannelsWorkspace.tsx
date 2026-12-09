@@ -310,7 +310,12 @@ const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
 type AccountOverlay =
   | { kind: "account" }
   | { kind: "menu"; opener: HTMLButtonElement; focusTeamChoice?: boolean }
-  | { kind: "team-invite-people"; opener: HTMLButtonElement; showLink: boolean }
+  | {
+      kind: "team-invite-people";
+      opener: HTMLButtonElement;
+      showLink: boolean;
+      showEmail: boolean;
+    }
   | {
       kind:
         | "team"
@@ -931,6 +936,10 @@ export function ChannelsWorkspace({
     !directoryDenied && permission("team", "invite_user") === "allowed";
   const canAddTeamMember =
     !directoryDenied && permission("team", "add_user_to_team") === "allowed";
+  const canInviteByEmail =
+    canInvite &&
+    canAddTeamMember &&
+    policy.server.value?.emailInvitationsEnabled === true;
   const positionRequest = position?.request;
   const focusRequest =
     positionRequest?.kind === "focus" ? positionRequest : undefined;
@@ -6892,6 +6901,7 @@ export function ChannelsWorkspace({
                         kind: "team-invite-people",
                         opener: accountOverlay.opener,
                         showLink: canInvite,
+                        showEmail: canInviteByEmail,
                       }
                     : { kind: "team-invite", opener: accountOverlay.opener },
                 )
@@ -6978,6 +6988,8 @@ export function ChannelsWorkspace({
           allowed={canAddTeamMember}
           showLink={accountOverlay.showLink}
           linkAllowed={canInvite}
+          showEmail={accountOverlay.showEmail}
+          emailAllowed={canInviteByEmail}
           online={online}
           opener={accountOverlay.opener}
           close={() => setAccountOverlay(null)}

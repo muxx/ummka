@@ -2,7 +2,7 @@ import { ResponseError, type TeamsApi } from "../../vendor/mattermost/index.js";
 import { isMattermostId } from "./model-fields.ts";
 import { mutationFailure, readMutationRefusal } from "./mutation-error.ts";
 
-function teamInviteEmail(value: string) {
+export function teamInviteEmail(value: string) {
   const email = value.trim().toLowerCase();
   return /^[^\s,@<>]+@[^\s,@<>]+$/u.test(email) ? email : null;
 }
