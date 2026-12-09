@@ -99,7 +99,7 @@ fn exact_file(base: &Url, url: &Url) -> Option<Request> {
     representation.request(base, id).ok()
 }
 
-fn plugin_image(base: &Url, raw: &str, url: &Url) -> bool {
+fn plugin_image(base: &Url, url: &Url) -> bool {
     if url.origin() != base.origin()
         || url.scheme() != "https"
         || url.query_pairs().any(|(name, _)| name == "access_token")
@@ -114,19 +114,6 @@ fn plugin_image(base: &Url, raw: &str, url: &Url) -> bool {
     else {
         return false;
     };
-    // The URL parser removes dot segments, including percent-encoded ones.
-    // The original reference must not name a resource via path traversal.
-    let original = raw.split(['?', '#']).next().unwrap_or_default();
-    if original
-        .bytes()
-        .any(|byte| byte == b'\\' || byte.is_ascii_control())
-        || original.split('/').any(|segment| {
-            let decoded = percent_encoding::percent_decode_str(segment);
-            decoded.clone().eq(b".".iter().copied()) || decoded.eq(b"..".iter().copied())
-        })
-    {
-        return false;
-    }
     !matches!(id, "" | "." | "..")
         && id
             .bytes()
@@ -141,10 +128,31 @@ fn plugin_image(base: &Url, raw: &str, url: &Url) -> bool {
         })
 }
 
-fn local_target(base: &Url, raw: &str, url: Url) -> Result<Target, CardImageDeliveryError> {
+fn unambiguous_image_path(raw: &str) -> bool {
+    // The URL parser removes dot segments, including percent-encoded ones.
+    // Check both the original plugin reference and any wrapper before granting a cookie.
+    let original = raw.split(['?', '#']).next().unwrap_or_default();
+    !original
+        .bytes()
+        .any(|byte| byte == b'\\' || byte.is_ascii_control())
+        && !original.split('/').any(|segment| {
+            let decoded = percent_encoding::percent_decode_str(segment);
+            decoded.clone().eq(b".".iter().copied()) || decoded.eq(b"..".iter().copied())
+        })
+}
+
+fn local_target(
+    base: &Url,
+    url: Url,
+    source: &str,
+    wrapper: Option<&str>,
+) -> Result<Target, CardImageDeliveryError> {
     if let Some(request) = exact_file(base, &url) {
         Ok(Target::File(request))
-    } else if plugin_image(base, raw, &url) {
+    } else if plugin_image(base, &url)
+        && unambiguous_image_path(source)
+        && wrapper.is_none_or(unambiguous_image_path)
+    {
         Ok(Target::Plugin(url))
     } else {
         Err(CardImageDeliveryError::InvalidSource)
@@ -170,7 +178,7 @@ fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryErr
         return Ok(Target::External(url));
     }
     if url.path() != proxy_route(base).path() {
-        return local_target(base, raw, url);
+        return local_target(base, url, raw, None);
     }
     let mut query = url.query_pairs();
     let (name, source) = query.next().ok_or(InvalidSource)?;
@@ -181,7 +189,7 @@ fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryErr
     if resolved.origin() != base.origin() {
         return Ok(Target::External(resolved));
     }
-    local_target(base, &source, resolved)
+    local_target(base, resolved, &source, Some(raw))
 }
 
 fn camo_source(path: &[u8], source: &str) -> bool {

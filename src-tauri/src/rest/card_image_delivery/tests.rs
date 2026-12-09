@@ -98,6 +98,15 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
             Err(CardImageDeliveryError::InvalidSource)
         ));
     }
+    let mut wrapped = proxy_route(&base);
+    wrapped.query_pairs_mut().append_pair("url", image);
+    let ambiguous_wrapper = wrapped
+        .as_str()
+        .replace("/api/v4/image", "/api/v4/unrelated/%2e%2e/image");
+    assert!(matches!(
+        selected_target(&base, &ambiguous_wrapper),
+        Err(CardImageDeliveryError::InvalidSource)
+    ));
     let insecure = Url::parse("http://chat.example.test/workspace/").unwrap();
     assert!(matches!(
         selected_target(&insecure, image),
