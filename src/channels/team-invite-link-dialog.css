@@ -105,6 +105,17 @@
   gap: 8px;
   padding: 12px 16px 16px;
 }
+@media (max-height: 180px) {
+  .team-invite-link-dialog:not([data-platform]) > .window-dialog__heading {
+    padding-block-start: 2px;
+  }
+  .team-invite-link-dialog:not([data-platform]) > .team-invite-link-content {
+    padding-block-start: 2px;
+  }
+  .team-invite-link-dialog:not([data-platform]) > .window-dialog__actions {
+    padding-block: 2px 4px;
+  }
+}
 .team-invite-link-dialog[data-platform="android"] {
   --window-dialog-safe-bottom: var(
     --android-navigation-bottom,

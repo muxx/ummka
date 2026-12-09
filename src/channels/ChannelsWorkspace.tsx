@@ -780,10 +780,6 @@ export function ChannelsWorkspace({
       : null);
   const sidebarReturn =
     sidebarMenuOpen || Boolean(returnOpener?.closest(".channels-sidebar"));
-  useLayoutEffect(() => {
-    if (compact && sidebarReturn && page === "conversation")
-      setPage("navigation");
-  }, [compact, sidebarReturn, page, setPage]);
   const restoreDrawerFocus = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     const opener = restoreDrawerFocus.current;
@@ -818,6 +814,24 @@ export function ChannelsWorkspace({
   const closeFocus = useRef<HTMLButtonElement>(null);
   const selectedChannelId = selected?.id;
   const [thread, setThread] = useState<LocalPost | null>(null);
+  useLayoutEffect(() => {
+    if (!compact || !sidebarReturn || drawerOpener) return;
+    const opener = bearButton.current ?? returnOpener;
+    if (thread && opener) {
+      setPage({ opener, covering: contentPage });
+    } else if (page === "conversation") {
+      setPage("navigation");
+    }
+  }, [
+    compact,
+    sidebarReturn,
+    drawerOpener,
+    returnOpener,
+    thread,
+    contentPage,
+    page,
+    setPage,
+  ]);
   const requestedPosition =
     workspace.messages.position?.request.teamId === team.id &&
     workspace.messages.position.request.rid === connection.rid &&
