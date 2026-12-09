@@ -107,6 +107,25 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
     )
       throw Error("The long invite link must scroll and remain selectable");
     expectStableControls();
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        async writeText() {
+          throw Error("Fixture clipboard denied");
+        },
+      },
+    });
+    try {
+      copy.click();
+      const feedback = await screen.findByText(text.copyFailed);
+      if (feedback.scrollHeight > feedback.clientHeight)
+        throw Error("Invite copy feedback must fit without scrolling");
+      expectStableControls();
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
   } finally {
     root.unmount();
     opener.remove();

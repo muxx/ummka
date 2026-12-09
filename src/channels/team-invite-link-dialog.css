@@ -81,9 +81,11 @@
   -webkit-user-select: text;
 }
 .team-invite-link-feedback {
-  min-block-size: 1.4em;
+  height: 2.8em;
   margin: 0;
+  overflow: auto;
   color: var(--muted);
+  line-height: 1.4;
 }
 .team-invite-link-feedback[data-error] {
   color: var(--error);
