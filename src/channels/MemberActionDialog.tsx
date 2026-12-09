@@ -3,17 +3,35 @@ import { createPortal } from "react-dom";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import type { ChannelMemberAction } from "../mattermost/channel-membership-write.ts";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
-import { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
+import type { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
+import { observedMemberAction } from "./member-action-result.ts";
 import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
-export function ChannelMemberActionDialog({
-  account,
-  channelId,
-  userId,
+type MemberAction = { kind: "remove" } | { kind: "role"; admin: boolean };
+type MemberCopy = Pick<
+  typeof channelMemberManagementCopy.en,
+  | "working"
+  | "check"
+  | "retry"
+  | "promote"
+  | "demote"
+  | "remove"
+  | "cancel"
+  | "permission"
+  | "notApplied"
+  | "unconfirmed"
+  | "failed"
+  | "removeQuestion"
+  | "confirmRemove"
+>;
+
+export function MemberActionDialog({
+  change,
+  read,
+  copy: t,
   name,
   room,
   admin,
@@ -27,14 +45,21 @@ export function ChannelMemberActionDialog({
   changed,
   ineligible,
   departed,
+  hiddenResult,
+  recovery,
   sessionIssue,
 }: {
-  account: Pick<
-    WorkspaceConnection,
-    "changeChannelMember" | "readChannelMemberState"
+  change: (
+    action: MemberAction,
+    signal: AbortSignal,
+  ) => ReturnType<WorkspaceConnection["changeChannelMember"]>;
+  read: (
+    signal: AbortSignal,
+  ) => ReturnType<
+    | WorkspaceConnection["readChannelMemberState"]
+    | WorkspaceConnection["readTeamMemberState"]
   >;
-  channelId: string;
-  userId: string;
+  copy: MemberCopy;
   name: string;
   room: string;
   admin: boolean;
@@ -44,21 +69,26 @@ export function ChannelMemberActionDialog({
   language: EntryLanguage;
   origin: HTMLButtonElement;
   compact: boolean;
-  close: (refresh?: ChannelMemberAction) => void;
+  close: (refresh?: MemberAction) => void;
   changed: (removed: boolean, admin?: boolean) => void;
   ineligible: () => void;
   departed: () => void;
+  hiddenResult?: (action: MemberAction) => void;
+  recovery?: {
+    action?: MemberAction;
+    status: string;
+    remember: (action?: MemberAction) => void;
+  };
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const title = useId();
-  const t = channelMemberManagementCopy[language];
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const operation = useRef<AbortController | null>(null);
-  const [action, setAction] = useState<ChannelMemberAction>();
-  const [hold, setHold] = useState(false);
+  const [action, setAction] = useState(recovery?.action);
+  const [hold, setHold] = useState(Boolean(recovery?.action));
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState(recovery?.action ? recovery.status : "");
   const anchor = useCallback(() => origin, [origin]);
   const confirmingRemoval = action?.kind === "remove";
   useLayoutEffect(() => () => operation.current?.abort(), []);
@@ -73,7 +103,7 @@ export function ChannelMemberActionDialog({
   function dismiss() {
     if (!operation.current) close(hold ? action : undefined);
   }
-  async function apply(target: ChannelMemberAction) {
+  async function apply(target: MemberAction) {
     if (operation.current) return;
     if (
       !online ||
@@ -87,28 +117,31 @@ export function ChannelMemberActionDialog({
     operation.current = controller;
     setAction(target);
     setBusy(true);
-    const address = { channelId, userId };
     try {
       if (hold) {
-        const observed = await account.readChannelMemberState(address, signal);
+        const observed = await read(signal);
         signal.throwIfAborted();
-        const done =
-          target.kind === "remove"
-            ? observed.kind === "absent"
-            : target.kind === "role" &&
-              observed.kind === "member" &&
-              observed.admin === target.admin;
+        const result = observedMemberAction(target, observed);
+        if (result === "hidden") {
+          hiddenResult?.(target);
+          return;
+        }
+        recovery?.remember(undefined);
         setHold(false);
-        if (done || observed.kind === "absent")
+        if (result === "ineligible") ineligible();
+        else if (result === "departed") departed();
+        else if (result === "applied")
           changed(
-            observed.kind === "absent",
-            target.kind === "role" && done ? target.admin : undefined,
+            target.kind === "remove",
+            target.kind === "role" ? target.admin : undefined,
           );
         else setStatus(t.notApplied);
         return;
       }
-      const result = await account.changeChannelMember(address, target, signal);
+      recovery?.remember(target);
+      const result = await change(target, signal);
       signal.throwIfAborted();
+      if (result.kind !== "unconfirmed") recovery?.remember(undefined);
       if (result.kind === "applied")
         changed(
           target.kind === "remove",
@@ -126,7 +159,8 @@ export function ChannelMemberActionDialog({
       const failure = workspaceFailure(error, "network");
       if (failure === "unauthorized" || failure === "session")
         sessionIssue(failure);
-      setStatus(hold ? t.unconfirmed : t.failed);
+      if (recovery) setHold(true);
+      setStatus(hold || recovery ? t.unconfirmed : t.failed);
     } finally {
       if (operation.current === controller) operation.current = null;
       if (!signal.aborted) setBusy(false);

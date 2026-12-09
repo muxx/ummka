@@ -85,8 +85,13 @@ export async function readTeamMemberDirectory(
     signal?.throwIfAborted();
     if (!Array.isArray(profiles) || profiles.length > pageSize)
       throw new TypeError("Invalid Mattermost team profile list.");
-    const ordered = profiles.map(channelProfile);
-    const ids = new Set(ordered.map(({ id }) => id));
+    const ordered = profiles.map((user) => ({
+      profile: channelProfile(user),
+      ...(user.roles?.split(" ").includes("system_admin") && {
+        systemAdmin: true as const,
+      }),
+    }));
+    const ids = new Set(ordered.map(({ profile }) => profile.id));
     if (ids.size !== ordered.length)
       throw new TypeError("Duplicate Mattermost team profile.");
     if (!ids.size) return { members: [], nextPage };
@@ -110,9 +115,9 @@ export async function readTeamMemberDirectory(
       roles.set(member.userId, teamMemberRole(member));
     }
     return {
-      members: ordered.flatMap((profile) => {
-        const role = roles.get(profile.id);
-        return role && !profile.deleteAt ? [{ profile, role }] : [];
+      members: ordered.flatMap((entry) => {
+        const role = roles.get(entry.profile.id);
+        return role && !entry.profile.deleteAt ? [{ ...entry, role }] : [];
       }),
       nextPage,
     };

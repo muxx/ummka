@@ -215,6 +215,7 @@ import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
+import { teamMemberChecksFor } from "./team-member-checks.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import type { openThreadReplyWindow } from "./thread-reply-window.ts";
@@ -6885,6 +6886,14 @@ export function ChannelsWorkspace({
         <TeamMembersDialog
           key={team.id}
           account={connection}
+          management={{
+            account: connection,
+            viewer: userId,
+            roles: permission("team", "manage_team_roles") === "allowed",
+            removal: permission("team", "remove_user_from_team") === "allowed",
+            groupConstrained: team.groupConstrained,
+            checks: teamMemberChecksFor(connection.lifetime, team.id),
+          }}
           teamId={team.id}
           name={teamName}
           nameFormat={settings?.nameFormat ?? "username"}

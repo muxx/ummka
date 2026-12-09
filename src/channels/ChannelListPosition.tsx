@@ -31,7 +31,7 @@ function capture(pane: HTMLElement): RowPlace {
   };
 }
 
-export function nearestChannelListItem(
+function nearestChannelListItem(
   pane: HTMLElement,
   ids: readonly string[],
   index: number,
@@ -46,6 +46,27 @@ export function nearestChannelListItem(
   for (let delta = 1; !target && delta < ids.length; delta++)
     target = rows.get(ids[index + delta]) ?? rows.get(ids[index - delta]);
   return target;
+}
+
+export function channelListItemAfterRemoval(
+  pane: HTMLElement,
+  ids: readonly string[],
+  index: number,
+  recoveredPrevious = false,
+) {
+  const rows = Array.from(pane.querySelectorAll<HTMLElement>(rowSelector));
+  const byId = new Map(rows.map((row) => [row.dataset.channelListRow, row]));
+  const remaining = byId.get(ids[index]);
+  if (remaining) return remaining;
+  for (let next = index + 1; next < ids.length; next++) {
+    const successor = byId.get(ids[next]);
+    if (successor) return successor;
+  }
+  for (let previous = index - 1; previous >= 0; previous--) {
+    const predecessor = byId.get(ids[previous]);
+    if (predecessor) return rows[rows.indexOf(predecessor) + 1] ?? predecessor;
+  }
+  return recoveredPrevious ? undefined : rows[Math.min(index, rows.length - 1)];
 }
 
 function restore(pane: HTMLElement, place: RowPlace) {
@@ -157,7 +178,12 @@ export class ChannelListPosition extends Component<
       } else {
         const neighbor =
           focusNeighborAfterRemoval && index >= 0
-            ? nearestChannelListItem(pane, ids, index)
+            ? channelListItemAfterRemoval(
+                pane,
+                ids,
+                index,
+                focusLastReplacement,
+              )
             : undefined;
         const replacement =
           !neighbor && focusLastReplacement
@@ -167,6 +193,7 @@ export class ChannelListPosition extends Component<
         (neighbor ?? replacement ?? heading.current)?.focus({
           preventScroll: true,
         });
+        if (neighbor) revealChannelListItem(pane, neighbor);
       }
     }
     if (

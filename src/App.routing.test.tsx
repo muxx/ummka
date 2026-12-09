@@ -14,6 +14,7 @@ import { App } from "./App";
 import { isAndroid, isMobile, targetPlatform } from "./build-platform";
 import { emptyNavigationDrafts } from "./channels/navigation-drafts.test-utils.ts";
 import * as privateSystem from "./channels/PrivateSystemMessages.tsx";
+import type { WorkspaceConnection } from "./channels/use-workspace-read.ts";
 import { workspaceCommandModifier } from "./channels/workspace-dom.test-utils.ts";
 import { tooltipText } from "./controls/tooltip-text.test-utils.ts";
 import { ServerSignIn } from "./entry/ServerSignIn";
@@ -1298,6 +1299,115 @@ test("private responses survive a round trip through the team chooser within one
   } finally {
     factory.mockRestore();
   }
+});
+
+test("an unresolved team member removal survives a team switch within the same account", async () => {
+  const { team, connection } = offlineWorkspace();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const winter = { ...team, roles: "team_user" };
+  const summer = {
+    ...winter,
+    id: "s".repeat(26),
+    name: "summer",
+    displayName: "Summer HQ",
+  };
+  const joined = { teams: [winter, summer], selectedTeam: winter.id };
+  const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+  connection.readJoinedTeams.mockImplementation(async () => ({ ...joined }));
+  connection.selectJoinedTeam.mockImplementation(async (id: string) => {
+    joined.selectedTeam = id;
+    return true;
+  });
+  connection.readSavedTeamRoles.mockResolvedValue({
+    systemRoles: "",
+    definitions: [
+      { name: "team_user", permissions: ["remove_user_from_team"] },
+    ],
+  });
+  const changeTeamMember = vi
+    .fn<WorkspaceConnection["changeTeamMember"]>()
+    .mockResolvedValue({ kind: "unconfirmed" });
+  const readTeamMemberState = vi
+    .fn<WorkspaceConnection["readTeamMemberState"]>()
+    .mockResolvedValueOnce({ kind: "hidden" })
+    .mockResolvedValueOnce({ kind: "absent" });
+  Object.assign(connection, {
+    changeTeamMember,
+    readTeamMemberState,
+    readTeamMemberDirectory: vi
+      .fn<WorkspaceConnection["readTeamMemberDirectory"]>()
+      .mockResolvedValue({
+        members: [{ profile: vera, role: { kind: "hidden" } }],
+        nextPage: null,
+      }),
+  });
+
+  function teamMenu(name: string) {
+    return screen.findByRole("button", { name: `Team menu, ${name}` });
+  }
+  async function roster(name: string) {
+    fireEvent.click(await teamMenu(name));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Team members" }),
+    );
+    const list = within(
+      await screen.findByRole("dialog", { name: "Team members" }),
+    );
+    const actions = await list.findByRole("button", {
+      name: "Actions for vera",
+    });
+    fireEvent.click(actions);
+    return list;
+  }
+  async function switchTeam(from: string, to: string) {
+    fireEvent.click(await teamMenu(from));
+    fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
+    fireEvent.click(await screen.findByRole("button", { name: to }));
+    await teamMenu(to);
+  }
+
+  render(<App language="en" />);
+  const first = await roster(winter.displayName);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Remove from team" }),
+  );
+  const alert = within(
+    await screen.findByRole("dialog", { name: "Remove from team?" }),
+  );
+  fireEvent.click(alert.getByRole("button", { name: "Remove" }));
+  fireEvent.click(await alert.findByRole("button", { name: "Check" }));
+  await first.findByText("Mattermost did not confirm the result.");
+  fireEvent.click(first.getByRole("button", { name: "Close" }));
+
+  await switchTeam(winter.displayName, summer.displayName);
+  const other = await roster(summer.displayName);
+  const freshActions = within(
+    await screen.findByRole("dialog", { name: "vera" }),
+  );
+  expect(
+    freshActions.getByRole("button", { name: "Remove from team" }),
+  ).toBeTruthy();
+  fireEvent.click(freshActions.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(other.getByRole("button", { name: "Close" }));
+
+  await switchTeam(summer.displayName, winter.displayName);
+  const restored = await roster(winter.displayName);
+  const checking = within(
+    await screen.findByRole("dialog", { name: "Remove from team?" }),
+  );
+  expect(checking.queryByRole("button", { name: "Remove" })).toBeNull();
+  fireEvent.click(checking.getByRole("button", { name: "Check" }));
+  await restored.findByText("Member removed from the team.");
+  expect(changeTeamMember).toHaveBeenCalledExactlyOnceWith(
+    { teamId: winter.id, userId: vera.id },
+    { kind: "remove" },
+    expect.any(AbortSignal),
+  );
+  expect(readTeamMemberState.mock.calls.map(([address]) => address)).toEqual([
+    { teamId: winter.id, userId: vera.id },
+    { teamId: winter.id, userId: vera.id },
+  ]);
+  expect(openAccountRestConnection).toHaveBeenCalledTimes(1);
 });
 
 test("a late profile read from the previous team does not replace the current quick-switch group", async () => {
