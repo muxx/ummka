@@ -721,6 +721,10 @@ test("keeps enabled email invitations available when member search is policy-man
   fireEvent.change(search, { target: { value: "lin" } });
   await dialog.findByText("Use Mattermost Web to find people for this team.");
   expect(search.readOnly).toBe(false);
+  fireEvent.change(search, { target: { value: "lin,mark@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(dialog.queryByRole("checkbox")).toBeNull();
+  expect(account.inviteTeamEmails).not.toHaveBeenCalled();
   fireEvent.change(search, { target: { value: address } });
   fireEvent.keyDown(search, { key: "Enter" });
   fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
