@@ -132,10 +132,20 @@ impl HistoryDatabase {
         root: &Path,
         account: &Account,
     ) -> Result<Option<[u8; 16]>, HistoryError> {
-        let Some(database) = Self::existing(root, account)? else {
+        use super::schema;
+        use rusqlite::{Connection, OpenFlags};
+        let path = root.join("history").join(filename(account.installation()));
+        if !path.try_exists().map_err(|_| HistoryError::Storage)? {
             return Ok(None);
-        };
-        match stored_owner(&database.connection)? {
+        }
+        // Consent can be declined. Inspect the existing format without upgrading it.
+        let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        connection.busy_timeout(schema::LOCK_WAIT)?;
+        let snapshot = connection.transaction()?;
+        if schema::inspect(&snapshot, account.installation(), schema::MIGRATIONS)? == 0 {
+            return Ok(None);
+        }
+        match stored_owner(&snapshot)? {
             None => Ok(None),
             Some((url, user, generation))
                 if url == account.installation() && user == account.user_id() =>

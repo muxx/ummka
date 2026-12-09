@@ -513,3 +513,41 @@ linux(
     expect(changed).not.toHaveBeenCalled();
   },
 );
+
+linux(
+  "Linux keeps the username and warns in the password form when cancellation cannot confirm revocation",
+  async () => {
+    const present = vi.mocked(presentPasswordSignIn);
+    present
+      .mockReset()
+      .mockResolvedValueOnce({
+        status: "reset_required",
+        prompt: { rid: 32, username: "anna" },
+        login: "anna@example.test",
+        keyboard_navigation: true,
+      })
+      .mockImplementation(() => new Promise(() => {}));
+    resolve.mockRejectedValueOnce({
+      kind: "failed",
+      reason: "revoke",
+      revocation_confirmed: false,
+    });
+    render(
+      <SignInMethods
+        profile={passwordProfile}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email or username" }));
+    await screen.findByRole("heading", { name: "Delete local history?" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(present).toHaveBeenCalledTimes(2));
+    expect(present.mock.calls[1][0]).toMatchObject({
+      initialLogin: "anna@example.test",
+      initialMessage: expect.stringContaining("temporary session"),
+    });
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(32, false);
+    expect(changed).not.toHaveBeenCalled();
+  },
+);

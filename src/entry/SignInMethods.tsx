@@ -246,7 +246,9 @@ export function SignInMethods({
         error &&
         typeof error === "object" &&
         "reason" in error &&
-        (error.reason === "verify" || error.reason === "keyring")
+        (error.reason === "verify" ||
+          error.reason === "keyring" ||
+          (!confirm && error.reason === "revoke"))
       ) {
         void start("password", request.login, detail);
       } else {

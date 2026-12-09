@@ -40,7 +40,7 @@ pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckRe
     drop(file);
     let original = history.publish_original(attempt, || Ok(()))?;
     let keychain = security_framework::os::macos::keychain::SecKeychain::open(
-        &root.join("history.keychain-db"),
+        root.join("history.keychain-db"),
     )?;
     let service = format!(
         "io.github.muxx.ummka.history-test.mattermost.sessions:{}",
