@@ -122,6 +122,14 @@ function mix(color: string, weight: number, base: string) {
   return `#${bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
+function navigationPresence(color: string, backgrounds: string[], ink: string) {
+  const legible = (fill: string) =>
+    backgrounds.every((background) => contrast(fill, background) >= 3);
+  if (legible(color)) return color;
+  const adjusted = mix(color, 0.5, ink);
+  return legible(adjusted) ? adjusted : ink;
+}
+
 function colorsFor(
   mode: PaletteMode,
   { navigation, selected, presence, notification }: ThemeColors,
@@ -129,6 +137,9 @@ function colorsFor(
   const surface = surfaces[mode];
   const navText = foreground(navigation);
   const selectedText = foreground(selected);
+  const navigationHover = mix(navText, 0.08, navigation);
+  const navigationFills = [navigation, navigationHover];
+  const navigationPicked = mix(selected, 0.4, navigation);
   const weight = mode === "light" ? 0.36 : 0.26;
   return {
     ...surface,
@@ -146,7 +157,19 @@ function colorsFor(
     "on-navigation": navText,
     "on-topbar": white,
     "navigation-muted": mix(navText, 0.78, navigation),
-    "navigation-hover": mix(navText, 0.08, navigation),
+    "navigation-hover": navigationHover,
+    "navigation-picked": navigationPicked,
+    "on-navigation-picked": foreground(navigationPicked),
+    "navigation-presence-away": navigationPresence(
+      "#ddac42",
+      navigationFills,
+      navText,
+    ),
+    "navigation-presence-dnd": navigationPresence(
+      "#d35768",
+      navigationFills,
+      navText,
+    ),
     "on-selected": selectedText,
     "on-notification": foreground(notification),
     "on-accent": foreground(surface.accent),

@@ -36,6 +36,8 @@
   --avatar-presence-stroke: 1.5px;
   --presence-edge: var(--navigation);
   --presence-outline: var(--navigation-muted);
+  --presence-away: var(--navigation-presence-away);
+  --presence-dnd: var(--navigation-presence-dnd);
   display: grid;
   place-items: center;
   flex: none;
@@ -49,6 +51,13 @@
 }
 .sidebar-conversation-row:hover .sidebar-conversation-row__initial {
   --presence-edge: var(--navigation-hover);
+}
+.sidebar-conversation-row[data-picked] .sidebar-conversation-row__initial {
+  --presence: var(--on-navigation-picked);
+  --presence-away: var(--on-navigation-picked);
+  --presence-dnd: var(--on-navigation-picked);
+  --presence-edge: var(--navigation-picked);
+  --presence-outline: var(--on-navigation-picked);
 }
 .sidebar-conversation-row[aria-current="page"]
   .sidebar-conversation-row__initial {

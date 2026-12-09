@@ -107,6 +107,31 @@ test("uses the unrounded sRGB contrast ratio on either side of the threshold", (
   ).toThrow(new PaletteError("presence", "navigation-hover"));
 });
 
+test("keeps sidebar presence readable on Aurora, custom light navigation and picked rows", () => {
+  const palettes = [
+    resolvePalette("light"),
+    resolvePalette("dark"),
+    resolvePalette("dark", {
+      navigation: "#ffffff",
+      selected: "#061839",
+      presence: "#22706a",
+      notification: "#061839",
+    }),
+  ];
+  for (const palette of palettes) {
+    for (const fill of [
+      palette["navigation-presence-away"],
+      palette["navigation-presence-dnd"],
+    ]) {
+      for (const surface of [palette.navigation, palette["navigation-hover"]])
+        expect(contrast(fill, surface)).toBeGreaterThanOrEqual(3);
+    }
+    expect(
+      contrast(palette["on-navigation-picked"], palette["navigation-picked"]),
+    ).toBeGreaterThanOrEqual(3);
+  }
+});
+
 test("custom navigation recomputes its foregrounds and preserves both built-in palettes", () => {
   const dark = resolvePalette("dark");
   const light = resolvePalette("light");

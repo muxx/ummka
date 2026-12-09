@@ -1,19 +1,109 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
+import * as platform from "../build-platform.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { ChannelsFrame } from "./ChannelsFrame.tsx";
 import { DisplayPreferences } from "./display-preferences.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { SidebarConversationRow } from "./SidebarConversationRow.tsx";
+import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
-test("observes visible personal conversations independently of post badges", async () => {
+function MobileSidebar({
+  userId,
+  children,
+}: {
+  userId: string;
+  children: ReactNode;
+}) {
+  const finder = useWorkspaceQuickSwitch(
+    {
+      connection: {
+        readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+      },
+      serverUrl: "https://chat.example.test",
+      teamName: "aurora",
+      online: true,
+      snapshot: null,
+      preferences: null,
+      visible: { profiles: {}, usernames: {} },
+      userId,
+      language: "en",
+      recent: new Set(),
+      unavailable: "No channel list",
+      sessionIssue: () => {},
+    },
+    () => {},
+    async () => {},
+  );
+  return (
+    <>
+      <ChannelsFrame
+        compact
+        labels={{
+          navigation: "Channels",
+          chooseTeam: "Switch team",
+          account: "Account",
+          closeThread: "Close thread",
+        }}
+        teamName="Aurora"
+        accountName="Alex"
+        channel={null}
+        emptyTitle="Choose a channel"
+        page="navigation"
+        onNavigation={() => {}}
+        onTeam={() => {}}
+        onAccount={() => {}}
+        navigation={
+          <>
+            {finder.trigger}
+            {children}
+          </>
+        }
+      >
+        {null}
+      </ChannelsFrame>
+      {finder.dialog}
+    </>
+  );
+}
+
+test("observes a visible peer independently of post badges and pauses under the channel finder", async () => {
+  const mobile = vi.spyOn(platform, "isMobile", "get").mockReturnValue(true);
+  const nativeDialog = HTMLDialogElement.prototype;
+  nativeDialog.showModal = function () {
+    this.open = true;
+  };
+  nativeDialog.close = function () {
+    this.open = false;
+  };
+  onTestFinished(() => {
+    mobile.mockRestore();
+    Reflect.deleteProperty(nativeDialog, "showModal");
+    Reflect.deleteProperty(nativeDialog, "close");
+  });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   const visibility = new Map<Element, (visible: boolean) => void>();
   vi.stubGlobal(
     "IntersectionObserver",
@@ -49,7 +139,17 @@ test("observes visible personal conversations independently of post badges", asy
     new Configuration({ fetchApi: transport }),
     own,
   );
-  const watch = vi.spyOn(presence, "watch");
+  const subscribe = presence.watch;
+  const stop = vi.fn();
+  const watch = vi
+    .spyOn(presence, "watch")
+    .mockImplementation((ids, listener) => {
+      const unsubscribe = subscribe(ids, listener);
+      return () => {
+        stop(ids);
+        unsubscribe();
+      };
+    });
   const workspace = {
     online: true,
     userId: own,
@@ -84,30 +184,32 @@ test("observes visible personal conversations independently of post badges", asy
           showPostPresence: false,
         }}
       >
-        <SidebarConversationRow row={direct} language="en" choose={choose} />
-        <SidebarConversationRow
-          row={{ ...direct, kind: "G", title: "Group" }}
-          language="en"
-          choose={choose}
-        />
-        <SidebarConversationRow
-          row={{
-            ...direct,
-            title: "Bot",
-            profile: { ...direct.profile, id: "b".repeat(26), isBot: true },
-          }}
-          language="en"
-          choose={choose}
-        />
-        <SidebarConversationRow
-          row={{
-            ...direct,
-            title: "Deleted",
-            profile: { ...direct.profile, id: "d".repeat(26), deleteAt: 123 },
-          }}
-          language="en"
-          choose={choose}
-        />
+        <MobileSidebar userId={own}>
+          <SidebarConversationRow row={direct} language="en" choose={choose} />
+          <SidebarConversationRow
+            row={{ ...direct, kind: "G", title: "Group" }}
+            language="en"
+            choose={choose}
+          />
+          <SidebarConversationRow
+            row={{
+              ...direct,
+              title: "Bot",
+              profile: { ...direct.profile, id: "b".repeat(26), isBot: true },
+            }}
+            language="en"
+            choose={choose}
+          />
+          <SidebarConversationRow
+            row={{
+              ...direct,
+              title: "Deleted",
+              profile: { ...direct.profile, id: "d".repeat(26), deleteAt: 123 },
+            }}
+            language="en"
+            choose={choose}
+          />
+        </MobileSidebar>
       </DisplayPreferences>
     </ProfileCardSettings>,
   );
@@ -125,6 +227,18 @@ test("observes visible personal conversations independently of post badges", asy
     expect(row.getAttribute("aria-description")).toBe("Away");
     expect(watch).toHaveBeenCalledExactlyOnceWith([peer], expect.any(Function));
     expect(transport).toHaveBeenCalledTimes(1);
+    const finder = view.getByRole("button", { name: "Find a channel" });
+    fireEvent.click(finder);
+    const dialog = view.getByRole("dialog", { name: "Find a channel" });
+    expect(dialog.dataset.presentation).toBe("screen");
+    await waitFor(() => expect(stop).toHaveBeenCalledExactlyOnceWith([peer]));
+    expect(avatar.hasAttribute("data-presence")).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(finder);
+    await waitFor(() => expect(visibility.has(avatar)).toBe(true));
+    await act(async () => visibility.get(avatar)?.(true));
+    expect(watch).toHaveBeenCalledTimes(2);
+    expect(avatar.getAttribute("data-presence")).toBe("away");
     await act(async () => visibility.get(avatar)?.(false));
     expect(avatar.hasAttribute("data-presence")).toBe(false);
     expect(row.hasAttribute("aria-description")).toBe(false);
