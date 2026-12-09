@@ -95,10 +95,16 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
   // produce a 500 after mail has already gone out, without address receipts.
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1342-L1350
   // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1525-L1533
-  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/jobs/jobs.go#L37-L47
-  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/jobs/jobs.go#L38-L48
   responses["404"] = { $ref: "#/components/responses/NotFound" };
-  responses["500"] = { $ref: "#/components/responses/InternalServerError" };
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1504-L1515
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1755-L1766
+  responses["500"] = {
+    description:
+      "Delivery is unknown. A server error can occur after SMTP handoff, for example while scheduling a reminder. The response carries no per-address receipts. Avoid automatic retries to prevent duplicate invitations.",
+    content: {
+      "application/json": { schema: { $ref: "#/components/schemas/AppError" } },
+    },
+  };
   // Both versions return this AppError before sending mail when disabled.
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1375-L1378
   // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1600-L1603

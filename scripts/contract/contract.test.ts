@@ -1435,9 +1435,15 @@ test("the email invitation contract declares missing teams, post-delivery errors
   assert.deepEqual(at(contract, [...responses, "404"]), {
     $ref: "#/components/responses/NotFound",
   });
-  assert.deepEqual(at(contract, [...responses, "500"]), {
-    $ref: "#/components/responses/InternalServerError",
-  });
+  const internalError = at(contract, [...responses, "500"]);
+  assert.match(
+    String(at(internalError, ["description"])),
+    /Delivery is unknown\..*after SMTP handoff.*scheduling a reminder.*Avoid automatic retries/u,
+  );
+  assert.deepEqual(
+    at(internalError, ["content", "application/json", "schema"]),
+    { $ref: "#/components/schemas/AppError" },
+  );
   assert.deepEqual(at(contract, [...responses, "501"]), {
     $ref: "#/components/responses/NotImplemented",
   });
