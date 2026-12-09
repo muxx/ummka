@@ -58,6 +58,7 @@ type Thread = Parameters<Connection["readFollowedThreadState"]>[0];
 
 export type DesktopNotificationPlatform = {
   titleSource: "siteName" | "address";
+  availability: "perDelivery" | "untilFocus";
   authorize(): Promise<boolean>;
   badgesEnabled(): Promise<boolean>;
   setBadgeLabel(label: string | undefined): Promise<void>;
@@ -685,8 +686,8 @@ export function desktopNotifications(
   let badge: Promise<void> = Promise.resolve();
   let label: string | undefined;
   let badgesAllowed = false;
-  function authorize() {
-    permission ??= platform
+  function checkPermission() {
+    return platform
       .authorize()
       .then(async (allowed) => {
         badgesAllowed = await platform.badgesEnabled();
@@ -694,6 +695,10 @@ export function desktopNotifications(
         return allowed;
       })
       .catch(() => false);
+  }
+  function authorize() {
+    if (platform.availability === "perDelivery") return checkPermission();
+    permission ??= checkPermission();
     return permission;
   }
   function update() {

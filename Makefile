@@ -23,6 +23,7 @@ check-linux: check-scripts build-linux
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- cargo test --manifest-path src-tauri/Cargo.toml --locked --lib password_page::view::tests::maps_password_and_code_at_full_width_without_resizing -- --exact --ignored
 	xvfb-run -a dbus-run-session -- sh -ec 'dunst & gdbus wait --session --timeout 15 org.freedesktop.Notifications; cargo test --manifest-path src-tauri/Cargo.toml --locked --lib rest_ipc::linux_notifications::service_tests::two_recipients_can_replace_read_and_activate_one_post_independently -- --exact --ignored'
+	dbus-run-session -- sh -ec 'gjs scripts/check-linux-notification-stall.js & gdbus wait --session --timeout 15 org.freedesktop.Notifications; cargo test --manifest-path src-tauri/Cargo.toml --locked --lib rest_ipc::linux_notifications::service_tests::recovery_preserves_stalled_receipts_and_accepts_new_delivery -- --exact --ignored'
 	sh scripts/check-linux-export.sh
 	sh scripts/check-linux-keyring.sh
 	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D clippy::all

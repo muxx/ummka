@@ -31,6 +31,8 @@ test("switching readers and signing out only affects that recipient's notificati
     .mockResolvedValue();
   const notifications = desktopNotifications("en", {
     ...platform,
+    // The daemon is missing at startup, then recovers while the window stays minimized.
+    authorize: vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true),
     post,
     clear,
   });

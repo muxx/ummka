@@ -1,9 +1,10 @@
-mod audio;
 mod delivery;
+mod policy;
 use delivery::Deliveries;
 mod receipts;
 use super::notification::{ClearFilter, PostNotice, bundled_sound, signed_owner};
 use crate::sessions::Account;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use receipts::Receipts;
@@ -17,6 +18,7 @@ use tokio::sync::oneshot;
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
+const WITHDRAW_BUDGET: Duration = Duration::from_secs(3);
 type Result<T> = std::result::Result<T, &'static str>;
 
 // Commands and daemon signals share one queue. A click received while Notify is
@@ -148,7 +150,7 @@ impl Center {
         let href = notice.href(&account)?;
         let owner = self.server()?;
         let caps = self.capabilities(&owner)?;
-        if !caps.iter().any(|name| name == "actions") {
+        if !caps.iter().any(|name| name == "actions") || !self.banners_allowed(&owner)? {
             return Ok(false);
         }
         let body = if caps.iter().any(|name| name == "body-markup") {
@@ -235,37 +237,57 @@ impl Center {
         self.close_keys(keys)
     }
 
+    fn withdraw_pending(&mut self) -> Result<()> {
+        self.close_keys(self.receipts.pending()?)
+    }
+
     fn close_keys(&mut self, keys: Vec<(String, u32)>) -> Result<()> {
-        let mut result = Ok(());
-        for (owner, id) in keys {
-            match self
-                .close_card(&owner, id)
-                .and_then(|_| self.receipts.remove(&owner, id))
-            {
-                Ok(()) => {
-                    self.cards.remove(&(owner, id));
+        let bus = self.bus.clone();
+        glib::MainContext::new().block_on(async {
+            let mut pending = keys
+                .into_iter()
+                .map(|(owner, id)| {
+                    let bus = &bus;
+                    async move {
+                        let result = Self::withdraw(bus, &owner, id).await;
+                        (owner, id, result)
+                    }
+                })
+                .collect::<FuturesUnordered<_>>();
+            let mut result = Ok(());
+            while let Some((owner, id, closed)) = pending.next().await {
+                match closed.and_then(|_| self.receipts.remove(&owner, id)) {
+                    Ok(()) => {
+                        self.cards.remove(&(owner, id));
+                    }
+                    Err(problem) => result = Err(problem),
                 }
-                Err(problem) => result = Err(problem),
             }
-        }
-        result
+            result
+        })
     }
 
     fn close_card(&self, owner: &str, id: u32) -> Result<()> {
+        glib::MainContext::new().block_on(Self::withdraw(&self.bus, owner, id))
+    }
+
+    async fn withdraw(bus: &gio::DBusConnection, owner: &str, id: u32) -> Result<()> {
         if !gio::dbus_is_unique_name(owner) || id == 0 {
             return Err("invalid_notification_receipt");
         }
-        match self.bus.call_sync(
-            Some(owner),
-            PATH,
-            SERVICE,
-            "CloseNotification",
-            Some(&(id,).to_variant()),
-            Some(glib::VariantTy::UNIT),
-            gio::DBusCallFlags::NO_AUTO_START,
-            -1,
-            gio::Cancellable::NONE,
-        ) {
+        match bus
+            .call_future(
+                Some(owner),
+                PATH,
+                SERVICE,
+                "CloseNotification",
+                Some(&(id,).to_variant()),
+                Some(glib::VariantTy::UNIT),
+                gio::DBusCallFlags::NO_AUTO_START,
+                WITHDRAW_BUDGET.as_millis() as i32,
+            )
+            .await
+        {
             Ok(_) => Ok(()),
             Err(error) => {
                 let name = crate::linux_launch::remote_error_name(&error);
@@ -406,12 +428,7 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
             bus,
             cards: BTreeMap::new(),
         };
-        if center
-            .receipts
-            .pending()
-            .and_then(|keys| center.close_keys(keys))
-            .is_err()
-        {
+        if center.withdraw_pending().is_err() {
             eprintln!("Could not withdraw all notifications from the previous process");
         }
         for job in receive {
@@ -439,14 +456,11 @@ pub(crate) fn shutdown(app: &AppHandle) {
         .jobs
         .send(Box::new(move |center| {
             center.stopping = true;
-            let result = center
-                .receipts
-                .pending()
-                .and_then(|keys| center.close_keys(keys));
+            let result = center.withdraw_pending();
             let _ = done.send(result);
         }))
         .is_ok()
-        && !matches!(finished.recv_timeout(Duration::from_secs(3)), Ok(Ok(())))
+        && !matches!(finished.recv_timeout(WITHDRAW_BUDGET), Ok(Ok(())))
     {
         eprintln!("Notification cleanup will resume on the next launch");
     }
@@ -481,10 +495,12 @@ pub(crate) async fn linux_notification_audio_allowed<R: Runtime>(app: AppHandle<
 #[tauri::command]
 pub(crate) async fn linux_notifications_available<R: Runtime>(app: AppHandle<R>) -> bool {
     with_center(&app, |center| {
-        Ok(center
-            .capabilities(&center.server()?)?
-            .iter()
-            .any(|name| name == "actions"))
+        let owner = center.server()?;
+        Ok(center.banners_allowed(&owner)?
+            && center
+                .capabilities(&owner)?
+                .iter()
+                .any(|name| name == "actions"))
     })
     .await
     .unwrap_or(false)
@@ -608,6 +624,35 @@ mod service_tests {
             body: "Test post".into(),
             sound: None,
         }
+    }
+
+    #[test]
+    #[ignore = "runs with the unresponsive withdrawal fixture on a private bus"]
+    fn recovery_preserves_stalled_receipts_and_accepts_new_delivery() {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let bus_id = bus_id(&bus).unwrap();
+        let mut center = Center {
+            stopping: false,
+            receipts: Receipts::open(profile.path(), bus_id.clone()).unwrap(),
+            bus,
+            cards: BTreeMap::new(),
+            deliveries: Deliveries::default(),
+            resources: PathBuf::new(),
+        };
+        let owner = center.server().unwrap();
+        for id in 1..=4 {
+            center.receipts.replace(&owner, 0, id).unwrap();
+        }
+        center.receipts = Receipts::open(profile.path(), bus_id).unwrap();
+        let start = std::time::Instant::now();
+        assert!(center.withdraw_pending().is_err());
+        assert_eq!(center.receipts.pending().unwrap().len(), 4);
+        let account = Account::new("https://north.example", "dddddddddddddddddddddddddd").unwrap();
+        assert!(center.post(account, notice()).unwrap());
+        assert!(start.elapsed() < WITHDRAW_BUDGET * 3);
+        assert!(center.cards.contains_key(&(owner.clone(), 10)));
+        assert_eq!(center.receipts.pending().unwrap().len(), 5);
     }
 
     #[test]
