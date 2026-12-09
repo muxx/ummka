@@ -1005,6 +1005,8 @@ test("replacing a completed channel's separator with a comma keeps prose out of 
   expect(field.value).toBe("Перейдём в ~design-review ");
 
   const address = field.value.trimEnd();
+  typeAt(field, field.value, address.indexOf("-review"));
+  expect(screen.queryByRole("listbox")).toBeNull();
   typeAt(field, address);
   typeAt(field, address + ",");
   typeAt(field, address + ", там продолжим разговор");
@@ -1039,6 +1041,9 @@ test.each(["—", "-"])(
     fireEvent.keyDown(field, { key: "Enter" });
     expect(field.value).toBe(`See:~design-review${separator}next`);
     typeAt(field, field.value, `See:~design-review${separator}`.length);
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeAt(field, "See:~design-review- next steps");
     expect(field.getAttribute("aria-describedby")).toBeNull();
     expect(screen.queryByRole("listbox")).toBeNull();
     typeAt(field, field.value + " ~диз");

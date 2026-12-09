@@ -244,11 +244,12 @@ export function useComposerSuggestions({
       eligible.message.startsWith(pickedMention.text, term.from)
     ) {
       const end = term.from + pickedMention.text.length;
-      const next = eligible.message.charAt(end);
+      const suffix = eligible.message.slice(end);
+      // A slug extension needs an alphanumeric character. A dash before prose is punctuation.
       if (
         channel
-          ? eligible.start >= end &&
-            (next === pickedMention.separator || !/[a-z0-9_-]/i.test(next))
+          ? suffix[0] === pickedMention.separator ||
+            !/^[-_]*[a-z0-9]/i.test(suffix)
           : pickedMention.text.endsWith(" ") || eligible.start === end
       )
         return null;
