@@ -940,11 +940,15 @@ export function ChannelsWorkspace({
     canInvite && canAddTeamMember && policy.server.value
       ? policy.server.value.emailInvitationsEnabled === true
       : undefined;
-  const canInviteGuests =
+  const hasGuestInvitePermission =
     !directoryDenied &&
     !team.groupConstrained &&
-    policy.server.value?.guestInvitationsEnabled === true &&
     permission("team", "invite_guest") === "allowed";
+  const canInviteGuests =
+    hasGuestInvitePermission &&
+    policy.server.value?.guestInvitationsEnabled === true;
+  const guestInvitePolicyLoading =
+    hasGuestInvitePermission && policy.server.value === null;
   const positionRequest = position?.request;
   const focusRequest =
     positionRequest?.kind === "focus" ? positionRequest : undefined;
@@ -6906,7 +6910,9 @@ export function ChannelsWorkspace({
               label={teamInviteCopy[language].title}
               onClick={() =>
                 setAccountOverlay(
-                  canAddTeamMember || canInviteGuests
+                  canAddTeamMember ||
+                    canInviteGuests ||
+                    guestInvitePolicyLoading
                     ? {
                         kind: "team-invite-people",
                         opener: accountOverlay.opener,

@@ -3808,6 +3808,17 @@ test("the team menu picker offers the link and guests without member-add permiss
   });
   const link = "https://chat.example.test/join";
   account.readTeamInviteLink.mockResolvedValue(link);
+  account.setServerPolicy({ status: "loading", value: null });
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
+  const dialog = await screen.findByRole("dialog", { name: "Invite people" });
+  const picker = within(dialog);
+  expect(await picker.findByDisplayValue(link)).toBeTruthy();
+  expect(picker.queryByRole("tab", { name: "Guests" })).toBeNull();
+  expect(picker.queryByRole("searchbox")).toBeNull();
+  expect(picker.queryByRole("button", { name: "Add" })).toBeNull();
+  const copy = picker.getByRole("button", { name: "Copy link" });
+  copy.focus();
   account.setServerPolicy({
     status: "ready",
     value: workspaceServerPolicy(
@@ -3815,15 +3826,10 @@ test("the team menu picker offers the link and guests without member-add permiss
       { IsLicensed: "true", GuestAccounts: "true" },
     ),
   });
-  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
-  const picker = within(
-    await screen.findByRole("dialog", { name: "Invite people" }),
-  );
-  expect(await picker.findByDisplayValue(link)).toBeTruthy();
-  expect(picker.queryByRole("searchbox")).toBeNull();
-  expect(picker.queryByRole("button", { name: "Add" })).toBeNull();
-  fireEvent.click(picker.getByRole("tab", { name: "Guests" }));
+  const guests = await picker.findByRole("tab", { name: "Guests" });
+  expect(screen.getByRole("dialog", { name: "Invite people" })).toBe(dialog);
+  expect(document.activeElement).toBe(copy);
+  fireEvent.click(guests);
   expect(
     picker.getByRole("searchbox", { name: "Guest email address" }),
   ).toBeTruthy();
