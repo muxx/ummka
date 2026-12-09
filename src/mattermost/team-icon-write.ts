@@ -1,0 +1,66 @@
+import { ResponseError, type TeamsApi } from "../../vendor/mattermost/index.js";
+import { releaseErrorBody } from "./account-directory-error.ts";
+import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import { mutationFailure } from "./mutation-error.ts";
+
+export async function readTeamIconVersion(
+  teams: TeamsApi,
+  teamId: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  if (!isMattermostId(teamId))
+    throw new TypeError("Invalid Mattermost team ID.");
+  try {
+    const reply = await teams.getTeamRaw({ teamId }, { signal });
+    if (reply.raw.status !== 200) {
+      await reply.raw.body?.cancel();
+      throw new TypeError("Mattermost did not confirm the requested team.");
+    }
+    const team = await reply.value();
+    signal.throwIfAborted();
+    const version = team?.lastTeamIconUpdate ?? 0;
+    if (
+      team?.id !== teamId ||
+      !isMattermostTime(team.deleteAt, 0) ||
+      !isMattermostTime(version, 0)
+    )
+      throw new TypeError("Unexpected Mattermost team icon version.");
+    return team.deleteAt > 0 ? null : version;
+  } catch (error) {
+    if (error instanceof ResponseError && error !== signal.reason)
+      await releaseErrorBody(error);
+    signal.throwIfAborted();
+    throw error;
+  }
+}
+
+export async function removeTeamIcon(
+  teams: TeamsApi,
+  teamId: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  if (!isMattermostId(teamId))
+    throw new TypeError("Invalid Mattermost team ID.");
+  try {
+    const reply = await teams.removeTeamIconRaw({ teamId }, { signal });
+    if (reply.raw.status !== 200) {
+      await reply.raw.body?.cancel();
+      return { kind: "unconfirmed" } as const;
+    }
+    const receipt = await reply.value();
+    signal.throwIfAborted();
+    return receipt?.status === "OK"
+      ? ({ kind: "applied" } as const)
+      : ({ kind: "unconfirmed" } as const);
+  } catch (error) {
+    signal.throwIfAborted();
+    const result = await mutationFailure(error);
+    signal.throwIfAborted();
+    // Permission denial precedes the write. Other errors cannot confirm absence.
+    return result.kind === "refused" && result.refusal.status !== 403
+      ? ({ kind: "unconfirmed" } as const)
+      : result;
+  }
+}

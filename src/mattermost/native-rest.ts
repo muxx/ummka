@@ -328,6 +328,7 @@ import { storedConversationVisibility } from "./stored-conversation-visibility.t
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import { inviteTeamEmails, inviteTeamGuests } from "./team-email-invite.ts";
+import { readTeamIconVersion, removeTeamIcon } from "./team-icon-write.ts";
 import { readTeamInviteLink } from "./team-invite-link.ts";
 import {
   addTeamMembers,
@@ -3391,6 +3392,18 @@ export async function openAccountRestConnection(
     readTeamImage(team: TeamImageIdentity, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) => readTeamImage(config, team, active),
+        signal,
+      );
+    },
+    readTeamIconVersion(teamId: string, signal?: AbortSignal) {
+      return runAccountRequest(
+        (active) => readTeamIconVersion(teamsApi, teamId, active),
+        signal,
+      );
+    },
+    removeTeamIcon(teamId: string, signal?: AbortSignal) {
+      return runAccountRequest(
+        (active) => removeTeamIcon(teamsApi, teamId, active),
         signal,
       );
     },
