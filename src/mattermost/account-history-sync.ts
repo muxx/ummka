@@ -25,7 +25,6 @@ type Catalog = {
   threads: Map<string, ThreadHistoryAddress>;
 };
 type Work = HistoryPostAddress & { revision: string };
-type SavedMember = { id: string; createAt: number; rootId: string | null };
 type Boundary = {
   updated: number;
   ids: string[];
@@ -53,12 +52,17 @@ type Store = {
   oldestThreadMember(address: ThreadHistoryAddress): Promise<number | null>;
   members(
     channelId: string,
-    collapsed: boolean,
+    rootId: string | null,
     after: string,
-  ): Promise<SavedMember[]>;
+  ): Promise<string[]>;
 };
 type Owner = {
   catalog(signal: AbortSignal): Promise<Catalog>;
+  confirmAbsent(
+    teamId: string,
+    channelId: string,
+    signal: AbortSignal,
+  ): Promise<boolean>;
   following(
     address: ThreadHistoryAddress,
     signal: AbortSignal,
@@ -154,19 +158,23 @@ export function accountHistorySync(
       threads: { ...previous.threads, [rootId]: mark },
     });
   }
-  async function visitMembers(
+  async function verifySavedBodies(
     channelId: string,
-    collapsed: boolean,
+    rootId: string | null,
+    delta: HistoryPageReceipt,
     signal: AbortSignal,
-    visit: (rows: SavedMember[]) => Promise<void> | void,
   ) {
+    // Replacing a thread window can remove its membership while its body is
+    // still available to a cached permalink. Scan the readable bodies by ID.
+    const confirmed = new Set(delta.changes.map((row) => row.id));
     let after = "";
     for (;;) {
       signal.throwIfAborted();
-      const rows = await store.members(channelId, collapsed, after);
-      if (!rows.length) return;
-      await visit(rows);
-      after = rows[rows.length - 1].id;
+      const ids = await store.members(channelId, rootId, after);
+      if (!ids.length) return;
+      for (const id of ids)
+        if (!confirmed.has(id)) await owner.verifyPost(channelId, id, signal);
+      after = ids[ids.length - 1];
     }
   }
   async function refreshChannel(
@@ -314,10 +322,7 @@ export function accountHistorySync(
       }
     }
     if (delta.limited) {
-      await visitMembers(channelId, collapsedThreads, signal, async (rows) => {
-        for (const row of rows)
-          await owner.verifyPost(channelId, row.id, signal);
-      });
+      await verifySavedBodies(channelId, null, delta, signal);
       for (const address of state.threads.values())
         if (address.channelId === channelId) prepare(address, false, true);
       return;
@@ -495,6 +500,31 @@ export function accountHistorySync(
             signal.throwIfAborted();
             if (error instanceof ResponseError && error.response.status === 429)
               throw error;
+            if (
+              error instanceof ResponseError &&
+              [403, 404].includes(error.response.status)
+            ) {
+              await releaseErrorBody(error);
+              const team = state.channels.get(channelId);
+              if (
+                team &&
+                (await owner.confirmAbsent(team, channelId, signal))
+              ) {
+                signal.throwIfAborted();
+                state.channels.delete(channelId);
+                for (const [id, a] of state.threads)
+                  if (a.channelId === channelId) state.threads.delete(id);
+                owner.cancel((a) => a.channelId === channelId);
+                await store.forget(channelId);
+                receipts.retain(state.channels);
+              } else {
+                // A refused content read is scoped to this channel. Reconfirm
+                // the catalog on retry without rejecting another channel's work.
+                recover = true;
+                later();
+              }
+              continue;
+            }
             if (error instanceof ResponseError) void releaseErrorBody(error);
             failure ??= { cause: error };
           }
@@ -525,7 +555,7 @@ export function accountHistorySync(
     running = drain(signal)
       .then(
         () => {
-          backoff = 1000;
+          if (!retry) backoff = 1000;
         },
         (e) => {
           if (!signal.aborted) {
@@ -533,6 +563,10 @@ export function accountHistorySync(
             // rows. Its open view keeps the same receipt through a retry.
             if (
               !(e instanceof PostObservationSuperseded) &&
+              !(
+                e instanceof ResponseError &&
+                [403, 404].includes(e.response.status)
+              ) &&
               !temporaryHistoryFailure(e)
             )
               receipts.cancel(e);
@@ -578,7 +612,10 @@ export function accountHistorySync(
         signal,
       );
       signal.throwIfAborted();
-      if (delta.limited) return true;
+      if (delta.limited) {
+        await verifySavedBodies(channelId, rootId, delta, signal);
+        return true;
+      }
       const updated = Math.max(since, delta.updated);
       if (updated !== previous?.threads?.[rootId])
         await saveThreadMark(address, updated, signal);

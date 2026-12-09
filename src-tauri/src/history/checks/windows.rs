@@ -3066,6 +3066,56 @@ mod thread_evidence {
     }
 
     #[test]
+    fn capped_recovery_checks_a_reply_after_its_thread_membership_disappears()
+    -> Result<(), HistoryError> {
+        use crate::history::sync::SAVED_BODIES;
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[(C, 30), (B, 10)]))?;
+        apply(&mut db, &signed_page(&[(C, 30)]))?;
+        assert!(db.read_post(B)?.is_some());
+        db.read(|tx| {
+            assert_eq!(
+                tx.query_row(
+                    "SELECT count(*) FROM thread_window_member WHERE post_id=?1",
+                    [B],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            let ids = tx
+                .prepare(SAVED_BODIES)?
+                .query_map(params![CHANNEL, "", A], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            assert!(ids.iter().any(|id| id == B));
+            let steps = tx
+                .prepare(&format!("EXPLAIN QUERY PLAN {SAVED_BODIES}"))?
+                .query_map(params![CHANNEL, "", A], |r| r.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .join(" ");
+            assert!(
+                steps.contains("history_post_by_channel") && !steps.contains("TEMP B-TREE"),
+                "{steps}"
+            );
+            Ok(())
+        })?;
+        let denial = db.begin_channel_load(CHANNEL)?;
+        db.apply_channel_events(denial, vec![], vec![B.into()], &[])?;
+        drop(db);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        assert!(db.read_post(B)?.is_none());
+        assert!(
+            db.read_post_for_team(B, Some(CHANNEL), Some("dev"))?
+                .is_none()
+        );
+        let reply = read(&mut db, json!({"kind":"around","postId":B}), 10)?;
+        assert!(matches!(reply, Slice::Unavailable { .. }));
+        Ok(())
+    }
+
+    #[test]
     fn confirmed_api_deletions_order_pending_links_and_survive_offline_reads()
     -> Result<(), HistoryError> {
         use crate::history::{CachedPostRead, PublishedPostTarget, PublishedPostWrite};

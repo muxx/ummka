@@ -4491,8 +4491,8 @@ export async function openAccountRestConnection(
         collapsedThreads: collapsed,
       }) =>
         syncState({ kind: "oldestThreadMember", channelId, rootId, collapsed }),
-      members: (channelId, collapsed, after) =>
-        syncState({ kind: "members", channelId, collapsed, after }),
+      members: (channelId, rootId, after) =>
+        syncState({ kind: "members", channelId, rootId, after }),
       checkpoint: (channelId, collapsed) =>
         syncState({ kind: "checkpoint", channelId, collapsed }),
       advance: (channelId, collapsed, expected, next) =>
@@ -4546,6 +4546,8 @@ export async function openAccountRestConnection(
         }
         return { collapsed, channels, threads };
       },
+      confirmAbsent: (teamId, channelId, signal) =>
+        api.reconcileChannelMembership(teamId, channelId, "absent", signal),
       async following(address, signal) {
         try {
           const page = await backgroundPage(signal, () =>
@@ -4616,8 +4618,7 @@ export async function openAccountRestConnection(
           refreshStoredPost(channelId, postId, signal),
         );
       },
-      resumeVisit: (address) =>
-        threadHistorySync.ensure(address, false, false, true),
+      resumeVisit: api.completeThreadHistory,
       thread: threadHistorySync.ensure,
       cancel: threadHistorySync.cancel,
     },

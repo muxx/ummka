@@ -62,6 +62,83 @@ test("continues a first window of 60 until all 131 replies are stored, without s
   expect(fetch).toHaveBeenCalledTimes(3);
 });
 
+test("resuming a visit seeks the saved tail when the older edge is already complete", async () => {
+  let tail = 100;
+  let started!: () => void;
+  const hit = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let first = true;
+  const calls: number[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(tail)],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+    async (q, signal) => {
+      calls.push(q.cursor?.createAt ?? 0);
+      if (first) {
+        first = false;
+        started();
+        await new Promise<void>((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          }),
+        );
+      }
+      tail = 101;
+      return { kind: "page", next: null };
+    },
+  );
+  const firstVisit = worker.ensure(address, true, false, true);
+  await hit;
+  const [interrupted] = worker.cancel(() => true);
+  await expect(firstVisit).rejects.toMatchObject({ name: "AbortError" });
+  await worker.ensure(interrupted, true, false, true);
+  expect(calls).toEqual([100, 100]);
+  expect(tail).toBe(101);
+});
+
+test("a growing tail yields to older history and resumes its signed forward cursor", async () => {
+  let oldest = 10;
+  const calls: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async ({ position }) => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(position.kind === "latest" ? 100 : oldest)],
+      up:
+        oldest === 1
+          ? { kind: "end" }
+          : { kind: "remote", cursor: cursor(oldest) },
+      down: { kind: "end" },
+    }),
+    async (q) => {
+      const n = q.cursor?.createAt ?? 0;
+      calls.push(q.direction + "-" + n);
+      if (q.direction === "up") {
+        oldest = 1;
+        return { kind: "page", next: null };
+      }
+      return { kind: "page", next: n < 104 ? cursor(n + 1) : null };
+    },
+  );
+  await worker.ensure(address);
+  expect(calls).toEqual([
+    "down-100",
+    "up-10",
+    "down-101",
+    "down-102",
+    "down-103",
+    "down-104",
+  ]);
+});
+
 test("ends work on lost access and rejects a repeated continuation", async () => {
   let denied = false;
   const sync = accountThreadHistorySync(

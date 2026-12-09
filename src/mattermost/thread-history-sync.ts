@@ -19,6 +19,7 @@ type Job = {
   fromVisit: boolean;
   checkVisit: boolean;
   forward?: Cursor;
+  olderTurn?: boolean;
   previous?: string;
   verify?: boolean;
   older?: Cursor;
@@ -102,11 +103,12 @@ export function accountThreadHistorySync(
     const verifying = job.verify;
     if (verifying) {
       query = { ...address, direction: "up", cursor: job.older };
-    } else if (job.forward) {
+    } else if (job.forward && !job.olderTurn) {
       query = { ...address, direction: "down", cursor: job.forward };
     } else {
-      const refresh = job.refresh;
-      job.refresh = false;
+      const refresh = job.refresh && !job.olderTurn;
+      job.olderTurn = false;
+      if (refresh) job.refresh = false;
       const snapshot = await read({
         ...address,
         limit: 1,
@@ -135,7 +137,7 @@ export function accountThreadHistorySync(
           edge.kind === "restricted" ||
           (snapshot.down.kind === "restricted" && !snapshot.replies.length)
         )
-          return !job.refresh && !job.verify;
+          return !job.forward && !job.refresh && !job.verify;
         if (edge.kind !== "remote" && edge.kind !== "time")
           throw Error("Expected the beginning of the stored thread window.");
         query = {
@@ -172,8 +174,16 @@ export function accountThreadHistorySync(
       job.verify = !!page.next;
       return !job.verify && !job.refresh;
     }
-    job.forward =
-      query.direction === "down" ? (page.next ?? undefined) : undefined;
+    if (query.direction === "down") {
+      if (
+        page.next &&
+        query.cursor?.id === page.next.id &&
+        query.cursor.createAt === page.next.createAt
+      )
+        throw Error("Thread synchronization did not advance.");
+      job.forward = page.next ?? undefined;
+      job.olderTurn = true;
+    }
     return false;
   }
 

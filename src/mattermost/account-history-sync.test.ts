@@ -45,8 +45,9 @@ function fixture(initial: number | null = null) {
         pending.delete(row.postId);
     }),
     retain: vi.fn(async () => {}),
-    forget: vi.fn(async () => {
-      pending.clear();
+    forget: vi.fn(async (channel: string) => {
+      for (const [id, row] of pending)
+        if (row.channelId === channel) pending.delete(id);
       mark = null;
     }),
     checkpoint: vi.fn(async () => mark),
@@ -72,14 +73,15 @@ function fixture(initial: number | null = null) {
     members: vi.fn(
       async (
         _channel: string,
-        _collapsed: boolean,
+        _root: string | null,
         _after: string,
-      ): Promise<
-        { id: string; createAt: number; rootId: string | null }[]
-      > => [],
+      ): Promise<string[]> => [],
     ),
   };
   const owner = {
+    confirmAbsent: vi.fn(
+      async (_team: string, _channel: string, _signal: AbortSignal) => false,
+    ),
     following: vi.fn(async () => false),
     catalog: vi.fn(async () => ({
       collapsed: true,
@@ -688,7 +690,7 @@ test("capped recovery rechecks the signed bodies outside the channel head", asyn
   const { sync, owner, store, channelId, lifetime } = fixture(100);
   const id = "o".repeat(26);
   store.members.mockImplementation(async (_c, _m, after) =>
-    after ? [] : [{ id, createAt: 10, rootId: null }],
+    after ? [] : [id],
   );
   owner.page.mockImplementation(async (q) => ({
     changes: [],
@@ -858,6 +860,76 @@ test("channel repairs do not wait for a held followed-thread backfill", async ()
     held.resolve();
     lifetime.abort();
   }
+});
+
+test("a stale joined channel cannot reject a live receipt in another channel", async () => {
+  const { sync, owner, store, address, channelId, created, lifetime } =
+    fixture(200);
+  const peer = "n".repeat(26);
+  owner.catalog.mockResolvedValue({
+    collapsed: true,
+    channels: new Map([
+      [channelId, address.teamId],
+      [peer, address.teamId],
+    ]),
+    threads: new Map(),
+  });
+  const started = pending<void>(),
+    release = pending<void>();
+  owner.confirmAbsent.mockResolvedValue(true);
+  owner.page.mockImplementation(async (q) => {
+    if (q.channelId === channelId) {
+      started.resolve();
+      await release.promise;
+      throw new ResponseError(new Response(null, { status: 403 }));
+    }
+    return {
+      changes: [],
+      order: [],
+      oldest: 200,
+      updated: 200,
+      limited: false,
+    };
+  });
+  sync.online(true);
+  await started.promise;
+  const event = { ...created("7"), channelId: peer };
+  await sync.notice({ kind: "posts", changes: [event] });
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  const receipt = readEventReceipt([event], lifetime.signal);
+  release.resolve();
+  await expect(receipt).resolves.toMatchObject({ result: { kind: "applied" } });
+  expect(store.forget).toHaveBeenCalledExactlyOnceWith(channelId);
+  expect(owner.confirmAbsent).toHaveBeenCalledWith(
+    address.teamId,
+    channelId,
+    expect.any(AbortSignal),
+  );
+  lifetime.abort();
+});
+test("a capped visit checks thread-only bodies omitted by the signed delta", async () => {
+  const { sync, owner, store, address, lifetime } = fixture(200);
+  const saved = "d".repeat(26);
+  store.members.mockImplementation(async (_channel, root, after) =>
+    root === address.rootId && !after ? [saved] : [],
+  );
+  owner.page.mockResolvedValue({
+    changes: [],
+    order: [],
+    oldest: 100,
+    updated: 200,
+    limited: true,
+  });
+  await expect(sync.reconcileVisit(address, lifetime.signal)).resolves.toBe(
+    true,
+  );
+  expect(owner.verifyPost).toHaveBeenCalledExactlyOnceWith(
+    address.channelId,
+    saved,
+    lifetime.signal,
+  );
+  expect(store.advance).not.toHaveBeenCalled();
+  lifetime.abort();
 });
 
 test("a rate-limited thread delays a channel page for the same login", async () => {

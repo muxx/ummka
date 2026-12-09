@@ -90,7 +90,7 @@ pub(crate) enum Operation {
     },
     Members {
         channel_id: String,
-        collapsed: bool,
+        root_id: Option<String>,
         after: String,
     },
     Finish {
@@ -119,7 +119,7 @@ pub(crate) enum Operation {
 #[serde(untagged)]
 pub(crate) enum State {
     Work(Vec<Work>),
-    Members(Vec<Member>),
+    Members(Vec<String>),
     Oldest(Option<i64>),
     Checkpoint(Option<Boundary>),
     Changed(bool),
@@ -129,13 +129,10 @@ pub(crate) enum State {
     },
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Member {
-    id: String,
-    create_at: i64,
-    root_id: Option<String>,
-}
+pub(super) const SAVED_BODIES: &str =
+    "SELECT id FROM history_visible_post WHERE channel_id=?1 AND id>?2
+       AND (?3 IS NULL OR root_id=?3 OR id=?3) ORDER BY id LIMIT 60";
+
 impl Operation {
     pub(crate) fn apply(self, history: &mut AccountHistory) -> Result<State, HistoryError> {
         let validate = |s: &str| {
@@ -237,19 +234,22 @@ impl Operation {
             }
             Self::Members {
                 channel_id,
-                collapsed,
+                root_id,
                 after,
             } => {
                 validate(&channel_id)?;
-                if !after.is_empty() {
-                    validate(&after)?
+                if let Some(root) = &root_id {
+                    validate(root)?;
                 }
-                history.read(|tx|{
-                    let mut q=tx.prepare_cached("SELECT p.id,p.create_at,p.root_id FROM history_window w
-                      JOIN history_window_post m ON m.window_id=w.id JOIN history_post p ON p.id=m.post_id
-                      WHERE w.channel_id=?1 AND w.collapsed=?2 AND p.id>?3 ORDER BY p.id LIMIT 60")?;
-                    let rows=q.query_map(params![channel_id,collapsed,after],|r|Ok(Member{id:r.get(0)?,create_at:r.get(1)?,root_id:r.get(2)?}))?.collect::<rusqlite::Result<_>>()?;
-                    Ok(State::Members(rows))
+                if !after.is_empty() {
+                    validate(&after)?;
+                }
+                history.read(|tx| {
+                    let mut query = tx.prepare_cached(SAVED_BODIES)?;
+                    let ids = query
+                        .query_map(params![channel_id, after, root_id], |r| r.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    Ok(State::Members(ids))
                 })
             }
             Self::Pending { except } => {
