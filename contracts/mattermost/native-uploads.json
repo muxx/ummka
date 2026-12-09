@@ -5,5 +5,12 @@
     "path": "/api/v4/files",
     "id": "UploadFile",
     "body": "multipart"
+  },
+  {
+    "file": "teams.yaml",
+    "method": "POST",
+    "path": "/api/v4/teams/{team_id}/image",
+    "id": "SetTeamIcon",
+    "body": "multipart"
   }
 ]

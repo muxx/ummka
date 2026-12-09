@@ -128,6 +128,7 @@ import {
 import {
   correctTeamIcon,
   correctTeamIconVersion,
+  correctTeamIconWrite,
 } from "./team-icon-correction.ts";
 import {
   correctTeamMemberAddition,
@@ -1833,6 +1834,11 @@ test("retains the catalog operations, security and transitive models", () => {
         source,
         object(at(read("teams-12.1.0.yaml"), key), id),
       );
+    if (id === "RemoveTeamIcon")
+      expected = correctTeamIconWrite(
+        source,
+        object(at(read("teams-12.1.0.yaml"), key), id),
+      );
     if (customEmojiReadOps.has(id)) {
       expected = correctCustomEmojiRead(
         source,
@@ -3443,6 +3449,47 @@ test("the team icon SDK keeps absent and numeric versions and streams PNG at the
       input,
     );
   }
+});
+
+test("the team icon SDK sends one signed image file or a bodyless removal", async () => {
+  const teamId = "t".repeat(26);
+  const image = new File([Uint8Array.of(1, 2, 3)], "icon.png", {
+    type: "image/png",
+  });
+  const wire: Request[] = [];
+  const client = new TeamsApi(
+    new Configuration({
+      basePath: "https://fixture.invalid/mattermost/install",
+      accessToken: "team-fixture",
+      fetchApi: async (url: string, init: RequestInit) => {
+        wire.push(new Request(url, init));
+        return Response.json({ status: "OK" });
+      },
+    }),
+  );
+  assert.deepEqual(await client.setTeamIcon({ teamId, image }), {
+    status: "OK",
+  });
+  assert.deepEqual(await client.removeTeamIcon({ teamId }), { status: "OK" });
+  assert.deepEqual(
+    wire.map(({ method }) => method),
+    ["POST", "DELETE"],
+  );
+  for (const request of wire) {
+    assert.equal(
+      request.url,
+      `https://fixture.invalid/mattermost/install/api/v4/teams/${teamId}/image`,
+    );
+    assert.equal(request.headers.get("authorization"), "Bearer team-fixture");
+  }
+  const form = await wire[0].formData();
+  assert.deepEqual([...form.keys()], ["image"]);
+  const upload = form.get("image");
+  assert.ok(upload instanceof File);
+  assert.equal(upload.type, image.type);
+  assert.deepEqual(await upload.bytes(), await image.bytes());
+  assert.equal(wire[1].body, null);
+  assert.equal(wire[1].headers.get("content-type"), null);
 });
 
 test("draft SDK keeps nullable acknowledgements and sends the exact writes", async () => {
