@@ -121,6 +121,7 @@ import { correctSinglePost } from "./single-post-correction.ts";
 import { snapshotSources } from "./sources.ts";
 import {
   correctTeamEmailInvite,
+  correctTeamGuestInvite,
   teamEmailInviteResult,
 } from "./team-email-invite-correction.ts";
 import {
@@ -679,6 +680,11 @@ export function buildSpecification(
       );
     else if (id === "InviteUsersToTeam")
       paths[path][method] = correctTeamEmailInvite(
+        operation,
+        read("teams-12.1.0.yaml"),
+      );
+    else if (id === "InviteGuestsToTeam")
+      paths[path][method] = correctTeamGuestInvite(
         operation,
         read("teams-12.1.0.yaml"),
       );

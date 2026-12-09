@@ -7,6 +7,34 @@ import {
   TeamsApi,
 } from "../../../vendor/mattermost/index.js";
 
+export async function checkTeamGuestInvite(
+  admin: Configuration,
+  teamId: string,
+  channelId: string,
+  version: string,
+) {
+  const operation = new TeamsApi(admin).inviteGuestsToTeam({
+    teamId,
+    graceful: true,
+    inviteGuestsToTeamRequest: {
+      emails: ["guest-receipt@example.test"],
+      channels: [channelId],
+    },
+  });
+  try {
+    await operation;
+    throw Error("The unlicensed fixture accepted a guest invitation");
+  } catch (error) {
+    if (!(error instanceof ResponseError)) throw error;
+    assert.equal(error.response.status, 501);
+    const body = await error.response.json();
+    assert.equal(body.id, "api.team.invite_guests_to_channels.license.error");
+  }
+  console.log(
+    `Mattermost ${version} verified the signed guest invitation and its Team Edition license refusal.`,
+  );
+}
+
 export async function checkTeamEmailInvite(
   admin: Configuration,
   outsider: Configuration,

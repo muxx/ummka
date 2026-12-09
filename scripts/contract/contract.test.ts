@@ -120,7 +120,10 @@ import {
 } from "./sidebar-corrections.ts";
 import { correctSinglePost } from "./single-post-correction.ts";
 import { readSource, snapshotSources } from "./sources.ts";
-import { correctTeamEmailInvite } from "./team-email-invite-correction.ts";
+import {
+  correctTeamEmailInvite,
+  correctTeamGuestInvite,
+} from "./team-email-invite-correction.ts";
 import {
   correctTeamIcon,
   correctTeamIconVersion,
@@ -1405,30 +1408,32 @@ test("the required email invite receipt error accepts explicit null", () => {
 });
 
 test("email invitation receipts describe address matching and the limits of SMTP confirmation", () => {
-  const description = String(
-    at(contract, [
-      "paths",
-      "/api/v4/teams/{team_id}/invite/email",
-      "post",
-      "responses",
-      "200",
-      "description",
-    ]),
-  );
-  assert.match(description, /receipts in request order/u);
-  assert.match(description, /Mattermost lowercases each submitted address/u);
-  assert.match(
-    description,
-    /Multiple inputs can produce the same receipt email/u,
-  );
-  assert.match(description, /`null` means Mattermost reported no error/u);
-  assert.match(description, /does not confirm SMTP handoff/u);
-  assert.match(description, /unable_to_send_email\.app_error/u);
-  assert.match(description, /unable_to_send_email_with_defaults\.app_error/u);
-  assert.match(
-    description,
-    /Treat delivery for those addresses as unknown and avoid automatic retries/u,
-  );
+  for (const route of ["invite", "invite-guests"]) {
+    const description = String(
+      at(contract, [
+        "paths",
+        `/api/v4/teams/{team_id}/${route}/email`,
+        "post",
+        "responses",
+        "200",
+        "description",
+      ]),
+    );
+    assert.match(description, /receipts in request order/u);
+    assert.match(description, /Mattermost lowercases each submitted address/u);
+    assert.match(
+      description,
+      /Multiple inputs can produce the same receipt email/u,
+    );
+    assert.match(description, /`null` means Mattermost reported no error/u);
+    assert.match(description, /does not confirm SMTP handoff/u);
+    assert.match(description, /unable_to_send_email\.app_error/u);
+    assert.match(description, /unable_to_send_email_with_defaults\.app_error/u);
+    assert.match(
+      description,
+      /Treat delivery for those addresses as unknown and avoid automatic retries/u,
+    );
+  }
 });
 
 test("the email invitation contract declares missing teams, post-delivery errors, and disabled invitations", () => {
@@ -1456,18 +1461,77 @@ test("the email invitation contract declares missing teams, post-delivery errors
 });
 
 test("the email invitation contract describes the rate limit without promising retry times", () => {
+  for (const route of ["invite", "invite-guests"]) {
+    const operation = at(contract, [
+      "paths",
+      `/api/v4/teams/{team_id}/${route}/email`,
+      "post",
+    ]);
+    assert.match(
+      String(at(operation, ["description"])),
+      /HTTP 413 with `app\.email\.rate_limit_exceeded\.app_error` before sending any mail\. The AppError leaves retry and reset times unspecified\./u,
+    );
+    assert.deepEqual(at(operation, ["responses", "413"]), {
+      $ref: "#/components/responses/TooLarge",
+    });
+  }
+});
+
+test("the guest invitation contract describes the request, receipt, and refusals", () => {
   const operation = at(contract, [
     "paths",
-    "/api/v4/teams/{team_id}/invite/email",
+    "/api/v4/teams/{team_id}/invite-guests/email",
     "post",
   ]);
-  assert.match(
-    String(at(operation, ["description"])),
-    /HTTP 413 with `app\.email\.rate_limit_exceeded\.app_error` before sending any mail\. The AppError leaves retry and reset times unspecified\./u,
+  const schema = at(operation, [
+    "requestBody",
+    "content",
+    "application/json",
+    "schema",
+  ]);
+  assert.equal(at(schema, ["additionalProperties"]), false);
+  assert.deepEqual(at(schema, ["required"]), ["emails", "channels"]);
+  assert.deepEqual(
+    Object.keys(
+      object(at(schema, ["properties"]), "guest invitation request"),
+    ).sort(),
+    ["channels", "emails"],
   );
-  assert.deepEqual(at(operation, ["responses", "413"]), {
-    $ref: "#/components/responses/TooLarge",
+  assert.match(
+    String(at(operation, ["responses", "200", "description"])),
+    /removes channel IDs it cannot resolve and channels the inviter cannot manage.*subset of the submitted channels/u,
+  );
+  const invalid = at(operation, ["responses", "400"]);
+  assert.match(
+    String(at(invalid, ["description"])),
+    /no channels remain after filtering.*before sending mail.*model\.guest\.is_valid\.channels\.app_error.*no per-address receipts/u,
+  );
+  assert.deepEqual(at(invalid, ["content", "application/json", "schema"]), {
+    $ref: "#/components/schemas/AppError",
   });
+  assert.deepEqual(at(operation, ["responses", "404"]), {
+    $ref: "#/components/responses/NotFound",
+  });
+  const unavailable = at(operation, ["responses", "501"]);
+  const unavailableDescription = String(at(unavailable, ["description"]));
+  for (const code of [
+    "api.team.invite_guests_to_channels.license.error",
+    "api.team.invite_guests_to_channels.disabled.error",
+    "api.team.invite_members.disabled.app_error",
+  ])
+    assert.ok(unavailableDescription.includes(code));
+  assert.deepEqual(at(unavailable, ["content", "application/json", "schema"]), {
+    $ref: "#/components/schemas/AppError",
+  });
+  const internalError = at(operation, ["responses", "500"]);
+  assert.match(
+    String(at(internalError, ["description"])),
+    /Delivery is unknown\..*after SMTP handoff.*Avoid automatic retries/u,
+  );
+  assert.deepEqual(
+    at(internalError, ["content", "application/json", "schema"]),
+    { $ref: "#/components/schemas/AppError" },
+  );
 });
 
 test("retains the catalog operations, security and transitive models", () => {
@@ -1568,6 +1632,8 @@ test("retains the catalog operations, security and transitive models", () => {
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "InviteUsersToTeam")
       expected = correctTeamEmailInvite(source, read("teams-12.1.0.yaml"));
+    if (source.operationId === "InviteGuestsToTeam")
+      expected = correctTeamGuestInvite(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddTeamMembers") {
       expected = correctTeamMemberAddition(source, read("teams-12.1.0.yaml"));
       const body = at(actual, [
@@ -4504,6 +4570,11 @@ test("scopes special error handling to invitations, membership, own status mutat
       [
         "POST",
         "/api/v4/teams/{team_id}/invite/email",
+        "confirmMutationRefusal",
+      ],
+      [
+        "POST",
+        "/api/v4/teams/{team_id}/invite-guests/email",
         "confirmMutationRefusal",
       ],
       [
