@@ -4,7 +4,7 @@ set -eu
 
 fixture=$(mktemp -d)
 cleanup() {
-    for pid in ${contender_pid:-} ${peer_pid:-} ${main_pid:-} ${wm_pid:-}; do
+    for pid in ${closing_pid:-} ${contender_pid:-} ${peer_pid:-} ${main_pid:-} ${wm_pid:-}; do
         kill "$pid" 2>/dev/null || true
     done
     rm -rf "$fixture"
@@ -20,6 +20,7 @@ gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
 
 launcher=/usr/share/applications/Ummka.desktop
 dpkg-query -S "$launcher" | grep -Fx "ummka: $launcher"
+grep -Fx StartupNotify=true "$launcher"
 test -s /usr/share/icons/hicolor/128x128/apps/ummka.png
 # A real window manager handles iconification and focus in the private X11 session.
 openbox --sm-disable >"$fixture/openbox.log" 2>&1 &
@@ -36,7 +37,9 @@ ln -s "$XDG_DATA_HOME" "$fixture/alias"
 timeout 15 xdotool windowminimize --sync "$window"
 XDG_DATA_HOME="$fixture/alias" timeout 20 /usr/bin/ummka
 wait_active() {
-    timeout 15 sh -c 'until [ "$(xdotool getactivewindow 2>/dev/null)" = "$1" ]; do sleep .1; done' sh "$1"
+    timeout 15 sh -s -- "$1" <<'WAIT'
+until [ "$(xdotool getactivewindow 2>/dev/null)" = "$1" ]; do sleep .1; done
+WAIT
 }
 wait_active "$window"
 test "$(xdotool search --onlyvisible --name '^Ummka$')" = "$window"
@@ -48,7 +51,9 @@ peer_pid=$!
 XDG_DATA_HOME="$fixture/other" /usr/bin/ummka &
 contender_pid=$!
 # Both processes start before either has a window. Only one can keep the profile.
-timeout 30 sh -c 'while kill -0 "$1" 2>/dev/null && kill -0 "$2" 2>/dev/null; do sleep .1; done' sh "$peer_pid" "$contender_pid"
+timeout 30 sh -s -- "$peer_pid" "$contender_pid" <<'WAIT'
+while kill -0 "$1" 2>/dev/null && kill -0 "$2" 2>/dev/null; do sleep .1; done
+WAIT
 if ! kill -0 "$peer_pid" 2>/dev/null; then
     wait "$peer_pid"
     peer_pid=$contender_pid
@@ -67,3 +72,22 @@ XDG_DATA_HOME="$fixture/other" timeout 20 /usr/bin/ummka
 wait_active "$peer"
 test "$(xdotool search --onlyvisible --name '^Ummka$' | wc -l)" -eq 2
 echo "Both profile launchers restored their original windows."
+
+# Preserve an ordinary launch when the previous owner exits during the handoff.
+profile_id=$(node -p "require('./src-tauri/tauri.conf.json').identifier")
+closing="$fixture/closing"
+mkdir -p "$closing/$profile_id"
+key=$(printf %s "$(realpath "$closing/$profile_id")" | sha256sum | cut -d' ' -f1)
+gjs scripts/check-linux-exiting-profile.js "io.github.muxx.ummka.Profile.p$key" >"$fixture/owner.log" &
+closing_pid=$!
+timeout 15 sh -s -- "$fixture/owner.log" <<'WAIT'
+until grep -qx ready "$1"; do sleep .1; done
+WAIT
+XDG_DATA_HOME="$closing" /usr/bin/ummka &
+contender_pid=$!
+restored=$(timeout 30 xdotool search --sync --onlyvisible --all --pid "$contender_pid" --name '^Ummka$' | head -n 1)
+test -n "$restored"
+wait "$closing_pid"
+closing_pid=
+wait_active "$restored"
+echo "The launcher took over when its previous owner exited."

@@ -1,7 +1,9 @@
 use crate::linux_profile::LinuxProfile;
-use gtk::gio;
+use glib::translate::{ToGlibPtr, from_glib_full};
 use gtk::prelude::*;
+use gtk::{gio, glib};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use tauri::{App, Manager};
 
@@ -31,9 +33,20 @@ pub(crate) struct ProfileWindow {
 
 impl ProfileWindow {
     pub fn register(app: &App, token: &str) -> Result<Option<Self>, Box<dyn std::error::Error>> {
-        let profile = LinuxProfile::open(&app.config().identifier).map_err(|e| e.to_string())?;
+        let profile = LinuxProfile::open(&app.config().identifier)?;
         let name = format!("io.github.muxx.ummka.Profile.p{}", profile.key);
-        let registration = gio::Application::new(Some(&name), gio::ApplicationFlags::empty());
+        // The bus releases the name when its owner exits, including during registration
+        // or activation. A new election can then claim the name or reach its successor.
+        loop {
+            match Self::claim_or_present(&name, token) {
+                Err(error) if owner_disappeared(&error) => continue,
+                result => return Ok(result?),
+            }
+        }
+    }
+
+    fn claim_or_present(name: &str, token: &str) -> Result<Option<Self>, glib::Error> {
+        let registration = gio::Application::new(Some(name), gio::ApplicationFlags::empty());
         let present = gio::SimpleAction::new("present", Some(gtk::glib::VariantTy::STRING));
         let state = Rc::new(RefCell::new(WindowState::Starting(None)));
         let target = Rc::clone(&state);
@@ -44,12 +57,26 @@ impl ProfileWindow {
         });
         registration.add_action(&present);
         registration.register(gio::Cancellable::NONE)?;
-        let bus = registration
-            .dbus_connection()
-            .ok_or("missing session bus")?;
+        let bus = registration.dbus_connection().ok_or_else(|| {
+            glib::Error::new(gio::IOErrorEnum::NotConnected, "missing session bus")
+        })?;
         if registration.is_remote() {
-            registration.activate_action("present", Some(&token.to_variant()));
-            bus.flush_sync(gio::Cancellable::NONE)?;
+            let path = registration
+                .dbus_object_path()
+                .expect("registered application path");
+            let platform = BTreeMap::<String, glib::Variant>::new();
+            // The desktop application protocol replies after invoking the action.
+            bus.call_sync(
+                Some(name),
+                &path,
+                "org.freedesktop.Application",
+                "ActivateAction",
+                Some(&("present", vec![token.to_variant()], platform).to_variant()),
+                Some(glib::VariantTy::UNIT),
+                gio::DBusCallFlags::NO_AUTO_START,
+                -1,
+                gio::Cancellable::NONE,
+            )?;
             return Ok(None);
         }
         Ok(Some(Self {
@@ -68,4 +95,21 @@ impl ProfileWindow {
             state.present(token);
         }
     }
+}
+
+fn owner_disappeared(error: &glib::Error) -> bool {
+    // gio 0.18 exposes the D-Bus error name through its C binding.
+    let name: Option<glib::GString> = unsafe {
+        from_glib_full(gio::ffi::g_dbus_error_get_remote_error(
+            error.to_glib_none().0,
+        ))
+    };
+    matches!(
+        name.as_deref(),
+        Some(
+            "org.freedesktop.DBus.Error.NameHasNoOwner"
+                | "org.freedesktop.DBus.Error.ServiceUnknown"
+                | "org.freedesktop.DBus.Error.NoReply"
+        )
+    )
 }
