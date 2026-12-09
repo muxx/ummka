@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
+import { inviteTeamEmails } from "../../../src/mattermost/team-email-invite.ts";
 import {
   AppErrorFromJSON,
   type Configuration,
-  type InviteUsersToTeamOperationRequest,
   ResponseError,
   TeamsApi,
 } from "../../../vendor/mattermost/index.js";
@@ -19,15 +19,47 @@ export async function checkTeamEmailInvite(
     "Content-Type": "application/json",
   };
   const users = new TeamsApi(admin);
+  const signal = new AbortController().signal;
   const enteredAddress = "Team-invite-Receipt@Example.test";
   const goodAddress = enteredAddress.toLowerCase();
   const rejectedAddress = "team-invite-rejected@blocked.example.test";
-  const request = {
-    teamId,
-    graceful: true,
-    inviteUsersToTeamRequest: { emails: [enteredAddress, rejectedAddress] },
-  } satisfies InviteUsersToTeamOperationRequest;
+  const addresses = [enteredAddress, rejectedAddress];
 
+  async function observeInvitation(
+    emails: string[],
+    api = users,
+    destination = teamId,
+  ) {
+    const responses: Response[] = [];
+    const observed = api.withPostMiddleware(async ({ response }) => {
+      responses.push(response);
+    });
+    const result = await inviteTeamEmails(
+      observed,
+      destination,
+      emails,
+      signal,
+    );
+    assert.equal(responses.length, 1);
+    return { result, response: responses[0] };
+  }
+  async function receiptErrors(response: Response) {
+    assert.equal(response.status, 200);
+    const rows = await response.json();
+    assert.ok(Array.isArray(rows));
+    return rows.map(({ email, error }) => [
+      email,
+      error === null ? null : error?.id,
+      error?.status_code,
+    ]);
+  }
+  async function requireError(response: Response, status: number, id: string) {
+    assert.equal(response.status, status);
+    const error = AppErrorFromJSON(await response.json());
+    assert.equal(error.statusCode, status);
+    assert.equal(error.id, id);
+    return error;
+  }
   async function recipients() {
     const response = await fetch("http://smtp:8099/recipients");
     assert.equal(response.status, 200);
@@ -45,23 +77,6 @@ export async function checkTeamEmailInvite(
     assert.equal(response.status, 200);
     await response.body?.cancel();
   }
-  async function requireError(
-    operation: Promise<unknown>,
-    status: number,
-    id: string,
-  ) {
-    const response = await operation.catch((error: unknown) => {
-      assert.ok(error instanceof ResponseError);
-      return error.response;
-    });
-    assert.ok(response instanceof Response);
-    assert.equal(response.status, status);
-    const body = AppErrorFromJSON(await response.json());
-    assert.equal(body.statusCode, status);
-    assert.equal(body.id, id);
-    return { headers: response.headers, message: body.message ?? "" };
-  }
-
   const config = await fetch(`${admin.basePath}/api/v4/config`, { headers });
   assert.equal(config.status, 200);
   const original = await config.json();
@@ -72,103 +87,109 @@ export async function checkTeamEmailInvite(
   const before = await recipients();
   try {
     await configure(false, "example.test");
+    const disabled = await observeInvitation(addresses);
+    assert.deepEqual(disabled.result, { kind: "disabled" });
     await requireError(
-      users.inviteUsersToTeam(request),
+      disabled.response,
       501,
       "api.team.invite_members.disabled.app_error",
     );
     await configure(true, "example.test");
-    await requireError(
-      users.inviteUsersToTeam({
-        ...request,
+    const empty = await users
+      .inviteUsersToTeam({
+        teamId,
+        graceful: true,
         inviteUsersToTeamRequest: { emails: [] },
-      }),
-      400,
-      "api.context.invalid_body_param.app_error",
-    );
-    const missingTeam = "z".repeat(26);
-    await requireError(
-      users.inviteUsersToTeam({ ...request, teamId: missingTeam }),
-      404,
+      })
+      .catch((error: unknown) => {
+        assert.ok(error instanceof ResponseError);
+        return error.response;
+      });
+    assert.ok(empty instanceof Response);
+    await requireError(empty, 400, "api.context.invalid_body_param.app_error");
+    const { result: missing, response: missingResponse } =
+      await observeInvitation(addresses, users, "z".repeat(26));
+    assert.equal(missing.kind, "refused");
+    assert.equal(missing.refusal.status, 404);
+    assert.equal(
+      missing.refusal.code,
       "app.team.get_by_invite_id.finding.app_error",
     );
+    await requireError(missingResponse, 404, missing.refusal.code);
+    const { result: denied, response: deniedResponse } =
+      await observeInvitation(addresses, new TeamsApi(outsider));
+    assert.equal(denied.kind, "refused");
+    assert.equal(denied.refusal.status, 403);
     await requireError(
-      new TeamsApi(outsider).inviteUsersToTeam(request),
+      deniedResponse,
       403,
       "api.context.permissions.app_error",
     );
     assert.deepEqual(await recipients(), before);
 
-    const result = await users.inviteUsersToTeamRaw(request);
-    assert.equal(result.raw.status, 200);
-    const events = await result.value();
-    assert.deepEqual(
-      events.map(({ email }) => email),
-      [goodAddress, rejectedAddress],
-    );
-    assert.equal(events[0].error, null);
-    assert.equal(
-      events[1].error?.id,
-      "api.team.invite_members.invalid_email.app_error",
-    );
-    assert.deepEqual(await recipients(), [...before, goodAddress]);
+    const rawAddress = "Team-invite-Contract@Example.test";
+    const raw = await users.inviteUsersToTeamRaw({
+      teamId,
+      graceful: true,
+      inviteUsersToTeamRequest: { emails: [rawAddress, rejectedAddress] },
+    });
+    const normalized = rawAddress.toLowerCase();
+    assert.deepEqual(await receiptErrors(raw.raw), [
+      [normalized, null, undefined],
+      [rejectedAddress, "api.team.invite_members.invalid_email.app_error", 400],
+    ]);
+    assert.deepEqual(await recipients(), [...before, normalized]);
+
+    const mixed = await observeInvitation(addresses);
+    assert.deepEqual(mixed.result, {
+      kind: "results",
+      results: new Map([
+        [goodAddress, "accepted"],
+        [rejectedAddress, "refused"],
+      ]),
+    });
+    assert.deepEqual(await receiptErrors(mixed.response), [
+      [goodAddress, null, undefined],
+      [rejectedAddress, "api.team.invite_members.invalid_email.app_error", 400],
+    ]);
+    const delivered = [...before, normalized, goodAddress];
+    assert.deepEqual(await recipients(), delivered);
 
     const skippedAddress = "team-invite-token-failure@example.test";
-    const skipped = await users.inviteUsersToTeamRaw({
-      ...request,
-      inviteUsersToTeamRequest: { emails: [skippedAddress] },
+    const skipped = await observeInvitation([skippedAddress]);
+    assert.deepEqual(skipped.result, {
+      kind: "results",
+      results: new Map([[skippedAddress, "accepted"]]),
     });
-    assert.equal(skipped.raw.status, 200);
-    assert.deepEqual(await skipped.value(), [
-      { email: skippedAddress, error: null },
+    assert.deepEqual(await receiptErrors(skipped.response), [
+      [skippedAddress, null, undefined],
     ]);
-    assert.deepEqual(await recipients(), [...before, goodAddress]);
+    assert.deepEqual(await recipients(), delivered);
 
     const acceptedBySmtp = "team-invite-smtp-accepted@example.test";
     const refusedBySmtp = "team-invite-smtp-refused@example.test";
-    const partial = await users.inviteUsersToTeamRaw({
-      ...request,
-      inviteUsersToTeamRequest: { emails: [acceptedBySmtp, refusedBySmtp] },
+    const batch = [acceptedBySmtp, refusedBySmtp];
+    const uncertain = await observeInvitation(batch);
+    assert.deepEqual(uncertain.result, {
+      kind: "results",
+      results: new Map(batch.map((email) => [email, "unconfirmed"])),
     });
-    assert.equal(partial.raw.status, 200);
-    const uncertain = await partial.value();
     assert.deepEqual(
-      uncertain.map(({ email, error }) => [
+      await receiptErrors(uncertain.response),
+      batch.map((email) => [
         email,
-        error?.id,
-        error?.statusCode,
+        "api.team.invite_members.unable_to_send_email.app_error",
+        500,
       ]),
-      [
-        [
-          acceptedBySmtp,
-          "api.team.invite_members.unable_to_send_email.app_error",
-          500,
-        ],
-        [
-          refusedBySmtp,
-          "api.team.invite_members.unable_to_send_email.app_error",
-          500,
-        ],
-      ],
     );
-    assert.deepEqual(await recipients(), [
-      ...before,
-      goodAddress,
-      acceptedBySmtp,
-    ]);
+    assert.deepEqual(await recipients(), [...delivered, acceptedBySmtp]);
 
     const reminderFailure = "team-invite-reminder-failure@example.test";
-    await requireError(
-      users.inviteUsersToTeam({
-        ...request,
-        inviteUsersToTeamRequest: { emails: [reminderFailure] },
-      }),
-      500,
-      "app.job.save.app_error",
-    );
+    const reminder = await observeInvitation([reminderFailure]);
+    assert.deepEqual(reminder.result, { kind: "unconfirmed" });
+    await requireError(reminder.response, 500, "app.job.save.app_error");
     assert.deepEqual(await recipients(), [
-      ...before,
-      goodAddress,
+      ...delivered,
       acceptedBySmtp,
       reminderFailure,
     ]);
@@ -178,16 +199,21 @@ export async function checkTeamEmailInvite(
       { length: 21 },
       (_, index) => `team-invite-rate-${index}@example.test`,
     );
-    const rateLimit = await requireError(
-      users.inviteUsersToTeam({
-        ...request,
-        inviteUsersToTeamRequest: { emails },
-      }),
-      413,
+    const { result: rateLimit, response: rateResponse } =
+      await observeInvitation(emails);
+    assert.equal(rateLimit.kind, "refused");
+    assert.equal(rateLimit.refusal.status, 413);
+    assert.equal(
+      rateLimit.refusal.code,
       "app.email.rate_limit_exceeded.app_error",
     );
-    assert.equal(rateLimit.headers.get("Retry-After"), null);
-    assert.match(rateLimit.message, /<no value>.*<no value>/su);
+    assert.equal(rateResponse.headers.get("Retry-After"), null);
+    const rateError = await requireError(
+      rateResponse,
+      413,
+      rateLimit.refusal.code,
+    );
+    assert.match(rateError.message ?? "", /<no value>.*<no value>/su);
     assert.deepEqual(await recipients(), snapshot);
   } finally {
     await configure(enabled, domains);
