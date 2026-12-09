@@ -89,6 +89,17 @@
 .invite-people-dialog__primary {
   min-inline-size: 112px;
 }
+.invite-people-dialog__primary-label {
+  display: grid;
+  place-items: center;
+}
+.invite-people-dialog__primary-label > span {
+  grid-area: 1 / 1;
+  overflow-wrap: anywhere;
+}
+.invite-people-dialog__primary-label > [aria-hidden="true"] {
+  visibility: hidden;
+}
 .invite-people-dialog .recipient-picker__person bdi {
   overflow-wrap: anywhere;
 }

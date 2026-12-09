@@ -938,18 +938,23 @@ test("announces the email receipt before and after closing during member additio
     results: new Map([
       ["lin@example.test", "accepted"],
       ["mark@example.test", "refused"],
+      ["anna@example.test", "unconfirmed"],
     ]),
   });
   const dialog = open(teamId, false, true);
   const search = dialog.getByRole("searchbox");
   fireEvent.change(search, { target: { value: "anna" } });
   fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
-  for (const address of ["lin@example.test", "mark@example.test"]) {
+  for (const address of [
+    "lin@example.test",
+    "mark@example.test",
+    "anna@example.test",
+  ]) {
     fireEvent.change(search, { target: { value: address } });
     fireEvent.keyDown(search, { key: "Enter" });
   }
   fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
-  const receipt = "Accepted: 1. Failed: 1. Unconfirmed: 0.";
+  const receipt = "Accepted: 1. Failed: 1. Unconfirmed: 1.";
   const liveReceipt = await dialog.findByText(receipt);
   expect(liveReceipt.closest('[role="status"]')?.textContent).toBe(
     `Adding… ${receipt}`,
@@ -959,11 +964,48 @@ test("announces the email receipt before and after closing during member additio
   expect(screen.queryByRole("dialog", { name: "Invite people" })).toBeNull();
   expect(document.activeElement).toBe(opener);
   expect(report).toHaveBeenCalledExactlyOnceWith(
-    `Unconfirmed: 1. ${receipt}`,
+    "Unconfirmed: 1. Email invitations accepted: 1. Failed: 1. Unconfirmed invitations: 1. Emails may have been sent.",
     false,
   );
   await act(async () => finishMember({ kind: "unconfirmed" }));
   expect(report).toHaveBeenCalledTimes(1);
+});
+
+test("announces the membership receipt while email is still pending", async () => {
+  const { open, account, report } = show();
+  const address = "lin@example.test";
+  let finishEmail!: (result: {
+    kind: "results";
+    results: Map<string, "accepted">;
+  }) => void;
+  account.addTeamMembers.mockResolvedValueOnce({
+    kind: "results",
+    results: new Map([[anna.id, { kind: "added" }]]),
+  });
+  account.inviteTeamEmails.mockReturnValueOnce(
+    new Promise((resolve) => (finishEmail = resolve)),
+  );
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.change(search, { target: { value: address } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  await dialog.findByRole("checkbox", { name: /Anna.*In the team/ });
+  const receipt = dialog.getByText("Added to the team: 1.");
+  expect(receipt.closest('[role="status"]')?.textContent).toBe(
+    "Sending… Added to the team: 1.",
+  );
+  expect(report).not.toHaveBeenCalled();
+  await act(async () =>
+    finishEmail({ kind: "results", results: new Map([[address, "accepted"]]) }),
+  );
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    "Added to the team: 1. Invitations accepted: 1.",
+    true,
+  );
+  expect(screen.queryByRole("dialog", { name: "Invite people" })).toBeNull();
 });
 
 test.each(["unauthorized", "session"] as const)(
