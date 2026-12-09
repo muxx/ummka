@@ -114,9 +114,10 @@ fn plugin_image(base: &Url, url: &Url) -> bool {
     else {
         return false;
     };
-    !matches!(id, "" | "." | "..")
+    let id = percent_encoding::percent_decode_str(id).collect::<Vec<_>>();
+    !matches!(id.as_slice(), b"" | b"." | b"..")
         && id
-            .bytes()
+            .into_iter()
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
         && (resource.is_empty()
             || resource
@@ -137,9 +138,10 @@ fn unambiguous_image_path(raw: &str) -> bool {
     // The URL parser removes dot segments, including percent-encoded ones.
     // Check both the original plugin reference and any wrapper before granting a cookie.
     let original = raw.split(['?', '#']).next().unwrap_or_default();
-    !original
-        .bytes()
-        .any(|byte| byte == b'\\' || byte.is_ascii_control())
+    raw.trim_ascii() == raw
+        && !original
+            .bytes()
+            .any(|byte| byte == b'\\' || byte.is_ascii_control())
         && !original.split('/').any(|segment| {
             let decoded = percent_encoding::percent_decode_str(segment);
             decoded.clone().eq(b".".iter().copied()) || decoded.eq(b"..".iter().copied())
@@ -164,9 +166,13 @@ fn local_target(
     }
 }
 
-fn image_url(base: &Url, raw: &str) -> Result<Url, CardImageDeliveryError> {
+fn image_url(base: &Url, raw: &str, from_proxy: bool) -> Result<Url, CardImageDeliveryError> {
+    let first_segment = raw.split(['/', '?', '#']).next().unwrap_or_default();
     let url = if raw.starts_with('/') {
         base.join(raw)
+    } else if from_proxy && !first_segment.contains(':') {
+        // Mattermost resolves a path-only proxy argument from its origin.
+        base.join("/").and_then(|origin| origin.join(raw))
     } else {
         Url::parse(raw)
     }
@@ -178,7 +184,7 @@ fn image_url(base: &Url, raw: &str) -> Result<Url, CardImageDeliveryError> {
 
 fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryError> {
     use CardImageDeliveryError::InvalidSource;
-    let url = image_url(base, raw)?;
+    let url = image_url(base, raw, false)?;
     if url.origin() != base.origin() {
         return Ok(Target::External(url));
     }
@@ -190,7 +196,7 @@ fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryErr
     if name != "url" || query.next().is_some() {
         return Err(InvalidSource);
     }
-    let resolved = image_url(base, &source)?;
+    let resolved = image_url(base, &source, true)?;
     if resolved.origin() != base.origin() {
         return Ok(Target::External(resolved));
     }

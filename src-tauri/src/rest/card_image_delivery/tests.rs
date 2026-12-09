@@ -46,6 +46,7 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
         "/workspace/plugins/other-plugin/images/board%20cover?size=small",
         "/workspace/plugins/other-plugin/images/board/?size=small",
         "/workspace/plugins/other-plugin/?size=small",
+        "/workspace/plugins/%6Fther-plugin/images/board?size=small",
     ] {
         let url = base.join(path).unwrap();
         let mut wrapped = proxy_route(&base);
@@ -58,6 +59,17 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
             );
         }
     }
+
+    let mut path_relative = proxy_route(&base);
+    path_relative
+        .query_pairs_mut()
+        .append_pair("url", "workspace/plugins/other-plugin/board?size=small");
+    let expected = base
+        .join("/workspace/plugins/other-plugin/board?size=small")
+        .unwrap();
+    assert!(
+        matches!(selected_target(&base, path_relative.as_str()), Ok(Target::Plugin(selected)) if selected == expected)
+    );
 
     let image = "/workspace/plugins/other-plugin/images/chart";
     for raw in [
@@ -90,6 +102,8 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
         "/workspace/plugins/other-plugin/images/%2e%2e/chart",
         "https://chat.example.test/workspace/plugins/other-plugin/images/.%2E/chart",
         "/workspace/plugins/other-plugin/images/../chart",
+        "/workspace/plugins/other-plugin/images/%2e%2e ",
+        "https://chat.example.test/workspace/plugins/other-plugin/images/%2e%2e ",
     ] {
         let mut wrapped = proxy_route(&base);
         wrapped.query_pairs_mut().append_pair("url", raw);
