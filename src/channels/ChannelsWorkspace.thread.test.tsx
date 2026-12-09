@@ -894,6 +894,7 @@ function mount(
     ...connection,
     markFollowedThreadRead: writeThreadRead,
     accountConnection: workspace.connection,
+    sessionIssue: workspace.sessionIssue,
     messageNavigation: workspace.messages,
     visits: channelVisitsFor(workspace.connection),
     reconcileMountedCatalog,
@@ -19605,6 +19606,120 @@ test("opening a followed thread from its channel uses its signed unread boundary
   expect(pane.getByRole("separator", { name: "Unread replies" })).toBeTruthy();
 });
 
+test.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  "a warm channel thread positions at a delayed unread mark (scrolled: %s, reopened: %s)",
+  async (userScrolled, reopen) => {
+    const account = mount(true);
+    const mark =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    account.readFollowedThreadState.mockReturnValue(mark.promise);
+    const local = {
+      ...reply,
+      userId: foreign,
+      rootId: root.id,
+      messageSource: null,
+    };
+    account.readThreadWindow.mockResolvedValue({
+      kind: "ready",
+      root: localRoot(),
+      replies: [local],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    });
+    account.readThreadPage.mockImplementation(async ({ direction }) => ({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: direction === "down" ? [{ ...reply, userId: foreign }] : [],
+    }));
+    const bounds = Element.prototype.getBoundingClientRect;
+    const geometry = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        const feed = this.closest<HTMLElement>(".thread-feed");
+        if (this.matches("[data-live-unread]") && feed)
+          return new DOMRect(0, 320 - feed.scrollTop, 400, 20);
+        if (this.matches(".thread-feed")) return new DOMRect(0, 0, 400, 300);
+        return bounds.call(this);
+      });
+    const height = vi
+      .spyOn(Element.prototype, "scrollHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.matches(".thread-feed") ? 1200 : 0;
+      });
+    const client = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.matches(".thread-feed") ? 300 : 0;
+      });
+    try {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+      let pane = within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      );
+      await pane.findByText(reply.message);
+      let feed = pane.getByLabelText("Replies");
+      expect(feed.scrollTop).toBe(1200);
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+      if (userScrolled) {
+        fireEvent.wheel(feed);
+        feed.scrollTop = 137;
+        fireEvent.scroll(feed);
+      }
+      if (reopen) {
+        handleEscape();
+        fireEvent.click(
+          await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+        );
+        pane = within(
+          await screen.findByRole("complementary", { name: "Thread" }),
+        );
+        await pane.findByText(reply.message);
+        feed = pane.getByLabelText("Replies");
+      }
+      await act(async () =>
+        mark.resolve({
+          id: root.id,
+          lastViewedAt: 150,
+          unreadReplies: 1,
+          unreadMentions: 0,
+          following: true,
+        }),
+      );
+      await pane.findByRole("separator", { name: "Unread replies" });
+      expect(feed.scrollTop).toBe(userScrolled ? 137 : 260);
+    } finally {
+      geometry.mockRestore();
+      height.mockRestore();
+      client.mockRestore();
+    }
+  },
+);
+
+test("a signed 401 while rechecking refused history retires the workspace session", async () => {
+  const account = mount(true);
+  account.readThreadWindow.mockResolvedValue({
+    kind: "unavailable",
+    reason: "root",
+  });
+  account.readPostAnchor.mockRejectedValue(
+    new ResponseError(new Response(null, { status: 401 })),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  await waitFor(() =>
+    expect(account.sessionIssue).toHaveBeenCalledWith("unauthorized"),
+  );
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+});
+
 test("reopening a channel thread retains replies and the draft while its membership is being checked", async () => {
   const account = mount(true);
   account.readThreadPage.mockResolvedValue({
@@ -24711,4 +24826,186 @@ test("a later refusal cannot leave a retry button for a deleted live reply", asy
   );
   expect(pane.queryByText("Couldn’t mark this discussion as read.")).toBeNull();
   expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test.each([true, false])(
+  "a distant delayed mark keeps the warm tail only after user scrolling (%s)",
+  async (scrolled) => {
+    const account = mount(true);
+    const mark =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    account.readFollowedThreadState.mockReturnValue(mark.promise);
+    const rows = Array.from({ length: 420 }, (_, i) => ({
+      ...reply,
+      id: String(i + 1).padStart(26, "p"),
+      rootId: root.id,
+      userId: foreign,
+      createAt: root.createAt + i + 1,
+      updateAt: root.createAt + i + 1,
+      message: "Numbered reply " + (i + 1),
+    }));
+    const windowRows = (tail: boolean) =>
+      (tail ? rows.slice(300) : rows.slice(0, 120)).map((r) => ({
+        ...r,
+        messageSource: null,
+      }));
+    account.readThreadWindow.mockImplementation(async ({ position }) => {
+      const tail =
+        position.kind === "latest" ||
+        (position.kind === "around" && position.postId === rows[330].id);
+      return {
+        kind: "ready",
+        root: localRoot(),
+        replies: windowRows(tail),
+        up: tail ? { kind: "local", cursor: rows[300] } : { kind: "end" },
+        down: tail ? { kind: "end" } : { kind: "local", cursor: rows[119] },
+      };
+    });
+    account.readThreadPage.mockImplementation(async ({ direction }) => ({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies:
+        direction === "up" ? rows.slice(0, 20).reverse() : rows.slice(20, 80),
+      next: direction === "up" ? null : rows[79],
+    }));
+    const rect = Element.prototype.getBoundingClientRect;
+    const geometry = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        if (this.matches(".thread-feed")) return new DOMRect(0, 0, 400, 300);
+        const feed = this.closest<HTMLElement>(".thread-feed");
+        if (feed && this.matches(".thread-reply [data-post-id]")) {
+          const index =
+            Number(this.getAttribute("data-post-id")?.replace(/^p+/, "")) - 1;
+          return new DOMRect(
+            0,
+            20 * (index >= 300 ? index - 300 : index) - feed.scrollTop,
+            400,
+            20,
+          );
+        }
+        if (feed && this.matches("[data-live-unread]"))
+          return new DOMRect(0, 400 - feed.scrollTop, 400, 20);
+        return rect.call(this);
+      });
+    const height = vi
+      .spyOn(Element.prototype, "scrollHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.matches(".thread-feed") ? 2400 : 0;
+      });
+    const client = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.matches(".thread-feed") ? 300 : 0;
+      });
+    try {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+      const pane = within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      );
+      await pane.findByText(rows[330].message);
+      const feed = pane.getByLabelText("Replies");
+      if (scrolled) {
+        fireEvent.wheel(feed);
+        feed.scrollTop = 600;
+        fireEvent.scroll(feed);
+      }
+      await act(async () =>
+        mark.resolve({
+          id: root.id,
+          lastViewedAt: rows[19].createAt,
+          unreadReplies: 400,
+          unreadMentions: 0,
+          following: true,
+        }),
+      );
+      await waitFor(() =>
+        expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+      );
+      await pane.findByText(rows[scrolled ? 330 : 20].message);
+      expect(pane.queryByText(rows[scrolled ? 20 : 330].message)).toBeNull();
+      expect(feed.scrollTop).toBe(scrolled ? 600 : 340);
+    } finally {
+      geometry.mockRestore();
+      height.mockRestore();
+      client.mockRestore();
+    }
+  },
+);
+
+test("an offline thread can page back after a local continuation trims its older replies", async () => {
+  const edges = new Map<string, () => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      private side?: string;
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(node: Element) {
+        const side = node.getAttribute("data-thread-edge");
+        if (!side) return;
+        this.side = side;
+        edges.set(side, () =>
+          this.callback(
+            [
+              {
+                target: node,
+                isIntersecting: true,
+              } as IntersectionObserverEntry,
+            ],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      disconnect() {
+        if (this.side) edges.delete(this.side);
+      }
+    },
+  );
+  const account = mount(true);
+  const rows = Array.from({ length: 180 }, (_, i) => ({
+    ...reply,
+    id: String(i + 1).padStart(26, "p"),
+    rootId: root.id,
+    messageSource: null,
+    createAt: root.createAt + i + 1,
+    updateAt: root.createAt + i + 1,
+    message: "Cached row " + (i + 1),
+  }));
+  account.readThreadWindow.mockImplementation(async ({ position }) => {
+    const replies =
+      position.kind === "after"
+        ? rows.slice(120)
+        : position.kind === "before"
+          ? rows.slice(0, 60)
+          : rows.slice(0, 120);
+    return {
+      kind: "ready",
+      root: localRoot(),
+      replies,
+      up: { kind: "remote", cursor: replies[0] },
+      down:
+        position.kind === "after"
+          ? { kind: "end" }
+          : { kind: "local", cursor: replies[replies.length - 1] },
+    };
+  });
+  const open = await screen.findByRole("button", {
+    name: /Open thread, 1 reply/,
+  });
+  await act(async () => account.setOnline(false));
+  fireEvent.click(open);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(rows[0].message);
+  await waitFor(() => expect(edges.has("down")).toBe(true));
+  expect(edges.has("up")).toBe(false);
+  await act(async () => edges.get("down")?.());
+  await pane.findByText(rows[179].message);
+  await waitFor(() => expect(edges.has("up")).toBe(true));
+  await act(async () => edges.get("up")?.());
+  await pane.findByText(rows[0].message);
+  expect(account.readThreadPage).not.toHaveBeenCalled();
 });

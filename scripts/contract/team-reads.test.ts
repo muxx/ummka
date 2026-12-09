@@ -488,3 +488,88 @@ test("reads both DM decisions without treating an unavailable operation as a ref
   );
   assert.equal(requests, 3);
 });
+
+test("invites guests with fixed channels and decodes each signed result", async (t) => {
+  const invited = "anna@example.test";
+  const refused = "mark@blocked.example.test";
+  const requests: unknown[] = [];
+  const { base } = await listen(t, async (req, res) => {
+    assert.equal(req.method, "POST");
+    assert.equal(
+      req.url,
+      `/chat/api/v4/teams/${teamId}/invite-guests/email?graceful=true`,
+    );
+    assert.equal(req.headers.authorization, "Bearer synthetic-session");
+    requests.push(await json(req));
+    res.writeHead(200, { "Content-Type": "application/json" }).end(
+      JSON.stringify([
+        { email: invited, error: null },
+        {
+          email: refused,
+          error: {
+            id: "api.team.invite_members.invalid_email.app_error",
+            status_code: 400,
+          },
+        },
+      ]),
+    );
+  });
+  const api = new TeamsApi(
+    new Configuration({
+      ...createRestTransport(`${base}/chat`, fetch),
+      accessToken: "synthetic-session",
+    }),
+  );
+  const request = {
+    teamId,
+    inviteGuestsToTeamRequest: {
+      emails: [invited, refused],
+      channels: [channelId],
+    },
+  };
+  await assert.rejects(
+    api.inviteGuestsToTeam({ ...request, graceful: false as unknown as true }),
+    RequiredError,
+  );
+  const missingBody = {
+    name: "RequiredError",
+    field: "inviteGuestsToTeamRequest",
+  };
+  await assert.rejects(
+    // @ts-expect-error JavaScript callers can omit the required body.
+    api.inviteGuestsToTeam({ teamId, graceful: true }),
+    missingBody,
+  );
+  await assert.rejects(
+    api.inviteGuestsToTeam({
+      teamId,
+      graceful: true,
+      // @ts-expect-error JavaScript callers can pass a null body.
+      inviteGuestsToTeamRequest: null,
+    }),
+    missingBody,
+  );
+  for (const field of ["emails", "channels"] as const) {
+    await assert.rejects(
+      api.inviteGuestsToTeam({
+        ...request,
+        graceful: true,
+        inviteGuestsToTeamRequest: {
+          ...request.inviteGuestsToTeamRequest,
+          [field]: [],
+        },
+      }),
+      { name: "RequiredError", field: `inviteGuestsToTeamRequest.${field}` },
+    );
+  }
+  assert.deepEqual(requests, []);
+  const rows = await api.inviteGuestsToTeam({ ...request, graceful: true });
+  assert.deepEqual(requests, [request.inviteGuestsToTeamRequest]);
+  assert.equal(rows[0]?.email, invited);
+  assert.equal(rows[0]?.error, null);
+  assert.equal(rows[1]?.email, refused);
+  assert.equal(
+    rows[1]?.error?.id,
+    "api.team.invite_members.invalid_email.app_error",
+  );
+});

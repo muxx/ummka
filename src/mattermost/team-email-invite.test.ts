@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { Configuration, TeamsApi } from "../../vendor/mattermost/index.js";
-import { inviteTeamEmails } from "./team-email-invite.ts";
+import { inviteTeamEmails, inviteTeamGuests } from "./team-email-invite.ts";
 
 const teamId = "t".repeat(26);
 const good = "anna@example.test";
@@ -10,7 +10,7 @@ const addresses = [good, rejected];
 function account(body: unknown, status = 200) {
   const fetchApi = vi
     .fn<typeof fetch>()
-    .mockResolvedValue(Response.json(body, { status }));
+    .mockImplementation(async () => Response.json(body, { status }));
   return {
     fetchApi,
     api: new TeamsApi(
@@ -166,6 +166,7 @@ test.each([
   [501, "api.team.invite_members.disabled.app_error", "disabled"],
   [500, "app.job.save.app_error", "unconfirmed"],
   [400, "app.job.save.app_error", "unconfirmed"],
+  [401, "api.context.session_expired.app_error", "unauthorized"],
   [403, "api.context.permissions.app_error", "refused"],
   [404, "app.team.get_by_invite_id.finding.app_error", "refused"],
   [404, "api.context.404.app_error", "unconfirmed"],
@@ -211,4 +212,117 @@ test("validates addresses before dispatch and respects account cancellation", as
     inviteTeamEmails(api, teamId, addresses, cancelled.signal),
   ).rejects.toThrow("aborted");
   expect(fetchApi).not.toHaveBeenCalled();
+});
+
+test("classifies a mixed receipt from one signed guest invitation with the selected channels", async () => {
+  const { api, fetchApi, signal } = account([
+    { email: good, error: null },
+    {
+      email: rejected,
+      error: {
+        id: "api.team.invite_members.invalid_email.app_error",
+        status_code: 400,
+      },
+    },
+  ]);
+  const channel = "c".repeat(26);
+  await expect(
+    inviteTeamGuests(api, teamId, [channel], addresses, signal),
+  ).resolves.toEqual({
+    kind: "results",
+    results: new Map([
+      [good, "accepted"],
+      [rejected, "refused"],
+    ]),
+  });
+  expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
+    `https://workspace.example.test/chat/api/v4/teams/${teamId}/invite-guests/email?graceful=true`,
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ emails: addresses, channels: [channel] }),
+      headers: expect.objectContaining({
+        Authorization: "Bearer fixture-account",
+      }),
+      signal,
+    }),
+  );
+  expect(() => inviteTeamGuests(api, teamId, [], [good], signal)).toThrow(
+    TypeError,
+  );
+  expect(() =>
+    inviteTeamGuests(api, teamId, [channel, channel], [good], signal),
+  ).toThrow(TypeError);
+  expect(fetchApi).toHaveBeenCalledOnce();
+});
+
+test.each([
+  [501, "api.team.invite_members.disabled.app_error", "disabled"],
+  [501, "api.team.invite_guests_to_channels.license.error", "unconfirmed"],
+  [501, "api.team.invite_guests_to_channels.disabled.error", "unconfirmed"],
+  [403, "api.team.invite_guests_to_channels.disabled.error", "unconfirmed"],
+] as const)(
+  "classifies invitation setting and license refusals per endpoint (%s %s)",
+  async (status, id, memberOutcome) => {
+    const { api, fetchApi, signal } = account(
+      { id, status_code: status },
+      status,
+    );
+    await expect(
+      inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
+    ).resolves.toEqual({ kind: "disabled" });
+    await expect(
+      inviteTeamEmails(api, teamId, [good], signal),
+    ).resolves.toEqual({
+      kind: memberOutcome,
+    });
+    expect(fetchApi).toHaveBeenCalledTimes(2);
+  },
+);
+
+test.each([
+  "api.team.invite_guests.channel_in_invalid_team.app_error",
+  "model.guest.is_valid.channels.app_error",
+  "model.guest.is_valid.email.app_error",
+])(
+  "recognizes pre-send rejections only for guest invitations (%s)",
+  async (id) => {
+    const { api, fetchApi, signal } = account(
+      {
+        id,
+        status_code: 400,
+      },
+      400,
+    );
+    await expect(
+      inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
+    ).resolves.toMatchObject({ kind: "refused" });
+    await expect(
+      inviteTeamEmails(api, teamId, [good], signal),
+    ).resolves.toEqual({
+      kind: "unconfirmed",
+    });
+    expect(fetchApi).toHaveBeenCalledTimes(2);
+  },
+);
+
+test.each([
+  ["invalid JSON", () => new Response("<html>Gateway error</html>")],
+  ["a non-array response", () => Response.json({ email: good, error: null })],
+  ["a null receipt", () => Response.json([null])],
+])("keeps guest invitations unconfirmed after %s", async (_label, response) => {
+  const { api, fetchApi, signal } = account(null);
+  fetchApi.mockResolvedValueOnce(response());
+  await expect(
+    inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
+  ).resolves.toEqual({ kind: "unconfirmed" });
+  expect(fetchApi).toHaveBeenCalledOnce();
+});
+
+test("keeps a lost guest invitation response unconfirmed without retrying", async () => {
+  const { api, fetchApi, signal } = account(null);
+  fetchApi.mockRejectedValueOnce(new TypeError("Network connection closed"));
+  await expect(
+    inviteTeamGuests(api, teamId, ["c".repeat(26)], [good], signal),
+  ).resolves.toEqual({ kind: "unconfirmed" });
+  expect(fetchApi).toHaveBeenCalledOnce();
 });

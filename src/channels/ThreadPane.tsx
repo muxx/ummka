@@ -296,6 +296,12 @@ export function ThreadPane(props: Props) {
   const rejectLocalRead = useEffectEvent(() =>
     props.onUnavailable?.("forbidden"),
   );
+  const openingError = useEffectEvent((error: unknown) => {
+    const issue = workspaceFailure(error, "storage");
+    if (issue === "session" || issue === "unauthorized")
+      props.sessionIssue(issue);
+    setOpeningFailure(issue === "storage" ? "storage" : "forbidden");
+  });
   const deleted = !!removedRoot;
   // biome-ignore lint/correctness/useExhaustiveDependencies: retrying the same address starts a fresh read
   useLayoutEffect(() => {
@@ -332,8 +338,8 @@ export function ThreadPane(props: Props) {
           }),
         });
       },
-      () => {
-        if (!controller.signal.aborted) setOpeningFailure("storage");
+      (error) => {
+        if (!controller.signal.aborted) openingError(error);
       },
     );
     return () => controller.abort();
@@ -355,11 +361,7 @@ export function ThreadPane(props: Props) {
     const { channelId } = initialPost;
     const published = "deleted" in initialPost ? undefined : initialPost;
     const scope = { channelId, rootId, collapsedThreads };
-    const account = threadHistoryAccount(
-      connection,
-      teamId,
-      () => feed.current?.getReadingPlace() ?? retained?.place,
-    );
+    const account = threadHistoryAccount(connection, teamId);
     let reader =
       prepared ??
       openThreadReplyWindow(
@@ -385,7 +387,9 @@ export function ThreadPane(props: Props) {
                   limit: 60,
                 }),
               !published?.rootId &&
-                (retained ? retained.place.atEnd : lastViewedAt === undefined),
+                (retained && !retained.place.pendingUnread
+                  ? retained.place.atEnd
+                  : lastViewedAt === undefined),
             )
           : undefined,
         "deleted" in initialPost ? initialPost : undefined,
@@ -848,6 +852,13 @@ function ThreadContent({
     [feedRef, liveUnread, userId],
   );
   useLayoutEffect(
+    () =>
+      reader.observeReadingPlace?.(
+        () => feedRef.current?.getReadingPlace() ?? retained?.place,
+      ),
+    [reader, feedRef, retained],
+  );
+  useLayoutEffect(
     () => reader.watchReplyPages(observeReplyPage),
     [reader, observeReplyPage],
   );
@@ -863,7 +874,6 @@ function ThreadContent({
           openingBoundary === undefined
             ? undefined
             : { lastViewedAt: openingBoundary, userId },
-          Boolean(retained),
         )
         .then(() => {
           if (active) reportOpen();
@@ -872,15 +882,7 @@ function ThreadContent({
     return () => {
       active = false;
     };
-  }, [
-    online,
-    reader,
-    confirmedRoot,
-    mayOpen,
-    openingBoundary,
-    userId,
-    retained,
-  ]);
+  }, [online, reader, confirmedRoot, mayOpen, openingBoundary, userId]);
   const published = "deleted" in post ? undefined : post;
   const candidate = state.root ?? (post.rootId ? savedRoot : published);
   const rootCreatedAt = "deleted" in post ? post.createAt : candidate?.createAt;
@@ -1195,11 +1197,18 @@ function ThreadContent({
           arrivalRequest={arrivalRequest}
           firstUnread={firstUnread}
           placeOpeningAtEnd={
+            openingBoundary === undefined &&
             reader.opensAtEnd &&
             (reader.hasStoredWindow || reader.hasReadPage())
           }
+          waitingForMark={waitingForMark}
+          openingAtUnread={openingBoundary !== undefined}
           liveUnread={liveUnread}
-          retainedPlace={post.rootId ? undefined : retained?.place}
+          retainedPlace={
+            post.rootId || retained?.place.pendingUnread
+              ? undefined
+              : retained?.place
+          }
           replyCount={collapsedThreads ? shownReplyCount : replyCount}
           messages={messages}
           state={state}
@@ -1447,14 +1456,10 @@ function ThreadEdge({
 }) {
   const marker = useRef<HTMLDivElement>(null);
   const text = copy[locale];
+  const local = reader.hasLocalEdge(direction);
   useEffect(() => {
     const target = marker.current;
-    if (
-      (!online && !reader.hasLocalEdge(direction)) ||
-      edge.status !== "ready" ||
-      !target
-    )
-      return;
+    if ((!online && !local) || edge.status !== "ready" || !target) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting))
@@ -1464,7 +1469,7 @@ function ThreadEdge({
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [online, edge.status, direction, reader]);
+  }, [online, local, edge.status, direction, reader]);
   if (edge.status === "end" || edge.status === "restricted") return null;
   const failed = edge.status === "error";
   const description =
@@ -1513,6 +1518,8 @@ type FeedProps = {
   arrivalRequest?: number;
   firstUnread?: string;
   placeOpeningAtEnd: boolean;
+  waitingForMark: boolean;
+  openingAtUnread: boolean;
   liveUnread?: LiveUnread;
   retainedPlace?: ThreadReadingPlace;
   replyCount?: number;
@@ -1694,7 +1701,7 @@ class ThreadFeed extends Component<FeedProps> {
     const pane = this.pane.current;
     if (!pane || !this.positionOpeningReply || !this.props.placeOpeningAtEnd)
       return;
-    this.positionOpeningReply = false;
+    this.positionOpeningReply = this.props.waitingForMark;
     pane.scrollTop = pane.scrollHeight;
   }
 
@@ -1866,6 +1873,12 @@ class ThreadFeed extends Component<FeedProps> {
     if (!place) return null;
     // Park only the logical position. Card nodes belong to this mount.
     const { fragment: _fragment, ...parked } = place;
+    if (
+      this.positionOpeningReply &&
+      !this.placedUnread &&
+      (this.props.waitingForMark || this.props.openingAtUnread)
+    )
+      parked.pendingUnread = true;
     return parked;
   }
   private restorePlace(pane: HTMLElement, place: FeedPlace, followEnd = false) {

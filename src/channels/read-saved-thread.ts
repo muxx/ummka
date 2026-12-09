@@ -91,6 +91,15 @@ export async function readSavedThread(
   }
   if (replyId)
     return { snapshot: await read({ kind: "around", postId: replyId }) };
+  if (place?.pendingUnread)
+    return {
+      snapshot: await read(
+        lastViewedAt === undefined
+          ? { kind: "latest" }
+          : { kind: "unread", lastViewedAt },
+      ),
+      place,
+    };
   if (place?.atEnd) return { snapshot: await read({ kind: "latest" }), place };
   if (place) {
     for (const id of [place.id, place.nextId, place.previousId]) {
@@ -132,20 +141,26 @@ export function threadHistoryAccount(
     | "readThreadPage"
     | "readThreadWindow"
     | "readSavedProfiles"
-    | "completeThreadHistory"
     | "lifetime"
+    | "completeThreadHistory"
   >,
   teamId: string,
-  currentPlace?: () => ThreadReadingPlace | null | undefined,
 ) {
   let filling = false;
+  let currentPlace: (() => ThreadReadingPlace | null | undefined) | undefined;
   return {
+    observeReadingPlace(read: NonNullable<typeof currentPlace>) {
+      currentPlace = read;
+      return () => {
+        if (currentPlace === read) currentPlace = undefined;
+      };
+    },
     lifetime: connection.lifetime,
     readSavedProfiles: connection.readSavedProfiles,
     async readThreadPage(
       query: Parameters<WorkspaceConnection["readThreadPage"]>[0],
       signal?: AbortSignal,
-      keepPlace = false,
+      keepPlace: boolean | "openingUnread" = false,
     ): Promise<ThreadPage> {
       const page = await connection.readThreadPage(query, signal);
       if (page.kind !== "page") return page;
@@ -164,84 +179,170 @@ export function threadHistoryAccount(
             filling = false;
           });
       }
+      const signed = page;
+      const signedReplyIds = new Set(page.replies.map((row) => row.id));
       const middle = page.replies[Math.floor(page.replies.length / 2)];
-      let position: ThreadWindowQuery["position"];
-      if (middle) position = { kind: "around", postId: middle.id };
-      // An empty forward page proves the tail. Its excluded cursor may already be gone.
-      else if (query.direction === "down" && !page.next)
-        position = { kind: "latest" };
-      else if (query.cursor)
-        position = { kind: "around", postId: query.cursor.id };
-      else if (query.fromCreateAt)
-        position = {
-          kind: "unread",
-          lastViewedAt: query.fromCreateAt - (query.direction === "up" ? 1 : 0),
-        };
-      else
-        position =
-          query.direction === "up"
-            ? { kind: "latest" }
-            : { kind: "unread", lastViewedAt: 0 };
-      const readWindow = (position: ThreadWindowQuery["position"]) =>
+      function requestPosition(): ThreadWindowQuery["position"] {
+        // An empty forward page proves the tail. Its excluded cursor may already be gone.
+        if (
+          query.direction === "down" &&
+          !signed.next &&
+          !signed.replies.length
+        )
+          return { kind: "latest" };
+        if (query.cursor) return { kind: "around", postId: query.cursor.id };
+        if (query.fromCreateAt)
+          return {
+            kind: "unread",
+            lastViewedAt:
+              query.fromCreateAt - (query.direction === "up" ? 1 : 0),
+          };
+        return query.direction === "up"
+          ? { kind: "latest" }
+          : { kind: "unread", lastViewedAt: 0 };
+      }
+      let position: ThreadWindowQuery["position"] = middle
+        ? { kind: "around", postId: middle.id }
+        : requestPosition();
+      const readWindow = (
+        position: ThreadWindowQuery["position"],
+        limit = 120,
+      ) =>
         connection.readThreadWindow({
           channelId: query.channelId,
           rootId: query.rootId,
           collapsedThreads: query.collapsedThreads,
           teamId,
           position,
-          limit: 120,
+          limit,
         });
-      const place = keepPlace ? currentPlace?.() : undefined;
+      const continuation = signed.replies.length ? query.cursor : undefined;
       let snapshot = await readWindow(position);
-      if (snapshot.kind === "ready" && place && !place.atEnd) {
-        for (const id of [place.id, place.nextId, place.previousId]) {
-          if (!id || id === query.rootId || !isMattermostId(id)) continue;
-          if (snapshot.replies.some((row) => row.id === id)) break;
-          signal?.throwIfAborted();
-          const candidate = await readWindow({ kind: "around", postId: id });
+      const refused = new Set<string>();
+      // Only a refusal of the request cursor can restrict that edge. A page
+      // member used for centering can disappear after the signed commit.
+      if (
+        middle &&
+        middle.id !== query.cursor?.id &&
+        snapshot.kind === "unavailable" &&
+        snapshot.reason === "reply"
+      ) {
+        refused.add(middle.id);
+        position = requestPosition();
+        signal?.throwIfAborted();
+        snapshot = await readWindow(position);
+      }
+      let checkedLatest = position.kind === "latest";
+      function lookup(): ThreadWindowQuery["position"] | undefined {
+        if (!keepPlace || snapshot.kind !== "ready") return;
+        const place = currentPlace?.();
+        if (!place || (keepPlace === "openingUnread" && place.pendingUnread))
+          return;
+        if (place.atEnd) {
           if (
+            keepPlace === "openingUnread" &&
+            !checkedLatest &&
+            snapshot.down.kind !== "end"
+          )
+            return { kind: "latest" };
+          return;
+        }
+        const id = [place.id, place.nextId, place.previousId].find(
+          (id) =>
+            id && id !== query.rootId && isMattermostId(id) && !refused.has(id),
+        );
+        if (id && !snapshot.replies.some((row) => row.id === id))
+          return { kind: "around", postId: id };
+      }
+      function recheckPlace() {
+        const next = lookup();
+        return next ? project(next) : undefined;
+      }
+      async function recheckAccess() {
+        const position = requestPosition();
+        snapshot = await readWindow(position);
+        checkedLatest = position.kind === "latest";
+        return project();
+      }
+      async function project(next = lookup()): Promise<ThreadPage> {
+        while (next) {
+          signal?.throwIfAborted();
+          const candidate = await readWindow(next);
+          checkedLatest = next.kind === "latest";
+          if (next.kind === "around") {
+            const id = next.postId;
+            if (
+              candidate.kind !== "ready" ||
+              !candidate.replies.some((row) => row.id === id)
+            )
+              refused.add(id);
+          }
+          if (
+            checkedLatest ||
             candidate.kind === "ready" ||
             (candidate.kind === "unavailable" && candidate.reason !== "reply")
-          ) {
+          )
             snapshot = candidate;
-            break;
-          }
+          next = lookup();
         }
-      }
-      signal?.throwIfAborted();
-      if (snapshot.kind === "unavailable") {
-        if (snapshot.reason !== "reply")
-          return { kind: "unavailable", reason: snapshot.reason };
-        const cursor = middle ?? query.cursor;
-        if (!cursor)
-          throw new TypeError("SQLite refused a reply without a reply anchor.");
+        signal?.throwIfAborted();
+        if (snapshot.kind === "unavailable") {
+          if (snapshot.reason !== "reply")
+            return { kind: "unavailable", reason: snapshot.reason };
+          const cursor = query.cursor;
+          if (!cursor)
+            throw new TypeError(
+              "SQLite refused a reply without a reply anchor.",
+            );
+          return {
+            kind: "unavailable",
+            reason: "reply",
+            cursor: { id: cursor.id, createAt: cursor.createAt },
+          };
+        }
+        if (snapshot.kind !== "ready")
+          throw new Error("Committed thread window is no longer available.");
+        if (continuation && middle?.id !== continuation.id) {
+          const access = await readWindow(
+            { kind: "around", postId: continuation.id },
+            1,
+          );
+          signal?.throwIfAborted();
+          if (access.kind === "unavailable")
+            return access.reason === "reply"
+              ? { ...access, cursor: continuation }
+              : { kind: "unavailable", reason: access.reason };
+          const moved = lookup();
+          if (moved) return project(moved);
+        }
+        const bodies = new Map(snapshot.replies.map((row) => [row.id, row]));
         return {
-          kind: "unavailable",
-          reason: "reply",
-          cursor: { id: cursor.id, createAt: cursor.createAt },
+          ...signed,
+          signedReplyIds,
+          continuation,
+          recheckPlace,
+          recheckAccess,
+          stored: threadHistorySeed(snapshot, (direction, cursor) =>
+            connection.readThreadWindow({
+              teamId,
+              channelId: query.channelId,
+              rootId: query.rootId,
+              collapsedThreads: query.collapsedThreads,
+              position: {
+                kind: direction === "up" ? "before" : "after",
+                cursor,
+              },
+              limit: 60,
+            }),
+          ),
+          root: { ...signed.root, storedBody: snapshot.root },
+          replies: signed.replies.flatMap((row) => {
+            const body = bodies.get(row.id);
+            return body ? [{ ...row, storedBody: body }] : [];
+          }),
         };
       }
-      if (snapshot.kind !== "ready")
-        throw new Error("Committed thread window is no longer available.");
-      const bodies = new Map(snapshot.replies.map((row) => [row.id, row]));
-      return {
-        ...page,
-        stored: threadHistorySeed(snapshot, (direction, cursor) =>
-          connection.readThreadWindow({
-            teamId,
-            channelId: query.channelId,
-            rootId: query.rootId,
-            collapsedThreads: query.collapsedThreads,
-            position: { kind: direction === "up" ? "before" : "after", cursor },
-            limit: 60,
-          }),
-        ),
-        root: { ...page.root, storedBody: snapshot.root },
-        replies: page.replies.flatMap((row) => {
-          const body = bodies.get(row.id);
-          return body ? [{ ...row, storedBody: body }] : [];
-        }),
-      };
+      return project();
     },
   };
 }

@@ -2073,6 +2073,7 @@ test("paging backward and returning across stored replies keeps only a bounded v
   const rows = Array.from({ length: 180 }, (_, i) => ({
     ...local("a", i + 1),
     id: String(i + 1).padStart(26, "0"),
+    userId: (i < 60 ? "y" : "z").repeat(26),
   }));
   const root = { ...local("r", 1), rootId: null };
   const read: Parameters<
@@ -2085,8 +2086,12 @@ test("paging backward and returning across stored replies keeps only a bounded v
     down: dir === "down" ? { kind: "end" } : { kind: "local", cursor },
   });
   const readThreadPage = vi.fn<ThreadAccount["readThreadPage"]>();
+  const readSavedProfiles = vi.fn(async () => ({
+    profiles: {},
+    usernames: {},
+  }));
   const reader = openThreadReplyWindow(
-    { readThreadPage },
+    { readThreadPage, readSavedProfiles },
     scope,
     undefined,
     root,
@@ -2099,6 +2104,9 @@ test("paging backward and returning across stored replies keeps only a bounded v
     },
   );
   await reader.more("up");
+  expect(readSavedProfiles).toHaveBeenCalledWith(
+    expect.objectContaining({ ids: expect.arrayContaining(["y".repeat(26)]) }),
+  );
   expect(reader.getSnapshot().replies.map((r) => r.id)).toEqual(
     rows.slice(0, 120).map((r) => r.id),
   );
@@ -2216,7 +2224,7 @@ test("returning to reply 211 keeps its window while the unread boundary before r
     parent,
     seed,
   );
-  const opening = view.open({ lastViewedAt: 20, userId: "u".repeat(26) }, true);
+  const opening = view.open({ lastViewedAt: 20, userId: "u".repeat(26) });
   expect(view.getSnapshot().replies).toContain(rows[60]);
   await Promise.resolve();
   expect(readThreadPage).toHaveBeenCalledTimes(2);
@@ -2227,7 +2235,7 @@ test("returning to reply 211 keeps its window while the unread boundary before r
     expect(readThreadPage).toHaveBeenCalledWith(
       expect.objectContaining({ direction, fromCreateAt }),
       expect.any(AbortSignal),
-      true,
+      "openingUnread",
     );
   }
   release();

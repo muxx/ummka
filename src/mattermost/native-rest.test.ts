@@ -2657,6 +2657,7 @@ test("opens a native account by installation and user ID", async () => {
     "imageSources",
     "incomingTyping",
     "inviteTeamEmails",
+    "inviteTeamGuests",
     "isPostSending",
     "isSavedPostPending",
     "lifetime",
@@ -6388,6 +6389,57 @@ test("switching the signed account off cancels the scoped team candidate read an
     batch.mockRestore();
   }
 });
+
+test.each(["member", "guest"] as const)(
+  "returns a normalized signed %s invitation receipt through native REST",
+  async (kind) => {
+    const teamId = "t".repeat(26);
+    const channelId = "c".repeat(26);
+    const base = "https://chat.example.test/team";
+    const address = "lin@example.test";
+    const bytes = new TextEncoder().encode(
+      JSON.stringify([{ email: address, error: null }]),
+    );
+    const response = new ArrayBuffer(bytes.length);
+    new Uint8Array(response).set(bytes);
+    ipc
+      .mockResolvedValueOnce(9)
+      .mockResolvedValueOnce(27)
+      .mockResolvedValueOnce({ status: 200, headers: [], hasBody: true })
+      .mockResolvedValueOnce(response)
+      .mockResolvedValueOnce(new ArrayBuffer(0));
+    const account = await openAccountRestConnection(base, "v".repeat(26));
+    const guest = kind === "guest";
+    try {
+      const emails = [" Lin@Example.test "];
+      const invitation = guest
+        ? account.inviteTeamGuests(teamId, [channelId], emails)
+        : account.inviteTeamEmails(teamId, emails);
+      await expect(invitation).resolves.toEqual({
+        kind: "results",
+        results: new Map([[address, "accepted"]]),
+      });
+      const route = guest ? "invite-guests/email" : "invite/email";
+      expect(ipc).toHaveBeenNthCalledWith(
+        3,
+        "send_rest_request",
+        expect.objectContaining({
+          connection: 9,
+          exchange: 27,
+          method: "POST",
+          url: `${base}/api/v4/teams/${teamId}/${route}?graceful=true`,
+          body: JSON.stringify({
+            emails: [address],
+            ...(guest ? { channels: [channelId] } : {}),
+          }),
+        }),
+      );
+      expect(ipc).toHaveBeenCalledTimes(5);
+    } finally {
+      await account.close();
+    }
+  },
+);
 
 test.each([
   ["caller", "member addition"],
