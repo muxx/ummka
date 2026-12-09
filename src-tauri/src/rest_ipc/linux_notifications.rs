@@ -1,7 +1,9 @@
+mod receipts;
 use super::notification::{ClearFilter, PostNotice, bundled_sound, signed_owner};
 use crate::sessions::Account;
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use receipts::Receipts;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -77,6 +79,8 @@ impl Card {
 }
 
 struct Center {
+    stopping: bool,
+    receipts: Receipts,
     resources: PathBuf,
     bus: gio::DBusConnection,
     // Both names and card numbers are local to this specific bus connection.
@@ -180,6 +184,10 @@ impl Center {
         if id == 0 {
             return Err("invalid_notification_reply");
         }
+        if let Err(problem) = self.receipts.replace(&owner, previous, id) {
+            self.close_card(&owner, id)?;
+            return Err(problem);
+        }
         let action = self
             .cards
             .remove(&(owner.clone(), previous))
@@ -210,9 +218,16 @@ impl Center {
             .filter(|(_, card)| card.matches(filter))
             .map(|(key, _)| key.clone())
             .collect();
+        self.close_keys(keys)
+    }
+
+    fn close_keys(&mut self, keys: Vec<(String, u32)>) -> Result<()> {
         let mut result = Ok(());
         for (owner, id) in keys {
-            match self.close_card(&owner, id) {
+            match self
+                .close_card(&owner, id)
+                .and_then(|_| self.receipts.remove(&owner, id))
+            {
                 Ok(()) => {
                     self.cards.remove(&(owner, id));
                 }
@@ -223,6 +238,9 @@ impl Center {
     }
 
     fn close_card(&self, owner: &str, id: u32) -> Result<()> {
+        if !gio::dbus_is_unique_name(owner) || id == 0 {
+            return Err("invalid_notification_receipt");
+        }
         match self.bus.call_sync(
             Some(owner),
             PATH,
@@ -256,8 +274,11 @@ impl Center {
         params: glib::Variant,
     ) -> Option<(Account, String, String)> {
         if name == "NotificationClosed" {
-            if let Some((id, _)) = params.get::<(u32, u32)>() {
-                self.cards.remove(&(owner, id));
+            if let Some((id, _)) = params.get::<(u32, u32)>()
+                && self.cards.remove(&(owner.clone(), id)).is_some()
+                && self.receipts.remove(&owner, id).is_err()
+            {
+                eprintln!("Could not retire a closed notification receipt");
             }
             return None;
         }
@@ -268,10 +289,27 @@ impl Center {
     }
 }
 
-pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
-    let (send, receive) = mpsc::channel::<Job>();
-    let signals = send.clone();
-    let handle = app.clone();
+fn bus_id(bus: &gio::DBusConnection) -> Result<String> {
+    bus.call_sync(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetId",
+        None,
+        Some(glib::VariantTy::new("(s)").unwrap()),
+        gio::DBusCallFlags::NO_AUTO_START,
+        -1,
+        gio::Cancellable::NONE,
+    )
+    .ok()
+    .and_then(|v| v.get::<(String,)>().map(|(id,)| id))
+    .ok_or("invalid_notification_bus")
+}
+
+fn subscribe_actions(
+    bus: &gio::DBusConnection,
+    receive: impl Fn(String, String, glib::Variant) + 'static,
+) {
     bus.signal_subscribe(
         Some(SERVICE),
         Some(SERVICE),
@@ -280,31 +318,39 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
         None,
         gio::DBusSignalFlags::NONE,
         move |_, owner, _, _, name, params| {
-            let (owner, name, params) = (owner.to_owned(), name.to_owned(), params.clone());
-            let app = handle.clone();
-            let _ = signals.send(Box::new(move |center| {
-                let Some((account, href, token)) = center.signal(owner, &name, params) else {
-                    return;
-                };
-                let handle = app.clone();
-                let _ = app.run_on_main_thread(move || {
-                    crate::channels_links::open_notification(
-                        &handle,
-                        account.installation(),
-                        account.user_id(),
-                        &href,
-                        || {
-                            if let Some(window) = handle.get_webview_window("main")
-                                && let Ok(native) = window.gtk_window()
-                            {
-                                crate::linux_launch::present(&native, &token);
-                            }
-                        },
-                    );
-                });
-            }));
+            receive(owner.to_owned(), name.to_owned(), params.clone())
         },
     );
+}
+
+pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
+    let (send, receive) = mpsc::channel::<Job>();
+    let signals = send.clone();
+    let handle = app.clone();
+    subscribe_actions(&bus, move |owner, name, params| {
+        let app = handle.clone();
+        let _ = signals.send(Box::new(move |center| {
+            let Some((account, href, token)) = center.signal(owner, &name, params) else {
+                return;
+            };
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                crate::channels_links::open_notification(
+                    &handle,
+                    account.installation(),
+                    account.user_id(),
+                    &href,
+                    || {
+                        if let Some(window) = handle.get_webview_window("main")
+                            && let Ok(native) = window.gtk_window()
+                        {
+                            crate::linux_launch::present(&native, &token);
+                        }
+                    },
+                );
+            });
+        }));
+    });
     let changes = send.clone();
     bus.signal_subscribe(
         Some("org.freedesktop.DBus"),
@@ -319,6 +365,9 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
             {
                 let _ = changes.send(Box::new(move |center| {
                     center.cards.retain(|(owner, _), _| owner != &old);
+                    if center.receipts.forget_owner(&old).is_err() {
+                        eprintln!("Could not retire notification receipts for a stopped service");
+                    }
                 }));
             }
         },
@@ -327,17 +376,63 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
         .path()
         .resource_dir()
         .expect("missing application resources");
+    let application = app.config().identifier.clone();
     std::thread::spawn(move || {
+        let receipts = crate::linux_profile::LinuxProfile::open(&application)
+            .map_err(|_| "notification_profile_unavailable")
+            .and_then(|profile| Receipts::open(&profile.root, bus_id(&bus)?));
+        let Ok(receipts) = receipts else {
+            eprintln!("Could not open Linux notification receipts");
+            return;
+        };
         let mut center = Center {
+            stopping: false,
+            receipts,
             resources,
             bus,
             cards: BTreeMap::new(),
         };
+        if center
+            .receipts
+            .pending()
+            .and_then(|keys| center.close_keys(keys))
+            .is_err()
+        {
+            eprintln!("Could not withdraw all notifications from the previous process");
+        }
         for job in receive {
             job(&mut center);
+            if center.stopping {
+                break;
+            }
         }
     });
     app.manage(Sender(send));
+}
+
+pub(crate) fn shutdown(app: &AppHandle) {
+    let Some(sender) = app.try_state::<Sender>() else {
+        return;
+    };
+    let (done, finished) = mpsc::sync_channel(1);
+    if sender
+        .0
+        .send(Box::new(move |center| {
+            center.stopping = true;
+            let result = center
+                .receipts
+                .pending()
+                .and_then(|keys| center.close_keys(keys));
+            let _ = done.send(result);
+        }))
+        .is_ok()
+        && !matches!(
+            finished.recv_timeout(std::time::Duration::from_secs(3)),
+            Ok(Ok(()))
+        )
+    {
+        eprintln!("Notification cleanup will resume on the next launch");
+    }
 }
 
 async fn with_center<R: Runtime, T: Send + 'static>(
@@ -486,15 +581,25 @@ mod service_tests {
     #[ignore = "runs with a notification service on a private session bus"]
     fn two_recipients_can_replace_read_and_activate_one_post_independently() {
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let receipts = Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap();
         let mut center = Center {
+            stopping: false,
+            receipts,
             bus,
             cards: BTreeMap::new(),
             resources: PathBuf::new(),
         };
+        let (signals, received) = mpsc::channel();
+        subscribe_actions(&center.bus, move |owner, name, params| {
+            let _ = signals.send((owner, name, params));
+        });
         let owner = center.server().unwrap();
         let north = Account::new("https://north.example", "dddddddddddddddddddddddddd").unwrap();
         let south = Account::new("https://south.example", "eeeeeeeeeeeeeeeeeeeeeeeeee").unwrap();
-        assert!(center.post(north.clone(), notice()).unwrap());
+        let mut north_notice = notice();
+        north_notice.title = "North · Channel".into();
+        assert!(center.post(north.clone(), north_notice).unwrap());
         assert!(center.post(south.clone(), notice()).unwrap());
         let key = center
             .cards
@@ -511,6 +616,8 @@ mod service_tests {
         // A dismissed card's closed signal can already be queued behind a read sweep.
         let mut earlier = notice();
         earlier.post_id = "ffffffffffffffffffffffffff".into();
+        earlier.title = "North · Channel".into();
+        earlier.body = "Earlier message".into();
         assert!(center.post(north.clone(), earlier).unwrap());
         let stale = center
             .cards
@@ -544,13 +651,30 @@ mod service_tests {
                 )
                 .is_none()
         );
-        let (account, href, token) = center
-            .signal(owner.clone(), "ActionInvoked", action.clone())
-            .unwrap();
+        assert!(
+            std::process::Command::new("dunstctl")
+                .arg("action")
+                .status()
+                .unwrap()
+                .success()
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let (account, href, token) = loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Dunst did not deliver the click"
+            );
+            glib::MainContext::default().iteration(false);
+            if let Ok((sender, name, params)) = received.try_recv()
+                && let Some(target) = center.signal(sender, &name, params)
+            {
+                break target;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
         assert!(account == south);
         assert_eq!(href, notice().href(&south).unwrap());
         assert_eq!(token, "launch");
-        assert!(center.post(south, notice()).unwrap());
         assert!(
             center
                 .signal(owner.clone(), "ActionInvoked", action)

@@ -530,8 +530,10 @@ pub fn run() {
     };
     app.run(move |app, event| {
         #[cfg(target_os = "linux")]
-        if let tauri::RunEvent::Ready = event {
-            profile_window.ready(app);
+        match event {
+            tauri::RunEvent::Ready => profile_window.ready(app),
+            tauri::RunEvent::Exit => rest_ipc::linux_notifications::shutdown(app),
+            _ => {}
         }
         #[cfg(target_os = "macos")]
         match event {

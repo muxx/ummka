@@ -18,6 +18,13 @@ dbus-update-activation-environment DISPLAY XAUTHORITY HOME XDG_RUNTIME_DIR XDG_D
 gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
     --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled '<true>' >/dev/null
 
+for source in public/sounds/notifications/*.mp3; do
+    sound=$(basename "$source" .mp3)
+    file="/usr/lib/Ummka/sounds/$sound.wav"
+    test "$(head -c 4 "$file")" = RIFF
+    test "$(wc -c < "$file")" -gt 44
+done
+
 launcher=/usr/share/applications/Ummka.desktop
 dpkg-query -S "$launcher" | grep -Fx "ummka: $launcher"
 grep -Fx StartupNotify=true "$launcher"
