@@ -166,7 +166,7 @@ export function correctDirectoryFlags(
   const fields =
     name === "Channel"
       ? ["shared", "group_constrained", "discoverable"]
-      : ["group_constrained"];
+      : ["group_constrained", "policy_enforced"];
   for (const model of [source, object(schemas[name], name)]) {
     const props = object(model.properties, name + " properties");
     if (
@@ -187,10 +187,11 @@ export function correctDirectoryFlags(
         );
   }
   const properties = { ...object(source.properties, name + " properties") };
-  // Discoverable is a non-pointer bool on 12.1 and is absent from the 10.10 model.
+  // Discoverable and team policy enforcement are non-pointer bools on 12.1
+  // and absent from the 10.10 models.
   for (const field of fields)
     properties[field] =
-      field === "discoverable"
+      field === "discoverable" || field === "policy_enforced"
         ? { type: "boolean" }
         : { type: "boolean", nullable: true };
   return { ...source, properties };

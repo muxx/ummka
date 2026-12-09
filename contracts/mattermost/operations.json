@@ -87,6 +87,14 @@
   },
   {
     "file": "teams.yaml",
+    "method": "POST",
+    "path": "/api/v4/teams/{team_id}/members/batch",
+    "id": "AddTeamMembers",
+    "body": "json",
+    "errorBody": "confirmMutationRefusal"
+  },
+  {
+    "file": "teams.yaml",
     "method": "GET",
     "path": "/api/v4/teams/{team_id}/members/{user_id}",
     "id": "GetTeamMember",

@@ -68,6 +68,7 @@ export * from './SubmitChannelJoinRequestResult.js';
 export * from './SystemStatusResponse.js';
 export * from './Team.js';
 export * from './TeamMember.js';
+export * from './TeamMemberWithError.js';
 export * from './Timezone.js';
 export * from './UpdateChannelBookmarkRequest.js';
 export * from './UpdateChannelBookmarkResponse.js';

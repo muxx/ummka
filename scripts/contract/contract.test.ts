@@ -125,6 +125,7 @@ import {
   correctTeamIconVersion,
 } from "./team-icon-correction.ts";
 import {
+  correctTeamMemberAddition,
   correctTeamMemberBatch,
   correctTeamMemberRequest,
   correctTeamMemberSchemeRolesRequest,
@@ -1346,6 +1347,26 @@ test("rejects unreviewed channel bookmark model differences", () => {
   }
 });
 
+test("team batch receipts allow each required member or error field to be null", () => {
+  const receipt = ["components", "schemas", "TeamMemberWithError"];
+  assert.deepEqual(at(contract, [...receipt, "required"]), [
+    "user_id",
+    "member",
+    "error",
+  ]);
+  for (const [field, model] of [
+    ["member", "TeamMember"],
+    ["error", "AppError"],
+  ]) {
+    assert.deepEqual(at(contract, [...receipt, "properties", field]), {
+      oneOf: [
+        { $ref: `#/components/schemas/${model}` },
+        { type: "object", nullable: true, enum: [null] },
+      ],
+    });
+  }
+});
+
 test("retains the catalog operations, security and transitive models", () => {
   for (const { file, path, method } of catalog) {
     const key = [path, method.toLowerCase()];
@@ -1368,8 +1389,17 @@ test("retains the catalog operations, security and transitive models", () => {
     const source = object(at(read(file), key), path);
     if (source.operationId === "GetUsers") {
       assert.ok(Array.isArray(actual.parameters));
-      assert.deepEqual(actual.parameters.pop(), {
+      const [cursor, policy, term] = actual.parameters.splice(-3);
+      assert.deepEqual(cursor, {
         name: "cursor_id",
+        in: "query",
+        schema: { type: "string" },
+      });
+      assert.equal(policy.name, "abac_match_only");
+      assert.equal(policy.in, "query");
+      assert.deepEqual(policy.schema, { type: "boolean" });
+      assert.deepEqual(term, {
+        name: "term",
         in: "query",
         schema: { type: "string" },
       });
@@ -1433,6 +1463,34 @@ test("retains the catalog operations, security and transitive models", () => {
       );
     if (source.operationId === "AddTeamMember")
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
+    if (source.operationId === "AddTeamMembers") {
+      expected = correctTeamMemberAddition(source, read("teams-12.1.0.yaml"));
+      const body = at(actual, [
+        "requestBody",
+        "content",
+        "application/json",
+        "schema",
+      ]);
+      assert.deepEqual(body, {
+        type: "array",
+        minItems: 1,
+        maxItems: 256,
+        items: { $ref: "#/components/schemas/AddTeamMemberRequest" },
+      });
+      assert.deepEqual(
+        at(actual, [
+          "responses",
+          "201",
+          "content",
+          "application/json",
+          "schema",
+        ]),
+        {
+          type: "array",
+          items: { $ref: "#/components/schemas/TeamMemberWithError" },
+        },
+      );
+    }
     if (source.operationId === "UpdateChannelPrivacy") {
       expected = correctChannelPrivacy(source, read("channels-12.1.0.yaml"));
       assert.deepEqual(
@@ -1717,6 +1775,7 @@ test("retains the catalog operations, security and transitive models", () => {
       object(at(contract, ["components", "schemas"]), "schemas"),
     ).sort(),
     [
+      "AddTeamMemberRequest",
       "AppError",
       "AutocompleteCommand",
       "AutocompleteSuggestion",
@@ -1760,6 +1819,7 @@ test("retains the catalog operations, security and transitive models", () => {
       "SystemStatusResponse",
       "Team",
       "TeamMember",
+      "TeamMemberWithError",
       "Timezone",
       "UpdateChannelBookmarkResponse",
       "UpdateScheduledPostRequest",
@@ -4328,13 +4388,18 @@ test("channel archive and restore use only their channel ID and an empty body", 
   }
 });
 
-test("scopes special error handling to membership readback, own status mutations and an empty join request", () => {
+test("scopes special error handling to membership, own status mutations and an empty join request", () => {
   const marked = catalog.filter(
     (operation) => operation.errorBody !== undefined,
   );
   assert.deepEqual(
     marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
     [
+      [
+        "POST",
+        "/api/v4/teams/{team_id}/members/batch",
+        "confirmMutationRefusal",
+      ],
       [
         "GET",
         "/api/v4/teams/{team_id}/members/{user_id}",

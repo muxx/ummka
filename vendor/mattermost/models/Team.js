@@ -24,6 +24,7 @@ export function TeamFromJSONTyped(json, ignoreDiscriminator) {
         'policyId': json['policy_id'] == null ? undefined : json['policy_id'],
         'lastTeamIconUpdate': json['last_team_icon_update'] == null ? undefined : json['last_team_icon_update'],
         'groupConstrained': json['group_constrained'] === undefined ? undefined : json['group_constrained'] === null ? null : json['group_constrained'],
+        'policyEnforced': json['policy_enforced'] == null ? undefined : json['policy_enforced'],
     };
 }
 export function TeamToJSON(json) {
@@ -49,5 +50,6 @@ export function TeamToJSONTyped(value, ignoreDiscriminator = false) {
         'policy_id': value['policyId'],
         'last_team_icon_update': value['lastTeamIconUpdate'],
         'group_constrained': value['groupConstrained'],
+        'policy_enforced': value['policyEnforced'],
     };
 }
