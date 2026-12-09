@@ -932,6 +932,48 @@ test("a capped visit checks thread-only bodies omitted by the signed delta", asy
   lifetime.abort();
 });
 
+test.each([
+  [503, 1000],
+  [429, 120000],
+])(
+  "a wrapped catalog %i preserves the waiting journal through its retry deadline",
+  async (status, wait) => {
+    vi.useFakeTimers();
+    const { sync, owner, created, lifetime } = fixture(200);
+    try {
+      const { atDirectoryStep } = await import("./account-directory-error.ts");
+      const { readEventReceipt } = await import("./channel-event-receipts.ts");
+      const held = pending<void>(),
+        started = pending<void>();
+      owner.catalog.mockImplementationOnce(() =>
+        atDirectoryStep("teams", async () => {
+          started.resolve();
+          await held.promise;
+          throw new ResponseError(
+            new Response(null, { status, headers: { "Retry-After": "120" } }),
+          );
+        }),
+      );
+      sync.online(true);
+      await started.promise;
+      const event = created("7");
+      await sync.notice({ kind: "posts", changes: [event] });
+      const receipt = readEventReceipt([event], lifetime.signal);
+      held.resolve();
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(owner.catalog).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(receipt).resolves.toMatchObject({
+        result: { kind: "applied" },
+      });
+      expect(owner.catalog).toHaveBeenCalledTimes(2);
+    } finally {
+      lifetime.abort();
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("a rate-limited thread delays a channel page for the same login", async () => {
   vi.useFakeTimers();
   try {

@@ -1,6 +1,9 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { ChannelEventNotice } from "./account-channel-events.ts";
-import { releaseErrorBody } from "./account-directory-error.ts";
+import {
+  directoryErrorCause,
+  releaseErrorBody,
+} from "./account-directory-error.ts";
 import { accountPostReceipts } from "./channel-event-receipts.ts";
 import { historyPageSize } from "./channel-history-page.ts";
 import type {
@@ -557,8 +560,9 @@ export function accountHistorySync(
         () => {
           if (!retry) backoff = 1000;
         },
-        (e) => {
+        (failure) => {
           if (!signal.aborted) {
+            const e = directoryErrorCause(failure);
             // The native cursor may already have acknowledged these journal
             // rows. Its open view keeps the same receipt through a retry.
             if (

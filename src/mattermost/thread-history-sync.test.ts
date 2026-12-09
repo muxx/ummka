@@ -241,13 +241,50 @@ test("a thread-page rate limit pauses other queued fills for Retry-After", async
     );
     const first = worker.ensure(address);
     const other = worker.ensure({ ...address, rootId: "other" });
-    await expect(first).rejects.toBe(limited);
+    await vi.advanceTimersByTimeAsync(0);
     expect(cancel).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(119999);
     expect(page).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1);
-    await other;
+    await Promise.all([first, other]);
+    expect(page).toHaveBeenCalledTimes(3);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("a rate-limited followed verification retries the saved page cursor", async () => {
+  vi.useFakeTimers();
+  const lifetime = new AbortController();
+  try {
+    const page = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: "page", next: cursor(60) })
+      .mockRejectedValueOnce(
+        new ResponseError(
+          new Response(null, {
+            status: 429,
+            headers: { "retry-after": "120" },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce({ kind: "page", next: null });
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async () => ({ kind: "missing" }),
+      page,
+    );
+    const completion = worker.ensure(address, false, true);
+    await vi.advanceTimersByTimeAsync(119999);
     expect(page).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await completion;
+    expect(page.mock.calls.map(([q]) => q.cursor?.id)).toEqual([
+      undefined,
+      cursor(60).id,
+      cursor(60).id,
+    ]);
   } finally {
     lifetime.abort();
     vi.useRealTimers();

@@ -212,6 +212,7 @@ export function accountThreadHistorySync(
         const [key, job] = first;
         if (key === opening) opening = undefined;
         const refresh = job.refresh;
+        const olderTurn = job.olderTurn;
         let complete: boolean;
         try {
           complete = await step(job);
@@ -233,10 +234,11 @@ export function accountThreadHistorySync(
           const transient =
             error instanceof PostObservationSuperseded ||
             temporaryHistoryFailure(error);
-          if (job.fromVisit && transient && !job.signal.signal.aborted) {
+          if (transient && !job.signal.signal.aborted) {
             job.retryAt = Date.now() + job.backoff;
             job.backoff = Math.min(job.backoff * 2, 60000);
             job.previous = undefined;
+            job.olderTurn ||= olderTurn;
             job.refresh ||= refresh;
             continue;
           }
