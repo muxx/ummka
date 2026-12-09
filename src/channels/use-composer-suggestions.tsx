@@ -105,6 +105,37 @@ function fieldInput(field: HTMLTextAreaElement): Input {
   };
 }
 
+// A punctuation mark already to the right of a picked channel belongs to prose.
+// Map it through this textarea edit, whose unchanged suffix begins at the caret.
+function moveChannelSeparator(
+  previous: string,
+  value: string,
+  caret: number,
+  addressEnd: number,
+  separator: number,
+) {
+  const delta = value.length - previous.length;
+  if (caret - delta <= separator) return separator + delta;
+  let at = addressEnd;
+  while (at <= separator && at < caret && previous[at] === value[at]) at++;
+  if (at > separator) return separator;
+  const right = value.slice(at);
+  let editEnd = caret;
+  while (
+    editEnd > at &&
+    editEnd - delta > at &&
+    previous[editEnd - delta - 1] === value[editEnd - 1]
+  )
+    editEnd--;
+  const restyledDash =
+    /^\p{Pd}+$/u.test(previous.slice(at, editEnd - delta).trim()) &&
+    /^\p{Pd}+$/u.test(value.slice(at, editEnd).trim());
+  const editsSlug =
+    at < caret && !restyledDash && /^[-_]+(?:[a-z0-9]|$)/i.test(right);
+  if (/^\p{P}/u.test(right) && !editsSlug) return at;
+  return undefined;
+}
+
 // /invite parses space-separated arguments. Match only a username argument at the caret.
 function inviteRecipient(
   before: string,
@@ -168,6 +199,7 @@ export function useComposerSuggestions({
   const [pickedMention, setPickedMention] = useState<{
     from: number;
     text: string;
+    separator?: number;
   } | null>(null);
   const current = useRef<Input | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -240,13 +272,18 @@ export function useComposerSuggestions({
       return null;
     if (
       pickedMention?.from === term.from &&
-      eligible.message.startsWith(pickedMention.text, term.from) &&
-      (pickedMention.text.endsWith(" ") ||
-        (channel
-          ? eligible.start >= term.from + pickedMention.text.length
-          : eligible.start === term.from + pickedMention.text.length))
-    )
-      return null;
+      eligible.message.startsWith(pickedMention.text, term.from)
+    ) {
+      const end = term.from + pickedMention.text.length;
+      if (
+        channel
+          ? (pickedMention.separator !== undefined &&
+              eligible.start > pickedMention.separator) ||
+            !/^[a-z0-9_-]+$/i.test(eligible.message.slice(end, eligible.start))
+          : pickedMention.text.endsWith(" ") || eligible.start === end
+      )
+        return null;
+    }
     return { kind: channel ? "channel" : "mention", term } as const;
   }, [
     recipient,
@@ -541,11 +578,21 @@ export function useComposerSuggestions({
   }
   function type(node: HTMLTextAreaElement) {
     const value = node.value;
-    if (
-      pickedMention &&
-      !value.startsWith(pickedMention.text, pickedMention.from)
-    )
-      setPickedMention(null);
+    if (pickedMention && value !== message) {
+      if (!value.startsWith(pickedMention.text, pickedMention.from)) {
+        setPickedMention(null);
+      } else if (pickedMention.separator !== undefined) {
+        const separator = moveChannelSeparator(
+          message,
+          value,
+          node.selectionStart,
+          pickedMention.from + pickedMention.text.length,
+          pickedMention.separator,
+        );
+        if (separator !== pickedMention.separator)
+          setPickedMention({ ...pickedMention, separator });
+      }
+    }
     const commandInput = source && value.startsWith("/");
     // Android keyboards can keep the current word composing until a tap.
     // Keep mention results available while the IME owns keyboard events.
@@ -589,8 +636,6 @@ export function useComposerSuggestions({
       option.completion.endsWith(" ")
         ? option.completion
         : `${option.completion} `;
-    if (option.mention || option.channel)
-      setPickedMention({ from: option.from, text: completion });
     const caret = option.from + completion.length;
     let prefix = node.value.slice(0, option.from);
     let suffix = node.value.slice(eligible.start);
@@ -614,6 +659,14 @@ export function useComposerSuggestions({
       start: caret,
       end: caret,
     };
+    if (option.mention || option.channel)
+      setPickedMention({
+        from: option.from,
+        text: option.channel ? option.completion : completion,
+        separator: beforePunctuation
+          ? option.from + option.completion.length
+          : undefined,
+      });
     selection.current = { node, input: next };
     retain(next);
     change(next.message);
