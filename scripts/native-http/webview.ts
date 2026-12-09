@@ -4577,14 +4577,25 @@ export function webviewServers(
         "system-named-channel",
         "system-reply-destination",
         "system-reply-anchor",
-        "system-neighbors-before",
-        "system-neighbors-after",
         "live-window-thread",
       ])
         assert(
           systemPostReads.has(read),
           "Missing native system-link request " + read,
         );
+      // A prepared channel head already positions the signed reply's parent.
+      // A cold anchor reads both neighboring pages before displaying the reply.
+      const beforeParent = systemPostReads.has("system-neighbors-before");
+      const afterParent = systemPostReads.has("system-neighbors-after");
+      assert.equal(
+        beforeParent,
+        afterParent,
+        "Incomplete signed parent neighborhood",
+      );
+      assert(
+        beforeParent || systemPostReads.has("system-channel-head"),
+        "Missing the signed parent channel history",
+      );
       windowEvents.verify(platform);
       postAcknowledgements.verify();
       storedAcknowledgements.verify();

@@ -167,6 +167,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   let releaseEmoji: (() => void) | undefined;
   let releaseMissingEmoji: (() => void) | undefined;
   let channelDenied = false;
+  let retryEditedReply: "idle" | "requested" | "refused" | "recovered" = "idle";
   let threadReads: { query: string; root: boolean; reply: boolean }[] = [];
   let pendingRootDeletion: Promise<void> | undefined;
   let releaseRootRefusal: (() => void) | undefined;
@@ -424,6 +425,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         cancelled = false;
         separateLatest = false;
         channelDenied = false;
+        retryEditedReply = "idle";
         threadReads = [];
         releaseRootRefusal?.();
         releaseRootRefusal = undefined;
@@ -1217,6 +1219,8 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       } else if (op === "edit") {
         const post = rows.get(reply);
         assert(post);
+        if (foregroundAndroid && scenario === "crt")
+          retryEditedReply = "requested";
         post.message = "Edited event reply";
         post.update_at++;
         emit("post_edited", post);
@@ -1250,6 +1254,8 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         emit("posted", row("k".repeat(26), "Now outside the old membership"));
       } else if (op === "complete") {
         assert.equal(pendingRootDeletion, undefined);
+        if (foregroundAndroid && scenario === "crt")
+          assert.equal(retryEditedReply, "recovered");
         assert.equal(
           submitAttempts,
           0,
@@ -1663,6 +1669,15 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       }
       const post = rows.get(path.slice("posts/".length));
       if (path.startsWith("posts/") && post) {
+        if (post.id === reply && retryEditedReply === "requested") {
+          retryEditedReply = "refused";
+          res
+            .writeHead(503, { "content-type": "application/json" })
+            .end(JSON.stringify({ status_code: 503 }));
+          return true;
+        }
+        if (post.id === reply && retryEditedReply === "refused")
+          retryEditedReply = "recovered";
         if (post.id === one) exactReads++;
         if (
           scenario === "background" &&

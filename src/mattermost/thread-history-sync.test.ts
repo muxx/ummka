@@ -87,10 +87,10 @@ test.each([403, 404])(
       async () => ({ kind: "missing" }),
       page,
     );
-    const first = worker.verify(address);
-    const next = worker.verify({ ...address, rootId: "another" });
+    const first = worker.ensure(address, false, true);
+    const next = worker.ensure({ ...address, rootId: "another" }, false, true);
     await expect(first).resolves.toBeUndefined();
-    await expect(next).resolves.toBe(73);
+    await expect(next).resolves.toBeUndefined();
     expect(page).toHaveBeenCalledTimes(2);
   },
 );
@@ -253,7 +253,7 @@ test("an open unfollowed thread survives transient failure and retries its commi
   }
 });
 
-test("cold verification shares the background page slot and keeps each first head revision", async () => {
+test("cold verification shares the background slot across different roots", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -271,11 +271,11 @@ test("cold verification shares the background page slot and keeps each first hea
     async () => ({ kind: "missing" }),
     fetch,
   );
-  const a = worker.verify(address);
-  const b = worker.verify({ ...address, rootId: "second" });
+  const a = worker.ensure(address, false, true);
+  const b = worker.ensure({ ...address, rootId: "second" }, false, true);
   expect(fetch).toHaveBeenCalledOnce();
   release();
-  expect(await Promise.all([a, b])).toEqual([101, 202]);
+  await Promise.all([a, b]);
   expect(fetch.mock.calls.map(([q]) => q.rootId)).toEqual([
     address.rootId,
     "second",

@@ -11,19 +11,17 @@ export type ThreadHistoryAddress = Omit<
   "position" | "limit"
 >;
 type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
-type Page =
-  | { kind: "inaccessible" }
-  | { kind: "page"; next: Cursor | null; updated?: number };
+type Page = { kind: "inaccessible" } | { kind: "page"; next: Cursor | null };
 type Job = {
   address: ThreadHistoryAddress;
   signal: AbortController;
   refresh: boolean;
   fromVisit: boolean;
+  checkVisit: boolean;
   forward?: Cursor;
   previous?: string;
   verify?: boolean;
   older?: Cursor;
-  headUpdated?: number;
   retryAt: number;
   backoff: number;
   promise: Promise<void>;
@@ -77,6 +75,10 @@ export function accountThreadHistorySync(
   lifetime: AbortSignal,
   read: (query: ThreadWindowQuery) => Promise<LocalThreadWindow>,
   fetch: (query: ThreadPageRequest, signal: AbortSignal) => Promise<Page>,
+  reconcileVisit?: (
+    address: ThreadHistoryAddress,
+    signal: AbortSignal,
+  ) => Promise<boolean>,
 ) {
   const jobs = new Map<string, Job>();
   let running = false;
@@ -89,6 +91,13 @@ export function accountThreadHistorySync(
   async function step(job: Job) {
     const { address, signal: controller } = job;
     const signal = controller.signal;
+    if (job.checkVisit && reconcileVisit) {
+      const verify = await reconcileVisit(address, signal);
+      signal.throwIfAborted();
+      job.checkVisit = false;
+      job.verify ||= verify;
+      return false;
+    }
     let query: ThreadPageRequest;
     const verifying = job.verify;
     if (verifying) {
@@ -105,7 +114,6 @@ export function accountThreadHistorySync(
       });
       signal.throwIfAborted();
       if (snapshot.kind === "unavailable") {
-        job.headUpdated = undefined;
         return true;
       }
       if (snapshot.kind === "missing") {
@@ -150,15 +158,8 @@ export function accountThreadHistorySync(
     const page = await fetch(query, signal);
     signal.throwIfAborted();
     if (page.kind === "inaccessible") {
-      job.headUpdated = undefined;
       return true;
     }
-    if (
-      query.direction === "up" &&
-      !query.cursor &&
-      query.fromCreateAt === undefined
-    )
-      job.headUpdated = page.updated;
     // A verification joining an in-flight older page still needs the signed head.
     if (
       verifying ||
@@ -216,7 +217,6 @@ export function accountThreadHistorySync(
             [403, 404].includes(error.response.status)
           ) {
             jobs.delete(key);
-            job.headUpdated = undefined;
             job.resolve();
             continue;
           }
@@ -236,7 +236,7 @@ export function accountThreadHistorySync(
         }
         if (jobs.get(key) !== job) continue;
         jobs.delete(key);
-        if (complete) job.resolve();
+        if (complete && !(job.checkVisit && reconcileVisit)) job.resolve();
         else jobs.set(key, job);
       }
     } finally {
@@ -276,7 +276,10 @@ export function accountThreadHistorySync(
     if (visit) opening = key;
     const existing = jobs.get(key);
     if (existing) {
-      if (visit) existing.fromVisit = true;
+      if (visit && !existing.fromVisit) {
+        existing.fromVisit = true;
+        existing.checkVisit = true;
+      }
       if (verify) existing.verify = true;
       if (refresh) {
         existing.refresh = true;
@@ -291,6 +294,7 @@ export function accountThreadHistorySync(
         backoff: 1000,
         retryAt: 0,
         fromVisit: visit,
+        checkVisit: visit,
         verify,
         signal: new AbortController(),
         resolve,
@@ -305,12 +309,6 @@ export function accountThreadHistorySync(
   }
   return {
     ensure,
-    async verify(address: ThreadHistoryAddress) {
-      const completed = ensure(address, false, true);
-      const job = jobs.get(keyOf(address));
-      await completed;
-      return job?.headUpdated;
-    },
     cancel,
   };
 }

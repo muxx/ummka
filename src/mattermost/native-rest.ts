@@ -2326,12 +2326,9 @@ export async function openAccountRestConnection(
       return {
         kind: page.kind,
         next: page.next,
-        updated: [page.root, ...page.replies].reduce(
-          (max, row) => Math.max(max, row.updateAt ?? row.createAt),
-          0,
-        ),
       };
     },
+    (address, signal) => historySync.reconcileVisit(address, signal),
   );
   const api = {
     ...connection,
@@ -4488,6 +4485,12 @@ export async function openAccountRestConnection(
       retain: (channels) => syncState({ kind: "retain", channels }),
       oldestMember: (channelId, collapsed) =>
         syncState({ kind: "oldestMember", channelId, collapsed }),
+      oldestThreadMember: ({
+        channelId,
+        rootId,
+        collapsedThreads: collapsed,
+      }) =>
+        syncState({ kind: "oldestThreadMember", channelId, rootId, collapsed }),
       members: (channelId, collapsed, after) =>
         syncState({ kind: "members", channelId, collapsed, after }),
       checkpoint: (channelId, collapsed) =>
@@ -4599,7 +4602,6 @@ export async function openAccountRestConnection(
         }
         return result;
       },
-      verifyThread: threadHistorySync.verify,
       async tail(channelId, collapsedThreads) {
         const page = await api.readChannelWindow({
           kind: "latest",

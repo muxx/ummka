@@ -3031,6 +3031,41 @@ mod thread_evidence {
     }
 
     #[test]
+    fn a_reopened_unfollowed_thread_supplies_its_own_upgrade_baseline() -> Result<(), HistoryError>
+    {
+        use crate::history::sync::OLDEST_THREAD_MEMBER;
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[(C, 30), (B, 10)]))?;
+        drop(db);
+        AccountHistory::open(dir.path(), &owner)?.read(|tx| {
+            let since: Option<i64> =
+                tx.query_row(OLDEST_THREAD_MEMBER, params![CHANNEL, A, true], |r| {
+                    r.get(0)
+                })?;
+            assert_eq!(since, Some(5));
+            let other: Option<i64> = tx.query_row(
+                OLDEST_THREAD_MEMBER,
+                params![CHANNEL, "zzzzzzzzzzzzzzzzzzzzzzzzzz", true],
+                |r| r.get(0),
+            )?;
+            assert_eq!(other, None);
+            let plan = tx
+                .prepare(&format!("EXPLAIN QUERY PLAN {OLDEST_THREAD_MEMBER}"))?
+                .query_map(params![CHANNEL, A, true], |r| r.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .join(" ");
+            assert!(
+                plan.contains("SEARCH thread_window") && plan.contains("SEARCH history_post"),
+                "{plan}"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
     fn confirmed_api_deletions_order_pending_links_and_survive_offline_reads()
     -> Result<(), HistoryError> {
         use crate::history::{CachedPostRead, PublishedPostTarget, PublishedPostWrite};

@@ -12,6 +12,8 @@ import type {
   HistoryPostAddress,
   PostEventWrite,
 } from "./channel-post-event-history.ts";
+import { temporaryHistoryFailure } from "./history-read-failure.ts";
+import { PostObservationSuperseded } from "./message-anchors.ts";
 import {
   historyRetryAfter,
   type ThreadHistoryAddress,
@@ -48,6 +50,7 @@ type Store = {
     next: Boundary,
   ): Promise<boolean>;
   oldestMember(channelId: string, collapsed: boolean): Promise<number | null>;
+  oldestThreadMember(address: ThreadHistoryAddress): Promise<number | null>;
   members(
     channelId: string,
     collapsed: boolean,
@@ -69,7 +72,6 @@ type Owner = {
     changes: HistoryPostAddress[],
     signal: AbortSignal,
   ): ReturnType<typeof applyPostEventHistory>;
-  verifyThread(address: ThreadHistoryAddress): Promise<number | undefined>;
   tail(channelId: string, collapsed: boolean): Promise<string | undefined>;
   verifyPost(
     channelId: string,
@@ -105,6 +107,7 @@ export function accountHistorySync(
   let recover = false;
   const interruptedVisits = new Map<string, ThreadHistoryAddress>();
   const refreshRoots = new Set<string>();
+  const verifyRoots = new Set<string>();
   const activeFills = new Map<string, Promise<void>>();
   function prepare(
     address: ThreadHistoryAddress,
@@ -126,6 +129,7 @@ export function accountHistorySync(
           catalog?.threads.has(address.rootId)
         ) {
           refreshRoots.add(address.rootId);
+          if (verify) verifyRoots.add(address.rootId);
           later(error);
         }
       })
@@ -134,6 +138,21 @@ export function accountHistorySync(
           activeFills.delete(address.rootId);
       });
     return pending;
+  }
+  async function saveThreadMark(
+    address: ThreadHistoryAddress,
+    mark: number,
+    signal: AbortSignal,
+  ) {
+    const { channelId, collapsedThreads, rootId } = address;
+    const previous = await store.checkpoint(channelId, collapsedThreads);
+    signal.throwIfAborted();
+    if (!previous || (previous.threads?.[rootId] ?? 0) >= mark) return;
+    // Losing the compare-and-swap only widens the next signed delta.
+    await store.advance(channelId, collapsedThreads, previous, {
+      ...previous,
+      threads: { ...previous.threads, [rootId]: mark },
+    });
   }
   async function visitMembers(
     channelId: string,
@@ -170,7 +189,7 @@ export function accountHistorySync(
       if (threads && Object.keys(threads).length) next.threads = threads;
       signal.throwIfAborted();
       if (!(await store.advance(channelId, collapsedThreads, boundary, next)))
-        throw Error("History checkpoint changed during recovery");
+        throw new PostObservationSuperseded();
       return next;
     };
     if (!boundary?.updated) {
@@ -182,7 +201,7 @@ export function accountHistorySync(
         signal.throwIfAborted();
         const open = { ...boundary, updated: 0, ids: [], incomplete: true };
         if (!(await store.advance(channelId, collapsedThreads, boundary, open)))
-          throw Error("History checkpoint changed during recovery");
+          throw new PostObservationSuperseded();
         boundary = open;
       } else
         boundary = await checkpoint(
@@ -197,22 +216,29 @@ export function accountHistorySync(
         );
     }
     const threadMarks: Record<string, number> = Object.create(null);
-    const fills: Promise<void>[] = [];
+    const fills = new Map<string, Promise<void>>();
+    const ready = new Set<string>();
     for (const address of state.threads.values()) {
       if (address.channelId !== channelId) continue;
       const saved = boundary.threads?.[address.rootId];
-      if (boundary.updated && saved !== undefined) {
-        threadMarks[address.rootId] = saved;
-        fills.push(prepare(address, false));
-      } else {
-        fills.push(
-          owner.verifyThread(address).then((updated) => {
-            if (updated !== undefined) threadMarks[address.rootId] = updated;
-          }),
-        );
+      if (saved !== undefined) threadMarks[address.rootId] = saved;
+      else {
+        const earliest = await store.oldestThreadMember(address);
+        threadMarks[address.rootId] = earliest ?? boundary.updated;
       }
+      // A signed channel delta also covers replies. Its lower bound comes from
+      // SQLite, so old thread pages can fill independently of channel recovery.
+      const fill = prepare(
+        address,
+        false,
+        !boundary.updated || saved === undefined,
+      );
+      fills.set(address.rootId, fill);
+      void fill.then(
+        () => ready.add(address.rootId),
+        () => {},
+      );
     }
-    await Promise.all(fills);
     const mark = boundary.updated;
     // While the channel head is cut, the signed thread pages are the only
     // reconciliation evidence. A subsequent reconnect must check them again.
@@ -258,7 +284,7 @@ export function accountHistorySync(
       const open = { ...boundary, incomplete: true };
       signal.throwIfAborted();
       if (!(await store.advance(channelId, collapsedThreads, boundary, open)))
-        throw Error("History checkpoint changed during recovery");
+        throw new PostObservationSuperseded();
       boundary = open;
     };
     if (delta.limited) await keepOpen();
@@ -293,22 +319,39 @@ export function accountHistorySync(
           await owner.verifyPost(channelId, row.id, signal);
       });
       for (const address of state.threads.values())
-        if (address.channelId === channelId)
-          await owner.thread(address, false, true);
+        if (address.channelId === channelId) prepare(address, false, true);
       return;
     }
     for (const id of new Set(fresh.map((row) => row.rootId))) {
       const address = state.threads.get(id);
-      if (address) await owner.thread(address, true);
+      if (address) prepare(address, true);
     }
     if (expected.size) {
       await keepOpen();
       return;
     }
-    for (const id of Object.keys(threadMarks)) {
-      threadMarks[id] = Math.max(threadMarks[id], mark, delta.updated);
+    const nextMarks = { ...boundary.threads };
+    for (const id of ready)
+      nextMarks[id] = Math.max(threadMarks[id], mark, delta.updated);
+    await checkpoint(delta, nextMarks);
+    // A held or failed fill must neither block the channel journal nor certify
+    // that root. A later successful completion can advance just its own mark.
+    for (const [id, fill] of fills) {
+      if (nextMarks[id] === Math.max(threadMarks[id], mark, delta.updated))
+        continue;
+      const address = state.threads.get(id);
+      if (!address) continue;
+      void fill
+        .then(async () => {
+          if (!signal.aborted && catalog?.threads.has(id))
+            await saveThreadMark(
+              address,
+              Math.max(threadMarks[id], mark, delta.updated),
+              signal,
+            );
+        })
+        .catch(() => {});
     }
-    await checkpoint(delta, threadMarks);
   }
   async function drain(signal: AbortSignal) {
     while (requested) {
@@ -356,7 +399,8 @@ export function accountHistorySync(
       for (const id of [...refreshRoots]) {
         refreshRoots.delete(id);
         const address = state.threads.get(id);
-        if (address) prepare(address);
+        const verify = verifyRoots.delete(id);
+        if (address) prepare(address, true, verify);
       }
       let failure: { cause: unknown } | undefined;
       const deferredChannels = new Set<string>();
@@ -485,7 +529,13 @@ export function accountHistorySync(
         },
         (e) => {
           if (!signal.aborted) {
-            receipts.cancel(e);
+            // The native cursor may already have acknowledged these journal
+            // rows. Its open view keeps the same receipt through a retry.
+            if (
+              !(e instanceof PostObservationSuperseded) &&
+              !temporaryHistoryFailure(e)
+            )
+              receipts.cancel(e);
             recover = true;
             later(e);
           }
@@ -499,9 +549,7 @@ export function accountHistorySync(
   function stopDrain() {
     clearTimeout(retry);
     retry = undefined;
-    receipts.cancel(
-      new DOMException("Account history disconnected", "AbortError"),
-    );
+    if (lifetime.aborted) receipts.cancel(lifetime.reason);
     connection?.abort();
     connection = undefined;
   }
@@ -512,6 +560,30 @@ export function accountHistorySync(
   }
   lifetime.addEventListener("abort", disconnect, { once: true });
   return {
+    async reconcileVisit(address: ThreadHistoryAddress, signal: AbortSignal) {
+      const { channelId, collapsedThreads, rootId } = address;
+      const previous = await store.checkpoint(channelId, collapsedThreads);
+      const since =
+        previous?.threads?.[rootId] ??
+        (await store.oldestThreadMember(address));
+      if (!since) return false;
+      const delta = await owner.page(
+        {
+          kind: "since",
+          channelId,
+          collapsedThreads: false,
+          skipFetchThreads: true,
+          since: Math.max(1, since - 1),
+        },
+        signal,
+      );
+      signal.throwIfAborted();
+      if (delta.limited) return true;
+      const updated = Math.max(since, delta.updated);
+      if (updated !== previous?.threads?.[rootId])
+        await saveThreadMark(address, updated, signal);
+      return false;
+    },
     freshQueue(generation: number) {
       if (queueGeneration === generation || lifetime.aborted) return;
       queueGeneration = generation;

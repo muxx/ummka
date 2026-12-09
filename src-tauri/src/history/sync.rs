@@ -12,6 +12,13 @@ pub(super) const OLDEST_MEMBER: &str =
     "SELECT min((SELECT min(created) FROM history_window_post WHERE window_id=w.id))
        FROM history_window w WHERE channel_id=?1 AND collapsed=?2";
 
+pub(super) const OLDEST_THREAD_MEMBER: &str =
+    "SELECT min(t) FROM (
+       SELECT min(lower_time) AS t FROM thread_window
+       WHERE channel_id=?1 AND root_id=?2 AND collapsed=?3 AND lower_time>0
+       UNION ALL SELECT create_at FROM history_post WHERE id=?2 AND channel_id=?1 AND root_id IS NULL
+     )";
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Address {
@@ -74,6 +81,11 @@ pub(crate) enum Operation {
     },
     OldestMember {
         channel_id: String,
+        collapsed: bool,
+    },
+    OldestThreadMember {
+        channel_id: String,
+        root_id: String,
         collapsed: bool,
     },
     Members {
@@ -207,6 +219,19 @@ impl Operation {
                 history.read(|tx| {
                     tx.prepare_cached(OLDEST_MEMBER)?
                         .query_row(params![channel_id, collapsed], |r| r.get(0))
+                        .map(State::Oldest)
+                })
+            }
+            Self::OldestThreadMember {
+                channel_id,
+                root_id,
+                collapsed,
+            } => {
+                validate(&channel_id)?;
+                validate(&root_id)?;
+                history.read(|tx| {
+                    tx.prepare_cached(OLDEST_THREAD_MEMBER)?
+                        .query_row(params![channel_id, root_id, collapsed], |r| r.get(0))
                         .map(State::Oldest)
                 })
             }
