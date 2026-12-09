@@ -2884,3 +2884,235 @@ fn a_new_body_revision_retires_a_later_requests_stale_sort_key() -> Result<(), H
     assert_eq!(windows(&mut store)?, 0);
     Ok(())
 }
+
+mod thread_evidence {
+    use super::*;
+    use crate::history::thread_windows::read::{Denial, Edge, Query, Slice};
+    use serde_json::{Value, json};
+    const TEAM: &str = "tttttttttttttttttttttttttt";
+
+    fn setup(db: &mut AccountHistory) -> Result<(), HistoryError> {
+        db.write(|tx| {
+            tx.execute("INSERT INTO team_directory(owner,published) VALUES(1,1)",[])?;
+            tx.execute("INSERT INTO joined_team(position,team_id,name,display_name) VALUES(0,?1,'dev','Dev')",[TEAM])?;
+            tx.execute("INSERT INTO channel_team_observation(channel_id,team_id,observation) VALUES(?1,?2,1)",params![CHANNEL,TEAM])?;
+            Ok(())
+        })
+    }
+
+    fn read(db: &mut AccountHistory, position: Value, limit: u16) -> Result<Slice, HistoryError> {
+        let q: Query = serde_json::from_value(json!({"teamId":TEAM,"channelId":CHANNEL,"rootId":A,"collapsedThreads":true,"position":position,"limit":limit})).unwrap();
+        q.read(db)
+    }
+
+    fn signed_page(rows: &[(&str, i64)]) -> ChannelHistoryPage {
+        let source = serde_json::from_value(json!({"kind":"thread","rootId":A,"page":{"collapsed":true,"direction":"up","limit":60,"next":null}})).unwrap();
+        let mut batch = page(source, &[(A, 5)]);
+        batch.order.clear();
+        for &(id, time) in rows {
+            let PostChange::Save(mut post) = save(id, time) else {
+                unreachable!()
+            };
+            post.root_id = Some(A.into());
+            batch.changes.push(PostChange::Save(post));
+        }
+        batch
+    }
+
+    #[test]
+    fn archived_unknown_root_survives_restart_and_a_new_confirmation_reopens_it()
+    -> Result<(), HistoryError> {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        setup(&mut db)?;
+        let mut cutoff = page(
+            WindowSource::Thread {
+                root_id: A.into(),
+                page: None,
+            },
+            &[],
+        );
+        cutoff.first_inaccessible_post_time = Some(25);
+        apply(&mut db, &cutoff)?;
+        drop(db);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        assert!(matches!(
+            read(&mut db, json!({"kind":"latest"}), 1)?,
+            Slice::Unavailable {
+                reason: Denial::Root
+            }
+        ));
+        apply(&mut db, &signed_page(&[(C, 30)]))?;
+        assert!(matches!(
+            read(&mut db, json!({"kind":"latest"}), 1)?,
+            Slice::Ready { .. }
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn signed_root_deletion_survives_reopen_but_cannot_override_access() -> Result<(), HistoryError>
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[(B, 10)]))?;
+        let old_read = db.begin_cached_post_observation(A.into())?;
+        let deletion = [(CHANNEL.to_owned(), A.to_owned(), true)];
+        db.revoke_deleted_bodies(&deletion)?;
+        db.archive_cached_post(old_read)?;
+        drop(db);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        assert!(matches!(
+            read(&mut db, json!({"kind":"around","postId":B}), 1)?,
+            Slice::Unavailable {
+                reason: Denial::Deleted
+            }
+        ));
+        let newer = db.begin_cached_post_observation(A.into())?;
+        db.archive_cached_post(newer)?;
+        db.revoke_deleted_bodies(&deletion)?;
+        assert!(matches!(
+            read(&mut db, json!({"kind":"latest"}), 1)?,
+            Slice::Unavailable {
+                reason: Denial::Root
+            }
+        ));
+        db.set_permalink_membership(CHANNEL, false)?;
+        assert!(matches!(
+            read(&mut db, json!({"kind":"latest"}), 1)?,
+            Slice::Unavailable {
+                reason: Denial::Channel
+            }
+        ));
+        db.remove_departed_team(TEAM)?;
+        assert!(matches!(
+            read(&mut db, json!({"kind":"latest"}), 1)?,
+            Slice::Unavailable {
+                reason: Denial::Team
+            }
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_deleted_reply_cannot_authorize_a_deleted_root_and_a_cutoff_still_applies()
+    -> Result<(), HistoryError> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[(B, 10)]))?;
+        db.revoke_deleted_bodies(&[(CHANNEL.into(), B.into(), false)])?;
+        assert!(matches!(
+            read(&mut db, json!({"kind":"around","postId":B}), 1)?,
+            Slice::Unavailable {
+                reason: Denial::Reply
+            }
+        ));
+        let mut cutoff = page(
+            WindowSource::Thread {
+                root_id: A.into(),
+                page: None,
+            },
+            &[],
+        );
+        cutoff.first_inaccessible_post_time = Some(25);
+        apply(&mut db, &cutoff)?;
+        db.revoke_deleted_bodies(&[(CHANNEL.into(), A.into(), true)])?;
+        assert!(matches!(
+            read(&mut db, json!({"kind":"latest"}), 1)?,
+            Slice::Unavailable {
+                reason: Denial::Root
+            }
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn one_unread_slot_skips_a_denied_side_without_crossing_it() -> Result<(), HistoryError> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[(C, 30), (B, 10)]))?;
+        let denial = db.begin_cached_post_observation(C.into())?;
+        db.archive_cached_post(denial)?;
+        let Slice::Ready {
+            replies, up, down, ..
+        } = read(&mut db, json!({"kind":"unread","lastViewedAt":20}), 1)?
+        else {
+            panic!("missing readable half")
+        };
+        assert_eq!(
+            replies.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            [B]
+        );
+        assert!(matches!(up, Edge::End));
+        assert!(matches!(down, Edge::Restricted));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_out_of_window_reply_withdraws_the_end_until_covered() -> Result<(), HistoryError> {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        setup(&mut db)?;
+        let initial = signed_page(&[(B, 10)]);
+        apply(&mut db, &initial)?;
+        let held = db.begin_channel_load(CHANNEL)?;
+        let mut change = page(WindowSource::Since { since: 9 }, &[(C, 30)]);
+        let PostChange::Save(post) = &mut change.changes[0] else {
+            unreachable!()
+        };
+        post.root_id = Some(A.into());
+        apply(&mut db, &change)?;
+        db.commit_channel_window(held, &initial)?;
+        drop(db);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        let Slice::Ready { replies, down, .. } = read(&mut db, json!({"kind":"latest"}), 3)? else {
+            panic!("old window lost")
+        };
+        assert_eq!(replies.len(), 1);
+        assert!(matches!(down, Edge::Remote { .. }));
+        apply(&mut db, &signed_page(&[(C, 30), (B, 10)]))?;
+        assert!(matches!(
+            read(&mut db, json!({"kind":"latest"}), 3)?,
+            Slice::Ready {
+                down: Edge::End,
+                ..
+            }
+        ));
+        Ok(())
+    }
+    #[test]
+    fn leaving_one_team_keeps_a_shared_direct_thread_window() -> Result<(), HistoryError> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        let other = "oooooooooooooooooooooooooo";
+        db.write(|tx| {
+            tx.execute("UPDATE channel_team_observation SET team_id=NULL WHERE channel_id=?1",[CHANNEL])?;
+            tx.execute("INSERT INTO joined_team(position,team_id,name,display_name) VALUES(1,?1,'other','Other')",[other])?;
+            for team in [TEAM,other] {
+                tx.execute("INSERT INTO sidebar_team(team_id,published) VALUES(?1,1)",[team])?;
+                tx.execute("INSERT INTO sidebar_channel(team_id,position,channel_id,kind,name,display_name,header,purpose,delete_at,muted) VALUES(?1,0,?2,'D','direct','Direct','','',0,0)",params![team,CHANNEL])?;
+            }
+            Ok(())
+        })?;
+        apply(&mut db, &signed_page(&[(C, 30), (B, 10)]))?;
+        db.remove_departed_team(other)?;
+        let mut tail = signed_page(&[(D, 40)]);
+        tail.source=serde_json::from_value(json!({"kind":"thread","rootId":A,"page":{"collapsed":true,"direction":"down","cursor":{"id":C,"createAt":30},"limit":60,"next":null}})).unwrap();
+        apply(&mut db, &tail)?;
+        let Slice::Ready { replies, .. } = read(&mut db, json!({"kind":"latest"}), 5)? else {
+            panic!("missing direct discussion")
+        };
+        assert_eq!(
+            replies.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            [B, C, D]
+        );
+        Ok(())
+    }
+}

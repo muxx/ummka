@@ -46,7 +46,7 @@ type ThreadWindowEdge =
   | { kind: "time"; fromCreateAt: number };
 export type LocalThreadWindow =
   | { kind: "missing" }
-  | { kind: "unavailable"; reason: "team" | "root" | "reply" }
+  | { kind: "unavailable"; reason: "team" | "channel" | "deleted" | "root" | "reply" }
   | {
       kind: "ready";
       root: LocalPost;

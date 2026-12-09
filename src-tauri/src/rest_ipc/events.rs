@@ -915,7 +915,13 @@ impl crate::realtime::EventConsumer for WindowSink {
                     let deleted: Vec<_> = changes
                         .iter()
                         .filter(|row| row.kind == crate::realtime::PostChangeKind::Deleted)
-                        .map(|row| (row.channel_id.clone(), row.post_id.clone()))
+                        .map(|row| {
+                            (
+                                row.channel_id.clone(),
+                                row.post_id.clone(),
+                                row.root_id.is_none(),
+                            )
+                        })
                         .collect();
                     if !deleted.is_empty() {
                         self.owner

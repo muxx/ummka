@@ -198,7 +198,8 @@ pub(super) fn record(
     let departure: Option<i64> = tx.query_row(
         "SELECT max(d.observation) FROM permalink_team_departure d
         WHERE d.team_id IN (SELECT team_id FROM channel_team_observation WHERE channel_id=?1
-        UNION SELECT team_id FROM sidebar_channel WHERE channel_id=?1)",
+        UNION SELECT team_id FROM sidebar_channel WHERE channel_id=?1 AND kind IN ('O','P')
+          AND NOT EXISTS(SELECT 1 FROM channel_team_observation WHERE channel_id=?1))",
         [channel],
         |r| r.get(0),
     )?;
@@ -217,7 +218,7 @@ pub(super) fn record(
     // Intersecting open ends alone are not proof: two latest pages fetched
     // days apart may have no posts in common.
     let mut select = tx.prepare_cached("SELECT w.id, lower_time,lower_id,upper_time,upper_id,observation,
-        EXISTS(SELECT 1 FROM json_each(?8) j JOIN thread_window_member m ON m.window_id=w.id AND m.post_id=j.value) OR EXISTS(SELECT 1 FROM thread_window_member m WHERE m.window_id=w.id AND m.post_id=?9 AND m.created=?10)
+        EXISTS(SELECT 1 FROM json_each(?8) j JOIN thread_window_member m ON m.window_id=w.id AND m.post_id=j.value) OR EXISTS(SELECT 1 FROM thread_window_member m WHERE m.window_id=w.id AND m.post_id=?9 AND m.created=?10), w.end_observation
         FROM thread_window w WHERE channel_id=?1 AND root_id=?2 AND collapsed=?3
         AND (lower_time,lower_id)<=(?6,?7) AND (upper_time,upper_id)>=(?4,?5)")?;
     let old = select
@@ -247,20 +248,26 @@ pub(super) fn record(
                     },
                     r.get::<_, i64>(5)?,
                     r.get::<_, bool>(6)?,
+                    r.get::<_, i64>(7)?,
                 ))
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     // Opposite unread halves meet at a synthetic timestamp without sharing
     // any message. Either can commit first and both prove their own side.
-    if old.iter().any(|(_, lo, hi, stamp, _)| {
+    if old.iter().any(|(_, lo, hi, stamp, _, _)| {
         *stamp > observation && !(hi == &page_lo && hi.id == "~" || lo == &page_hi && lo.id == "~")
     }) {
         return Ok(());
     }
     let mut joined = Vec::new();
     let mut newest = observation;
-    for (id, lo, hi, stamp, shared) in old {
+    let mut end_observation = if page_hi == Cursor::last() {
+        observation
+    } else {
+        0
+    };
+    for (id, lo, hi, stamp, shared, previous_end) in old {
         let touch = if hi == page_lo {
             Some(&hi)
         } else if lo == page_hi {
@@ -304,6 +311,9 @@ pub(super) fn record(
                 }
             }
             lower = lower.min(proven_lo);
+            if proven_hi == Cursor::last() {
+                end_observation = end_observation.max(previous_end);
+            }
             upper = upper.max(proven_hi);
             newest = newest.max(stamp);
             joined.push(id);
@@ -339,6 +349,12 @@ pub(super) fn record(
         }
     }
     let window = insert(tx, channel, root, bounds.collapsed, &lower, &upper, newest)?;
+    if end_observation > 0 {
+        tx.execute(
+            "UPDATE thread_window SET end_observation=?2 WHERE id=?1",
+            params![window, end_observation],
+        )?;
+    }
     for id in joined {
         // Replace the observed part. The request anchor itself was excluded
         // by the server, so retain that member when a page extends its edge.

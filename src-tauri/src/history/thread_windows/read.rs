@@ -56,6 +56,8 @@ pub(crate) enum Slice {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Denial {
     Team,
+    Channel,
+    Deleted,
     Root,
     Reply,
 }
@@ -79,12 +81,14 @@ struct Window {
     lower: Cursor,
     upper: Cursor,
     observation: i64,
+    end_observation: i64,
 }
 
 fn window(row: &rusqlite::Row<'_>) -> rusqlite::Result<Window> {
     Ok(Window {
         id: row.get(0)?,
         observation: row.get(5)?,
+        end_observation: row.get(6)?,
         lower: Cursor {
             create_at: row.get(1)?,
             id: row.get(2)?,
@@ -96,11 +100,17 @@ fn window(row: &rusqlite::Row<'_>) -> rusqlite::Result<Window> {
     })
 }
 
-const WINDOWS: &str = "SELECT w.id,lower_time,lower_id,upper_time,upper_id,observation FROM thread_window w WHERE channel_id=?1 AND root_id=?2 AND collapsed=?3";
+const WINDOWS: &str = "SELECT w.id,lower_time,lower_id,upper_time,upper_id,observation,end_observation FROM thread_window w WHERE channel_id=?1 AND root_id=?2 AND collapsed=?3";
 
 const BY_MEMBER: &str = "w.id IN (SELECT window_id FROM thread_window_member WHERE post_id=?4)";
 const LATEST: &str = "upper_time=9223372036854775807";
 const UNREAD: &str = "(lower_time,lower_id)<=(?4,'~') AND (upper_time,upper_id)>=(?4,'~')";
+
+const LATER_REPLY: &str = "SELECT 1 FROM history_visible_post p
+    WHERE p.channel_id=?1 AND p.root_id=?2 AND (p.create_at,p.id)>(?3,?4)
+    AND EXISTS(SELECT 1 FROM history_body_access b WHERE b.post_id=p.id AND b.confirmed_at>?5)
+    AND NOT EXISTS(SELECT 1 FROM permalink_restriction r WHERE r.channel_id=p.channel_id AND r.post_id=p.id)
+    LIMIT 1";
 
 fn select_window(condition: &str) -> String {
     format!("{WINDOWS} AND {condition} ORDER BY observation DESC LIMIT 1")
@@ -113,7 +123,10 @@ fn select_members(older: bool, inclusive: bool) -> String {
         (false, false) => (">", "ASC"),
     };
     format!(
-        "SELECT created,post_id FROM thread_window_member WHERE window_id=?1
+        "SELECT created,post_id, EXISTS(SELECT 1 FROM history_visible_post p
+            WHERE p.id=m.post_id AND p.channel_id=?5 AND p.root_id=?6 AND p.create_at=m.created
+            AND NOT EXISTS(SELECT 1 FROM permalink_restriction r WHERE r.channel_id=p.channel_id AND r.post_id=p.id))
+         FROM thread_window_member m WHERE window_id=?1
         AND (created,post_id){op}(?2,?3) ORDER BY created {order},post_id {order} LIMIT ?4"
     )
 }
@@ -186,6 +199,17 @@ impl Query {
                 reason: Denial::Team,
             });
         }
+        if super::super::departure::is_departed(tx, channel)?
+            || tx
+                .prepare_cached(
+                    "SELECT 1 FROM permalink_restriction WHERE channel_id=?1 AND post_id=''",
+                )?
+                .exists([channel])?
+        {
+            return Ok(Slice::Unavailable {
+                reason: Denial::Channel,
+            });
+        }
         let joined = tx.prepare_cached("SELECT 1 FROM joined_team t WHERE t.team_id=?1 AND (
             EXISTS(SELECT 1 FROM channel_team_observation o WHERE o.channel_id=?2 AND (o.team_id=?1 OR o.team_id IS NULL))
             OR EXISTS(SELECT 1 FROM sidebar_channel s WHERE s.team_id=?1 AND s.channel_id=?2 AND s.delete_at=0))
@@ -193,8 +217,26 @@ impl Query {
         if !joined {
             return Ok(Slice::Missing);
         }
+        // A deletion carries no bodies. A later departure, exact denial, or an
+        // applicable retention boundary also suppresses the readonly draft state.
+        if let Some(permitted) = tx.prepare_cached(
+            "SELECT NOT EXISTS(SELECT 1 FROM permalink_team_departure t
+                WHERE t.team_id=?3 AND t.observation>=d.observation)
+             AND NOT EXISTS(SELECT 1 FROM history_body_access b WHERE b.post_id=d.root_id AND b.denied_at>d.observation)
+             AND NOT EXISTS(SELECT 1 FROM history_access a WHERE a.channel_id=d.channel_id
+                AND a.thread_id IN ('',d.root_id) AND a.cutoff>0 AND a.cutoff>=coalesce(d.created,0))
+             FROM thread_root_deletion d WHERE d.channel_id=?1 AND d.root_id=?2")?
+            .query_row(params![channel, root, team], |r| r.get::<_,bool>(0)).optional()? {
+            return Ok(Slice::Unavailable { reason: if permitted { Denial::Deleted } else { Denial::Root } });
+        }
         if posts::channel_post_revoked(tx, channel, root, None)?
             || read_access::known_hidden(tx, root)?
+            || tx.prepare_cached(
+                "SELECT 1 FROM history_access a WHERE a.channel_id=?1 AND a.thread_id=?2 AND a.cutoff>0
+                 AND NOT EXISTS(SELECT 1 FROM history_visible_post WHERE id=?2 AND channel_id=?1 AND root_id IS NULL)
+                 AND NOT EXISTS(SELECT 1 FROM signed_post_access p WHERE p.post_id=?2
+                    AND p.channel_id=?1 AND p.observation>a.observation)",
+            )?.exists(params![channel, root])?
         {
             return Ok(Slice::Unavailable {
                 reason: Denial::Root,
@@ -280,23 +322,35 @@ impl Query {
         let after = !matches!(self.position, Position::Before { .. }) && origin != Cursor::last();
         let mut left = Vec::new();
         let mut right = Vec::new();
-        for (enabled, older, rows) in [(before, true, &mut left), (after, false, &mut right)] {
+        let mut left_blocked = false;
+        let mut right_blocked = false;
+        for (enabled, older, rows, blocked) in [
+            (before, true, &mut left, &mut left_blocked),
+            (after, false, &mut right, &mut right_blocked),
+        ] {
             if !enabled {
                 continue;
             }
             let sql = select_members(older, matches!(self.position, Position::Around { .. }));
-            *rows = tx
-                .prepare_cached(&sql)?
-                .query_map(
-                    params![w.id, origin.create_at, origin.id, self.limit + 1],
-                    |r| {
-                        Ok(Cursor {
-                            create_at: r.get(0)?,
-                            id: r.get(1)?,
-                        })
-                    },
-                )?
-                .collect::<rusqlite::Result<_>>()?;
+            let mut query = tx.prepare_cached(&sql)?;
+            let mut members = query.query(params![
+                w.id,
+                origin.create_at,
+                origin.id,
+                self.limit + 1,
+                channel,
+                root
+            ])?;
+            while let Some(row) = members.next()? {
+                if !row.get::<_, bool>(2)? {
+                    *blocked = true;
+                    break;
+                }
+                rows.push(Cursor {
+                    create_at: row.get(0)?,
+                    id: row.get(1)?,
+                });
+            }
         }
         let left_count = left
             .len()
@@ -335,10 +389,39 @@ impl Query {
         };
         let mut up = edge(tx, channel, root, w.lower, true, w.observation)?;
         let mut down = edge(tx, channel, root, w.upper, false, w.observation)?;
+        if matches!(down, Edge::End) {
+            // A signed event can confirm a reply before its page arrives. Preserve
+            // the readable interval, but its old end no longer confirms the tail.
+            let last = tx
+                .prepare_cached(
+                    "SELECT created, post_id FROM thread_window_member
+                    WHERE window_id=?1 ORDER BY created DESC,post_id DESC LIMIT 1",
+                )?
+                .query_row([w.id], |r| {
+                    Ok(Cursor {
+                        create_at: r.get(0)?,
+                        id: r.get(1)?,
+                    })
+                })
+                .optional()?;
+            let bound = last.as_ref().cloned().unwrap_or_else(Cursor::first);
+            if tx.prepare_cached(LATER_REPLY)?.exists(params![
+                channel,
+                root,
+                bound.create_at,
+                bound.id,
+                w.end_observation
+            ])? {
+                let Some(last) = last else {
+                    return Ok(Slice::Missing);
+                };
+                down = edge(tx, channel, root, last, false, w.observation)?;
+            }
+        }
         let mut replies = Vec::new();
-        for (rows, more, side, older) in [
-            (left, left_more, &mut up, true),
-            (right, right_more, &mut down, false),
+        for (rows, more, side, older, restricted) in [
+            (left, left_more, &mut up, true, left_blocked),
+            (right, right_more, &mut down, false, right_blocked),
         ] {
             let mut last = None;
             let mut blocked = false;
@@ -350,7 +433,7 @@ impl Query {
                 last = Some(key);
                 replies.push(post);
             }
-            if blocked {
+            if blocked || (restricted && !more) {
                 *side = Edge::Restricted
             } else if more || (older && !before) || (!older && !after && origin != Cursor::last()) {
                 *side = match last.or_else(|| {
@@ -405,6 +488,7 @@ mod tests {
                 (select_window(BY_MEMBER), "thread_member_post"),
                 (select_window(UNREAD), "thread_window_"),
                 (select_members(false, false), "thread_member_order"),
+                (LATER_REPLY.to_string(), "history_reply_order"),
                 (posts::THREAD_BODIES.to_string(), "PRIMARY KEY (id=?)"),
                 ("DELETE FROM history_post WHERE id=?1".to_string(),"thread_window_lower (root_id=?)"),
             ] {

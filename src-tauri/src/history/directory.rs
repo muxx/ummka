@@ -62,7 +62,8 @@ fn record_team_departure(
     tx.execute(
         "DELETE FROM thread_window WHERE channel_id IN (
             SELECT channel_id FROM channel_team_observation WHERE team_id=?1
-            UNION SELECT channel_id FROM sidebar_channel WHERE team_id=?1 AND kind IN ('O','P')
+            UNION SELECT s.channel_id FROM sidebar_channel s WHERE s.team_id=?1 AND s.kind IN ('O','P')
+              AND NOT EXISTS(SELECT 1 FROM channel_team_observation c WHERE c.channel_id=s.channel_id)
         )",
         [team],
     )?;

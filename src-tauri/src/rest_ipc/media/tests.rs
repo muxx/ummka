@@ -619,9 +619,11 @@ async fn pending_text_reads_honor_channel_post_and_thread_revocations() {
                     .with_history(
                         &f.window.state::<AccountSessions>(),
                         move |history| match deleted {
-                            Some(post) => {
-                                history.revoke_deleted_bodies(&[(CHANNEL.into(), post.into())])
-                            }
+                            Some(post) => history.revoke_deleted_bodies(&[(
+                                CHANNEL.into(),
+                                post.into(),
+                                true,
+                            )]),
                             None => history.set_permalink_membership(CHANNEL, false),
                         },
                     )
@@ -652,7 +654,7 @@ async fn uncached_reply_honors_its_deleted_root_during_metadata_lookup_and_on_re
         session(&f.view(), f.rid)
             .unwrap()
             .with_history(&f.window.state::<AccountSessions>(), |history| {
-                history.revoke_deleted_bodies(&[(CHANNEL.into(), ROOT.into())])
+                history.revoke_deleted_bodies(&[(CHANNEL.into(), ROOT.into(), true)])
             })
             .await
             .unwrap();

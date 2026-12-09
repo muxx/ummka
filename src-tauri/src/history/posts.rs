@@ -1043,6 +1043,12 @@ impl AccountHistory {
                             ThreadSummary::invalidate_event(tx, channel, root)?
                                 .then(|| root.clone())
                         } else {
+                            super::read_access::record_root_deletion(
+                                tx,
+                                channel,
+                                &target.id,
+                                load.history.observation_order,
+                            )?;
                             // Even an unsaved editor needs a new revision after this deletion.
                             super::drafts::write_draft(
                                 tx,
@@ -2191,6 +2197,14 @@ fn write_changes<'a>(
              WHERE channel_id=?1 AND point_root_id=?2 AND point_at IS NOT NULL",
         )?;
         for &id in &removals {
+            if tx
+                .prepare_cached(
+                    "SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2 AND root_id IS NULL",
+                )?
+                .exists(params![id, channel])?
+            {
+                super::read_access::record_root_deletion(tx, channel, id, load.observation_order)?;
+            }
             removed.insert(id.to_owned());
             for affected_id in affected.query_map(params![channel, id], |r| r.get(0))? {
                 removed.insert(affected_id?);

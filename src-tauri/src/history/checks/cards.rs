@@ -579,7 +579,7 @@ fn signed_closed_channel_invalidations_win_over_in_flight_quotes_and_survive_reo
             view.set_permalink_membership(CHANNEL, false)?;
             assert!(!view.finish_channel_membership_update(&older_member, true)?);
         } else {
-            view.revoke_deleted_bodies(&[(CHANNEL.into(), ROOT.into())])?;
+            view.revoke_deleted_bodies(&[(CHANNEL.into(), ROOT.into(), true)])?;
         }
         view.apply_channel_events(in_flight, vec![root(11, json!([]))], vec![], &[])?;
         assert!(view.read_post_for_channel(ROOT, Some(CHANNEL))?.is_none());

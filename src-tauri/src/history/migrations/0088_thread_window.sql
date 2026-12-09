@@ -9,5 +9,6 @@ CREATE TABLE thread_window (
     upper_time INTEGER NOT NULL,
     upper_id TEXT NOT NULL,
     observation INTEGER NOT NULL CHECK (observation > 0),
+    end_observation INTEGER NOT NULL DEFAULT 0 CHECK (end_observation >= 0),
     CHECK ((lower_time,lower_id) <= (upper_time,upper_id))
 ) STRICT;

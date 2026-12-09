@@ -22,13 +22,17 @@ impl Evidence {
 impl super::AccountHistory {
     pub(crate) fn revoke_deleted_bodies(
         &mut self,
-        deleted: &[(String, String)],
+        deleted: &[(String, String, bool)],
     ) -> Result<(), super::HistoryError> {
         self.write(|tx| {
             let mut deny = tx.prepare_cached(
                 "INSERT OR IGNORE INTO permalink_restriction(channel_id,post_id) VALUES(?1,?2)",
             )?;
-            for (channel, post) in deleted {
+            let order = super::posts::reserve_observation(tx)?;
+            for (channel, post, is_root) in deleted {
+                if *is_root {
+                    record_root_deletion(tx, channel, post, order)?;
+                }
                 deny.execute(params![channel, post])?;
             }
             Ok(())
@@ -42,6 +46,24 @@ impl super::AccountHistory {
     ) -> Result<(), super::HistoryError> {
         self.write(|tx| set_membership(tx, channel, member))
     }
+}
+
+// Keep only the address and evidence required to classify a deleted discussion.
+// An event replay must not move this observation beyond a later access refusal.
+pub(super) fn record_root_deletion(
+    tx: &Transaction<'_>,
+    channel: &str,
+    root: &str,
+    order: i64,
+) -> rusqlite::Result<()> {
+    tx.prepare_cached("INSERT INTO thread_root_deletion(channel_id,root_id,created,observation)
+        VALUES(?1,?2,coalesce(
+            (SELECT create_at FROM history_post WHERE channel_id=?1 AND id=?2 AND root_id IS NULL),
+            (SELECT point_created FROM history_body_access WHERE channel_id=?1 AND post_id=?2 AND point_root_id IS NULL)),?3)
+        ON CONFLICT(channel_id,root_id) DO UPDATE SET
+            observation=min(observation,excluded.observation),created=coalesce(created,excluded.created)")?
+        .execute(params![channel, root, order])?;
+    Ok(())
 }
 
 pub(super) fn set_membership(

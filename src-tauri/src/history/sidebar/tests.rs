@@ -1686,7 +1686,7 @@ fn destination_membership_after_a_completed_leave_restores_the_moved_channel() {
         .unwrap();
     db.set_permalink_membership(channel, false).unwrap();
     let removed = "pppppppppppppppppppppppppp";
-    db.revoke_deleted_bodies(&[(channel.clone(), removed.into())])
+    db.revoke_deleted_bodies(&[(channel.clone(), removed.into(), true)])
         .unwrap();
     assert!(db.finish_channel_membership_update(&leave, false).unwrap());
     save(&mut db, TEAM, &data);
