@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readTeamInviteLink } from "../../../src/mattermost/team-invite-link.ts";
 import {
   type Configuration,
   ResponseError,
@@ -71,10 +72,20 @@ export async function checkTeamInviteLink(
     if (!permissions.includes("invite_user"))
       await setPermissions([...permissions, "invite_user"]);
     await checkMemberRead(team.invite_id);
+    const active = new AbortController().signal;
+    const link = await readTeamInviteLink(member, teamId, active);
+    assert.ok(
+      link === `${member.basePath}/signup_user_complete/?id=${team.invite_id}`,
+      "The signed account did not return the team invite link",
+    );
     await setPermissions(
       permissions.filter((value) => value !== "invite_user"),
     );
     await checkMemberRead("");
+    assert.ok(
+      (await readTeamInviteLink(member, teamId, active)) === null,
+      "The signed account retained a revoked invite link",
+    );
   } finally {
     await setPermissions(permissions);
   }
