@@ -1,0 +1,178 @@
+import { expect, test, vi } from "vitest";
+import {
+  Configuration,
+  ResponseError,
+  TeamsApi,
+} from "../../vendor/mattermost/index.js";
+import {
+  addTeamMembers,
+  searchTeamMemberCandidates,
+} from "./team-member-addition.ts";
+
+const teamId = "t".repeat(26);
+const viewer = "v".repeat(26);
+const first = "a".repeat(26);
+const second = "b".repeat(26);
+const endpoint = "https://example.test/work";
+const signal = new AbortController().signal;
+
+test("uses the signed linked-group candidate scope and retains only active full members", async () => {
+  const fetchApi = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({
+        id: teamId,
+        delete_at: 0,
+        allow_open_invite: true,
+        group_constrained: true,
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json([
+        { id: first, username: "vera", delete_at: 0, roles: "system_user" },
+        {
+          id: second,
+          username: "vera-guest",
+          delete_at: 0,
+          roles: "system_guest",
+        },
+      ]),
+    );
+  const config = new Configuration({
+    basePath: endpoint,
+    accessToken: "signed",
+    fetchApi,
+  });
+  const result = await searchTeamMemberCandidates(
+    config,
+    teamId,
+    " @vera ",
+    signal,
+  );
+  expect(result.map(({ id }) => id)).toEqual([first]);
+  expect(fetchApi.mock.calls.map(([url]) => url)).toEqual([
+    `${endpoint}/api/v4/teams/${teamId}`,
+    `${endpoint}/api/v4/users/search`,
+  ]);
+  const request = fetchApi.mock.calls[1][1];
+  expect(new Headers(request?.headers).get("authorization")).toBe(
+    "Bearer signed",
+  );
+  expect(JSON.parse(request?.body as string)).toEqual({
+    term: "vera",
+    not_in_team_id: teamId,
+    group_constrained: true,
+    allow_inactive: false,
+    limit: 100,
+  });
+});
+
+test("a private policy candidate request stays scoped when server filtering fails", async () => {
+  const fetchApi = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({
+        id: teamId,
+        delete_at: 0,
+        allow_open_invite: false,
+        policy_enforced: true,
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  const config = new Configuration({ basePath: endpoint, fetchApi });
+  await expect(
+    searchTeamMemberCandidates(config, teamId, "vera", signal),
+  ).rejects.toBeInstanceOf(ResponseError);
+  expect(fetchApi).toHaveBeenCalledTimes(2);
+  const url = new URL(String(fetchApi.mock.calls[1][0]));
+  expect(url.pathname).toBe("/work/api/v4/users");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    not_in_team: teamId,
+    term: "vera",
+    abac_match_only: "true",
+    per_page: "100",
+  });
+});
+
+test("submits one graceful batch and reports the addressed success and refusal separately", async () => {
+  const fetchApi = vi.fn<typeof fetch>().mockResolvedValue(
+    Response.json(
+      [
+        {
+          user_id: second,
+          member: null,
+          error: { id: "fixture.denied", status_code: 400 },
+        },
+        {
+          user_id: first,
+          member: { team_id: teamId, user_id: first, delete_at: -1 },
+          error: null,
+        },
+      ],
+      { status: 201 },
+    ),
+  );
+  const teams = new TeamsApi(
+    new Configuration({ basePath: endpoint, accessToken: "signed", fetchApi }),
+  );
+  await expect(
+    addTeamMembers(teams, viewer, teamId, [first, second], signal),
+  ).resolves.toEqual({
+    kind: "results",
+    results: new Map([
+      [first, { kind: "added" }],
+      [
+        second,
+        {
+          kind: "refused",
+          refusal: { code: "fixture.denied", status: 400, message: null },
+        },
+      ],
+    ]),
+  });
+  expect(fetchApi).toHaveBeenCalledOnce();
+  const [url, request] = fetchApi.mock.calls[0];
+  expect(url).toBe(
+    `${endpoint}/api/v4/teams/${teamId}/members/batch?graceful=true`,
+  );
+  expect(request?.method).toBe("POST");
+  expect(JSON.parse(request?.body as string)).toEqual([
+    { team_id: teamId, user_id: first },
+    { team_id: teamId, user_id: second },
+  ]);
+});
+
+test("rejects an invalid selection without signing and treats contradictory receipt addresses as unconfirmed", async () => {
+  const success = {
+    user_id: first,
+    member: { team_id: teamId, user_id: first, delete_at: 0 },
+    error: null,
+  };
+  const fetchApi = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json([success, success], { status: 201 }))
+    .mockResolvedValueOnce(
+      Response.json(
+        [{ ...success, member: { ...success.member, team_id: second } }],
+        { status: 201 },
+      ),
+    );
+  const teams = new TeamsApi(
+    new Configuration({ basePath: endpoint, fetchApi }),
+  );
+  for (const invalid of [[], [first, first], [viewer], ["bad"]])
+    await expect(
+      addTeamMembers(teams, viewer, teamId, invalid, signal),
+    ).rejects.toThrow(TypeError);
+  expect(fetchApi).not.toHaveBeenCalled();
+  await expect(
+    addTeamMembers(teams, viewer, teamId, [first, second], signal),
+  ).resolves.toEqual({ kind: "unconfirmed" });
+  await expect(
+    addTeamMembers(teams, viewer, teamId, [first], signal),
+  ).resolves.toEqual({
+    kind: "results",
+    results: new Map([[first, { kind: "unconfirmed" }]]),
+  });
+  expect(fetchApi).toHaveBeenCalledTimes(2);
+});

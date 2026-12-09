@@ -2620,6 +2620,7 @@ test("opens a native account by installation and user ID", async () => {
     "acquireOriginal",
     "addOwnPostAcknowledgement",
     "addOwnReaction",
+    "addTeamMembers",
     "applyChannelPostEvents",
     "basePath",
     "canDecodeAttachments",
@@ -2817,6 +2818,7 @@ test("opens a native account by installation and user ID", async () => {
     "searchChannelDirectory",
     "searchCustomEmoji",
     "searchMentionGroups",
+    "searchTeamMemberCandidates",
     "selectJoinedTeam",
     "selectSidebarChannel",
     "setOwnPostReminder",
@@ -6318,6 +6320,64 @@ test("the signed team invite read awaits native cleanup before rejecting an HTTP
     confirmCancellation();
     await response;
     await account.close();
+  }
+});
+
+test("switching the signed account off cancels the scoped team candidate read and batch addition", async () => {
+  const teamId = "t".repeat(26);
+  const userId = "a".repeat(26);
+  ipc.mockResolvedValueOnce(45);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/team",
+    "v".repeat(26),
+  );
+  let releaseTeam!: (value: {
+    id: string;
+    deleteAt: number;
+    allowOpenInvite: boolean;
+  }) => void;
+  const team = vi.spyOn(TeamsApi.prototype, "getTeam").mockReturnValueOnce(
+    new Promise((resolve) => {
+      releaseTeam = resolve;
+    }),
+  );
+  const candidates = vi.spyOn(UsersApi.prototype, "searchUsers");
+  const batch = vi
+    .spyOn(TeamsApi.prototype, "addTeamMembersRaw")
+    .mockResolvedValueOnce({
+      raw: new Response(null, { status: 201 }),
+      value: async () => [
+        { userId, member: { teamId, userId, deleteAt: 0 }, error: null },
+      ],
+    });
+  try {
+    const request = account.searchTeamMemberCandidates(teamId, "vera");
+    void request.catch(() => {});
+    await expect(
+      account.addTeamMembers(teamId, [userId]),
+    ).resolves.toMatchObject({ kind: "results" });
+    expect(batch).toHaveBeenCalledExactlyOnceWith(
+      {
+        teamId,
+        graceful: true,
+        addTeamMemberRequest: [{ teamId, userId }],
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+    const closing = account.close();
+    releaseTeam({ id: teamId, deleteAt: 0, allowOpenInvite: true });
+    await expect(request).rejects.toBeDefined();
+    await closing;
+    expect(candidates).not.toHaveBeenCalled();
+    await expect(
+      account.addTeamMembers(teamId, [userId]),
+    ).rejects.toBeDefined();
+    expect(batch).toHaveBeenCalledOnce();
+  } finally {
+    await account.close();
+    team.mockRestore();
+    candidates.mockRestore();
+    batch.mockRestore();
   }
 });
 

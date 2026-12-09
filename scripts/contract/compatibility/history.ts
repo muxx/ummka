@@ -2326,6 +2326,7 @@ await checkTeamMemberAddition(
   new Configuration({ basePath: base, accessToken: observerToken }),
   rolesFixtureTeam.id,
   { id: observer.id, username: observerName },
+  user.id,
   version,
 );
 
