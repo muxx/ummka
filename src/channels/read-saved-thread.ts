@@ -184,15 +184,19 @@ export function threadHistoryAccount(
       let position: ThreadWindowQuery["position"] = middle
         ? { kind: "around", postId: middle.id }
         : requestPosition();
-      const readWindow = (position: ThreadWindowQuery["position"]) =>
+      const readWindow = (
+        position: ThreadWindowQuery["position"],
+        limit = 120,
+      ) =>
         connection.readThreadWindow({
           channelId: query.channelId,
           rootId: query.rootId,
           collapsedThreads: query.collapsedThreads,
           teamId,
           position,
-          limit: 120,
+          limit,
         });
+      const continuation = signed.replies.length ? query.cursor : undefined;
       let snapshot = await readWindow(position);
       const refused = new Set<string>();
       // Only a refusal of the request cursor can restrict that edge. A page
@@ -272,10 +276,22 @@ export function threadHistoryAccount(
         }
         if (snapshot.kind !== "ready")
           throw new Error("Committed thread window is no longer available.");
+        if (continuation && middle?.id !== continuation.id) {
+          const access = await readWindow(
+            { kind: "around", postId: continuation.id },
+            1,
+          );
+          signal?.throwIfAborted();
+          if (access.kind === "unavailable")
+            return access.reason === "reply"
+              ? { ...access, cursor: continuation }
+              : { kind: "unavailable", reason: access.reason };
+        }
         const bodies = new Map(snapshot.replies.map((row) => [row.id, row]));
         return {
           ...signed,
           signedReplyIds,
+          continuation,
           recheckPlace,
           stored: threadHistorySeed(snapshot, (direction, cursor) =>
             connection.readThreadWindow({

@@ -648,3 +648,133 @@ test("revoking a local cursor while author profiles load keeps only its accessib
   expect(reader.hasLocalEdge("down")).toBe(false);
   reader.close();
 });
+
+test.each(["SQLite", "during author load"] as const)(
+  "a signed forward page keeps its permitted side when its cursor is refused by %s",
+  async (stage) => {
+    const rows = numberedReplies(12);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const account = {
+      lifetime: new AbortController().signal,
+      readSavedProfiles: vi.fn(async () => {
+        if (stage === "during author load") await held;
+        return { profiles: {}, usernames: {} };
+      }),
+      readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+        async () => ({
+          kind: "page",
+          root: { ...root, rootId: "", messageSource: undefined },
+          replies: rows
+            .slice(6)
+            .map((r) => ({ ...r, rootId: root.id, messageSource: undefined })),
+          next: null,
+        }),
+      ),
+      readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+        async ({ position }) => {
+          if (
+            stage === "SQLite" &&
+            position.kind === "around" &&
+            position.postId === rows[5].id
+          )
+            return { kind: "unavailable", reason: "reply" };
+          return {
+            kind: "ready",
+            root,
+            replies: rows.slice(6),
+            up: { kind: "remote", cursor: rows[6] },
+            down: { kind: "end" },
+          };
+        },
+      ),
+    };
+    const reader = openThreadReplyWindow(
+      threadHistoryAccount(account, "t".repeat(26)),
+      scope,
+      undefined,
+      root,
+      {
+        root,
+        replies: rows.slice(0, 6),
+        up: { status: "end" },
+        down: { status: "ready", cursor: rows[5] },
+        cardRevisions: new Map(),
+      },
+    );
+    const pending = reader.more("down");
+    if (stage === "during author load") {
+      await vi.waitFor(() =>
+        expect(account.readSavedProfiles).toHaveBeenCalledOnce(),
+      );
+      reader.restrictHistory({ kind: "unavailable", postId: rows[5].id });
+    }
+    release();
+    await pending;
+    expect(reader.getSnapshot()).toMatchObject({
+      root,
+      replies: rows.slice(0, 5),
+      down: { status: "restricted" },
+    });
+    reader.close();
+  },
+);
+
+test.each(["down", "up"] as const)(
+  "the %s local continuation stops at a newly refused interior reply",
+  async (direction) => {
+    const rows = numberedReplies(12);
+    const down = direction === "down";
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const readSavedProfiles = vi.fn(async () => {
+      await held;
+      return { profiles: {}, usernames: {} };
+    });
+    const local = vi.fn(async () => ({
+      kind: "ready" as const,
+      root,
+      replies: down ? rows.slice(6) : rows.slice(0, 6),
+      up: { kind: "end" as const },
+      down: { kind: "end" as const },
+    }));
+    const reader = openThreadReplyWindow(
+      {
+        lifetime: new AbortController().signal,
+        readThreadPage: vi.fn(),
+        readSavedProfiles,
+      },
+      scope,
+      undefined,
+      root,
+      {
+        root,
+        replies: down ? rows.slice(0, 6) : rows.slice(6),
+        up: down
+          ? { status: "end" }
+          : { status: "ready", local, cursor: rows[6] },
+        down: down
+          ? { status: "ready", local, cursor: rows[5] }
+          : { status: "end" },
+        cardRevisions: new Map(),
+      },
+    );
+    const pending = reader.more(direction);
+    await vi.waitFor(() => expect(readSavedProfiles).toHaveBeenCalledOnce());
+    reader.restrictHistory({
+      kind: "unavailable",
+      postId: rows[down ? 8 : 3].id,
+    });
+    release();
+    await pending;
+    expect(reader.getSnapshot().replies).toEqual(
+      down ? rows.slice(0, 8) : rows.slice(4),
+    );
+    expect(reader.getSnapshot()[direction].status).toBe("restricted");
+    reader.close();
+  },
+);

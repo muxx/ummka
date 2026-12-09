@@ -50,6 +50,7 @@ export type ThreadPage =
   | (NativeThreadPage & {
       stored?: StoredThreadSeed;
       signedReplyIds?: ReadonlySet<string>;
+      continuation?: Cursor;
       recheckPlace?: () => Promise<ThreadPage> | undefined;
     })
   | { kind: "unavailable"; reason: Exclude<SavedRefusal["reason"], "reply"> }
@@ -477,6 +478,14 @@ export function openThreadReplyWindow(
       [direction]: { status: "restricted" },
     });
   }
+  function acceptsContinuation(
+    page: Extract<ThreadPage, { kind: "page" }>,
+    direction: Direction,
+  ) {
+    if (!page.continuation || canShow(page.continuation)) return true;
+    restrictReply(direction, page.continuation);
+    return false;
+  }
   function visiblePage(page: ThreadPage, direction: Direction) {
     if (page.kind === "unavailable") {
       if (page.reason === "reply") restrictReply(direction, page.cursor);
@@ -733,18 +742,24 @@ export function openThreadReplyWindow(
           if (labels) await labels;
           signal.throwIfAborted();
           if (discardLocal()) return;
-          const next = part[direction];
+          // A new access observation can cut the page while saved author data loads.
+          const adjacent =
+            direction === "up" ? [...part.replies].reverse() : part.replies;
+          const blocked = adjacent.findIndex((row) => !canShow(row));
+          const visibleRows =
+            blocked < 0 ? adjacent : adjacent.slice(0, blocked);
+          const next =
+            blocked < 0 ? part[direction] : { kind: "restricted" as const };
           localEdges[direction] = localEdge(next, savedEdge.local);
           cursors[direction] = "cursor" in next ? next.cursor : undefined;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
-          for (const row of part.replies)
-            if (canShow(row)) {
-              rows.set(
-                row.id,
-                mergePostObservation(rows.get(row.id), row, "keep"),
-              );
-              seen.add(row.id);
-            }
+          for (const row of visibleRows) {
+            rows.set(
+              row.id,
+              mergePostObservation(rows.get(row.id), row, "keep"),
+            );
+            seen.add(row.id);
+          }
           const ordered = [...rows.values()].sort(compareReplies);
           const trimmed = ordered.length > 120;
           const replies = trimmed
@@ -802,7 +817,7 @@ export function openThreadReplyWindow(
       );
       if (signal.aborted) return;
       const visible = await prepareVisiblePage(page, direction, signal);
-      if (!visible) {
+      if (!visible || !acceptsContinuation(visible.page, direction)) {
         if (!signal.aborted) finish(direction);
         return;
       }
@@ -1046,7 +1061,12 @@ export function openThreadReplyWindow(
     }
     attempt.throwIfAborted();
     const { page, root, replies: candidates } = visible;
-    if (lifetime.signal.aborted || !acceptRoot(root)) return;
+    if (
+      lifetime.signal.aborted ||
+      !acceptRoot(root) ||
+      !acceptsContinuation(page, reconcile ? "down" : "up")
+    )
+      return;
     const received = candidates.filter(canShow);
     const isFollowing = observedFollowing(page.root.isFollowing, stamp);
     const newestRoot = merge(state.root, root, "refresh", stamp);
