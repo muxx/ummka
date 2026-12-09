@@ -58,7 +58,6 @@ test("projects only the public identity fields used by Channels", () => {
     position: "Engineer",
     isBot: true,
     isGuest: true,
-    isRemote: true,
     updateAt: 456,
     deleteAt: 789,
     lastPictureUpdate: 123,
@@ -73,7 +72,6 @@ test("projects only the public identity fields used by Channels", () => {
     lastPictureUpdate: null,
     isBot: false,
   });
-  expect(ordinary.isRemote).toBeUndefined();
   expect(
     channelProfile({ ...raw, lastPictureUpdate: -789 }).lastPictureUpdate,
   ).toBe(-789);

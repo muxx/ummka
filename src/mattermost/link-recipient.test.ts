@@ -212,6 +212,7 @@ test("a visible profile reserves its observation before the exact GET and return
     first_name: "Alex",
     email: "alex@example.org",
     roles: "system_user system_admin",
+    remote_id: "z".repeat(26),
     props: { show_last_active: "false" },
     update_at: 10,
   });
@@ -249,6 +250,9 @@ test("a visible profile reserves its observation before the exact GET and return
   const accepted = { ...known, updateAt: 10, nameObservation: "43" };
   expect(vi.mocked(invoke).mock.lastCall?.[1]).not.toHaveProperty(
     "profiles.0.cardDetails",
+  );
+  expect(vi.mocked(invoke).mock.lastCall?.[1]).not.toHaveProperty(
+    "profiles.0.isRemote",
   );
   store.resolve({
     observation: "41",

@@ -68,7 +68,6 @@ export function channelProfile(user: User) {
     deleteAt: timeField(user.deleteAt),
     lastPictureUpdate: profilePictureVersion(user),
     isBot,
-    ...(user.remoteId && { isRemote: true as const }),
     ...(botDescription && { botDescription }),
     isGuest: textField(user.roles).split(" ").includes("system_guest"),
     ...(timeZone && { timeZone }),
