@@ -488,3 +488,55 @@ test("reads both DM decisions without treating an unavailable operation as a ref
   );
   assert.equal(requests, 3);
 });
+
+test("invites guests with fixed channels and decodes each signed result", async (t) => {
+  const invited = "anna@example.test";
+  const refused = "mark@blocked.example.test";
+  const { base } = await listen(t, async (req, res) => {
+    assert.equal(req.method, "POST");
+    assert.equal(
+      req.url,
+      `/chat/api/v4/teams/${teamId}/invite-guests/email?graceful=true`,
+    );
+    assert.equal(req.headers.authorization, "Bearer synthetic-session");
+    let body = "";
+    for await (const chunk of req) body += chunk.toString();
+    assert.deepEqual(JSON.parse(body), {
+      emails: [invited, refused],
+      channels: [channelId],
+    });
+    res.writeHead(200, { "Content-Type": "application/json" }).end(
+      JSON.stringify([
+        { email: invited, error: null },
+        {
+          email: refused,
+          error: {
+            id: "api.team.invite_members.invalid_email.app_error",
+            status_code: 400,
+          },
+        },
+      ]),
+    );
+  });
+  const api = new TeamsApi(
+    new Configuration({
+      ...createRestTransport(`${base}/chat`, fetch),
+      accessToken: "synthetic-session",
+    }),
+  );
+  const rows = await api.inviteGuestsToTeam({
+    teamId,
+    graceful: true,
+    inviteGuestsToTeamRequest: {
+      emails: [invited, refused],
+      channels: [channelId],
+    },
+  });
+  assert.equal(rows[0]?.email, invited);
+  assert.equal(rows[0]?.error, null);
+  assert.equal(rows[1]?.email, refused);
+  assert.equal(
+    rows[1]?.error?.id,
+    "api.team.invite_members.invalid_email.app_error",
+  );
+});

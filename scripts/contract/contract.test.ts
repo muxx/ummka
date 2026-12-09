@@ -120,7 +120,10 @@ import {
 } from "./sidebar-corrections.ts";
 import { correctSinglePost } from "./single-post-correction.ts";
 import { readSource, snapshotSources } from "./sources.ts";
-import { correctTeamEmailInvite } from "./team-email-invite-correction.ts";
+import {
+  correctTeamEmailInvite,
+  correctTeamGuestInvite,
+} from "./team-email-invite-correction.ts";
 import {
   correctTeamIcon,
   correctTeamIconVersion,
@@ -1568,6 +1571,8 @@ test("retains the catalog operations, security and transitive models", () => {
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "InviteUsersToTeam")
       expected = correctTeamEmailInvite(source, read("teams-12.1.0.yaml"));
+    if (source.operationId === "InviteGuestsToTeam")
+      expected = correctTeamGuestInvite(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddTeamMembers") {
       expected = correctTeamMemberAddition(source, read("teams-12.1.0.yaml"));
       const body = at(actual, [
@@ -4504,6 +4509,11 @@ test("scopes special error handling to invitations, membership, own status mutat
       [
         "POST",
         "/api/v4/teams/{team_id}/invite/email",
+        "confirmMutationRefusal",
+      ],
+      [
+        "POST",
+        "/api/v4/teams/{team_id}/invite-guests/email",
         "confirmMutationRefusal",
       ],
       [

@@ -1,6 +1,7 @@
 import * as runtime from '../runtime.js';
 import { type AddTeamMemberRequest } from '../models/AddTeamMemberRequest.js';
 import { type EmailInviteWithError } from '../models/EmailInviteWithError.js';
+import { type InviteGuestsToTeamRequest } from '../models/InviteGuestsToTeamRequest.js';
 import { type InviteUsersToTeamRequest } from '../models/InviteUsersToTeamRequest.js';
 import { type StatusOK } from '../models/StatusOK.js';
 import { type Team } from '../models/Team.js';
@@ -39,6 +40,11 @@ export interface GetTeamMembersForUserRequest {
 }
 export interface GetTeamsForUserRequest {
     userId: string;
+}
+export interface InviteGuestsToTeamOperationRequest {
+    teamId: string;
+    graceful: boolean;
+    inviteGuestsToTeamRequest: InviteGuestsToTeamRequest;
 }
 export interface InviteUsersToTeamOperationRequest {
     teamId: string;
@@ -82,6 +88,9 @@ export declare class TeamsApi extends runtime.BaseAPI {
     getTeamsForUserRequestOpts(requestParameters: GetTeamsForUserRequest): Promise<runtime.RequestOpts>;
     getTeamsForUserRaw(requestParameters: GetTeamsForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<Team>>>;
     getTeamsForUser(requestParameters: GetTeamsForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<Team>>;
+    inviteGuestsToTeamRequestOpts(requestParameters: InviteGuestsToTeamOperationRequest): Promise<runtime.RequestOpts>;
+    inviteGuestsToTeamRaw(requestParameters: InviteGuestsToTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<EmailInviteWithError>>>;
+    inviteGuestsToTeam(requestParameters: InviteGuestsToTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<EmailInviteWithError>>;
     inviteUsersToTeamRequestOpts(requestParameters: InviteUsersToTeamOperationRequest): Promise<runtime.RequestOpts>;
     inviteUsersToTeamRaw(requestParameters: InviteUsersToTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<EmailInviteWithError>>>;
     inviteUsersToTeam(requestParameters: InviteUsersToTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<EmailInviteWithError>>;

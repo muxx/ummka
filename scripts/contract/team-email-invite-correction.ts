@@ -125,3 +125,64 @@ export const teamEmailInviteResult = {
     error: nullableReceiptField("AppError"),
   },
 };
+
+// Both handlers return EmailInviteWithError entries in graceful mode.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1532-L1618
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1783-L1884
+export function correctTeamGuestInvite(source: Fields, newer: Fields) {
+  const path = "/api/v4/teams/{team_id}/invite-guests/email";
+  const id = "InviteGuestsToTeam";
+  const reference = object(object(newer[path], path).post, id);
+  const result = structuredClone(source);
+  const body = object(result.requestBody, id);
+  const media = object(object(body.content, id)["application/json"], id);
+  const schema = object(media.schema, id);
+  const response = object(object(result.responses, id)["200"], id);
+  const responseMedia = object(
+    object(response.content, id)["application/json"],
+    id,
+  );
+  const fields = object(schema.properties, id);
+  const parameters = reference.parameters;
+  const strings = { type: "array", items: { type: "string" } };
+  if (
+    source.operationId !== id ||
+    reference.operationId !== id ||
+    !isDeepStrictEqual(source.requestBody, reference.requestBody) ||
+    !isDeepStrictEqual(source.responses, reference.responses) ||
+    !isDeepStrictEqual(schema.required, ["emails", "channels"]) ||
+    !Array.isArray(parameters) ||
+    !Array.isArray(result.parameters)
+  )
+    throw Error(
+      "Review the pinned InviteGuestsToTeam contract on both servers",
+    );
+  for (const name of ["emails", "channels"]) {
+    const field = object(fields[name], id);
+    if (
+      field.type !== strings.type ||
+      !isDeepStrictEqual(field.items, strings.items)
+    )
+      throw Error(`Review InviteGuestsToTeam ${name}`);
+    field.minItems = 1;
+  }
+  delete fields.message;
+  const graceful = parameters
+    .map((item) => object(item, id))
+    .find((item) => item.name === "graceful");
+  if (
+    graceful?.in !== "query" ||
+    !isDeepStrictEqual(graceful.schema, { type: "boolean" })
+  )
+    throw Error("Review the graceful guest invitation parameter");
+  result.parameters.push({
+    ...graceful,
+    required: true,
+    schema: { type: "boolean", enum: [true] },
+  });
+  responseMedia.schema = {
+    type: "array",
+    items: { $ref: "#/components/schemas/EmailInviteWithError" },
+  };
+  return result;
+}

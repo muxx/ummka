@@ -145,7 +145,10 @@ import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import { checkSyncedDrafts } from "./synced-drafts.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 import { checkTeamChannelSearch } from "./team-channel-search.ts";
-import { checkTeamEmailInvite } from "./team-email-invite.ts";
+import {
+  checkTeamEmailInvite,
+  checkTeamGuestInvite,
+} from "./team-email-invite.ts";
 import { checkTeamIcon } from "./team-icon.ts";
 import { checkTeamInviteLink } from "./team-invite-link.ts";
 import { checkTeamMemberAddition } from "./team-member-addition.ts";
@@ -2327,6 +2330,19 @@ await checkTeamEmailInvite(
   new Configuration({ basePath: base, accessToken: observerToken }),
   rolesFixtureTeam.id,
   token,
+  version,
+);
+const guestFixtureChannel = (
+  await new ChannelsApi(session).getChannelsForTeamForUser({
+    userId: "me",
+    teamId: rolesFixtureTeam.id,
+  })
+).find((candidate) => candidate.name === "town-square");
+assert.ok(guestFixtureChannel?.id);
+await checkTeamGuestInvite(
+  session,
+  rolesFixtureTeam.id,
+  guestFixtureChannel.id,
   version,
 );
 await checkTeamMemberAddition(
