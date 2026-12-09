@@ -1,0 +1,6 @@
+.team-profile-dialog .create-channel-status {
+  min-block-size: 2lh;
+}
+.team-profile-dialog textarea {
+  resize: none;
+}

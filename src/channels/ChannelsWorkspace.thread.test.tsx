@@ -820,7 +820,7 @@ function mount(
         vi.fn(),
       ),
     ),
-    teamChoice: { teams: [], select: vi.fn() },
+    teamChoice: { teams: [], select: vi.fn(), refresh: vi.fn() },
     sessionIssue: vi.fn(),
     exit: { cleanup: null, run: vi.fn() },
     policy: {

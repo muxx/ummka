@@ -111,7 +111,7 @@ function Window({
     {
       connection: account,
       team: originTeam,
-      teamChoice: { teams: membership, select: vi.fn() },
+      teamChoice: { teams: membership, select: vi.fn(), refresh: vi.fn() },
       online,
       sessionIssue: vi.fn(),
       policy: {
