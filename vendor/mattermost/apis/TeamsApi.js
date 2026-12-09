@@ -41,6 +41,37 @@ export class TeamsApi extends runtime.BaseAPI {
         const response = await this.addTeamMemberRaw(requestParameters, initOverrides);
         return await response.value();
     }
+    async getTeamRequestOpts(requestParameters) {
+        if (requestParameters['teamId'] == null) {
+            throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling getTeam().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/teams/{team_id}`;
+        urlPath = urlPath.replace('{team_id}', encodeURIComponent(String(requestParameters['teamId'])));
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async getTeamRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.getTeamRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => TeamFromJSON(jsonValue));
+    }
+    async getTeam(requestParameters, initOverrides) {
+        const response = await this.getTeamRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async getTeamByNameRequestOpts(requestParameters) {
         if (requestParameters['name'] == null) {
             throw new runtime.RequiredError('name', 'Required parameter "name" was null or undefined when calling getTeamByName().');
