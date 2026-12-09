@@ -13,6 +13,7 @@ import {
   connectInstallation,
   forgetInstallation,
   readInstallationSelection,
+  rememberInstallation,
   selectInstallation,
 } from "../../src/mattermost/installation-registry.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
@@ -89,6 +90,10 @@ export async function checkOpenChannelEvents(
           : ["begin", "unread", "flat", "emoji", "typing"];
       async function checkMode(mode: string, server: string) {
         await control(mode, server === base ? "" : "isolated-unread");
+        // The isolated unread scenario owns a separate signed account scope.
+        // Start its workspace directly, as for the emoji and typing scenarios.
+        const signedWorkspace =
+          server !== base || mode === "emoji" || mode === "typing";
         const host = document.createElement("div");
         host.style.cssText =
           "position:fixed;inset:0;background:white;z-index:10000";
@@ -171,7 +176,7 @@ export async function checkOpenChannelEvents(
           };
           flushSync(() =>
             root.render(
-              mode === "emoji" || mode === "typing" ? (
+              signedWorkspace ? (
                 <AccountTeamWindow
                   serverUrl={server}
                   userId={"b".repeat(26)}
@@ -207,7 +212,33 @@ export async function checkOpenChannelEvents(
                   ? "Message #Typing room…"
                   : "Message #Live room…",
             },
-            options,
+            {
+              ...options,
+              onTimeout: (error) => {
+                const conversation = host.querySelector(
+                  ".channels-conversation",
+                );
+                const snapshot = {
+                  mode,
+                  connected: Boolean(connection),
+                  online: navigator.onLine,
+                  visible: document.visibilityState,
+                  page: host
+                    .querySelector(".channels-panes")
+                    ?.getAttribute("data-page"),
+                  heading: conversation?.querySelector("h1")?.textContent,
+                  notice: conversation?.querySelector(
+                    ".workspace-composer-note, .workspace-notice",
+                  )?.textContent,
+                  editor: conversation
+                    ?.querySelector("textarea")
+                    ?.getAttribute("aria-label"),
+                };
+                return new Error(
+                  `${error.message.split("\n")[0]}: ${JSON.stringify(snapshot)}`,
+                );
+              },
+            },
           );
           await control("ready");
           if (mode === "typing") {
@@ -671,16 +702,13 @@ export async function checkOpenChannelEvents(
         // The unread fixture and flat fixture independently replace the entire server history.
         const server =
           mode === "unread" && !fullscreen ? base + "/unread" : base;
-        if (server !== base) await connectInstallation(server);
+        if (server !== base) await rememberInstallation(server);
         try {
           await androidFixtureStep(`open-channel-events-${mode}`, () =>
             checkMode(mode, server),
           );
         } finally {
-          if (server !== base) {
-            await forgetInstallation(server);
-            await selectInstallation(base);
-          }
+          if (server !== base) await forgetInstallation(server);
         }
       }
     });
