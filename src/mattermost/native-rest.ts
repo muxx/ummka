@@ -2983,7 +2983,7 @@ export async function openAccountRestConnection(
       );
     },
     readGuestInviteChannelPolicies(teamId: string, signal?: AbortSignal) {
-      return withAccountLifetime(
+      return runAccountRequest(
         (active) => readGuestInviteChannelPolicies(channels, teamId, active),
         signal,
       );
@@ -2993,7 +2993,7 @@ export async function openAccountRestConnection(
       name: string,
       signal?: AbortSignal,
     ) {
-      return withAccountLifetime(
+      return runAccountRequest(
         (active) => searchGuestInviteChannels(channels, teamId, name, active),
         signal,
       );
