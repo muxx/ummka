@@ -375,6 +375,26 @@ export function TeamInvitePeopleDialog({
         outcome === "refused" && mayHaveSent(prior) ? "retryRefused" : outcome,
       );
     }
+    function watchSession<Receipt extends { kind: string }>(
+      request: Promise<Receipt>,
+      requestSignal: AbortSignal,
+    ) {
+      return request.then(
+        (receipt) => {
+          if (receipt.kind === "unauthorized" && !account.lifetime.aborted)
+            sessionIssue("unauthorized");
+          return receipt;
+        },
+        (error: unknown) => {
+          if (!requestSignal.aborted) {
+            const issue = workspaceFailure(error, "network");
+            if (issue === "session" || issue === "unauthorized")
+              sessionIssue(issue);
+          }
+          throw error;
+        },
+      );
+    }
     for (const address of addresses) nextMail.set(address, "unconfirmed");
     setSubmitted(new Map([...submitted, ...recipients]));
     // Record the write before dispatch so leaving the team cannot replay it.
@@ -425,16 +445,21 @@ export function TeamInvitePeopleDialog({
         if (teamInvites.write === earlierWrite) teamInvites.write = undefined;
       } else {
         const write = recipients.size
-          ? account.addTeamMembers(
-              teamId,
-              [...recipients.keys()],
+          ? watchSession(
+              account.addTeamMembers(
+                teamId,
+                [...recipients.keys()],
+                account.lifetime,
+              ),
               account.lifetime,
             )
           : undefined;
         if (write) teamInvites.write = { recipients, receipt: write };
         const sendEmail = deliver
-          ? account
-              .inviteTeamEmails(teamId, addresses, signal)
+          ? watchSession(
+              account.inviteTeamEmails(teamId, addresses, signal),
+              signal,
+            )
               .then((result) => {
                 if (
                   result.kind === "disabled" &&
@@ -452,7 +477,6 @@ export function TeamInvitePeopleDialog({
                 ) {
                   for (const email of addresses) recordMail(email, "refused");
                 }
-                return result;
               })
               .finally(() => {
                 if (signal.aborted) return;
@@ -460,26 +484,11 @@ export function TeamInvitePeopleDialog({
                 setMailResults(new Map(nextMail));
               })
           : undefined;
-        const [membership, delivery] = await Promise.allSettled([
-          write,
-          sendEmail,
-        ]);
+        const [membership] = await Promise.allSettled([write, sendEmail]);
         signal.throwIfAborted();
         if (write) teamInvites.write = undefined;
-        for (const request of [membership, delivery]) {
-          if (request.status !== "rejected") continue;
-          const issue = workspaceFailure(request.reason, "network");
-          if (issue === "session" || issue === "unauthorized")
-            sessionIssue(issue);
-        }
-        if (
-          delivery.status === "fulfilled" &&
-          delivery.value?.kind === "unauthorized"
-        )
-          sessionIssue("unauthorized");
         const result =
           membership.status === "fulfilled" ? membership.value : undefined;
-        if (result?.kind === "unauthorized") sessionIssue("unauthorized");
         if (result?.kind === "results") {
           for (const [userId, outcome] of result.results) {
             if (outcome.kind === "unconfirmed") continue;

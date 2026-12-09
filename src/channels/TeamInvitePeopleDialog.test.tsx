@@ -44,6 +44,7 @@ function show() {
       vi.fn<WorkspaceConnection["readTeamInviteMemberships"]>(),
   };
   const report = vi.fn();
+  const sessionIssue = vi.fn();
   render(<button type="button">Team menu</button>);
   const opener = screen.getByRole<HTMLButtonElement>("button", {
     name: "Team menu",
@@ -52,6 +53,7 @@ function show() {
     account,
     lifetime,
     report,
+    sessionIssue,
     opener,
     open(team = teamId, showLink = false, mail = false) {
       let online = true;
@@ -73,7 +75,7 @@ function show() {
           opener={opener}
           close={() => view.unmount()}
           report={report}
-          sessionIssue={vi.fn()}
+          sessionIssue={sessionIssue}
         />
       );
       const view = render(picker());
@@ -962,6 +964,74 @@ test("announces the email receipt before and after closing during member additio
   );
   await act(async () => finishMember({ kind: "unconfirmed" }));
   expect(report).toHaveBeenCalledTimes(1);
+});
+
+test.each(["unauthorized", "session"] as const)(
+  "reports an email %s independently of a pending member request",
+  async (issue) => {
+    const { open, account, sessionIssue } = show();
+    let finishMember!: (result: { kind: "unconfirmed" }) => void;
+    account.addTeamMembers.mockReturnValueOnce(
+      new Promise((resolve) => (finishMember = resolve)),
+    );
+    if (issue === "unauthorized")
+      account.inviteTeamEmails.mockResolvedValueOnce({ kind: "unauthorized" });
+    else account.inviteTeamEmails.mockRejectedValueOnce("session_unavailable");
+    const dialog = open(teamId, false, true);
+    const search = dialog.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "anna" } });
+    fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+    fireEvent.change(search, { target: { value: "lin@example.test" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+    await dialog.findByText("Adding…");
+    expect(sessionIssue).toHaveBeenCalledExactlyOnceWith(issue);
+
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Invite people" })).toBeNull();
+    await act(async () => finishMember({ kind: "unconfirmed" }));
+    expect(sessionIssue).toHaveBeenCalledExactlyOnceWith(issue);
+  },
+);
+
+test("reports an unauthorized member request while email is still pending", async () => {
+  const { open, account, sessionIssue } = show();
+  let finishEmail!: (result: { kind: "unconfirmed" }) => void;
+  account.addTeamMembers.mockResolvedValueOnce({ kind: "unauthorized" });
+  account.inviteTeamEmails.mockReturnValueOnce(
+    new Promise((resolve) => (finishEmail = resolve)),
+  );
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "anna" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.change(search, { target: { value: "lin@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  await waitFor(() =>
+    expect(sessionIssue).toHaveBeenCalledExactlyOnceWith("unauthorized"),
+  );
+  expect(dialog.getByText("Sending…")).toBeTruthy();
+  await act(async () => finishEmail({ kind: "unconfirmed" }));
+  expect(sessionIssue).toHaveBeenCalledExactlyOnceWith("unauthorized");
+});
+
+test("switching teams does not report a cancelled email request as a session failure", async () => {
+  const { open, account, sessionIssue } = show();
+  let failEmail!: (reason: unknown) => void;
+  account.inviteTeamEmails.mockReturnValueOnce(
+    new Promise((_, reject) => (failEmail = reject)),
+  );
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "lin@example.test" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  dialog.unmount();
+  const switched = open(otherTeam, false, true);
+  await act(async () => failEmail("cancelled"));
+  expect(sessionIssue).not.toHaveBeenCalled();
+  expect(switched.getByRole("searchbox")).toBeTruthy();
 });
 
 test.each([true, false])(
