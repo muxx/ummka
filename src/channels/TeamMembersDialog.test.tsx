@@ -356,6 +356,55 @@ test("keeps removal independent of hidden roles and returns to the next roster r
   );
 });
 
+test.each([true, false])(
+  "focuses the refreshed neighbor when removing the final row of a page (%s)",
+  async (hasNext) => {
+    const { api, change } = management({ roles: false });
+    const { read, open } = show(false, api);
+    const profiles = Array.from({ length: 101 }, (_, index) => ({
+      profile: channelProfile({
+        id: String(index + 1).padStart(26, "u"),
+        username: `person${index + 1}`,
+        firstName: `Person ${index + 1}`,
+      }),
+      role: { kind: "hidden" } as const,
+    }));
+    read
+      .mockResolvedValueOnce({
+        members: profiles.slice(0, 100),
+        nextPage: hasNext ? 1 : null,
+      })
+      .mockResolvedValueOnce({
+        members: [
+          ...profiles.slice(0, 99),
+          ...(hasNext ? [profiles[100]] : []),
+        ],
+        nextPage: null,
+      });
+    const list = open();
+    const action = await list.findByRole("button", {
+      name: "Actions for Person 100",
+    });
+    action.focus();
+    fireEvent.click(action);
+    fireEvent.click(screen.getByRole("button", { name: "Remove from team" }));
+    const removal = within(
+      screen.getByRole("dialog", { name: "Remove from team?" }),
+    );
+    fireEvent.click(removal.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(list.queryByText("@person100")).toBeNull());
+    const expected = list
+      .getByText(hasNext ? "@person101" : "@person99")
+      .closest("li");
+    expect(document.activeElement).toBe(expected);
+    expect(read.mock.calls.map(([, query]) => query)).toEqual([
+      { kind: "page", page: 0 },
+      { kind: "page", page: 0 },
+    ]);
+    expect(change).toHaveBeenCalledOnce();
+  },
+);
+
 test("retries a failed roster refresh and keeps a hidden removal read-only across reopen", async () => {
   const { api, change, check } = management({ roles: false });
   const { read, open } = show(false, api);

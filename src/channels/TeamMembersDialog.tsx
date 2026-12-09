@@ -223,19 +223,10 @@ export function TeamMembersDialog({
     });
   }, [selection]);
 
-  function finish(
-    action?: TeamMemberAction,
-    message?: string,
-    removed = false,
-  ) {
+  function finish(action?: TeamMemberAction, message?: string) {
     if (!selection) return;
     const { member, origin } = selection;
-    const row = origin.closest("li");
-    restoreFocus.current = removed
-      ? ((row?.nextElementSibling as HTMLElement | null) ??
-        (row?.previousElementSibling as HTMLElement | null) ??
-        origin)
-      : origin;
+    restoreFocus.current = origin;
     setSelection(undefined);
     if (!action && !message) return;
     const id = memberId(member);
@@ -366,11 +357,10 @@ export function TeamMembersDialog({
                 ? { kind: "remove" }
                 : { kind: "role", admin: admin === true },
               removed ? memberText.removed : memberText.roleChanged,
-              removed,
             )
           }
           ineligible={() => finish(undefined, memberText.notApplied)}
-          departed={() => finish({ kind: "remove" }, memberText.departed, true)}
+          departed={() => finish({ kind: "remove" }, memberText.departed)}
           hiddenResult={() => finish(undefined, memberText.hidden)}
           recovery={{
             action: management.checks.get(selectedMember.profile.id),

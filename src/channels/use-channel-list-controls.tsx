@@ -2,7 +2,7 @@ import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
-  nearestChannelListItem,
+  channelListItemAfterRemoval,
   revealChannelListItem,
 } from "./ChannelListPosition.tsx";
 import {
@@ -115,7 +115,12 @@ export function useChannelListControls<Row>({
       }
       if (pending.removal) {
         const { ids, index } = pending.removal;
-        const neighbor = nearestChannelListItem(pane, ids, index);
+        const neighbor = channelListItemAfterRemoval(
+          pane,
+          ids,
+          index,
+          recoveredPrevious,
+        );
         if (neighbor) {
           neighbor.focus({ preventScroll: true });
           revealChannelListItem(pane, neighbor);
