@@ -314,7 +314,6 @@ type AccountOverlay =
       kind: "team-invite-people";
       opener: HTMLButtonElement;
       showLink: boolean;
-      showEmail: boolean;
     }
   | {
       kind:
@@ -6901,7 +6900,6 @@ export function ChannelsWorkspace({
                         kind: "team-invite-people",
                         opener: accountOverlay.opener,
                         showLink: canInvite,
-                        showEmail: canInviteByEmail,
                       }
                     : { kind: "team-invite", opener: accountOverlay.opener },
                 )
@@ -6988,7 +6986,6 @@ export function ChannelsWorkspace({
           allowed={canAddTeamMember}
           showLink={accountOverlay.showLink}
           linkAllowed={canInvite}
-          showEmail={accountOverlay.showEmail}
           emailAllowed={canInviteByEmail}
           online={online}
           opener={accountOverlay.opener}

@@ -83,11 +83,10 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.invite-people-dialog__link button,
-.invite-people-dialog__primary {
+.invite-people-dialog__link button {
   min-inline-size: 96px;
 }
-.invite-people-dialog__primary[data-email] {
+.invite-people-dialog__primary {
   min-inline-size: 112px;
 }
 .invite-people-dialog .recipient-picker__person bdi {
@@ -117,7 +116,7 @@
   min-height: 0;
   padding: 0;
 }
-.invite-people-dialog footer .invite-people-dialog__primary[data-email] {
+.invite-people-dialog footer .invite-people-dialog__primary {
   align-self: flex-end;
   margin-inline-start: auto;
 }

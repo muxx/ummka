@@ -569,6 +569,9 @@ function mount(
       vi.fn<Connection["readKnownConversationVisibility"]>(),
     readTeamMemberDirectory: vi.fn<Connection["readTeamMemberDirectory"]>(),
     readTeamInviteLink: vi.fn<Connection["readTeamInviteLink"]>(),
+    searchTeamMemberCandidates: vi
+      .fn<Connection["searchTeamMemberCandidates"]>()
+      .mockResolvedValue([]),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({
       profiles: Object.fromEntries(
@@ -1006,6 +1009,14 @@ function mount(
     },
     setOnline(next: boolean) {
       view.rerender(renderWorkspace(next));
+    },
+    setServerPolicy(server: TeamWorkspace["policy"]["server"]) {
+      view.rerender(
+        <ChannelsWorkspace
+          language="en"
+          workspace={{ ...workspace, policy: { ...workspace.policy, server } }}
+        />,
+      );
     },
   };
 }
@@ -3680,6 +3691,39 @@ test.each(["channel", "inbox"])(
     expect(workspace.querySelector("[data-drawer-open]")).toBeNull();
   },
 );
+
+test("the open team invite follows the confirmed email invitation setting", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["invite_user", "add_user_to_team"],
+  });
+  account.readTeamInviteLink.mockResolvedValue(
+    "https://chat.example.test/join",
+  );
+  account.setServerPolicy({ status: "loading", value: null });
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
+  const invite = await screen.findByRole("dialog", { name: "Invite people" });
+  const picker = within(invite);
+  const search = picker.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "lin@example.test" } });
+  expect(picker.queryByRole("checkbox", { name: /lin@example/ })).toBeNull();
+
+  account.setServerPolicy({
+    status: "ready",
+    value: workspaceServerPolicy({ EnableEmailInvitations: "true" }, {}),
+  });
+  const address = await picker.findByRole("checkbox", {
+    name: /lin@example.*Email invitation/,
+  });
+  expect(address).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "Invite people" })).toBe(invite);
+
+  account.setServerPolicy({
+    status: "ready",
+    value: workspaceServerPolicy({ EnableEmailInvitations: "false" }, {}),
+  });
+  expect(picker.queryByRole("checkbox", { name: /lin@example/ })).toBeNull();
+});
 
 test("the team menu gives a guest the signed roster and returns focus to the updated profile row", async () => {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(914);

@@ -118,7 +118,6 @@ export function TeamInvitePeopleDialog({
   allowed,
   showLink,
   linkAllowed,
-  showEmail = false,
   emailAllowed = false,
   online,
   opener,
@@ -134,7 +133,6 @@ export function TeamInvitePeopleDialog({
   allowed: boolean;
   showLink: boolean;
   linkAllowed: boolean;
-  showEmail?: boolean;
   emailAllowed?: boolean;
   online: boolean;
   opener: HTMLButtonElement;
@@ -186,7 +184,7 @@ export function TeamInvitePeopleDialog({
     : !online
       ? text.offline
       : null;
-  const canSend = showEmail && emailAllowed && allowed && !mailUnavailable;
+  const canSend = emailAllowed && allowed && !mailUnavailable;
   const typedEmail = canSend ? teamInviteEmail(query) : null;
   const emails = new Set([
     ...(typedEmail ? [typedEmail] : []),
@@ -552,13 +550,12 @@ export function TeamInvitePeopleDialog({
       type="button"
       className="form-action invite-people-dialog__primary"
       data-tone="primary"
-      data-email={showEmail || undefined}
       aria-disabled={addBlocked}
       aria-busy={working === "add" || undefined}
       onKeyDown={(event) => guardButtonActivation(event, addBlocked)}
       onClick={invite}
     >
-      {showEmail ? emailText.invite : text.add}
+      {emailAllowed ? emailText.invite : text.add}
     </button>
   );
   const status = (
@@ -694,10 +691,12 @@ export function TeamInvitePeopleDialog({
             ref={search}
             type="search"
             aria-label={text.search}
-            placeholder={showEmail ? emailText.placeholder : text.placeholder}
-            autoCapitalize={showEmail ? "none" : undefined}
-            autoComplete={showEmail ? "off" : undefined}
-            spellCheck={showEmail ? false : undefined}
+            placeholder={
+              emailAllowed ? emailText.placeholder : text.placeholder
+            }
+            autoCapitalize={emailAllowed ? "none" : undefined}
+            autoComplete={emailAllowed ? "off" : undefined}
+            spellCheck={emailAllowed ? false : undefined}
             value={query}
             readOnly={Boolean(working) || (!canAdd && !canSend)}
             onChange={(event) => setQuery(event.target.value)}
@@ -817,7 +816,7 @@ export function TeamInvitePeopleDialog({
               : !rows.size &&
                 !emails.size && (
                   <p className="invite-people-dialog__status" role="status">
-                    {showEmail ? emailText.prompt : text.prompt}
+                    {emailAllowed ? emailText.prompt : text.prompt}
                   </p>
                 ))}
         </div>

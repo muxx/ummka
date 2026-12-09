@@ -63,7 +63,6 @@ function show() {
           allowed
           showLink={showLink}
           linkAllowed={showLink}
-          showEmail={mail}
           emailAllowed={mail}
           online={online}
           opener={opener}
