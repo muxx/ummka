@@ -5,6 +5,7 @@ import {
   cancelBrowserSignIn,
   signInWithBrowser,
 } from "../mattermost/browser-sign-in";
+import { getDeviceLaunchContext } from "../mattermost/device-launch";
 import {
   type ResetPrompt,
   resolveHistoryReset,
@@ -37,6 +38,10 @@ export type SignedInPresentation = {
   serverUrl: string;
   userId: string;
   siteName: string;
+  restored?: Extract<
+    Awaited<ReturnType<typeof getDeviceLaunchContext>>,
+    { status: "ready" }
+  >;
 };
 type Text = (typeof sessionText)[EntryLanguage];
 export function explainSignInError(
@@ -140,7 +145,12 @@ export function SignInMethods({
   const [waiting, setWaiting] = useState<Provider | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [reset, setReset] = useState<ResetPrompt>();
-  const [superseded, setSuperseded] = useState<{ username: string | null }>();
+  const [superseded, setSuperseded] = useState<{
+    userId: string;
+    username: string | null;
+    warning: string;
+  }>();
+  const restoring = useRef<AbortController | null>(null);
   const [message, setMessage] = useState("");
   const [cancelled, setCancelled] = useState<{
     provider: Method;
@@ -175,6 +185,7 @@ export function SignInMethods({
   }, [delivery, waiting, reset, superseded]);
   useEffect(() => {
     function release() {
+      restoring.current?.abort();
       const request = operation.current;
       operation.current = null;
       if (request?.reset && !request.cancelling)
@@ -232,7 +243,12 @@ export function SignInMethods({
         });
       } else if (result.status === "superseded") {
         if (!result.revocation_confirmed) setMessage(labels.resetRevoke);
-        if (result.same_user) setSuperseded({ username: result.username });
+        if (result.user_id)
+          setSuperseded({
+            userId: result.user_id,
+            username: result.username,
+            warning: result.revocation_confirmed ? "" : labels.resetRevoke,
+          });
       } else if (
         result.status === "cancelled" &&
         !confirm &&
@@ -262,6 +278,44 @@ export function SignInMethods({
       } else {
         setMessage(detail);
       }
+    }
+  }
+
+  async function continueReset() {
+    if (!superseded || restoring.current) return;
+    const request = new AbortController();
+    restoring.current = request;
+    setCancelling(true);
+    try {
+      const current = await getDeviceLaunchContext();
+      if (request.signal.aborted) return;
+      if (
+        current.status === "ready" &&
+        current.serverUrl === profile.serverUrl &&
+        current.userId === superseded.userId
+      ) {
+        onAccountChanged({
+          serverUrl: current.serverUrl,
+          userId: current.userId,
+          siteName: profile.siteName.trim(),
+          restored: current,
+        });
+      } else {
+        setSuperseded(undefined);
+        setMessage(
+          [superseded.warning, labels.resetAccountChanged]
+            .filter(Boolean)
+            .join(" "),
+        );
+      }
+    } catch {
+      if (!request.signal.aborted)
+        setMessage(
+          [superseded.warning, labels.storage].filter(Boolean).join(" "),
+        );
+    } finally {
+      if (!request.signal.aborted) setCancelling(false);
+      restoring.current = null;
     }
   }
 
@@ -459,7 +513,7 @@ export function SignInMethods({
           warning={message}
           busy={cancelling}
           onDecide={decide}
-          onContinue={() => onAccountChanged()}
+          onContinue={() => void continueReset()}
         />
       </EntryWindow>
     );

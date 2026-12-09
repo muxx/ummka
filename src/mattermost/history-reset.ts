@@ -5,7 +5,7 @@ type Resolution =
   | { status: "signed_in"; user_id: string }
   | {
       status: "superseded";
-      same_user: boolean;
+      user_id: string | null;
       username: string | null;
       revocation_confirmed: boolean;
     }

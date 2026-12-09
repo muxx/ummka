@@ -99,7 +99,7 @@ pub(crate) enum Resolution {
         user_id: String,
     },
     Superseded {
-        same_user: bool,
+        user_id: Option<String>,
         username: Option<String>,
         revocation_confirmed: bool,
     },
@@ -274,7 +274,7 @@ impl NativeAuthentication {
         let revocation_confirmed = self.revoke(&grant).await == Revocation::Confirmed;
         match result {
             Ok(Some((same_user, username))) => Ok(Resolution::Superseded {
-                same_user,
+                user_id: same_user.then(|| grant.account.user_id().to_owned()),
                 username: username.filter(|_| same_user),
                 revocation_confirmed,
             }),
@@ -307,7 +307,7 @@ pub(crate) async fn resolve_history_reset<R: Runtime>(
                 pending.resolve(&sessions, false).await?;
                 return match selection {
                     Ok(_) => Ok(Resolution::Superseded {
-                        same_user: false,
+                        user_id: None,
                         username: None,
                         revocation_confirmed: true,
                     }),

@@ -13,6 +13,7 @@ import {
   cancelBrowserSignIn,
   signInWithBrowser,
 } from "../mattermost/browser-sign-in";
+import { getDeviceLaunchContext } from "../mattermost/device-launch";
 import { resolveHistoryReset } from "../mattermost/history-reset";
 import { selectStringFields } from "../mattermost/installation-profile";
 import {
@@ -37,6 +38,9 @@ vi.mock("../mattermost/history-reset", () => ({
   resolveHistoryReset: vi.fn(),
 }));
 const resolve = vi.mocked(resolveHistoryReset);
+vi.mock("../mattermost/device-launch", () => ({
+  getDeviceLaunchContext: vi.fn(),
+}));
 const signIn = vi.mocked(signInWithBrowser);
 const cancel = vi.mocked(cancelBrowserSignIn);
 const profile = {
@@ -46,6 +50,12 @@ const profile = {
   passwordIdentifiers: [],
   guestMagicLink: false,
   ssoProviders: ["gitlab" as const, "google" as const],
+};
+const restored = {
+  status: "ready" as const,
+  serverUrl: profile.serverUrl,
+  userId: "a".repeat(26),
+  installations: [profile.serverUrl],
 };
 const changed = vi.fn();
 function mount() {
@@ -61,6 +71,7 @@ function mount() {
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   resolve.mockReset();
+  vi.mocked(getDeviceLaunchContext).mockReset().mockResolvedValue(restored);
   signIn.mockReset();
   cancel.mockReset().mockResolvedValue(true);
   changed.mockReset();
@@ -503,7 +514,7 @@ test.each([true, false])(
   async (revoked) => {
     resolve.mockResolvedValue({
       status: "superseded",
-      same_user: true,
+      user_id: restored.userId,
       username: "anna.north",
       revocation_confirmed: revoked,
     });
@@ -522,14 +533,21 @@ test.each([true, false])(
     }
     expect(changed).not.toHaveBeenCalled();
     fireEvent.click(next);
-    expect(changed).toHaveBeenCalledExactlyOnceWith();
+    await waitFor(() =>
+      expect(changed).toHaveBeenCalledExactlyOnceWith({
+        userId: restored.userId,
+        serverUrl: profile.serverUrl,
+        siteName: profile.siteName,
+        restored,
+      }),
+    );
   },
 );
 
 test("can continue without a username when the server confirms only the account ID", async () => {
   resolve.mockResolvedValue({
     status: "superseded",
-    same_user: true,
+    user_id: restored.userId,
     username: null,
     revocation_confirmed: true,
   });
@@ -540,13 +558,43 @@ test("can continue without a username when the server confirms only the account 
   expect(next.getAttribute("aria-describedby")).toBeNull();
   expect(document.activeElement).toBe(next);
   fireEvent.click(next);
-  expect(changed).toHaveBeenCalledExactlyOnceWith();
+  await waitFor(() =>
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      userId: restored.userId,
+      serverUrl: profile.serverUrl,
+      siteName: profile.siteName,
+      restored,
+    }),
+  );
 });
 
+test.each([
+  { ...restored, userId: "b".repeat(26) },
+  { ...restored, serverUrl: "https://other.example.test" },
+])(
+  "Continue returns to sign-in if its saved identity changed",
+  async (current) => {
+    vi.mocked(getDeviceLaunchContext).mockResolvedValue(current);
+    resolve.mockResolvedValue({
+      status: "superseded",
+      user_id: restored.userId,
+      username: "anna",
+      revocation_confirmed: false,
+    });
+    await openReset();
+    fireEvent.click(screen.getByRole("button", { name: "Delete and sign in" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    const alert = await screen.findByText(/The selected account changed/);
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("temporary session");
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
 test("returns to sign-in methods with the logout warning for a different account", async () => {
   resolve.mockResolvedValue({
     status: "superseded",
-    same_user: false,
+    user_id: null,
     username: null,
     revocation_confirmed: false,
   });

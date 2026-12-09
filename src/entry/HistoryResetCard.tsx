@@ -73,6 +73,7 @@ export function HistoryResetCard({
           aria-describedby={warning ? warningId : undefined}
           ref={neutral}
           type="button"
+          aria-disabled={busy}
           onClick={onContinue}
         >
           {text.next}

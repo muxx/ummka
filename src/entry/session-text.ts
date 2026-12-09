@@ -15,6 +15,8 @@ export const sessionText = {
     storage: "Couldn’t read or save this device’s account data.",
     retry: "Try again",
     waiting: "Continue in your browser",
+    resetAccountChanged:
+      "The selected account changed. Check the server and choose a sign-in method.",
     resetVerify: "Couldn’t verify this sign-in with Mattermost. Sign in again.",
     resetLocked: "Unlock the system password store and sign in again.",
     resetStorage: "Couldn’t check your local history. Try signing in again.",
@@ -41,6 +43,8 @@ export const sessionText = {
       "Не удалось прочитать или сохранить данные аккаунта на устройстве.",
     retry: "Повторить",
     waiting: "Продолжите вход в браузере",
+    resetAccountChanged:
+      "Выбранный аккаунт изменился. Проверьте сервер и выберите способ входа.",
     resetVerify: "Не удалось проверить вход на сервере. Войдите снова.",
     resetLocked: "Разблокируйте системное хранилище паролей и войдите снова.",
     resetStorage:
