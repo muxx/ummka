@@ -116,31 +116,19 @@ export async function checkTeamEmailInvite(
 
     const acceptedBySmtp = "team-invite-smtp-accepted@example.test";
     const refusedBySmtp = "team-invite-smtp-refused@example.test";
-    const partial = await users.inviteUsersToTeamRaw({
-      ...request,
-      inviteUsersToTeamRequest: { emails: [acceptedBySmtp, refusedBySmtp] },
-    });
-    assert.equal(partial.raw.status, 200);
-    const uncertain = await partial.value();
-    assert.deepEqual(
-      uncertain.map(({ email, error }) => [
-        email,
-        error?.id,
-        error?.statusCode,
-      ]),
-      [
-        [
-          acceptedBySmtp,
-          "api.team.invite_members.unable_to_send_email.app_error",
-          500,
-        ],
-        [
-          refusedBySmtp,
-          "api.team.invite_members.unable_to_send_email.app_error",
-          500,
-        ],
-      ],
+    const uncertain = await inviteTeamEmails(
+      users,
+      teamId,
+      [acceptedBySmtp, refusedBySmtp],
+      signal,
     );
+    assert.deepEqual(uncertain, {
+      kind: "results",
+      results: new Map([
+        [acceptedBySmtp, "unconfirmed"],
+        [refusedBySmtp, "unconfirmed"],
+      ]),
+    });
     assert.deepEqual(await recipients(), [
       ...before,
       goodAddress,
