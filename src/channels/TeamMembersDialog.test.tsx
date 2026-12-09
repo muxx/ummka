@@ -311,6 +311,59 @@ test("changes a team role through a row action and returns to the same filtered 
   );
 });
 
+test("updates open member actions when the roster refresh changes eligibility", async () => {
+  const { api, change } = management();
+  const { read, open } = show(false, api);
+  const tom = {
+    profile: channelProfile({
+      id: "m".repeat(26),
+      username: "tom",
+      firstName: "Tom",
+    }),
+    role: member,
+  };
+  const refreshed = Promise.withResolvers<Awaited<ReturnType<typeof read>>>();
+  read
+    .mockResolvedValueOnce({
+      members: [{ profile: vera, role: member }, tom],
+      nextPage: null,
+    })
+    .mockReturnValueOnce(refreshed.promise);
+  const list = open();
+  fireEvent.click(
+    await list.findByRole("button", { name: "Actions for Vera" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Make team admin" }));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  fireEvent.click(list.getByRole("button", { name: "Actions for Tom" }));
+  const actions = within(screen.getByRole("dialog", { name: "Tom" }));
+  expect(
+    actions.queryByRole("button", { name: "Make team admin" }),
+  ).not.toBeNull();
+
+  refreshed.resolve({
+    members: [
+      { profile: vera, role: { ...member, schemeAdmin: true } },
+      { ...tom, systemAdmin: true },
+    ],
+    nextPage: null,
+  });
+
+  await waitFor(() =>
+    expect(
+      actions.queryByRole("button", { name: "Make team admin" }),
+    ).toBeNull(),
+  );
+  expect(
+    actions.queryByRole("button", { name: "Remove from team" }),
+  ).not.toBeNull();
+  expect(change).toHaveBeenCalledExactlyOnceWith(
+    { teamId, userId: vera.id },
+    { kind: "role", admin: true },
+    expect.any(AbortSignal),
+  );
+});
+
 test("keeps removal independent of hidden roles and returns to the next roster row", async () => {
   const { api, change } = management({ roles: false });
   const { read, open } = show(false, api);

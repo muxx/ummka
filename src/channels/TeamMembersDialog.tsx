@@ -86,6 +86,20 @@ type TeamManagement = {
   checks: Map<string, TeamMemberAction>;
 };
 
+function currentTeamProfile(
+  listed: Member["profile"],
+  authors: ReturnType<typeof authorsFor> | null,
+) {
+  const confirmed = authors?.confirmed(listed.id);
+  const listedAt = listed.updateAt ?? 0;
+  const confirmedAt = confirmed?.updateAt ?? 0;
+  return confirmed &&
+    (confirmedAt > listedAt ||
+      (confirmedAt === listedAt && authors?.deniedThrough(listed.id)))
+    ? confirmed
+    : listed;
+}
+
 function teamMemberActions(member: Member, management?: TeamManagement) {
   const available = management && member.profile.id !== management.viewer;
   return {
@@ -210,6 +224,27 @@ export function TeamMembersDialog({
     empty: { title: term ? text.noMatches : text.empty },
   });
   const denied = reading.state.status === "denied";
+  const selectedId = selection?.member.profile.id;
+  const rosterMember = rows.find((member) => member.profile.id === selectedId);
+  const selectedMember = rosterMember
+    ? {
+        ...rosterMember,
+        profile: currentTeamProfile(rosterMember.profile, authors),
+      }
+    : selection?.member;
+  const actions =
+    selectedMember &&
+    teamMemberActions(
+      selectedMember,
+      rosterMember && !denied ? management : undefined,
+    );
+  const recovery = selectedId ? management?.checks.get(selectedId) : undefined;
+  const disableSelection = !actions?.role && !actions?.remove && !recovery;
+  useLayoutEffect(() => {
+    if (!selection || !disableSelection) return;
+    restoreFocus.current = selection.origin;
+    setSelection(undefined);
+  }, [selection, disableSelection]);
   if (denied && query) setQuery("");
   useLayoutEffect(() => {
     if (pending.size && reading.state.status === "ready") setPending(new Set());
@@ -237,11 +272,6 @@ export function TeamMembersDialog({
     });
     if (message) setFeedback(message);
   }
-
-  const selectedMember = selection?.member;
-  const actions =
-    selectedMember &&
-    teamMemberActions(selectedMember, denied ? undefined : management);
 
   return (
     <>
@@ -363,7 +393,7 @@ export function TeamMembersDialog({
           departed={() => finish({ kind: "remove" }, memberText.departed)}
           hiddenResult={() => finish(undefined, memberText.hidden)}
           recovery={{
-            action: management.checks.get(selectedMember.profile.id),
+            action: recovery,
             status: memberText.hidden,
             remember(action) {
               const { id } = selectedMember.profile;
@@ -397,15 +427,7 @@ function TeamMemberRow({
 }) {
   const { profile: listed, role } = member;
   const authors = scope && authorsFor(scope.account);
-  const confirmed = authors?.confirmed(listed.id);
-  const listedAt = listed.updateAt ?? 0;
-  const confirmedAt = confirmed?.updateAt ?? 0;
-  const profile =
-    confirmed &&
-    (confirmedAt > listedAt ||
-      (confirmedAt === listedAt && authors?.deniedThrough(listed.id)))
-      ? confirmed
-      : listed;
+  const profile = currentTeamProfile(listed, authors);
   const text = teamMembersCopy[language];
   const button = useRef<HTMLButtonElement>(null);
   const actionButton = useRef<HTMLButtonElement>(null);
