@@ -18,7 +18,7 @@ impl Center {
                         None,
                         gio::DBusCallFlags::NO_AUTO_START,
                         -1,
-                        gio::Cancellable::NONE,
+                        Some(&self.probes),
                     )
                     .map_err(|_| "notification_service_unavailable")?;
                 Ok(reply
@@ -41,7 +41,13 @@ impl Center {
     }
 
     fn service_kind(&self, owner: &str) -> Result<Service> {
-        let info = self.call(owner, "GetServerInformation", None, "(ssss)")?;
+        let info = self.call(
+            owner,
+            "GetServerInformation",
+            None,
+            "(ssss)",
+            Some(&self.probes),
+        )?;
         let (name, vendor, _, _) = info
             .get::<(String, String, String, String)>()
             .ok_or("invalid_notification_reply")?;

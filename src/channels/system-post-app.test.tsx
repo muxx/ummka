@@ -313,6 +313,9 @@ test("cold root waits until the focused row enters the actual viewport; the next
     reply.id,
   ]);
 });
+const hasBackgroundAccounts =
+  targetPlatform === "darwin" || targetPlatform === "linux";
+
 test.each([false, true])(
   "cold link switches accounts and releases connections at the platform boundary (resolved before switch: %s)",
   async (beforeSwitch) => {
@@ -357,7 +360,7 @@ test.each([false, true])(
       expect(unused.close).not.toHaveBeenCalled();
       await act(async () => releaseOld.resolve());
     }
-    expect(unused.close).toHaveBeenCalledTimes(usesMacOSOverlay ? 0 : 1);
+    expect(unused.close).toHaveBeenCalledTimes(hasBackgroundAccounts ? 0 : 1);
     expect(unused.readJoinedTeams).not.toHaveBeenCalled();
     expect(unused.refreshJoinedTeams).not.toHaveBeenCalled();
     expect(unused.readChannelWindow).not.toHaveBeenCalled();
@@ -482,7 +485,7 @@ test.each(["ready peer", "signed-out peer", "old lookup failed"])(
     const open = vi.mocked(openAccountRestConnection);
     try {
       await lookupStarted.promise;
-      if (usesMacOSOverlay)
+      if (hasBackgroundAccounts)
         await waitFor(() =>
           expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser),
         );
@@ -526,15 +529,17 @@ test.each(["ready peer", "signed-out peer", "old lookup failed"])(
       await act(async () => releaseLookup.resolve());
     }
     expect(open.mock.calls.filter(([url]) => url === nested)).toEqual(
-      outcome === "signed-out peer" && !usesMacOSOverlay
+      outcome === "signed-out peer" && !hasBackgroundAccounts
         ? []
         : [[nested, otherUser]],
     );
     expect(open.mock.calls.filter(([url]) => url === base)).toEqual(
-      usesMacOSOverlay && outcome !== "old lookup failed" ? [[base, user]] : [],
+      hasBackgroundAccounts && outcome !== "old lookup failed"
+        ? [[base, user]]
+        : [],
     );
     expect(account.close).toHaveBeenCalledTimes(
-      usesMacOSOverlay && outcome === "signed-out peer" ? 1 : 0,
+      hasBackgroundAccounts && outcome === "signed-out peer" ? 1 : 0,
     );
   },
 );
@@ -593,14 +598,14 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
 
     expect(retired.readJoinedTeams).not.toHaveBeenCalled();
     const peerCalls =
-      changedServer && usesMacOSOverlay ? [[nested, otherUser]] : [];
+      changedServer && hasBackgroundAccounts ? [[nested, otherUser]] : [];
     expect(open.mock.calls).toEqual([
       ...peerCalls,
       [base, user],
       [latestServer, latestUser],
     ]);
     expect(retired.close).toHaveBeenCalledTimes(
-      changedServer && usesMacOSOverlay ? 0 : 1,
+      changedServer && hasBackgroundAccounts ? 0 : 1,
     );
     if (replacedAgain) {
       const notice = await screen.findByRole("complementary", {

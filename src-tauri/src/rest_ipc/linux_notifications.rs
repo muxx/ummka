@@ -11,7 +11,7 @@ use receipts::Receipts;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, ResourceId, Runtime, Webview};
 use tokio::sync::oneshot;
@@ -26,7 +26,8 @@ type Result<T> = std::result::Result<T, &'static str>;
 type Job = Box<dyn FnOnce(&mut Center) + Send>;
 struct Sender {
     jobs: mpsc::Sender<Job>,
-    accepting_posts: Arc<Mutex<bool>>,
+    probes: gio::Cancellable,
+    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 struct Card {
@@ -89,7 +90,7 @@ impl Card {
 }
 
 struct Center {
-    stopping: bool,
+    probes: gio::Cancellable,
     deliveries: Deliveries,
     receipts: Receipts,
     resources: PathBuf,
@@ -105,6 +106,7 @@ impl Center {
         method: &str,
         params: Option<&glib::Variant>,
         reply: &str,
+        cancel: Option<&gio::Cancellable>,
     ) -> Result<glib::Variant> {
         self.bus
             .call_sync(
@@ -116,7 +118,7 @@ impl Center {
                 Some(glib::VariantTy::new(reply).expect("static D-Bus type")),
                 gio::DBusCallFlags::NO_AUTO_START,
                 -1,
-                gio::Cancellable::NONE,
+                cancel,
             )
             .map_err(|_| "notification_service_unavailable")
     }
@@ -130,7 +132,7 @@ impl Center {
             Some(SERVICE),
             PATH,
             SERVICE,
-            gio::Cancellable::NONE,
+            Some(&self.probes),
         )
         .map_err(|_| "notification_service_unavailable")?;
         proxy
@@ -140,7 +142,7 @@ impl Center {
     }
 
     fn capabilities(&self, owner: &str) -> Result<Vec<String>> {
-        self.call(owner, "GetCapabilities", None, "(as)")?
+        self.call(owner, "GetCapabilities", None, "(as)", Some(&self.probes))?
             .get::<(Vec<String>,)>()
             .map(|(names,)| names)
             .ok_or("invalid_notification_reply")
@@ -189,7 +191,7 @@ impl Center {
         )
             .to_variant();
         let (id,) = self
-            .call(&owner, "Notify", Some(&params), "(u)")?
+            .call(&owner, "Notify", Some(&params), "(u)", None)?
             .get::<(u32,)>()
             .ok_or("invalid_notification_reply")?;
         if id == 0 {
@@ -412,7 +414,9 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
         .resource_dir()
         .expect("missing application resources");
     let application = app.config().identifier.clone();
-    std::thread::spawn(move || {
+    let probes = gio::Cancellable::new();
+    let worker_probes = probes.clone();
+    let worker = std::thread::spawn(move || {
         let receipts = crate::linux_profile::LinuxProfile::open(&application)
             .map_err(|_| "notification_profile_unavailable")
             .and_then(|profile| Receipts::open(&profile.root, bus_id(&bus)?));
@@ -421,48 +425,57 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
             return;
         };
         let mut center = Center {
-            stopping: false,
+            probes: worker_probes,
             deliveries,
             receipts,
             resources,
             bus,
             cards: BTreeMap::new(),
         };
-        if center.withdraw_pending().is_err() {
-            eprintln!("Could not withdraw all notifications from the previous process");
-        }
-        for job in receive {
-            job(&mut center);
-            if center.stopping {
-                break;
-            }
-        }
+        center.run(receive);
     });
     app.manage(Sender {
         jobs: send,
-        accepting_posts: Arc::new(Mutex::new(true)),
+        probes,
+        worker: Mutex::new(Some(worker)),
     });
 }
 
+impl Center {
+    fn run(&mut self, jobs: mpsc::Receiver<Job>) {
+        if self.withdraw_pending().is_err() {
+            eprintln!("Could not withdraw all notifications from the previous process");
+        }
+        for job in jobs {
+            if self.probes.is_cancelled() {
+                break;
+            }
+            job(self);
+        }
+        if self.withdraw_pending().is_err() {
+            eprintln!("Notification cleanup will resume on the next launch");
+        }
+    }
+}
+
+impl Sender {
+    fn shutdown(&self) {
+        let Some(worker) = self.worker.lock().unwrap().take() else {
+            return;
+        };
+        // Cancel reads, wake the receiver, and leave the one in-flight Notify
+        // uninterrupted until the worker has its ID and can withdraw it.
+        self.probes.cancel();
+        let _ = self.jobs.send(Box::new(|_| {}));
+        if worker.join().is_err() {
+            eprintln!("The notification worker stopped before cleanup completed");
+        }
+    }
+}
+
 pub(crate) fn shutdown(app: &AppHandle) {
-    let Some(sender) = app.try_state::<Sender>() else {
-        return;
-    };
-    // A post holds this guard through receipt persistence. Once acquired, every
-    // displayed card with a known ID can be recovered even if withdrawal stalls.
-    *sender.accepting_posts.lock().unwrap() = false;
-    let (done, finished) = mpsc::sync_channel(1);
-    if sender
-        .jobs
-        .send(Box::new(move |center| {
-            center.stopping = true;
-            let result = center.withdraw_pending();
-            let _ = done.send(result);
-        }))
-        .is_ok()
-        && !matches!(finished.recv_timeout(WITHDRAW_BUDGET), Ok(Ok(())))
-    {
-        eprintln!("Notification cleanup will resume on the next launch");
+    if let Some(sender) = app.try_state::<Sender>() {
+        sender.shutdown();
     }
 }
 
@@ -513,16 +526,7 @@ pub(crate) async fn post_linux_notification<R: Runtime>(
     notice: PostNotice,
 ) -> Result<bool> {
     let owner = signed_owner(&webview, rid)?;
-    let accepting = webview
-        .try_state::<Sender>()
-        .ok_or("notification_service_unavailable")?
-        .accepting_posts
-        .clone();
     with_center(webview.app_handle(), move |center| {
-        let accepting = accepting.lock().unwrap();
-        if !*accepting {
-            return Err("notification_service_unavailable");
-        }
         center.post(owner, notice)
     })
     .await
@@ -627,13 +631,82 @@ mod service_tests {
     }
 
     #[test]
+    #[ignore = "runs with a stalled capability probe on a private bus"]
+    fn quitting_cancels_the_probe_before_withdrawing_a_delivered_card() {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let bus_id = bus_id(&bus).unwrap();
+        let probes = gio::Cancellable::new();
+        let mut center = Center {
+            probes: probes.clone(),
+            receipts: Receipts::open(profile.path(), bus_id.clone()).unwrap(),
+            bus: bus.clone(),
+            cards: BTreeMap::new(),
+            resources: PathBuf::new(),
+            deliveries: Deliveries::default(),
+        };
+        let owner = center.server().unwrap();
+        let (jobs, receive) = mpsc::channel::<Job>();
+        let worker = std::thread::spawn(move || center.run(receive));
+        let queue = Sender {
+            jobs,
+            probes,
+            worker: Mutex::new(Some(worker)),
+        };
+        queue
+            .jobs
+            .send(Box::new(|center| {
+                let account =
+                    Account::new("https://north.example", "dddddddddddddddddddddddddd").unwrap();
+                assert!(center.post(account, notice()).unwrap());
+            }))
+            .unwrap();
+        queue
+            .jobs
+            .send(Box::new(|center| {
+                assert!(center.capabilities(&center.server().unwrap()).is_err());
+            }))
+            .unwrap();
+        let deadline = std::time::Instant::now() + WITHDRAW_BUDGET;
+        loop {
+            let info = bus
+                .call_sync(
+                    Some(&owner),
+                    PATH,
+                    SERVICE,
+                    "GetServerInformation",
+                    None,
+                    None,
+                    gio::DBusCallFlags::NO_AUTO_START,
+                    1000,
+                    gio::Cancellable::NONE,
+                )
+                .unwrap();
+            if info.child_get::<String>(0) == "Probe pending" {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "probe never reached the daemon"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let receipts = Receipts::open(profile.path(), bus_id).unwrap();
+        assert_eq!(receipts.pending().unwrap(), vec![(owner, 10)]);
+        let start = std::time::Instant::now();
+        queue.shutdown();
+        assert!(start.elapsed() < WITHDRAW_BUDGET);
+        assert!(receipts.pending().unwrap().is_empty());
+    }
+
+    #[test]
     #[ignore = "runs with the unresponsive withdrawal fixture on a private bus"]
     fn recovery_preserves_stalled_receipts_and_accepts_new_delivery() {
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
         let profile = tempfile::tempdir().unwrap();
         let bus_id = bus_id(&bus).unwrap();
         let mut center = Center {
-            stopping: false,
+            probes: gio::Cancellable::new(),
             receipts: Receipts::open(profile.path(), bus_id.clone()).unwrap(),
             bus,
             cards: BTreeMap::new(),
@@ -662,7 +735,7 @@ mod service_tests {
         let profile = tempfile::tempdir().unwrap();
         let receipts = Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap();
         let mut center = Center {
-            stopping: false,
+            probes: gio::Cancellable::new(),
             deliveries: Deliveries::default(),
             receipts,
             bus,

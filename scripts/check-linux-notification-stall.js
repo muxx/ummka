@@ -10,11 +10,33 @@ const xml = `<node><interface name="${name}">
   </method>
   <method name="CloseNotification"><arg type="u" direction="in"/></method>
 </interface></node>`;
+const stallProbe = ARGV[0] === "probe";
+let card = 0;
+let probing = false;
 const daemon = Gio.DBusExportedObject.wrapJSObject(xml, {
-  GetCapabilities: () => ["actions"],
-  GetServerInformation: () => ["Test service", "Ummka", "1", "1.2"],
-  Notify: () => 10,
-  CloseNotificationAsync() {},
+  GetCapabilitiesAsync(_args, invocation) {
+    if (stallProbe && card) {
+      probing = true;
+      return;
+    }
+    invocation.return_value(new GLib.Variant("(as)", [["actions"]]));
+  },
+  GetServerInformation: () => [
+    probing ? "Probe pending" : "Test service",
+    "Ummka",
+    "1",
+    "1.2",
+  ],
+  Notify() {
+    card = 10;
+    return card;
+  },
+  CloseNotificationAsync([id], invocation) {
+    if (!stallProbe) return;
+    if (id !== card) throw new Error("Unexpected card");
+    card = 0;
+    invocation.return_value(null);
+  },
 });
 Gio.bus_own_name(
   Gio.BusType.SESSION,
