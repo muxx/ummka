@@ -118,16 +118,36 @@ fn select_members(older: bool, inclusive: bool) -> String {
     )
 }
 
-fn edge(bound: Cursor, up: bool) -> Edge {
+fn edge(
+    tx: &Transaction,
+    channel: &str,
+    root: &str,
+    bound: Cursor,
+    up: bool,
+    observation: i64,
+) -> rusqlite::Result<Edge> {
     if bound == Cursor::first() || bound == Cursor::last() {
-        return Edge::End;
+        return Ok(Edge::End);
     }
     if bound.id == "~" {
-        return Edge::Time {
+        return Ok(Edge::Time {
             from_create_at: bound.create_at + i64::from(up),
-        };
+        });
     }
-    Edge::Remote { cursor: bound }
+    if posts::channel_post_revoked(tx, channel, &bound.id, Some(root))?
+        || read_access::known_hidden(tx, &bound.id)?
+        || read_access::document_cutoff(
+            tx,
+            channel,
+            &bound.id,
+            Some(root),
+            bound.create_at,
+            observation,
+        )?
+    {
+        return Ok(Edge::Restricted);
+    }
+    Ok(Edge::Remote { cursor: bound })
 }
 
 impl Query {
@@ -300,8 +320,8 @@ impl Query {
         } else {
             Some(origin.clone())
         };
-        let mut up = edge(w.lower, true);
-        let mut down = edge(w.upper, false);
+        let mut up = edge(tx, channel, root, w.lower, true, w.observation)?;
+        let mut down = edge(tx, channel, root, w.upper, false, w.observation)?;
         let mut replies = Vec::new();
         for (rows, more, side, older) in [
             (left, left_more, &mut up, true),

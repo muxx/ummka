@@ -2622,6 +2622,35 @@ fn destination_departure_closes_sibling_threads_and_cutoff_drops_unconfirmed_nei
             latest(&mut offline, E)?,
             Slice::Unavailable { .. }
         ));
+        if denied_team.is_none() {
+            let yes = offline.begin_cached_post_observation(E.into())?;
+            offline.observe_destination(yes, CHANNEL.into(), true, Some((team.into(), true)))?;
+            apply(&mut offline, &batch(E, &[(F, 130)], None))?;
+            let Slice::Ready { replies, .. } = latest(&mut offline, E)? else {
+                panic!("expected signed history after offline rejoin");
+            };
+            assert_eq!(replies.len(), 1);
+            let held = offline.begin_channel_load(CHANNEL)?;
+            let refusal = offline.begin_cached_post_observation(F.into())?;
+            offline.archive_cached_post(refusal)?;
+            let source = serde_json::from_value(serde_json::json!({
+                "kind":"thread","rootId":E,"page":{"collapsed":true,"direction":"down",
+                "cursor":{"id":F,"createAt":130},"limit":60,"next":null}
+            }))
+            .unwrap();
+            let mut fresh_page = page(source, &[(E, 100)]);
+            fresh_page.order.clear();
+            offline.commit_channel_window(held, &fresh_page)?;
+            let Slice::Ready {
+                replies,
+                up: Edge::Restricted,
+                ..
+            } = latest(&mut offline, E)?
+            else {
+                panic!("exposed a refused reply cursor");
+            };
+            assert!(replies.is_empty());
+        }
     }
     Ok(())
 }

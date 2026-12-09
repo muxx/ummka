@@ -2856,8 +2856,11 @@ export async function openAccountRestConnection(
                 signal,
               );
             } catch (cause) {
-              if (cause !== "unknown_connection" && cause !== "cancelled")
+              if (cause !== "unknown_connection" && cause !== "cancelled") {
+                if (error instanceof ResponseError)
+                  await releaseErrorBody(error);
                 throw cause;
+              }
             }
           }
           throw error;
@@ -3480,13 +3483,19 @@ export async function openAccountRestConnection(
         try {
           destination = await readPostDestination(posts, postId, signal);
         } catch (error) {
-          if (!retired)
-            await finishPointRead(
-              load,
-              postId,
-              !signal?.aborted && deniesPost(error) ? "unavailable" : null,
-              signal,
-            );
+          if (!retired) {
+            try {
+              await finishPointRead(
+                load,
+                postId,
+                !signal?.aborted && deniesPost(error) ? "unavailable" : null,
+                signal,
+              );
+            } catch (cause) {
+              if (error instanceof ResponseError) await releaseErrorBody(error);
+              throw cause;
+            }
+          }
           throw error;
         }
         const { channel, team } = destination;

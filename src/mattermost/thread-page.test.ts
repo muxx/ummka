@@ -649,3 +649,38 @@ test("a held SQLite receipt reaches the thread before a later permalink denial o
     await Promise.all([pageReader.close(), linkReader.close(), other.close()]);
   }
 });
+
+test("superseding a destination refusal releases its native response stream", async () => {
+  const cancel = vi.fn();
+  const response = new Response(new ReadableStream({ cancel }), {
+    status: 403,
+  });
+  vi.spyOn(PostsApi.prototype, "getPostInfo").mockRejectedValue(
+    new ResponseError(response),
+  );
+  vi.mocked(invoke).mockImplementation(async (op) => {
+    switch (op) {
+      case "open_rest_connection":
+      case "begin_cached_post_observation":
+        return 7;
+      case "finish_cached_post_observation":
+        return { kind: "superseded" };
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error("Unexpected native call " + op);
+    }
+  });
+  const reader = await openAccountRestConnection(
+    "https://destination.fixture.test",
+    "m".repeat(26),
+  );
+  try {
+    await expect(reader.readPostDestination(rootId)).rejects.toBeInstanceOf(
+      PostObservationSuperseded,
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally {
+    await reader.close();
+  }
+});

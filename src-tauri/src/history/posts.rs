@@ -1115,7 +1115,9 @@ impl AccountHistory {
                 proof.execute(params!["team",id,order,joined])?;
                 if !joined {super::directory::remove_departed_team(tx,id)?;}
             }
-            if !channel_joined {super::read_access::set_membership(tx,&channel,false)?;}
+            if !channel_joined || team.as_ref().is_none_or(|(_, joined)| *joined) {
+                super::read_access::set_membership(tx, &channel, channel_joined)?;
+            }
             if !channel_joined || team.is_some_and(|(_,joined)|!joined) {
                 Ok(CachedPostRead::Archived{channel_id:Some(channel)})
             } else {Ok(CachedPostRead::Uncached)}
