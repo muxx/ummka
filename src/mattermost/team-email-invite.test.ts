@@ -104,6 +104,8 @@ test.each([
   [403, "api.context.permissions.app_error", "refused"],
   [404, "app.team.get_by_invite_id.finding.app_error", "refused"],
   [404, "api.context.404.app_error", "unconfirmed"],
+  [413, "app.email.rate_limit_exceeded.app_error", "refused"],
+  [413, "app.job.save.app_error", "unconfirmed"],
   [500, "app.team.get_by_invite_id.finding.app_error", "unconfirmed"],
 ])(
   "distinguishes confirmed refusal from an uncertain send (%s, %s)",

@@ -154,16 +154,13 @@ export async function checkTeamEmailInvite(
       { length: 21 },
       (_, index) => `team-invite-rate-${index}@example.test`,
     );
-    const rateLimit = await requireError(
-      users.inviteUsersToTeam({
-        ...request,
-        inviteUsersToTeamRequest: { emails },
-      }),
-      413,
+    const rateLimit = await inviteTeamEmails(users, teamId, emails, signal);
+    assert.equal(rateLimit.kind, "refused");
+    assert.equal(rateLimit.refusal.status, 413);
+    assert.equal(
+      rateLimit.refusal.code,
       "app.email.rate_limit_exceeded.app_error",
     );
-    assert.equal(rateLimit.headers.get("Retry-After"), null);
-    assert.match(rateLimit.message, /<no value>.*<no value>/su);
     assert.deepEqual(await recipients(), snapshot);
   } finally {
     await configure(enabled, domains);

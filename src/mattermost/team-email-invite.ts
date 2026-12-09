@@ -76,7 +76,8 @@ export async function inviteTeamEmails(
       if (
         (status === 403 && code === "api.context.permissions.app_error") ||
         (status === 404 &&
-          code === "app.team.get_by_invite_id.finding.app_error")
+          code === "app.team.get_by_invite_id.finding.app_error") ||
+        (status === 413 && code === "app.email.rate_limit_exceeded.app_error")
       )
         return result;
       return { kind: "unconfirmed" } as const;
