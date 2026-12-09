@@ -4360,6 +4360,12 @@ export async function openAccountRestConnection(
         syncState({ kind: "finish", channelId, postId, revision }),
       forget: (channelId) => syncState({ kind: "forget", channelId }),
       retain: (channels) => syncState({ kind: "retain", channels }),
+      members: (channelId, collapsed, after) =>
+        syncState({ kind: "members", channelId, collapsed, after }),
+      checkpoint: (channelId, collapsed) =>
+        syncState({ kind: "checkpoint", channelId, collapsed }),
+      advance: (channelId, collapsed, expected, next) =>
+        syncState({ kind: "advance", channelId, collapsed, expected, next }),
     },
     {
       async catalog(signal) {
@@ -4459,6 +4465,15 @@ export async function openAccountRestConnection(
           await this.verifyPost(postId, signal);
         }
         return result;
+      },
+      async tail(channelId, collapsedThreads) {
+        const page = await api.readChannelWindow({
+          kind: "latest",
+          channelId,
+          collapsedThreads,
+          limit: 1,
+        });
+        return page?.posts[0]?.id;
       },
       async verifyPost(postId, signal) {
         try {

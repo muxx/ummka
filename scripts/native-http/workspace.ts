@@ -1481,6 +1481,36 @@ export async function respondToWorkspace(
     );
   }
   if (channelId) {
+    const since = url.searchParams.get("since");
+    if (since !== null) {
+      assert.match(since, /^[1-9][0-9]*$/u);
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        since,
+        skipFetchThreads: "true",
+        collapsedThreads: "false",
+        collapsedThreadsExtended: "false",
+      });
+      const snapshot = postList(
+        channelId,
+        member,
+        channelId === town
+          ? townMessage
+          : channelId === self
+            ? "Personal fixture message"
+            : "Design fixture message",
+      );
+      const entries = Object.entries(snapshot.posts).filter(
+        ([, post]) => post.update_at > Number(since),
+      );
+      return json(
+        {
+          ...snapshot,
+          order: entries.map(([id]) => id),
+          posts: Object.fromEntries(entries),
+        },
+        "account-channel-delta",
+      );
+    }
     if (systemLinks) {
       if (channelId === self) {
         latest(url);

@@ -1,6 +1,7 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { ChannelEventNotice } from "./account-channel-events.ts";
 import { accountPostReceipts } from "./channel-event-receipts.ts";
+import { historyPageSize } from "./channel-history-page.ts";
 import type {
   ChannelRefreshRequest,
   HistoryPageReceipt,
@@ -17,12 +18,26 @@ type Catalog = {
   threads: Map<string, ThreadHistoryAddress>;
 };
 type Work = HistoryPostAddress & { revision: string };
+type SavedMember = { id: string; createAt: number; rootId: string | null };
+type Boundary = { updated: number; ids: string[]; incomplete?: boolean };
 type Store = {
   queue(changes: HistoryPostAddress[]): Promise<string>;
   pending(except: string[]): Promise<Work[]>;
   finish(row: Work): Promise<unknown>;
   forget(channelId: string): Promise<unknown>;
   retain(channels: string[]): Promise<unknown>;
+  checkpoint(channelId: string, collapsed: boolean): Promise<Boundary | null>;
+  advance(
+    channelId: string,
+    collapsed: boolean,
+    expected: Boundary | null,
+    next: Boundary,
+  ): Promise<boolean>;
+  members(
+    channelId: string,
+    collapsed: boolean,
+    after: string,
+  ): Promise<SavedMember[]>;
 };
 type Owner = {
   catalog(signal: AbortSignal): Promise<Catalog>;
@@ -39,13 +54,16 @@ type Owner = {
     changes: HistoryPostAddress[],
     signal: AbortSignal,
   ): ReturnType<typeof applyPostEventHistory>;
+  tail(channelId: string, collapsed: boolean): Promise<string | undefined>;
   verifyPost(postId: string, signal: AbortSignal): Promise<void>;
   thread(
     address: ThreadHistoryAddress,
     refresh: boolean,
     verify?: boolean,
   ): Promise<void>;
-  cancel(test: (address: ThreadHistoryAddress) => boolean): void;
+  cancel(
+    test: (address: ThreadHistoryAddress, fromVisit: boolean) => boolean,
+  ): void;
 };
 
 export function accountHistorySync(
@@ -86,6 +104,127 @@ export function accountHistorySync(
           activeFills.delete(address.rootId);
       });
   }
+  async function refreshChannel(
+    channelId: string,
+    state: Catalog,
+    signal: AbortSignal,
+  ) {
+    const collapsedThreads = state.collapsed;
+    const scope = { channelId, collapsedThreads };
+    let boundary = await store.checkpoint(channelId, collapsedThreads);
+    const checkpoint = async (receipt: HistoryPageReceipt) => {
+      const updated = Math.max(receipt.updated, boundary?.updated ?? 0);
+      const ids = new Set(boundary?.updated === updated ? boundary.ids : []);
+      for (const row of receipt.changes)
+        if (row.version === updated) ids.add(row.id);
+      const next = { updated, ids: [...ids].sort() };
+      signal.throwIfAborted();
+      if (!(await store.advance(channelId, collapsedThreads, boundary, next)))
+        throw Error("History checkpoint changed during recovery");
+      return next;
+    };
+    if (!boundary?.updated) {
+      const first = await owner.page({ ...scope, kind: "latest" }, signal);
+      if (first.limited) {
+        signal.throwIfAborted();
+        const open = { updated: 0, ids: [], incomplete: true };
+        if (!(await store.advance(channelId, collapsedThreads, boundary, open)))
+          throw Error("History checkpoint changed during recovery");
+        return;
+      }
+      boundary = await checkpoint(first);
+    }
+    // A restart after a partially filled first window resumes its missing
+    // pages before the overlapping delta can confirm the channel checkpoint.
+    for (const address of state.threads.values()) {
+      if (address.channelId === channelId)
+        await activeFills.get(address.rootId);
+    }
+    const mark = boundary.updated;
+    if (!mark) return;
+    const tail = await owner.tail(channelId, collapsedThreads);
+    const delta = await owner.page(
+      {
+        channelId,
+        collapsedThreads: false,
+        skipFetchThreads: true,
+        kind: "since",
+        since: Math.max(1, mark - 1),
+      },
+      signal,
+    );
+    const known = new Set(boundary.ids);
+    const fresh = delta.changes.filter(
+      (row) =>
+        row.version > mark || (row.version === mark && !known.has(row.id)),
+    );
+    const expected = new Set(
+      fresh
+        .filter(
+          (row) =>
+            !row.deleted &&
+            row.createAt >= mark &&
+            (!collapsedThreads || row.id === row.rootId),
+        )
+        .map((row) => row.id),
+    );
+    const keepOpen = async () => {
+      if (boundary?.incomplete || !boundary) return;
+      const open = { ...boundary, incomplete: true };
+      signal.throwIfAborted();
+      if (!(await store.advance(channelId, collapsedThreads, boundary, open)))
+        throw Error("History checkpoint changed during recovery");
+      boundary = open;
+    };
+    if (delta.limited) await keepOpen();
+    if (delta.limited || expected.size) {
+      let page = await owner.page({ ...scope, kind: "latest" }, signal);
+      let previousTime = Infinity;
+      for (;;) {
+        for (const row of page.changes) expected.delete(row.id);
+        if (
+          page.limited ||
+          page.order.length < historyPageSize ||
+          (tail && page.order.includes(tail)) ||
+          page.oldest < mark
+        )
+          break;
+        // A channel cursor excludes all posts created in its millisecond.
+        // Pivot inside the page to include older, already known members.
+        const pivot = [...page.changes]
+          .reverse()
+          .find((row) => row.createAt > page.oldest);
+        if (!pivot || pivot.createAt >= previousTime) break;
+        previousTime = pivot.createAt;
+        page = await owner.page(
+          { ...scope, kind: "before", postId: pivot.id },
+          signal,
+        );
+      }
+    }
+    if (delta.limited) {
+      let after = "";
+      for (;;) {
+        const rows = await store.members(channelId, collapsedThreads, after);
+        if (!rows.length) break;
+        for (const row of rows) await owner.verifyPost(row.id, signal);
+        after = rows[rows.length - 1].id;
+      }
+      for (const address of state.threads.values())
+        if (address.channelId === channelId)
+          await owner.thread(address, false, true);
+      return;
+    }
+    for (const id of new Set(fresh.map((row) => row.rootId))) {
+      const address = state.threads.get(id);
+      if (address) await owner.thread(address, true);
+    }
+    if (expected.size) {
+      await keepOpen();
+      return;
+    }
+    await checkpoint(delta);
+  }
   async function drain(signal: AbortSignal) {
     while (requested) {
       requested = false;
@@ -106,13 +245,21 @@ export function accountHistorySync(
           }
         }
         owner.cancel(
-          (a) =>
-            catalog?.threads.has(a.rootId) === true &&
-            !state.threads.has(a.rootId),
+          (a, fromVisit) =>
+            a.collapsedThreads !== state.collapsed ||
+            (catalog?.channels.has(a.channelId) === true &&
+              !state.channels.has(a.channelId)) ||
+            (!fromVisit &&
+              catalog?.threads.has(a.rootId) === true &&
+              !state.threads.has(a.rootId)),
         );
         await store.retain([...state.channels.keys()]);
         receipts.retain(state.channels);
         signal.throwIfAborted();
+        // Reading the saved beginning is local for an already complete thread.
+        // On reconnect it also resumes a fill interrupted without a later event.
+        for (const a of state.threads.values())
+          prepare(a, Boolean(catalog && !catalog.threads.has(a.rootId)));
         catalog = state;
       }
       const state = catalog;
@@ -181,6 +328,18 @@ export function accountHistorySync(
           }
         }
       }
+      if (checking) {
+        for (const channelId of state.channels.keys()) {
+          try {
+            await refreshChannel(channelId, state, signal);
+          } catch (error) {
+            signal.throwIfAborted();
+            if (error instanceof ResponseError && error.response.status === 429)
+              throw error;
+            failure ??= { cause: error };
+          }
+        }
+      }
       if (failure) throw failure.cause;
     }
   }
@@ -224,7 +383,7 @@ export function accountHistorySync(
         if (requested && connection && !retry) wake();
       });
   }
-  function disconnect() {
+  function stopDrain() {
     clearTimeout(retry);
     retry = undefined;
     receipts.cancel(
@@ -232,6 +391,9 @@ export function accountHistorySync(
     );
     connection?.abort();
     connection = undefined;
+  }
+  function disconnect() {
+    stopDrain();
     owner.cancel(() => true);
   }
   lifetime.addEventListener("abort", disconnect, { once: true });
@@ -276,16 +438,17 @@ export function accountHistorySync(
         notice.kind === "threadModeChanged" ||
         notice.kind === "reconcile"
       ) {
-        if (
-          notice.kind === "ownChannelMembership" &&
-          notice.change === "left"
-        ) {
-          catalog?.channels.delete(notice.channelId);
-          owner.cancel((a) => a.channelId === notice.channelId);
-          await store.forget(notice.channelId);
-        }
         const online = Boolean(connection);
-        disconnect();
+        if (notice.kind === "ownChannelMembership") {
+          stopDrain();
+          if (notice.change === "left") {
+            catalog?.channels.delete(notice.channelId);
+            owner.cancel((a) => a.channelId === notice.channelId);
+            await store.forget(notice.channelId);
+          }
+        } else {
+          disconnect();
+        }
         recover = true;
         if (online && !lifetime.aborted) connection = new AbortController();
       } else if (notice.kind === "followedThreadsChanged") {
@@ -299,7 +462,9 @@ export function accountHistorySync(
         else {
           if (notice.change === "following" && !notice.following) {
             catalog?.threads.delete(notice.threadId);
-            owner.cancel((a) => a.rootId === notice.threadId);
+            owner.cancel(
+              (a, fromVisit) => !fromVisit && a.rootId === notice.threadId,
+            );
           }
           recover = true;
         }

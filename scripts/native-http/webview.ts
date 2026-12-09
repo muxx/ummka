@@ -20,6 +20,7 @@ import {
 } from "../webview-check/macos-fullscreen.ts";
 import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
+import { accountHistoryFixture } from "./account-history.ts";
 import {
   type AndroidForeground,
   type AndroidIme,
@@ -263,6 +264,7 @@ export function webviewServers(
   let systemRequestPending = false;
   const collectionWindow = collectionWindowFixture();
   const recipientWindow = recipientWindowFixture();
+  const accountHistory = accountHistoryFixture();
   const inboxWindow = threadInboxWindowFixture(
     () => swipeAndroid !== undefined,
     async () => {
@@ -1217,6 +1219,7 @@ export function webviewServers(
       return;
     }
     if (await eventWindow.handle(req, res, url)) return;
+    if (await accountHistory.handle(req, res, url)) return;
     if (await inboxWindow(req, res, url)) return;
     const rosterChannel = "r".repeat(26);
     const rosterUser = "n".repeat(26);

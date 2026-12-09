@@ -96,6 +96,23 @@ function fixture(initial: number | null = null) {
     pending,
   };
 }
+test("a cold account prepares its followed threads and channel head before the first visit", async () => {
+  const { sync, owner, store, lifetime, address, channelId } = fixture();
+  sync.online(true);
+  await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+  expect(owner.thread).toHaveBeenCalledExactlyOnceWith(address, false);
+  expect(owner.page.mock.calls.map(([q]) => q)).toEqual([
+    { channelId, collapsedThreads: true, kind: "latest" },
+    {
+      channelId,
+      collapsedThreads: false,
+      skipFetchThreads: true,
+      kind: "since",
+      since: 99,
+    },
+  ]);
+  lifetime.abort();
+});
 test("disconnected receipts survive until the channel and subscription catalog is confirmed", async () => {
   const { sync, owner, store, address, created, channelId, lifetime, pending } =
     fixture(150);
@@ -107,13 +124,52 @@ test("disconnected receipts survive until the channel and subscription catalog i
   await vi.waitFor(() => expect(pending.size).toBe(0));
   expect(owner.post).toHaveBeenCalledOnce();
   expect(owner.thread.mock.calls).toContainEqual([address, true]);
-  expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([]);
+  expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual(["since"]);
   await sync.notice({
     kind: "followedThreadsChanged",
     change: "updated",
     address: { channelId, threadId: address.rootId },
   });
-  await vi.waitFor(() => expect(owner.thread.mock.calls.length).toBe(2));
+  await vi.waitFor(() => expect(owner.thread.mock.calls.length).toBe(3));
+  lifetime.abort();
+});
+
+test("a saturated channel with a whole page at one timestamp retains an open checkpoint", async () => {
+  const { sync, owner, store, channelId, lifetime } = fixture(100);
+  const changes = Array.from({ length: 60 }, (_, n) => {
+    const id = String(n).padStart(26, "0");
+    return { id, rootId: id, version: 120, createAt: 120 };
+  });
+  const page = {
+    order: changes.map((r) => r.id),
+    changes,
+    oldest: 120,
+    updated: 120,
+    limited: false,
+  };
+  owner.page.mockImplementation(async (q) => {
+    if (q.kind === "since") return { ...page, limited: true };
+    if (q.kind === "latest") return page;
+    throw Error("A strict time cursor cannot verify the other posts at 120");
+  });
+  sync.online(true);
+  await vi.waitFor(() => expect(store.pending).toHaveBeenCalledOnce());
+  expect(store.advance).toHaveBeenCalledExactlyOnceWith(
+    channelId,
+    true,
+    { updated: 100, ids: [] },
+    { updated: 100, ids: [], incomplete: true },
+  );
+  sync.online(false);
+  sync.online(true);
+  await vi.waitFor(() => expect(store.pending).toHaveBeenCalledTimes(2));
+  expect(
+    owner.page.mock.calls.filter(([q]) => q.kind === "since").map(([q]) => q),
+  ).toEqual([
+    expect.objectContaining({ since: 99 }),
+    expect.objectContaining({ since: 99 }),
+  ]);
+  expect(store.advance).toHaveBeenCalledOnce();
   lifetime.abort();
 });
 
@@ -127,5 +183,147 @@ test("the open view receives the signed journal result for its actual event", as
   sync.online(true);
   await expect(result).resolves.toMatchObject({ result: { kind: "applied" } });
   expect(owner.post).toHaveBeenCalledOnce();
+  lifetime.abort();
+});
+
+test("reconnect joins the three pages containing 131 missed channel posts", async () => {
+  const { sync, owner, store, lifetime, channelId } = fixture(150);
+  const rows = Array.from({ length: 132 }, (_, i) => {
+    const id = String(i + 1).padStart(26, "0");
+    return { id, rootId: id, version: i + 150, createAt: i + 150 };
+  }).reverse();
+  const old = rows[rows.length - 1];
+  owner.tail.mockResolvedValue(old.id);
+  owner.page.mockImplementation(async (q) => {
+    let changes = rows;
+    if (q.kind === "latest") changes = rows.slice(0, 60);
+    if (q.kind === "before") {
+      const cursor = rows.find((row) => row.id === q.postId);
+      if (!cursor) throw Error("Unknown channel cursor");
+      changes = rows
+        .filter((row) => row.createAt < cursor.createAt)
+        .slice(0, 60);
+    }
+    return {
+      order: changes.map((r) => r.id),
+      changes,
+      oldest: changes[changes.length - 1].createAt,
+      updated: changes[0].version,
+      limited: false,
+    };
+  });
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalled());
+  expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([
+    "since",
+    "latest",
+    "before",
+    "before",
+  ]);
+  expect(store.advance).toHaveBeenCalledExactlyOnceWith(
+    channelId,
+    true,
+    { updated: 150, ids: [] },
+    { updated: 281, ids: [rows[0].id] },
+  );
+  lifetime.abort();
+});
+
+test("62 changes at the same millisecond keep the old mark until every live ID is accounted for", async () => {
+  const { sync, owner, store, lifetime, channelId } = fixture(100);
+  const changes = Array.from({ length: 62 }, (_, index) => {
+    const id = String(index + 1).padStart(26, "0");
+    return { id, rootId: id, version: 120, createAt: 120 };
+  });
+  let removed = false;
+  owner.page.mockImplementation(async (query) => {
+    let rows = changes.slice(0, 60);
+    if (query.kind === "since") {
+      rows = changes.map((row, index) =>
+        removed && index >= 60 ? { ...row, version: 125, deleted: true } : row,
+      );
+    } else if (query.kind !== "latest")
+      throw Error("A strict time cursor cannot cross this page");
+    return {
+      order: rows.map((r) => r.id),
+      changes: rows,
+      oldest: 120,
+      updated: Math.max(...rows.map((r) => r.version)),
+      limited: false,
+    };
+  });
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledOnce());
+  const open = { updated: 100, ids: [], incomplete: true };
+  expect(store.advance).toHaveBeenLastCalledWith(
+    channelId,
+    true,
+    { updated: 100, ids: [] },
+    open,
+  );
+  sync.online(false);
+  removed = true;
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledTimes(2));
+  expect(store.advance).toHaveBeenLastCalledWith(channelId, true, open, {
+    updated: 125,
+    ids: changes.slice(60).map((r) => r.id),
+  });
+  lifetime.abort();
+});
+
+test("returning online resumes a partially filled followed thread without a new event", async () => {
+  const { sync, owner, store, lifetime, address } = fixture(100);
+  let stop!: (error: Error) => void;
+  owner.thread.mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        stop = reject;
+      }),
+  );
+  owner.cancel.mockImplementation(() =>
+    stop?.(new DOMException("Offline", "AbortError")),
+  );
+  sync.online(true);
+  await vi.waitFor(() => expect(store.checkpoint).toHaveBeenCalledOnce());
+  sync.online(false);
+  await Promise.resolve();
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(owner.thread.mock.calls).toEqual([
+      [address, false],
+      [address, false],
+    ]),
+  );
+  lifetime.abort();
+});
+
+test("an unfollow notice removes only the background reason for its root", async () => {
+  const { sync, owner, address, lifetime } = fixture();
+  await sync.notice({
+    kind: "followedThreadsChanged",
+    change: "following",
+    threadId: address.rootId,
+    following: false,
+  });
+  const predicate = owner.cancel.mock.calls[0][0];
+  expect(predicate(address, false)).toBe(true);
+  expect(predicate(address, true)).toBe(false);
+  expect(predicate({ ...address, rootId: "another" }, false)).toBe(false);
+  lifetime.abort();
+});
+
+test("leaving a channel stops its visited threads and preserves a visit elsewhere", async () => {
+  const { sync, owner, store, address, lifetime } = fixture();
+  await sync.notice({
+    kind: "ownChannelMembership",
+    change: "left",
+    channelId: address.channelId,
+  });
+  expect(store.forget).toHaveBeenCalledWith(address.channelId);
+  expect(owner.cancel).toHaveBeenCalledOnce();
+  const predicate = owner.cancel.mock.calls[0][0];
+  expect(predicate(address, true)).toBe(true);
+  expect(predicate({ ...address, channelId: "another" }, true)).toBe(false);
   lifetime.abort();
 });
