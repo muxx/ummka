@@ -2509,6 +2509,7 @@ fn stored_thread_reader_checks_scope_order_and_access_after_reopening() -> Resul
 #[test]
 fn destination_departure_closes_sibling_threads_and_cutoff_drops_unconfirmed_neighbors()
 -> Result<(), HistoryError> {
+    use crate::history::CachedPostRead;
     use crate::history::thread_windows::read::{Edge, Query, Slice};
     let owner = account(URL, ALICE);
     let team = "tttttttttttttttttttttttttt";
@@ -2541,6 +2542,19 @@ fn destination_departure_closes_sibling_threads_and_cutoff_drops_unconfirmed_nei
         };
         apply(&mut view, &batch(A, &[(D, 130), (C, 120), (B, 110)], None))?;
         apply(&mut view, &batch(E, &[], None))?;
+        let q:Query=serde_json::from_value(serde_json::json!({"teamId":team,"channelId":CHANNEL,"rootId":A,"collapsedThreads":true,"position":{"kind":"unread","lastViewedAt":115},"limit":1})).unwrap();
+        let Slice::Ready {
+            up: Edge::Local { cursor },
+            ..
+        } = q.read(&mut view)?
+        else {
+            panic!("missing older local edge")
+        };
+        let q:Query=serde_json::from_value(serde_json::json!({"teamId":team,"channelId":CHANNEL,"rootId":A,"collapsedThreads":true,"position":{"kind":"before","cursor":cursor},"limit":1})).unwrap();
+        let Slice::Ready { replies, .. } = q.read(&mut view)? else {
+            panic!("invalid older cursor")
+        };
+        assert_eq!(replies[0].id, B);
         let mut denied = page(
             WindowSource::Thread {
                 root_id: A.into(),
@@ -2564,8 +2578,44 @@ fn destination_departure_closes_sibling_threads_and_cutoff_drops_unconfirmed_nei
             [D]
         );
         assert!(matches!(latest(&mut view, E)?, Slice::Ready { .. }));
+        let slow = view.begin_cached_post_observation(A.into())?;
+        let newer = view.begin_cached_post_observation(E.into())?;
+        view.observe_destination(newer, CHANNEL.into(), true, Some((team.into(), true)))?;
+        assert!(matches!(
+            view.observe_destination(
+                slow,
+                CHANNEL.into(),
+                denied_team.is_some(),
+                denied_team.map(|t| (t.into(), false))
+            )?,
+            CachedPostRead::Superseded
+        ));
+        assert!(matches!(latest(&mut view, E)?, Slice::Ready { .. }));
+        let held = view.begin_channel_load(CHANNEL)?;
         let point = view.begin_cached_post_observation(A.into())?;
-        view.deny_destination(point, CHANNEL.into(), denied_team.map(str::to_owned))?;
+        view.observe_destination(
+            point,
+            CHANNEL.into(),
+            denied_team.is_some(),
+            denied_team.map(|t| (t.to_owned(), false)),
+        )?;
+        if denied_team.is_some() {
+            view.commit_channel_window(held, &batch(E, &[(F, 110), (B, 105)], None))?;
+            view.write(|tx| {
+                tx.execute("INSERT INTO joined_team(position,team_id,name,display_name) VALUES(0,?1,'dev','Dev')",[team])?;
+                Ok(())
+            })?;
+            let fresh=serde_json::from_value(serde_json::json!({"kind":"thread","rootId":E,"page":{"collapsed":true,"direction":"down","cursor":{"id":F,"createAt":110},"limit":60,"next":null}})).unwrap();
+            let mut fresh_page = page(fresh, &[(E, 100)]);
+            fresh_page.order.clear();
+            apply(&mut view, &fresh_page)?;
+            let Slice::Ready { replies, .. } = latest(&mut view, E)? else {
+                panic!("expected a fresh window")
+            };
+            assert!(replies.is_empty());
+            let left = view.begin_cached_post_observation(A.into())?;
+            view.observe_destination(left, CHANNEL.into(), true, Some((team.into(), false)))?;
+        }
         drop(view);
         let mut offline = AccountHistory::open(dir.path(), &owner)?;
         assert!(matches!(

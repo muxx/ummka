@@ -1078,17 +1078,18 @@ impl AccountHistory {
         })
     }
 
-    pub(crate) fn deny_destination(
+    pub(crate) fn observe_destination(
         &mut self,
         ticket: CachedPostObservation,
         channel: String,
-        team: Option<String>,
+        channel_joined: bool,
+        team: Option<(String, bool)>,
     ) -> Result<CachedPostRead, HistoryError> {
         if ticket.owner != self.owner {
             return Err(HistoryError::StaleOwner);
         }
         if !is_mattermost_id(&channel)
-            || team.as_deref().is_some_and(|id| !is_mattermost_id(id))
+            || team.as_ref().is_some_and(|(id, _)| !is_mattermost_id(id))
             || ticket
                 .channel_revision
                 .as_ref()
@@ -1098,19 +1099,26 @@ impl AccountHistory {
         }
         self.write(|tx| {
             let order=ticket.observation_order;
-            if last_channel_invalidation(tx,&channel)?.is_some_and(|newer| newer>order) ||
+            let newer=|scope:&str,id:&str,joined:bool| tx.prepare_cached("SELECT 1 FROM history_destination_proof WHERE scope=?1 AND id=?2 AND observation>?3 AND joined<>?4")?.exists(params![scope,id,order,joined]);
+            if newer("channel",&channel,channel_joined)? || last_channel_invalidation(tx,&channel)?.is_some_and(|v|v>order) ||
                 tx.prepare_cached("SELECT 1 FROM channel_team_observation WHERE channel_id=?1 AND observation>?2")?.exists(params![channel,order])? {
                 return Ok(CachedPostRead::Superseded);
             }
-            if let Some(team)=team {
-                if tx.prepare_cached("SELECT 1 FROM history_roster_observation WHERE observation>?1")?.exists([order])? {
-                    return Ok(CachedPostRead::Superseded);
-                }
-                super::directory::remove_departed_team(tx,&team)?;
-            } else {
-                super::read_access::set_membership(tx,&channel,false)?;
+            if let Some((id,joined))=&team && (newer("team",id,*joined)? ||
+                tx.prepare_cached("SELECT 1 FROM history_roster_observation WHERE observation>?1 UNION ALL SELECT 1 FROM permalink_team_departure WHERE team_id=?2 AND observation>?1")?.exists(params![order,id])?) {
+                return Ok(CachedPostRead::Superseded);
             }
-            Ok(CachedPostRead::Archived{channel_id:Some(channel)})
+            let mut proof=tx.prepare_cached("INSERT INTO history_destination_proof(scope,id,observation,joined) VALUES(?1,?2,?3,?4)
+                ON CONFLICT(scope,id) DO UPDATE SET observation=excluded.observation,joined=excluded.joined WHERE excluded.observation>history_destination_proof.observation")?;
+            proof.execute(params!["channel",channel,order,channel_joined])?;
+            if let Some((id,joined))=&team {
+                proof.execute(params!["team",id,order,joined])?;
+                if !joined {super::directory::remove_departed_team(tx,id)?;}
+            }
+            if !channel_joined {super::read_access::set_membership(tx,&channel,false)?;}
+            if !channel_joined || team.is_some_and(|(_,joined)|!joined) {
+                Ok(CachedPostRead::Archived{channel_id:Some(channel)})
+            } else {Ok(CachedPostRead::Uncached)}
         })
     }
 

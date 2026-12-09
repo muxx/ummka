@@ -1589,7 +1589,11 @@ export async function openAccountRestConnection(
     postId: string,
     denial: "body" | "unavailable" | null,
     signal?: AbortSignal,
-    departure?: { channelId: string; teamId?: string },
+    destination?: {
+      channelId: string;
+      channelJoined: boolean;
+      team?: [string, boolean];
+    },
   ) {
     await historyChanges.publishAfterCommit(async () => {
       const result = await invoke<
@@ -1599,10 +1603,10 @@ export async function openAccountRestConnection(
       >("finish_cached_post_observation", {
         rid,
         load,
-        observation: denial && !departure ? "archived" : null,
-        ...(departure && { departure }),
+        observation: denial && !destination ? "archived" : null,
+        ...(destination && { destination }),
       });
-      if (denial && result?.kind === "superseded")
+      if ((denial || destination) && result?.kind === "superseded")
         throw new PostObservationSuperseded();
       if (denial && result?.kind === "archived" && result.channelId)
         historyChanges.notifyAccess(result.channelId, signal, {
@@ -2639,8 +2643,11 @@ export async function openAccountRestConnection(
               if (
                 result.kind === "superseded" ||
                 !result.archived?.includes(rootId)
-              )
+              ) {
+                if (error instanceof ResponseError)
+                  await error.response.body?.cancel().catch(() => {});
                 throw new PostObservationSuperseded();
+              }
               historyChanges.notifyAccess(channelId, signal, {
                 kind: "unavailable",
                 postId: rootId,
@@ -3482,24 +3489,22 @@ export async function openAccountRestConnection(
             );
           throw error;
         }
-        const leftTeam = destination.team?.joined === false;
-        const departure =
-          leftTeam || !destination.channel.joined
-            ? {
-                channelId: destination.channel.id,
-                ...(leftTeam && { teamId: destination.team!.id }),
-              }
-            : undefined;
+        const { channel, team } = destination;
+        const left = !channel.joined || team?.joined === false;
         await finishPointRead(
           load,
           postId,
-          departure ? "unavailable" : null,
+          left ? "unavailable" : null,
           signal,
-          departure,
+          {
+            channelId: channel.id,
+            channelJoined: channel.joined,
+            ...(team && { team: [team.id, team.joined] as [string, boolean] }),
+          },
         );
-        if (departure) {
-          historyChanges.sourceChanged(departure.channelId, { kind: "left" });
-          if (departure.teamId) {
+        if (left) {
+          historyChanges.sourceChanged(channel.id, { kind: "left" });
+          if (team && !team.joined) {
             const roster = await readJoinedTeams();
             if (roster)
               historyChanges.reconcileSources({

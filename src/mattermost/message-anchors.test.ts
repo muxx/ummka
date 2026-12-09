@@ -287,6 +287,29 @@ test("signed point refusals hide the target and distinguish archived content", a
   }
 });
 
+test("a superseded thread refusal releases its native response stream", async () => {
+  const account = await open();
+  const cancel = vi.fn();
+  const error = new ResponseError(
+    new Response(new ReadableStream({ cancel }), { status: 403 }),
+  );
+  vi.spyOn(PostsApi.prototype, "getPostThread").mockRejectedValueOnce(error);
+  vi.mocked(invoke).mockImplementation(async (op) => {
+    if (op === "begin_channel_history_load") return 13;
+    if (op === "store_channel_history_changes") return { kind: "superseded" };
+    throw Error("Unexpected native command");
+  });
+  await expect(
+    account.readThreadPage({
+      channelId,
+      rootId: postId,
+      collapsedThreads: true,
+      direction: "up",
+    }),
+  ).rejects.toThrow();
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
 test("a deleted post retains its address without exposing the former content", async () => {
   const account = await open();
   vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValueOnce({

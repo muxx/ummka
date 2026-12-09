@@ -290,6 +290,16 @@ impl Query {
                 reason: Denial::Root,
             });
         };
+        // A one-row unread slice can allocate every slot to the right of the
+        // synthetic time key. Continue before its first visible member.
+        let older_origin = if origin.id == "~" {
+            right
+                .first()
+                .filter(|key| bodies.contains_key(&key.id))
+                .cloned()
+        } else {
+            Some(origin.clone())
+        };
         let mut up = edge(w.lower, true);
         let mut down = edge(w.upper, false);
         let mut replies = Vec::new();
@@ -310,8 +320,15 @@ impl Query {
             if blocked {
                 *side = Edge::Restricted
             } else if more || (older && !before) || (!older && !after && origin != Cursor::last()) {
-                *side = Edge::Local {
-                    cursor: last.unwrap_or_else(|| origin.clone()),
+                *side = match last.or_else(|| {
+                    if older {
+                        older_origin.clone()
+                    } else {
+                        Some(origin.clone())
+                    }
+                }) {
+                    Some(cursor) => Edge::Local { cursor },
+                    None => Edge::Restricted,
                 };
             }
             if older {

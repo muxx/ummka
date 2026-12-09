@@ -193,6 +193,24 @@ pub(super) fn record(
             return Ok(());
         }
     }
+    // A held page cannot establish an interval after a shared team departure.
+    // The source team may become known only later, before a fresh page merges.
+    let departure: Option<i64> = tx.query_row(
+        "SELECT max(d.observation) FROM permalink_team_departure d
+        WHERE d.team_id IN (SELECT team_id FROM channel_team_observation WHERE channel_id=?1
+        UNION SELECT team_id FROM sidebar_channel WHERE channel_id=?1)",
+        [channel],
+        |r| r.get(0),
+    )?;
+    if let Some(stamp) = departure {
+        tx.execute(
+            "DELETE FROM thread_window WHERE channel_id=?1 AND root_id=?2 AND observation<=?3",
+            params![channel, root, stamp],
+        )?;
+        if observation <= stamp {
+            return Ok(());
+        }
+    }
     let (page_lo, page_hi) = bounds.interval();
     let mut lower = page_lo.clone();
     let mut upper = page_hi.clone();
@@ -326,8 +344,9 @@ pub(super) fn record(
         tx.execute(
             "INSERT OR IGNORE INTO thread_window_member(window_id,post_id,created)
             SELECT ?1,p.id,p.create_at FROM history_visible_post p WHERE p.id=?2 AND p.create_at=?3
-            AND p.channel_id=?4 AND p.root_id=?5",
-            params![window, cursor.id, cursor.create_at, channel, root],
+            AND p.channel_id=?4 AND p.root_id=?5 AND (?6 IS NULL OR EXISTS(
+                SELECT 1 FROM signed_post_access proof WHERE proof.post_id=p.id AND proof.observation>?6))",
+            params![window, cursor.id, cursor.create_at, channel, root, departure],
         )?;
     }
     Ok(())
