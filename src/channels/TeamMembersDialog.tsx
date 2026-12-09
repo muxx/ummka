@@ -23,6 +23,7 @@ import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { MemberActionDialog } from "./MemberActionDialog.tsx";
 import { MemberRowAction } from "./MemberRowAction.tsx";
+import { observedMemberAction } from "./member-action-result.ts";
 import {
   type ProfileTriggerScope,
   useProfileTrigger,
@@ -165,6 +166,15 @@ export function TeamMembersDialog({
   const [feedback, setFeedback] = useState("");
   const restoreFocus = useRef<HTMLElement | null>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
+  const restoreCheckFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (
+      !button &&
+      checkButton.current &&
+      document.activeElement === checkButton.current
+    )
+      heading.current?.focus({ preventScroll: true });
+    checkButton.current = button;
+  }, []);
   const checkRequest = useRef<AbortController | null>(null);
   const [checking, setChecking] = useState(false);
   useLayoutEffect(() => () => checkRequest.current?.abort(), []);
@@ -277,7 +287,7 @@ export function TeamMembersDialog({
     const { signal } = request;
     checkRequest.current = request;
     setChecking(true);
-    const resolved = new Set<string>();
+    const resolved = new Map<string, boolean>();
     try {
       for (const [userId, action] of missingChecks) {
         try {
@@ -286,12 +296,9 @@ export function TeamMembersDialog({
             signal,
           );
           signal.throwIfAborted();
-          if (
-            observed.kind === "hidden" ||
-            management.checks.get(userId) !== action
-          )
-            continue;
-          resolved.add(userId);
+          const result = observedMemberAction(action, observed);
+          if (result !== "hidden" && management.checks.get(userId) === action)
+            resolved.set(userId, result === "applied");
         } catch (error) {
           if (signal.aborted) return;
           const failure = workspaceFailure(error, "network");
@@ -316,9 +323,11 @@ export function TeamMembersDialog({
         for (const id of ids) management.checks.delete(id);
         reading.refresh();
       }
+      const applied = confirmed.filter(([id]) => resolved.get(id)).length;
       setFeedback(
         memberText.checked(
-          confirmed.length,
+          applied,
+          confirmed.length - applied,
           missingChecks.length - confirmed.length,
         ),
       );
@@ -384,7 +393,7 @@ export function TeamMembersDialog({
         </p>
         {missingChecks.length > 0 && (
           <button
-            ref={checkButton}
+            ref={restoreCheckFocus}
             className="channel-list-more team-member-check"
             type="button"
             aria-busy={checking || undefined}

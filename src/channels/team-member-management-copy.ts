@@ -12,10 +12,14 @@ export const teamMemberManagementCopy = {
     departed: "This person is no longer in the team.",
     hidden: "Mattermost did not confirm the result.",
     checkActions: "Check actions",
-    checked: (confirmed: number, unknown: number) =>
-      unknown
-        ? `Checked: ${confirmed}. Unconfirmed: ${unknown}.`
-        : `Actions checked: ${confirmed}.`,
+    checked: (applied: number, declined: number, unknown: number) =>
+      [
+        applied ? `Actions applied: ${applied}.` : "",
+        declined ? `Actions not applied: ${declined}.` : "",
+        unknown ? `Unconfirmed: ${unknown}.` : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
   },
   ru: {
     ...channelMemberManagementCopy.ru,
@@ -27,9 +31,13 @@ export const teamMemberManagementCopy = {
     departed: "Этого участника уже нет в команде.",
     hidden: "Mattermost не подтвердил результат.",
     checkActions: "Проверить действия",
-    checked: (confirmed: number, unknown: number) =>
-      unknown
-        ? `Проверено: ${confirmed}. Не подтверждено: ${unknown}.`
-        : `Проверено действий: ${confirmed}.`,
+    checked: (applied: number, declined: number, unknown: number) =>
+      [
+        applied ? `Применено действий: ${applied}.` : "",
+        declined ? `Не применено: ${declined}.` : "",
+        unknown ? `Не подтверждено: ${unknown}.` : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
   },
 };

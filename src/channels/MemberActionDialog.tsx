@@ -5,6 +5,7 @@ import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import type { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
+import { observedMemberAction } from "./member-action-result.ts";
 import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -120,31 +121,19 @@ export function MemberActionDialog({
       if (hold) {
         const observed = await read(signal);
         signal.throwIfAborted();
-        if (observed.kind === "hidden") {
+        const result = observedMemberAction(target, observed);
+        if (result === "hidden") {
           hiddenResult?.(target);
           return;
         }
         recovery?.remember(undefined);
-        if (
-          target.kind === "role" &&
-          observed.kind === "member" &&
-          "guest" in observed &&
-          observed.guest
-        ) {
-          ineligible();
-          return;
-        }
-        const done =
-          target.kind === "remove"
-            ? observed.kind === "absent"
-            : target.kind === "role" &&
-              observed.kind === "member" &&
-              observed.admin === target.admin;
         setHold(false);
-        if (done || observed.kind === "absent")
+        if (result === "ineligible") ineligible();
+        else if (result === "departed") changed(true);
+        else if (result === "applied")
           changed(
-            observed.kind === "absent",
-            target.kind === "role" && done ? target.admin : undefined,
+            target.kind === "remove",
+            target.kind === "role" ? target.admin : undefined,
           );
         else setStatus(t.notApplied);
         return;
