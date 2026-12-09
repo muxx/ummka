@@ -109,6 +109,11 @@
   .team-invite-link-dialog:not([data-platform]) > .window-dialog__heading {
     padding-block-start: 2px;
   }
+  .team-invite-link-dialog:not([data-platform])
+    > .window-dialog__heading
+    > .channels-icon-action {
+    block-size: 34px;
+  }
   .team-invite-link-dialog:not([data-platform]) > .team-invite-link-content {
     padding-block-start: 2px;
   }

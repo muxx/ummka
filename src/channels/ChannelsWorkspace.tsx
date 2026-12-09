@@ -814,24 +814,6 @@ export function ChannelsWorkspace({
   const closeFocus = useRef<HTMLButtonElement>(null);
   const selectedChannelId = selected?.id;
   const [thread, setThread] = useState<LocalPost | null>(null);
-  useLayoutEffect(() => {
-    if (!compact || !sidebarReturn || drawerOpener) return;
-    const opener = bearButton.current ?? returnOpener;
-    if (thread && opener) {
-      setPage({ opener, covering: contentPage });
-    } else if (page === "conversation") {
-      setPage("navigation");
-    }
-  }, [
-    compact,
-    sidebarReturn,
-    drawerOpener,
-    returnOpener,
-    thread,
-    contentPage,
-    page,
-    setPage,
-  ]);
   const requestedPosition =
     workspace.messages.position?.request.teamId === team.id &&
     workspace.messages.position.request.rid === connection.rid &&
@@ -3184,6 +3166,25 @@ export function ChannelsWorkspace({
     ? (selection.post ?? selection.removedRoot)
     : activeThread;
   const paneId = selection?.id ?? activeThread?.id;
+  const threadPaneId = !draftVisible && settings ? paneId : undefined;
+  useLayoutEffect(() => {
+    if (!compact || !sidebarReturn || drawerOpener) return;
+    const opener = bearButton.current ?? returnOpener;
+    if (threadPaneId && opener) {
+      setPage({ opener, covering: contentPage });
+    } else if (page === "conversation") {
+      setPage("navigation");
+    }
+  }, [
+    compact,
+    sidebarReturn,
+    drawerOpener,
+    returnOpener,
+    threadPaneId,
+    contentPage,
+    page,
+    setPage,
+  ]);
   function closeInboxThread() {
     publishedReading?.interrupt();
     position?.readingReturn?.thread?.close();
@@ -6329,9 +6330,9 @@ export function ChannelsWorkspace({
             : undefined
         }
         thread={
-          !draftVisible && paneId && settings
+          threadPaneId && settings
             ? {
-                id: paneId,
+                id: threadPaneId,
                 title: text.thread,
                 subtitle:
                   threadActionStatus ||

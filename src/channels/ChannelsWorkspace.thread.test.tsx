@@ -3554,54 +3554,72 @@ test("thread-only mentions resolve when the channel author batch fails", async (
   expect(queries).toContainEqual({ ids: [], usernames: ["visible-user"] });
 });
 
-test("narrowing an open team invite over a thread keeps the menu reachable", async () => {
-  let width = 1180;
-  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
-    () => width,
-  );
-  const observers = new Map<Element, () => void>();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private callback: () => void) {}
-      observe(element: Element) {
-        observers.set(element, this.callback);
-      }
-      unobserve(element: Element) {
-        observers.delete(element);
-      }
-      disconnect() {}
-    },
-  );
-  const account = mount(true, true, { directoryPermissions: ["invite_user"] });
-  const inviteUrl = "https://chat.example.test/signup_user_complete/?id=invite";
-  account.readTeamInviteLink.mockResolvedValue(inviteUrl);
-  fireEvent.click(await screen.findByRole("button", { name: /Open thread/ }));
-  const thread = await screen.findByRole("complementary", { name: "Thread" });
-  const menu = screen.getByRole("button", { name: /^Team menu,/ });
-  const workspace = menu.closest(".workspace-window");
-  if (!workspace) throw Error("Missing measured workspace");
-  const resize = observers.get(workspace);
-  if (!resize) throw Error("Missing workspace resize observer");
+test.each(["channel", "inbox"])(
+  "narrowing an open team invite over a %s thread keeps the menu reachable",
+  async (source) => {
+    let width = 1180;
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+      () => width,
+    );
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: () => void) {}
+        observe(element: Element) {
+          observers.set(element, this.callback);
+        }
+        unobserve(element: Element) {
+          observers.delete(element);
+        }
+        disconnect() {}
+      },
+    );
+    const account = mount(true, true, {
+      directoryPermissions: ["invite_user"],
+    });
+    const inviteUrl =
+      "https://chat.example.test/signup_user_complete/?id=invite";
+    account.readTeamInviteLink.mockResolvedValue(inviteUrl);
+    if (source === "inbox") {
+      inboxRow(account);
+      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Review this build/ }),
+      );
+    } else {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread/ }),
+      );
+    }
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    const menu = screen.getByRole("button", { name: /^Team menu,/ });
+    const workspace = menu.closest(".workspace-window");
+    if (!workspace) throw Error("Missing measured workspace");
+    const resize = observers.get(workspace);
+    if (!resize) throw Error("Missing workspace resize observer");
 
-  fireEvent.click(menu);
-  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
-  const invite = await screen.findByRole("dialog", { name: "Invite people" });
-  await within(invite).findByText(inviteUrl);
-  width = 700;
-  act(resize);
-  const navigation = workspace.querySelector("[data-drawer-open]");
-  expect(navigation?.getAttribute("data-drawer-open")).toBe("true");
-  expect(thread.isConnected).toBe(true);
+    fireEvent.click(menu);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Invite people" }),
+    );
+    const invite = await screen.findByRole("dialog", { name: "Invite people" });
+    await within(invite).findByText(inviteUrl);
+    width = 700;
+    act(resize);
+    const navigation = workspace.querySelector("[data-drawer-open]");
+    expect(navigation?.getAttribute("data-drawer-open")).toBe("true");
+    expect(thread.isConnected).toBe(true);
 
-  fireEvent(invite, new Event("cancel", { cancelable: true }));
-  expect(invite.isConnected).toBe(false);
-  expect(navigation?.getAttribute("data-drawer-open")).toBe("true");
-  expect(document.activeElement).toBe(menu);
-  fireEvent.click(screen.getByRole("button", { name: "Close channels" }));
-  expect(thread.isConnected).toBe(true);
-  expect(workspace.querySelector("[data-drawer-open]")).toBeNull();
-});
+    fireEvent(invite, new Event("cancel", { cancelable: true }));
+    expect(invite.isConnected).toBe(false);
+    expect(navigation?.getAttribute("data-drawer-open")).toBe("true");
+    expect(document.activeElement).toBe(menu);
+    fireEvent.click(screen.getByRole("button", { name: "Close channels" }));
+    expect(thread.isConnected).toBe(true);
+    expect(workspace.querySelector("[data-drawer-open]")).toBeNull();
+  },
+);
 
 test("the team menu gives a guest the signed roster and returns focus to the updated profile row", async () => {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(914);
