@@ -22567,7 +22567,7 @@ test.skipIf(!usesMacOSOverlay)(
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     const slot = { current: null as OpenEventTarget | null };
     const { account } = mountVersionedReplyDraft(slot);
-    const source = inboxRow(account);
+    const source = unreadInbox(account);
     const address = {
       account: account.accountConnection,
       teamId: team.id,
