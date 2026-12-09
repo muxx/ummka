@@ -122,3 +122,37 @@
   justify-content: flex-end;
   gap: 8px;
 }
+.team-access-settings {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.team-access-settings > :is(h3, p) {
+  margin: 0;
+  font-size: 0.875rem;
+}
+.team-access-settings > p,
+.team-access-settings > label > small {
+  color: var(--muted);
+}
+.team-access-settings > label.team-access-settings__checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.team-access-settings__checkbox > input[type="checkbox"] {
+  min-width: auto;
+  min-height: auto;
+  width: auto;
+  margin: 0;
+  padding: 0;
+}
+.team-access-settings__status {
+  min-block-size: 2lh;
+}
+.team-access-settings > .form-action {
+  justify-self: start;
+}
+.team-profile-dialog[data-platform] .team-access-settings__checkbox {
+  min-block-size: 44px;
+}

@@ -9,6 +9,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { hasDocumentPicker, isMobile } from "../build-platform.ts";
+import type { TeamAccessAccount } from "./TeamAccessSettings.tsx";
 import type { TeamIconEditorAccount } from "./TeamIconEditor.tsx";
 import type { TeamInviteRotationAccount } from "./TeamInviteRotation.tsx";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
@@ -23,10 +24,12 @@ function show({
   icon,
   version,
   inviteRotation,
+  access,
 }: {
   icon?: TeamIconEditorAccount;
   version?: number;
   inviteRotation?: TeamInviteRotationAccount;
+  access?: TeamAccessAccount;
 } = {}) {
   const account = {
     readTeamProfile: vi.fn<WorkspaceConnection["readTeamProfile"]>(),
@@ -70,6 +73,7 @@ function show({
               invalidatedLinks,
             }
           }
+          access={access}
           opener={opener}
           refresh={refresh}
           close={() => view.unmount()}
@@ -84,6 +88,116 @@ function show({
     },
   };
 }
+
+const openAccess = {
+  allowOpenInvite: true,
+  allowedDomains: "example.test",
+  groupConstrained: false,
+  policyEnforced: false,
+};
+
+test("checks an uncertain access change and refreshes the link without dropping the team name draft", async () => {
+  const before = "https://chat.example.test/invite/before";
+  const after = "https://chat.example.test/invite/after";
+  const invite = {
+    readTeamInviteLink: vi
+      .fn<WorkspaceConnection["readTeamInviteLink"]>()
+      .mockResolvedValueOnce(before)
+      .mockResolvedValueOnce(after),
+    regenerateTeamInviteLink:
+      vi.fn<WorkspaceConnection["regenerateTeamInviteLink"]>(),
+  };
+  const access = {
+    readTeamAccess: vi
+      .fn<WorkspaceConnection["readTeamAccess"]>()
+      .mockResolvedValueOnce(openAccess)
+      .mockResolvedValueOnce({ ...openAccess, allowOpenInvite: false }),
+    patchTeamAccess: vi
+      .fn<WorkspaceConnection["patchTeamAccess"]>()
+      .mockResolvedValue({ kind: "unconfirmed" }),
+  };
+  const { account, open } = show({ inviteRotation: invite, access });
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  const name = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Team name",
+  });
+  const settings = within(dialog.getByRole("region", { name: "Team access" }));
+  const checkbox = await settings.findByRole("checkbox", {
+    name: "Allow open membership",
+  });
+  await dialog.findByText(before);
+  fireEvent.change(name, { target: { value: "Snow" } });
+  fireEvent.click(checkbox);
+  expect(settings.getByText(/invalidates the previous link/).hidden).toBe(
+    false,
+  );
+
+  const save = settings.getByRole("button", { name: "Save access" });
+  fireEvent.click(save);
+  const check = await settings.findByRole("button", { name: "Check" });
+  expect(check).toBe(save);
+  expect(document.activeElement).toBe(save);
+  expect(dialog.getByText(before)).toBeTruthy();
+  fireEvent.click(check);
+  await settings.findByText("Access saved.");
+  await dialog.findByText(after);
+  expect(name.value).toBe("Snow");
+  expect(account.patchTeamProfile).not.toHaveBeenCalled();
+  expect(invite.regenerateTeamInviteLink).not.toHaveBeenCalled();
+  expect(access.patchTeamAccess).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    openAccess,
+    { allowOpenInvite: false, allowedDomains: openAccess.allowedDomains },
+    expect.any(AbortSignal),
+  );
+  expect(access.readTeamAccess).toHaveBeenCalledTimes(2);
+});
+
+test.each(["policy", "group"] as const)(
+  "keeps the openness control out of %s-managed settings",
+  async (management) => {
+    const server = {
+      ...openAccess,
+      policyEnforced: management === "policy",
+      groupConstrained: management === "group",
+    };
+    const access = {
+      readTeamAccess: vi
+        .fn<WorkspaceConnection["readTeamAccess"]>()
+        .mockResolvedValue(server),
+      patchTeamAccess: vi
+        .fn<WorkspaceConnection["patchTeamAccess"]>()
+        .mockResolvedValue({ kind: "applied" }),
+    };
+    const { account, open } = show({ access });
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    const settings = within(
+      dialog.getByRole("region", { name: "Team access" }),
+    );
+    if (management === "group") {
+      await settings.findByText(/synced with linked groups/);
+      expect(settings.queryByRole("textbox")).toBeNull();
+      expect(access.patchTeamAccess).not.toHaveBeenCalled();
+    } else {
+      const domains = await settings.findByRole<HTMLInputElement>("textbox", {
+        name: "Allowed email domains",
+      });
+      fireEvent.change(domains, { target: { value: "" } });
+      fireEvent.keyDown(domains, { key: "Enter" });
+      await settings.findByText("Access saved.");
+      expect(access.patchTeamAccess).toHaveBeenCalledExactlyOnceWith(
+        teamId,
+        server,
+        { allowOpenInvite: true, allowedDomains: "" },
+        expect.any(AbortSignal),
+      );
+      expect(account.patchTeamProfile).not.toHaveBeenCalled();
+    }
+    expect(settings.queryByRole("checkbox")).toBeNull();
+  },
+);
 
 test.each([false, true])(
   "verifies a lost invite rotation without another write (reopen: %s)",

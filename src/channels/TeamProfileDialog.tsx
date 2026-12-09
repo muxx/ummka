@@ -24,6 +24,10 @@ import type { VerifiedTeamIcon } from "../mattermost/joined-teams.ts";
 import type { TeamProfilePatch } from "../mattermost/team-profile.ts";
 import { revealInForm } from "./reveal-in-form.ts";
 import {
+  type TeamAccessAccount,
+  TeamAccessSettings,
+} from "./TeamAccessSettings.tsx";
+import {
   TeamIconEditor,
   type TeamIconEditorAccount,
 } from "./TeamIconEditor.tsx";
@@ -62,6 +66,7 @@ export function TeamProfileDialog({
   language,
   icon,
   inviteRotation,
+  access,
   opener,
   refresh,
   close,
@@ -85,6 +90,7 @@ export function TeamProfileDialog({
     verifications: Map<string, TeamInviteVerification>;
     invalidatedLinks: Map<string, Set<string>>;
   };
+  access?: TeamAccessAccount;
   opener: HTMLButtonElement;
   refresh: (
     signal: AbortSignal,
@@ -115,7 +121,9 @@ export function TeamProfileDialog({
   const [unavailable, setUnavailable] = useState(false);
   const [iconWorking, setIconWorking] = useState(false);
   const [rotationWorking, setRotationWorking] = useState(false);
-  const teamActionWorking = iconWorking || rotationWorking;
+  const [accessWorking, setAccessWorking] = useState(false);
+  const [linkRevision, setLinkRevision] = useState(0);
+  const teamActionWorking = iconWorking || rotationWorking || accessWorking;
   const locked = !allowed || unavailable;
   const profileBlocked = locked || !online || working !== null;
   const blocked = profileBlocked || teamActionWorking;
@@ -426,6 +434,7 @@ export function TeamProfileDialog({
     locked || !online || working !== null || Boolean(pending) || !editor;
   const canDismiss =
     !teamActionWorking && working !== "saving" && working !== "checking";
+  const saveLabel = access ? text.saveDetails : text.save;
   const action = working
     ? text[working]
     : pending?.kind === "refresh"
@@ -433,7 +442,7 @@ export function TeamProfileDialog({
       : pending
         ? text.check
         : editor
-          ? text.save
+          ? saveLabel
           : text.retry;
   const hint = (field: Field) =>
     issue?.field === field
@@ -486,7 +495,7 @@ export function TeamProfileDialog({
               online={online}
               scrollArea={fields}
               pointerAction={pointerAction}
-              blocked={frozen || rotationWorking}
+              blocked={frozen || rotationWorking || accessWorking}
               refresh={refresh}
               onWorking={setIconWorking}
               sessionIssue={sessionIssue}
@@ -498,7 +507,7 @@ export function TeamProfileDialog({
               <input
                 ref={titleInput}
                 value={editor?.draft.displayName ?? ""}
-                readOnly={frozen || rotationWorking}
+                readOnly={frozen || rotationWorking || accessWorking}
                 aria-invalid={issue?.field === "displayName" || undefined}
                 aria-describedby={nameHint ? `${id}-name-hint` : undefined}
                 onChange={(event) => change("displayName", event.target.value)}
@@ -520,7 +529,7 @@ export function TeamProfileDialog({
               <textarea
                 ref={descriptionInput}
                 value={editor?.draft.description ?? ""}
-                readOnly={frozen || rotationWorking}
+                readOnly={frozen || rotationWorking || accessWorking}
                 aria-invalid={issue?.field === "description" || undefined}
                 aria-describedby={
                   descriptionHint ? `${id}-description-hint` : undefined
@@ -539,13 +548,26 @@ export function TeamProfileDialog({
           </div>
           {!locked && inviteRotation && (
             <TeamInviteRotation
+              key={linkRevision}
               {...inviteRotation}
               teamId={teamId}
               language={language}
               online={online}
-              blocked={frozen || iconWorking}
+              blocked={frozen || iconWorking || accessWorking}
               scrollArea={fields}
               onWorking={setRotationWorking}
+              sessionIssue={sessionIssue}
+            />
+          )}
+          {!locked && access && (
+            <TeamAccessSettings
+              account={access}
+              teamId={teamId}
+              language={language}
+              online={online}
+              blocked={frozen || iconWorking || rotationWorking}
+              onWorking={setAccessWorking}
+              linkChanged={() => setLinkRevision((revision) => revision + 1)}
               sessionIssue={sessionIssue}
             />
           )}
@@ -579,7 +601,7 @@ export function TeamProfileDialog({
           >
             <StableActionLabel
               labels={[
-                text.save,
+                saveLabel,
                 text.check,
                 text.refresh,
                 text.retry,
