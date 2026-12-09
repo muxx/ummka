@@ -31,24 +31,17 @@ export async function checkMacNotifications(
   });
   assert.ok(channel.id);
   const channelId = channel.id;
-  await channels.addChannelMember({
-    channelId,
-    addChannelMemberRequest: { userId },
-  });
   const signed = new ChannelsApi(reader);
   const view = () =>
     signed.viewChannel({ userId: "me", viewChannelRequest: { channelId } });
-  await view();
   const threads = accountFollowedThreads(reader, (work) => work());
   const unread = accountDesktopUnread(reader, userId, threads);
   const signal = new AbortController().signal;
-  await unread.read(null, signal);
   const delta = { channels: [channelId], threads: false };
-  const before = await unread.read(delta, signal);
   const message = "@" + username + " macOS delivery";
   const stream = subscribe(base, token, "", 0, true);
   let sequence = 0;
-  async function acknowledge(postId: string, status: string, reason?: string) {
+  async function awaitMention(postId: string) {
     const event = await stream.until(
       (frame) =>
         frame.event === "posted" &&
@@ -56,6 +49,8 @@ export async function checkMacNotifications(
         JSON.parse(frame.data.post).id === postId,
     );
     assert.equal(event.data?.should_ack, true);
+  }
+  async function acknowledge(postId: string, status: string, reason?: string) {
     stream.socket.send(
       JSON.stringify({
         seq: ++sequence,
@@ -73,10 +68,30 @@ export async function checkMacNotifications(
   }
   try {
     await stream.until((frame) => frame.event === "hello");
+    await channels.addChannelMember({
+      channelId,
+      addChannelMemberRequest: { userId },
+    });
+    // Mattermost increments the implicit mention for the add post before it
+    // publishes the event. Clear that mention before measuring our own post.
+    await stream.until((frame) => {
+      if (frame.event !== "posted" || typeof frame.data?.post !== "string")
+        return false;
+      const post = JSON.parse(frame.data.post);
+      return (
+        post.channel_id === channelId &&
+        post.type === "system_add_to_channel" &&
+        post.props?.addedUserId === userId
+      );
+    });
+    await view();
+    await unread.read(null, signal);
+    const before = await unread.read(delta, signal);
     const post = await new PostsApi(writer).createPost({
       createPostRequest: { channelId, message },
     });
     assert.ok(post.id);
+    await awaitMention(post.id);
     const after = await unread.read(delta, signal);
     assert.equal(after.mentions, before.mentions + 1);
     const change = {
@@ -147,6 +162,7 @@ export async function checkMacNotifications(
       createPostRequest: { channelId, message },
     });
     assert.ok(newer.id);
+    await awaitMention(newer.id);
     await acknowledge(newer.id, "not_sent", "too_many_posts");
     const beforeArchive = await unread.read(delta, signal);
     assert.equal(beforeArchive.mentions, final.mentions + 1);
