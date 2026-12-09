@@ -83,6 +83,8 @@ type TeamManagement = {
   roles: boolean;
   removal: boolean;
   groupConstrained?: boolean;
+  checks: ReadonlyMap<string, TeamMemberAction>;
+  remember: (userId: string, action?: TeamMemberAction) => void;
 };
 
 function teamMemberActions(member: Member, management?: TeamManagement) {
@@ -357,7 +359,7 @@ export function TeamMembersDialog({
           language={language}
           origin={selection.origin}
           compact={compact}
-          close={finish}
+          close={(action) => finish(undefined, action && memberText.hidden)}
           changed={(removed, admin) =>
             finish(
               removed
@@ -369,7 +371,13 @@ export function TeamMembersDialog({
           }
           ineligible={() => finish(undefined, memberText.notApplied)}
           departed={() => finish({ kind: "remove" }, memberText.departed, true)}
-          hiddenResult={(action) => finish(action, memberText.hidden)}
+          hiddenResult={() => finish(undefined, memberText.hidden)}
+          recovery={{
+            action: management.checks.get(selectedMember.profile.id),
+            status: memberText.hidden,
+            remember: (action) =>
+              management.remember(selectedMember.profile.id, action),
+          }}
           sessionIssue={sessionIssue}
         />
       )}
@@ -428,7 +436,11 @@ function TeamMemberRow({
   );
   const current = { ...member, profile };
   const eligibility = teamMemberActions(current, management);
-  const canManage = !sourceDenied && (eligibility.role || eligibility.remove);
+  const canManage =
+    !sourceDenied &&
+    (eligibility.role ||
+      eligibility.remove ||
+      management?.checks.has(profile.id));
   const name = teammateName(profile, nameFormat);
   const label =
     role.kind === "known"

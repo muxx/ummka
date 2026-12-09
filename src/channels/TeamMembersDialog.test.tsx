@@ -219,11 +219,20 @@ function management(
     .mockResolvedValue({ kind: "applied" });
   const check = vi.fn<WorkspaceConnection["readTeamMemberState"]>();
   const viewer = "a".repeat(26);
+  const checks = new Map<
+    string,
+    NonNullable<Parameters<TeamManagement["remember"]>[1]>
+  >();
   const api: TeamManagement = {
     account: { changeTeamMember: change, readTeamMemberState: check },
     viewer,
     roles: true,
     removal: true,
+    checks,
+    remember(id, action) {
+      if (action) checks.set(id, action);
+      else checks.delete(id);
+    },
     ...grants,
   };
   return { api, change, check, viewer };
@@ -353,7 +362,7 @@ test("keeps removal independent of hidden roles and returns to the next roster r
   );
 });
 
-test("leaves a hidden removal result unknown after a read-only check", async () => {
+test("keeps a hidden removal read-only after refresh and roster reopen", async () => {
   const { api, change, check } = management({ roles: false });
   const { read, open } = show(false, api);
   const hidden = {
@@ -361,8 +370,12 @@ test("leaves a hidden removal result unknown after a read-only check", async () 
     nextPage: null,
   };
   read.mockResolvedValue(hidden);
-  change.mockResolvedValue({ kind: "unconfirmed" });
-  check.mockResolvedValue({ kind: "hidden" });
+  change
+    .mockResolvedValueOnce({ kind: "unconfirmed" })
+    .mockResolvedValueOnce({ kind: "applied" });
+  check
+    .mockResolvedValueOnce({ kind: "hidden" })
+    .mockResolvedValueOnce({ kind: "member", admin: false, guest: false });
   const list = open();
   const entry = await list.findByRole("button", { name: "Actions for Vera" });
   fireEvent.click(entry);
@@ -383,6 +396,34 @@ test("leaves a hidden removal result unknown after a read-only check", async () 
     { teamId, userId: vera.id },
     expect.any(AbortSignal),
   );
+  await waitFor(() =>
+    expect(entry.getAttribute("aria-disabled")).not.toBe("true"),
+  );
+  fireEvent.click(entry);
+  const resumed = within(
+    screen.getByRole("dialog", { name: "Remove from team?" }),
+  );
+  expect(resumed.queryByRole("button", { name: "Remove" })).toBeNull();
+  fireEvent.click(resumed.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(list.getByRole("button", { name: "Close" }));
+
+  const reopened = open();
+  fireEvent.click(
+    await reopened.findByRole("button", { name: "Actions for Vera" }),
+  );
+  const checking = within(
+    screen.getByRole("dialog", { name: "Remove from team?" }),
+  );
+  expect(checking.queryByRole("button", { name: "Remove" })).toBeNull();
+  expect(change).toHaveBeenCalledTimes(1);
+  fireEvent.click(checking.getByRole("button", { name: "Check" }));
+  const retry = await checking.findByRole("button", { name: "Remove" });
+  expect(check).toHaveBeenCalledTimes(2);
+  expect(change).toHaveBeenCalledTimes(1);
+  read.mockResolvedValue({ members: [], nextPage: null });
+  fireEvent.click(retry);
+  await reopened.findByText("Member removed from the team.");
+  expect(change).toHaveBeenCalledTimes(2);
 });
 
 test("a group-linked team allows removal of bots and keeps its other protections", async () => {

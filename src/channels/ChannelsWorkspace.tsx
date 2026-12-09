@@ -59,6 +59,7 @@ import {
   unreadVisitTime,
   visibleSidebar,
 } from "../mattermost/sidebar-rows.ts";
+import type { TeamMemberAction } from "../mattermost/team-membership-write.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import {
   effectiveWorkspacePreferences,
@@ -543,6 +544,9 @@ export function ChannelsWorkspace({
   const [accountOverlay, setAccountOverlay] = useState<AccountOverlay | null>(
     null,
   );
+  const [teamMemberChecks, setTeamMemberChecks] = useState<
+    ReadonlyMap<string, TeamMemberAction>
+  >(() => new Map());
   const [presenceAnnouncement, setPresenceAnnouncement] = useState<{
     rid: number;
     value: string;
@@ -6891,6 +6895,15 @@ export function ChannelsWorkspace({
             roles: permission("team", "manage_team_roles") === "allowed",
             removal: permission("team", "remove_user_from_team") === "allowed",
             groupConstrained: team.groupConstrained,
+            checks: teamMemberChecks,
+            remember(id, action) {
+              setTeamMemberChecks((current) => {
+                const next = new Map(current);
+                if (action) next.set(id, action);
+                else next.delete(id);
+                return next;
+              });
+            },
           }}
           teamId={team.id}
           name={teamName}

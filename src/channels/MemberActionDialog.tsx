@@ -45,6 +45,7 @@ export function MemberActionDialog({
   ineligible,
   departed,
   hiddenResult,
+  recovery,
   sessionIssue,
 }: {
   change: (
@@ -72,16 +73,21 @@ export function MemberActionDialog({
   ineligible: () => void;
   departed: () => void;
   hiddenResult?: (action: MemberAction) => void;
+  recovery?: {
+    action?: MemberAction;
+    status: string;
+    remember: (action?: MemberAction) => void;
+  };
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const operation = useRef<AbortController | null>(null);
-  const [action, setAction] = useState<MemberAction>();
-  const [hold, setHold] = useState(false);
+  const [action, setAction] = useState(recovery?.action);
+  const [hold, setHold] = useState(Boolean(recovery?.action));
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState(recovery?.action ? recovery.status : "");
   const anchor = useCallback(() => origin, [origin]);
   const confirmingRemoval = action?.kind === "remove";
   useLayoutEffect(() => () => operation.current?.abort(), []);
@@ -118,6 +124,7 @@ export function MemberActionDialog({
           hiddenResult?.(target);
           return;
         }
+        recovery?.remember(undefined);
         const done =
           target.kind === "remove"
             ? observed.kind === "absent"
@@ -143,6 +150,7 @@ export function MemberActionDialog({
       else if (result.kind === "ineligible") ineligible();
       else if (result.kind === "absent") departed();
       else if (result.kind === "unconfirmed") {
+        recovery?.remember(target);
         setHold(true);
         setStatus(t.unconfirmed);
       } else if (result.kind === "unauthorized") sessionIssue("unauthorized");
