@@ -244,29 +244,38 @@ impl Center {
     }
 
     fn close_keys(&mut self, keys: Vec<(String, u32)>) -> Result<()> {
-        let bus = self.bus.clone();
+        let cancelled = self.probes.future();
         glib::MainContext::new().block_on(async {
-            let mut pending = keys
-                .into_iter()
-                .map(|(owner, id)| {
-                    let bus = &bus;
-                    async move {
-                        let result = Self::withdraw(bus, &owner, id).await;
-                        (owner, id, result)
-                    }
-                })
-                .collect::<FuturesUnordered<_>>();
-            let mut result = Ok(());
-            while let Some((owner, id, closed)) = pending.next().await {
-                match closed.and_then(|_| self.receipts.remove(&owner, id)) {
-                    Ok(()) => {
-                        self.cards.remove(&(owner, id));
-                    }
-                    Err(problem) => result = Err(problem),
-                }
+            tokio::select! {
+                biased;
+                _ = cancelled => Err("notification_service_unavailable"),
+                result = self.withdraw_keys(keys) => result,
             }
-            result
         })
+    }
+
+    async fn withdraw_keys(&mut self, keys: Vec<(String, u32)>) -> Result<()> {
+        let bus = self.bus.clone();
+        let mut pending = keys
+            .into_iter()
+            .map(|(owner, id)| {
+                let bus = &bus;
+                async move {
+                    let result = Self::withdraw(bus, &owner, id).await;
+                    (owner, id, result)
+                }
+            })
+            .collect::<FuturesUnordered<_>>();
+        let mut result = Ok(());
+        while let Some((owner, id, closed)) = pending.next().await {
+            match closed.and_then(|_| self.receipts.remove(&owner, id)) {
+                Ok(()) => {
+                    self.cards.remove(&(owner, id));
+                }
+                Err(problem) => result = Err(problem),
+            }
+        }
+        result
     }
 
     fn close_card(&self, owner: &str, id: u32) -> Result<()> {
@@ -452,7 +461,13 @@ impl Center {
             }
             job(self);
         }
-        if self.withdraw_pending().is_err() {
+        // Ordinary sweeps yield when quit starts. Only this final sweep gets
+        // a full withdrawal budget after a started Notify has finished.
+        let result = self
+            .receipts
+            .pending()
+            .and_then(|keys| glib::MainContext::new().block_on(self.withdraw_keys(keys)));
+        if result.is_err() {
             eprintln!("Notification cleanup will resume on the next launch");
         }
     }
@@ -633,6 +648,16 @@ mod service_tests {
     #[test]
     #[ignore = "runs with a stalled capability probe on a private bus"]
     fn quitting_cancels_the_probe_before_withdrawing_a_delivered_card() {
+        quit_during_request(false);
+    }
+
+    #[test]
+    #[ignore = "runs with a stalled close on a private bus"]
+    fn quitting_during_withdrawal_spends_one_budget_and_preserves_receipts() {
+        quit_during_request(true);
+    }
+
+    fn quit_during_request(stalled_close: bool) {
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
         let profile = tempfile::tempdir().unwrap();
         let bus_id = bus_id(&bus).unwrap();
@@ -663,8 +688,13 @@ mod service_tests {
             .unwrap();
         queue
             .jobs
-            .send(Box::new(|center| {
-                assert!(center.capabilities(&center.server().unwrap()).is_err());
+            .send(Box::new(move |center| {
+                let pending = if stalled_close {
+                    center.withdraw_pending()
+                } else {
+                    center.capabilities(&center.server().unwrap()).map(|_| ())
+                };
+                assert!(pending.is_err());
             }))
             .unwrap();
         let deadline = std::time::Instant::now() + WITHDRAW_BUDGET;
@@ -682,7 +712,7 @@ mod service_tests {
                     gio::Cancellable::NONE,
                 )
                 .unwrap();
-            if info.child_get::<String>(0) == "Probe pending" {
+            if info.child_get::<String>(0) == "Request pending" {
                 break;
             }
             assert!(
@@ -695,8 +725,12 @@ mod service_tests {
         assert_eq!(receipts.pending().unwrap(), vec![(owner, 10)]);
         let start = std::time::Instant::now();
         queue.shutdown();
-        assert!(start.elapsed() < WITHDRAW_BUDGET);
-        assert!(receipts.pending().unwrap().is_empty());
+        // Allow scheduler overhead, but not a second three-second sweep.
+        assert!(start.elapsed() < WITHDRAW_BUDGET + Duration::from_secs(2));
+        assert_eq!(
+            receipts.pending().unwrap().len(),
+            usize::from(stalled_close)
+        );
     }
 
     #[test]

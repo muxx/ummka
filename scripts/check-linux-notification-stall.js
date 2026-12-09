@@ -12,17 +12,17 @@ const xml = `<node><interface name="${name}">
 </interface></node>`;
 const stallProbe = ARGV[0] === "probe";
 let card = 0;
-let probing = false;
+let waiting = false;
 const daemon = Gio.DBusExportedObject.wrapJSObject(xml, {
   GetCapabilitiesAsync(_args, invocation) {
     if (stallProbe && card) {
-      probing = true;
+      waiting = true;
       return;
     }
     invocation.return_value(new GLib.Variant("(as)", [["actions"]]));
   },
   GetServerInformation: () => [
-    probing ? "Probe pending" : "Test service",
+    waiting ? "Request pending" : "Test service",
     "Ummka",
     "1",
     "1.2",
@@ -32,7 +32,10 @@ const daemon = Gio.DBusExportedObject.wrapJSObject(xml, {
     return card;
   },
   CloseNotificationAsync([id], invocation) {
-    if (!stallProbe) return;
+    if (!stallProbe) {
+      waiting = true;
+      return;
+    }
     if (id !== card) throw new Error("Unexpected card");
     card = 0;
     invocation.return_value(null);
