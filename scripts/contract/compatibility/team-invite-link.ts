@@ -48,20 +48,33 @@ export async function checkTeamInviteLink(
     assert.equal(changed.status, 200);
     await changed.body?.cancel();
   }
+  async function checkMemberRead(expectedCode: string) {
+    const response = await memberTeams.getTeamRaw({ teamId });
+    assert.equal(response.raw.status, 200);
+    const wire = (await response.raw.clone().json()) as {
+      id: string;
+      invite_id?: string;
+    };
+    const decoded = await response.value();
+    assert.equal(wire.id, teamId);
+    assert.equal(decoded.id, teamId);
+    assert.ok(
+      wire.invite_id === expectedCode,
+      "The member received an unexpected invite code on the wire",
+    );
+    assert.ok(
+      decoded.inviteId === wire.invite_id,
+      "The SDK changed the member's invite code",
+    );
+  }
   try {
     if (!permissions.includes("invite_user"))
       await setPermissions([...permissions, "invite_user"]);
-    const available = await memberTeams.getTeam({ teamId });
-    assert.ok(
-      available.inviteId === team.invite_id,
-      "The granted member has no invite code",
-    );
+    await checkMemberRead(team.invite_id);
     await setPermissions(
       permissions.filter((value) => value !== "invite_user"),
     );
-    const redacted = await memberTeams.getTeam({ teamId });
-    assert.equal(redacted.id, teamId);
-    assert.ok(!redacted.inviteId, "The revoked member received an invite code");
+    await checkMemberRead("");
   } finally {
     await setPermissions(permissions);
   }
