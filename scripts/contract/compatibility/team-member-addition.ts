@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import {
+  addTeamMembers,
+  searchTeamMemberCandidates,
+} from "../../../src/mattermost/team-member-addition.ts";
 import { readTeamMemberState } from "../../../src/mattermost/team-membership-write.ts";
 import {
   type Configuration,
@@ -15,9 +19,10 @@ function forbidden(error: unknown) {
 
 export async function checkTeamMemberAddition(
   admin: Configuration,
-  outsider: Configuration,
+  outsider: { config: Configuration; userId: string },
   teamId: string,
   candidate: { id: string; username: string },
+  adminId: string,
   version: string,
 ) {
   const teams = new TeamsApi(admin);
@@ -42,7 +47,7 @@ export async function checkTeamMemberAddition(
     });
     assert.ok(candidatesWithoutPolicy.some(({ id }) => id === candidate.id));
     await assert.rejects(
-      new UsersApi(outsider).getUsers({
+      new UsersApi(outsider.config).getUsers({
         notInTeam: teamId,
         abacMatchOnly: true,
         term: candidate.username,
@@ -66,7 +71,7 @@ export async function checkTeamMemberAddition(
     addTeamMemberRequest: [target],
   };
   await assert.rejects(
-    new TeamsApi(outsider).addTeamMembers(single),
+    new TeamsApi(outsider.config).addTeamMembers(single),
     forbidden,
   );
 
@@ -97,6 +102,52 @@ export async function checkTeamMemberAddition(
       !(await users.searchUsers({ searchUsersRequest: query })).some(
         ({ id }) => id === target.userId,
       ),
+    );
+  } finally {
+    await teams.removeTeamMember(target);
+  }
+  const active = new AbortController().signal;
+  const denied = await addTeamMembers(
+    new TeamsApi(outsider.config),
+    outsider.userId,
+    teamId,
+    [target.userId],
+    active,
+  );
+  assert.equal(denied.kind, "refused");
+  assert.equal(denied.refusal.status, 403);
+  assert.deepEqual(await readTeamMemberState(teams, target), {
+    kind: "absent",
+  });
+  const candidates = await searchTeamMemberCandidates(
+    admin,
+    adminId,
+    teamId,
+    candidate.username,
+    active,
+  );
+  assert.ok(candidates.some(({ id }) => id === target.userId));
+  const signed = await addTeamMembers(
+    teams,
+    adminId,
+    teamId,
+    [target.userId, missing.userId],
+    active,
+  );
+  assert.equal(signed.kind, "results");
+  try {
+    assert.deepEqual(signed.results.get(target.userId), { kind: "added" });
+    assert.equal(signed.results.get(missing.userId)?.kind, "refused");
+    assert.ok(
+      !(
+        await searchTeamMemberCandidates(
+          admin,
+          adminId,
+          teamId,
+          candidate.username,
+          active,
+        )
+      ).some(({ id }) => id === target.userId),
     );
   } finally {
     await teams.removeTeamMember(target);

@@ -2620,6 +2620,7 @@ test("opens a native account by installation and user ID", async () => {
     "acquireOriginal",
     "addOwnPostAcknowledgement",
     "addOwnReaction",
+    "addTeamMembers",
     "applyChannelPostEvents",
     "basePath",
     "canDecodeAttachments",
@@ -2817,6 +2818,7 @@ test("opens a native account by installation and user ID", async () => {
     "searchChannelDirectory",
     "searchCustomEmoji",
     "searchMentionGroups",
+    "searchTeamMemberCandidates",
     "selectJoinedTeam",
     "selectSidebarChannel",
     "setOwnPostReminder",
@@ -6317,6 +6319,120 @@ test("the signed team invite read awaits native cleanup before rejecting an HTTP
   } finally {
     confirmCancellation();
     await response;
+    await account.close();
+  }
+});
+
+test("switching the signed account off cancels the scoped team candidate read and batch addition", async () => {
+  const teamId = "t".repeat(26);
+  const userId = "a".repeat(26);
+  ipc.mockResolvedValueOnce(45);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/team",
+    "v".repeat(26),
+  );
+  let releaseTeam!: (value: {
+    id: string;
+    deleteAt: number;
+    allowOpenInvite: boolean;
+  }) => void;
+  const team = vi.spyOn(TeamsApi.prototype, "getTeam").mockReturnValueOnce(
+    new Promise((resolve) => {
+      releaseTeam = resolve;
+    }),
+  );
+  const candidates = vi.spyOn(UsersApi.prototype, "searchUsers");
+  const batch = vi
+    .spyOn(TeamsApi.prototype, "addTeamMembersRaw")
+    .mockResolvedValueOnce({
+      raw: new Response(null, { status: 201 }),
+      value: async () => [
+        { userId, member: { teamId, userId, deleteAt: 0 }, error: null },
+      ],
+    });
+  try {
+    const request = account.searchTeamMemberCandidates(teamId, "vera");
+    void request.catch(() => {});
+    await expect(
+      account.addTeamMembers(teamId, [userId]),
+    ).resolves.toMatchObject({ kind: "results" });
+    expect(batch).toHaveBeenCalledExactlyOnceWith(
+      {
+        teamId,
+        graceful: true,
+        addTeamMemberRequest: [{ teamId, userId }],
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+    const closing = account.close();
+    releaseTeam({ id: teamId, deleteAt: 0, allowOpenInvite: true });
+    await expect(request).rejects.toBeDefined();
+    await closing;
+    expect(candidates).not.toHaveBeenCalled();
+    await expect(
+      account.addTeamMembers(teamId, [userId]),
+    ).rejects.toBeDefined();
+    expect(batch).toHaveBeenCalledOnce();
+  } finally {
+    await account.close();
+    team.mockRestore();
+    candidates.mockRestore();
+    batch.mockRestore();
+  }
+});
+
+test("caller cancellation releases one dispatched signed team addition", async () => {
+  const teamId = "t".repeat(26);
+  const userId = "a".repeat(26);
+  const base = "https://chat.example.test/team";
+  const caller = new AbortController();
+  const reason = new Error("team addition dismissed");
+  let release!: (response: unknown) => void;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  ipc.mockImplementation(async (command) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 9;
+      case "prepare_rest_request":
+        return 27;
+      case "send_rest_request":
+        return held;
+      case "cancel_rest_request":
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error(command);
+    }
+  });
+  const account = await openAccountRestConnection(base, "v".repeat(26));
+  const pending = account.addTeamMembers(teamId, [userId], caller.signal);
+  void pending.catch(() => {});
+  try {
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith(
+        "send_rest_request",
+        expect.objectContaining({
+          exchange: 27,
+          method: "POST",
+          url: `${base}/api/v4/teams/${teamId}/members/batch?graceful=true`,
+        }),
+      ),
+    );
+    caller.abort(reason);
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: 9,
+        exchange: 27,
+      }),
+    );
+    await expect(pending).rejects.toBe(reason);
+    expect(
+      ipc.mock.calls.filter(([command]) => command === "send_rest_request"),
+    ).toHaveLength(1);
+  } finally {
+    release({ status: 201, headers: [], hasBody: false });
     await account.close();
   }
 });

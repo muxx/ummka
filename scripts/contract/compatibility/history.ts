@@ -2323,9 +2323,13 @@ await checkTeamInviteLink(
 );
 await checkTeamMemberAddition(
   session,
-  new Configuration({ basePath: base, accessToken: observerToken }),
+  {
+    config: new Configuration({ basePath: base, accessToken: otherSaverToken }),
+    userId: otherSaver.id,
+  },
   rolesFixtureTeam.id,
   { id: observer.id, username: observerName },
+  user.id,
   version,
 );
 

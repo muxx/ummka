@@ -324,6 +324,10 @@ import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import { readTeamInviteLink } from "./team-invite-link.ts";
 import {
+  addTeamMembers,
+  searchTeamMemberCandidates,
+} from "./team-member-addition.ts";
+import {
   readTeamMemberDirectory,
   type TeamMemberQuery,
 } from "./team-member-directory.ts";
@@ -3193,6 +3197,27 @@ export async function openAccountRestConnection(
     readTeamInviteLink(teamId: string, signal?: AbortSignal) {
       return runAccountRequest(
         (active) => readTeamInviteLink(config, teamId, active),
+        signal,
+      );
+    },
+    searchTeamMemberCandidates(
+      teamId: string,
+      term: string,
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) =>
+          searchTeamMemberCandidates(config, userId, teamId, term, active),
+        signal,
+      );
+    },
+    addTeamMembers(
+      teamId: string,
+      userIds: readonly string[],
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) => addTeamMembers(teamsApi, userId, teamId, userIds, active),
         signal,
       );
     },
