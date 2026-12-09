@@ -1,12 +1,9 @@
 import { expect, test, vi } from "vitest";
-import {
-  Configuration,
-  ResponseError,
-  TeamsApi,
-} from "../../vendor/mattermost/index.js";
+import { Configuration, TeamsApi } from "../../vendor/mattermost/index.js";
 import {
   addTeamMembers,
   searchTeamMemberCandidates,
+  TeamCandidatePolicyUnavailable,
 } from "./team-member-addition.ts";
 
 const teamId = "t".repeat(26);
@@ -67,31 +64,22 @@ test("uses the signed linked-group candidate scope and retains only active full 
   });
 });
 
-test("a private policy candidate request stays scoped when server filtering fails", async () => {
-  const fetchApi = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      Response.json({
-        id: teamId,
-        delete_at: 0,
-        allow_open_invite: false,
-        policy_enforced: true,
-      }),
-    )
-    .mockResolvedValueOnce(Response.json({}, { status: 503 }));
+test("a private team with a policy marker stops before an unverified candidate read", async () => {
+  const fetchApi = vi.fn<typeof fetch>().mockResolvedValueOnce(
+    Response.json({
+      id: teamId,
+      delete_at: 0,
+      allow_open_invite: false,
+      policy_enforced: true,
+    }),
+  );
   const config = new Configuration({ basePath: endpoint, fetchApi });
   await expect(
     searchTeamMemberCandidates(config, teamId, "vera", signal),
-  ).rejects.toBeInstanceOf(ResponseError);
-  expect(fetchApi).toHaveBeenCalledTimes(2);
-  const url = new URL(String(fetchApi.mock.calls[1][0]));
-  expect(url.pathname).toBe("/work/api/v4/users");
-  expect(Object.fromEntries(url.searchParams)).toEqual({
-    not_in_team: teamId,
-    term: "vera",
-    abac_match_only: "true",
-    per_page: "100",
-  });
+  ).rejects.toBeInstanceOf(TeamCandidatePolicyUnavailable);
+  expect(fetchApi.mock.calls.map(([url]) => url)).toEqual([
+    `${endpoint}/api/v4/teams/${teamId}`,
+  ]);
 });
 
 test("submits one graceful batch and reports the addressed success and refusal separately", async () => {

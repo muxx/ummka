@@ -12,6 +12,14 @@ import { type MutationRefusal, mutationFailure } from "./mutation-error.ts";
 const candidateLimit = 100;
 const teamBatchLimit = 256;
 
+export class TeamCandidatePolicyUnavailable extends Error {
+  constructor() {
+    super(
+      "Team candidate search with an enforced membership policy is unavailable.",
+    );
+  }
+}
+
 export async function searchTeamMemberCandidates(
   config: Configuration,
   teamId: string,
@@ -37,30 +45,20 @@ export async function searchTeamMemberCandidates(
       throw new TypeError(
         "Mattermost returned an invalid team candidate scope.",
       );
-    const users = new UsersApi(config);
-    const rows =
-      team.policyEnforced && !team.allowOpenInvite
-        ? await users.getUsers(
-            {
-              notInTeam: teamId,
-              term,
-              abacMatchOnly: true,
-              perPage: candidateLimit,
-            },
-            { signal },
-          )
-        : await users.searchUsers(
-            {
-              searchUsersRequest: {
-                term,
-                notInTeamId: teamId,
-                groupConstrained: team.groupConstrained ?? false,
-                allowInactive: false,
-                limit: candidateLimit,
-              },
-            },
-            { signal },
-          );
+    if (team.policyEnforced && !team.allowOpenInvite)
+      throw new TeamCandidatePolicyUnavailable();
+    const rows = await new UsersApi(config).searchUsers(
+      {
+        searchUsersRequest: {
+          term,
+          notInTeamId: teamId,
+          groupConstrained: team.groupConstrained ?? false,
+          allowInactive: false,
+          limit: candidateLimit,
+        },
+      },
+      { signal },
+    );
     signal.throwIfAborted();
     if (!Array.isArray(rows) || rows.length > candidateLimit)
       throw new TypeError("Invalid Mattermost team candidate list.");
