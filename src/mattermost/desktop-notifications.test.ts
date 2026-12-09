@@ -55,7 +55,7 @@ test("switching readers and signing out only affects that recipient's notificati
         prepareDesktopPost: async () => ({
           ...change,
           title: "Hi",
-          siteName: server,
+          siteName: "Shared company",
         }),
       },
     } as unknown as AccountEventSource;
@@ -90,7 +90,7 @@ test("switching readers and signing out only affects that recipient's notificati
     });
     expect(post).toHaveBeenCalledWith(
       1,
-      expect.objectContaining({ title: "north · Hi", postId: "post" }),
+      expect.objectContaining({ title: "north.test · Hi", postId: "post" }),
     );
   } finally {
     currentReader();

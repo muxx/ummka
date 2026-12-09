@@ -54,8 +54,8 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     return { login, state, owner, connection };
   }
   const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  const north = account("https://north.test", 1, "Север"),
-    south = account("https://south.test/chat", 2, "Mattermost");
+  const north = account("https://north.test", 1, "Общая компания"),
+    south = account("https://south.test/chat", 2, "Общая компания");
   a.listener.opened(north.login);
   expect(north.connection.readDesktopUnread).not.toHaveBeenCalled();
   expect(south.connection.readDesktopUnread).not.toHaveBeenCalled();
@@ -92,7 +92,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   await vi.waitFor(() =>
     expect(show).toHaveBeenCalledWith(
       expect.objectContaining({
-        notice: expect.objectContaining({ title: "Север · дежурство" }),
+        notice: expect.objectContaining({ title: "north.test · дежурство" }),
       }),
     ),
   );
@@ -153,7 +153,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   expect(show).toHaveBeenLastCalledWith(
     expect.objectContaining({
       rid: 1,
-      notice: expect.objectContaining({ title: "Север · дежурство" }),
+      notice: expect.objectContaining({ title: "north.test · дежурство" }),
     }),
   );
   // Logout has removed the saved identity while the second observer still exists.

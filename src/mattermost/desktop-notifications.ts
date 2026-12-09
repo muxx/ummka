@@ -84,15 +84,10 @@ async function bannerTitle(
   platform: DesktopNotificationPlatform,
   account: AccountEventSource,
   title: string,
-  siteName: string,
 ) {
   if (!(await platform.hasOtherLogin(account.connection.rid))) return title;
-  const name = siteName?.trim();
   const server = new URL(account.serverUrl);
-  const label =
-    name && name.toLowerCase() !== "mattermost"
-      ? name
-      : server.host + server.pathname.replace(/\/$/u, "");
+  const label = server.host + server.pathname.replace(/\/$/u, "");
   return `${label} · ${title}`;
 }
 
@@ -349,12 +344,7 @@ function observeAccount(
           },
           async () => {
             signal.throwIfAborted();
-            title = await bannerTitle(
-              platform,
-              account,
-              content.title,
-              content.siteName,
-            );
+            title = await bannerTitle(platform, account, content.title);
             if (content.sound) playInApp = await platform.canPlayAudio();
           },
         );
