@@ -40,6 +40,7 @@ services:
       MM_SERVICESETTINGS_TLSCERTFILE: /tls/server.crt
       MM_SERVICESETTINGS_TLSKEYFILE: /tls/server.key
     volumes:
+      - "$fixture/ca.crt:/tls/ca.crt:ro"
       - "$fixture/server.crt:/tls/server.crt:ro"
       - "$fixture/server.key:/tls/server.key:ro"
 EOF
@@ -63,18 +64,24 @@ mmctl team create --name preview --display-name Preview
 mmctl team users add preview preview
 mmctl team create --name local --display-name "Local team"
 mmctl team users add local preview
+mmctl channel create --team preview --name dev-test-group --display-name "Link checks"
+mmctl channel users add preview:dev-test-group preview
+as_preview() { compose exec -T -e SSL_CERT_FILE=/tls/ca.crt mattermost /mattermost/bin/mmctl --config /tmp/link-check/config "$@"; }
+printf '%s' "$password" | as_preview auth login https://lan:8065 --name preview --username preview --password-file /dev/stdin
+as_preview post create preview:dev-test-group --message "Link arrival text"
+link_post=$(as_preview post list preview:dev-test-group --number 5 --json | node -p "JSON.parse(require('node:fs').readFileSync(0)).find(p => p.message === 'Link arrival text').id")
 
 docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tmp/ummka.deb:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
     -v "$PWD/scripts/check-linux-entry-form.js:/tmp/check-entry.js:ro" ubuntu:24.04 sleep infinity >/dev/null
 docker exec "$desktop" sh -ec '
     apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb xvfb xauth xdotool openbox x11-utils procps dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
     update-ca-certificates
 '
 docker network connect "${project}_default" "$desktop"
 run_stages() {
-    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
+    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
     export XDG_RUNTIME_DIR=$(mktemp -d) GTK_MODULES=gail:atk-bridge GDK_BACKEND=x11 LANG=C.UTF-8
     exec xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" dbus-run-session -- sh -es
 ' <<'SESSION'
@@ -89,12 +96,33 @@ printf %s preview-keyring | gnome-keyring-daemon --unlock --control-directory="$
 gnome-keyring-daemon --start --components=secrets --control-directory="$XDG_RUNTIME_DIR/keyring"
 for stage in $PREVIEW_STAGES; do
     xdotool getdisplaygeometry
-    /usr/bin/ummka &
-    pid=$!
+    if [ "$stage" = external-links ]; then
+        openbox --sm-disable >/tmp/link-wm.log 2>&1 &
+        timeout 15 sh -c 'until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id #"; do sleep .1; done'
+        gio mime x-scheme-handler/ummka | grep -F 'Ummka.desktop'
+        gio open "ummka://lan:8065/preview/pl/$PREVIEW_LINK_POST"
+        pid=$(timeout 20 sh -c 'until pid=$(pgrep -r R,S,D -x ummka); do sleep .1; done; printf %s "$pid"')
+    else
+        /usr/bin/ummka &
+        pid=$!
+    fi
     trap 'kill "$pid" 2>/dev/null || true' EXIT
     timeout 240 gjs /tmp/check-entry.js "$pid" "$stage"
+    if [ "$stage" = external-links ]; then
+        window=$(xdotool getactivewindow)
+        test "$(xdotool getwindowpid "$window")" = "$pid"
+        timeout 15 xdotool windowminimize --sync "$window"
+        gio open 'ummka://lan:8065/preview/channels/town-square'
+        timeout 60 gjs /tmp/check-entry.js "$pid" restore
+        timeout 15 sh -c 'until [ "$(xdotool getactivewindow 2>/dev/null)" = "$1" ]; do sleep .1; done' sh "$window"
+        echo 'A system link opened the fixture post and the next link restored the same window.'
+    fi
     kill "$pid"
-    wait "$pid" || test "$?" -eq 143
+    if [ "$stage" = external-links ]; then
+        timeout 15 sh -c 'while pgrep -r R,S,D -x ummka >/dev/null; do sleep .1; done'
+    else
+        wait "$pid" || test "$?" -eq 143
+    fi
     trap - EXIT
 done
 SESSION
@@ -108,4 +136,5 @@ run_stages saved-teams
 docker network connect "${project}_default" "$desktop"
 docker network connect bridge "$desktop"
 run_stages choose-team restore
+run_stages external-links
 echo 'The installed package read teams over the LAN, restored them offline, and reopened Town Square.'

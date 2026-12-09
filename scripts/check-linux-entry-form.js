@@ -75,6 +75,14 @@ function control(role, name) {
   );
 }
 
+function hasText(node, text) {
+  return (
+    node.get_name() === text ||
+    (node.get_text_iface() &&
+      Atspi.Text.prototype.get_text.call(node, 0, -1) === text)
+  );
+}
+
 function enter(role, name, value) {
   if (!control(role, name).grab_focus())
     throw new Error(`Cannot focus ${name}`);
@@ -148,6 +156,31 @@ switch (ARGV[1]) {
       throw new Error("Cannot choose the preview team");
     control(Atspi.Role.LANDMARK, "Town Square");
     break;
+  case "queued-links": {
+    const waiting = (node) =>
+      hasText(
+        node,
+        "One more link is waiting. It’ll open when you select Close.",
+      );
+    waitFor(waiting, "the second link queued during startup");
+    if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
+      throw new Error("Cannot close the first link notice");
+    waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.STATUS_BAR &&
+        find(node, (child) => hasText(child, "This link can’t be opened")) &&
+        !find(node, waiting),
+      "the second link with an empty queue",
+    );
+    if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
+      throw new Error("Cannot close the second link notice");
+    break;
+  }
+  case "external-links": {
+    control(Atspi.Role.LANDMARK, "Link checks");
+    waitFor((node) => hasText(node, "Link arrival text"), "the linked message");
+    break;
+  }
   case "restore":
     control(Atspi.Role.LANDMARK, "Town Square");
     break;

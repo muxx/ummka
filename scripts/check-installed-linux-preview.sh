@@ -27,6 +27,8 @@ done
 
 launcher=/usr/share/applications/Ummka.desktop
 dpkg-query -S "$launcher" | grep -Fx "ummka: $launcher"
+desktop-file-validate "$launcher"
+grep -Fx "Exec=/usr/bin/ummka %u" "$launcher"
 grep -Fx StartupNotify=true "$launcher"
 test -s /usr/share/icons/hicolor/128x128/apps/ummka.png
 # A real window manager handles iconification and focus in the private X11 session.
@@ -53,9 +55,9 @@ test "$(xdotool search --onlyvisible --name '^Ummka$')" = "$window"
 
 # With the other profile in front, each launcher must reactivate only its own window.
 mkdir "$fixture/other"
-XDG_DATA_HOME="$fixture/other" /usr/bin/ummka &
+XDG_DATA_HOME="$fixture/other" /usr/bin/ummka "ummka://one.example.test/team/channels/town-square" &
 peer_pid=$!
-XDG_DATA_HOME="$fixture/other" /usr/bin/ummka &
+XDG_DATA_HOME="$fixture/other" /usr/bin/ummka "ummka://two.example.test/team/channels/town-square" &
 contender_pid=$!
 # Both processes start before either has a window. Only one can keep the profile.
 timeout 30 sh -s -- "$peer_pid" "$contender_pid" <<'WAIT'
@@ -71,8 +73,12 @@ contender_pid=
 peer=$(timeout 30 xdotool search --sync --onlyvisible --all --pid "$peer_pid" --name '^Ummka$' | head -n 1)
 test -n "$peer"
 test "$peer" != "$window"
+timeout 60 gjs scripts/check-linux-entry-form.js "$peer_pid" queued-links
 timeout 15 xdotool windowactivate --sync "$peer"
 wait_active "$peer"
+# An unsupported link must leave the other profile's foreground window alone.
+timeout 20 /usr/bin/ummka 'ummka://chat.example.test/team/channels/town-square?unsupported=1'
+test "$(xdotool getactivewindow)" = "$peer"
 gio launch "$launcher"
 wait_active "$window"
 XDG_DATA_HOME="$fixture/other" timeout 20 /usr/bin/ummka
