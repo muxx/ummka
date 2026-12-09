@@ -30,6 +30,16 @@ pub(crate) fn present(window: &gtk::ApplicationWindow, token: &str) {
     window.present();
 }
 
+fn open_link(app: &tauri::AppHandle, state: &RefCell<WindowState>, token: &str, href: &str) {
+    if let Ok(url) = tauri::Url::parse(href)
+        && url.scheme() == "ummka"
+    {
+        crate::channels_links::deliver(app, [url], None, || {
+            state.borrow_mut().present(token.to_owned())
+        });
+    }
+}
+
 pub(crate) struct ProfileWindow {
     registration: gio::Application,
     state: Rc<RefCell<WindowState>>,
@@ -39,17 +49,34 @@ impl ProfileWindow {
     pub fn register(app: &App, token: &str) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         let profile = LinuxProfile::open(&app.config().identifier)?;
         let name = format!("io.github.muxx.ummka.Profile.p{}", profile.key);
+        // The desktop file uses %u for one external URL. Other process arguments
+        // are not links and never reach the native inbox.
+        let mut args = std::env::args_os().skip(1);
+        let link = args
+            .next()
+            .and_then(|arg| arg.into_string().ok())
+            .filter(|href| {
+                args.next().is_none()
+                    && href
+                        .get(..6)
+                        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("ummka:"))
+            });
         // The bus releases the name when its owner exits, including during registration
         // or activation. A new election can then claim the name or reach its successor.
         loop {
-            match Self::claim_or_present(&name, token) {
+            match Self::claim_or_present(app.handle(), &name, token, link.as_deref()) {
                 Err(error) if owner_disappeared(&error) => continue,
                 result => return Ok(result?),
             }
         }
     }
 
-    fn claim_or_present(name: &str, token: &str) -> Result<Option<Self>, glib::Error> {
+    fn claim_or_present(
+        app: &tauri::AppHandle,
+        name: &str,
+        token: &str,
+        link: Option<&str>,
+    ) -> Result<Option<Self>, glib::Error> {
         let registration = gio::Application::new(Some(name), gio::ApplicationFlags::empty());
         let present = gio::SimpleAction::new("present", Some(gtk::glib::VariantTy::STRING));
         let state = Rc::new(RefCell::new(WindowState::Starting(None)));
@@ -60,6 +87,18 @@ impl ProfileWindow {
             }
         });
         registration.add_action(&present);
+        let open = gio::SimpleAction::new(
+            "open-link",
+            Some(&<(String, String)>::static_variant_type()),
+        );
+        let target = Rc::clone(&state);
+        let handle = app.clone();
+        open.connect_activate(move |_, value| {
+            if let Some((token, href)) = value.and_then(|v| v.get::<(String, String)>()) {
+                open_link(&handle, &target, &token, &href);
+            }
+        });
+        registration.add_action(&open);
         registration.register(gio::Cancellable::NONE)?;
         if registration.is_remote() {
             let bus = registration
@@ -69,19 +108,26 @@ impl ProfileWindow {
                 .dbus_object_path()
                 .expect("registered application path");
             let platform = BTreeMap::<String, glib::Variant>::new();
+            let (action, parameter) = match link {
+                Some(href) => ("open-link", (token, href).to_variant()),
+                None => ("present", token.to_variant()),
+            };
             // The desktop application protocol replies after invoking the action.
             bus.call_sync(
                 Some(name),
                 &path,
                 "org.freedesktop.Application",
                 "ActivateAction",
-                Some(&("present", vec![token.to_variant()], platform).to_variant()),
+                Some(&(action, vec![parameter], platform).to_variant()),
                 Some(glib::VariantTy::UNIT),
                 gio::DBusCallFlags::NO_AUTO_START,
                 -1,
                 gio::Cancellable::NONE,
             )?;
             return Ok(None);
+        }
+        if let Some(href) = link {
+            open_link(app, &state, token, href);
         }
         Ok(Some(Self {
             registration,
