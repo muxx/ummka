@@ -1,4 +1,10 @@
-import type { Channel, ChannelsApi } from "../../vendor/mattermost/index.js";
+import {
+  type Channel,
+  type ChannelsApi,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
+import { releaseErrorBody } from "./account-directory-error.ts";
+import { channelIdentity } from "./channel-identity.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
 export interface DirectoryPageQuery {
@@ -107,6 +113,45 @@ export async function readGuestInviteChannelPolicies(
     policies.set(row.id, membershipGoverned(row));
   }
   return policies;
+}
+
+export async function readGuestInvitePublicChannelEligibility(
+  channels: Pick<ChannelsApi, "getChannelRaw">,
+  teamId: string,
+  channelId: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  if (!isMattermostId(teamId) || !isMattermostId(channelId))
+    throw new TypeError("Invalid Mattermost guest channel scope.");
+  try {
+    const reply = await channels.getChannelRaw({ channelId }, { signal });
+    if (reply.raw.status !== 200) {
+      await reply.raw.body?.cancel();
+      throw new TypeError("Incomplete Mattermost guest channel response.");
+    }
+    const row = await reply.value();
+    signal.throwIfAborted();
+    const identity = channelIdentity(row);
+    if (identity.id !== channelId)
+      throw new TypeError("Invalid Mattermost guest channel identity.");
+    return (
+      identity.teamId === teamId &&
+      identity.kind === "O" &&
+      identity.deleteAt === 0 &&
+      !membershipGoverned(row)
+    );
+  } catch (error) {
+    if (
+      !(error instanceof ResponseError) ||
+      error === signal.reason ||
+      (error.response.status !== 403 && error.response.status !== 404)
+    )
+      throw error;
+    await releaseErrorBody(error);
+    signal.throwIfAborted();
+    return false;
+  }
 }
 
 function membershipGoverned({ policyActions, policyEnforced }: Channel) {
