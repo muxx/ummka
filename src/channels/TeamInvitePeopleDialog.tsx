@@ -123,7 +123,7 @@ type GuestChannel = { id: string; displayName: string };
 type GuestChannelChoice = GuestChannel & { source: "joined" | "public" };
 type GuestInvite = {
   allowed: boolean;
-  channels: readonly GuestChannel[];
+  channels: readonly (GuestChannel & { name: string })[];
   currentChannel: string | null;
   publicSearchAllowed?: boolean;
   status: WorkspaceRead<unknown>["status"];
@@ -308,8 +308,10 @@ export function TeamInvitePeopleDialog({
           !guestCatalog.blockedPublic.has(channel.id),
   );
   const channelQuery = guestCatalog.query.trim().toLocaleLowerCase(language);
-  const joinedMatches = joinedGuestChannels.filter(({ displayName }) =>
-    displayName.toLocaleLowerCase(language).includes(channelQuery),
+  const joinedMatches = joinedGuestChannels.filter(
+    ({ name, displayName }) =>
+      displayName.toLocaleLowerCase(language).includes(channelQuery) ||
+      name.toLocaleLowerCase(language).includes(channelQuery),
   );
   const publicSearch = guestCatalog.search;
   const publicMatches =
@@ -997,9 +999,12 @@ export function TeamInvitePeopleDialog({
             aria-disabled={!guestAllowed || !online || Boolean(working)}
             onClick={() => {
               if (!guestAllowed || !online || operation.current) return;
-              setPickedGuestChannels(
-                new Map(guestChannels.map((channel) => [channel.id, channel])),
-              );
+              if (missingChannels)
+                setPickedGuestChannels(
+                  new Map(
+                    guestChannels.map((channel) => [channel.id, channel]),
+                  ),
+                );
               guestCatalog.setQuery("");
               guestCatalog.policies.retry();
               setChoosingChannels(true);

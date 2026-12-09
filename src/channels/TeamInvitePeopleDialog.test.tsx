@@ -68,7 +68,7 @@ function show() {
       mail = false,
       guest?: {
         only?: boolean;
-        channels: { id: string; displayName: string }[];
+        channels: { id: string; name: string; displayName: string }[];
         currentChannel: string | null;
         status: "ready" | "network" | "loading" | "refreshing";
         retry: () => void;
@@ -116,7 +116,7 @@ function show() {
           view.rerender(picker());
         },
         setGuestChannels(
-          channels: { id: string; displayName: string }[],
+          channels: { id: string; name: string; displayName: string }[],
           status: "ready" | "network" = "ready",
         ) {
           if (!guestState)
@@ -1414,8 +1414,8 @@ test("sends a guest invitation only to the selected channels and restores focus 
   const dialog = open(teamId, false, false, {
     only: true,
     channels: [
-      { id: channel, displayName: "Town Square" },
-      { id: other, displayName: "Support" },
+      { id: channel, name: "town-square", displayName: "Town Square" },
+      { id: other, name: "support", displayName: "Support" },
     ],
     currentChannel: channel,
     status: "ready",
@@ -1462,7 +1462,9 @@ test("keeps the typed address and selected guests separate from member invitatio
   const { open, account } = show();
   const channel = "p".repeat(26);
   const dialog = open(teamId, false, true, {
-    channels: [{ id: channel, displayName: "Town Square" }],
+    channels: [
+      { id: channel, name: "town-square", displayName: "Town Square" },
+    ],
     currentChannel: channel,
     status: "ready",
     retry: vi.fn(),
@@ -1494,7 +1496,9 @@ test("asks before sending a guest invitation to an address already invited as a 
     results: new Map([[address, "accepted"]]),
   });
   const dialog = open(teamId, false, true, {
-    channels: [{ id: channel, displayName: "Town Square" }],
+    channels: [
+      { id: channel, name: "town-square", displayName: "Town Square" },
+    ],
     currentChannel: channel,
     status: "ready",
     retry: vi.fn(),
@@ -1534,7 +1538,9 @@ test("keeps member invitations available after the guest license is refused", as
   const retry = vi.fn();
   account.inviteTeamGuests.mockResolvedValueOnce({ kind: "disabled" });
   const dialog = open(teamId, false, true, {
-    channels: [{ id: channel, displayName: "Town Square" }],
+    channels: [
+      { id: channel, name: "town-square", displayName: "Town Square" },
+    ],
     currentChannel: channel,
     status: "ready",
     retry,
@@ -1559,8 +1565,12 @@ test("keeps member invitations available after the guest license is refused", as
 test("waits for the initial guest channel and asks for a new selection if eligibility later changes", async () => {
   const { open, account } = show();
   const retry = vi.fn();
-  const channel = { id: "p".repeat(26), displayName: "Town Square" };
-  const other = { id: "q".repeat(26), displayName: "Support" };
+  const channel = {
+    id: "p".repeat(26),
+    name: "town-square",
+    displayName: "Town Square",
+  };
+  const other = { id: "q".repeat(26), name: "support", displayName: "Support" };
   const dialog = open(teamId, false, false, {
     only: true,
     channels: [],
@@ -1601,8 +1611,12 @@ test("waits for the initial guest channel and asks for a new selection if eligib
 
 test("shows the currently selected channel count before resending a guest invitation", async () => {
   const { open, account } = show();
-  const channel = { id: "p".repeat(26), displayName: "Town Square" };
-  const other = { id: "q".repeat(26), displayName: "Support" };
+  const channel = {
+    id: "p".repeat(26),
+    name: "town-square",
+    displayName: "Town Square",
+  };
+  const other = { id: "q".repeat(26), name: "support", displayName: "Support" };
   const address = "guest@example.test";
   account.inviteTeamGuests.mockResolvedValueOnce({
     kind: "results",

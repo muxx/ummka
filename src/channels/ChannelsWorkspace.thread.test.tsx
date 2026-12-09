@@ -3842,6 +3842,72 @@ test("the team menu picker offers the link and guests without member-add permiss
   expect(picker.queryByDisplayValue(link)).toBeNull();
 });
 
+test("the guest chooser keeps the current default when opened during a policy read", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["invite_guest", "manage_public_channel_members"],
+  });
+  const policies = deferred<ReadonlyMap<string, boolean>>();
+  account.readGuestInviteChannelPolicies.mockReturnValue(policies.promise);
+  account.setServerPolicy({
+    status: "ready",
+    value: workspaceServerPolicy(
+      { EnableEmailInvitations: "true", EnableGuestAccounts: "true" },
+      { IsLicensed: "true", GuestAccounts: "true" },
+    ),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Invite people" }),
+  );
+  fireEvent.click(picker.getByRole("button", { name: "Choose" }));
+  await picker.findByText("Loading channels…");
+  await act(async () => policies.resolve(new Map([[general, false]])));
+  const current = await picker.findByRole<HTMLInputElement>("checkbox", {
+    name: "General",
+  });
+  expect(current.checked).toBe(true);
+  fireEvent.click(current);
+  fireEvent.click(picker.getByRole("button", { name: "Back" }));
+  fireEvent.click(picker.getByRole("button", { name: "Choose" }));
+  expect(
+    (await picker.findByRole<HTMLInputElement>("checkbox", { name: "General" }))
+      .checked,
+  ).toBe(false);
+});
+
+test("the guest chooser finds joined channels by their Mattermost names", async () => {
+  const account = mount(true, true, {
+    leaveRule: "town-square",
+    directoryPermissions: ["invite_guest", "manage_public_channel_members"],
+  });
+  account.readGuestInviteChannelPolicies.mockResolvedValue(
+    new Map([
+      [general, false],
+      [design, false],
+    ]),
+  );
+  account.setServerPolicy({
+    status: "ready",
+    value: workspaceServerPolicy(
+      { EnableEmailInvitations: "true", EnableGuestAccounts: "true" },
+      { IsLicensed: "true", GuestAccounts: "true" },
+    ),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Invite people" }),
+  );
+  fireEvent.click(await picker.findByRole("button", { name: "Change" }));
+  await picker.findByRole("checkbox", { name: "Design" });
+  fireEvent.change(picker.getByRole("searchbox", { name: "Find a channel" }), {
+    target: { value: "TOWN-SQUARE" },
+  });
+  expect(picker.getByRole("checkbox", { name: "General" })).toBeTruthy();
+  expect(picker.queryByRole("checkbox", { name: "Design" })).toBeNull();
+});
+
 test("the team menu picker excludes governed channels and sends to a searched public channel", async () => {
   const support = "s".repeat(26);
   const account = mount(true, true, {
