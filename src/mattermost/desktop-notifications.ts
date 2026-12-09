@@ -519,8 +519,13 @@ function observeAccount(
     if (signal.aborted) return;
     for (const post of evaluating) post.cleared.push(filter);
     void updateCenter(() =>
-      platform.clear(account.serverUrl, account.userId, filter),
-    ).catch(() => console.warn("Could not clear desktop notifications"));
+      retryCenter(signal, () =>
+        platform.clear(account.serverUrl, account.userId, filter),
+      ),
+    ).catch(() => {
+      if (!signal.aborted)
+        console.warn("Could not clear desktop notifications");
+    });
   }
   // Ordinary posts are unique by post ID. Reminders are unique by the server's event position.
   function remember(id: string) {

@@ -202,3 +202,41 @@ test("sign-out retries before the same login posts again while another recipient
     owner.abort();
   }
 });
+
+test("one remote read retries its original cutoff when withdrawal fails", async () => {
+  const calls: unknown[] = [];
+  const cards = new Set([100, 201]);
+  const notifications = desktopNotifications("en", {
+    ...platform,
+    clear: async (_server, _user, filter) => {
+      calls.push(filter);
+      if (calls.length === 1)
+        throw new Error("notification_service_unavailable");
+      for (const created of cards)
+        if (filter?.through !== undefined && created <= filter.through)
+          cards.delete(created);
+    },
+  });
+  const account = openAccount(notifications, "https://north.test", 1);
+  try {
+    notifications.listener.notice(
+      account,
+      {
+        kind: "ownReadChange",
+        scope: "channelViews",
+        channelTimes: { channel: 200 },
+      },
+      account.connection.lifetime,
+    );
+    const cutoff = { channel: "channel", through: 200, thread: "" };
+    await vi.waitFor(
+      () => expect(calls.slice(0, 2)).toEqual([cutoff, cutoff]),
+      {
+        timeout: 3500,
+      },
+    );
+    expect([...cards]).toEqual([201]);
+  } finally {
+    notifications.listener.closed(account.serverUrl, account.userId, false);
+  }
+});
