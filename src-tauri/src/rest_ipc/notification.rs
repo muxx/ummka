@@ -3,9 +3,16 @@ use crate::sessions::Account;
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, ResourceId, Runtime, Webview};
 
+#[derive(Deserialize, Serialize)]
+pub(super) struct DeliveryMark {
+    pub(super) run: String,
+    pub(super) sequence: u64,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PostNotice {
+    pub(super) delivery: Option<DeliveryMark>,
     pub(super) post_id: String,
     pub(super) root_id: Option<String>,
     pub(super) channel_id: String,
@@ -57,6 +64,8 @@ pub(super) fn signed_owner<R: Runtime>(
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ClearFilter {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) delivered_through: Option<DeliveryMark>,
     pub(super) server: String,
     pub(super) user: String,
     #[serde(skip_serializing_if = "Option::is_none")]

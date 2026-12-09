@@ -39,7 +39,9 @@ const empty = (): Changes => ({
   reconcileCards: false,
   peers: false,
 });
+type DeliveryMark = { run: string; sequence: number };
 type ClearFilter = {
+  deliveredThrough?: DeliveryMark;
   channel?: string;
   post?: string;
   root?: string;
@@ -65,7 +67,10 @@ export type DesktopNotificationPlatform = {
   hasOtherLogin(rid: number): Promise<boolean>;
   currentAccountId(server: string): Promise<string | null>;
   canPlayAudio(): Promise<boolean>;
-  post(rid: number, notice: Card): Promise<boolean>;
+  post(
+    rid: number,
+    notice: Card & { delivery: DeliveryMark },
+  ): Promise<boolean>;
   clear(server: string, user: string, filter?: ClearFilter): Promise<void>;
   deliveredPosts(rid: number): Promise<(Thread & { postId: string })[]>;
   deliveredRecipients(): Promise<{ server: string; user: string }[]>;
@@ -117,6 +122,8 @@ function observeAccount(
 ) {
   const owner = new AbortController();
   const signal = AbortSignal.any([owner.signal, account.connection.lifetime]);
+  const deliveryRun = crypto.randomUUID();
+  let deliverySequence = 0;
   const seen = new Set<string>();
   let pending = empty();
   let collapsed = true;
@@ -338,6 +345,7 @@ function observeAccount(
               (sound) =>
                 platform.post(account.connection.rid, {
                   ...content,
+                  delivery: { run: deliveryRun, sequence: ++deliverySequence },
                   title,
                   sound,
                 }),
@@ -518,20 +526,18 @@ function observeAccount(
   function dismiss(filter: ClearFilter) {
     if (signal.aborted) return;
     for (const post of evaluating) post.cleared.push(filter);
+    // Capture the first attempt's position in this observer's ordered writes.
+    // A replacement may reuse both the post ID and the system notification ID.
+    let boundary: DeliveryMark | undefined;
     const clear = () => {
       signal.throwIfAborted();
-      return platform.clear(account.serverUrl, account.userId, filter);
+      const scope = boundary
+        ? { ...filter, deliveredThrough: boundary }
+        : filter;
+      boundary ??= { run: deliveryRun, sequence: deliverySequence };
+      return platform.clear(account.serverUrl, account.userId, scope);
     };
-    // A read cutoff protects newer cards, so other writes can use the slot
-    // between attempts. An unrestricted removal must finish before new posts.
-    const dated =
-      filter.through !== undefined ||
-      filter.visitedThrough !== undefined ||
-      filter.views !== undefined;
-    const pending = dated
-      ? retryCenter(signal, () => updateCenter(clear))
-      : updateCenter(() => retryCenter(signal, clear));
-    void pending.catch(() => {
+    void retryCenter(signal, () => updateCenter(clear)).catch(() => {
       if (!signal.aborted)
         console.warn("Could not clear desktop notifications");
     });

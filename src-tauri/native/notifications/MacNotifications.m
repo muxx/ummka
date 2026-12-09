@@ -108,8 +108,10 @@ void ummka_post_notification(const char *json, void *context, Reply reply) {
     content.title = data[@"title"];
     content.body = data[@"body"];
     content.threadIdentifier = data[@"group"];
-    content.userInfo = @{@"server":data[@"server"], @"user":data[@"user"], @"href":data[@"href"],
-                         @"channel":data[@"channel"], @"post":data[@"post"], @"root":data[@"root"] ?: @"", @"at":data[@"at"], @"readThreshold":data[@"readThreshold"], @"team":data[@"team"]};
+    NSMutableDictionary *owner = [@{@"server":data[@"server"], @"user":data[@"user"], @"href":data[@"href"],
+                         @"channel":data[@"channel"], @"post":data[@"post"], @"root":data[@"root"] ?: @"", @"at":data[@"at"], @"readThreshold":data[@"readThreshold"], @"team":data[@"team"]} mutableCopy];
+    if ([data[@"delivery"] isKindOfClass:NSDictionary.class]) owner[@"delivery"] = data[@"delivery"];
+    content.userInfo = owner;
     NSString *sound = data[@"sound"];
     if (sound.length) content.sound = [UNNotificationSound soundNamed:[sound stringByAppendingPathExtension:@"caf"]];
     UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:data[@"id"] content:content trigger:nil];

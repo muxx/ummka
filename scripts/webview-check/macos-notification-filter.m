@@ -14,6 +14,15 @@ int main(void) {
         NSDictionary *visit = @{@"server":@"south", @"user":@"old", @"channel":@"c", @"visitedThrough":@150};
         assert(ummka_matches_card(reminder, visit));
         assert(ummka_matches_card(oldCard, visit));
+        NSMutableDictionary *retry = visit.mutableCopy;
+        retry[@"deliveredThrough"] = @{@"run":@"current", @"sequence":@3};
+        assert(ummka_matches_card(oldCard, retry)); // Existing installs have unmarked cards.
+        reminder[@"delivery"] = @{@"run":@"current", @"sequence":@3};
+        assert(ummka_matches_card(reminder, retry));
+        reminder[@"delivery"] = @{@"run":@"current", @"sequence":@4};
+        assert(!ummka_matches_card(reminder, retry));
+        reminder[@"delivery"] = @{@"run":@"previous", @"sequence":@19};
+        assert(ummka_matches_card(reminder, retry));
         reminder[@"at"] = @160;
         assert(!ummka_matches_card(reminder, visit));
         NSMutableDictionary *joined = oldCard.mutableCopy;

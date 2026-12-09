@@ -3,6 +3,12 @@
 static inline BOOL ummka_matches_card(NSDictionary *owner, NSDictionary *filter) {
     if (![owner[@"server"] isEqual:filter[@"server"]] || ![owner[@"user"] isEqual:filter[@"user"]]) return NO;
     for (NSString *key in filter) {
+        if ([key isEqualToString:@"deliveredThrough"]) {
+            NSDictionary *delivery = owner[@"delivery"], *limit = filter[key];
+            if ([delivery[@"run"] isEqual:limit[@"run"]] &&
+                [delivery[@"sequence"] compare:limit[@"sequence"]] == NSOrderedDescending) return NO;
+            continue;
+        }
         BOOL visit = [key isEqualToString:@"visitedThrough"];
         if (visit || [key isEqualToString:@"views"] || [key isEqualToString:@"through"]) {
             NSNumber *cutoff = [key isEqualToString:@"views"] ? filter[key][owner[@"channel"]] : filter[key];

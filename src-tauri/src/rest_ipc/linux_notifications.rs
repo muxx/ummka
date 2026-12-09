@@ -2,7 +2,7 @@ mod delivery;
 mod policy;
 use delivery::Deliveries;
 mod receipts;
-use super::notification::{ClearFilter, PostNotice, bundled_sound, signed_owner};
+use super::notification::{ClearFilter, DeliveryMark, PostNotice, bundled_sound, signed_owner};
 use crate::sessions::Account;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use gtk::prelude::*;
@@ -32,6 +32,7 @@ struct Sender {
 }
 
 struct Card {
+    delivery: Option<DeliveryMark>,
     account: Account,
     href: String,
     channel: String,
@@ -71,6 +72,13 @@ impl Card {
     fn matches(&self, filter: &ClearFilter) -> bool {
         self.account.installation() == filter.server
             && self.account.user_id() == filter.user
+            && !self
+                .delivery
+                .as_ref()
+                .zip(filter.delivered_through.as_ref())
+                .is_some_and(|(delivery, limit)| {
+                    delivery.run == limit.run && delivery.sequence > limit.sequence
+                })
             && filter.channel.as_ref().is_none_or(|id| id == &self.channel)
             && filter.post.as_ref().is_none_or(|id| id == &self.post)
             && filter.root.as_ref().is_none_or(|id| id == &self.root)
@@ -245,6 +253,7 @@ impl Center {
         self.cards.insert(
             (owner, id),
             Card {
+                delivery: notice.delivery,
                 account,
                 href,
                 channel: notice.channel_id,
@@ -704,6 +713,7 @@ mod service_tests {
 
     fn notice() -> PostNotice {
         PostNotice {
+            delivery: None,
             post_id: POST.into(),
             channel_id: CHANNEL.into(),
             root_id: None,
@@ -715,6 +725,48 @@ mod service_tests {
             body: "Test post".into(),
             sound: None,
         }
+    }
+
+    #[test]
+    #[ignore = "runs with Dunst on a private session bus"]
+    fn retried_local_visit_preserves_a_replacement_with_the_same_daemon_id() {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let mut center = Center {
+            signals: mpsc::channel().1,
+            receipts: Receipts::open(profile.path(), bus_id(&bus).unwrap()).unwrap(),
+            service: DesktopService {
+                bus,
+                probes: gio::Cancellable::new(),
+            },
+            deliveries: Deliveries::default(),
+            cards: BTreeMap::new(),
+            resources: PathBuf::new(),
+        };
+        let account = Account::new("https://south.example", "eeeeeeeeeeeeeeeeeeeeeeeeee").unwrap();
+        let mut original = notice();
+        original.delivery = Some(DeliveryMark {
+            run: "current".into(),
+            sequence: 1,
+        });
+        assert!(center.post(account.clone(), original).unwrap());
+        let key = center.cards.keys().next().unwrap().clone();
+        let mut reminder = notice();
+        reminder.delivery = Some(DeliveryMark {
+            run: "current".into(),
+            sequence: 2,
+        });
+        reminder.clear_on_read_at = 201;
+        assert!(center.post(account.clone(), reminder).unwrap());
+        assert_eq!(center.cards.keys().collect::<Vec<_>>(), vec![&key]);
+        let mut visit: ClearFilter=serde_json::from_value(json!({"server":account.installation(), "user":account.user_id(),
+            "channel":CHANNEL,"visitedThrough":200,"deliveredThrough":{"run":"current","sequence":1}
+        })).unwrap();
+        center.clear(&visit).unwrap();
+        assert!(center.cards.contains_key(&key));
+        visit.delivered_through = None;
+        center.clear(&visit).unwrap();
+        assert!(center.cards.is_empty());
     }
 
     #[test]

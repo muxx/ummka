@@ -15,6 +15,7 @@ SESSION
 }
 
 check two_recipients_can_replace_read_and_activate_one_post_independently dunst
+check retried_local_visit_preserves_a_replacement_with_the_same_daemon_id dunst
 check recovery_preserves_stalled_receipts_and_accepts_new_delivery gjs scripts/check-linux-notification-stall.js
 check quitting_cancels_the_probe_before_withdrawing_a_delivered_card gjs scripts/check-linux-notification-stall.js probe
 check quitting_during_withdrawal_spends_one_budget_and_preserves_receipts gjs scripts/check-linux-notification-stall.js

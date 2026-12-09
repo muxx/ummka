@@ -276,7 +276,81 @@ test("a read retries its original cutoff while the same account receives another
     const attempts = clear.mock.calls.filter(
       ([, , filter]) => filter?.channel === "channel",
     );
-    expect(attempts.map(([, , filter]) => filter)).toEqual([cutoff, cutoff]);
+    expect(attempts.map(([, , filter]) => filter)).toEqual([
+      cutoff,
+      {
+        ...cutoff,
+        deliveredThrough: {
+          run: post.mock.calls[0][1].delivery.run,
+          sequence: 0,
+        },
+      },
+    ]);
+  } finally {
+    notifications.listener.closed(account.serverUrl, account.userId, false);
+  }
+});
+
+test("a failed post deletion allows other channels to deliver before the cleanup retries", async () => {
+  let unavailable = true;
+  const clear = vi.fn<DesktopNotificationPlatform["clear"]>(
+    async (_server, _user, filter) => {
+      if (filter?.post === "removed" && unavailable)
+        throw new Error("notification_service_unavailable");
+    },
+  );
+  const post = vi
+    .fn<DesktopNotificationPlatform["post"]>()
+    .mockResolvedValue(true);
+  const notifications = desktopNotifications("en", {
+    ...platform,
+    clear,
+    post,
+  });
+  const account = openAccount(notifications, "https://north.test", 1);
+  try {
+    notifications.listener.notice(
+      account,
+      {
+        kind: "posts",
+        changes: [
+          {
+            kind: "deleted",
+            channelId: "old-channel",
+            postId: "removed",
+            rootId: null,
+          },
+        ],
+      },
+      account.connection.lifetime,
+    );
+    await vi.waitFor(() =>
+      expect(clear).toHaveBeenCalledWith(account.serverUrl, account.userId, {
+        post: "removed",
+      }),
+    );
+    notifications.listener.notice(
+      account,
+      {
+        kind: "posts",
+        changes: [{ ...change, postId: "fresh", channelId: "other" }],
+      },
+      account.connection.lifetime,
+    );
+    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+    unavailable = false;
+    const delivery = post.mock.calls[0][1].delivery;
+    await vi.waitFor(
+      () =>
+        expect(clear).toHaveBeenCalledWith(account.serverUrl, account.userId, {
+          post: "removed",
+          deliveredThrough: {
+            run: delivery.run,
+            sequence: delivery.sequence - 1,
+          },
+        }),
+      { timeout: 3500 },
+    );
   } finally {
     notifications.listener.closed(account.serverUrl, account.userId, false);
   }
