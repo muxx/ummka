@@ -492,21 +492,15 @@ test("reads both DM decisions without treating an unavailable operation as a ref
 test("invites guests with fixed channels and decodes each signed result", async (t) => {
   const invited = "anna@example.test";
   const refused = "mark@blocked.example.test";
-  let requests = 0;
+  const requests: unknown[] = [];
   const { base } = await listen(t, async (req, res) => {
-    requests++;
     assert.equal(req.method, "POST");
     assert.equal(
       req.url,
       `/chat/api/v4/teams/${teamId}/invite-guests/email?graceful=true`,
     );
     assert.equal(req.headers.authorization, "Bearer synthetic-session");
-    let body = "";
-    for await (const chunk of req) body += chunk.toString();
-    assert.deepEqual(JSON.parse(body), {
-      emails: [invited, refused],
-      channels: [channelId],
-    });
+    requests.push(await json(req));
     res.writeHead(200, { "Content-Type": "application/json" }).end(
       JSON.stringify([
         { email: invited, error: null },
@@ -537,9 +531,22 @@ test("invites guests with fixed channels and decodes each signed result", async 
     api.inviteGuestsToTeam({ ...request, graceful: false as unknown as true }),
     RequiredError,
   );
-  assert.equal(requests, 0);
+  for (const field of ["emails", "channels"] as const) {
+    await assert.rejects(
+      api.inviteGuestsToTeam({
+        ...request,
+        graceful: true,
+        inviteGuestsToTeamRequest: {
+          ...request.inviteGuestsToTeamRequest,
+          [field]: [],
+        },
+      }),
+      { name: "RequiredError", field: `inviteGuestsToTeamRequest.${field}` },
+    );
+  }
+  assert.deepEqual(requests, []);
   const rows = await api.inviteGuestsToTeam({ ...request, graceful: true });
-  assert.equal(requests, 1);
+  assert.deepEqual(requests, [request.inviteGuestsToTeamRequest]);
   assert.equal(rows[0]?.email, invited);
   assert.equal(rows[0]?.error, null);
   assert.equal(rows[1]?.email, refused);

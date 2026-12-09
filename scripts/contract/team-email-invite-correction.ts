@@ -172,6 +172,7 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
   }
   delete fields.message;
   schema.additionalProperties = false;
+  result["x-typescript-fetch-enforce-body-min-items"] = true;
   const graceful = parameters
     .map((item) => object(item, id))
     .find((item) => item.name === "graceful");

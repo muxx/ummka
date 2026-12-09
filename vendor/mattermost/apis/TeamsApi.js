@@ -326,6 +326,12 @@ export class TeamsApi extends runtime.BaseAPI {
         return await response.value();
     }
     async inviteGuestsToTeamRequestOpts(requestParameters) {
+        if (!Array.isArray(requestParameters['inviteGuestsToTeamRequest']['emails']) || requestParameters['inviteGuestsToTeamRequest']['emails'].length < 1) {
+            throw new runtime.RequiredError('inviteGuestsToTeamRequest.emails', 'Parameter "inviteGuestsToTeamRequest.emails" requires at least 1 item(s).');
+        }
+        if (!Array.isArray(requestParameters['inviteGuestsToTeamRequest']['channels']) || requestParameters['inviteGuestsToTeamRequest']['channels'].length < 1) {
+            throw new runtime.RequiredError('inviteGuestsToTeamRequest.channels', 'Parameter "inviteGuestsToTeamRequest.channels" requires at least 1 item(s).');
+        }
         if (requestParameters['teamId'] == null) {
             throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling inviteGuestsToTeam().');
         }
