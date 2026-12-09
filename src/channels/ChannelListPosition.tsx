@@ -31,7 +31,7 @@ function capture(pane: HTMLElement): RowPlace {
   };
 }
 
-export function nearestChannelListItem(
+function nearestChannelListItem(
   pane: HTMLElement,
   ids: readonly string[],
   index: number,
