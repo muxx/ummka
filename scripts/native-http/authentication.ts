@@ -42,7 +42,8 @@ export async function handleAuth(
     visits.push(`me-${auth.slice("Bearer fixture-grant-".length)}`);
     if (
       auth === "Bearer fixture-grant-browser-expired" ||
-      auth === "Bearer fixture-grant-reset-expired" ||
+      (auth === "Bearer fixture-grant-reset-expired" &&
+        visits.includes("expire-waiting-reset")) ||
       auth === "Bearer fixture-grant-reset-stale-expired"
     ) {
       response.writeHead(401, { "Content-Type": "application/json" }).end(
@@ -285,9 +286,9 @@ export function checkAuthVisits(visits: string[], android: boolean) {
           "me-reset-cancel",
           "logout-reset-cancel",
           "login-reset-locked",
-          "me-reset-locked",
           "logout-reset-locked",
           "login-reset-expired",
+          "expire-waiting-reset",
           "me-reset-expired",
           "logout-reset-expired",
           "login-reset-stale-expired",
@@ -305,6 +306,7 @@ export function checkAuthVisits(visits: string[], android: boolean) {
           "login-password-quitting",
           "logout-browser-quitting",
           "logout-password-quitting",
+          "logout-browser-queued",
         ]),
   ]);
 }

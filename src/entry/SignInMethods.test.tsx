@@ -647,7 +647,7 @@ linux(
         login: "anna@example.test",
         keyboard_navigation: true,
       })
-      .mockImplementation(() => new Promise(() => {}));
+      .mockRejectedValueOnce({ kind: "unavailable" });
     resolve.mockRejectedValueOnce({
       kind: "failed",
       reason: "revoke",
@@ -668,6 +668,9 @@ linux(
       initialLogin: "anna@example.test",
       initialMessage: expect.stringContaining("temporary session"),
     });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("temporary session");
+    expect(alert.textContent).toContain("password sign-in");
     expect(resolve).toHaveBeenCalledExactlyOnceWith(32, false);
     expect(changed).not.toHaveBeenCalled();
   },

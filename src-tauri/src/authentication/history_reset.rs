@@ -14,6 +14,10 @@ pub(super) fn track<F: Future>(action: F) -> impl Future<Output = F::Output> {
     HANDOFFS.track_future(action)
 }
 
+pub(super) async fn exiting() {
+    EXITING.cancelled().await;
+}
+
 pub(super) async fn until_exit<F: Future>(action: F) -> Option<F::Output> {
     tokio::select! {
         biased;
@@ -207,7 +211,7 @@ impl PendingReset {
 }
 
 impl NativeAuthentication {
-    async fn verify_reset(&self, grant: &mut LoginGrant) -> Result<(), AuthError> {
+    async fn verify_reset(&self, grant: &LoginGrant) -> Result<Option<String>, AuthError> {
         let mut request = self.request_at(reqwest::Method::GET, "/api/v4/users/me");
         grant.token.authorize(&mut request);
         let response = self
@@ -217,43 +221,55 @@ impl NativeAuthentication {
         if verified.account != grant.account {
             return Err(AuthError::InvalidResponse);
         }
-        grant.username = verified.username.filter(|name| !name.trim().is_empty());
-        Ok(())
+        Ok(verified.username.filter(|name| !name.trim().is_empty()))
     }
     async fn finish_reset(
         &self,
-        mut grant: LoginGrant,
+        grant: LoginGrant,
         generation: [u8; 16],
         decision: Option<AccountSessions>,
     ) -> Result<Resolution, ResetError> {
         use crate::credentials::CredentialError;
+        let grant = Arc::new(grant);
+        let mut username = None;
         let result = if let Some(sessions) = decision {
-            if !matches!(
-                until_exit(self.verify_reset(&mut grant)).await,
-                Some(Ok(()))
-            ) {
-                Err(Failure::Verify)
-            } else {
-                match publish(&sessions, &grant, LoginHistory::reset(generation)).await {
-                    Ok(()) => {
-                        return Ok(Resolution::SignedIn {
-                            user_id: grant.account.user_id().to_owned(),
-                        });
-                    }
-                    Err(
-                        CredentialError::SessionUnavailable
-                        | CredentialError::InstallationAccountConflict,
-                    ) => tokio::select! {
-                        biased;
-                        _ = EXITING.cancelled() => Ok(None),
-                        current = sessions.current_account_id(grant.account.installation()) => current
-                        .map(|current| Some(current.as_deref() == Some(grant.account.user_id())))
-                        .map_err(|_| Failure::Storage),
-                    },
-                    Err(CredentialError::StorageUnavailable) => Err(Failure::Keyring),
-                    Err(CredentialError::ResetIncomplete) => Err(Failure::Cleanup),
-                    Err(_) => Err(Failure::Storage),
+            let client = self.clone();
+            let issued = grant.clone();
+            let history = LoginHistory::reset(generation, move || {
+                // Storage invokes this on its blocking writer immediately before removal.
+                tauri::async_runtime::block_on(until_exit(client.verify_reset(&issued)))
+                    .and_then(Result::ok)
+                    .map(|_| ())
+                    .ok_or(CredentialError::ResetVerificationFailed)
+            });
+            match publish(&sessions, &grant, history).await {
+                Ok(()) => {
+                    return Ok(Resolution::SignedIn {
+                        user_id: grant.account.user_id().to_owned(),
+                    });
                 }
+                Err(
+                    CredentialError::SessionUnavailable
+                    | CredentialError::InstallationAccountConflict,
+                ) => match until_exit(self.verify_reset(&grant)).await {
+                    None => Ok(None),
+                    Some(Err(_)) => Err(Failure::Verify),
+                    Some(Ok(name)) => {
+                        username = name;
+                        match until_exit(sessions.current_account_id(grant.account.installation()))
+                            .await
+                        {
+                            None => Ok(None),
+                            Some(current) => current
+                                .map(|id| Some(id.as_deref() == Some(grant.account.user_id())))
+                                .map_err(|_| Failure::Storage),
+                        }
+                    }
+                },
+                Err(CredentialError::ResetVerificationFailed) => Err(Failure::Verify),
+                Err(CredentialError::StorageUnavailable) => Err(Failure::Keyring),
+                Err(CredentialError::ResetIncomplete) => Err(Failure::Cleanup),
+                Err(_) => Err(Failure::Storage),
             }
         } else {
             Ok(None)
@@ -262,7 +278,7 @@ impl NativeAuthentication {
         match result {
             Ok(Some(same_user)) => Ok(Resolution::Superseded {
                 same_user,
-                username: grant.username.filter(|_| same_user),
+                username: username.filter(|_| same_user),
                 revocation_confirmed,
             }),
             Ok(None) if revocation_confirmed => Ok(Resolution::Cancelled),

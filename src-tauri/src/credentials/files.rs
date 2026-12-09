@@ -52,7 +52,7 @@ mod tests {
         let mut history =
             AccountHistory::open_with_cache(root.path(), root.path(), &account).unwrap();
         history.save_draft(id, None, None, "still here").unwrap();
-        let mut reset = super::super::LoginHistory::reset(history.generation());
+        let mut reset = super::super::LoginHistory::reset(history.generation(), || Ok(()));
         assert!(reset.guard().claim());
         assert_eq!(
             reset.publish(root.path(), root.path(), &account, || -> Result<(), _> {
@@ -79,7 +79,7 @@ mod tests {
         let mut history =
             AccountHistory::open_with_cache(root.path(), cache.path(), &account).unwrap();
         history.save_draft(id, None, None, "local only").unwrap();
-        let result = super::super::LoginHistory::reset([1; 16]).publish(
+        let result = super::super::LoginHistory::reset([1; 16], || Ok(())).publish(
             root.path(),
             cache.path(),
             &account,

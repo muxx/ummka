@@ -122,7 +122,11 @@ fn saved_session_process() {
             let mut wrong = generation;
             wrong[0] ^= 1;
             assert_eq!(
-                store.persist(&account, &token("stale"), LoginHistory::reset(wrong)),
+                store.persist(
+                    &account,
+                    &token("stale"),
+                    LoginHistory::reset(wrong, || Ok(()))
+                ),
                 Err(CredentialError::SessionUnavailable)
             );
             assert_eq!(original.metadata().unwrap().nlink(), 1);
@@ -134,7 +138,7 @@ fn saved_session_process() {
                 .persist(
                     &account,
                     &token("verified"),
-                    LoginHistory::reset(generation),
+                    LoginHistory::reset(generation, || Ok(())),
                 )
                 .unwrap()
                 .unwrap();
@@ -149,7 +153,7 @@ fn saved_session_process() {
                 store.persist(
                     &account,
                     &token("duplicate"),
-                    LoginHistory::reset(generation)
+                    LoginHistory::reset(generation, || Ok(()))
                 ),
                 Err(CredentialError::SessionUnavailable)
             );

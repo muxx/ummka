@@ -241,7 +241,7 @@ pub(super) async fn check(
     );
     assert!(second.account_ids(&client.base).await?.is_empty());
     #[cfg(target_os = "macos")]
-    reset::check(client, &root)
+    reset::check(client, base, &root)
         .await
         .map_err(|error| format!("desktop history reset: {error}"))?;
     originals::check(client, base, &root).await?;
@@ -279,6 +279,10 @@ pub(crate) async fn quit_during_identity(
     let response =
         tokio::time::timeout(std::time::Duration::from_secs(8), http.send(received)).await??;
     assert!(response.status().is_success());
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let queued = BrowserSignIn::new(client.clone(), BrowserProvider::GitLab)
+        .receive_callback(accounts.clone(), receive);
+    send.send(Ok("io.github.muxx.ummka.auth://callback?MMAUTHTOKEN=fixture-grant-browser-queued&MMCSRF=fixture-csrf".to_owned())).unwrap();
     let password_client = client.clone();
     let password = tokio::spawn(async move {
         password_client
@@ -303,13 +307,27 @@ pub(crate) async fn quit_during_identity(
     tokio::time::sleep_until(quitting + AUTH_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
     assert!(!shutdown.is_finished(), "Quit abandoned the pending logout");
     sign_out::control(&client, base, "password-quitting", "release").await?;
-    tokio::time::timeout(Duration::from_secs(8), shutdown).await??;
     assert!(matches!(
         password.await?,
         Err(SignInError::Authentication(AuthError::Transport(
             TransportError::SessionUnavailable
         )))
     ));
+    assert!(
+        !shutdown.is_finished(),
+        "Quit abandoned a delivered callback"
+    );
+    assert!(matches!(
+        queued.await,
+        Err(
+            crate::authentication::system_browser::SystemSignInError::SignIn(
+                SignInError::Authentication(AuthError::Transport(
+                    TransportError::SessionUnavailable
+                ))
+            )
+        )
+    ));
+    tokio::time::timeout(Duration::from_secs(8), shutdown).await??;
     assert_eq!(
         history.read_draft(USER, None)?.message,
         "only on this computer"

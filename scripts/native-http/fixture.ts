@@ -213,6 +213,11 @@ export async function startFixture(
       }
       return;
     }
+    if (path === "/auth-check/expire-waiting-reset") {
+      authVisits.push("expire-waiting-reset");
+      ok(response);
+      return;
+    }
     if (path === "/auth-check/browser-identity-received") {
       void browserIdentityReceived.then(() => ok(response));
       return;

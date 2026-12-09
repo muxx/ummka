@@ -26,6 +26,8 @@ pub enum CredentialError {
     },
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     ResetIncomplete,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    ResetVerificationFailed,
     SessionUnavailable,
 }
 
@@ -40,6 +42,8 @@ impl fmt::Display for CredentialError {
                 "The saved login for this account's local history is missing"
             }
             Self::HistoryStorageUnavailable => "Local history storage is unavailable",
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::ResetVerificationFailed => "The reset session could not be verified",
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             Self::ResetIncomplete => {
                 "Local history cleanup or credential publication did not finish"
@@ -98,6 +102,8 @@ impl From<CredentialError> for crate::rest::TransportError {
             CredentialError::HistoryStorageUnavailable => Self::HistoryStorageUnavailable,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             CredentialError::ResetIncomplete => Self::HistoryStorageUnavailable,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            CredentialError::ResetVerificationFailed => Self::SessionUnavailable,
             CredentialError::SessionUnavailable => Self::SessionUnavailable,
             CredentialError::StorageUnavailable => Self::CredentialStorageUnavailable,
         }
@@ -215,9 +221,15 @@ fn single_account(mut ids: Vec<String>) -> Result<Option<String>, CredentialErro
     Ok(ids.pop())
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct ResetConsent {
+    generation: [u8; 16],
+    verify: Box<dyn FnOnce() -> Result<(), CredentialError> + Send>,
+}
+
 pub struct LoginHistory {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    reset: Option<[u8; 16]>,
+    reset: Option<ResetConsent>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     publication: Option<std::sync::Arc<LoginPublication>>,
 }
@@ -246,9 +258,15 @@ impl LoginPublication {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl LoginHistory {
-    pub(crate) fn reset(generation: [u8; 16]) -> Self {
+    pub(crate) fn reset(
+        generation: [u8; 16],
+        verify: impl FnOnce() -> Result<(), CredentialError> + Send + 'static,
+    ) -> Self {
         Self {
-            reset: Some(generation),
+            reset: Some(ResetConsent {
+                generation,
+                verify: Box::new(verify),
+            }),
             ..Self::KEEP
         }
     }
@@ -278,10 +296,10 @@ impl LoginHistory {
         &self,
         observed: Result<bool, CredentialError>,
     ) -> Result<bool, CredentialError> {
-        match (self.reset, observed) {
+        match (self.reset.as_ref(), observed) {
             (None, result) => result,
             (Some(expected), Err(CredentialError::MissingHistoryCredential { generation }))
-                if generation == expected =>
+                if generation == expected.generation =>
             {
                 Ok(false)
             }
@@ -293,18 +311,21 @@ impl LoginHistory {
     }
 
     fn publish<T>(
-        self,
+        mut self,
         root: &std::path::Path,
         cache: &std::path::Path,
         account: &Account,
         save: impl FnOnce() -> Result<T, CredentialError>,
     ) -> Result<T, CredentialError> {
-        self.claim_publication()?;
-        if self.is_reset() {
+        if let Some(reset) = self.reset.take() {
+            // The profile writer and the installation lock are already held here.
+            (reset.verify)()?;
+            self.claim_publication()?;
             files::remove(root, cache, account)
                 .and_then(|()| save())
                 .map_err(|_| CredentialError::ResetIncomplete)
         } else {
+            self.claim_publication()?;
             save()
         }
     }

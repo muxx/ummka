@@ -383,8 +383,8 @@ export function SignInMethods({
           provider === "password" ? text.passwordUnavailable : labels.exchange,
         );
         if (provider === "password") passwordButton.current?.focus();
-        setMessage(detail);
-        if (!detail)
+        setMessage([initialMessage, detail].filter(Boolean).join(" "));
+        if (!initialMessage && !detail)
           setCancelled({ provider, delivery: previousDelivery.current });
         setWaiting(null);
       }

@@ -54,7 +54,38 @@ pub(super) async fn seed(
     Ok((history, original))
 }
 
-pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckResult {
+// Expire the issued session while its confirmed reset is queued at the actual profile writer.
+async fn expire_at_writer(
+    client: &NativeAuthentication,
+    root: &Path,
+    base: &str,
+    pending: Arc<PendingReset>,
+) -> Result<Result<Resolution, ResetError>, Box<dyn std::error::Error + Send + Sync>> {
+    let path = root.join("history.keychain-db");
+    let writer = std::fs::File::open(path.with_extension("writers.lock"))?;
+    writer.lock()?;
+    let opened = Arc::new(tokio::sync::Notify::new());
+    let signal = opened.clone();
+    let accounts = AccountSessions::with_store(move || {
+        let store = crate::credentials::macos::MacCredentialStore::at_keychain(
+            &path,
+            "io.github.muxx.ummka.history-test",
+        )?;
+        signal.notify_one();
+        Ok(Box::new(store))
+    });
+    let confirmation = tokio::spawn(async move { pending.resolve(&accounts, true).await });
+    tokio::time::timeout(std::time::Duration::from_secs(8), opened.notified()).await?;
+    let request = reqwest::Request::new(
+        reqwest::Method::GET,
+        format!("{base}/auth-check/expire-waiting-reset").parse()?,
+    );
+    assert!(client.http.send(request).await?.status().is_success());
+    drop(writer);
+    Ok(confirmation.await?)
+}
+
+pub(super) async fn check(client: &NativeAuthentication, base: &str, root: &Path) -> CheckResult {
     let (mut history, original) = seed(client, root).await?;
     let accounts = sessions(root);
     let cancelled = browser(client, &accounts, "cancel").await;
@@ -73,7 +104,11 @@ pub(super) async fn check(client: &NativeAuthentication, root: &Path) -> CheckRe
         if name == "reset-locked" {
             refuse_write(root, true)?;
         }
-        let result = attempt.resolve(&accounts, true).await;
+        let result = if name == "reset-expired" {
+            expire_at_writer(client, root, base, attempt).await?
+        } else {
+            attempt.resolve(&accounts, true).await
+        };
         if name == "reset-locked" {
             refuse_write(root, false)?;
         }
