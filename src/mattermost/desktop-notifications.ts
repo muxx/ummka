@@ -518,11 +518,20 @@ function observeAccount(
   function dismiss(filter: ClearFilter) {
     if (signal.aborted) return;
     for (const post of evaluating) post.cleared.push(filter);
-    void updateCenter(() =>
-      retryCenter(signal, () =>
-        platform.clear(account.serverUrl, account.userId, filter),
-      ),
-    ).catch(() => {
+    const clear = () => {
+      signal.throwIfAborted();
+      return platform.clear(account.serverUrl, account.userId, filter);
+    };
+    // A read cutoff protects newer cards, so other writes can use the slot
+    // between attempts. An unrestricted removal must finish before new posts.
+    const dated =
+      filter.through !== undefined ||
+      filter.visitedThrough !== undefined ||
+      filter.views !== undefined;
+    const pending = dated
+      ? retryCenter(signal, () => updateCenter(clear))
+      : updateCenter(() => retryCenter(signal, clear));
+    void pending.catch(() => {
       if (!signal.aborted)
         console.warn("Could not clear desktop notifications");
     });

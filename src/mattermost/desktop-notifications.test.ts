@@ -48,9 +48,16 @@ function openAccount(
         mentions: 0,
         unread: false,
       }),
-      prepareDesktopPost: async ({ postId }: { postId: string }) => ({
+      prepareDesktopPost: async ({
+        postId,
+        channelId,
+      }: {
+        postId: string;
+        channelId: string;
+      }) => ({
         ...change,
         postId,
+        channelId,
         title: "Hi",
         siteName: "Shared company",
       }),
@@ -203,19 +210,25 @@ test("sign-out retries before the same login posts again while another recipient
   }
 });
 
-test("one remote read retries its original cutoff when withdrawal fails", async () => {
-  const calls: unknown[] = [];
+test("a read retries its original cutoff while the same account receives another channel's mention", async () => {
+  let unavailable = true;
   const cards = new Set([100, 201]);
+  const clear = vi.fn<DesktopNotificationPlatform["clear"]>(
+    async (_server, _user, filter) => {
+      if (unavailable) throw new Error("notification_service_unavailable");
+      const through = filter?.through;
+      if (through !== undefined)
+        for (const created of cards)
+          if (created <= through) cards.delete(created);
+    },
+  );
+  const post = vi
+    .fn<DesktopNotificationPlatform["post"]>()
+    .mockResolvedValue(true);
   const notifications = desktopNotifications("en", {
     ...platform,
-    clear: async (_server, _user, filter) => {
-      calls.push(filter);
-      if (calls.length === 1)
-        throw new Error("notification_service_unavailable");
-      for (const created of cards)
-        if (filter?.through !== undefined && created <= filter.through)
-          cards.delete(created);
-    },
+    clear,
+    post,
   });
   const account = openAccount(notifications, "https://north.test", 1);
   try {
@@ -229,13 +242,41 @@ test("one remote read retries its original cutoff when withdrawal fails", async 
       account.connection.lifetime,
     );
     const cutoff = { channel: "channel", through: 200, thread: "" };
-    await vi.waitFor(
-      () => expect(calls.slice(0, 2)).toEqual([cutoff, cutoff]),
-      {
-        timeout: 3500,
-      },
+    await vi.waitFor(() =>
+      expect(clear).toHaveBeenCalledWith(
+        account.serverUrl,
+        account.userId,
+        cutoff,
+      ),
     );
-    expect([...cards]).toEqual([201]);
+    notifications.listener.notice(
+      account,
+      {
+        kind: "posts",
+        changes: [
+          { ...change, postId: "new-mention", channelId: "other-channel" },
+        ],
+      },
+      account.connection.lifetime,
+    );
+    await vi.waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          postId: "new-mention",
+          channelId: "other-channel",
+        }),
+      ),
+    );
+    expect([...cards]).toEqual([100, 201]);
+    unavailable = false;
+    await vi.waitFor(() => expect([...cards]).toEqual([201]), {
+      timeout: 3500,
+    });
+    const attempts = clear.mock.calls.filter(
+      ([, , filter]) => filter?.channel === "channel",
+    );
+    expect(attempts.map(([, , filter]) => filter)).toEqual([cutoff, cutoff]);
   } finally {
     notifications.listener.closed(account.serverUrl, account.userId, false);
   }
