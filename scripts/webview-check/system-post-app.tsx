@@ -240,8 +240,21 @@ export async function checkSystemPostApp(
         await visibilityControl.close();
       }
       const page = within(host);
-      const getDialog = async (name: string) =>
-        within(await page.findByRole("dialog", { name }, { timeout: 10_000 }));
+      const getDialog = async (name: string) => {
+        try {
+          return within(
+            await page.findByRole("dialog", { name }, { timeout: 10_000 }),
+          );
+        } catch (error) {
+          const pending = await invoke<{ id: string } | null>(
+            "pending_channels_link",
+          );
+          throw Error(
+            `Waiting for ${name}, native link ${pending?.id ?? "none"}, ${diagnostic().message}`,
+            { cause: error },
+          );
+        }
+      };
       const classic = await getDialog("Join the private channel?");
       const action = classic.getByRole("button", { name: "Join and open" });
       await classic.findByText(/private channel “By invitation”/);

@@ -1066,6 +1066,9 @@ export async function respondToWorkspace(
   const countRoom = systemGroupCount
     ? systemGroup.id
     : joinedIds.find((id) => path === `channels/${id}/stats`);
+  const emptyRoomPosts = additionalRooms.some(
+    (room) => room.id !== publicRoom.id && path === `channels/${room.id}/posts`,
+  );
   const groupPosts = groups.find(({ id }) => path === `channels/${id}/posts`);
   const listRooms = path === `teams/${team}/channels`;
   const queryRooms = path === `teams/${team}/channels/autocomplete`;
@@ -1219,6 +1222,7 @@ export async function respondToWorkspace(
     !anchors.has(path) &&
     !channelId &&
     !groupPosts &&
+    !emptyRoomPosts &&
     !countRoom &&
     !listRooms &&
     !queryRooms &&
@@ -1233,23 +1237,54 @@ export async function respondToWorkspace(
   assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
   assert.equal(req.headers.cookie, undefined);
   assert.equal(req.method, post ? "POST" : "GET");
+  function channelPage(
+    page: {
+      order: string[];
+      posts: Record<string, { update_at: number; [key: string]: unknown }>;
+      [key: string]: unknown;
+    },
+    label: string,
+  ) {
+    const since = url.searchParams.get("since");
+    if (since === null) {
+      latest(url);
+      return json(page, label);
+    }
+    assert.match(since, /^[1-9][0-9]*$/u);
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      since,
+      skipFetchThreads: "true",
+      collapsedThreads: "false",
+      collapsedThreadsExtended: "false",
+    });
+    const order = page.order.filter(
+      (id) => page.posts[id].update_at > Number(since),
+    );
+    return json(
+      {
+        ...page,
+        order,
+        posts: Object.fromEntries(order.map((id) => [id, page.posts[id]])),
+      },
+      "account-channel-delta",
+    );
+  }
+  if (emptyRoomPosts || (groupPosts && systemLinks))
+    return channelPage(
+      {
+        order: [],
+        posts: {},
+        next_post_id: "",
+        prev_post_id: "",
+        first_inaccessible_post_time: 0,
+      },
+      emptyRoomPosts ? "empty-room-posts" : "system-empty-group",
+    );
   if (groupPosts) {
-    latest(url);
-    if (systemLinks)
-      return json(
-        {
-          order: [],
-          posts: {},
-          next_post_id: "",
-          prev_post_id: "",
-          first_inaccessible_post_time: 0,
-        },
-        "system-empty-group",
-      );
     const { id, postId, message, reactor } = groupPosts;
     const page = postList(id, member, message, postId);
     const post = page.posts[postId];
-    return json(
+    return channelPage(
       reactor
         ? {
             ...page,
@@ -1377,8 +1412,7 @@ export async function respondToWorkspace(
       joinedPublicRoom,
       "Directory details requested posts before joining",
     );
-    latest(url);
-    return json(
+    return channelPage(
       postList(
         publicRoom.id,
         member,
@@ -1487,47 +1521,15 @@ export async function respondToWorkspace(
     );
   }
   if (channelId) {
-    const since = url.searchParams.get("since");
-    if (since !== null) {
-      assert.match(since, /^[1-9][0-9]*$/u);
-      assert.deepEqual(Object.fromEntries(url.searchParams), {
-        since,
-        skipFetchThreads: "true",
-        collapsedThreads: "false",
-        collapsedThreadsExtended: "false",
-      });
-      const snapshot = postList(
-        channelId,
-        member,
-        channelId === town
-          ? townMessage
-          : channelId === self
-            ? "Personal fixture message"
-            : "Design fixture message",
-      );
-      const entries = Object.entries(snapshot.posts).filter(
-        ([, post]) => post.update_at > Number(since),
-      );
-      return json(
-        {
-          ...snapshot,
-          order: entries.map(([id]) => id),
-          posts: Object.fromEntries(entries),
-        },
-        "account-channel-delta",
-      );
-    }
     if (systemLinks) {
       if (channelId === self) {
-        latest(url);
-        return json(
+        return channelPage(
           postList(self, member, "Personal fixture message"),
           "system-personal-history",
         );
       }
       if (channelId === design) {
-        latest(url);
-        return json(
+        return channelPage(
           {
             order: [],
             posts: {},
@@ -1538,6 +1540,11 @@ export async function respondToWorkspace(
           "system-empty-history",
         );
       }
+      if (
+        url.searchParams.has("since") ||
+        (!url.searchParams.has("before") && !url.searchParams.has("after"))
+      )
+        return channelPage(townPage, "system-channel-head");
       const side = url.searchParams.has("before") ? "before" : "after";
       assert.equal(channelId, town);
       assert.deepEqual(Object.fromEntries(url.searchParams), {
@@ -1559,8 +1566,7 @@ export async function respondToWorkspace(
         "system-neighbors-" + side,
       );
     }
-    latest(url);
-    return json(
+    return channelPage(
       postList(
         channelId,
         member,

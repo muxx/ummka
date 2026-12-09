@@ -107,6 +107,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
     reads = 0,
     submitAttempts = 0,
     initialReads = 0;
+  let otherChangeReads = 0;
   let channel = liveChannel;
   let socket: Duplex | undefined;
   let queue = "e".repeat(26);
@@ -410,6 +411,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         reads = 0;
         submitAttempts = 0;
         initialReads = 0;
+        otherChangeReads = 0;
         lastMode = undefined;
         seq = 0;
         queue = "e".repeat(26);
@@ -915,13 +917,18 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           }),
         );
       } else if (op === "ready") {
-        const until = Date.now() + 4000;
-        while (!socket || reads === 0 || lastMode !== collapsed) {
-          assert(
-            Date.now() < until,
-            "event window did not subscribe and read the empty channel",
+        await until(
+          () => Boolean(socket) && reads > 0 && lastMode === collapsed,
+          "The event window did not subscribe and read the channel",
+        );
+        // The account first checks its saved history over REST and checks again
+        // for changes on the new WebSocket queue. Measure only steady-state events.
+        if (scenario === "crt" || scenario === "flat") {
+          await until(
+            () => otherChangeReads >= 2,
+            () =>
+              `The initial and fresh-queue channel sweeps did not finish (other-room deltas=${otherChangeReads}, heads=${reads}, mode=${scenario})`,
           );
-          await new Promise((r) => setTimeout(r, 8));
         }
         initialReads = reads;
         if (scenario === "emoji") emojiReady = true;
@@ -1174,10 +1181,11 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         rows.delete(id);
         emit("post_deleted", post);
       } else if (op === "navigate-begin") {
-        const post = row(
-          "x".repeat(26),
-          "There is a delayed post in Live room",
-        );
+        const post = {
+          ...row("x".repeat(26), "There is a delayed post in Live room"),
+          create_at: 133,
+          update_at: 133,
+        };
         rows.set(post.id, post);
         awaiting = true;
         emit("posted", post);
@@ -1513,6 +1521,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         );
       }
       if (path === `channels/${otherChannel}/posts`) {
+        if (url.searchParams.has("since")) otherChangeReads++;
         const post = {
           ...row("y".repeat(26), "Independent channel position"),
           channel_id: otherChannel,

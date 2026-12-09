@@ -744,10 +744,16 @@ export async function checkOpenChannelEvents(
                   kind: "latest",
                   limit: 120,
                 });
-                if (!latest?.posts.some((row) => row.id === "x".repeat(26)))
-                  throw Error(
-                    "The confirmed post did not reach the previous channel’s saved window",
+                const delayed = "x".repeat(26);
+                if (!latest?.posts.some((row) => row.id === delayed)) {
+                  const body = await background.readSavedPost(
+                    channelId,
+                    delayed,
                   );
+                  throw Error(
+                    `The delayed post is absent from the previous channel window (records=${latest?.posts.length ?? 0}, body=${Boolean(body)}, first=${latest?.posts[0]?.createAt ?? 0})`,
+                  );
+                }
               }, options);
             } finally {
               await background.close();
