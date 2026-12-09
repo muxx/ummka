@@ -129,7 +129,7 @@ export function MemberActionDialog({
         recovery?.remember(undefined);
         setHold(false);
         if (result === "ineligible") ineligible();
-        else if (result === "departed") changed(true);
+        else if (result === "departed") departed();
         else if (result === "applied")
           changed(
             target.kind === "remove",

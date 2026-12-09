@@ -635,6 +635,39 @@ test("blocks changed role actions until a reappearing member is refreshed", asyn
   expect(check).toHaveBeenCalledOnce();
 });
 
+test("reports a departure when a role check finds that the person left the team", async () => {
+  const { api, change, check } = management();
+  const { read, open } = show(false, api);
+  const other = { profile: lin, role: member };
+  read
+    .mockResolvedValueOnce({
+      members: [{ profile: vera, role: member }, other],
+      nextPage: null,
+    })
+    .mockResolvedValueOnce({ members: [other], nextPage: null });
+  change.mockResolvedValueOnce({ kind: "unconfirmed" });
+  check.mockResolvedValueOnce({ kind: "absent" });
+  const list = open();
+  fireEvent.click(
+    await list.findByRole("button", { name: "Actions for Vera" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Make team admin" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+  await list.findByText("This person is no longer in the team.");
+  await waitFor(() => expect(list.queryByText("@vera")).toBeNull());
+  expect(list.queryByText("Member removed from the team.")).toBeNull();
+  expect(document.activeElement).toBe(list.getByText("@lin").closest("li"));
+  expect(change).toHaveBeenCalledExactlyOnceWith(
+    { teamId, userId: vera.id },
+    { kind: "role", admin: true },
+    expect.any(AbortSignal),
+  );
+  expect(check).toHaveBeenCalledExactlyOnceWith(
+    { teamId, userId: vera.id },
+    expect.any(AbortSignal),
+  );
+});
+
 test("refreshes the roster when an exact role check identifies a guest", async () => {
   const { api, change, check } = management();
   const { read, open } = show(false, api);
