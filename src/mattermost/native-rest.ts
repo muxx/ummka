@@ -3206,7 +3206,8 @@ export async function openAccountRestConnection(
       signal?: AbortSignal,
     ) {
       return runAccountRequest(
-        (active) => searchTeamMemberCandidates(config, teamId, term, active),
+        (active) =>
+          searchTeamMemberCandidates(config, userId, teamId, term, active),
         signal,
       );
     },

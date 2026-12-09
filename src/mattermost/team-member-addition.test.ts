@@ -15,7 +15,7 @@ const second = "b".repeat(26);
 const endpoint = "https://example.test/work";
 const signal = new AbortController().signal;
 
-test("uses the signed linked-group candidate scope and retains only active full members", async () => {
+test("uses the signed linked-group candidate scope and excludes the account's own profile", async () => {
   const fetchApi = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
@@ -28,6 +28,12 @@ test("uses the signed linked-group candidate scope and retains only active full 
     )
     .mockResolvedValueOnce(
       Response.json([
+        {
+          id: viewer,
+          username: "vera-admin",
+          delete_at: 0,
+          roles: "system_user system_admin",
+        },
         { id: first, username: "vera", delete_at: 0, roles: "system_user" },
         {
           id: second,
@@ -44,6 +50,7 @@ test("uses the signed linked-group candidate scope and retains only active full 
   });
   const result = await searchTeamMemberCandidates(
     config,
+    viewer,
     teamId,
     " @vera ",
     signal,
@@ -77,7 +84,7 @@ test("a private team with a policy marker stops before an unverified candidate r
   );
   const config = new Configuration({ basePath: endpoint, fetchApi });
   await expect(
-    searchTeamMemberCandidates(config, teamId, "vera", signal),
+    searchTeamMemberCandidates(config, viewer, teamId, "vera", signal),
   ).rejects.toBeInstanceOf(TeamCandidatePolicyUnavailable);
   expect(fetchApi.mock.calls.map(([url]) => url)).toEqual([
     `${endpoint}/api/v4/teams/${teamId}`,

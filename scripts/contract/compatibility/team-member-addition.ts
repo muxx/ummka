@@ -121,6 +121,7 @@ export async function checkTeamMemberAddition(
   });
   const candidates = await searchTeamMemberCandidates(
     admin,
+    adminId,
     teamId,
     candidate.username,
     active,
@@ -141,6 +142,7 @@ export async function checkTeamMemberAddition(
       !(
         await searchTeamMemberCandidates(
           admin,
+          adminId,
           teamId,
           candidate.username,
           active,

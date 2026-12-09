@@ -24,13 +24,14 @@ export class TeamCandidatePolicyUnavailable extends Error {
 
 export async function searchTeamMemberCandidates(
   config: Configuration,
+  viewer: string,
   teamId: string,
   query: string,
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
   const term = query.trim().replace(/^@/u, "").trim();
-  if (!isMattermostId(teamId) || !term)
+  if (!isMattermostId(viewer) || !isMattermostId(teamId) || !term)
     throw new TypeError("Invalid team candidate search.");
   try {
     const team = await new TeamsApi(config).getTeam({ teamId }, { signal });
@@ -68,7 +69,8 @@ export async function searchTeamMemberCandidates(
     if (new Set(profiles.map(({ id }) => id)).size !== profiles.length)
       throw new TypeError("Duplicate Mattermost team candidate.");
     return profiles.filter(
-      ({ isGuest, deleteAt }) => !isGuest && deleteAt === 0,
+      ({ id, isGuest, deleteAt }) =>
+        id !== viewer && !isGuest && deleteAt === 0,
     );
   } catch (error) {
     if (error instanceof ResponseError && error !== signal.reason)
