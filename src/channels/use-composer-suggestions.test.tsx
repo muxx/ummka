@@ -1020,13 +1020,26 @@ test("replacing a completed channel's separator with a comma keeps prose out of 
   await waitFor(() =>
     expect(mentions.channels.search.mock.lastCall?.[1]).toBe("qa"),
   );
-  typeAt(field, address + "-ops");
-  await waitFor(() =>
-    expect(mentions.channels.search.mock.lastCall?.[1]).toBe(
-      "design-review-ops",
-    ),
-  );
 });
+test.each(["_", "-", "-ops"])(
+  "extending the selected slug by %s searches the new address",
+  async (extension) => {
+    const mentions = channelSource();
+    const address = "design-review" + extension;
+    mentions.channels.joined.push(channelRoom(49, address, "Second channel"));
+    render(<Editor mentions={mentions} />);
+    const field = input();
+    field.focus();
+    typeAt(field, "~диз");
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe("~design-review ");
+    typeAt(field, "~" + address);
+    await screen.findByRole("option", { name: new RegExp(address) });
+    await waitFor(() =>
+      expect(mentions.channels.search.mock.lastCall?.[1]).toBe(address),
+    );
+  },
+);
 test.each(["—", "-"])(
   "a channel before %s stays completed as the caret advances",
   async (separator) => {
