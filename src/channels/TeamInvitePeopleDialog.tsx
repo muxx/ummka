@@ -210,9 +210,15 @@ export function TeamInvitePeopleDialog({
   const failedMail = [...mailResults.values()].filter(
     (value) => value === "refused",
   ).length;
+  const refusedResends = [...mailResults.values()].filter(
+    (value) => value === "retryRefused",
+  ).length;
   const unknownMail = mailResults.size - acceptedMail - failedMail;
   const mailMessage = mailResults.size
     ? emailText.outcome(acceptedMail, failedMail, unknownMail)
+    : "";
+  const resendMessage = refusedResends
+    ? emailText.refusedResends(refusedResends)
     : "";
   const link = useTeamInviteLink({
     account,
@@ -297,6 +303,7 @@ export function TeamInvitePeopleDialog({
       working === "add" && (acceptedMail || failedMail)
         ? emailText.closeReceipt(acceptedMail, failedMail)
         : "",
+      resendMessage,
       unknownMail ? emailText.outstanding(unknownMail) : "",
     ]
       .filter(Boolean)
@@ -596,22 +603,16 @@ export function TeamInvitePeopleDialog({
       : pickedEmails.size
         ? emailText.sending
         : text.sending;
-  const messages = (
-    working
-      ? [
-          progress,
-          receiptMessage,
-          disabledMessage,
-          working === "add" && pickedEmails.size ? "" : mailMessage,
-        ]
-      : [
-          receiptMessage,
-          disabledMessage,
-          mailMessage,
-          checkFailed ? text.checkFailed : "",
-          countMessage,
-        ]
-  ).filter(Boolean);
+  const sendingMail = working === "add" && pickedEmails.size > 0;
+  const messages = [
+    working ? progress : "",
+    receiptMessage,
+    disabledMessage,
+    sendingMail ? "" : mailMessage,
+    sendingMail ? "" : resendMessage,
+    !working && checkFailed ? text.checkFailed : "",
+    !working || latestResult.revealPending ? countMessage : "",
+  ].filter(Boolean);
   function pickEmail(email: string, selected: boolean) {
     const next = new Set(pickedEmails);
     if (selected) next.add(email);

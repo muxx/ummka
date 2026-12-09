@@ -12,6 +12,7 @@ export const teamInviteEmailCopy = {
     retryRefused: "Resend refused. An earlier attempt is still unconfirmed",
     outcome: (accepted: number, failed: number, unchecked: number) =>
       `Accepted: ${accepted}. Failed: ${failed}. Unconfirmed: ${unchecked}.`,
+    refusedResends: (count: number) => `Refused resends: ${count}.`,
     closeReceipt: (accepted: number, failed: number) =>
       `Email invitations accepted: ${accepted}. Failed: ${failed}.`,
     completed: (members: number, emails: number) =>
@@ -37,6 +38,7 @@ export const teamInviteEmailCopy = {
     retryRefused: "Повтор отклонён. Ранее письмо могло уйти",
     outcome: (accepted: number, failed: number, unchecked: number) =>
       `Принято: ${accepted}. Не удалось: ${failed}. Не подтверждено: ${unchecked}.`,
+    refusedResends: (count: number) => `Отклонено повторов: ${count}.`,
     closeReceipt: (accepted: number, failed: number) =>
       `Принято почтовых приглашений: ${accepted}. Не удалось отправить: ${failed}.`,
     completed: (members: number, emails: number) =>
