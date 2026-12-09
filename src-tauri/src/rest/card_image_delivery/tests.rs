@@ -11,7 +11,7 @@ fn only_exact_mount_and_registered_file_representations_are_signed() {
     for suffix in ["", "/preview", "/thumbnail"] {
         let route = format!("/workspace/api/v4/files/{FILE}{suffix}");
         let target = selected_target(&base, &route).unwrap();
-        assert!(matches!(target, Target::File(request)
+        assert!(matches!(target, Target::Signed(request)
             if request.method() == Method::GET && request.url().path() == route));
     }
 
@@ -36,6 +36,72 @@ fn only_exact_mount_and_registered_file_representations_are_signed() {
     )
     .unwrap();
     assert!(matches!(target, Target::External(_)));
+}
+
+#[test]
+fn signs_only_the_two_scrumer_chart_routes_on_the_https_installation() {
+    let base = Url::parse(INSTALLATION).unwrap();
+    let chart = format!(
+        "/workspace/plugins/com.mattermost.plugin-scrumer-retailcrm/api/v1/sprint/charts/{FILE}/425/2026-12-09"
+    );
+    for name in ["hours.png", "tasks.png"] {
+        let path = format!("{chart}/{name}");
+        for raw in [path.clone(), format!("https://chat.example.test{path}")] {
+            assert!(
+                matches!(selected_target(&base, &raw), Ok(Target::Signed(request))
+                if request.method() == Method::GET && request.url().path() == path)
+            );
+        }
+    }
+    let hours = format!("{chart}/hours.png");
+    for raw in [
+        format!("{hours}?extra=1"),
+        format!("{hours}#fragment"),
+        format!("{hours}/"),
+        format!("{chart}/other.png"),
+        hours.replace("425", "bad"),
+        hours.replace("2026-12-09", "2026-12-9"),
+        hours.replace("2026-12-09", "2026-xx-09"),
+        hours.replace(FILE, "other"),
+        hours.replace("plugin-scrumer-retailcrm", "plugin-other"),
+        hours.replace("/workspace/", "/other/"),
+    ] {
+        assert!(
+            matches!(
+                selected_target(&base, &raw),
+                Err(CardImageDeliveryError::InvalidSource)
+            ),
+            "{raw}"
+        );
+    }
+    let insecure = Url::parse("http://chat.example.test/workspace/").unwrap();
+    assert!(matches!(
+        selected_target(&insecure, &hours),
+        Err(CardImageDeliveryError::InvalidSource)
+    ));
+    assert!(matches!(
+        selected_target(&base, &format!("https://other.example.test{hours}")),
+        Ok(Target::External(_))
+    ));
+    let mut wrapped = proxy_route(&base);
+    wrapped
+        .query_pairs_mut()
+        .append_pair("url", base.join(&hours).unwrap().as_str());
+    assert!(matches!(
+        selected_target(&base, wrapped.as_str()),
+        Err(CardImageDeliveryError::InvalidSource)
+    ));
+    let mut redirect = HeaderMap::new();
+    redirect.insert(LOCATION, HeaderValue::from_str(&hours).unwrap());
+    assert!(matches!(
+        proxy_location(
+            &base,
+            &proxy_route(&base),
+            &Url::parse(SOURCE).unwrap(),
+            &redirect
+        ),
+        Err(CardImageDeliveryError::Redirect)
+    ));
 }
 
 #[test]
@@ -89,7 +155,7 @@ fn signed_proxy_location_accepts_only_exact_file_or_https_camo_for_that_source()
     }
     assert!(matches!(
         route(&[format!("/workspace/api/v4/files/{FILE}/preview")]),
-        Ok(Target::File(_))
+        Ok(Target::Signed(_))
     ));
     for invalid in [
         vec![],

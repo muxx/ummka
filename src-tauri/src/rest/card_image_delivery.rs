@@ -1,6 +1,6 @@
 use super::{
     RestConnection, TransportError, card_image_sources::CardImageError,
-    file_transfer::FileRepresentation,
+    file_transfer::FileRepresentation, is_mattermost_id,
 };
 use crate::{
     installation_url::has_credentials,
@@ -66,7 +66,7 @@ impl From<TransportError> for CardImageDeliveryError {
 }
 
 enum Target {
-    File(Request),
+    Signed(Request),
     External(Url),
 }
 
@@ -95,6 +95,32 @@ fn exact_file(base: &Url, url: &Url) -> Option<Request> {
     representation.request(base, id).ok()
 }
 
+// Scrumer generates these two authenticated PNGs as card image_url values.
+fn scrumer_chart(base: &Url, url: &Url) -> Option<Request> {
+    if url.scheme() != "https" || url.query().is_some() {
+        return None;
+    }
+    let path = url
+        .path()
+        .strip_prefix(base.path().trim_end_matches('/'))?
+        .strip_prefix("/plugins/com.mattermost.plugin-scrumer-retailcrm/api/v1/sprint/charts/")?;
+    let mut segments = path.split('/');
+    let channel = segments.next()?;
+    let sprint = segments.next()?;
+    let date = segments.next()?;
+    let image = segments.next()?;
+    let date = date.as_bytes();
+    let calendar_path = matches!(date, [year @ .., b'-', m1, m2, b'-', d1, d2]
+        if year.len() == 4 && year.iter().chain([m1, m2, d1, d2]).all(u8::is_ascii_digit));
+    (is_mattermost_id(channel)
+        && !sprint.is_empty()
+        && sprint.bytes().all(|byte| byte.is_ascii_digit())
+        && calendar_path
+        && matches!(image, "hours.png" | "tasks.png")
+        && segments.next().is_none())
+    .then(|| Request::new(Method::GET, url.clone()))
+}
+
 fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryError> {
     use CardImageDeliveryError::InvalidSource;
     let url = if raw.starts_with('/') {
@@ -109,8 +135,8 @@ fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryErr
     if url.origin() != base.origin() {
         return Ok(Target::External(url));
     }
-    if let Some(file) = exact_file(base, &url) {
-        return Ok(Target::File(file));
+    if let Some(request) = exact_file(base, &url).or_else(|| scrumer_chart(base, &url)) {
+        return Ok(Target::Signed(request));
     }
     if url.path() != proxy_route(base).path() {
         return Err(InvalidSource);
@@ -128,7 +154,7 @@ fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryErr
         return Ok(Target::External(source));
     }
     exact_file(base, &source)
-        .map(Target::File)
+        .map(Target::Signed)
         .ok_or(InvalidSource)
 }
 
@@ -169,7 +195,7 @@ fn proxy_location(
         return Err(Redirect);
     }
     if let Some(file) = exact_file(base, &url) {
-        return Ok(Target::File(file));
+        return Ok(Target::Signed(file));
     }
     if url.query().is_some() || !camo_source(url.path().as_bytes(), source.as_str()) {
         return Err(Redirect);
@@ -311,7 +337,9 @@ impl RestConnection {
             return Err(TransportError::SessionUnavailable.into());
         }
         let external = match selected_target(&self.base, raw)? {
-            Target::File(request) => return self.read_card_file(request).await.map(Into::into),
+            Target::Signed(request) => {
+                return self.read_signed_card_image(request).await.map(Into::into);
+            }
             Target::External(external) => external,
         };
         if !self.card_image_proxy_enabled().await? {
@@ -336,7 +364,7 @@ impl RestConnection {
         let target = proxy_location(&self.base, &proxy, &external, response.headers())?;
         drop(response);
         match target {
-            Target::File(request) => self.read_card_file(request).await.map(Into::into),
+            Target::Signed(request) => self.read_signed_card_image(request).await.map(Into::into),
             Target::External(camo) => anonymous_image(camo, anonymous, cache).await,
         }
     }
@@ -347,7 +375,7 @@ impl RestConnection {
         read_proxy_configuration(self.send(Request::new(Method::GET, url)).await?).await
     }
 
-    async fn read_card_file(
+    async fn read_signed_card_image(
         &self,
         mut request: Request,
     ) -> Result<Vec<u8>, CardImageDeliveryError> {
