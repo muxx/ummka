@@ -2801,3 +2801,86 @@ fn a_denied_shared_cursor_keeps_readable_thread_pages_apart_after_restart()
     );
     Ok(())
 }
+
+#[test]
+fn team_denials_and_agreeing_sidebar_reads_keep_request_order() -> Result<(), HistoryError> {
+    use crate::history::CachedPostRead;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+    let team = "tttttttttttttttttttttttttt";
+    let teams =
+        [
+            serde_json::from_value(serde_json::json!({"id":team,"name":"dev","displayName":"Dev"}))
+                .unwrap(),
+        ];
+    let initial = store.begin_team_directory_load()?;
+    assert!(store.store_team_directory(initial, &teams, None)?);
+    let held = store.begin_cached_post_observation(A.into())?;
+    let newer = store.begin_cached_post_observation(B.into())?;
+    let roster = store.begin_team_directory_load()?;
+    store.observe_destination(newer, E.into(), true, Some((team.into(), false)))?;
+    let departure = |store: &mut AccountHistory| {
+        store.read(|tx| {
+            Ok(tx.query_row(
+                "SELECT observation FROM permalink_team_departure WHERE team_id=?1",
+                [team],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+    };
+    let stamp = departure(&mut store)?;
+    store.observe_destination(held, CHANNEL.into(), true, Some((team.into(), false)))?;
+    assert_eq!(departure(&mut store)?, stamp);
+    assert!(store.store_team_directory(roster, &teams, None)?);
+    assert_eq!(store.read_team_directory()?.unwrap().teams, teams);
+
+    let held = store.begin_cached_post_observation(C.into())?;
+    store.write(|tx| {
+        let sidebar = crate::history::posts::reserve_observation(tx)?;
+        tx.execute(
+            "INSERT INTO channel_team_observation(channel_id,team_id,observation) VALUES(?1,?2,?3)",
+            params![CHANNEL, team, sidebar],
+        )?;
+        Ok(())
+    })?;
+    assert!(matches!(
+        store.observe_destination(held, CHANNEL.into(), true, Some((team.into(), true)))?,
+        CachedPostRead::Uncached
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_new_body_revision_retires_a_later_requests_stale_sort_key() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+    let older = store.begin_channel_load(CHANNEL)?;
+    let source=serde_json::from_value(serde_json::json!({"kind":"thread","rootId":A,"page":{"collapsed":true,"direction":"up","limit":60,"next":null}})).unwrap();
+    let mut snapshot = page(source, &[(A, 100)]);
+    snapshot.order.clear();
+    let reply = |time| {
+        let PostChange::Save(mut post) = save(B, time) else {
+            unreachable!()
+        };
+        post.root_id = Some(A.into());
+        PostChange::Save(post)
+    };
+    snapshot.changes.push(reply(110));
+    apply(&mut store, &snapshot)?;
+    let windows = |store: &mut AccountHistory| {
+        store.read(|tx| {
+            Ok(tx.query_row(
+                "SELECT count(*) FROM thread_window WHERE root_id=?1",
+                [A],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+    };
+    assert_eq!(windows(&mut store)?, 1);
+    let mut changed = page(WindowSource::Since { since: 100 }, &[]);
+    changed.changes.push(reply(130));
+    changed.order.push(B.into());
+    store.commit_channel_window(older, &changed)?;
+    assert_eq!(windows(&mut store)?, 0);
+    Ok(())
+}

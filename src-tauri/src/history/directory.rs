@@ -56,7 +56,7 @@ fn record_team_departure(
     )?;
     tx.execute(
         "INSERT INTO permalink_team_departure(team_id,observation) VALUES(?1,?2)
-                 ON CONFLICT(team_id) DO UPDATE SET observation=excluded.observation",
+                 ON CONFLICT(team_id) DO UPDATE SET observation=max(observation,excluded.observation)",
         params![team, order],
     )?;
     tx.execute(
@@ -110,6 +110,8 @@ pub(super) fn document_team_access(
 }
 
 pub(super) fn remove_departed_team(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Result<()> {
+    // This event is observed now and supersedes every already dispatched roster.
+    tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1", [])?;
     remove_departed_team_at(tx, team, super::posts::reserve_observation(tx)?)
 }
 
@@ -118,8 +120,9 @@ pub(super) fn remove_departed_team_at(
     team: &str,
     order: i64,
 ) -> rusqlite::Result<()> {
+    // The destination proof orders a signed refusal against pending rosters
+    // when they publish, including a newer roster that confirms rejoining.
     record_team_departure(tx, team, order)?;
-    tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1", [])?;
     tx.execute("DELETE FROM joined_team WHERE team_id=?1", [team])?;
     Ok(())
 }

@@ -1116,32 +1116,56 @@ impl AccountHistory {
             return Err(HistoryError::InvalidPost);
         }
         self.write(|tx| {
-            let order=ticket.observation_order;
-            let newer=|scope:&str,id:&str,joined:bool| tx.prepare_cached("SELECT 1 FROM history_destination_proof WHERE scope=?1 AND id=?2 AND observation>?3 AND joined<>?4")?.exists(params![scope,id,order,joined]);
-            if newer("channel",&channel,channel_joined)? || last_channel_invalidation(tx,&channel)?.is_some_and(|v|v>order) ||
-                tx.prepare_cached("SELECT 1 FROM channel_team_observation WHERE channel_id=?1 AND observation>?2")?.exists(params![channel,order])? {
+            let order = ticket.observation_order;
+            let newer_disagrees = |scope: &str, id: &str, joined: bool| {
+                tx.prepare_cached(
+                    "SELECT 1 FROM history_destination_proof
+                     WHERE scope=?1 AND id=?2 AND observation>?3 AND joined<>?4",
+                )?.exists(params![scope, id, order, joined])
+            };
+            let sidebar_disagrees = tx.prepare_cached(
+                "SELECT 1 FROM channel_team_observation
+                 WHERE channel_id=?1 AND observation>?2 AND (team_id IS NOT ?3 OR NOT ?4)",
+            )?.exists(params![channel, order, team.as_ref().map(|(id, _)| id), channel_joined])?;
+            if sidebar_disagrees
+                || newer_disagrees("channel", &channel, channel_joined)?
+                || last_channel_invalidation(tx, &channel)?.is_some_and(|stamp| stamp > order)
+            {
                 return Ok(CachedPostRead::Superseded);
             }
-            if let Some((id,joined))=&team && (newer("team",id,*joined)? ||
-                tx.prepare_cached("SELECT 1 FROM history_roster_observation WHERE observation>?1
-                      AND (EXISTS(SELECT 1 FROM joined_team WHERE team_id=?2))<>?3
-                      UNION ALL SELECT 1 FROM permalink_team_departure WHERE team_id=?2 AND observation>?1 AND ?3
-                        AND NOT EXISTS(SELECT 1 FROM joined_team WHERE team_id=?2)")?.exists(params![order,id,joined])?) {
-                return Ok(CachedPostRead::Superseded);
+            if let Some((id, joined)) = &team {
+                let roster_disagrees = tx.prepare_cached(
+                    "SELECT 1 FROM history_roster_observation WHERE observation>?1
+                       AND (EXISTS(SELECT 1 FROM joined_team WHERE team_id=?2))<>?3
+                     UNION ALL SELECT 1 FROM permalink_team_departure
+                       WHERE team_id=?2 AND observation>?1 AND ?3
+                       AND NOT EXISTS(SELECT 1 FROM joined_team WHERE team_id=?2)",
+                )?.exists(params![order, id, joined])?;
+                if roster_disagrees || newer_disagrees("team", id, *joined)? {
+                    return Ok(CachedPostRead::Superseded);
+                }
             }
-            let mut proof=tx.prepare_cached("INSERT INTO history_destination_proof(scope,id,observation,joined) VALUES(?1,?2,?3,?4)
-                ON CONFLICT(scope,id) DO UPDATE SET observation=excluded.observation,joined=excluded.joined WHERE excluded.observation>history_destination_proof.observation")?;
-            proof.execute(params!["channel",channel,order,channel_joined])?;
-            if let Some((id,joined))=&team {
-                proof.execute(params!["team",id,order,joined])?;
-                if !joined {super::directory::remove_departed_team_at(tx,id,order)?;}
+            let mut proof = tx.prepare_cached(
+                "INSERT INTO history_destination_proof(scope,id,observation,joined) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(scope,id) DO UPDATE SET observation=excluded.observation,joined=excluded.joined
+                 WHERE excluded.observation>history_destination_proof.observation",
+            )?;
+            proof.execute(params!["channel", channel, order, channel_joined])?;
+            if let Some((id, joined)) = &team {
+                proof.execute(params!["team", id, order, joined])?;
+                if !joined {
+                    super::directory::remove_departed_team_at(tx, id, order)?;
+                }
             }
-            if !channel_joined || team.as_ref().is_none_or(|(_, joined)| *joined) {
+            let within_team = team.is_none_or(|(_, joined)| joined);
+            if !channel_joined || within_team {
                 super::read_access::set_membership_at(tx, &channel, channel_joined, Some(order))?;
             }
-            if !channel_joined || team.is_some_and(|(_,joined)|!joined) {
-                Ok(CachedPostRead::Archived{channel_id:Some(channel)})
-            } else {Ok(CachedPostRead::Uncached)}
+            if channel_joined && within_team {
+                Ok(CachedPostRead::Uncached)
+            } else {
+                Ok(CachedPostRead::Archived { channel_id: Some(channel) })
+            }
         })
     }
 
@@ -2036,6 +2060,12 @@ fn write_changes<'a>(
                         if old.create_at != p.create_at || old.root_id != p.root_id {
                             let old_root = old.root_id.as_deref().unwrap_or(id);
                             let new_root = p.root_id.as_deref().unwrap_or(id);
+                            // Body revision decides placement. Even a newer request can
+                            // have published adjacency for the now superseded key.
+                            tx.execute(
+                                "DELETE FROM thread_window WHERE channel_id=?1 AND root_id IN (?2,?3)",
+                                params![channel, old_root, new_root],
+                            )?;
                             super::thread_windows::invalidate(
                                 tx,
                                 channel,
