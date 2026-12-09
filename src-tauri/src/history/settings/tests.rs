@@ -714,6 +714,7 @@ fn v87_defaults_existing_avatar_presence_and_protects_the_confirmed_value() {
         collapse_previews: Some(true),
         link_previews: None,
         show_post_presence: None,
+        click_to_reply: None,
         use_military_time: false,
         one_click_reactions_enabled: true,
     });
@@ -747,6 +748,53 @@ fn v87_defaults_existing_avatar_presence_and_protects_the_confirmed_value() {
 }
 
 #[test]
+fn click_to_reply_uses_the_previous_default_and_preserves_a_confirmed_offline_value() {
+    let root = tempdir().unwrap();
+    let v88 = &MIGRATIONS[..88];
+    let mut previous = HistoryDatabase::open_with(root.path(), URL, v88).unwrap();
+    let owner = previous.restore(&account()).unwrap();
+    let mut snapshot = preferences();
+    snapshot.display = Some(DisplayPreferences {
+        collapse_previews: None,
+        link_previews: None,
+        show_post_presence: Some(false),
+        click_to_reply: None,
+        use_military_time: false,
+        one_click_reactions_enabled: true,
+    });
+    previous.write(&owner, |tx| snapshot.publish(tx)).unwrap();
+
+    let mut account = open(root.path());
+    assert_eq!(
+        account
+            .read_workspace_settings()
+            .unwrap()
+            .preferences
+            .as_ref(),
+        Some(&snapshot)
+    );
+    snapshot.display.as_mut().unwrap().click_to_reply = Some(false);
+    let load = account.begin_team_directory_load().unwrap();
+    assert!(
+        account
+            .store_team_directory(load, &[team()], Some(&snapshot))
+            .unwrap()
+    );
+    drop(account);
+    assert!(matches!(
+        HistoryDatabase::open_with(root.path(), URL, v88),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    assert_eq!(
+        open(root.path())
+            .read_workspace_settings()
+            .unwrap()
+            .preferences,
+        Some(snapshot)
+    );
+}
+
+#[test]
 fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each_account() {
     let root = tempdir().unwrap();
     let v46 = &MIGRATIONS[..46];
@@ -771,6 +819,7 @@ fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each
         collapse_previews: None,
         link_previews: None,
         show_post_presence: None,
+        click_to_reply: None,
         use_military_time: true,
         one_click_reactions_enabled: false,
     });
@@ -803,6 +852,7 @@ fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each
         collapse_previews: None,
         link_previews: None,
         show_post_presence: None,
+        click_to_reply: None,
         use_military_time: false,
         one_click_reactions_enabled: true,
     });

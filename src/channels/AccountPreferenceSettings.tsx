@@ -20,6 +20,7 @@ export const accountPreferenceNames = {
     collapsePreviews: "Изображения",
     linkPreviews: "Предпросмотр ссылок",
     quickReactions: "Недавние реакции при наведении",
+    clickToReply: "Открывать тред щелчком по сообщению",
   },
   en: {
     clock: "Time",
@@ -29,6 +30,7 @@ export const accountPreferenceNames = {
     collapsePreviews: "Images",
     linkPreviews: "Link previews",
     quickReactions: "Recent reactions on hover",
+    clickToReply: "Open threads by clicking a message",
   },
 };
 
@@ -104,7 +106,7 @@ export function AccountPreferenceSettings({
     });
   }
   function toggle(
-    kind: "quickReactions" | "linkPreviews" | "postPresence",
+    kind: "quickReactions" | "linkPreviews" | "postPresence" | "clickToReply",
     title: string,
     checked: boolean,
     help?: string,
@@ -211,6 +213,12 @@ export function AccountPreferenceSettings({
       {(desktop || linkPreviewsEnabled) && (
         <h4>{label("Сообщения", "Messages")}</h4>
       )}
+      {desktop &&
+        toggle(
+          "clickToReply",
+          names.clickToReply,
+          display.clickToReply !== false,
+        )}
       {desktop &&
         emojiPickerEnabled &&
         toggle(
