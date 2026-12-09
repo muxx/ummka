@@ -3573,9 +3573,14 @@ test("the team menu gives a guest only the signed roster and returns from a prof
   const roster = within(dialog);
   const row = await roster.findByRole("button", { name: /@vera/ });
   row.focus();
+  expect(fireEvent.keyDown(row, { key: "Enter", repeat: true })).toBe(false);
   fireEvent.click(row);
   const profile = await screen.findByRole("dialog", { name: "Profile" });
-  fireEvent.click(within(profile).getByRole("button", { name: "Close" }));
+  const closeProfile = within(profile).getByRole("button", { name: "Close" });
+  expect(fireEvent.keyDown(closeProfile, { key: "Enter", repeat: true })).toBe(
+    false,
+  );
+  fireEvent.click(closeProfile);
   await waitFor(() => expect(document.activeElement).toBe(row));
   expect(roster.getByText("@vera")).toBeTruthy();
   expect(account.readTeamMemberDirectory).toHaveBeenCalledExactlyOnceWith(
@@ -3585,6 +3590,83 @@ test("the team menu gives a guest only the signed roster and returns from a prof
   );
   fireEvent.click(roster.getByRole("button", { name: "Close" }));
   expect(document.activeElement).toBe(menu);
+});
+
+test("sending a message from a team member profile closes the roster and focuses the conversation", async () => {
+  const person = channelProfile({
+    id: foreign,
+    username: "vera",
+    firstName: "Vera",
+  });
+  const account = mount(true, true, {
+    directDesign: true,
+    directProfile: person,
+  });
+  account.readTeamMemberDirectory.mockResolvedValue({
+    members: [
+      {
+        profile: person,
+        role: { kind: "known", schemeAdmin: false, schemeGuest: false },
+      },
+    ],
+    nextPage: null,
+  });
+  account.refreshVisiblePerson.mockResolvedValue(person);
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Team members" }));
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Team members" }),
+  );
+  fireEvent.click(await roster.findByRole("button", { name: /@vera/ }));
+  const profile = within(
+    await screen.findByRole("dialog", { name: "Profile" }),
+  );
+  fireEvent.click(await profile.findByRole("button", { name: "Send message" }));
+  await waitFor(() => {
+    expect(account.selectSidebarChannel).toHaveBeenCalledWith(team.id, design);
+    expect(screen.queryByRole("dialog", { name: "Team members" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(
+      document.activeElement?.closest(".channels-conversation"),
+    ).toBeTruthy();
+  });
+  expect(account.openRecipientConversation).not.toHaveBeenCalled();
+});
+
+test("a confirmed profile refusal clears the team roster row and preserves its focus target", async () => {
+  const person = channelProfile({
+    id: foreign,
+    username: "vera",
+    firstName: "Vera",
+  });
+  const account = mount(true, true, { additionalProfiles: [person] });
+  account.readTeamMemberDirectory.mockResolvedValue({
+    members: [
+      {
+        profile: person,
+        role: { kind: "known", schemeAdmin: true, schemeGuest: false },
+      },
+    ],
+    nextPage: null,
+  });
+  account.refreshVisiblePerson.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Team members" }));
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Team members" }),
+  );
+  fireEvent.click(await roster.findByRole("button", { name: /@vera/ }));
+  const profile = within(
+    await screen.findByRole("dialog", { name: "Profile" }),
+  );
+  await profile.findByRole("heading", { name: "Profile unavailable" });
+  fireEvent.click(profile.getByRole("button", { name: "Close" }));
+  const row = roster.getByRole("listitem");
+  expect(row.textContent).toBe("Profile unavailable");
+  expect(row.querySelector("button, img")).toBeNull();
+  expect(document.activeElement).toBe(row);
 });
 
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {

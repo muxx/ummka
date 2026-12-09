@@ -49,6 +49,7 @@ function show(compact = false) {
           online
           opener={opener}
           close={() => view.unmount()}
+          chooseConversation={vi.fn()}
           sessionIssue={sessionIssue}
         />,
       );
@@ -63,10 +64,18 @@ afterEach(() => {
 });
 
 test("lists the signed roster in server order and looks up a handle in the same team", async () => {
+  const observe = vi.fn();
   vi.stubGlobal(
     "IntersectionObserver",
     class {
-      observe() {}
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        observe(target);
+        this.callback(
+          [{ target, isIntersecting: true } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+      }
       disconnect() {}
     },
   );
@@ -98,7 +107,10 @@ test("lists the signed roster in server order and looks up a handle in the same 
   const search = dialog.getByRole("searchbox", { name: "Find a team member" });
   expect(document.activeElement).toBe(search);
   await dialog.findByText("Admin");
-  fireEvent.click(await dialog.findByRole("button", { name: "Show more" }));
+  const more = await dialog.findByRole("button", { name: "Show more" });
+  expect(observe).not.toHaveBeenCalledWith(more);
+  expect(read).toHaveBeenCalledOnce();
+  fireEvent.click(more);
   await dialog.findByText("@lin");
   expect(
     dialog

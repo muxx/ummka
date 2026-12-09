@@ -1,4 +1,5 @@
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import {
   useDialogViewport,
   useModalDialog,
@@ -11,7 +12,10 @@ import {
 } from "../mattermost/channel-profiles.ts";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
-import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
+import {
+  type ProfileTriggerScope,
+  useProfileTrigger,
+} from "./ParticipantProfileDialog.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import { initials } from "./profile-initials.ts";
@@ -25,6 +29,7 @@ import "./team-members-dialog.css";
 export const teamMembersCopy = {
   en: {
     title: "Team members",
+    profileUnavailable: "Profile unavailable",
     search: "Find a team member",
     placeholder: "Name or @username",
     more: "Show more",
@@ -38,6 +43,7 @@ export const teamMembersCopy = {
   },
   ru: {
     title: "Участники команды",
+    profileUnavailable: "Профиль недоступен",
     search: "Найти участника",
     placeholder: "Имя или @имя пользователя",
     more: "Показать ещё",
@@ -66,6 +72,7 @@ export function TeamMembersDialog({
   online,
   opener,
   close,
+  chooseConversation,
   sessionIssue,
 }: {
   account: Pick<WorkspaceConnection, "readTeamMemberDirectory">;
@@ -77,12 +84,14 @@ export function TeamMembersDialog({
   online: boolean;
   opener: HTMLButtonElement;
   close: () => void;
+  chooseConversation: ProfileTriggerScope["destination"]["choose"];
   sessionIssue: (reason: "session" | "unauthorized") => void;
 }) {
   const text = teamMembersCopy[language];
   const title = useId();
   const stateId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const restoreOpener = useRef(true);
   const heading = useRef<HTMLHeadingElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -105,6 +114,20 @@ export function TeamMembersDialog({
     sessionIssue,
   });
   const scope = useContext(PublishedMentionProfiles);
+  const profileScope = scope && {
+    ...scope,
+    destination: {
+      ...scope.destination,
+      choose: (
+        room: Parameters<typeof chooseConversation>[0],
+        origin: HTMLElement | null,
+      ) => {
+        restoreOpener.current = false;
+        close();
+        chooseConversation(room, origin);
+      },
+    },
+  };
   const authors = scope && authorsFor(scope.account);
   const pinned = useRef(null);
   const { rows } = reading;
@@ -115,9 +138,15 @@ export function TeamMembersDialog({
   );
   useModalDialog(dialog, compact ? heading : search, { preventScroll: true });
   useDialogViewport(dialog);
-  useLayoutEffect(() => () => opener.focus({ preventScroll: true }), [opener]);
+  useLayoutEffect(
+    () => () => {
+      if (restoreOpener.current) opener.focus({ preventScroll: true });
+    },
+    [opener],
+  );
   const controls = useChannelListControls({
     reading,
+    automatic: false,
     scroll,
     heading,
     search,
@@ -182,6 +211,7 @@ export function TeamMembersDialog({
                 <TeamMemberRow
                   key={member.profile.id}
                   member={member}
+                  scope={profileScope}
                   language={language}
                   nameFormat={nameFormat}
                 />
@@ -197,23 +227,29 @@ export function TeamMembersDialog({
 
 function TeamMemberRow({
   member,
+  scope,
   language,
   nameFormat,
 }: {
   member: Member;
+  scope: ProfileTriggerScope | null;
   language: EntryLanguage;
   nameFormat: NameFormat;
 }) {
   const { profile, role } = member;
   const text = teamMembersCopy[language];
-  const scope = useContext(PublishedMentionProfiles);
   const button = useRef<HTMLButtonElement>(null);
   const row = useRef<HTMLLIElement>(null);
-  const { open, card } = useProfileTrigger(profile.id, scope, language, {
-    key: profile.id,
-    element: button,
-    fallback: row,
-  });
+  const { open, card, sourceDenied } = useProfileTrigger(
+    profile.id,
+    scope,
+    language,
+    {
+      key: profile.id,
+      element: button,
+      fallback: row,
+    },
+  );
   const name = teammateName(profile, nameFormat);
   const label =
     role.kind === "known"
@@ -225,23 +261,28 @@ function TeamMemberRow({
       : undefined;
   return (
     <li ref={row} data-channel-list-row={profile.id} tabIndex={-1}>
-      <button
-        type="button"
-        className="channel-member-row"
-        ref={button}
-        aria-haspopup="dialog"
-        aria-disabled={!open || undefined}
-        onClick={(event) => open?.(event.currentTarget)}
-      >
-        <span aria-hidden="true" className="timeline-avatar">
-          <ProfileAvatar profile={profile}>{initials(name)}</ProfileAvatar>
-        </span>
-        <span>
-          <strong>{name}</strong>
-          {label && <small className="channel-member-guest">{label}</small>}
-          <span className="channel-member-handle">@{profile.username}</span>
-        </span>
-      </button>
+      {sourceDenied ? (
+        <span className="channel-member-row">{text.profileUnavailable}</span>
+      ) : (
+        <button
+          type="button"
+          className="channel-member-row"
+          ref={button}
+          aria-haspopup="dialog"
+          aria-disabled={!open || undefined}
+          onKeyDown={(event) => guardButtonActivation(event)}
+          onClick={(event) => open?.(event.currentTarget)}
+        >
+          <span aria-hidden="true" className="timeline-avatar">
+            <ProfileAvatar profile={profile}>{initials(name)}</ProfileAvatar>
+          </span>
+          <span>
+            <strong>{name}</strong>
+            {label && <small className="channel-member-guest">{label}</small>}
+            <span className="channel-member-handle">@{profile.username}</span>
+          </span>
+        </button>
+      )}
       {card}
     </li>
   );

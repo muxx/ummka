@@ -8,6 +8,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
@@ -238,6 +239,7 @@ export function ParticipantProfileDialog({
           ref={closeButton}
           className="directory-join-close"
           aria-label={text.close}
+          onKeyDown={(event) => guardButtonActivation(event)}
           onClick={dismiss}
         >
           <span aria-hidden="true">×</span>
