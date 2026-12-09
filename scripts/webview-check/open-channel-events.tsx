@@ -927,7 +927,10 @@ async function checkComposerTyping(
     await control("typing-backlog");
     await audienceIs(undefined, "while the bounded event reader is blocked");
     edit(reply, "Typing while history and the event queue are held");
-    await control("typing-backlog-release");
+    await control(
+      "typing-backlog-release",
+      import.meta.env.UMMKA_PLATFORM === "android" ? "journaled" : "foreground",
+    );
     await audienceIs(3, "after the event reader catches up");
     edit(reply, "Typing at the refreshed limit");
     await control("typing-team-leave");

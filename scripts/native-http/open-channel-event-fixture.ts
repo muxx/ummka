@@ -610,7 +610,14 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         socket.write(Buffer.concat(burst));
       } else if (op === "typing-backlog-release") {
         assert.deepEqual(typingActions, ["", typingRoot, typingRoot]);
-        assert.equal(typingReads, typingReadsBeforeBacklog);
+        // The Android workspace acknowledges SQLite before the held display
+        // read finishes. Its reader can reach the membership event immediately.
+        if (detail === "journaled")
+          await until(
+            () => Boolean(releaseTypingStats),
+            "Journaled post blocked the membership event",
+          );
+        else assert.equal(typingReads, typingReadsBeforeBacklog);
         assert(respond, "History must remain held during the burst");
         respond();
         respond = undefined;
