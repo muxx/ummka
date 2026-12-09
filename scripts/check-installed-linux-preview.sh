@@ -3,7 +3,13 @@
 set -eu
 
 fixture=$(mktemp -d)
-trap 'rm -rf "$fixture"' EXIT
+cleanup() {
+    for pid in ${contender_pid:-} ${peer_pid:-} ${main_pid:-} ${wm_pid:-}; do
+        kill "$pid" 2>/dev/null || true
+    done
+    rm -rf "$fixture"
+}
+trap cleanup EXIT
 export HOME="$fixture" XDG_DATA_HOME="$fixture/data" XDG_CACHE_HOME="$fixture/cache"
 export XDG_CONFIG_HOME="$fixture/config" XDG_RUNTIME_DIR="$fixture/run"
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME"
@@ -15,10 +21,49 @@ gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
 launcher=/usr/share/applications/Ummka.desktop
 dpkg-query -S "$launcher" | grep -Fx "ummka: $launcher"
 test -s /usr/share/icons/hicolor/128x128/apps/ummka.png
+# A real window manager handles iconification and focus in the private X11 session.
+openbox --sm-disable >"$fixture/openbox.log" 2>&1 &
+wm_pid=$!
+timeout 15 sh -c 'until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id #"; do sleep .1; done'
 gio launch "$launcher"
 window=$(timeout 30 xdotool search --sync --onlyvisible --name '^Ummka$' | head -n 1)
 test -n "$window"
-pid=$(xdotool getwindowpid "$window")
-test "$(readlink "/proc/$pid/exe")" = /usr/bin/ummka
-timeout 45 gjs scripts/check-linux-entry-form.js "$pid"
-kill "$pid"
+main_pid=$(xdotool getwindowpid "$window")
+test "$(readlink "/proc/$main_pid/exe")" = /usr/bin/ummka
+timeout 45 gjs scripts/check-linux-entry-form.js "$main_pid"
+# A concurrent launch using a symlink to the same data profile must exit.
+ln -s "$XDG_DATA_HOME" "$fixture/alias"
+timeout 15 xdotool windowminimize --sync "$window"
+XDG_DATA_HOME="$fixture/alias" timeout 20 /usr/bin/ummka
+wait_active() {
+    timeout 15 sh -c 'until [ "$(xdotool getactivewindow 2>/dev/null)" = "$1" ]; do sleep .1; done' sh "$1"
+}
+wait_active "$window"
+test "$(xdotool search --onlyvisible --name '^Ummka$')" = "$window"
+
+# With the other profile in front, each launcher must reactivate only its own window.
+mkdir "$fixture/other"
+XDG_DATA_HOME="$fixture/other" /usr/bin/ummka &
+peer_pid=$!
+XDG_DATA_HOME="$fixture/other" /usr/bin/ummka &
+contender_pid=$!
+# Both processes start before either has a window. Only one can keep the profile.
+timeout 30 sh -c 'while kill -0 "$1" 2>/dev/null && kill -0 "$2" 2>/dev/null; do sleep .1; done' sh "$peer_pid" "$contender_pid"
+if ! kill -0 "$peer_pid" 2>/dev/null; then
+    wait "$peer_pid"
+    peer_pid=$contender_pid
+else
+    wait "$contender_pid"
+fi
+contender_pid=
+peer=$(timeout 30 xdotool search --sync --onlyvisible --all --pid "$peer_pid" --name '^Ummka$' | head -n 1)
+test -n "$peer"
+test "$peer" != "$window"
+timeout 15 xdotool windowactivate --sync "$peer"
+wait_active "$peer"
+gio launch "$launcher"
+wait_active "$window"
+XDG_DATA_HOME="$fixture/other" timeout 20 /usr/bin/ummka
+wait_active "$peer"
+test "$(xdotool search --onlyvisible --name '^Ummka$' | wc -l)" -eq 2
+echo "Both profile launchers restored their original windows."
