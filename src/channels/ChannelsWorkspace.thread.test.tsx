@@ -3853,17 +3853,19 @@ test("the team menu picker excludes governed channels and sends to a searched pu
       [design, false],
     ]),
   );
-  account.searchGuestInviteChannels.mockResolvedValue([
-    {
-      id: support,
-      kind: "O",
-      name: "support",
-      displayName: "Support",
-      purpose: "",
-      deleteAt: 0,
-      membershipGoverned: false,
-    },
-  ]);
+  account.searchGuestInviteChannels
+    .mockResolvedValueOnce([
+      {
+        id: support,
+        kind: "O",
+        name: "support",
+        displayName: "Support",
+        purpose: "",
+        deleteAt: 0,
+        membershipGoverned: false,
+      },
+    ])
+    .mockResolvedValueOnce([]);
   account.inviteTeamGuests.mockResolvedValue({
     kind: "results",
     results: new Map([["guest@example.test", "accepted"]]),
@@ -3897,6 +3899,10 @@ test("the team menu picker excludes governed channels and sends to a searched pu
     expect.any(AbortSignal),
   );
   fireEvent.click(publicChannel);
+  fireEvent.change(picker.getByRole("searchbox", { name: "Find a channel" }), {
+    target: { value: "No match" },
+  });
+  await picker.findByText("No matching channels.");
   fireEvent.click(picker.getByRole("button", { name: "Back" }));
   const address = picker.getByRole("searchbox", {
     name: "Guest email address",
