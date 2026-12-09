@@ -57,12 +57,21 @@
   color: var(--muted);
 }
 .invite-people-dialog__link-address {
-  overflow-x: auto;
-  scrollbar-width: none;
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 2px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
   text-overflow: ellipsis;
-  white-space: nowrap;
   user-select: text;
   -webkit-user-select: text;
+}
+.invite-people-dialog__link-address:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .invite-people-dialog__link button,
 .invite-people-dialog__primary {

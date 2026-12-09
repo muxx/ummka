@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { TeamCandidatePolicyUnavailable } from "../mattermost/team-member-addition.ts";
@@ -306,9 +307,17 @@ test("a failed membership read keeps the batch pending and a partial read confir
   fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
   fireEvent.click(dialog.getByRole("button", { name: "Add" }));
   fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
-  await dialog.findByText("Unconfirmed: 2");
+  const error = await dialog.findByText(
+    "Couldn’t check membership. Try again.",
+  );
+  expect(error.closest('[role="status"]')?.textContent).toBe(
+    "Couldn’t check membership. Try again. Unconfirmed: 2",
+  );
   fireEvent.click(dialog.getByRole("button", { name: "Check" }));
   await dialog.findByText("Unconfirmed: 1");
+  expect(
+    dialog.queryByText("Couldn’t check membership. Try again."),
+  ).toBeNull();
   expect(
     dialog.getByRole("checkbox", { name: /Mark.*In the team/ }),
   ).toBeTruthy();
@@ -559,6 +568,36 @@ test("Check after Back waits for the dispatched addition before reading membersh
   expect(account.addTeamMembers).toHaveBeenCalledOnce();
 });
 
+test("completed additions release the account listener used by the abort polyfill", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Object.defineProperty(AbortSignal, "any", {
+    configurable: true,
+    value: undefined,
+  });
+  installAbortSignalMethods();
+  try {
+    const { open, account } = show();
+    const listen = vi.spyOn(account.lifetime, "addEventListener");
+    const release = vi.spyOn(account.lifetime, "removeEventListener");
+    account.addTeamMembers.mockResolvedValue({ kind: "unconfirmed" });
+    const dialog = open();
+    fireEvent.change(dialog.getByRole("searchbox"), {
+      target: { value: "anna" },
+    });
+    fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+    const before = listen.mock.calls.length;
+    fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+    await dialog.findByText("Unconfirmed: 1");
+    const operationListeners = listen.mock.calls.slice(before);
+    expect(operationListeners).toHaveLength(1);
+    expect(release).toHaveBeenCalledWith("abort", operationListeners[0][1]);
+    expect(account.lifetime.aborted).toBe(false);
+  } finally {
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
+  }
+});
+
 test("the picker keeps the signed URL after a clipboard refusal and retry", async () => {
   const { open, account } = show();
   const url =
@@ -578,15 +617,19 @@ test("the picker keeps the signed URL after a clipboard refusal and retry", asyn
     .mockResolvedValue(true);
   try {
     const dialog = open(teamId, true);
-    const address = await dialog.findByText(url);
+    const address = await dialog.findByRole<HTMLInputElement>("textbox", {
+      name: "Invite link",
+    });
+    expect(address.value).toBe(url);
+    expect(address.readOnly).toBe(true);
     const copy = dialog.getByRole("button", { name: "Copy link" });
     fireEvent.click(copy);
     const error = await dialog.findByText("Couldn’t copy the link.");
     expect(error.closest('[role="status"]')).not.toBe(address);
-    expect(dialog.getByText(url)).toBe(address);
+    expect(dialog.getByDisplayValue(url)).toBe(address);
     fireEvent.click(copy);
     await dialog.findByText("Link copied");
-    expect(dialog.getByText(url)).toBe(address);
+    expect(dialog.getByDisplayValue(url)).toBe(address);
     expect(writeText.mock.calls).toEqual([[url], [url]]);
   } finally {
     clipboardAllowed.mockRestore();
@@ -609,7 +652,7 @@ test("policy-managed teams keep the permitted invite link available", async () =
   await dialog.findByText("Use Mattermost Web to find people for this team.");
   expect(search.readOnly).toBe(true);
   expect(dialog.queryByRole("checkbox")).toBeNull();
-  expect(dialog.getByText(link)).toBeTruthy();
+  expect(dialog.getByDisplayValue(link)).toBeTruthy();
   expect(
     dialog
       .getByRole("button", { name: "Copy link" })

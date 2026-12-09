@@ -14,6 +14,7 @@ import {
   useModalDialog,
   WindowDialog,
 } from "../controls/WindowDialog.tsx";
+import { releaseAbortSignal } from "../device/abort-signal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   type NameFormat,
@@ -51,6 +52,7 @@ const invitePeopleCopy = {
     more: "Show more",
     sending: "Adding…",
     checking: "Checking…",
+    checkFailed: "Couldn’t check membership. Try again.",
     selected: (count: number) => `Selected: ${count}`,
     added: (count: number) => `Added to the team: ${count}`,
     mixed: (added: number, failed: number) =>
@@ -75,6 +77,7 @@ const invitePeopleCopy = {
     more: "Показать ещё",
     sending: "Добавляем…",
     checking: "Проверяем…",
+    checkFailed: "Не удалось проверить членство. Повторите проверку.",
     selected: (count: number) => `Выбрано: ${count}`,
     added: (count: number) => `Участников добавлено: ${count}`,
     mixed: (added: number, failed: number) =>
@@ -150,6 +153,7 @@ export function TeamInvitePeopleDialog({
   const [submitted, setSubmitted] = useState(() => new Map<string, Profile>());
   const [working, setWorking] = useState<"add" | "check" | null>(null);
   const [policyUnavailable, setPolicyUnavailable] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
   const teamInvites = pendingTeamInvites(account.lifetime, teamId);
   const { pending } = teamInvites;
   const term = query.trim().replace(/^@/u, "").trim();
@@ -260,6 +264,7 @@ export function TeamInvitePeopleDialog({
     operation.current = controller;
     const signal = AbortSignal.any([controller.signal, account.lifetime]);
     setWorking(checking ? "check" : "add");
+    setCheckFailed(false);
     const next = new Map(outcomes);
     const verified = new Map<string, "added" | "failed">();
     const remaining = new Map(selected);
@@ -305,6 +310,7 @@ export function TeamInvitePeopleDialog({
             signal.throwIfAborted();
             const issue = workspaceFailure(error, "network");
             if (issue === "session" || issue === "unauthorized") throw error;
+            setCheckFailed(true);
           }
         }
         signal.throwIfAborted();
@@ -337,6 +343,7 @@ export function TeamInvitePeopleDialog({
       const issue = workspaceFailure(error, "network");
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
     } finally {
+      releaseAbortSignal(signal);
       if (operation.current === controller) operation.current = null;
       if (!signal.aborted) setWorking(null);
     }
@@ -394,6 +401,11 @@ export function TeamInvitePeopleDialog({
     : latestResult.added
       ? `${text.added(latestResult.added)}.`
       : "";
+  const messages = [
+    receiptMessage,
+    checkFailed ? text.checkFailed : "",
+    countMessage,
+  ].filter(Boolean);
   const primary = (
     <button
       ref={addButton}
@@ -415,19 +427,16 @@ export function TeamInvitePeopleDialog({
         role="status"
         aria-atomic="true"
       >
-        {working ? (
-          working === "check" ? (
-            text.checking
-          ) : (
-            text.sending
-          )
-        ) : (
-          <>
-            {receiptMessage && <span>{receiptMessage}</span>}
-            {receiptMessage && countMessage && " "}
-            {countMessage && <span>{countMessage}</span>}
-          </>
-        )}
+        {working
+          ? working === "check"
+            ? text.checking
+            : text.sending
+          : messages.map((message, index) => (
+              <span key={message}>
+                {index > 0 && " "}
+                {message}
+              </span>
+            ))}
       </p>
       {showCheck && (
         <button
@@ -489,16 +498,20 @@ export function TeamInvitePeopleDialog({
           <div className="invite-people-dialog__link">
             <div>
               <strong>{linkText.link}</strong>
-              <p
-                className="invite-people-dialog__link-address"
-                role="status"
-                aria-atomic="true"
-                dir={link.url ? "ltr" : undefined}
-              >
-                {link.shown.kind === "ready"
-                  ? link.shown.url
-                  : linkText[link.shown.kind]}
-              </p>
+              {link.shown.kind === "ready" ? (
+                <input
+                  aria-label={linkText.link}
+                  className="invite-people-dialog__link-address"
+                  dir="ltr"
+                  inputMode="none"
+                  readOnly
+                  spellCheck={false}
+                  type="text"
+                  value={link.shown.url}
+                />
+              ) : (
+                <p role="status">{linkText[link.shown.kind]}</p>
+              )}
               <p role="status" aria-atomic="true">
                 {link.feedback && (
                   <span key={link.feedback.sequence}>
