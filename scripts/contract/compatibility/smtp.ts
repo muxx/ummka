@@ -29,6 +29,10 @@ smtpServer((socket) => {
         reply("550 fixture accepts only example.test addresses");
         return;
       }
+      if (received[1] === "team-invite-smtp-refused@example.test") {
+        reply("550 fixture rejected this recipient");
+        return;
+      }
       recipients.push(received[1]);
       reply("250 recipient accepted");
     } else if (line === "DATA" && recipients.length) {

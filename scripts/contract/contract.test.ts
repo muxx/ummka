@@ -1389,7 +1389,7 @@ test("the invitation request accepts only the email address list shared by both 
   const graceful = parameters.find(({ name }) => name === "graceful");
   assert.equal(
     graceful?.description,
-    "Returns an individual outcome for each submitted email address in a successful response.",
+    "Returns a receipt for each email address when the request completes with HTTP 200.",
   );
 });
 
@@ -1402,6 +1402,25 @@ test("the required email invite receipt error accepts explicit null", () => {
       { type: "object", nullable: true, enum: [null] },
     ],
   });
+});
+
+test("email invitation receipts describe uncertain delivery after a batch SMTP failure", () => {
+  const description = String(
+    at(contract, [
+      "paths",
+      "/api/v4/teams/{team_id}/invite/email",
+      "post",
+      "responses",
+      "200",
+      "description",
+    ]),
+  );
+  assert.match(description, /unable_to_send_email\.app_error/u);
+  assert.match(description, /unable_to_send_email_with_defaults\.app_error/u);
+  assert.match(
+    description,
+    /Treat delivery for those addresses as unknown and avoid automatic retries/u,
+  );
 });
 
 test("the email invitation contract declares missing teams, post-delivery errors, and disabled invitations", () => {

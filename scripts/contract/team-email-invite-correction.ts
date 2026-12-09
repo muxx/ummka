@@ -60,7 +60,7 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
   result.parameters.push({
     ...graceful,
     description:
-      "Returns an individual outcome for each submitted email address in a successful response.",
+      "Returns a receipt for each email address when the request completes with HTTP 200.",
     required: true,
     schema: { type: "boolean", enum: [true] },
     "x-typescript-boolean-literal": "true",
@@ -71,6 +71,11 @@ export function correctTeamEmailInvite(source: Fields, newer: Fields) {
     required: ["emails"],
     properties: { emails: { ...emails, minItems: 1 } },
   };
+  // The sender stops at the first SMTP error and applies that error to the batch.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1424-L1439
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1726-L1741
+  response.description =
+    "Invitation receipts by email address. A batch SMTP failure can attach `api.team.invite_members.unable_to_send_email.app_error` or `api.team.invite_members.unable_to_send_email_with_defaults.app_error` to every address that passed validation, including addresses already delivered to SMTP. Treat delivery for those addresses as unknown and avoid automatic retries.";
   responseMedia.schema = {
     type: "array",
     items: { $ref: "#/components/schemas/EmailInviteWithError" },

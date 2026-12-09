@@ -84,10 +84,43 @@ export async function checkTeamEmailInvite(
       "api.team.invite_members.invalid_email.app_error",
     );
     assert.deepEqual(await recipients(), [...before, goodAddress]);
+
+    const acceptedBySmtp = "team-invite-smtp-accepted@example.test";
+    const refusedBySmtp = "team-invite-smtp-refused@example.test";
+    const partial = await users.inviteUsersToTeamRaw({
+      ...request,
+      inviteUsersToTeamRequest: { emails: [acceptedBySmtp, refusedBySmtp] },
+    });
+    assert.equal(partial.raw.status, 200);
+    const uncertain = await partial.value();
+    assert.deepEqual(
+      uncertain.map(({ email, error }) => [
+        email,
+        error?.id,
+        error?.statusCode,
+      ]),
+      [
+        [
+          acceptedBySmtp,
+          "api.team.invite_members.unable_to_send_email.app_error",
+          500,
+        ],
+        [
+          refusedBySmtp,
+          "api.team.invite_members.unable_to_send_email.app_error",
+          500,
+        ],
+      ],
+    );
+    assert.deepEqual(await recipients(), [
+      ...before,
+      goodAddress,
+      acceptedBySmtp,
+    ]);
   } finally {
     await configure(enabled, domains);
   }
   console.log(
-    `Mattermost ${version} verified signed invitations, partial receipts and one delivery to the SMTP fixture.`,
+    `Mattermost ${version} verified signed invitations, partial receipts and the ambiguous batch SMTP failure after delivery.`,
   );
 }
