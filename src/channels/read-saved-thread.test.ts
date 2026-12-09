@@ -145,7 +145,7 @@ test("uses a saved neighbor before trying to revalidate a deleted reading anchor
   expect(account.readPostAnchor).not.toHaveBeenCalled();
 });
 
-test.each(["server", "SQLite", "profiles", "restored end"])(
+test.each(["server", "SQLite", "profiles", "prepared return", "restored end"])(
   "restores the current reading place after a delayed %s projection",
   async (stage) => {
     const atEnd = stage === "restored end";
@@ -200,11 +200,38 @@ test.each(["server", "SQLite", "profiles", "restored end"])(
       ),
     };
     let visible = rows[89].id;
-    const adapter = threadHistoryAccount(account, "t".repeat(26), () => ({
+    const adapter = threadHistoryAccount(account, "t".repeat(26));
+    const place = () => ({
       id: visible,
       top: 32,
       atEnd,
-    }));
+    });
+    if (stage === "prepared return") {
+      const reader = openThreadReplyWindow(adapter, {
+        rootId: root.id,
+        channelId: root.channelId,
+        collapsedThreads: true,
+      });
+      account.readThreadWindow.mockResolvedValueOnce({
+        kind: "ready",
+        root,
+        replies: rows.slice(0, 120),
+        up: { kind: "end" },
+        down: { kind: "end" },
+      });
+      await reader.open();
+      expect(reader.getSnapshot().replies).toHaveLength(120);
+      visible = rows[11].id;
+      const detach = reader.observeReadingPlace?.(place);
+      await reader.refreshEvents(true, [], [], account.lifetime, visible);
+      expect(reader.getSnapshot().replies.map((row) => row.id)).toContain(
+        visible,
+      );
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+      detach?.();
+      reader.close();
+      return;
+    }
     if (stage === "profiles") {
       const reader = openThreadReplyWindow(
         adapter,
@@ -219,6 +246,7 @@ test.each(["server", "SQLite", "profiles", "restored end"])(
           cardRevisions: new Map(),
         },
       );
+      reader.observeReadingPlace?.(place);
       const opening = reader.open();
       await vi.waitFor(() =>
         expect(account.readSavedProfiles).toHaveBeenCalled(),
@@ -233,6 +261,7 @@ test.each(["server", "SQLite", "profiles", "restored end"])(
       reader.close();
       return;
     }
+    adapter.observeReadingPlace(place);
     const read = adapter.readThreadPage(
       {
         rootId: root.id,

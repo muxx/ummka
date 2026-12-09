@@ -141,9 +141,15 @@ export function threadHistoryAccount(
     "readThreadPage" | "readThreadWindow" | "readSavedProfiles" | "lifetime"
   >,
   teamId: string,
-  currentPlace?: () => ThreadReadingPlace | null | undefined,
 ) {
+  let currentPlace: (() => ThreadReadingPlace | null | undefined) | undefined;
   return {
+    observeReadingPlace(read: NonNullable<typeof currentPlace>) {
+      currentPlace = read;
+      return () => {
+        if (currentPlace === read) currentPlace = undefined;
+      };
+    },
     lifetime: connection.lifetime,
     readSavedProfiles: connection.readSavedProfiles,
     async readThreadPage(

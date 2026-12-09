@@ -54,6 +54,9 @@ export type ThreadPage =
   | { kind: "unavailable"; reason: Exclude<SavedRefusal["reason"], "reply"> }
   | { kind: "unavailable"; reason: "reply"; cursor: Cursor };
 type Account = Pick<NativeAccount, "lifetime" | "readSavedProfiles"> & {
+  observeReadingPlace?: ReturnType<
+    typeof import("./read-saved-thread.ts").threadHistoryAccount
+  >["observeReadingPlace"];
   readThreadPage(
     query: ThreadPageRequest,
     signal?: AbortSignal,
@@ -503,7 +506,9 @@ export function openThreadReplyWindow(
       if (!visible) return;
       const labels = preparePageAuthors(
         visible.root,
-        skipReplies?.(visible) ? [] : visible.replies,
+        skipReplies?.(visible)
+          ? []
+          : (visible.page.stored?.replies ?? visible.replies),
         signal,
       );
       if (!labels) return visible;
@@ -706,13 +711,19 @@ export function openThreadReplyWindow(
           return;
         }
         if (part.kind === "ready") {
+          const labels = preparePageAuthors(part.root, part.replies, signal);
+          if (labels) await labels;
+          signal.throwIfAborted();
           const next = part[direction];
           localEdges[direction] = localEdge(next, savedEdge.local);
           cursors[direction] = "cursor" in next ? next.cursor : undefined;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
           for (const row of part.replies)
             if (canShow(row)) {
-              rows.set(row.id, row);
+              rows.set(
+                row.id,
+                mergePostObservation(rows.get(row.id), row, "keep"),
+              );
               seen.add(row.id);
             }
           const ordered = [...rows.values()].sort(compareReplies);
@@ -737,6 +748,7 @@ export function openThreadReplyWindow(
           finish(direction, {
             ...state,
             replies,
+            savedAuthorsPrepared: true,
             ...(trimmed && { [opposite]: { status: "ready" } }),
             [direction]: { status: localEdges[direction].status },
           });
@@ -1353,6 +1365,7 @@ export function openThreadReplyWindow(
       reason: Exclude<ReplyWindow["unavailable"], "deleted" | undefined>,
       time?: number,
     ) => stop(reason, time),
+    observeReadingPlace: account.observeReadingPlace,
     watchReplyPages(observer: ReplyPageObserver) {
       observeReplyPage = observer;
       return () => {

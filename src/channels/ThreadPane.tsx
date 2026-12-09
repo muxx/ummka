@@ -361,11 +361,7 @@ export function ThreadPane(props: Props) {
     const { channelId } = initialPost;
     const published = "deleted" in initialPost ? undefined : initialPost;
     const scope = { channelId, rootId, collapsedThreads };
-    const account = threadHistoryAccount(
-      connection,
-      teamId,
-      () => feed.current?.getReadingPlace() ?? retained?.place,
-    );
+    const account = threadHistoryAccount(connection, teamId);
     let reader =
       prepared ??
       openThreadReplyWindow(
@@ -854,6 +850,13 @@ function ThreadContent({
         latest,
       ),
     [feedRef, liveUnread, userId],
+  );
+  useLayoutEffect(
+    () =>
+      reader.observeReadingPlace?.(
+        () => feedRef.current?.getReadingPlace() ?? retained?.place,
+      ),
+    [reader, feedRef, retained],
   );
   useLayoutEffect(
     () => reader.watchReplyPages(observeReplyPage),
