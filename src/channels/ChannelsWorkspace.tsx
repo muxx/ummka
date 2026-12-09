@@ -211,6 +211,7 @@ import {
   type DirectoryFocus,
   TeamChannelDirectory,
 } from "./TeamChannelDirectory.tsx";
+import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
@@ -303,7 +304,10 @@ const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
 type AccountOverlay =
   | { kind: "account" }
   | { kind: "menu"; opener: HTMLButtonElement; focusTeamChoice?: boolean }
-  | { kind: "team" | "team-from-menu" | "create"; opener: HTMLButtonElement };
+  | {
+      kind: "team" | "team-from-menu" | "create" | "team-members";
+      opener: HTMLButtonElement;
+    };
 
 function ConversationRoute({
   hidden,
@@ -1888,7 +1892,11 @@ export function ChannelsWorkspace({
   function choose(
     id: string,
     returning = false,
-    quick?: { origin: HTMLElement | null; afterSaved?: () => void },
+    quick?: {
+      origin: HTMLElement | null;
+      afterSaved?: () => void;
+      focusDestination?: boolean;
+    },
   ) {
     const main = inbox.visible ? inboxMain.current : undefined;
     const switchingChannel = id !== chosen;
@@ -1961,7 +1969,8 @@ export function ChannelsWorkspace({
       : undefined;
     chooseChannel(id, restoreRetained, {
       focusOnCommit: () =>
-        quick?.origin != null && document.activeElement === quick.origin,
+        quick?.focusDestination === true ||
+        (quick?.origin != null && document.activeElement === quick.origin),
       afterSaved: quick?.afterSaved,
       leaveSource: returning ? undefined : leaveSource,
     });
@@ -2662,6 +2671,7 @@ export function ChannelsWorkspace({
     id: string,
     origin: HTMLElement | null,
     room = current?.data.channels.find((row) => row.id === id),
+    focusDestination = false,
   ) {
     if (id === chosen) {
       closeThread();
@@ -2669,6 +2679,7 @@ export function ChannelsWorkspace({
     }
     choose(id, false, {
       origin,
+      focusDestination,
       afterSaved:
         online && hiddenPreference(room)
           ? () => void reopen.open(id)
@@ -6830,6 +6841,15 @@ export function ChannelsWorkspace({
               showDirectory(keyboard ? "previous" : null);
             }}
           />
+          {!directoryDenied && (
+            <SidebarMenuItem
+              icon="teams"
+              label={teamMembersCopy[language].title}
+              onClick={() =>
+                setAccountOverlay({ ...accountOverlay, kind: "team-members" })
+              }
+            />
+          )}
           {!directoryDenied &&
             (createPublic === "allowed" || createPrivate === "allowed") && (
               <SidebarMenuItem
@@ -6860,6 +6880,24 @@ export function ChannelsWorkspace({
             }
           />
         </SidebarActionMenu>
+      )}
+      {accountOverlay?.kind === "team-members" && (
+        <TeamMembersDialog
+          key={team.id}
+          account={connection}
+          teamId={team.id}
+          name={teamName}
+          nameFormat={settings?.nameFormat ?? "username"}
+          language={language}
+          compact={compact || isMobile}
+          online={online && !directoryDenied}
+          opener={accountOverlay.opener}
+          close={() => setAccountOverlay(null)}
+          chooseConversation={(room, origin) =>
+            chooseKnownConversation(room.id, origin, room, true)
+          }
+          sessionIssue={sessionIssue}
+        />
       )}
       {accountOverlay?.kind === "create" && (
         <CreateTeamChannelDialog

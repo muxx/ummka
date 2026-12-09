@@ -567,6 +567,7 @@ function mount(
       .mockResolvedValue("confirmed"),
     readKnownConversationVisibility:
       vi.fn<Connection["readKnownConversationVisibility"]>(),
+    readTeamMemberDirectory: vi.fn<Connection["readTeamMemberDirectory"]>(),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({
       profiles: Object.fromEntries(
@@ -3550,6 +3551,217 @@ test("thread-only mentions resolve when the channel author batch fails", async (
   );
   expect(queries.some(({ ids }) => ids.includes(author))).toBe(true);
   expect(queries).toContainEqual({ ids: [], usernames: ["visible-user"] });
+});
+
+test("the team menu gives a guest the signed roster and returns focus to the updated profile row", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(914);
+  const member = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    updateAt: 100,
+  });
+  const account = mount(true, true, {
+    additionalProfiles: [member],
+    leaveRule: "guest",
+  });
+  account.readTeamMemberDirectory.mockResolvedValue({
+    members: [{ profile: member, role: { kind: "hidden" } }],
+    nextPage: null,
+  });
+  account.refreshVisiblePerson.mockResolvedValue({
+    ...member,
+    username: "vera-updated",
+    updateAt: 101,
+  });
+  const menu = await screen.findByRole("button", { name: /^Team menu,/ });
+  fireEvent.click(menu);
+  fireEvent.click(await screen.findByRole("button", { name: "Team members" }));
+  const dialog = await screen.findByRole("dialog", { name: "Team members" });
+  expect(dialog.dataset.presentation).toBe(isMobile ? "screen" : undefined);
+  const roster = within(dialog);
+  const row = await roster.findByRole("button", { name: /@vera/ });
+  row.focus();
+  expect(fireEvent.keyDown(row, { key: "Enter", repeat: true })).toBe(false);
+  fireEvent.click(row);
+  const profile = await screen.findByRole("dialog", { name: "Profile" });
+  await within(profile).findByText("@vera-updated");
+  const closeProfile = within(profile).getByRole("button", { name: "Close" });
+  expect(fireEvent.keyDown(closeProfile, { key: "Enter", repeat: true })).toBe(
+    false,
+  );
+  fireEvent.click(closeProfile);
+  await waitFor(() => expect(document.activeElement).toBe(row));
+  expect(roster.getByRole("button", { name: /@vera-updated/ })).toBe(row);
+  expect(roster.queryByText("@vera")).toBeNull();
+  expect(account.readTeamMemberDirectory).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    { kind: "page", page: 0 },
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(roster.getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(menu);
+  expect(fireEvent.keyDown(menu, { key: "Enter", repeat: true })).toBe(false);
+  expect(screen.queryByRole("button", { name: "Team members" })).toBeNull();
+});
+
+test("sending a message from a team member profile closes the roster and focuses the conversation", async () => {
+  const person = channelProfile({
+    id: foreign,
+    username: "vera",
+    firstName: "Vera",
+  });
+  const account = mount(true, true, {
+    directDesign: true,
+    directProfile: person,
+  });
+  account.readTeamMemberDirectory.mockResolvedValue({
+    members: [
+      {
+        profile: person,
+        role: { kind: "known", schemeAdmin: false, schemeGuest: false },
+      },
+    ],
+    nextPage: null,
+  });
+  account.refreshVisiblePerson.mockResolvedValue(person);
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Team members" }));
+  const roster = within(
+    await screen.findByRole("dialog", { name: "Team members" }),
+  );
+  fireEvent.click(await roster.findByRole("button", { name: /@vera/ }));
+  const profile = within(
+    await screen.findByRole("dialog", { name: "Profile" }),
+  );
+  fireEvent.click(await profile.findByRole("button", { name: "Send message" }));
+  await waitFor(() => {
+    expect(account.selectSidebarChannel).toHaveBeenCalledWith(team.id, design);
+    expect(screen.queryByRole("dialog", { name: "Team members" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(
+      document.activeElement?.closest(".channels-conversation"),
+    ).toBeTruthy();
+  });
+  expect(account.openRecipientConversation).not.toHaveBeenCalled();
+});
+
+test.each(["profile", "background"] as const)(
+  "a confirmed %s refusal clears the team roster row and preserves focus",
+  async (source) => {
+    const person = channelProfile({
+      id: foreign,
+      username: "vera",
+      firstName: "Vera",
+    });
+    const account = mount(true, true, { additionalProfiles: [person] });
+    account.readTeamMemberDirectory.mockResolvedValue({
+      members: [
+        {
+          profile: person,
+          role: { kind: "known", schemeAdmin: true, schemeGuest: false },
+        },
+      ],
+      nextPage: null,
+    });
+    account.refreshVisiblePerson.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Team members" }),
+    );
+    const roster = within(
+      await screen.findByRole("dialog", { name: "Team members" }),
+    );
+    const row = await roster.findByRole("button", { name: /@vera/ });
+    row.focus();
+    if (source === "profile") {
+      fireEvent.click(row);
+      const profile = within(
+        await screen.findByRole("dialog", { name: "Profile" }),
+      );
+      await profile.findByRole("heading", { name: "Profile unavailable" });
+      fireEvent.click(profile.getByRole("button", { name: "Close" }));
+    } else {
+      const read = accountProfilesFor(account.lifetime).begin([person.id]);
+      act(() => read.publish([person.id], () => undefined, "exact"));
+      read.stop();
+    }
+    const unavailable = roster.getByRole("button", {
+      name: "Profile unavailable",
+    });
+    expect(unavailable).toBe(row);
+    expect(document.activeElement).toBe(row);
+    expect(unavailable.getAttribute("aria-disabled")).toBe("true");
+    expect(unavailable.tabIndex).toBe(-1);
+    expect(unavailable.querySelector("img")).toBeNull();
+    expect(fireEvent.keyDown(unavailable, { key: "Enter" })).toBe(false);
+    fireEvent.click(unavailable);
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(
+      source === "profile" ? 1 : 0,
+    );
+  },
+);
+
+test("reopening the team roster after a renewed signed grant shows the confirmed profile", async () => {
+  const listed = channelProfile({
+    id: foreign,
+    username: "old-name",
+    updateAt: 100,
+  });
+  const confirmed = {
+    ...channelProfile({ id: foreign, username: "new-name", updateAt: 101 }),
+    nameObservation: "3",
+  };
+  const account = mount(true, true, { additionalProfiles: [listed] });
+  const authors = accountProfilesFor(account.lifetime);
+  const result = {
+    members: [{ profile: listed, role: { kind: "hidden" } as const }],
+    nextPage: null,
+  };
+  account.readTeamMemberDirectory.mockResolvedValueOnce(result);
+  account.readTeamMemberDirectory.mockImplementationOnce(async () => {
+    const read = authors.begin([foreign]);
+    read.observeVisibility({
+      [foreign]: { deniedThrough: "2", grantedThrough: "3" },
+    });
+    read.publish([foreign], () => confirmed, "exact");
+    read.stop();
+    return result;
+  });
+  account.refreshVisiblePerson.mockResolvedValue(confirmed);
+  const menu = await screen.findByRole("button", { name: /^Team menu,/ });
+  const open = async () => {
+    fireEvent.click(menu);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Team members" }),
+    );
+    return within(await screen.findByRole("dialog", { name: "Team members" }));
+  };
+  const first = await open();
+  const button = await first.findByRole("button", { name: /@old-name/ });
+  const refusal = authors.begin([foreign]);
+  act(() => {
+    refusal.observeVisibility({
+      [foreign]: { deniedThrough: "2", grantedThrough: "0" },
+    });
+    refusal.publish([foreign], () => undefined, "exact");
+  });
+  refusal.stop();
+  expect(first.getByRole("button", { name: "Profile unavailable" })).toBe(
+    button,
+  );
+  fireEvent.click(first.getByRole("button", { name: "Close" }));
+  const reopened = await open();
+  fireEvent.click(await reopened.findByRole("button", { name: /@new-name/ }));
+  expect(reopened.queryByText("@old-name")).toBeNull();
+  expect(reopened.queryByText("Profile unavailable")).toBeNull();
+  expect(
+    within(await screen.findByRole("dialog", { name: "Profile" })).getByText(
+      "@new-name",
+    ),
+  ).toBeTruthy();
 });
 
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {

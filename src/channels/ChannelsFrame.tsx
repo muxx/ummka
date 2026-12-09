@@ -21,6 +21,7 @@ import {
   targetPlatform,
   usesMacOSOverlay,
 } from "../build-platform.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { hasOpenScreenDialog, watchDialogs } from "../controls/open-dialog.ts";
 import { useDeviceSpelling } from "../device/spelling";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
@@ -793,6 +794,7 @@ export function ChannelsFrame({
             ref={team}
             className="channels-team"
             type="button"
+            onKeyDown={(event) => guardButtonActivation(event)}
             onClick={(event) => onTeam(event.currentTarget)}
             aria-label={`${labels.chooseTeam}, ${teamName}`}
             aria-haspopup="dialog"

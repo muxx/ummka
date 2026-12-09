@@ -1,0 +1,29 @@
+.team-member-picker .recipient-picker__results {
+  padding-inline: var(--recipient-padding);
+}
+.team-member-picker .channel-member-list {
+  margin: 0;
+}
+.team-member-picker .channel-member-row {
+  padding-inline: 8px;
+}
+.team-member-picker .channel-member-row[tabindex="-1"] {
+  cursor: default;
+  background: none;
+}
+.team-member-picker[data-presentation="screen"] .channel-member-row {
+  min-height: 44px;
+}
+.team-member-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.team-member-name strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.team-member-name .channel-member-guest {
+  margin-inline-start: 0;
+}

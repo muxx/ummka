@@ -1647,10 +1647,11 @@ export async function openAccountRestConnection(
     read: (confirm: (people: readonly StatusPerson[]) => void) => Promise<T>,
     people: (result: T) => readonly StatusPerson[],
     signal?: AbortSignal,
+    options?: { recheckDenied?: boolean },
   ) {
     const observation = accountProfilesFor(
       accountLifetime.signal,
-    ).beginPeopleRead();
+    ).beginPeopleRead(options);
     const requiresGrant = new Set<string>();
     const confirm = (rows: readonly StatusPerson[]) => {
       signal?.throwIfAborted();
@@ -1693,7 +1694,9 @@ export async function openAccountRestConnection(
 
   async function readSavedProfiles(
     query: VisibleProfileQuery,
+    signal?: AbortSignal,
   ): Promise<SavedProfiles> {
+    signal?.throwIfAborted();
     const authors = accountProfilesFor(accountLifetime.signal);
     const read = authors.begin(query.usernames.length ? null : query.ids);
     try {
@@ -1703,13 +1706,15 @@ export async function openAccountRestConnection(
         visibility,
         ambiguousUsernames,
         ownershipRevision,
-      } = await readWhileOpen(() =>
-        invoke<
-          SavedProfiles & {
-            visibility?: Record<string, ProfileVisibility>;
-            ambiguousUsernames?: string[];
-          }
-        >("read_saved_profiles", { rid, query }),
+      } = await readWhileOpen(
+        () =>
+          invoke<
+            SavedProfiles & {
+              visibility?: Record<string, ProfileVisibility>;
+              ambiguousUsernames?: string[];
+            }
+          >("read_saved_profiles", { rid, query }),
+        signal,
       );
       if (ambiguousUsernames && ownershipRevision === undefined)
         throw "invalid_directory";
@@ -3133,15 +3138,24 @@ export async function openAccountRestConnection(
       query: TeamMemberQuery,
       signal?: AbortSignal,
     ) {
-      return runAccountRequest(
-        (active) =>
-          readStatusPeople(
-            () => readTeamMemberDirectory(config, teamId, query, active),
-            ({ members }) => members.map(({ profile }) => profile),
-            active,
-          ),
-        signal,
-      );
+      return runAccountRequest(async (active) => {
+        const roster = await readTeamMemberDirectory(
+          config,
+          teamId,
+          query,
+          active,
+        );
+        const ids = roster.members.map(({ profile }) => profile.id);
+        // Start status reconciliation after restoring any prior signed refusals.
+        if (ids.length) await readSavedProfiles({ ids, usernames: [] }, active);
+        active.throwIfAborted();
+        return readStatusPeople(
+          () => Promise.resolve(roster),
+          ({ members }) => members.map(({ profile }) => profile),
+          active,
+          { recheckDenied: true },
+        );
+      }, signal);
     },
     readTeamImage(team: TeamImageIdentity, signal?: AbortSignal) {
       return withAccountLifetime(
