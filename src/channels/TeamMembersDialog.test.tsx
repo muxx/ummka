@@ -322,13 +322,17 @@ test("updates open member actions when the roster refresh changes eligibility", 
     }),
     role: member,
   };
-  const refreshed = Promise.withResolvers<Awaited<ReturnType<typeof read>>>();
+  type Roster = Awaited<ReturnType<typeof read>>;
+  let finishRefresh!: (roster: Roster) => void;
+  const refreshed = new Promise<Roster>((resolve) => {
+    finishRefresh = resolve;
+  });
   read
     .mockResolvedValueOnce({
       members: [{ profile: vera, role: member }, tom],
       nextPage: null,
     })
-    .mockReturnValueOnce(refreshed.promise);
+    .mockReturnValueOnce(refreshed);
   const list = open();
   fireEvent.click(
     await list.findByRole("button", { name: "Actions for Vera" }),
@@ -341,7 +345,7 @@ test("updates open member actions when the roster refresh changes eligibility", 
     actions.queryByRole("button", { name: "Make team admin" }),
   ).not.toBeNull();
 
-  refreshed.resolve({
+  finishRefresh({
     members: [
       { profile: vera, role: { ...member, schemeAdmin: true } },
       { ...tom, systemAdmin: true },
