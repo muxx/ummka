@@ -416,7 +416,10 @@ export function TeamInvitePeopleDialog({
         if (delivery.status === "fulfilled" && delivery.value) {
           const result = delivery.value;
           if (result.kind === "unauthorized") sessionIssue("unauthorized");
-          if (result.kind === "disabled" || result.kind === "refused")
+          if (
+            result.kind === "disabled" ||
+            (result.kind === "refused" && result.refusal.status !== 413)
+          )
             setMailUnavailable(true);
           if (result.kind === "results") {
             for (const [email, outcome] of result.results)

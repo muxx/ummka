@@ -766,6 +766,46 @@ test("checks only pending members and preserves a selected email", async () => {
   expect(document.activeElement).toBe(invite);
 });
 
+test("allows a manual retry after Mattermost confirms the email rate limit", async () => {
+  const { open, account, report } = show();
+  const address = "lin@example.test";
+  account.inviteTeamEmails
+    .mockResolvedValueOnce({
+      kind: "refused",
+      refusal: {
+        status: 413,
+        code: "app.email.rate_limit_exceeded.app_error",
+        message: null,
+      },
+    })
+    .mockResolvedValueOnce({
+      kind: "results",
+      results: new Map([[address, "accepted"]]),
+    });
+  const dialog = open(teamId, false, true);
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: address } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  await dialog.findByText("Couldn’t send");
+  expect(account.inviteTeamEmails).toHaveBeenCalledOnce();
+
+  fireEvent.click(dialog.getByRole("checkbox", { name: /lin@example/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Invite" }));
+  await waitFor(() =>
+    expect(report).toHaveBeenCalledWith(
+      "Added to the team: 0. Invitations accepted: 1.",
+      true,
+    ),
+  );
+  expect(account.inviteTeamEmails).toHaveBeenCalledTimes(2);
+  expect(account.inviteTeamEmails).toHaveBeenLastCalledWith(
+    teamId,
+    [address],
+    expect.any(AbortSignal),
+  );
+});
+
 test("warns before resending an unconfirmed email and clears it on a fresh opening", async () => {
   const { open, account, report } = show();
   const address = "lin@example.test";
