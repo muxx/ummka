@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -169,6 +170,35 @@ test("checks only the original team's pending batch after reopening", async () =
     { teamId, userId: anna.id },
     { teamId, userId: anna.id },
   ]);
+});
+
+test("checks only the uncertain recipient after a partial result", async () => {
+  const { open, account, report } = show();
+  account.addTeamMembers.mockResolvedValue({
+    kind: "results",
+    results: new Map([
+      [anna.id, { kind: "added" }],
+      [mark.id, { kind: "unconfirmed" }],
+    ]),
+  });
+  account.readTeamMemberState.mockResolvedValue({
+    kind: "member",
+    admin: false,
+    guest: false,
+  });
+  const dialog = open();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "a" } });
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Anna/ }));
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Mark/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(account.addTeamMembers).toHaveBeenCalledOnce();
+  expect(account.readTeamMemberState).toHaveBeenCalledExactlyOnceWith(
+    { teamId, userId: mark.id },
+    expect.any(AbortSignal),
+  );
+  expect(report).toHaveBeenCalledExactlyOnceWith("Added to the team: 2", true);
 });
 
 test("policy-managed teams keep the permitted invite link available", async () => {
