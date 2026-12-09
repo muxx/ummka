@@ -298,6 +298,46 @@ test("settled membership requests and guest channel reads release their abort li
   }
 });
 
+test.each(["policies", "search"] as const)(
+  "releases the native guest channel %s response after a refusal",
+  async (kind) => {
+    const teamId = "t".repeat(26);
+    ipc.mockImplementation(async (command) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 9;
+        case "prepare_rest_request":
+          return 27;
+        case "send_rest_request":
+          return { status: 403, headers: [], hasBody: true };
+        case "cancel_rest_request":
+        case "close_rest_connection":
+          return;
+        default:
+          throw new Error(command);
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/team",
+      "a".repeat(26),
+    );
+    try {
+      const { signal } = new AbortController();
+      const read =
+        kind === "policies"
+          ? account.readGuestInviteChannelPolicies(teamId, signal)
+          : account.searchGuestInviteChannels(teamId, "General", signal);
+      await expect(read).rejects.toMatchObject({ response: { status: 403 } });
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: 9,
+        exchange: 27,
+      });
+    } finally {
+      await account.close();
+    }
+  },
+);
+
 test.each(["scope", "page", "search"] as const)(
   "releases the native candidate response after a denied %s request",
   async (stage) => {

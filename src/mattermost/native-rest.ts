@@ -570,6 +570,21 @@ export async function openAccountRestConnection(
       signal,
     );
   }
+  function readGuestChannelCatalog<T>(
+    read: (active: AbortSignal) => Promise<T>,
+    signal?: AbortSignal,
+  ) {
+    return runAccountRequest(async (active) => {
+      try {
+        return await read(active);
+      } catch (error) {
+        if (error instanceof ResponseError && error !== active.reason)
+          await releaseErrorBody(error);
+        active.throwIfAborted();
+        throw error;
+      }
+    }, signal);
+  }
   function readSearchSuggestions<T>(
     teamId: string,
     signal: AbortSignal | undefined,
@@ -2983,7 +2998,7 @@ export async function openAccountRestConnection(
       );
     },
     readGuestInviteChannelPolicies(teamId: string, signal?: AbortSignal) {
-      return runAccountRequest(
+      return readGuestChannelCatalog(
         (active) => readGuestInviteChannelPolicies(channels, teamId, active),
         signal,
       );
@@ -2993,7 +3008,7 @@ export async function openAccountRestConnection(
       name: string,
       signal?: AbortSignal,
     ) {
-      return runAccountRequest(
+      return readGuestChannelCatalog(
         (active) => searchGuestInviteChannels(channels, teamId, name, active),
         signal,
       );
