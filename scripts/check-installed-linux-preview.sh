@@ -55,9 +55,9 @@ test "$(xdotool search --onlyvisible --name '^Ummka$')" = "$window"
 
 # With the other profile in front, each launcher must reactivate only its own window.
 mkdir "$fixture/other"
-XDG_DATA_HOME="$fixture/other" /usr/bin/ummka "ummka://one.example.test/team/channels/town-square" &
+XDG_DATA_HOME="$fixture/other" /usr/bin/ummka &
 peer_pid=$!
-XDG_DATA_HOME="$fixture/other" /usr/bin/ummka "ummka://two.example.test/team/channels/town-square" &
+XDG_DATA_HOME="$fixture/other" /usr/bin/ummka &
 contender_pid=$!
 # Both processes start before either has a window. Only one can keep the profile.
 timeout 30 sh -s -- "$peer_pid" "$contender_pid" <<'WAIT'
@@ -73,7 +73,6 @@ contender_pid=
 peer=$(timeout 30 xdotool search --sync --onlyvisible --all --pid "$peer_pid" --name '^Ummka$' | head -n 1)
 test -n "$peer"
 test "$peer" != "$window"
-timeout 60 gjs scripts/check-linux-entry-form.js "$peer_pid" queued-links
 timeout 15 xdotool windowactivate --sync "$peer"
 wait_active "$peer"
 # An unsupported link must leave the other profile's foreground window alone.

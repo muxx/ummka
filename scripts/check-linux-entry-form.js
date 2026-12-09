@@ -162,15 +162,30 @@ switch (ARGV[1]) {
         node,
         "One more link is waiting. It’ll open when you select Close.",
       );
-    waitFor(waiting, "the second link queued during startup");
+    const titles = [
+      "This link can’t be opened",
+      "Ummka can’t open this type of link yet",
+    ];
+    function notice(withQueue, expected) {
+      return waitFor(
+        (node) =>
+          node.get_role() === Atspi.Role.STATUS_BAR &&
+          Boolean(find(node, waiting)) === withQueue &&
+          expected.some((title) =>
+            find(node, (child) => hasText(child, title)),
+          ),
+        "a distinct startup link notice",
+      );
+    }
+    const first = notice(true, titles);
+    const received = titles.find((title) =>
+      find(first, (child) => hasText(child, title)),
+    );
     if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
       throw new Error("Cannot close the first link notice");
-    waitFor(
-      (node) =>
-        node.get_role() === Atspi.Role.STATUS_BAR &&
-        find(node, (child) => hasText(child, "This link can’t be opened")) &&
-        !find(node, waiting),
-      "the second link with an empty queue",
+    notice(
+      false,
+      titles.filter((title) => title !== received),
     );
     if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
       throw new Error("Cannot close the second link notice");
@@ -178,7 +193,13 @@ switch (ARGV[1]) {
   }
   case "external-links": {
     control(Atspi.Role.LANDMARK, "Link checks");
-    waitFor((node) => hasText(node, "Link arrival text"), "the linked message");
+    waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.ARTICLE &&
+        node.get_state_set().contains(Atspi.StateType.FOCUSED) &&
+        find(node, (child) => hasText(child, "Link arrival text")),
+      "the linked message",
+    );
     break;
   }
   case "restore":
