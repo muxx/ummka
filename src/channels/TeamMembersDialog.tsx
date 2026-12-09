@@ -277,7 +277,7 @@ export function TeamMembersDialog({
     const { signal } = request;
     checkRequest.current = request;
     setChecking(true);
-    let checked = 0;
+    const resolved = new Set<string>();
     try {
       for (const [userId, action] of missingChecks) {
         try {
@@ -291,8 +291,7 @@ export function TeamMembersDialog({
             management.checks.get(userId) !== action
           )
             continue;
-          management.checks.delete(userId);
-          checked++;
+          resolved.add(userId);
         } catch (error) {
           if (signal.aborted) return;
           const failure = workspaceFailure(error, "network");
@@ -302,13 +301,27 @@ export function TeamMembersDialog({
           }
         }
       }
+      const confirmed = missingChecks.filter(
+        ([id, action]) =>
+          resolved.has(id) && management.checks.get(id) === action,
+      );
       if (
-        checked === missingChecks.length &&
+        confirmed.length === missingChecks.length &&
         document.activeElement === checkButton.current
       )
         heading.current?.focus({ preventScroll: true });
-      if (checked) reading.refresh();
-      setFeedback(memberText.checked(checked, missingChecks.length - checked));
+      if (confirmed.length) {
+        const ids = confirmed.map(([id]) => id);
+        setPending((current) => new Set([...current, ...ids]));
+        for (const id of ids) management.checks.delete(id);
+        reading.refresh();
+      }
+      setFeedback(
+        memberText.checked(
+          confirmed.length,
+          missingChecks.length - confirmed.length,
+        ),
+      );
     } finally {
       if (checkRequest.current === request) checkRequest.current = null;
       if (!signal.aborted) setChecking(false);
@@ -410,7 +423,7 @@ export function TeamMembersDialog({
                     scope={profileScope}
                     language={language}
                     nameFormat={nameFormat}
-                    pending={pending.has(member.profile.id)}
+                    pending={checking || pending.has(member.profile.id)}
                     management={management}
                     manage={(current, origin) => {
                       setFeedback("");

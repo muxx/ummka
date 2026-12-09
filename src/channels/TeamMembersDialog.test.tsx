@@ -507,6 +507,63 @@ test("checks an unresolved removal after the member disappears and the roster re
   ]);
 });
 
+test("blocks changed role actions until a reappearing member is refreshed", async () => {
+  const { api, change, check } = management();
+  const { read, open } = show(false, api);
+  api.checks.set(vera.id, { kind: "role", admin: true });
+  const ordinary = {
+    members: [{ profile: vera, role: member }],
+    nextPage: null,
+  };
+  const withoutVera = {
+    members: [{ profile: lin, role: member }],
+    nextPage: null,
+  };
+  read
+    .mockResolvedValueOnce(ordinary)
+    .mockResolvedValueOnce(withoutVera)
+    .mockResolvedValueOnce(ordinary)
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    )
+    .mockResolvedValue({
+      members: [{ profile: vera, role: { ...member, schemeGuest: true } }],
+      nextPage: null,
+    });
+  type State = Awaited<ReturnType<typeof check>>;
+  let finishCheck!: (state: State) => void;
+  check.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishCheck = resolve;
+    }),
+  );
+  const list = open();
+  await list.findByText("@vera");
+  const search = list.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "lin" } });
+  fireEvent.click(await list.findByRole("button", { name: "Check actions" }));
+  fireEvent.change(search, { target: { value: "" } });
+  const actions = await list.findByRole("button", { name: "Actions for Vera" });
+  expect(actions.getAttribute("aria-disabled")).toBe("true");
+  finishCheck({ kind: "member", admin: false, guest: true });
+  const retry = await list.findByRole("button", { name: "Try again" });
+  expect(actions.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(actions);
+  expect(screen.queryByRole("dialog", { name: "Vera" })).toBeNull();
+  fireEvent.click(retry);
+  await list.findByText("Guest");
+  await waitFor(() =>
+    expect(actions.getAttribute("aria-disabled")).not.toBe("true"),
+  );
+  fireEvent.click(actions);
+  expect(screen.queryByRole("button", { name: "Make team admin" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Remove from team" }),
+  ).not.toBeNull();
+  expect(change).not.toHaveBeenCalled();
+  expect(check).toHaveBeenCalledOnce();
+});
+
 test("refreshes the roster when an exact role check identifies a guest", async () => {
   const { api, change, check } = management();
   const { read, open } = show(false, api);
