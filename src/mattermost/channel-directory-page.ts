@@ -57,12 +57,79 @@ export async function searchChannelDirectory(
   return directoryItems(rows, teamId, "search");
 }
 
+export async function searchGuestInviteChannels(
+  channels: Pick<ChannelsApi, "searchChannels">,
+  teamId: string,
+  name: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  if (!isMattermostId(teamId) || typeof name !== "string")
+    throw new TypeError("Invalid Mattermost guest channel search.");
+  const rows = await channels.searchChannels(
+    { teamId, searchChannelsRequest: { term: name.trim() } },
+    { signal },
+  );
+  signal.throwIfAborted();
+  return directoryItems(rows, teamId, "search", 100).flatMap((row, index) =>
+    row.kind === "O" && row.deleteAt === 0
+      ? [{ ...row, membershipGoverned: membershipGoverned(rows[index]) }]
+      : [],
+  );
+}
+
+export async function readGuestInviteChannelPolicies(
+  channels: Pick<ChannelsApi, "getChannelsForTeamForUser">,
+  teamId: string,
+  signal: AbortSignal,
+): Promise<ReadonlyMap<string, boolean>> {
+  signal.throwIfAborted();
+  if (!isMattermostId(teamId))
+    throw new TypeError("Invalid Mattermost guest channel scope.");
+  const rows = await channels.getChannelsForTeamForUser(
+    { teamId, userId: "me", includeDeleted: false },
+    { signal },
+  );
+  signal.throwIfAborted();
+  if (!Array.isArray(rows))
+    throw new TypeError("Invalid Mattermost guest channel list.");
+  const policies = new Map<string, boolean>();
+  for (const row of rows) {
+    if (row?.type === "D" || row?.type === "G") continue;
+    if (
+      !isMattermostId(row?.id) ||
+      policies.has(row.id) ||
+      row.teamId !== teamId ||
+      (row.type !== "O" && row.type !== "P") ||
+      row.deleteAt !== 0
+    )
+      throw new TypeError("Invalid Mattermost guest channel entry.");
+    policies.set(row.id, membershipGoverned(row));
+  }
+  return policies;
+}
+
+function membershipGoverned({ policyActions, policyEnforced }: Channel) {
+  if (policyEnforced !== undefined && typeof policyEnforced !== "boolean")
+    throw new TypeError("Invalid Mattermost channel policy flag.");
+  if (policyActions === undefined) return policyEnforced === true;
+  if (
+    !policyActions ||
+    typeof policyActions !== "object" ||
+    Array.isArray(policyActions) ||
+    !Object.values(policyActions).every((value) => typeof value === "boolean")
+  )
+    throw new TypeError("Invalid Mattermost channel policy actions.");
+  return policyActions.membership === true;
+}
+
 function directoryItems(
   rows: Channel[],
   teamId: string,
   kind: DirectoryPageQuery["kind"] | "search",
+  limit = pageSize,
 ) {
-  if (!Array.isArray(rows) || rows.length > pageSize)
+  if (!Array.isArray(rows) || rows.length > limit)
     throw new TypeError("Invalid Mattermost channel directory page.");
 
   const seen = new Set<string>();

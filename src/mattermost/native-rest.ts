@@ -110,7 +110,9 @@ import { readChannelBookmarks } from "./channel-bookmarks.ts";
 import {
   type DirectoryPageQuery,
   readChannelDirectoryPage,
+  readGuestInviteChannelPolicies,
   searchChannelDirectory,
+  searchGuestInviteChannels,
 } from "./channel-directory-page.ts";
 import {
   type CheckedThreadPreviews,
@@ -2977,6 +2979,22 @@ export async function openAccountRestConnection(
     readChannelDirectoryPage(query: DirectoryPageQuery, signal?: AbortSignal) {
       return readWhileOpen(
         () => readChannelDirectoryPage(channels, query, signal),
+        signal,
+      );
+    },
+    readGuestInviteChannelPolicies(teamId: string, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => readGuestInviteChannelPolicies(channels, teamId, active),
+        signal,
+      );
+    },
+    searchGuestInviteChannels(
+      teamId: string,
+      name: string,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) => searchGuestInviteChannels(channels, teamId, name, active),
         signal,
       );
     },

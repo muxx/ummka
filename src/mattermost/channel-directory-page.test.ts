@@ -2,7 +2,9 @@ import { expect, test, vi } from "vitest";
 import type { Channel } from "../../vendor/mattermost/index.js";
 import {
   readChannelDirectoryPage,
+  readGuestInviteChannelPolicies,
   searchChannelDirectory,
+  searchGuestInviteChannels,
 } from "./channel-directory-page.ts";
 
 const teamId = "t".repeat(26);
@@ -24,6 +26,74 @@ function api(rows: Channel[] = []) {
     getDeletedChannelsForTeam: vi.fn(async () => rows),
   };
 }
+
+test("the public guest search preserves policy information beyond the autocomplete limit", async () => {
+  const rows = Array.from({ length: 51 }, (_, index) => row(index));
+  rows.push(
+    { ...row(60), policyEnforced: true },
+    { ...row(61), policyEnforced: true, policyActions: { upload_file: true } },
+    { ...row(62), policyActions: { membership: true } },
+    { ...row(63), deleteAt: 1 },
+    { ...row(64), type: "P" },
+  );
+  const channels = { searchChannels: vi.fn(async () => rows) };
+  const signal = new AbortController().signal;
+  const found = await searchGuestInviteChannels(
+    channels,
+    teamId,
+    " help ",
+    signal,
+  );
+  expect(channels.searchChannels).toHaveBeenCalledExactlyOnceWith(
+    { teamId, searchChannelsRequest: { term: "help" } },
+    { signal },
+  );
+  expect(found).toHaveLength(54);
+  expect(
+    found.slice(-3).map((item) => [item.id, item.membershipGoverned]),
+  ).toEqual([
+    [row(60).id, true],
+    [row(61).id, false],
+    [row(62).id, true],
+  ]);
+});
+
+test("loads policy decisions for joined team channels through the signed viewer scope", async () => {
+  const channels = {
+    getChannelsForTeamForUser: vi.fn<() => Promise<Channel[]>>(async () => [
+      { ...row(1), type: "P", policyEnforced: true },
+      {
+        ...row(2),
+        type: "P",
+        policyEnforced: true,
+        policyActions: { upload_file: true },
+      },
+      { ...row(3), policyEnforced: false },
+      { ...row(4), type: "D", teamId: "" },
+    ]),
+  };
+  const signal = new AbortController().signal;
+  await expect(
+    readGuestInviteChannelPolicies(channels, teamId, signal),
+  ).resolves.toEqual(
+    new Map([
+      [row(1).id, true],
+      [row(2).id, false],
+      [row(3).id, false],
+    ]),
+  );
+  expect(channels.getChannelsForTeamForUser).toHaveBeenCalledExactlyOnceWith(
+    { teamId, userId: "me", includeDeleted: false },
+    { signal },
+  );
+  channels.getChannelsForTeamForUser.mockResolvedValueOnce([
+    { ...row(1), teamId: "other" },
+  ]);
+  await expect(
+    readGuestInviteChannelPolicies(channels, teamId, signal),
+  ).rejects.toThrow("entry");
+});
+
 test("a full page preserves server order and leaves the next page available", async () => {
   const rows = Array.from({ length: 50 }, (_, i) => row(60 - i));
   const channels = api(rows);
