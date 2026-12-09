@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { reply, root } from "./navigation-app.test-utils.tsx";
 import { readSavedThread, threadHistoryAccount } from "./read-saved-thread.ts";
+import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 test("a new visit rechecks a saved refusal and only displays a newly readable SQLite window", async () => {
@@ -144,7 +145,7 @@ test("uses a saved neighbor before trying to revalidate a deleted reading anchor
   expect(account.readPostAnchor).not.toHaveBeenCalled();
 });
 
-test.each(["server", "SQLite", "restored end"])(
+test.each(["server", "SQLite", "profiles", "restored end"])(
   "restores the current reading place after a delayed %s projection",
   async (stage) => {
     const atEnd = stage === "restored end";
@@ -159,7 +160,10 @@ test.each(["server", "SQLite", "restored end"])(
     });
     const account = {
       lifetime: new AbortController().signal,
-      readSavedProfiles: vi.fn(),
+      readSavedProfiles: vi.fn(async () => {
+        if (stage === "profiles") await held;
+        return { profiles: {}, usernames: {} };
+      }),
       readThreadPage: vi.fn(async () => {
         if (stage === "server") await held;
         return {
@@ -175,7 +179,7 @@ test.each(["server", "SQLite", "restored end"])(
       }),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position }) => {
-          if (stage !== "server") await held;
+          if (stage === "SQLite" || atEnd) await held;
           return {
             kind: "ready",
             root,
@@ -201,6 +205,34 @@ test.each(["server", "SQLite", "restored end"])(
       top: 32,
       atEnd,
     }));
+    if (stage === "profiles") {
+      const reader = openThreadReplyWindow(
+        adapter,
+        { rootId: root.id, channelId: root.channelId, collapsedThreads: true },
+        undefined,
+        root,
+        {
+          root,
+          replies: rows.slice(0, 120),
+          up: { status: "end" },
+          down: { status: "ready", cursor: rows[119] },
+          cardRevisions: new Map(),
+        },
+      );
+      const opening = reader.open();
+      await vi.waitFor(() =>
+        expect(account.readSavedProfiles).toHaveBeenCalled(),
+      );
+      visible = rows[11].id;
+      release();
+      await opening;
+      expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
+        rows.slice(0, 120).map((row) => row.id),
+      );
+      expect(account.readThreadPage).toHaveBeenCalledOnce();
+      reader.close();
+      return;
+    }
     const read = adapter.readThreadPage(
       {
         rootId: root.id,

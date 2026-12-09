@@ -889,6 +889,7 @@ function mount(
     ...connection,
     markFollowedThreadRead: writeThreadRead,
     accountConnection: workspace.connection,
+    sessionIssue: workspace.sessionIssue,
     messageNavigation: workspace.messages,
     visits: channelVisitsFor(workspace.connection),
     reconcileMountedCatalog,
@@ -19490,9 +19491,14 @@ test("opening a followed thread from its channel uses its signed unread boundary
   expect(pane.getByRole("separator", { name: "Unread replies" })).toBeTruthy();
 });
 
-test.each([false, true])(
-  "a warm channel thread positions at a delayed unread mark unless the user scrolled (%s)",
-  async (userScrolled) => {
+test.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  "a warm channel thread positions at a delayed unread mark (scrolled: %s, reopened: %s)",
+  async (userScrolled, reopen) => {
     const account = mount(true);
     const mark =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
@@ -19539,17 +19545,28 @@ test.each([false, true])(
       fireEvent.click(
         await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
       );
-      const pane = within(
+      let pane = within(
         await screen.findByRole("complementary", { name: "Thread" }),
       );
       await pane.findByText(reply.message);
-      const feed = pane.getByLabelText("Replies");
+      let feed = pane.getByLabelText("Replies");
       expect(feed.scrollTop).toBe(1200);
       expect(account.readThreadPage).not.toHaveBeenCalled();
       if (userScrolled) {
         fireEvent.wheel(feed);
         feed.scrollTop = 137;
         fireEvent.scroll(feed);
+      }
+      if (reopen) {
+        handleEscape();
+        fireEvent.click(
+          await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+        );
+        pane = within(
+          await screen.findByRole("complementary", { name: "Thread" }),
+        );
+        await pane.findByText(reply.message);
+        feed = pane.getByLabelText("Replies");
       }
       await act(async () =>
         mark.resolve({
@@ -19569,6 +19586,24 @@ test.each([false, true])(
     }
   },
 );
+
+test("a signed 401 while rechecking refused history retires the workspace session", async () => {
+  const account = mount(true);
+  account.readThreadWindow.mockResolvedValue({
+    kind: "unavailable",
+    reason: "root",
+  });
+  account.readPostAnchor.mockRejectedValue(
+    new ResponseError(new Response(null, { status: 401 })),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  await waitFor(() =>
+    expect(account.sessionIssue).toHaveBeenCalledWith("unauthorized"),
+  );
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+});
 
 test("reopening a channel thread retains replies and the draft while its membership is being checked", async () => {
   const account = mount(true);

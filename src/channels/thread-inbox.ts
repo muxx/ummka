@@ -40,6 +40,7 @@ export type ThreadInboxPlace = {
   position: { top: number; id?: string; offset: number };
 };
 export type ThreadReadingPlace = {
+  pendingUnread?: boolean;
   top: number;
   id?: string;
   offset?: number;

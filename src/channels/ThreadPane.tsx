@@ -296,6 +296,12 @@ export function ThreadPane(props: Props) {
   const rejectLocalRead = useEffectEvent(() =>
     props.onUnavailable?.("forbidden"),
   );
+  const openingError = useEffectEvent((error: unknown) => {
+    const issue = workspaceFailure(error, "storage");
+    if (issue === "session" || issue === "unauthorized")
+      props.sessionIssue(issue);
+    setOpeningFailure(issue === "storage" ? "storage" : "forbidden");
+  });
   const deleted = !!removedRoot;
   // biome-ignore lint/correctness/useExhaustiveDependencies: retrying the same address starts a fresh read
   useLayoutEffect(() => {
@@ -332,8 +338,8 @@ export function ThreadPane(props: Props) {
           }),
         });
       },
-      () => {
-        if (!controller.signal.aborted) setOpeningFailure("storage");
+      (error) => {
+        if (!controller.signal.aborted) openingError(error);
       },
     );
     return () => controller.abort();
@@ -385,7 +391,9 @@ export function ThreadPane(props: Props) {
                   limit: 60,
                 }),
               !published?.rootId &&
-                (retained ? retained.place.atEnd : lastViewedAt === undefined),
+                (retained && !retained.place.pendingUnread
+                  ? retained.place.atEnd
+                  : lastViewedAt === undefined),
             )
           : undefined,
         "deleted" in initialPost ? initialPost : undefined,
@@ -863,7 +871,7 @@ function ThreadContent({
           openingBoundary === undefined
             ? undefined
             : { lastViewedAt: openingBoundary, userId },
-          Boolean(retained),
+          Boolean(retained && !retained.place.pendingUnread),
         )
         .then(() => {
           if (active) reportOpen();
@@ -1200,8 +1208,13 @@ function ThreadContent({
             (reader.hasStoredWindow || reader.hasReadPage())
           }
           waitingForMark={waitingForMark}
+          openingAtUnread={openingBoundary !== undefined}
           liveUnread={liveUnread}
-          retainedPlace={post.rootId ? undefined : retained?.place}
+          retainedPlace={
+            post.rootId || retained?.place.pendingUnread
+              ? undefined
+              : retained?.place
+          }
           replyCount={collapsedThreads ? shownReplyCount : replyCount}
           messages={messages}
           state={state}
@@ -1516,6 +1529,7 @@ type FeedProps = {
   firstUnread?: string;
   placeOpeningAtEnd: boolean;
   waitingForMark: boolean;
+  openingAtUnread: boolean;
   liveUnread?: LiveUnread;
   retainedPlace?: ThreadReadingPlace;
   replyCount?: number;
@@ -1869,6 +1883,12 @@ class ThreadFeed extends Component<FeedProps> {
     if (!place) return null;
     // Park only the logical position. Card nodes belong to this mount.
     const { fragment: _fragment, ...parked } = place;
+    if (
+      this.positionOpeningReply &&
+      !this.placedUnread &&
+      (this.props.waitingForMark || this.props.openingAtUnread)
+    )
+      parked.pendingUnread = true;
     return parked;
   }
   private restorePlace(pane: HTMLElement, place: FeedPlace, followEnd = false) {

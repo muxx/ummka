@@ -47,7 +47,10 @@ type SavedRefusal = Extract<
   { kind: "unavailable" }
 >;
 export type ThreadPage =
-  | (NativeThreadPage & { stored?: StoredThreadSeed })
+  | (NativeThreadPage & {
+      stored?: StoredThreadSeed;
+      recheckPlace?: () => Promise<ThreadPage> | undefined;
+    })
   | { kind: "unavailable"; reason: Exclude<SavedRefusal["reason"], "reply"> }
   | { kind: "unavailable"; reason: "reply"; cursor: Cursor };
 type Account = Pick<NativeAccount, "lifetime" | "readSavedProfiles"> & {
@@ -487,6 +490,31 @@ export function openThreadReplyWindow(
       .map((post) => visibleRow(channelId, post));
     return { page, root, replies };
   }
+  async function prepareVisiblePage(
+    page: ThreadPage,
+    direction: Direction,
+    signal: AbortSignal,
+    skipReplies?: (
+      visible: NonNullable<ReturnType<typeof visiblePage>>,
+    ) => boolean,
+  ) {
+    for (;;) {
+      const visible = visiblePage(page, direction);
+      if (!visible) return;
+      const labels = preparePageAuthors(
+        visible.root,
+        skipReplies?.(visible) ? [] : visible.replies,
+        signal,
+      );
+      if (!labels) return visible;
+      await labels;
+      signal.throwIfAborted();
+      const recheck = visible.page.recheckPlace?.();
+      if (!recheck) return visible;
+      page = await recheck;
+      signal.throwIfAborted();
+    }
+  }
   function deleteRoot(row: ChannelPostChange) {
     if (
       row.kind !== "deleted" ||
@@ -739,14 +767,12 @@ export function openThreadReplyWindow(
         kind === "initial" && keepOpeningPlace ? "restoredUnread" : quietly,
       );
       if (signal.aborted) return;
-      const visible = visiblePage(page, direction);
+      const visible = await prepareVisiblePage(page, direction, signal);
       if (!visible) {
         if (!signal.aborted) finish(direction);
         return;
       }
       const { root, replies: candidates } = visible;
-      const labels = preparePageAuthors(root, candidates, signal);
-      if (labels) await labels;
       if (signal.aborted || !acceptRoot(root)) return;
       const received = candidates.filter(canShow);
       if (direction === "up") received.reverse();
@@ -961,20 +987,21 @@ export function openThreadReplyWindow(
       );
       attempt.throwIfAborted();
       if (lifetime.signal.aborted) return;
-      visible = visiblePage(page, reconcile ? "down" : "up");
-      if (!visible) return;
-      gap = Boolean(
-        !reconcile &&
-          visible.page.next &&
-          last &&
-          !visible.replies.some((row) => seen.has(row.id)),
-      );
-      const labels = preparePageAuthors(
-        visible.root,
-        gap ? [] : visible.replies,
+      const hasGap = (v: NonNullable<typeof visible>) =>
+        Boolean(
+          !reconcile &&
+            v.page.next &&
+            last &&
+            !v.replies.some((row) => seen.has(row.id)),
+        );
+      visible = await prepareVisiblePage(
+        page,
+        reconcile ? "down" : "up",
         signal,
+        hasGap,
       );
-      if (labels) await labels;
+      if (!visible) return;
+      gap = hasGap(visible);
     } catch (error) {
       attempt.throwIfAborted();
       if (lifetime.signal.aborted) return;
