@@ -6,6 +6,7 @@ import {
 import { confirmedChannelMembership } from "./channel-membership-write.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
+import { confirmedTeamRemoval } from "./team-membership-write.ts";
 
 export type MembershipTarget = { kind: "team" | "channel"; id: string };
 export type MembershipChange = "join" | "leave";
@@ -38,12 +39,11 @@ export async function changeOwnMembership(
         signal,
       );
     } else if (change === "leave") {
-      const reply = await new TeamsApi(config).removeTeamMemberRaw(
+      confirmed = await confirmedTeamRemoval(
+        new TeamsApi(config),
         { teamId: id, userId },
-        init,
+        signal,
       );
-      const body = await reply.value();
-      confirmed = reply.raw.status === 200 && body?.status === "OK";
     } else {
       const reply = await new TeamsApi(config).addTeamMemberRaw(
         {

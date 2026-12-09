@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn signed_channel_membership_projects_only_confirmed_errors() {
+    async fn signed_memberships_project_only_confirmed_errors() {
         let sessions = crate::sessions::AccountSessions::default();
         let base = "https://chat.example.test/team";
         let user = "u".repeat(26);
@@ -183,6 +183,8 @@ mod tests {
         let connection = crate::rest::RestConnection::new(base).unwrap();
         let members = format!("{base}/api/v4/channels/{channel}/members");
         let member = format!("{members}/{user}");
+        let team = "t".repeat(26);
+        let team_member = format!("{base}/api/v4/teams/{team}/members/{user}");
         for (method, url, json, status, id) in [
             (
                 reqwest::Method::GET,
@@ -208,6 +210,27 @@ mod tests {
             (
                 reqwest::Method::PUT,
                 format!("{member}/schemeRoles"),
+                Some(serde_json::json!({"scheme_user": true, "scheme_admin": false})),
+                403,
+                "api.context.permissions.app_error",
+            ),
+            (
+                reqwest::Method::GET,
+                team_member.clone(),
+                None,
+                404,
+                "app.team.get_member.missing.app_error",
+            ),
+            (
+                reqwest::Method::DELETE,
+                team_member.clone(),
+                None,
+                403,
+                "api.context.permissions.app_error",
+            ),
+            (
+                reqwest::Method::PUT,
+                format!("{team_member}/schemeRoles"),
                 Some(serde_json::json!({"scheme_user": true, "scheme_admin": false})),
                 403,
                 "api.context.permissions.app_error",

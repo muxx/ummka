@@ -19,7 +19,7 @@ type TeamMemberRole =
   | { kind: "known"; schemeAdmin: boolean; schemeGuest: boolean }
   | { kind: "hidden" };
 
-function memberRole(member: TeamMember): TeamMemberRole | null {
+export function teamMemberRole(member: TeamMember): TeamMemberRole | null {
   const {
     deleteAt,
     roles,
@@ -107,7 +107,7 @@ export async function readTeamMemberDirectory(
         roles.has(member.userId)
       )
         throw new TypeError("Invalid Mattermost team member address.");
-      roles.set(member.userId, memberRole(member));
+      roles.set(member.userId, teamMemberRole(member));
     }
     return {
       members: ordered.flatMap((profile) => {

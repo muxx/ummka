@@ -4337,6 +4337,21 @@ test("scopes special error handling to membership readback, own status mutations
     [
       [
         "GET",
+        "/api/v4/teams/{team_id}/members/{user_id}",
+        "confirmMutationRefusal",
+      ],
+      [
+        "PUT",
+        "/api/v4/teams/{team_id}/members/{user_id}/schemeRoles",
+        "confirmMutationRefusal",
+      ],
+      [
+        "DELETE",
+        "/api/v4/teams/{team_id}/members/{user_id}",
+        "confirmMutationRefusal",
+      ],
+      [
+        "GET",
         "/api/v4/channels/{channel_id}/members/{user_id}",
         "confirmMutationRefusal",
       ],
