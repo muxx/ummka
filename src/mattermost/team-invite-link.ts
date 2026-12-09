@@ -5,6 +5,7 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "./account-directory-error.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import { mutationFailure } from "./mutation-error.ts";
 
 export async function readTeamInviteLink(
   config: Configuration,
@@ -42,5 +43,35 @@ export async function readTeamInviteLink(
       await releaseErrorBody(error);
     signal.throwIfAborted();
     throw error;
+  }
+}
+
+export async function regenerateTeamInviteLink(
+  teams: TeamsApi,
+  teamId: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  if (!isMattermostId(teamId))
+    throw new TypeError("Invalid Mattermost team ID.");
+  try {
+    const reply = await teams.regenerateTeamInviteIdRaw({ teamId }, { signal });
+    if (reply.raw.status !== 200) {
+      await reply.raw.body?.cancel();
+      return { kind: "unconfirmed" } as const;
+    }
+    const team = await reply.value();
+    signal.throwIfAborted();
+    return team?.id === teamId
+      ? ({ kind: "applied" } as const)
+      : ({ kind: "unconfirmed" } as const);
+  } catch (error) {
+    signal.throwIfAborted();
+    const failure = await mutationFailure(error);
+    signal.throwIfAborted();
+    // The server can fail while broadcasting an already-applied change.
+    return failure.kind === "refused" && failure.refusal.status !== 403
+      ? ({ kind: "unconfirmed" } as const)
+      : failure;
   }
 }

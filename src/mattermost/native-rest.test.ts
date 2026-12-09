@@ -2910,6 +2910,7 @@ test("opens a native account by installation and user ID", async () => {
     "refreshTeamSidebar",
     "refreshVisiblePerson",
     "refreshWorkspaceServerPolicy",
+    "regenerateTeamInviteLink",
     "rememberRecentEmoji",
     "rememberRecentManualSchedule",
     "rememberTeamSearch",
@@ -6445,6 +6446,72 @@ test("the signed team invite read awaits native cleanup before rejecting an HTTP
   } finally {
     confirmCancellation();
     await response;
+    await account.close();
+  }
+});
+
+test("the signed account rotates an invite once and preserves uncertain outcomes", async () => {
+  const teamId = "t".repeat(26);
+  ipc.mockResolvedValueOnce(45);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/install",
+    "u".repeat(26),
+  );
+  const reply = (id: string) => ({
+    raw: new Response(null),
+    async value() {
+      return { id };
+    },
+  });
+  const replyError = (status: number) =>
+    new ResponseError(
+      Response.json({ id: "fixture.error", status_code: status }, { status }),
+    );
+  const write = vi
+    .spyOn(TeamsApi.prototype, "regenerateTeamInviteIdRaw")
+    .mockResolvedValueOnce(reply(teamId))
+    .mockResolvedValueOnce(reply("x".repeat(26)))
+    .mockRejectedValueOnce(replyError(503))
+    .mockRejectedValueOnce(replyError(400))
+    .mockRejectedValueOnce(replyError(403))
+    .mockRejectedValueOnce(replyError(401));
+  try {
+    await expect(account.regenerateTeamInviteLink(teamId)).resolves.toEqual({
+      kind: "applied",
+    });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await expect(account.regenerateTeamInviteLink(teamId)).resolves.toEqual({
+        kind: "unconfirmed",
+      });
+    }
+    await expect(
+      account.regenerateTeamInviteLink(teamId),
+    ).resolves.toMatchObject({ kind: "refused", refusal: { status: 403 } });
+    await expect(account.regenerateTeamInviteLink(teamId)).resolves.toEqual({
+      kind: "unauthorized",
+    });
+    expect(write).toHaveBeenCalledTimes(6);
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+      "open_rest_connection",
+    ]);
+    const caller = new AbortController();
+    let respond!: (result: ReturnType<typeof reply>) => void;
+    write.mockReturnValueOnce(new Promise((resolve) => (respond = resolve)));
+    const pending = account.regenerateTeamInviteLink(teamId, caller.signal);
+    const reason = new Error("Account switched");
+    caller.abort(reason);
+    respond(reply(teamId));
+    await expect(pending).rejects.toBe(reason);
+    await expect(
+      account.regenerateTeamInviteLink("invalid/id"),
+    ).rejects.toThrow(TypeError);
+    expect(write).toHaveBeenCalledTimes(7);
+    for (const [request, options] of write.mock.calls) {
+      expect(request).toEqual({ teamId });
+      expect(options).toEqual({ signal: expect.any(AbortSignal) });
+    }
+  } finally {
+    write.mockRestore();
     await account.close();
   }
 });
