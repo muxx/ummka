@@ -1065,6 +1065,24 @@ test.each(["—", "-"])(
     typeAt(field, field.value, `See:~design-review${separator}`.length);
     expect(field.getAttribute("aria-describedby")).toBeNull();
     expect(screen.queryByRole("listbox")).toBeNull();
+    typeAt(field, field.value + "word");
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    if (separator === "-") {
+      const prefix = "See:~design-review-ops";
+      fireEvent.change(field, {
+        target: {
+          value: prefix + "-nextword",
+          selectionStart: prefix.length,
+          selectionEnd: prefix.length,
+        },
+      });
+      await waitFor(() =>
+        expect(mentions.channels.search.mock.lastCall?.[1]).toBe(
+          "design-review-ops",
+        ),
+      );
+    }
     typeAt(field, "See:~design-review- next steps");
     expect(field.getAttribute("aria-describedby")).toBeNull();
     expect(screen.queryByRole("listbox")).toBeNull();

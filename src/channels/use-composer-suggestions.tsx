@@ -105,8 +105,25 @@ function fieldInput(field: HTMLTextAreaElement): Input {
   };
 }
 
-function channelSlugSuffix(value: string, end: number) {
-  return /^[a-z0-9_-]+/i.exec(value.slice(end))?.[0] ?? "";
+// A textarea edit leaves the text after the caret intact. Keep the end of the
+// editable slug separate from punctuation and prose that were there at selection.
+function editedChannelEnd(
+  previous: string,
+  value: string,
+  caret: number,
+  start: number,
+  end: number,
+) {
+  const previousCaret = caret + previous.length - value.length;
+  if (
+    caret > end &&
+    previousCaret > end &&
+    previous.slice(start, end + 1) === value.slice(start, end + 1)
+  )
+    return end;
+  const limit = caret + Math.max(0, end - previousCaret);
+  const added = /^[a-z0-9_-]+/i.exec(value.slice(start, limit));
+  return start + (added?.[0].length ?? 0);
 }
 
 // /invite parses space-separated arguments. Match only a username argument at the caret.
@@ -172,7 +189,7 @@ export function useComposerSuggestions({
   const [pickedMention, setPickedMention] = useState<{
     from: number;
     text: string;
-    channelSuffix?: string;
+    channelEnd?: number;
   } | null>(null);
   const current = useRef<Input | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -248,18 +265,12 @@ export function useComposerSuggestions({
       eligible.message.startsWith(pickedMention.text, term.from)
     ) {
       const end = term.from + pickedMention.text.length;
-      if (channel) {
-        const suffix = channelSlugSuffix(eligible.message, end);
-        // Only edits to the slug under the caret resume a completed search.
-        if (
-          suffix === pickedMention.channelSuffix ||
-          eligible.start <= end ||
-          eligible.start > end + suffix.length
-        )
-          return null;
-      } else if (pickedMention.text.endsWith(" ") || eligible.start === end) {
+      if (
+        pickedMention.channelEnd !== undefined
+          ? eligible.start <= end || eligible.start > pickedMention.channelEnd
+          : pickedMention.text.endsWith(" ") || eligible.start === end
+      )
         return null;
-      }
     }
     return { kind: channel ? "channel" : "mention", term } as const;
   }, [
@@ -555,11 +566,21 @@ export function useComposerSuggestions({
   }
   function type(node: HTMLTextAreaElement) {
     const value = node.value;
-    if (
-      pickedMention &&
-      !value.startsWith(pickedMention.text, pickedMention.from)
-    )
-      setPickedMention(null);
+    if (pickedMention && value !== message) {
+      if (!value.startsWith(pickedMention.text, pickedMention.from)) {
+        setPickedMention(null);
+      } else if (pickedMention.channelEnd !== undefined) {
+        const channelEnd = editedChannelEnd(
+          message,
+          value,
+          node.selectionStart,
+          pickedMention.from + pickedMention.text.length,
+          pickedMention.channelEnd,
+        );
+        if (channelEnd !== pickedMention.channelEnd)
+          setPickedMention({ ...pickedMention, channelEnd });
+      }
+    }
     const commandInput = source && value.startsWith("/");
     // Android keyboards can keep the current word composing until a tap.
     // Keep mention results available while the IME owns keyboard events.
@@ -630,11 +651,8 @@ export function useComposerSuggestions({
       setPickedMention({
         from: option.from,
         text: option.channel ? option.completion : completion,
-        channelSuffix: option.channel
-          ? channelSlugSuffix(
-              next.message,
-              option.from + option.completion.length,
-            )
+        channelEnd: option.channel
+          ? option.from + option.completion.length
           : undefined,
       });
     selection.current = { node, input: next };
