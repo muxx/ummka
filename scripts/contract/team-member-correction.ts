@@ -93,6 +93,15 @@ export const teamMemberAdditionRequest = {
   properties: { team_id: { type: "string" }, user_id: { type: "string" } },
 };
 
+function nullableReceiptField(model: "TeamMember" | "AppError") {
+  return {
+    oneOf: [
+      { $ref: `#/components/schemas/${model}` },
+      { type: "object", nullable: true, enum: [null] },
+    ],
+  };
+}
+
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/team_member.go#L65-L69
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/team_member.go#L65-L69
 export const teamMemberAdditionResult = {
@@ -100,16 +109,8 @@ export const teamMemberAdditionResult = {
   required: ["user_id", "member", "error"],
   properties: {
     user_id: { type: "string" },
-    member: {
-      type: "object",
-      nullable: true,
-      allOf: [{ $ref: "#/components/schemas/TeamMember" }],
-    },
-    error: {
-      type: "object",
-      nullable: true,
-      allOf: [{ $ref: "#/components/schemas/AppError" }],
-    },
+    member: nullableReceiptField("TeamMember"),
+    error: nullableReceiptField("AppError"),
   },
 };
 

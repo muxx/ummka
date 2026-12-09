@@ -34,6 +34,13 @@ export async function checkTeamMemberAddition(
   assert.equal(team.policyEnforced, version === "10.10.1" ? undefined : false);
   assert.equal(team.allowOpenInvite, false);
   if (version === "12.1.0") {
+    const candidatesWithoutPolicy = await users.getUsers({
+      notInTeam: teamId,
+      abacMatchOnly: true,
+      term: `no-match-${candidate.id}`,
+      perPage: 100,
+    });
+    assert.ok(candidatesWithoutPolicy.some(({ id }) => id === candidate.id));
     await assert.rejects(
       new UsersApi(outsider).getUsers({
         notInTeam: teamId,

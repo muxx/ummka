@@ -1347,6 +1347,26 @@ test("rejects unreviewed channel bookmark model differences", () => {
   }
 });
 
+test("team batch receipts allow each required member or error field to be null", () => {
+  const receipt = ["components", "schemas", "TeamMemberWithError"];
+  assert.deepEqual(at(contract, [...receipt, "required"]), [
+    "user_id",
+    "member",
+    "error",
+  ]);
+  for (const [field, model] of [
+    ["member", "TeamMember"],
+    ["error", "AppError"],
+  ]) {
+    assert.deepEqual(at(contract, [...receipt, "properties", field]), {
+      oneOf: [
+        { $ref: `#/components/schemas/${model}` },
+        { type: "object", nullable: true, enum: [null] },
+      ],
+    });
+  }
+});
+
 test("retains the catalog operations, security and transitive models", () => {
   for (const { file, path, method } of catalog) {
     const key = [path, method.toLowerCase()];
