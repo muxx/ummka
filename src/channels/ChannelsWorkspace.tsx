@@ -7016,6 +7016,9 @@ export function ChannelsWorkspace({
             revision: workspace.teamChoice.iconRevision,
             verifications: iconVerifications,
           }}
+          inviteRotation={
+            canInvite && !team.groupConstrained ? connection : undefined
+          }
           opener={accountOverlay.opener}
           refresh={workspace.teamChoice.refresh}
           close={() => setAccountOverlay(null)}

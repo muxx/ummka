@@ -1,0 +1,249 @@
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { guardButtonActivation } from "../controls/button-activation.ts";
+import { StableActionLabel } from "../controls/StableActionLabel.tsx";
+import { PromptDialog, useModalDialog } from "../controls/WindowDialog.tsx";
+import type { EntryLanguage } from "../entry/language.ts";
+import { teamInviteRotationCopy } from "./team-invite-rotation-copy.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { workspaceFailure } from "./workspace-data.ts";
+
+export type TeamInviteRotationAccount = Pick<
+  WorkspaceConnection,
+  "readTeamInviteLink" | "regenerateTeamInviteLink"
+>;
+type Verification = { previous: string; confirmed: boolean };
+
+export function TeamInviteRotation({
+  account,
+  teamId,
+  language,
+  online,
+  blocked,
+  onWorking,
+  sessionIssue,
+}: {
+  account: TeamInviteRotationAccount;
+  teamId: string;
+  language: EntryLanguage;
+  online: boolean;
+  blocked: boolean;
+  onWorking: (working: boolean) => void;
+  sessionIssue: (issue: "session" | "unauthorized") => void;
+}) {
+  const text = teamInviteRotationCopy[language];
+  const heading = useId();
+  const primary = useRef<HTMLButtonElement>(null);
+  const request = useRef<AbortController | null>(null);
+  const [url, setUrl] = useState<string | null>();
+  const [message, setMessage] = useState("");
+  const [working, setWorking] = useState(false);
+  const [confirmation, setConfirmation] = useState(false);
+  const [pending, setPending] = useState<Verification>();
+  const disabled = !online || blocked || working;
+
+  function readRefused() {
+    setUrl(null);
+    setPending(undefined);
+    setMessage(text.denied);
+  }
+
+  async function run(
+    task: (signal: AbortSignal) => Promise<void>,
+    manual = true,
+  ) {
+    if (!online || request.current || (manual && blocked)) return;
+    const active = new AbortController();
+    request.current = active;
+    const { signal } = active;
+    setWorking(true);
+    if (manual) onWorking(true);
+    try {
+      await task(signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      const failure = workspaceFailure(error, "network");
+      if (failure === "session" || failure === "unauthorized")
+        sessionIssue(failure);
+      else if (failure === "forbidden") readRefused();
+      else setMessage(text.readFailed);
+    } finally {
+      if (request.current === active) request.current = null;
+      if (!signal.aborted) {
+        setWorking(false);
+        if (manual) {
+          onWorking(false);
+          primary.current?.focus({ preventScroll: true });
+        }
+      }
+    }
+  }
+
+  async function read(signal: AbortSignal, check?: Verification) {
+    setMessage(text.reading);
+    const next = await account.readTeamInviteLink(teamId, signal);
+    signal.throwIfAborted();
+    setUrl(next);
+    if (next && check?.confirmed && next === check.previous) {
+      setMessage(text.checkAgain);
+      return;
+    }
+    setPending(undefined);
+    setMessage(
+      !next
+        ? text.empty
+        : !check
+          ? ""
+          : next === check.previous
+            ? text.same
+            : text.changed,
+    );
+  }
+
+  const initialRead = useEffectEvent(
+    () => void run((signal) => read(signal), false),
+  );
+  const release = useEffectEvent(() => onWorking(false));
+  useEffect(() => {
+    initialRead();
+    return () => {
+      request.current?.abort();
+      request.current = null;
+      release();
+    };
+  }, []);
+
+  function rotate(previous: string) {
+    return run(async (signal) => {
+      setMessage(text.rotating);
+      const result = await account.regenerateTeamInviteLink(teamId, signal);
+      signal.throwIfAborted();
+      if (result.kind === "unauthorized") {
+        sessionIssue("unauthorized");
+        return;
+      }
+      if (result.kind === "refused") {
+        readRefused();
+        return;
+      }
+      const check = { previous, confirmed: result.kind === "applied" };
+      setPending(check);
+      if (check.confirmed) await read(signal, check);
+      else setMessage(text.unknown);
+    });
+  }
+
+  function activate() {
+    if (disabled) return;
+    if (pending) void run((signal) => read(signal, pending));
+    else if (url) setConfirmation(true);
+    else void run((signal) => read(signal));
+  }
+
+  function closeConfirmation() {
+    setConfirmation(false);
+    primary.current?.focus({ preventScroll: true });
+  }
+
+  const label = pending ? text.check : url ? text.rotate : text.retry;
+  const showAction = url !== null;
+  return (
+    <section className="team-invite-rotation" aria-labelledby={heading}>
+      <h3 id={heading}>{text.heading}</h3>
+      {url && (
+        <p dir="ltr" className="team-invite-rotation-link">
+          {url}
+        </p>
+      )}
+      {showAction && (
+        <button
+          className="form-action team-invite-rotation__action"
+          ref={primary}
+          type="button"
+          aria-busy={working || undefined}
+          aria-disabled={disabled}
+          onClick={activate}
+          onKeyDown={(event) => guardButtonActivation(event, disabled)}
+        >
+          <StableActionLabel labels={[text.rotate, text.check, text.retry]}>
+            {label}
+          </StableActionLabel>
+        </button>
+      )}
+      <p className="team-invite-rotation-status" role="status">
+        {online ? message : text.offline}
+      </p>
+      {confirmation && url && (
+        <RotationConfirmation
+          text={text}
+          close={closeConfirmation}
+          confirm={() => {
+            closeConfirmation();
+            if (!disabled) void rotate(url);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function RotationConfirmation({
+  text,
+  close,
+  confirm,
+}: {
+  text: (typeof teamInviteRotationCopy)[EntryLanguage];
+  close: () => void;
+  confirm: () => void;
+}) {
+  const title = useId();
+  const note = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useModalDialog(dialog, cancel);
+  function finish(next: () => void) {
+    dialog.current?.close();
+    next();
+  }
+  return createPortal(
+    <PromptDialog
+      ref={dialog}
+      presentation="alert"
+      className="team-invite-rotation-confirm"
+      aria-labelledby={title}
+      aria-describedby={note}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        finish(close);
+      }}
+      onBackdropDismiss={() => finish(close)}
+      heading={<h2 id={title}>{text.confirmTitle}</h2>}
+      cancel={
+        <button
+          ref={cancel}
+          type="button"
+          className="form-action"
+          onClick={() => finish(close)}
+        >
+          {text.cancel}
+        </button>
+      }
+      action={
+        <button
+          type="button"
+          className="form-action"
+          data-tone="danger"
+          onClick={() => finish(confirm)}
+        >
+          {text.confirm}
+        </button>
+      }
+    >
+      <div className="modal-scroll">
+        <p id={note}>{text.confirmNote}</p>
+      </div>
+    </PromptDialog>,
+    document.body,
+  );
+}

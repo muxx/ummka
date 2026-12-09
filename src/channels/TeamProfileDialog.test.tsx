@@ -10,6 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { hasDocumentPicker, isMobile } from "../build-platform.ts";
 import type { TeamIconEditorAccount } from "./TeamIconEditor.tsx";
+import type { TeamInviteRotationAccount } from "./TeamInviteRotation.tsx";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./workspace-dom.test-utils.ts";
@@ -18,7 +19,15 @@ const teamId = "t".repeat(26);
 const original = { displayName: "Winter", description: "Current description" };
 afterEach(cleanup);
 
-function show(icon?: TeamIconEditorAccount, version?: number) {
+function show({
+  icon,
+  version,
+  inviteRotation,
+}: {
+  icon?: TeamIconEditorAccount;
+  version?: number;
+  inviteRotation?: TeamInviteRotationAccount;
+} = {}) {
   const account = {
     readTeamProfile: vi.fn<WorkspaceConnection["readTeamProfile"]>(),
     patchTeamProfile: vi.fn<WorkspaceConnection["patchTeamProfile"]>(),
@@ -52,6 +61,7 @@ function show(icon?: TeamIconEditorAccount, version?: number) {
               verifications,
             }
           }
+          inviteRotation={inviteRotation}
           opener={opener}
           refresh={refresh}
           close={() => view.unmount()}
@@ -67,6 +77,66 @@ function show(icon?: TeamIconEditorAccount, version?: number) {
   };
 }
 
+test("verifies a lost invite rotation without writing twice or losing the settings draft", async () => {
+  const before =
+    "https://chat.example.test/install/signup_user_complete/?id=" +
+    "i".repeat(26);
+  const after =
+    "https://chat.example.test/install/signup_user_complete/?id=" +
+    "j".repeat(26);
+  const invite = {
+    readTeamInviteLink: vi
+      .fn<WorkspaceConnection["readTeamInviteLink"]>()
+      .mockResolvedValueOnce(before)
+      .mockResolvedValueOnce(after),
+    regenerateTeamInviteLink: vi
+      .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+      .mockResolvedValue({ kind: "unconfirmed" }),
+  };
+  const { account, open, refresh } = show({ inviteRotation: invite });
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  const name = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Team name",
+  });
+  const region = within(
+    dialog.getByRole("region", { name: "Invitation link" }),
+  );
+  await region.findByText(before);
+  fireEvent.change(name, { target: { value: "Snow" } });
+  const rotate = region.getByRole("button", { name: "Regenerate link" });
+  fireEvent.click(rotate);
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+  );
+  const cancel = confirmation.getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(rotate);
+  expect(invite.regenerateTeamInviteLink).not.toHaveBeenCalled();
+  fireEvent.click(rotate);
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+    ).getByRole("button", { name: "Regenerate" }),
+  );
+  const check = await region.findByRole("button", { name: "Check" });
+  expect(check).toBe(rotate);
+  expect(document.activeElement).toBe(check);
+  expect(region.getByText(before)).toBeTruthy();
+  fireEvent.click(check);
+  await region.findByText(after);
+  expect(document.activeElement).toBe(rotate);
+  expect(name.value).toBe("Snow");
+  expect(invite.regenerateTeamInviteLink).toHaveBeenCalledExactlyOnceWith(
+    teamId,
+    expect.any(AbortSignal),
+  );
+  expect(invite.readTeamInviteLink).toHaveBeenCalledTimes(2);
+  expect(account.patchTeamProfile).not.toHaveBeenCalled();
+  expect(refresh).not.toHaveBeenCalled();
+});
+
 test.skipIf(!hasDocumentPicker)(
   "checks an unconfirmed icon upload without deleting the unsaved team name or sending again",
   async () => {
@@ -81,7 +151,7 @@ test.skipIf(!hasDocumentPicker)(
         .mockResolvedValue({ kind: "unconfirmed" }),
       removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
     };
-    const { account, open, refresh } = show(icon);
+    const { account, open, refresh } = show({ icon });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
     const name = dialog.getByRole<HTMLInputElement>("textbox", {
@@ -146,7 +216,7 @@ test.skipIf(!hasDocumentPicker)(
       removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
     };
     try {
-      const { account, open, refresh } = show(icon);
+      const { account, open, refresh } = show({ icon });
       account.readTeamProfile.mockResolvedValue(original);
       const dialog = open();
       await dialog.findByRole("button", { name: "Save" });
@@ -199,7 +269,7 @@ test.skipIf(!hasDocumentPicker)(
         ),
       removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
     };
-    const { account, open, refresh } = show(icon);
+    const { account, open, refresh } = show({ icon });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
     await dialog.findByRole("button", { name: "Save" });
@@ -244,7 +314,7 @@ test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
         .mockResolvedValue({ kind: "unconfirmed" }),
       removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
     };
-    const { account, open } = show(icon);
+    const { account, open } = show({ icon });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
     await dialog.findByRole("button", { name: "Save" });
@@ -283,7 +353,7 @@ test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
         .mockResolvedValue({ kind: "unconfirmed" }),
       removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
     };
-    const { account, open } = show(icon);
+    const { account, open } = show({ icon });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
     const save = await dialog.findByRole("button", { name: "Save" });
@@ -375,7 +445,7 @@ test("a held key cannot repeat a refused icon removal", async () => {
         refusal: { status: 403, code: "fixture.forbidden", message: "Refused" },
       }),
   };
-  const { account, open } = show(icon, 1577934245000);
+  const { account, open } = show({ icon, version: 1577934245000 });
   account.readTeamProfile.mockResolvedValue(original);
   const dialog = open();
   const remove = await dialog.findByRole<HTMLButtonElement>("button", {
