@@ -1491,7 +1491,10 @@ export async function respondToWorkspace(
           : "live-thread-from-reply-" + query.direction,
       );
     }
-    const focusedHistory = systemLinks && !ordinaryReadingThread;
+    // A permalink lookup and the account's history fill can read the same
+    // thread concurrently. Each uses its own signed request shape.
+    const focusedHistory =
+      systemLinks && !ordinaryReadingThread && query.direction === "down";
     assert.deepEqual(query, {
       direction: focusedHistory ? "down" : "up",
       perPage: "60",
