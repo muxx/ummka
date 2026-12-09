@@ -1197,9 +1197,14 @@ test.each([
     );
   },
 );
-test.each(["—", "— ", "—\u00a0"])(
-  "restyling the dash %j before adjacent prose keeps the selected link closed",
-  async (separator) => {
+test.each([
+  ["—", "-"],
+  ["— ", "-"],
+  ["—\u00a0", "-"],
+  ["— ", "-next steps"],
+])(
+  "restyling the dash %j with a paste of %j before adjacent prose keeps the selected link closed",
+  async (separator, pasted) => {
     const mentions = channelSource();
     render(<Editor mentions={mentions} />);
     const field = input();
@@ -1211,8 +1216,8 @@ test.each(["—", "— ", "—\u00a0"])(
     fireEvent.change(field, {
       target: {
         value: slug + "-next steps",
-        selectionStart: slug.length + 1,
-        selectionEnd: slug.length + 1,
+        selectionStart: slug.length + pasted.length,
+        selectionEnd: slug.length + pasted.length,
       },
     });
     typeAt(field, field.value, slug.length + 5);

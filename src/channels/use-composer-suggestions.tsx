@@ -120,9 +120,16 @@ function moveChannelSeparator(
   while (at <= separator && at < caret && previous[at] === value[at]) at++;
   if (at > separator) return separator;
   const right = value.slice(at);
+  let editEnd = caret;
+  while (
+    editEnd > at &&
+    editEnd - delta > at &&
+    previous[editEnd - delta - 1] === value[editEnd - 1]
+  )
+    editEnd--;
   const restyledDash =
-    /^\p{Pd}+$/u.test(previous.slice(at, caret - delta).trim()) &&
-    /^\p{Pd}+$/u.test(value.slice(at, caret).trim());
+    /^\p{Pd}+$/u.test(previous.slice(at, editEnd - delta).trim()) &&
+    /^\p{Pd}+$/u.test(value.slice(at, editEnd).trim());
   const editsSlug =
     at < caret && !restyledDash && /^[-_]+(?:[a-z0-9]|$)/i.test(right);
   if (/^\p{P}/u.test(right) && !editsSlug) return at;
