@@ -2873,7 +2873,11 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    readPostAnchor(postId: string, signal?: AbortSignal): Promise<PostAnchor> {
+    readPostAnchor(
+      postId: string,
+      signal?: AbortSignal,
+      focusedChannel?: string,
+    ): Promise<PostAnchor> {
       return readWhileOpen(async () => {
         signal?.throwIfAborted();
         if (!isMattermostId(postId))
@@ -2881,6 +2885,7 @@ export async function openAccountRestConnection(
         const load = await invoke<number>("begin_cached_post_observation", {
           rid,
           postId,
+          ...(focusedChannel && { focusedChannel }),
         });
         let anchor: Awaited<ReturnType<typeof readPostAnchor>>;
         let source: Post | undefined;
@@ -2940,6 +2945,8 @@ export async function openAccountRestConnection(
             rid,
             load,
             observation: {
+              ...(focusedChannel === channelId &&
+                post.rootId && { focusedReply: post }),
               channelId,
               createAt: post.createAt,
               userId: post.userId,

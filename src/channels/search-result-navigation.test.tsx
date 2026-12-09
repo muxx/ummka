@@ -1840,6 +1840,7 @@ test.each([
       expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
         root.id,
         expect.any(AbortSignal),
+        root.channelId,
       ),
     );
     account.readTeamSidebar.mockResolvedValue(
@@ -2322,6 +2323,7 @@ test.each([root, reply])(
     expect(account.readPostAnchor).toHaveBeenCalledWith(
       target.id,
       expect.any(AbortSignal),
+      target.channelId,
     );
     if (target === root)
       fireEvent.click(
@@ -3741,6 +3743,7 @@ test("opens a mentioned reply and returns to its row, scroll position and toolba
   expect(account.readPostAnchor).toHaveBeenCalledWith(
     reply.id,
     expect.any(AbortSignal),
+    reply.channelId,
   );
   fireEvent.click(screen.getByRole("button", { name: "Back to mentions" }));
   const restored = await screen.findByRole("button", {
@@ -7041,6 +7044,7 @@ test.each(["Mentions", "Saved messages"] as const)(
       expect(account.readPostAnchor).toHaveBeenCalledWith(
         root.id,
         expect.any(AbortSignal),
+        root.channelId,
       ),
     );
   },

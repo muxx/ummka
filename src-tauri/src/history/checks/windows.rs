@@ -1857,6 +1857,59 @@ fn an_exact_denial_inside_a_signed_page_preserves_the_readable_sequence() -> Res
 }
 
 #[test]
+fn focused_reply_is_only_a_body_until_a_signed_page_confirms_its_edge() -> Result<(), HistoryError>
+{
+    use crate::history::CachedPostRead;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    apply(&mut store, &page(WindowSource::Latest, &[(A, 100)]))?;
+    let point = |id| {
+        let PostChange::Save(mut reply) = save(id, 110) else {
+            unreachable!()
+        };
+        reply.root_id = Some(A.into());
+        serde_json::from_value(json!({"channelId":CHANNEL,"userId":ALICE,"rootId":A,
+            "createAt":110,"updateAt":110,"focusedReply":reply}))
+        .unwrap()
+    };
+    let ticket = store.begin_post_observation(B.into(), Some(CHANNEL.into()))?;
+    assert!(matches!(
+        store.observe_cached_post(ticket, point(B))?,
+        CachedPostRead::Cached { changed: true, .. }
+    ));
+    let members = |store: &mut AccountHistory| {
+        store.read(|tx| {
+            tx.query_row(
+                "SELECT count(*) FROM thread_window_member WHERE post_id=?1",
+                [B],
+                |r| r.get::<_, i64>(0),
+            )
+        })
+    };
+    assert!(store.read_post(B)?.is_some());
+    assert_eq!(members(&mut store)?, 0);
+    let source = serde_json::from_value(json!({"kind":"thread","rootId":A,
+        "page":{"collapsed":true,"direction":"up","cursor":{"id":B,"createAt":110},"limit":60,"next":null}})).unwrap();
+    let mut adjacent = page(source, &[(A, 100)]);
+    adjacent.order.clear();
+    apply(&mut store, &adjacent)?;
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    assert_eq!(members(&mut store)?, 1);
+    let held = store.begin_post_observation(C.into(), Some(CHANNEL.into()))?;
+    let denied = store.begin_cached_post_observation(C.into())?;
+    store.archive_cached_post(denied)?;
+    assert!(matches!(
+        store.observe_cached_post(held, point(C))?,
+        CachedPostRead::Superseded | CachedPostRead::Unavailable
+    ));
+    assert!(store.read_post(C)?.is_none());
+    Ok(())
+}
+
+#[test]
 fn delayed_signed_point_checks_the_actual_cutoff() -> Result<(), HistoryError> {
     use crate::history::CachedPostRead;
     for (cutoff, expected) in [

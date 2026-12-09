@@ -392,6 +392,7 @@ pub(crate) struct CachedPostObservation {
     owner: HistoryOwner,
     post_id: String,
     channel_revision: Option<(KnownPostChannel, i64)>,
+    focused_load: Option<ChannelPostLoad>,
     observed_summary: i64,
     observation_order: i64,
 }
@@ -399,6 +400,7 @@ pub(crate) struct CachedPostObservation {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PostObservation {
+    pub(super) focused_reply: Option<Box<StoredPost>>,
     pub event_reply_count: Option<i64>,
     pub channel_event: Option<Box<ChannelEventDetails>>,
     pub(super) channel_mentions: Option<ChannelMentions>,
@@ -1080,11 +1082,24 @@ impl AccountHistory {
         self.write(|tx| ChannelPostLoad::begin(tx, owner, channel_id.to_owned()))
     }
 
+    #[cfg(any(test, all(target_os = "android", feature = "native-http-check")))]
     pub(crate) fn begin_cached_post_observation(
         &mut self,
         post_id: String,
     ) -> Result<CachedPostObservation, HistoryError> {
-        if !is_mattermost_id(&post_id) {
+        self.begin_post_observation(post_id, None)
+    }
+
+    pub(crate) fn begin_post_observation(
+        &mut self,
+        post_id: String,
+        focused_channel: Option<String>,
+    ) -> Result<CachedPostObservation, HistoryError> {
+        if !is_mattermost_id(&post_id)
+            || focused_channel
+                .as_deref()
+                .is_some_and(|id| !is_mattermost_id(id))
+        {
             return Err(HistoryError::InvalidPost);
         }
         let owner = self.owner.clone();
@@ -1094,12 +1109,23 @@ impl AccountHistory {
                     deletion_revision(tx, &channel.id).map(|revision| (channel, revision))
                 })
                 .transpose()?;
+            let focused_load = focused_channel
+                .map(|id| ChannelPostLoad::begin(tx, owner.clone(), id))
+                .transpose()?;
+            let (observed_summary, observation_order) = match &focused_load {
+                Some(load) => (load.observed_summary, load.observation_order),
+                None => (
+                    tx.query_row(LAST_OBSERVATION, [], |row| row.get(0))?,
+                    reserve_observation(tx)?,
+                ),
+            };
             Ok(CachedPostObservation {
                 owner,
                 post_id,
                 channel_revision,
-                observed_summary: tx.query_row(LAST_OBSERVATION, [], |row| row.get(0))?,
-                observation_order: reserve_observation(tx)?,
+                focused_load,
+                observed_summary,
+                observation_order,
             })
         })
     }
@@ -1225,11 +1251,12 @@ impl AccountHistory {
     pub(crate) fn observe_cached_post(
         &mut self,
         ticket: CachedPostObservation,
-        observation: PostObservation,
+        mut observation: PostObservation,
     ) -> Result<CachedPostRead, HistoryError> {
         if ticket.owner != self.owner {
             return Err(HistoryError::StaleOwner);
         }
+        let focused_reply = observation.focused_reply.take();
         let ai = observation.ai_attribution.as_ref();
         let channel_mentions = encode_channel_mentions(&observation.channel_mentions)?;
         let cards = observation
@@ -1294,10 +1321,46 @@ impl AccountHistory {
                 )? {
                     return Ok(CachedPostRead::Superseded);
                 }
-                if !stored {
+                let mut wrote_reply = false;
+                if let Some(reply) = focused_reply {
+                    let load = ticket
+                        .focused_load
+                        .as_ref()
+                        .ok_or(HistoryError::InvalidPost)?;
+                    if reply.id != ticket.post_id
+                        || reply.channel_id != load.channel_id
+                        || reply.channel_id != channel_id
+                        || reply.root_id.is_none()
+                        || reply.root_id != observation.root_id
+                        || reply.create_at != observation.create_at
+                        || reply.update_at != observation.update_at
+                        || observation.user_id.as_ref() != Some(&reply.user_id)
+                    {
+                        return Err(HistoryError::InvalidPost);
+                    }
+                    if !load.is_current(tx)?
+                        || !super::read_access::observe_edit(tx, &reply, load.observation_order)?
+                    {
+                        return Ok(CachedPostRead::Superseded);
+                    }
+                    if !tx
+                        .prepare_cached(
+                            "SELECT 1 FROM history_visible_post WHERE id=?1 AND update_at>=?2",
+                        )?
+                        .exists(params![reply.id, reply.update_at])?
+                    {
+                        let body = PostChange::Save(reply);
+                        write_changes(tx, load, [&body], false, None)?;
+                        super::read_access::confirm_bodies(tx, [&body], load.observation_order)?;
+                        wrote_reply = true;
+                    }
+                    if !super::read_access::visible(tx, &ticket.post_id)? {
+                        return Ok(CachedPostRead::Unavailable);
+                    }
+                } else if !stored {
                     return Ok(CachedPostRead::Uncached);
                 }
-                // Point navigation may confirm current metadata. A page owns post versions and position.
+                // A focused reply can supply the excluded cursor body. Only a page proves adjacency.
                 let (ai_source, ai_has_username) = ai.map(AiAttribution::columns).unzip();
                 let count = tx.prepare_cached(CONFIRM_OBSERVATIONS)?.execute(params![
                     ticket.post_id,
@@ -1396,7 +1459,8 @@ impl AccountHistory {
                 Ok(match snapshot {
                     Some((cards, acknowledgements, reminder, channel_mentions)) => {
                         CachedPostRead::Cached {
-                            changed: counted
+                            changed: wrote_reply
+                                || counted
                                 || accepted_cards
                                 || accepted_acknowledgements
                                 || accepted_reminder

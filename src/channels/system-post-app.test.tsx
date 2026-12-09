@@ -6881,6 +6881,7 @@ test("a message link joins the verified public channel, then opens the linked th
   expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
     reply.id,
     expect.any(AbortSignal),
+    reply.channelId,
   );
 });
 test.each(["channel", "team", "visibility", "type"])(
@@ -7690,6 +7691,7 @@ test("a channel ID resolved to a group focuses its reply under the linked team",
   expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
     reply.id,
     expect.any(AbortSignal),
+    reply.channelId,
   );
   expect(account.reopenKnownConversation).toHaveBeenCalledTimes(1);
 });
@@ -8169,6 +8171,7 @@ test("a desktop banner received in another open account fetches the post only fo
   expect(peer.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
     root.id,
     expect.anything(),
+    root.channelId,
   );
   expect(account.readPostAnchor).not.toHaveBeenCalled();
 });
@@ -8186,6 +8189,7 @@ test("a desktop banner opens the post under the recorded login when the team pat
   expect(account.readPostAnchor).toHaveBeenCalledWith(
     root.id,
     expect.anything(),
+    root.channelId,
   );
 });
 test("a desktop banner for a former login is rejected before fetching a post", async () => {

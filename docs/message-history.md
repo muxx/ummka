@@ -27,6 +27,8 @@ Selecting a row in **Threads** starts a local thread read and a server check of 
 | `missing` | The requested position has no confirmed local window. The signed server request can establish it. |
 | `unavailable` | The host returns a reason and no bodies. A confirmed root deletion lets an already open editor keep its own text for copying. The Threads list can retain a deletion observed in this session. Reopening its row requires fresh channel access and the stored deletion reason. A new session has no retained row. A subsequent access refusal closes the editor. |
 
+Opening a link to a reply in a joined channel saves the signed reply body. The next thread page can include that reply at its edge even when Mattermost excludes the request cursor from the response. Only the signed page establishes the local window.
+
 A refusal for one reply ends paging at that reply. The pane keeps the permitted side of the window and the draft. An empty forward page refreshes the latest saved window even if its former cursor has since been deleted.
 
 The native thread query accepts 1–120 replies. It selects a window, pages its member index in `(create_at, post_id)` order, and hydrates the selected IDs in one SQLite snapshot. A local continuation can be read from disk. A server cursor or timestamp marks where another REST request is needed. A response about one interval gives no evidence about messages across a gap. [Thread query](../src-tauri/src/history/thread_windows/read.rs) · [TypeScript contract](../src/mattermost/local-history.ts)
