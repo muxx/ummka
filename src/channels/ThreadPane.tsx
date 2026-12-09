@@ -46,6 +46,11 @@ import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import {
+  readSavedThread,
+  type SavedThread,
+  threadHistoryAccount,
+} from "./read-saved-thread.ts";
+import {
   restoreDisclosurePosition,
   type TimelineLayoutScroll,
   TimelineLayoutScrollOwner,
@@ -67,6 +72,7 @@ import {
   openThreadReplyWindow,
   type RemovedThreadRoot,
   type ReplyPageObserver,
+  threadHistorySeed,
 } from "./thread-reply-window.ts";
 import {
   playThreadSelectionMotion,
@@ -203,6 +209,7 @@ type Props = {
   eventReader: RefObject<OpenThreadSession | null>;
   historyByChannel?: ReadonlyMap<string, ChannelHistoryAccess>;
   liveUnread?: LiveUnread;
+  onLocalRead?: (ready: boolean) => void;
   onOpened?: () => void;
   onUnavailable?: (reason: "forbidden" | "limited" | "failed") => void;
   renderComposer: (
@@ -271,47 +278,88 @@ export function ThreadPane(props: Props) {
     post: Props["post"];
     retained?: ParkedThreadWindow;
     lastViewedAt?: number;
+    snapshot?: SavedThread;
   }>();
+  const [openingFailure, setOpeningFailure] = useState<
+    "storage" | "forbidden"
+  >();
+  const [readAttempt, setReadAttempt] = useState(0);
+  const initialPosition = useRef({
+    post,
+    lastViewedAt: props.reading?.initial?.unreadReplies
+      ? props.reading.initial.lastViewedAt
+      : undefined,
+  });
+  const publishLocalRead = useEffectEvent((ready: boolean) =>
+    props.onLocalRead?.(ready),
+  );
+  const rejectLocalRead = useEffectEvent(() =>
+    props.onUnavailable?.("forbidden"),
+  );
+  const deleted = !!removedRoot;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retrying the same address starts a fresh read
   useLayoutEffect(() => {
-    // The pane is keyed by its address. Deletion changes how that address
-    // opens, while new versions of a published post belong to the same reader.
-    if (opening && "deleted" in opening.post === "deleted" in post) return;
-    const window =
-      selectedWindow ??
-      (!prepared && !removedRoot ? take?.(post.channelId, rootId) : undefined);
-    const retained =
-      !post.rootId ||
-      window?.replies.replies.some((reply) => reply.id === post.id)
-        ? window
-        : undefined;
-    setOpening({
-      post,
-      retained,
-      lastViewedAt:
-        retained && !retained.replies.resumeFromMark
-          ? read.lastViewedAt
-          : undefined,
-    });
+    const controller = new AbortController();
+    const initial = initialPosition.current;
+    if (deleted || prepared) {
+      setOpening({ post: removedRoot ?? initial.post });
+      return;
+    }
+    const previous = selectedWindow ?? take?.(initial.post.channelId, rootId);
+    setOpeningFailure(undefined);
+    void readSavedThread(
+      connection,
+      { channelId: initial.post.channelId, teamId, rootId, collapsedThreads },
+      previous?.place,
+      initial.post.rootId ? initial.post.id : undefined,
+      initial.lastViewedAt,
+      controller.signal,
+    ).then(
+      ({ snapshot, place }) => {
+        if (controller.signal.aborted) return;
+        if (snapshot.kind === "unavailable") {
+          rejectLocalRead();
+          setOpeningFailure("forbidden");
+          return;
+        }
+        publishLocalRead(snapshot.kind === "ready");
+        setOpening({
+          post: initial.post,
+          lastViewedAt: initial.lastViewedAt,
+          ...(snapshot.kind === "ready" && {
+            snapshot,
+            retained: place && previous ? { ...previous, place } : undefined,
+          }),
+        });
+      },
+      () => {
+        if (!controller.signal.aborted) setOpeningFailure("storage");
+      },
+    );
+    return () => controller.abort();
   }, [
-    opening,
-    read.lastViewedAt,
+    connection,
+    teamId,
+    rootId,
+    collapsedThreads,
+    prepared,
+    deleted,
+    readAttempt,
     selectedWindow,
     take,
-    prepared,
     removedRoot,
-    post,
-    rootId,
   ]);
   useLayoutEffect(() => {
     if (!opening) return;
-    const { post: initialPost, retained, lastViewedAt } = opening;
+    const { post: initialPost, retained, lastViewedAt, snapshot } = opening;
     const { channelId } = initialPost;
     const published = "deleted" in initialPost ? undefined : initialPost;
     const scope = { channelId, rootId, collapsedThreads };
+    const account = threadHistoryAccount(connection, teamId);
     let reader =
       prepared ??
       openThreadReplyWindow(
-        connection,
+        account,
         scope,
         published?.rootId
           ? published
@@ -319,7 +367,19 @@ export function ThreadPane(props: Props) {
             ? { lastViewedAt, userId }
             : undefined,
         published?.rootId === null ? published : undefined,
-        retained?.replies,
+        snapshot
+          ? threadHistorySeed(snapshot, (direction, cursor) =>
+              connection.readThreadWindow({
+                ...scope,
+                teamId,
+                position: {
+                  kind: direction === "up" ? "before" : "after",
+                  cursor,
+                },
+                limit: 60,
+              }),
+            )
+          : undefined,
         "deleted" in initialPost ? initialPost : undefined,
       );
     const follow = (current: Reader) =>
@@ -347,7 +407,7 @@ export function ThreadPane(props: Props) {
           following?.close();
           if (reader !== prepared) reader.close();
           reader = openThreadReplyWindow(
-            connection,
+            account,
             scope,
             undefined,
             undefined,
@@ -368,6 +428,14 @@ export function ThreadPane(props: Props) {
     const unregister = registerWindow?.(rootId, () => {
       if (!park || reader === prepared) return;
       const place = feed.current?.getReadingPlace();
+      if (place?.id) {
+        const rows = reader.getSnapshot().replies;
+        const index = rows.findIndex((row) => row.id === place.id);
+        if (index >= 0) {
+          place.previousId = rows[index - 1]?.id;
+          place.nextId = rows[index + 1]?.id;
+        }
+      }
       const replies = place && reader.retain(place);
       if (place && replies)
         park({
@@ -415,6 +483,25 @@ export function ThreadPane(props: Props) {
     for (const [postId, kind] of historyAccess.unavailablePosts ?? [])
       reader.restrictHistory({ kind, postId });
   }, [session, historyAccess, post, read.denied]);
+  if (openingFailure)
+    return (
+      <PanelState
+        variant="error"
+        role="alert"
+        message={
+          openingFailure === "storage"
+            ? workspaceCopy[props.locale].storage
+            : copy[props.locale].unavailable
+        }
+        action={
+          openingFailure === "storage" ? (
+            <PanelRetry onClick={() => setReadAttempt((n) => n + 1)}>
+              {workspaceCopy[props.locale].retry}
+            </PanelRetry>
+          ) : undefined
+        }
+      />
+    );
   if (!session)
     return <ReadingPaneLoading message={copy[props.locale].loading} />;
   // Recovery creates a new history window even when this visit originally had parked replies.
@@ -422,9 +509,7 @@ export function ThreadPane(props: Props) {
     props.reading?.inbox &&
       !removedRoot &&
       (session.restoredRoot ||
-        (!prepared &&
-          !post.rootId &&
-          (!session.retained || session.retained.replies.resumeFromMark))),
+        (!prepared && !post.rootId && !opening?.snapshot)),
   );
   const personalUnread = collapsedThreads
     ? read.visit &&
@@ -851,7 +936,9 @@ function ThreadContent({
         : field.querySelector<HTMLElement>(
             wantedFocus.kind === "editor" ? "textarea" : ".thread-feed",
           );
-    target?.focus({ preventScroll: true });
+    (target ?? field.querySelector<HTMLElement>(".thread-feed"))?.focus({
+      preventScroll: true,
+    });
   }, [wantedFocus]);
   const manualCheck =
     manual?.status === "unknown" || manual?.status === "checked";
@@ -957,7 +1044,9 @@ function ThreadContent({
     if (state.unavailable) liveUnread?.denyAccess();
   }, [liveUnread, state.unavailable]);
   const playedSelectionMotion = useRef(false);
-  const offset = retained ? undefined : inboxWindow?.selectionOffset;
+  const offset = reader.hasStoredWindow
+    ? undefined
+    : inboxWindow?.selectionOffset;
   const firstReplyPageIds = state.firstReplyPageIds;
   const checkedBoundaries =
     state.up.status !== "loading" && state.down.status !== "loading";
@@ -1007,7 +1096,7 @@ function ThreadContent({
   const waitingForReplies =
     !deletedRoot &&
     online &&
-    !retained &&
+    !reader.hasStoredWindow &&
     state.replies.length === 0 &&
     (waitingForMark ||
       inboxWindow?.opening ||
@@ -1333,7 +1422,12 @@ function ThreadEdge({
   const text = copy[locale];
   useEffect(() => {
     const target = marker.current;
-    if (!online || edge.status !== "ready" || !target) return;
+    if (
+      (!online && !reader.hasLocalEdge(direction)) ||
+      edge.status !== "ready" ||
+      !target
+    )
+      return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting))

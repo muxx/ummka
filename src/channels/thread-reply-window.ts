@@ -24,6 +24,7 @@ import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
   LocalPost,
+  ThreadWindowEdge,
 } from "../mattermost/local-history.ts";
 import { retryPostObservation } from "../mattermost/message-anchors.ts";
 import {
@@ -86,6 +87,8 @@ interface ReplyWindow {
 }
 
 type RetainedEdge = {
+  fromCreateAt?: number;
+  local?: ReadLocalEdge;
   status: "ready" | "end";
   cursor?: Cursor;
 };
@@ -99,6 +102,32 @@ export type RetainedThreadReplies = {
   down: RetainedEdge;
   cardRevisions: ReadonlyMap<string, CardRevision>;
 };
+type ReadLocalEdge = (
+  direction: Direction,
+  cursor: Cursor,
+) => Promise<import("../mattermost/local-history.ts").LocalThreadWindow>;
+function localEdge(side: ThreadWindowEdge, read: ReadLocalEdge): RetainedEdge {
+  return side.kind === "end"
+    ? { status: "end" }
+    : {
+        status: "ready",
+        ...("cursor" in side && { cursor: side.cursor }),
+        ...(side.kind === "time" && { fromCreateAt: side.fromCreateAt }),
+        local: side.kind === "local" ? read : undefined,
+      };
+}
+export function threadHistorySeed(
+  window: import("./read-saved-thread.ts").SavedThread,
+  read: ReadLocalEdge,
+): RetainedThreadReplies {
+  return {
+    root: window.root,
+    replies: window.replies,
+    up: localEdge(window.up, read),
+    down: localEdge(window.down, read),
+    cardRevisions: new Map(),
+  };
+}
 const retainedReplyLimit = 120;
 const cursorFor = ({ id, createAt }: LocalPost): Cursor => ({ id, createAt });
 
@@ -126,7 +155,8 @@ function visibleRow(
     return {
       ...post.storedBody,
       cardRevision: post.cardRevision,
-      reactionObservation: post.reactionObservation,
+      reactionObservation:
+        post.storedBody.reactionObservation ?? post.reactionObservation,
     };
   const change = channelPostChange(channelId, post.id, post, {
     cardObservation: post,
@@ -224,6 +254,9 @@ export function openThreadReplyWindow(
     down: retained?.replies.length
       ? cursorFor(retained.replies[retained.replies.length - 1])
       : (retained?.down.cursor ?? anchor),
+  };
+  const localEdges: Partial<Record<Direction, RetainedEdge>> = {
+    ...(parked && { up: parked.up, down: parked.down }),
   };
   const requests: Partial<Record<Direction, Promise<void>>> = {};
   const lifetime = new AbortController();
@@ -533,11 +566,37 @@ export function openThreadReplyWindow(
   }
   async function read(direction: Direction, kind: ReadKind) {
     const quietly = kind === "retained";
+    const savedEdge = localEdges[direction];
     try {
       const { signal } = lifetime;
       signal.throwIfAborted();
       // Full observations of the same post version are ordered by dispatch, not completion.
       const stamp = ++observation;
+      if (kind === "edge" && savedEdge?.local && cursors[direction]) {
+        const part = await savedEdge.local(direction, cursors[direction]);
+        signal.throwIfAborted();
+        if (part.kind === "unavailable") {
+          stop("forbidden");
+          return;
+        }
+        if (part.kind === "ready") {
+          const next = part[direction];
+          localEdges[direction] = localEdge(next, savedEdge.local);
+          cursors[direction] = "cursor" in next ? next.cursor : undefined;
+          const rows = new Map(state.replies.map((r) => [r.id, r]));
+          for (const row of part.replies)
+            if (canShow(row)) {
+              rows.set(row.id, row);
+              seen.add(row.id);
+            }
+          finish(direction, {
+            ...state,
+            replies: [...rows.values()].sort(compareReplies),
+            [direction]: { status: next.kind === "end" ? "end" : "ready" },
+          });
+          return;
+        }
+      }
       const time = unread?.lastViewedAt;
       // The strict upper query from t + 1 includes replies at t. Zero is unbounded.
       const fromCreateAt =
@@ -552,9 +611,10 @@ export function openThreadReplyWindow(
           rootId,
           collapsedThreads,
           direction,
-          ...(cursors[direction] || fromCreateAt === undefined
+          ...(cursors[direction] ||
+          (savedEdge?.fromCreateAt ?? fromCreateAt) === undefined
             ? { cursor: cursors[direction] }
-            : { fromCreateAt }),
+            : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
         },
         signal,
       );
@@ -600,6 +660,7 @@ export function openThreadReplyWindow(
       }
       readReplies = true;
       if (direction === "down") readForwardPage = true;
+      delete localEdges[direction];
       cursors[direction] = visible.page.next ?? undefined;
       finish(direction, {
         ...state,
@@ -1048,6 +1109,9 @@ export function openThreadReplyWindow(
             : replies,
         });
     },
+    hasStoredWindow: Boolean(parked),
+    hasLocalEdge: (direction: Direction) =>
+      Boolean(localEdges[direction]?.local),
     getSnapshot: () => state,
     isReplyVerified: (id: string) => verified.has(id),
     readReceiptWindow() {

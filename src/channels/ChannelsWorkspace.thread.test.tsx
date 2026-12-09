@@ -82,6 +82,7 @@ import {
 } from "./read-state-checks.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
+import { threadHistoryFixture } from "./thread-history.test-utils.ts";
 import * as threadReplies from "./thread-reply-window.ts";
 import * as threadSelectionMotion from "./thread-selection-motion.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
@@ -659,6 +660,7 @@ function mount(
     verifySelectedPostReactions:
       vi.fn<Connection["verifySelectedPostReactions"]>(),
     readThreadPage,
+    readThreadWindow: vi.fn(threadHistoryFixture(readThreadPage)),
     setThreadFollowing: vi
       .fn<Connection["setThreadFollowing"]>()
       .mockResolvedValue(),

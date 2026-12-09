@@ -25,6 +25,7 @@ import {
   workspaceServerPolicy,
 } from "../mattermost/workspace-preferences.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
+import { threadHistoryFixture } from "./thread-history.test-utils.ts";
 import { mockedProfileRefresh } from "./workspace-dom.test-utils.ts";
 
 type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
@@ -246,6 +247,12 @@ export function fixture({
     .fn<Account["readSavedPostPreferences"]>()
     .mockResolvedValue({ ids: new Set([root.id, reply.id]), upperBound: 2 });
   const profileRefresh = mockedProfileRefresh();
+  const readThreadPage = vi.fn().mockResolvedValue({
+    kind: "page",
+    root: { ...root, messageSource: undefined, rootId: "", deleteAt: 0 },
+    replies: [{ ...reply, messageSource: undefined, deleteAt: 0 }],
+    next: null,
+  });
   const account = {
     canDecodeAttachments: true,
     getSavedPostPresentation: savedPosts.getPresentation,
@@ -580,12 +587,8 @@ export function fixture({
     ),
     applyChannelPostEvents: vi.fn<Account["applyChannelPostEvents"]>(),
     readSavedPost: vi.fn().mockResolvedValue(root),
-    readThreadPage: vi.fn().mockResolvedValue({
-      kind: "page",
-      root: { ...root, messageSource: undefined, rootId: "", deleteAt: 0 },
-      replies: [{ ...reply, messageSource: undefined, deleteAt: 0 }],
-      next: null,
-    }),
+    readThreadPage,
+    readThreadWindow: vi.fn(threadHistoryFixture(readThreadPage)),
   };
   if (launch) vi.mocked(getDeviceLaunchContext).mockImplementation(launch);
   else

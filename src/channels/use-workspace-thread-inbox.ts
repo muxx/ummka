@@ -28,6 +28,7 @@ type Selection = {
   row?: ThreadInboxRow;
   post?: LocalPost | null;
   opening?: boolean;
+  localReady?: boolean;
   confirmedRoot?: LocalPost;
   parked?: ParkedThreadWindow;
   refreshing?: boolean;
@@ -43,7 +44,7 @@ function deniedSelection(selection: Selection, issue: Denial): Selection {
   return {
     id: selection.id,
     issue,
-    ...(selection.parked || selection.retainedAccessRevoked
+    ...(selection.localReady || selection.retainedAccessRevoked
       ? { retainedAccessRevoked: true }
       : {}),
   };
@@ -422,10 +423,13 @@ export function useWorkspaceThreadInbox(
         else {
           setSelection((prior) => {
             if (prior?.id !== id || !prior.opening) return prior;
-            const { row, post, parked } = prior;
-            return parked
-              ? { id, row, post, parked, refreshing: false, issue }
-              : { id, row, issue };
+            return {
+              ...prior,
+              post: prior.localReady === false ? null : prior.post,
+              opening: false,
+              refreshing: false,
+              issue,
+            };
           });
         }
       } finally {
@@ -537,14 +541,14 @@ export function useWorkspaceThreadInbox(
   const active =
     inbox && visible && !paused && !accessDenied ? selection : null;
   const resumeAccessRead = useEffectEvent(() => {
-    if (active?.parked && active.issue === "network" && active.row)
+    if (active?.localReady && active.issue === "network" && active.row)
       void choose(active.row);
   });
   useEffect(() => {
     if (online) resumeAccessRead();
   }, [online]);
   const refreshing =
-    active?.parked && active.refreshing !== false ? active.id : undefined;
+    active?.localReady && active.refreshing !== false ? active.id : undefined;
   useEffect(() => {
     if (!refreshing) return;
     const timer = setTimeout(() => setSlowRoot(refreshing), 1_000);
@@ -553,10 +557,21 @@ export function useWorkspaceThreadInbox(
       setSlowRoot(undefined);
     };
   }, [refreshing]);
+  const localRead = useCallback((id: string, ready: boolean) => {
+    setSelection((prior) =>
+      prior?.id === id && prior.post && prior.localReady !== ready
+        ? {
+            ...prior,
+            localReady: ready,
+            post: !ready && prior.issue ? null : prior.post,
+          }
+        : prior,
+    );
+  }, []);
   const finishOpening = useCallback((id: string) => {
     setSlowRoot(undefined);
     setSelection((prior) =>
-      prior?.id === id && prior.parked && prior.refreshing !== false
+      prior?.id === id && prior.refreshing !== false
         ? { ...prior, refreshing: false }
         : prior,
     );
@@ -597,6 +612,7 @@ export function useWorkspaceThreadInbox(
     resume,
     choose,
     slow: active?.id !== undefined && active.id === slowRoot,
+    localRead,
     finishOpening,
     registerWindow,
     confirmFollowing,

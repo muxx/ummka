@@ -6445,6 +6445,11 @@ export function ChannelsWorkspace({
                         !visibleSearchPanel &&
                         !collections.view,
                     }}
+                    onLocalRead={
+                      selection
+                        ? (ready) => inbox.localRead(selection.id, ready)
+                        : undefined
+                    }
                     onOpened={
                       selection
                         ? () => inbox.finishOpening(selection.id)

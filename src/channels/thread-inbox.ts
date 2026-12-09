@@ -47,6 +47,8 @@ export type ThreadReadingPlace = {
   id?: string;
   offset?: number;
   atEnd: boolean;
+  previousId?: string;
+  nextId?: string;
   composerHeight?: number;
   focus?: { kind: "reply"; id: string } | { kind: "feed" | "editor" };
 };
