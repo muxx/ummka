@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { inviteTeamEmails } from "../../../src/mattermost/team-email-invite.ts";
 import {
   AppErrorFromJSON,
   type Configuration,
@@ -99,18 +100,19 @@ export async function checkTeamEmailInvite(
     );
     assert.deepEqual(await recipients(), before);
 
-    const result = await users.inviteUsersToTeamRaw(request);
-    assert.equal(result.raw.status, 200);
-    const events = await result.value();
-    assert.deepEqual(
-      events.map(({ email }) => email),
-      [goodAddress, rejectedAddress],
+    const result = await inviteTeamEmails(
+      users,
+      teamId,
+      request.inviteUsersToTeamRequest.emails,
+      new AbortController().signal,
     );
-    assert.equal(events[0].error, null);
-    assert.equal(
-      events[1].error?.id,
-      "api.team.invite_members.invalid_email.app_error",
-    );
+    assert.deepEqual(result, {
+      kind: "results",
+      results: new Map([
+        [goodAddress, "sent"],
+        [rejectedAddress, "refused"],
+      ]),
+    });
     assert.deepEqual(await recipients(), [...before, goodAddress]);
 
     const skippedAddress = "team-invite-token-failure@example.test";

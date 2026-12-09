@@ -1,0 +1,108 @@
+import { expect, test, vi } from "vitest";
+import { Configuration, TeamsApi } from "../../vendor/mattermost/index.js";
+import { inviteTeamEmails } from "./team-email-invite.ts";
+
+const teamId = "t".repeat(26);
+const good = "anna@example.test";
+const rejected = "mark@blocked.example.test";
+const addresses = [good, rejected];
+
+function account(body: unknown, status = 200) {
+  const fetchApi = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(Response.json(body, { status }));
+  return {
+    fetchApi,
+    api: new TeamsApi(
+      new Configuration({
+        basePath: "https://workspace.example.test/chat",
+        accessToken: "fixture-account",
+        fetchApi,
+      }),
+    ),
+    signal: new AbortController().signal,
+  };
+}
+
+test("correlates mixed invitation receipts by address through one signed request", async () => {
+  const { api, fetchApi, signal } = account([
+    {
+      email: rejected,
+      error: {
+        id: "api.team.invite_members.invalid_email.app_error",
+        status_code: 400,
+      },
+    },
+    { email: good, error: null },
+  ]);
+  await expect(
+    inviteTeamEmails(api, teamId, ["  ANNA@example.test ", rejected], signal),
+  ).resolves.toEqual({
+    kind: "results",
+    results: new Map([
+      [good, "sent"],
+      [rejected, "refused"],
+    ]),
+  });
+  expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
+    `https://workspace.example.test/chat/api/v4/teams/${teamId}/invite/email?graceful=true`,
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ emails: addresses }),
+      headers: expect.objectContaining({
+        Authorization: "Bearer fixture-account",
+      }),
+      signal,
+    }),
+  );
+});
+
+test.each([
+  [{ email: good, error: null }],
+  [
+    { email: good, error: null },
+    { email: good, error: null },
+  ],
+  [
+    { email: good, error: null },
+    { email: "elsewhere@example.test", error: null },
+  ],
+])("keeps inconsistent receipts unconfirmed (%j)", async (...rows) => {
+  const { api, fetchApi, signal } = account(rows);
+  await expect(
+    inviteTeamEmails(api, teamId, addresses, signal),
+  ).resolves.toEqual({ kind: "unconfirmed" });
+  expect(fetchApi).toHaveBeenCalledOnce();
+});
+
+test.each([
+  [501, "api.team.invite_members.disabled.app_error", "disabled"],
+  [500, "app.job.save.app_error", "unconfirmed"],
+  [400, "app.job.save.app_error", "unconfirmed"],
+  [403, "api.context.permissions.app_error", "refused"],
+])(
+  "distinguishes confirmed refusal from an uncertain send (%s, %s)",
+  async (status, id, expected) => {
+    const { api, fetchApi, signal } = account(
+      { id, status_code: status },
+      status,
+    );
+    await expect(
+      inviteTeamEmails(api, teamId, addresses, signal),
+    ).resolves.toMatchObject({ kind: expected });
+    expect(fetchApi).toHaveBeenCalledOnce();
+  },
+);
+
+test("validates deduplicated addresses before dispatch and respects account cancellation", async () => {
+  const { api, fetchApi, signal } = account(null);
+  await expect(
+    inviteTeamEmails(api, teamId, [good, good.toUpperCase()], signal),
+  ).rejects.toThrow(TypeError);
+  const cancelled = new AbortController();
+  cancelled.abort();
+  await expect(
+    inviteTeamEmails(api, teamId, addresses, cancelled.signal),
+  ).rejects.toThrow("aborted");
+  expect(fetchApi).not.toHaveBeenCalled();
+});

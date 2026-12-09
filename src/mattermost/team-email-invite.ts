@@ -1,0 +1,80 @@
+import { ResponseError, type TeamsApi } from "../../vendor/mattermost/index.js";
+import { isMattermostId } from "./model-fields.ts";
+import { mutationFailure, readMutationRefusal } from "./mutation-error.ts";
+
+function teamInviteEmail(value: string) {
+  const email = value.trim().toLowerCase();
+  return /^[^\s@<>]+@[^\s@<>]+$/u.test(email) ? email : null;
+}
+
+type EmailResult = "sent" | "refused" | "unconfirmed";
+
+export async function inviteTeamEmails(
+  teams: TeamsApi,
+  teamId: string,
+  addresses: readonly string[],
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const requested = new Set<string>();
+  if (!isMattermostId(teamId) || !addresses.length)
+    throw new TypeError("Invalid team email invitation.");
+  for (const address of addresses) {
+    const email = teamInviteEmail(address);
+    if (!email || requested.has(email))
+      throw new TypeError("Invalid or repeated invitation address.");
+    requested.add(email);
+  }
+  try {
+    const reply = await teams.inviteUsersToTeamRaw(
+      {
+        teamId,
+        graceful: true,
+        inviteUsersToTeamRequest: { emails: [...requested] },
+      },
+      { signal },
+    );
+    if (reply.raw.status !== 200) {
+      await reply.raw.body?.cancel();
+      return { kind: "unconfirmed" } as const;
+    }
+    const rows = await reply.value();
+    signal.throwIfAborted();
+    if (!Array.isArray(rows) || rows.length !== requested.size)
+      return { kind: "unconfirmed" } as const;
+    const results = new Map<string, EmailResult>();
+    for (const row of rows) {
+      const email =
+        typeof row?.email === "string" && teamInviteEmail(row.email);
+      if (!email || !requested.has(email) || results.has(email))
+        return { kind: "unconfirmed" } as const;
+      const code = row.error?.id;
+      const denied =
+        code === "api.team.invite_members.invalid_email.app_error" ||
+        code === "api.team.invite_members.account_deactivated.app_error";
+      results.set(
+        email,
+        row.error === null ? "sent" : denied ? "refused" : "unconfirmed",
+      );
+    }
+    return { kind: "results", results } as const;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof ResponseError && error.response.status === 501) {
+      const refusal = await readMutationRefusal(error.response);
+      signal.throwIfAborted();
+      return refusal?.code === "api.team.invite_members.disabled.app_error"
+        ? ({ kind: "disabled" } as const)
+        : ({ kind: "unconfirmed" } as const);
+    }
+    const result = await mutationFailure(error);
+    signal.throwIfAborted();
+    // The endpoint may fail while scheduling a reminder after sending the mail.
+    if (
+      result.kind === "refused" &&
+      result.refusal.code !== "api.context.permissions.app_error"
+    )
+      return { kind: "unconfirmed" } as const;
+    return result;
+  }
+}
