@@ -223,7 +223,7 @@ export function TeamInviteLinkDialog({
         </button>
       }
     >
-      <div className="modal-scroll team-invite-link-content">
+      <div className="team-invite-link-content">
         <h3 id={linkLabel}>{text.link}</h3>
         <section
           className="team-invite-link-details"

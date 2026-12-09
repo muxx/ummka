@@ -6,9 +6,14 @@ import {
   TeamInviteLinkDialog,
   teamInviteCopy,
 } from "../../src/channels/TeamInviteLinkDialog.tsx";
+import { readClipboardAllowed } from "../../src/device/clipboard-policy.ts";
 import type { EntryLanguage } from "../../src/entry/language.ts";
 
 export async function checkTeamInviteLinkLayouts() {
+  if (!(await readClipboardAllowed()))
+    throw Error(
+      "The invite clipboard fixture needs permission to attempt a write",
+    );
   await checkTeamInviteLinkLayout();
   if (!isMobile) return;
   const html = document.documentElement;
@@ -108,10 +113,12 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
       throw Error("The long invite link must scroll and remain selectable");
     expectStableControls();
     const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writes: string[] = [];
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: {
-        async writeText() {
+        async writeText(value: string) {
+          writes.push(value);
           throw Error("Fixture clipboard denied");
         },
       },
@@ -120,8 +127,29 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
       copy.click();
       const feedback = screen.getByRole("status");
       await within(feedback).findByText(text.copyFailed);
-      if (feedback.scrollHeight > feedback.clientHeight)
-        throw Error("Invite copy feedback must fit without scrolling");
+      if (writes.length !== 1 || writes[0] !== url)
+        throw Error(
+          "The clipboard rejection did not receive the current invite URL",
+        );
+      const range = document.createRange();
+      range.selectNodeContents(feedback);
+      const lines = [...range.getClientRects()];
+      const sheet = screen.getByRole("dialog").getBoundingClientRect();
+      if (
+        !lines.length ||
+        lines.some(
+          (line) =>
+            line.top < sheet.top ||
+            line.bottom > sheet.bottom ||
+            !feedback.contains(
+              document.elementFromPoint(
+                line.left + line.width / 2,
+                line.top + line.height / 2,
+              ),
+            ),
+        )
+      )
+        throw Error("The invite copy feedback is clipped by the sheet");
       expectStableControls();
     } finally {
       if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
