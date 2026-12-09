@@ -1473,17 +1473,35 @@ test("the email invitation contract describes the rate limit without promising r
   });
 });
 
-test("the guest invitation contract declares the unlicensed refusal as 501", () => {
+test("the guest invitation contract limits request fields and declares the license refusal", () => {
+  const operation = at(contract, [
+    "paths",
+    "/api/v4/teams/{team_id}/invite-guests/email",
+    "post",
+  ]);
+  const schema = at(operation, [
+    "requestBody",
+    "content",
+    "application/json",
+    "schema",
+  ]);
+  assert.equal(at(schema, ["additionalProperties"]), false);
+  assert.deepEqual(at(schema, ["required"]), ["emails", "channels"]);
   assert.deepEqual(
-    at(contract, [
-      "paths",
-      "/api/v4/teams/{team_id}/invite-guests/email",
-      "post",
-      "responses",
-      "501",
-    ]),
-    { $ref: "#/components/responses/NotImplemented" },
+    Object.keys(
+      object(at(schema, ["properties"]), "guest invitation request"),
+    ).sort(),
+    ["channels", "emails"],
   );
+  for (const [status, response] of [
+    ["404", "NotFound"],
+    ["500", "InternalServerError"],
+    ["501", "NotImplemented"],
+  ]) {
+    assert.deepEqual(at(operation, ["responses", status]), {
+      $ref: `#/components/responses/${response}`,
+    });
+  }
 });
 
 test("retains the catalog operations, security and transitive models", () => {

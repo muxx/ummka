@@ -168,6 +168,7 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
     field.minItems = 1;
   }
   delete fields.message;
+  schema.additionalProperties = false;
   const graceful = parameters
     .map((item) => object(item, id))
     .find((item) => item.name === "graceful");
@@ -178,6 +179,8 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
     throw Error("Review the graceful guest invitation parameter");
   result.parameters.push({
     ...graceful,
+    description:
+      "Returns an individual outcome for each submitted email address in a successful response.",
     required: true,
     schema: { type: "boolean", enum: [true] },
     "x-typescript-boolean-literal": "true",
@@ -186,6 +189,11 @@ export function correctTeamGuestInvite(source: Fields, newer: Fields) {
     type: "array",
     items: { $ref: "#/components/schemas/EmailInviteWithError" },
   };
+  // Both versions distinguish missing teams and accounts from internal errors.
+  // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/team.go#L1482-L1502
+  // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/team.go#L1784-L1804
+  responses["404"] = { $ref: "#/components/responses/NotFound" };
+  responses["500"] = { $ref: "#/components/responses/InternalServerError" };
   // The handlers return 501 when the license or guest invitations are absent.
   responses["501"] = { $ref: "#/components/responses/NotImplemented" };
   return result;
