@@ -144,67 +144,92 @@ test("uses a saved neighbor before trying to revalidate a deleted reading anchor
   expect(account.readPostAnchor).not.toHaveBeenCalled();
 });
 
-test("restores the visible reply after a delayed signed page expands a 120-row window", async () => {
-  const rows = Array.from({ length: 180 }, (_, i) => ({
-    ...reply,
-    id: String(i + 1).padStart(26, "p"),
-    createAt: i + 1,
-  }));
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const account = {
-    lifetime: new AbortController().signal,
-    readSavedProfiles: vi.fn(),
-    readThreadPage: vi.fn(async () => {
-      await held;
-      return {
-        kind: "page" as const,
-        root: { ...root, rootId: "", messageSource: undefined },
-        replies: rows
-          .slice(120)
-          .map((r) => ({ ...r, rootId: root.id, messageSource: undefined })),
-        next: null,
-      };
-    }),
-    readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
-      async ({ position }) => ({
-        kind: "ready",
-        root,
-        replies:
-          position.kind === "around" && position.postId === rows[11].id
-            ? rows.slice(0, 120)
-            : rows.slice(60),
-        up: { kind: "end" },
-        down: { kind: "local", cursor: rows[119] },
+test.each(["server", "SQLite", "restored end"])(
+  "restores the current reading place after a delayed %s projection",
+  async (stage) => {
+    const atEnd = stage === "restored end";
+    const rows = Array.from({ length: 180 }, (_, i) => ({
+      ...reply,
+      id: String(i + 1).padStart(26, "p"),
+      createAt: i + 1,
+    }));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const account = {
+      lifetime: new AbortController().signal,
+      readSavedProfiles: vi.fn(),
+      readThreadPage: vi.fn(async () => {
+        if (stage === "server") await held;
+        return {
+          kind: "page" as const,
+          root: { ...root, rootId: "", messageSource: undefined },
+          replies: (atEnd ? rows.slice(0, 60) : rows.slice(120)).map((r) => ({
+            ...r,
+            rootId: root.id,
+            messageSource: undefined,
+          })),
+          next: null,
+        };
       }),
-    ),
-  };
-  const adapter = threadHistoryAccount(account, "t".repeat(26), () => ({
-    id: rows[11].id,
-    top: 32,
-    atEnd: false,
-  }));
-  const read = adapter.readThreadPage(
-    {
-      rootId: root.id,
-      channelId: root.channelId,
-      collapsedThreads: true,
-      direction: "down",
-      cursor: rows[119],
-    },
-    undefined,
-    true,
-  );
-  expect(account.readThreadWindow).not.toHaveBeenCalled();
-  release();
-  const result = await read;
-  expect(result).toMatchObject({
-    kind: "page",
-    stored: { replies: rows.slice(0, 120), down: { status: "ready" } },
-  });
-});
+      readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+        async ({ position }) => {
+          if (stage !== "server") await held;
+          return {
+            kind: "ready",
+            root,
+            replies:
+              (atEnd && position.kind !== "latest") ||
+              (!atEnd &&
+                position.kind === "around" &&
+                position.postId === rows[11].id)
+                ? rows.slice(0, 120)
+                : rows.slice(60),
+            up: { kind: "end" },
+            down:
+              position.kind === "latest"
+                ? { kind: "end" }
+                : { kind: "local", cursor: rows[119] },
+          };
+        },
+      ),
+    };
+    let visible = rows[89].id;
+    const adapter = threadHistoryAccount(account, "t".repeat(26), () => ({
+      id: visible,
+      top: 32,
+      atEnd,
+    }));
+    const read = adapter.readThreadPage(
+      {
+        rootId: root.id,
+        channelId: root.channelId,
+        collapsedThreads: true,
+        direction: "down",
+        cursor: rows[119],
+      },
+      undefined,
+      atEnd ? "restoredUnread" : true,
+    );
+    if (stage === "server")
+      expect(account.readThreadWindow).not.toHaveBeenCalled();
+    else
+      await vi.waitFor(() =>
+        expect(account.readThreadWindow).toHaveBeenCalledOnce(),
+      );
+    visible = rows[11].id;
+    release();
+    const result = await read;
+    expect(result).toMatchObject({
+      kind: "page",
+      stored: {
+        replies: atEnd ? rows.slice(60) : rows.slice(0, 120),
+        down: { status: atEnd ? "end" : "ready" },
+      },
+    });
+  },
+);
 
 test("restores the pixel position within a root and selects its adjacent reply window", async () => {
   const snapshot = {

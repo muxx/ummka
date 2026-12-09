@@ -140,7 +140,7 @@ export function threadHistoryAccount(
     async readThreadPage(
       query: Parameters<WorkspaceConnection["readThreadPage"]>[0],
       signal?: AbortSignal,
-      keepPlace = false,
+      keepPlace: boolean | "restoredUnread" = false,
     ): Promise<ThreadPage> {
       const page = await connection.readThreadPage(query, signal);
       if (page.kind !== "page") return page;
@@ -171,22 +171,42 @@ export function threadHistoryAccount(
           position,
           limit: 120,
         });
-      const place = keepPlace ? currentPlace?.() : undefined;
       let snapshot = await readWindow(position);
-      if (snapshot.kind === "ready" && place && !place.atEnd) {
-        for (const id of [place.id, place.nextId, place.previousId]) {
-          if (!id || id === query.rootId || !isMattermostId(id)) continue;
-          if (snapshot.replies.some((row) => row.id === id)) break;
-          signal?.throwIfAborted();
-          const candidate = await readWindow({ kind: "around", postId: id });
+      const refused = new Set<string>();
+      let checkedLatest = position.kind === "latest";
+      while (keepPlace && snapshot.kind === "ready") {
+        signal?.throwIfAborted();
+        const place = currentPlace?.();
+        if (!place) break;
+        if (place.atEnd) {
           if (
-            candidate.kind === "ready" ||
-            (candidate.kind === "unavailable" && candidate.reason !== "reply")
-          ) {
-            snapshot = candidate;
+            keepPlace !== "restoredUnread" ||
+            checkedLatest ||
+            snapshot.down.kind === "end"
+          )
             break;
-          }
+          checkedLatest = true;
+          snapshot = await readWindow({ kind: "latest" });
+          continue;
         }
+        const id = [place.id, place.nextId, place.previousId].find(
+          (id) =>
+            id && id !== query.rootId && isMattermostId(id) && !refused.has(id),
+        );
+        if (!id || snapshot.replies.some((row) => row.id === id)) break;
+        const candidate = await readWindow({ kind: "around", postId: id });
+        if (
+          candidate.kind === "ready" ||
+          (candidate.kind === "unavailable" && candidate.reason !== "reply")
+        ) {
+          snapshot = candidate;
+          checkedLatest = false;
+          if (
+            candidate.kind === "ready" &&
+            !candidate.replies.some((row) => row.id === id)
+          )
+            refused.add(id);
+        } else refused.add(id);
       }
       signal?.throwIfAborted();
       if (snapshot.kind === "unavailable") {

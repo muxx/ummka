@@ -2227,7 +2227,7 @@ test("returning to reply 211 keeps its window while the unread boundary before r
     expect(readThreadPage).toHaveBeenCalledWith(
       expect.objectContaining({ direction, fromCreateAt }),
       expect.any(AbortSignal),
-      true,
+      "restoredUnread",
     );
   }
   release();

@@ -19490,6 +19490,86 @@ test("opening a followed thread from its channel uses its signed unread boundary
   expect(pane.getByRole("separator", { name: "Unread replies" })).toBeTruthy();
 });
 
+test.each([false, true])(
+  "a warm channel thread positions at a delayed unread mark unless the user scrolled (%s)",
+  async (userScrolled) => {
+    const account = mount(true);
+    const mark =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    account.readFollowedThreadState.mockReturnValue(mark.promise);
+    const local = {
+      ...reply,
+      userId: foreign,
+      rootId: root.id,
+      messageSource: null,
+    };
+    account.readThreadWindow.mockResolvedValue({
+      kind: "ready",
+      root: localRoot(),
+      replies: [local],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    });
+    account.readThreadPage.mockImplementation(async ({ direction }) => ({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: direction === "down" ? [{ ...reply, userId: foreign }] : [],
+    }));
+    const bounds = Element.prototype.getBoundingClientRect;
+    const geometry = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        const feed = this.closest<HTMLElement>(".thread-feed");
+        if (this.matches("[data-live-unread]") && feed)
+          return new DOMRect(0, 320 - feed.scrollTop, 400, 20);
+        if (this.matches(".thread-feed")) return new DOMRect(0, 0, 400, 300);
+        return bounds.call(this);
+      });
+    const height = vi
+      .spyOn(Element.prototype, "scrollHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.matches(".thread-feed") ? 1200 : 0;
+      });
+    const client = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.matches(".thread-feed") ? 300 : 0;
+      });
+    try {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+      const pane = within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      );
+      await pane.findByText(reply.message);
+      const feed = pane.getByLabelText("Replies");
+      expect(feed.scrollTop).toBe(1200);
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+      if (userScrolled) {
+        fireEvent.wheel(feed);
+        feed.scrollTop = 137;
+        fireEvent.scroll(feed);
+      }
+      await act(async () =>
+        mark.resolve({
+          id: root.id,
+          lastViewedAt: 150,
+          unreadReplies: 1,
+          unreadMentions: 0,
+          following: true,
+        }),
+      );
+      await pane.findByRole("separator", { name: "Unread replies" });
+      expect(feed.scrollTop).toBe(userScrolled ? 137 : 260);
+    } finally {
+      geometry.mockRestore();
+      height.mockRestore();
+      client.mockRestore();
+    }
+  },
+);
+
 test("reopening a channel thread retains replies and the draft while its membership is being checked", async () => {
   const account = mount(true);
   account.readThreadPage.mockResolvedValue({

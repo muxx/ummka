@@ -54,7 +54,7 @@ type Account = Pick<NativeAccount, "lifetime" | "readSavedProfiles"> & {
   readThreadPage(
     query: ThreadPageRequest,
     signal?: AbortSignal,
-    keepPlace?: boolean,
+    keepPlace?: boolean | "restoredUnread",
   ): Promise<ThreadPage>;
 };
 export type ReplyPageObserver = (
@@ -736,7 +736,7 @@ export function openThreadReplyWindow(
       const page = await account.readThreadPage(
         query,
         signal,
-        quietly || (kind === "initial" && keepOpeningPlace),
+        kind === "initial" && keepOpeningPlace ? "restoredUnread" : quietly,
       );
       if (signal.aborted) return;
       const visible = visiblePage(page, direction);

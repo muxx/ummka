@@ -1195,9 +1195,11 @@ function ThreadContent({
           arrivalRequest={arrivalRequest}
           firstUnread={firstUnread}
           placeOpeningAtEnd={
+            openingBoundary === undefined &&
             reader.opensAtEnd &&
             (reader.hasStoredWindow || reader.hasReadPage())
           }
+          waitingForMark={waitingForMark}
           liveUnread={liveUnread}
           retainedPlace={post.rootId ? undefined : retained?.place}
           replyCount={collapsedThreads ? shownReplyCount : replyCount}
@@ -1513,6 +1515,7 @@ type FeedProps = {
   arrivalRequest?: number;
   firstUnread?: string;
   placeOpeningAtEnd: boolean;
+  waitingForMark: boolean;
   liveUnread?: LiveUnread;
   retainedPlace?: ThreadReadingPlace;
   replyCount?: number;
@@ -1694,7 +1697,7 @@ class ThreadFeed extends Component<FeedProps> {
     const pane = this.pane.current;
     if (!pane || !this.positionOpeningReply || !this.props.placeOpeningAtEnd)
       return;
-    this.positionOpeningReply = false;
+    this.positionOpeningReply = this.props.waitingForMark;
     pane.scrollTop = pane.scrollHeight;
   }
 
