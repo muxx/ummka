@@ -3,6 +3,7 @@ import type {
   LocalThreadWindow,
   ThreadWindowQuery,
 } from "../mattermost/local-history.ts";
+import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { ThreadReadingPlace } from "./thread-inbox.ts";
 import { type ThreadPage, threadHistorySeed } from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -29,7 +30,10 @@ export async function readSavedThread(
   signal: AbortSignal,
 ) {
   let rechecked = false;
-  async function read(position: ThreadWindowQuery["position"]) {
+  async function read(
+    position: ThreadWindowQuery["position"],
+    savedPlace = false,
+  ) {
     signal.throwIfAborted();
     const query = { ...address, position, limit: 120 };
     const result = await account.readThreadWindow(query);
@@ -37,6 +41,7 @@ export async function readSavedThread(
     if (
       result.kind !== "unavailable" ||
       result.reason === "deleted" ||
+      (savedPlace && result.reason === "reply") ||
       rechecked ||
       navigator.onLine === false
     )
@@ -90,7 +95,7 @@ export async function readSavedThread(
   if (place?.id) {
     for (const id of [place.id, place.nextId, place.previousId]) {
       if (!id) continue;
-      const snapshot = await read({ kind: "around", postId: id });
+      const snapshot = await read({ kind: "around", postId: id }, true);
       if (snapshot.kind === "unavailable" && snapshot.reason !== "reply")
         return { snapshot };
       if (snapshot.kind === "ready")
@@ -125,6 +130,7 @@ export function threadHistoryAccount(
     | "lifetime"
   >,
   teamId: string,
+  currentPlace?: () => ThreadReadingPlace | null | undefined,
 ) {
   let filling = false;
   return {
@@ -133,6 +139,7 @@ export function threadHistoryAccount(
     async readThreadPage(
       query: Parameters<WorkspaceConnection["readThreadPage"]>[0],
       signal?: AbortSignal,
+      keepPlace = false,
     ): Promise<ThreadPage> {
       const page = await connection.readThreadPage(query, signal);
       if (page.kind !== "page") return page;
@@ -169,14 +176,32 @@ export function threadHistoryAccount(
           query.direction === "up"
             ? { kind: "latest" }
             : { kind: "unread", lastViewedAt: 0 };
-      const snapshot = await connection.readThreadWindow({
-        channelId: query.channelId,
-        rootId: query.rootId,
-        collapsedThreads: query.collapsedThreads,
-        teamId,
-        position,
-        limit: 120,
-      });
+      const readWindow = (position: ThreadWindowQuery["position"]) =>
+        connection.readThreadWindow({
+          channelId: query.channelId,
+          rootId: query.rootId,
+          collapsedThreads: query.collapsedThreads,
+          teamId,
+          position,
+          limit: 120,
+        });
+      const place = keepPlace ? currentPlace?.() : undefined;
+      let snapshot = await readWindow(position);
+      if (snapshot.kind === "ready" && place?.id && !place.atEnd) {
+        for (const id of [place.id, place.nextId, place.previousId]) {
+          if (!id || id === query.rootId || !isMattermostId(id)) continue;
+          if (snapshot.replies.some((row) => row.id === id)) break;
+          signal?.throwIfAborted();
+          const candidate = await readWindow({ kind: "around", postId: id });
+          if (
+            candidate.kind === "ready" ||
+            (candidate.kind === "unavailable" && candidate.reason !== "reply")
+          ) {
+            snapshot = candidate;
+            break;
+          }
+        }
+      }
       signal?.throwIfAborted();
       if (snapshot.kind === "unavailable") {
         if (snapshot.reason !== "reply")

@@ -54,6 +54,7 @@ type Account = Pick<NativeAccount, "lifetime" | "readSavedProfiles"> & {
   readThreadPage(
     query: ThreadPageRequest,
     signal?: AbortSignal,
+    keepPlace?: boolean,
   ): Promise<ThreadPage>;
 };
 export type ReplyPageObserver = (
@@ -104,6 +105,7 @@ type RetainedEdge = {
   cursor?: Cursor;
 };
 export type StoredThreadSeed = {
+  opensAtEnd?: boolean;
   root: LocalPost;
   replies: readonly LocalPost[];
   isFollowing?: boolean;
@@ -129,8 +131,10 @@ function localEdge(side: ThreadWindowEdge, read: ReadLocalEdge): RetainedEdge {
 export function threadHistorySeed(
   window: import("./read-saved-thread.ts").SavedThread,
   read: ReadLocalEdge,
+  opensAtEnd = false,
 ): StoredThreadSeed {
   return {
+    opensAtEnd,
     root: window.root,
     replies: window.replies,
     up: localEdge(window.up, read),
@@ -255,7 +259,8 @@ export function openThreadReplyWindow(
   ) {
     throw new TypeError("Invalid Mattermost thread window.");
   }
-  let opensAtEnd = start === undefined && retained === undefined;
+  let opensAtEnd =
+    start === undefined && (!retained || retained.opensAtEnd === true);
   const focus = focused && { ...focused };
   const anchor = focus && { id: focus.id, createAt: focus.createAt };
   const cursors: Record<Direction, ThreadPageRequest["cursor"]> = {
@@ -722,6 +727,7 @@ export function openThreadReplyWindow(
             : { fromCreateAt: savedEdge?.fromCreateAt ?? fromCreateAt }),
         },
         signal,
+        quietly,
       );
       if (signal.aborted) return;
       const visible = visiblePage(page, direction);
@@ -791,11 +797,7 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       stopOnReadRefusal(error);
       if (lifetime.signal.aborted) return;
-      if (quietly) {
-        opened = undefined;
-        finish(direction);
-        return;
-      }
+      if (quietly) opened = undefined;
       finish(direction, {
         ...state,
         [direction]: {
@@ -939,6 +941,7 @@ export function openThreadReplyWindow(
               cursor: cursor && { id: cursor.id, createAt: cursor.createAt },
             },
             signal,
+            true,
           ),
         signal,
       );

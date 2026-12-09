@@ -110,3 +110,103 @@ test("an empty forward refresh reads the signed tail even when its old reply cur
   );
   expect(page).toMatchObject({ kind: "page", stored: { root, replies: [] } });
 });
+
+test("uses a saved neighbor before trying to revalidate a deleted reading anchor", async () => {
+  const account = {
+    readThreadWindow: vi
+      .fn<WorkspaceConnection["readThreadWindow"]>()
+      .mockResolvedValueOnce({ kind: "unavailable", reason: "reply" })
+      .mockResolvedValueOnce({
+        kind: "ready",
+        root,
+        replies: [reply],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      }),
+    readThreadPage: vi.fn(),
+    readPostAnchor: vi.fn(() => new Promise<never>(() => {})),
+    readPostDestination: vi.fn(),
+  };
+  const id = "x".repeat(26);
+  const address = {
+    teamId: "t".repeat(26),
+    channelId: root.channelId,
+    rootId: root.id,
+    collapsedThreads: true,
+  };
+  const result = await readSavedThread(
+    account,
+    address,
+    { id, nextId: reply.id, top: 123, offset: 8, atEnd: false },
+    undefined,
+    undefined,
+    new AbortController().signal,
+  );
+  expect(result).toMatchObject({
+    snapshot: { kind: "ready", replies: [reply] },
+    place: { id: reply.id, top: 123, offset: 8 },
+  });
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+});
+
+test("restores the visible reply after a delayed signed page expands a 120-row window", async () => {
+  const rows = Array.from({ length: 180 }, (_, i) => ({
+    ...reply,
+    id: String(i + 1).padStart(26, "p"),
+    createAt: i + 1,
+  }));
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const account = {
+    lifetime: new AbortController().signal,
+    readSavedProfiles: vi.fn(),
+    readThreadPage: vi.fn(async () => {
+      await held;
+      return {
+        kind: "page" as const,
+        root: { ...root, rootId: "", messageSource: undefined },
+        replies: rows
+          .slice(120)
+          .map((r) => ({ ...r, rootId: root.id, messageSource: undefined })),
+        next: null,
+      };
+    }),
+    readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async ({ position }) => ({
+        kind: "ready",
+        root,
+        replies:
+          position.kind === "around" && position.postId === rows[11].id
+            ? rows.slice(0, 120)
+            : rows.slice(60),
+        up: { kind: "end" },
+        down: { kind: "local", cursor: rows[119] },
+      }),
+    ),
+  };
+  const adapter = threadHistoryAccount(account, "t".repeat(26), () => ({
+    id: rows[11].id,
+    top: 32,
+    atEnd: false,
+  }));
+  const read = adapter.readThreadPage(
+    {
+      rootId: root.id,
+      channelId: root.channelId,
+      collapsedThreads: true,
+      direction: "down",
+      cursor: rows[119],
+    },
+    undefined,
+    true,
+  );
+  expect(account.readThreadWindow).not.toHaveBeenCalled();
+  release();
+  const result = await read;
+  expect(result).toMatchObject({
+    kind: "page",
+    stored: { replies: rows.slice(0, 120), down: { status: "ready" } },
+  });
+});
