@@ -89,7 +89,10 @@ function fixture(initial: number | null = null) {
       threads: new Map([[rootId, address]]),
     })),
     page: vi.fn(
-      async (q: ChannelRefreshRequest): Promise<HistoryPageReceipt> => ({
+      async (
+        q: ChannelRefreshRequest,
+        _signal: AbortSignal,
+      ): Promise<HistoryPageReceipt> => ({
         order: [] as string[],
         changes: [],
         oldest: 100,
@@ -491,7 +494,11 @@ test("upgrading a complete older followed thread reconciles its edit before publ
     };
   });
   sync.online(true);
-  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledTimes(2));
+  await vi.waitFor(async () =>
+    expect(await store.checkpoint()).toMatchObject({
+      threads: { [address.rootId]: 200 },
+    }),
+  );
   expect(owner.thread).toHaveBeenCalledWith(address, false, true);
   expect(owner.page).toHaveBeenCalledWith(
     expect.objectContaining({ kind: "since", since: 99 }),
@@ -1145,3 +1152,101 @@ test("archive interrupts a held channel head before the next page or point verif
   expect(store.members).not.toHaveBeenCalled();
   lifetime.abort();
 });
+
+test("a restart after the channel checkpoint resumes the uncommitted thread tail", async () => {
+  const { sync, owner, store, address, lifetime } = fixture(200);
+  const old = { updated: 200, ids: [], threads: { [address.rootId]: 200 } };
+  await store.advance(address.channelId, true, await store.checkpoint(), old);
+  store.advance.mockClear();
+  const reply = {
+    id: "p".repeat(26),
+    rootId: address.rootId,
+    createAt: 300,
+    version: 300,
+  };
+  owner.page.mockResolvedValue({
+    changes: [reply],
+    order: [reply.id],
+    oldest: 300,
+    updated: 300,
+    limited: false,
+  });
+  const held = pending<void>();
+  owner.thread
+    .mockResolvedValueOnce(undefined)
+    .mockImplementationOnce(() => held.promise);
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledOnce());
+  expect(await store.checkpoint()).toEqual({
+    updated: 300,
+    ids: [reply.id],
+    threads: { [address.rootId]: 200 },
+  });
+  lifetime.abort();
+  held.resolve();
+  const next = new AbortController();
+  const restarted = accountHistorySync(store, owner, next.signal);
+  owner.thread.mockClear();
+  restarted.online(true);
+  await vi.waitFor(() =>
+    expect(owner.thread).toHaveBeenCalledWith(address, true),
+  );
+  await vi.waitFor(async () =>
+    expect(await store.checkpoint()).toMatchObject({
+      threads: { [address.rootId]: 300 },
+    }),
+  );
+  next.abort();
+});
+
+test.each(["post", "head"])(
+  "archiving while the journal %s read is pending retires its head request",
+  async (step) => {
+    const { sync, owner, store, address, created, lifetime } = fixture(200);
+    const event = { ...created("7"), rootId: null };
+    const started = pending<void>(),
+      held = pending<void>();
+    let headSignal: AbortSignal | undefined;
+    if (step === "post")
+      owner.post.mockImplementationOnce(async () => {
+        started.resolve();
+        await held.promise;
+        return { result: { kind: "applied" }, changes: [] };
+      });
+    const page = owner.page.getMockImplementation();
+    if (!page) throw Error("Missing signed page fixture");
+    owner.page.mockImplementation(async (q, signal) => {
+      if (q.kind === "latest") {
+        headSignal = signal;
+        started.resolve();
+        await held.promise;
+        signal.throwIfAborted();
+      }
+      return page(q, signal);
+    });
+    await sync.notice({ kind: "posts", changes: [event] });
+    const { readEventReceipt } = await import("./channel-event-receipts.ts");
+    const receipt = readEventReceipt([event], lifetime.signal, true);
+    sync.online(true);
+    await started.promise;
+    owner.catalog.mockResolvedValue({
+      collapsed: true,
+      channels: new Map(),
+      threads: new Map(),
+    });
+    await sync.notice({
+      kind: "channelStateChanged",
+      channelId: address.channelId,
+      archived: true,
+    });
+    if (step === "head") expect(headSignal?.aborted).toBe(true);
+    held.resolve();
+    expect(await receipt).toMatchObject({ result: { kind: "applied" } });
+    expect((await receipt)?.head).toBeUndefined();
+    await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce());
+    expect(
+      owner.page.mock.calls.filter(([q]) => q.kind === "latest"),
+    ).toHaveLength(step === "head" ? 1 : 0);
+    lifetime.abort();
+  },
+);

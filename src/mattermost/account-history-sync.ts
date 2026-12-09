@@ -239,6 +239,16 @@ export function accountHistorySync(
     const threadMarks: Record<string, number> = Object.create(null);
     const fills = new Map<string, Promise<void>>();
     const ready = new Set<string>();
+    function track(id: string, fill: Promise<void>) {
+      ready.delete(id);
+      fills.set(id, fill);
+      void fill.then(
+        () => {
+          if (fills.get(id) === fill) ready.add(id);
+        },
+        () => {},
+      );
+    }
     for (const address of state.threads.values()) {
       if (address.channelId !== channelId) continue;
       const saved = boundary.threads?.[address.rootId];
@@ -256,11 +266,7 @@ export function accountHistorySync(
         false,
         !boundary.updated || saved === undefined,
       );
-      fills.set(address.rootId, fill);
-      void fill.then(
-        () => ready.add(address.rootId),
-        () => {},
-      );
+      track(address.rootId, fill);
     }
     const mark = boundary.updated;
     // While the channel head is cut, the signed thread pages are the only
@@ -340,7 +346,7 @@ export function accountHistorySync(
     }
     for (const id of new Set(fresh.map((row) => row.rootId))) {
       const address = state.threads.get(id);
-      if (address) prepare(address, true);
+      if (address) track(id, prepare(address, true));
     }
     if (expected.size) {
       await keepOpen();
@@ -442,11 +448,14 @@ export function accountHistorySync(
               await registration;
               let head: { collapsed: boolean; cutoff?: number } | undefined;
               if (
+                state.channels.has(channelId) &&
                 rows.some(
                   (r) =>
                     r.kind === "created" && (!state.collapsed || !r.rootId),
                 )
               ) {
+                const controller = new AbortController();
+                activeChannel = { id: channelId, controller };
                 try {
                   const page = await owner.page(
                     {
@@ -454,27 +463,32 @@ export function accountHistorySync(
                       channelId,
                       collapsedThreads: state.collapsed,
                     },
-                    signal,
+                    AbortSignal.any([signal, controller.signal]),
                   );
-                  head = { collapsed: state.collapsed, cutoff: page.cutoff };
+                  if (!controller.signal.aborted)
+                    head = { collapsed: state.collapsed, cutoff: page.cutoff };
                 } catch (error) {
                   signal.throwIfAborted();
-                  // A refusal from the channel head applies to this workspace
-                  // immediately, even while the remaining account sweep is busy.
-                  if (
-                    !(error instanceof ResponseError) ||
-                    ![403, 404].includes(error.response.status)
-                  )
-                    throw error;
-                  await releaseErrorBody(error);
-                  receipts.commit(rows, {
-                    result: { kind: "applied" },
-                    changes: [],
-                    refused: rows.map((r) => r.postId),
-                    channelDenied: true,
-                  });
-                  for (const row of rows) await store.finish(row);
-                  continue;
+                  if (!controller.signal.aborted) {
+                    // A refusal from the channel head applies to this workspace
+                    // immediately, even while the remaining account sweep is busy.
+                    if (
+                      !(error instanceof ResponseError) ||
+                      ![403, 404].includes(error.response.status)
+                    )
+                      throw error;
+                    await releaseErrorBody(error);
+                    receipts.commit(rows, {
+                      result: { kind: "applied" },
+                      changes: [],
+                      refused: rows.map((r) => r.postId),
+                      channelDenied: true,
+                    });
+                    for (const row of rows) await store.finish(row);
+                    continue;
+                  }
+                } finally {
+                  activeChannel = undefined;
                 }
               }
               receipts.commit(rows, { ...written, head });

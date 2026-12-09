@@ -5490,7 +5490,7 @@ export function webviewServers(
         ...primaryCatalog,
         "empty-room-posts",
         "account-channel-delta",
-        ...["c", "d"].map((id) => `live-posts-${id.repeat(26)}`),
+        ...["c", "d", "s"].map((id) => `live-posts-${id.repeat(26)}`),
       ];
       for (const name of sharedReads) {
         const extra = extraReads(name);
