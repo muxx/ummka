@@ -99,7 +99,7 @@ fn exact_file(base: &Url, url: &Url) -> Option<Request> {
     representation.request(base, id).ok()
 }
 
-fn plugin_image(base: &Url, url: &Url) -> bool {
+fn plugin_image(base: &Url, raw: &str, url: &Url) -> bool {
     if url.origin() != base.origin()
         || url.scheme() != "https"
         || url.query_pairs().any(|(name, _)| name == "access_token")
@@ -114,6 +114,19 @@ fn plugin_image(base: &Url, url: &Url) -> bool {
     else {
         return false;
     };
+    // The URL parser removes dot segments, including percent-encoded ones.
+    // The original reference must not name a resource via path traversal.
+    let original = raw.split(['?', '#']).next().unwrap_or_default();
+    if original
+        .bytes()
+        .any(|byte| byte == b'\\' || byte.is_ascii_control())
+        || original.split('/').any(|segment| {
+            let decoded = percent_encoding::percent_decode_str(segment);
+            decoded.clone().eq(b".".iter().copied()) || decoded.eq(b"..".iter().copied())
+        })
+    {
+        return false;
+    }
     !matches!(id, "" | "." | "..")
         && id
             .bytes()
@@ -128,46 +141,47 @@ fn plugin_image(base: &Url, url: &Url) -> bool {
         })
 }
 
-fn local_target(base: &Url, url: Url) -> Result<Target, CardImageDeliveryError> {
+fn local_target(base: &Url, raw: &str, url: Url) -> Result<Target, CardImageDeliveryError> {
     if let Some(request) = exact_file(base, &url) {
         Ok(Target::File(request))
-    } else if plugin_image(base, &url) {
+    } else if plugin_image(base, raw, &url) {
         Ok(Target::Plugin(url))
     } else {
         Err(CardImageDeliveryError::InvalidSource)
     }
 }
 
-fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryError> {
-    use CardImageDeliveryError::InvalidSource;
+fn image_url(base: &Url, raw: &str) -> Result<Url, CardImageDeliveryError> {
     let url = if raw.starts_with('/') {
         base.join(raw)
     } else {
         Url::parse(raw)
     }
-    .map_err(|_| InvalidSource)?;
-    if !safe_http(&url) {
-        return Err(InvalidSource);
-    }
+    .map_err(|_| CardImageDeliveryError::InvalidSource)?;
+    safe_http(&url)
+        .then_some(url)
+        .ok_or(CardImageDeliveryError::InvalidSource)
+}
+
+fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryError> {
+    use CardImageDeliveryError::InvalidSource;
+    let url = image_url(base, raw)?;
     if url.origin() != base.origin() {
         return Ok(Target::External(url));
     }
     if url.path() != proxy_route(base).path() {
-        return local_target(base, url);
+        return local_target(base, raw, url);
     }
     let mut query = url.query_pairs();
     let (name, source) = query.next().ok_or(InvalidSource)?;
     if name != "url" || query.next().is_some() {
         return Err(InvalidSource);
     }
-    let source = Url::parse(&source).map_err(|_| InvalidSource)?;
-    if !safe_http(&source) {
-        return Err(InvalidSource);
+    let resolved = image_url(base, &source)?;
+    if resolved.origin() != base.origin() {
+        return Ok(Target::External(resolved));
     }
-    if source.origin() != base.origin() {
-        return Ok(Target::External(source));
-    }
-    local_target(base, source)
+    local_target(base, &source, resolved)
 }
 
 fn camo_source(path: &[u8], source: &str) -> bool {

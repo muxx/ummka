@@ -48,7 +48,9 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
         let url = base.join(path).unwrap();
         let mut wrapped = proxy_route(&base);
         wrapped.query_pairs_mut().append_pair("url", url.as_str());
-        for raw in [path, url.as_str(), wrapped.as_str()] {
+        let mut relative = proxy_route(&base);
+        relative.query_pairs_mut().append_pair("url", path);
+        for raw in [path, url.as_str(), wrapped.as_str(), relative.as_str()] {
             assert!(
                 matches!(selected_target(&base, raw), Ok(Target::Plugin(selected)) if selected == url)
             );
@@ -79,6 +81,22 @@ fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
             ),
             "{raw}"
         );
+    }
+    for raw in [
+        "/workspace/plugins/other-plugin/images/%2e%2e/chart",
+        "https://chat.example.test/workspace/plugins/other-plugin/images/.%2E/chart",
+        "/workspace/plugins/other-plugin/images/../chart",
+    ] {
+        let mut wrapped = proxy_route(&base);
+        wrapped.query_pairs_mut().append_pair("url", raw);
+        assert!(matches!(
+            selected_target(&base, raw),
+            Err(CardImageDeliveryError::InvalidSource)
+        ));
+        assert!(matches!(
+            selected_target(&base, wrapped.as_str()),
+            Err(CardImageDeliveryError::InvalidSource)
+        ));
     }
     let insecure = Url::parse("http://chat.example.test/workspace/").unwrap();
     assert!(matches!(

@@ -415,9 +415,11 @@ async fn published_plugin_images_use_only_the_installation_cookie_and_refuse_red
     let other = "/plugins/com.example.reports/image?style=compact";
     let redirect = "/plugins/com.example.reports/redirect";
     let base = format!("https://{}", server.listener.local_addr().unwrap());
+    let mut proxy = reqwest::Url::parse(&format!("{base}/api/v4/image")).unwrap();
+    proxy.query_pairs_mut().append_pair("url", other);
     let post = json!({
         "id": POST, "channel_id": CHANNEL, "update_at": 101, "delete_at": 0,
-        "props": { "attachments": [ {"text": "Sprint"}, {"image_url": format!("{base}{hours}")}, {"image_url": other}, {"image_url": redirect} ] },
+        "props": { "attachments": [ {"text": "Sprint"}, {"image_url": format!("{base}{hours}")}, {"image_url": proxy.as_str()}, {"image_url": redirect} ] },
         "metadata": { "embeds": [{ "type": "message_attachment" }] }
     }).to_string();
     let charts = [
