@@ -1408,30 +1408,32 @@ test("the required email invite receipt error accepts explicit null", () => {
 });
 
 test("email invitation receipts describe address matching and the limits of SMTP confirmation", () => {
-  const description = String(
-    at(contract, [
-      "paths",
-      "/api/v4/teams/{team_id}/invite/email",
-      "post",
-      "responses",
-      "200",
-      "description",
-    ]),
-  );
-  assert.match(description, /receipts in request order/u);
-  assert.match(description, /Mattermost lowercases each submitted address/u);
-  assert.match(
-    description,
-    /Multiple inputs can produce the same receipt email/u,
-  );
-  assert.match(description, /`null` means Mattermost reported no error/u);
-  assert.match(description, /does not confirm SMTP handoff/u);
-  assert.match(description, /unable_to_send_email\.app_error/u);
-  assert.match(description, /unable_to_send_email_with_defaults\.app_error/u);
-  assert.match(
-    description,
-    /Treat delivery for those addresses as unknown and avoid automatic retries/u,
-  );
+  for (const route of ["invite", "invite-guests"]) {
+    const description = String(
+      at(contract, [
+        "paths",
+        `/api/v4/teams/{team_id}/${route}/email`,
+        "post",
+        "responses",
+        "200",
+        "description",
+      ]),
+    );
+    assert.match(description, /receipts in request order/u);
+    assert.match(description, /Mattermost lowercases each submitted address/u);
+    assert.match(
+      description,
+      /Multiple inputs can produce the same receipt email/u,
+    );
+    assert.match(description, /`null` means Mattermost reported no error/u);
+    assert.match(description, /does not confirm SMTP handoff/u);
+    assert.match(description, /unable_to_send_email\.app_error/u);
+    assert.match(description, /unable_to_send_email_with_defaults\.app_error/u);
+    assert.match(
+      description,
+      /Treat delivery for those addresses as unknown and avoid automatic retries/u,
+    );
+  }
 });
 
 test("the email invitation contract declares missing teams, post-delivery errors, and disabled invitations", () => {
