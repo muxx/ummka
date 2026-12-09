@@ -11,7 +11,7 @@ fn only_exact_mount_and_registered_file_representations_are_signed() {
     for suffix in ["", "/preview", "/thumbnail"] {
         let route = format!("/workspace/api/v4/files/{FILE}{suffix}");
         let target = selected_target(&base, &route).unwrap();
-        assert!(matches!(target, Target::Signed(request)
+        assert!(matches!(target, Target::File(request)
             if request.method() == Method::GET && request.url().path() == route));
     }
 
@@ -39,60 +39,133 @@ fn only_exact_mount_and_registered_file_representations_are_signed() {
 }
 
 #[test]
-fn signs_only_the_two_scrumer_chart_routes_on_the_https_installation() {
+fn plugin_image_uses_only_the_https_installation_and_its_plugin_mount() {
     let base = Url::parse(INSTALLATION).unwrap();
-    let chart = format!(
-        "/workspace/plugins/com.mattermost.plugin-scrumer-retailcrm/api/v1/sprint/charts/{FILE}/425/2026-12-09"
-    );
-    for name in ["hours.png", "tasks.png"] {
-        let path = format!("{chart}/{name}");
-        for raw in [path.clone(), format!("https://chat.example.test{path}")] {
+    for path in [
+        "/workspace/plugins/com.mattermost.plugin-scrumer-retailcrm/api/v1/sprint/charts/channel/425/2026-12-09/hours.png",
+        "/workspace/plugins/other-plugin/images/board%20cover?size=small",
+        "/workspace/plugins/other-plugin/images/board/?size=small",
+        "/workspace/plugins/other-plugin/?size=small",
+        "/workspace/plugins/other-plugin?size=small",
+        "/workspace/%70lugins/other-plugin/images/board?size=small",
+        "/%77orkspace/plugins/other-plugin/images/board?size=small",
+        "/workspace/plugins/%6Fther-plugin/images/board?size=small",
+    ] {
+        let url = base.join(path).unwrap();
+        let mut wrapped = proxy_route(&base);
+        wrapped.query_pairs_mut().append_pair("url", url.as_str());
+        let mut relative = proxy_route(&base);
+        relative.query_pairs_mut().append_pair("url", path);
+        for raw in [path, url.as_str(), wrapped.as_str(), relative.as_str()] {
             assert!(
-                matches!(selected_target(&base, &raw), Ok(Target::Signed(request))
-                if request.method() == Method::GET && request.url().path() == path)
+                matches!(selected_target(&base, raw), Ok(Target::Plugin { url: selected, requires_proxy: false }) if selected == url)
             );
         }
     }
-    let hours = format!("{chart}/hours.png");
+
+    let mut path_relative = proxy_route(&base);
+    path_relative
+        .query_pairs_mut()
+        .append_pair("url", "workspace/plugins/other-plugin/board?size=small");
+    let expected = base
+        .join("/workspace/plugins/other-plugin/board?size=small")
+        .unwrap();
+    assert!(
+        matches!(selected_target(&base, path_relative.as_str()), Ok(Target::Plugin { url: selected, requires_proxy: false }) if selected == expected)
+    );
+
+    let escaped_proxy = path_relative
+        .as_str()
+        .replace("/workspace/api/v4/image", "/%77orkspace/api/v4/%69mage");
+    assert!(
+        matches!(selected_target(&base, &escaped_proxy), Ok(Target::Plugin { url: selected, requires_proxy: false }) if selected == expected)
+    );
+    let escaped_mount = Url::parse("https://chat.example.test/%77orkspace/").unwrap();
+    assert!(
+        matches!(selected_target(&escaped_mount, expected.as_str()), Ok(Target::Plugin { url: selected, requires_proxy: false }) if selected == expected)
+    );
+
+    assert!(matches!(
+        selected_target(&base, "workspace/plugins/other-plugin/board?size=small"),
+        Ok(Target::Plugin { url: selected, requires_proxy: true }) if selected == expected
+    ));
+    assert!(matches!(
+        selected_target(&base, "plugins/other-plugin/board"),
+        Err(CardImageDeliveryError::InvalidSource)
+    ));
+
+    let image = "/workspace/plugins/other-plugin/images/chart";
     for raw in [
-        format!("{hours}?extra=1"),
-        format!("{hours}#fragment"),
-        format!("{hours}/"),
-        format!("{chart}/other.png"),
-        hours.replace("425", "bad"),
-        hours.replace("2026-12-09", "2026-12-9"),
-        hours.replace("2026-12-09", "2026-xx-09"),
-        hours.replace(FILE, "other"),
-        hours.replace("plugin-scrumer-retailcrm", "plugin-other"),
-        hours.replace("/workspace/", "/other/"),
+        "/plugins/other-plugin/images/chart",
+        "/workspaces/plugins/other-plugin/images/chart",
+        "/workspace/plugins-other/other-plugin/images/chart",
+        "/workspace/plugins",
+        "/workspace%2fother/plugins/other-plugin",
+        "/workspace/%70lugins%2fother-plugin/board",
+        "/workspace/plugins/other-plugin//",
+        "/workspace/plugins/other-plugin/images/chart//",
+        "/workspace/plugins/other-plugin/images//chart",
+        "/workspace/plugins//images/chart",
+        "/workspace/plugins/nested%2fid/chart",
+        "/workspace/plugins/other-plugin/%252e%252e%252fchart",
+        "/workspace/plugins/other-plugin/%2F..%2fother-route",
+        "/workspace/plugins/other-plugin/%5c..%5cother-route",
+        "/workspace/plugins/other-plugin/..%3b/other-route",
+        "/workspace/plugins/other-plugin/chart#fragment",
+        "/workspace/plugins/other-plugin/chart?%61ccess_token=posted",
+        "https://user@chat.example.test/workspace/plugins/other-plugin/chart",
     ] {
         assert!(
             matches!(
-                selected_target(&base, &raw),
+                selected_target(&base, raw),
                 Err(CardImageDeliveryError::InvalidSource)
             ),
             "{raw}"
         );
     }
+    for raw in [
+        "/workspace/plugins/other-plugin/images/%2e%2e/chart",
+        "https://chat.example.test/workspace/plugins/other-plugin/images/.%2E/chart",
+        "/workspace/plugins/other-plugin/images/../chart",
+        "/workspace/plugins/other-plugin/images/%2e%2e ",
+        "https://chat.example.test/workspace/plugins/other-plugin/images/%2e%2e ",
+    ] {
+        let mut wrapped = proxy_route(&base);
+        wrapped.query_pairs_mut().append_pair("url", raw);
+        assert!(matches!(
+            selected_target(&base, raw),
+            Err(CardImageDeliveryError::InvalidSource)
+        ));
+        assert!(matches!(
+            selected_target(&base, wrapped.as_str()),
+            Err(CardImageDeliveryError::InvalidSource)
+        ));
+    }
+    let mut wrapped = proxy_route(&base);
+    wrapped.query_pairs_mut().append_pair("url", image);
+    let ambiguous_wrapper = wrapped
+        .as_str()
+        .replace("/api/v4/image", "/api/v4/unrelated/%2e%2e/image");
+    assert!(matches!(
+        selected_target(&base, &ambiguous_wrapper),
+        Err(CardImageDeliveryError::InvalidSource)
+    ));
     let insecure = Url::parse("http://chat.example.test/workspace/").unwrap();
     assert!(matches!(
-        selected_target(&insecure, &hours),
+        selected_target(&insecure, image),
         Err(CardImageDeliveryError::InvalidSource)
     ));
-    assert!(matches!(
-        selected_target(&base, &format!("https://other.example.test{hours}")),
-        Ok(Target::External(_))
-    ));
-    let mut wrapped = proxy_route(&base);
-    wrapped
-        .query_pairs_mut()
-        .append_pair("url", base.join(&hours).unwrap().as_str());
-    assert!(matches!(
-        selected_target(&base, wrapped.as_str()),
-        Err(CardImageDeliveryError::InvalidSource)
-    ));
+    for origin in [
+        "https://other.example.test",
+        "https://chat.example.test:444",
+    ] {
+        assert!(matches!(
+            selected_target(&base, &format!("{origin}{image}")),
+            Ok(Target::External(_))
+        ));
+    }
     let mut redirect = HeaderMap::new();
-    redirect.insert(LOCATION, HeaderValue::from_str(&hours).unwrap());
+    redirect.insert(LOCATION, HeaderValue::from_static(image));
     assert!(matches!(
         proxy_location(
             &base,
@@ -155,7 +228,7 @@ fn signed_proxy_location_accepts_only_exact_file_or_https_camo_for_that_source()
     }
     assert!(matches!(
         route(&[format!("/workspace/api/v4/files/{FILE}/preview")]),
-        Ok(Target::Signed(_))
+        Ok(Target::File(_))
     ));
     for invalid in [
         vec![],
