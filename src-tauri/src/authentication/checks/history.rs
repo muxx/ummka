@@ -6,6 +6,8 @@ use crate::sessions::AccountSessions;
 use std::path::Path;
 
 mod originals;
+#[cfg(target_os = "macos")]
+mod reset;
 
 const USER: &str = "Abc01234567890123456789012";
 
@@ -238,6 +240,99 @@ pub(super) async fn check(
         Err(HistoryError::StaleOwner)
     );
     assert!(second.account_ids(&client.base).await?.is_empty());
+    #[cfg(target_os = "macos")]
+    reset::check(client, base, &root)
+        .await
+        .map_err(|error| format!("desktop history reset: {error}"))?;
     originals::check(client, base, &root).await?;
     crate::realtime::checks::posted_delivery(&client.http, &first, base).await
+}
+
+// Run last in the macOS wire fixture: this requests the same process-wide shutdown as Quit.
+#[cfg(target_os = "macos")]
+pub(crate) async fn quit_during_identity(
+    http: &crate::native_http::NativeHttp,
+    base: &str,
+    fixtures: &Path,
+) -> CheckResult {
+    use crate::authentication::browser::{BrowserProvider, BrowserSignIn};
+    use std::os::unix::fs::MetadataExt;
+    let root = fixtures.join("quit-during-identity");
+    std::fs::create_dir(&root)?;
+    vault(&root, "create-keychain")?;
+    let _vault = DisposableVault(&root);
+    let _interaction =
+        security_framework::os::macos::keychain::SecKeychain::disable_user_interaction()?;
+    let client = NativeAuthentication::with_client(&format!("{base}/Login%20Site//Blue"), || {
+        Ok(http.clone())
+    })?;
+    let (mut history, original) = reset::seed(&client, &root).await?;
+    let accounts = sessions(&root);
+    let browser = BrowserSignIn::new(client.clone(), BrowserProvider::GitLab);
+    let callback = "io.github.muxx.ummka.auth://callback?MMAUTHTOKEN=fixture-grant-browser-quitting&MMCSRF=fixture-csrf".to_owned();
+    let browser_accounts = accounts.clone();
+    let pending = tokio::spawn(async move { browser.complete(&browser_accounts, callback).await });
+    let received = reqwest::Request::new(
+        reqwest::Method::GET,
+        format!("{base}/auth-check/browser-identity-received").parse()?,
+    );
+    let response =
+        tokio::time::timeout(std::time::Duration::from_secs(8), http.send(received)).await??;
+    assert!(response.status().is_success());
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let queued = BrowserSignIn::new(client.clone(), BrowserProvider::GitLab)
+        .receive_callback(accounts.clone(), receive);
+    send.send(Ok("io.github.muxx.ummka.auth://callback?MMAUTHTOKEN=fixture-grant-browser-queued&MMCSRF=fixture-csrf".to_owned())).unwrap();
+    let password_client = client.clone();
+    let password = tokio::spawn(async move {
+        password_client
+            .sign_in(&accounts, input("password-quitting"))
+            .await
+    });
+    sign_out::control(&client, base, "late-login", "received").await?;
+    let quitting = tokio::time::Instant::now();
+    let shutdown =
+        tokio::task::spawn_blocking(crate::authentication::history_reset::finish_before_exit);
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(8), pending).await??,
+        Err(SignInError::Authentication(AuthError::Transport(
+            TransportError::SessionUnavailable
+        )))
+    ));
+    // Both HTTP legs complete within their individual timeouts. Together they
+    // span the first deadline, when a single shared timeout used to terminate Quit.
+    tokio::time::sleep_until(quitting + AUTH_REQUEST_TIMEOUT / 2).await;
+    sign_out::control(&client, base, "late-login", "release").await?;
+    sign_out::control(&client, base, "password-quitting", "received").await?;
+    tokio::time::sleep_until(quitting + AUTH_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+    assert!(!shutdown.is_finished(), "Quit abandoned the pending logout");
+    sign_out::control(&client, base, "password-quitting", "release").await?;
+    assert!(matches!(
+        password.await?,
+        Err(SignInError::Authentication(AuthError::Transport(
+            TransportError::SessionUnavailable
+        )))
+    ));
+    assert!(
+        !shutdown.is_finished(),
+        "Quit abandoned a delivered callback"
+    );
+    assert!(matches!(
+        queued.await,
+        Err(
+            crate::authentication::system_browser::SystemSignInError::SignIn(
+                SignInError::Authentication(AuthError::Transport(
+                    TransportError::SessionUnavailable
+                ))
+            )
+        )
+    ));
+    tokio::time::timeout(Duration::from_secs(8), shutdown).await??;
+    assert_eq!(
+        history.read_draft(USER, None)?.message,
+        "only on this computer"
+    );
+    assert_eq!(original.metadata()?.nlink(), 1);
+    assert!(sessions(&root).account_ids(&client.base).await?.is_empty());
+    Ok(())
 }

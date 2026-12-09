@@ -1,0 +1,8 @@
+{
+  "identifier": "desktop-history-reset",
+  "description": "Resolve a pending local history decision in its original sign-in window.",
+  "platforms": ["linux", "macOS"],
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-resolve-history-reset"]
+}

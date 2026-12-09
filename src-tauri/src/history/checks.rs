@@ -146,6 +146,30 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn observing_a_generation_preserves_the_existing_database_format() {
+        let root = tempdir().unwrap();
+        let base = "https://chat.example.test/reset";
+        let alice = account(base, ALICE);
+        let mut old = HistoryDatabase::open_with(root.path(), base, &MIGRATIONS[..1]).unwrap();
+        let generation = old.restore(&alice).unwrap().generation;
+        drop(old);
+        assert_eq!(
+            HistoryDatabase::stored_generation(root.path(), &alice),
+            Ok(Some(generation))
+        );
+        assert_eq!(
+            HistoryDatabase::stored_generation(root.path(), &account(base, BOB)),
+            Err(HistoryError::OwnerConflict)
+        );
+        let path = root.path().join("history").join(filename(base));
+        assert_eq!(
+            crate::history::schema::version(&Connection::open(path).unwrap()).unwrap(),
+            1
+        );
+    }
+
     #[test]
     fn forgets_only_the_departed_channel_across_open_copies() {
         let root = tempdir().unwrap();

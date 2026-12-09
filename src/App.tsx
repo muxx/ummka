@@ -97,7 +97,13 @@ export function App({ language }: { language: EntryLanguage }) {
   const recheckPrepared = useCallback(() => {
     setEntry((current) =>
       current === entry
-        ? { ...current, attempt: current.attempt + 1 }
+        ? {
+            attempt: current.attempt + 1,
+            signedIn: current.signedIn && {
+              ...current.signedIn,
+              restored: undefined,
+            },
+          }
         : current,
     );
   }, [entry]);
@@ -146,12 +152,20 @@ function EntryRoute({
   useEffect(() => {
     let active = true;
     let preparation: ReturnType<typeof prepareAccountConnection> | undefined;
-    getDeviceLaunchContext((serverUrl, installations) => {
+    const selected = (serverUrl: string | null, installations: string[]) => {
       if (active) {
         accounts?.reconcile(installations, serverUrl);
         setPreparingServer(serverUrl);
       }
-    }).then(
+    };
+    // Continue already read and matched this exact account. Consume the same result
+    // so a later device selection cannot substitute a different workspace.
+    const restored = signedIn?.restored;
+    if (restored) selected(restored.serverUrl, restored.installations);
+    (restored
+      ? Promise.resolve(restored)
+      : getDeviceLaunchContext(selected)
+    ).then(
       (result) => {
         if (!active) return;
         if (result.status === "ready") {
@@ -176,7 +190,7 @@ function EntryRoute({
       active = false;
       preparation?.discard();
     };
-  }, [accounts]);
+  }, [accounts, signedIn]);
   useEffect(() => {
     if (!inbox.ready || prepared?.routed) return;
     const launch = prepared?.launch;

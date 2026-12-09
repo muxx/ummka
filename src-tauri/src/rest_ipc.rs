@@ -271,6 +271,8 @@ pub(crate) fn clear_connections<R: Runtime>(webview: &Webview<R>) {
             connection.close();
         } else {
             let _ = resources.take::<PendingAccountOpen>(id);
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            crate::authentication::history_reset::clear(&mut resources, id);
         }
     }
 }

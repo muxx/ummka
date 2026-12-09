@@ -7,7 +7,7 @@ export async function handleAuth(
   request: IncomingMessage,
   response: ServerResponse,
   visits: string[],
-  beforeLogout: (name: string) => Promise<void>,
+  waitForGate: (name: string) => Promise<void>,
 ) {
   assert.equal(request.headers.cookie, undefined);
   if (request.url === `${authPrefix}me`) {
@@ -26,6 +26,13 @@ export async function handleAuth(
           "history-a",
           "form-mfa",
           "browser-ten",
+          "reset-cancel",
+          "reset-confirm",
+          "reset-locked",
+          "reset-expired",
+          "reset-stale",
+          "reset-stale-unconfirmed",
+          "reset-stale-expired",
           "browser-expired",
           "browser-invalid",
           "browser-not-saved",
@@ -33,7 +40,14 @@ export async function handleAuth(
         ].some((name) => auth === `Bearer fixture-grant-${name}`),
     );
     visits.push(`me-${auth.slice("Bearer fixture-grant-".length)}`);
-    if (auth === "Bearer fixture-grant-browser-expired") {
+    if (auth === "Bearer fixture-grant-reset-locked")
+      await waitForGate("lock-during-verification");
+    if (
+      auth === "Bearer fixture-grant-browser-expired" ||
+      (auth === "Bearer fixture-grant-reset-expired" &&
+        visits.includes("expire-waiting-reset")) ||
+      auth === "Bearer fixture-grant-reset-stale-expired"
+    ) {
       response.writeHead(401, { "Content-Type": "application/json" }).end(
         JSON.stringify({
           id: "sign_in.expired",
@@ -49,6 +63,11 @@ export async function handleAuth(
     }
     response.end(
       JSON.stringify({
+        ...(auth === "Bearer fixture-grant-reset-stale" && {
+          username: visits.includes("me-reset-confirm")
+            ? "renamed"
+            : "original",
+        }),
         id:
           auth === "Bearer fixture-grant-peer-admitted"
             ? "b".repeat(26)
@@ -70,7 +89,7 @@ export async function handleAuth(
     assert.equal(bytes.length, 0);
     const name = auth.slice("Bearer fixture-grant-".length);
     visits.push(`logout-${name}`);
-    await beforeLogout(name);
+    await waitForGate(name);
     if (["no-reply", "out-lost", "peer-lost"].includes(name)) {
       request.socket.destroy();
     } else if (
@@ -79,6 +98,7 @@ export async function handleAuth(
         "refused",
         "out-refused",
         "history-unconfirmed",
+        "reset-stale-unconfirmed",
       ].includes(name)
     ) {
       response
@@ -129,6 +149,7 @@ export async function handleAuth(
       ldap_only: "true",
     });
   visits.push(`login-${name}`);
+  if (name === "password-quitting") await waitForGate("late-login");
   if (name === "redirect") {
     response.writeHead(302, { Location: "/destination" }).end();
   } else if (name === "mfa" || name === "foreign-header") {
@@ -168,7 +189,7 @@ export async function handleAuth(
   }
 }
 
-export function checkAuthVisits(visits: string[]) {
+export function checkAuthVisits(visits: string[], android: boolean) {
   assert.deepEqual(visits, [
     "login-ordinary",
     "logout-ordinary",
@@ -261,5 +282,34 @@ export function checkAuthVisits(visits: string[]) {
     "logout-history-unreadable",
     "login-history-final",
     "logout-history-final",
+    ...(android
+      ? []
+      : [
+          "me-reset-cancel",
+          "logout-reset-cancel",
+          "login-reset-locked",
+          "me-reset-locked",
+          "logout-reset-locked",
+          "login-reset-expired",
+          "expire-waiting-reset",
+          "me-reset-expired",
+          "logout-reset-expired",
+          "login-reset-stale-expired",
+          "me-reset-stale",
+          "me-reset-stale-unconfirmed",
+          "me-reset-confirm",
+          "me-reset-confirm",
+          "me-reset-stale",
+          "logout-reset-stale",
+          "me-reset-stale-unconfirmed",
+          "logout-reset-stale-unconfirmed",
+          "me-reset-stale-expired",
+          "logout-reset-stale-expired",
+          "me-browser-quitting",
+          "login-password-quitting",
+          "logout-browser-quitting",
+          "logout-password-quitting",
+          "logout-browser-queued",
+        ]),
   ]);
 }

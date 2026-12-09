@@ -138,6 +138,69 @@ switch (ARGV[1]) {
     control(Atspi.Role.PUSH_BUTTON, "Local team");
     break;
   }
+  case "submit-before-close":
+    enter(
+      Atspi.Role.PASSWORD_TEXT,
+      "Password",
+      GLib.getenv("PREVIEW_PASSWORD"),
+    );
+    break;
+  case "history-handoff-close":
+  case "history-reset-close":
+  case "history-reset": {
+    const method = control(Atspi.Role.PUSH_BUTTON, "Email or username");
+    if (!method.do_action(0)) throw new Error("Cannot reopen password sign-in");
+    enter(Atspi.Role.TEXT, "Email or username", "preview");
+    if (ARGV[1] === "history-handoff-close") {
+      control(Atspi.Role.PASSWORD_TEXT, "Password");
+      break;
+    }
+    const submit = () =>
+      enter(
+        Atspi.Role.PASSWORD_TEXT,
+        "Password",
+        GLib.getenv("PREVIEW_PASSWORD"),
+      );
+    submit();
+    control(Atspi.Role.PUSH_BUTTON, "Delete and sign in");
+    const cancel = control(Atspi.Role.PUSH_BUTTON, "Cancel");
+    if (!cancel.get_state_set().contains(Atspi.StateType.FOCUSED))
+      throw new Error("Cancel did not receive focus on the reset screen");
+    if (ARGV[1] === "history-reset-close") break;
+    Gio.Subprocess.new(
+      ["xdotool", "key", "Escape"],
+      Gio.SubprocessFlags.NONE,
+    ).wait_check(null);
+    const field = control(Atspi.Role.TEXT, "Email or username");
+    if (Atspi.Text.prototype.get_text.call(field, 0, -1) !== "preview")
+      throw new Error("Reset cancellation lost the login");
+    const password = control(Atspi.Role.PASSWORD_TEXT, "Password");
+    if (Atspi.Text.prototype.get_text.call(password, 0, -1) !== "")
+      throw new Error("Reset cancellation retained the password");
+    submit();
+    const confirm = control(Atspi.Role.PUSH_BUTTON, "Delete and sign in");
+    const successfulLogins = () => {
+      const [, log] = GLib.file_get_contents("/gate/logins.log");
+      return new TextDecoder()
+        .decode(log)
+        .split("\n")
+        .filter((status) => status === "200").length;
+    };
+    const issued = successfulLogins();
+    if (!issued || !confirm.do_action(0))
+      throw new Error("Cannot confirm reset");
+    waitFor(
+      (node) =>
+        (node.get_role() === Atspi.Role.PUSH_BUTTON &&
+          node.get_name() === "Preview") ||
+        (node.get_role() === Atspi.Role.LANDMARK &&
+          node.get_name() === "Town Square"),
+      "the authenticated account after reset",
+    );
+    if (successfulLogins() !== issued)
+      throw new Error("Reset requested another server login");
+    break;
+  }
   case "saved-teams":
     control(Atspi.Role.PUSH_BUTTON, "Preview");
     control(Atspi.Role.PUSH_BUTTON, "Local team");

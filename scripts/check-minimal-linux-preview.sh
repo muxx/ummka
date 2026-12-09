@@ -78,7 +78,7 @@ docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tm
     -v "$PWD/scripts/check-linux-entry-form.js:/tmp/check-entry.js:ro" ubuntu:24.04 sleep infinity >/dev/null
 docker exec "$desktop" sh -ec '
     apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb libglib2.0-bin openbox x11-utils sqlite3 xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
     update-ca-certificates
 '
 docker network connect "${project}_default" "$desktop"
@@ -98,13 +98,58 @@ printf %s preview-keyring | gnome-keyring-daemon --unlock --control-directory="$
 gnome-keyring-daemon --start --components=secrets --control-directory="$XDG_RUNTIME_DIR/keyring"
 if [ "$PREVIEW_STAGES" = external-links ]; then exec sh /tmp/check-links.sh; fi
 for stage in $PREVIEW_STAGES; do
+    if [ "$stage" = history-reset-close ]; then
+        openbox --sm-disable >/tmp/close-wm.log 2>&1 &
+        wm=$!
+        timeout 15 sh -c 'until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id #"; do sleep .1; done'
+        # Seed the only disposable profile with a local-only draft while the app is closed.
+        set -- "${XDG_DATA_HOME:-$HOME/.local/share}"/*/history/*.sqlite
+        test "$#" -eq 1
+        test -f "$1"
+        db=$1
+        sqlite3 "$db" "PRAGMA foreign_keys=ON; INSERT INTO composer_draft(channel_id,root_id,message,revision) VALUES ('abcdefghijklmnopqrstuvwxyz','','keep when closing',lower(hex(randomblob(16))));"
+        secret-tool clear xdg:schema io.github.muxx.ummka.Session installation https://lan:8065
+    fi
+    echo "Checking installed preview: $stage"
     xdotool getdisplaygeometry
     /usr/bin/ummka &
     pid=$!
     trap 'kill "$pid" 2>/dev/null || true' EXIT
     timeout 240 gjs /tmp/check-entry.js "$pid" "$stage"
-    kill "$pid"
-    wait "$pid" || test "$?" -eq 143
+    if [ "$stage" = history-reset-close ] || [ "$stage" = history-handoff-close ]; then
+        if [ "$stage" = history-handoff-close ]; then
+            # Hold the profile writer only after the form has opened.
+            exec 9>"${db%/history/*}/session-writes.lock"
+            flock -x 9
+            issued=$(grep -cx 200 /gate/logins.log)
+            timeout 30 gjs /tmp/check-entry.js "$pid" submit-before-close
+            timeout 20 sh -c 'until [ "$(grep -cx 200 /gate/logins.log)" -gt "$1" ]; do sleep .1; done' sh "$issued"
+        fi
+        previous=$(grep -c '^POST 200 .* OK$' /gate/logouts.log 2>/dev/null || true)
+        # Prime the delay only for the first close. Count a completed POST for each close.
+        if [ "$stage" = history-reset-close ]; then
+            curl -sS -o /dev/null https://lan:8065/api/v4/users/logout
+        fi
+        window=$(xdotool getactivewindow)
+        test "$(xdotool getwindowpid "$window")" = "$pid"
+        xdotool key alt+F4
+        # The writer stays locked until both process exit and confirmed revocation.
+        timeout 40 tail --pid="$pid" -f /dev/null
+        wait "$pid"
+        cat /gate/logouts.log
+        test "$(grep -c '^POST 200 .* OK$' /gate/logouts.log)" -eq "$((${previous:-0} + 1))"
+        grep -qx 'POST 200 DELAYED OK' /gate/logouts.log
+        test "$(sqlite3 -readonly "$db" "SELECT count(*) FROM composer_draft WHERE message='keep when closing'")" -eq 1
+        if [ "$stage" = history-handoff-close ]; then
+            flock -u 9
+            exec 9>&-
+            kill "$wm"
+            wait "$wm" || true
+        fi
+    else
+        kill "$pid"
+        wait "$pid" || test "$?" -eq 143
+    fi
     trap - EXIT
 done
 SESSION
@@ -117,6 +162,6 @@ docker network disconnect "${project}_default" "$desktop"
 run_stages saved-teams
 docker network connect "${project}_default" "$desktop"
 docker network connect bridge "$desktop"
-run_stages choose-team restore
+run_stages choose-team restore history-reset-close history-handoff-close history-reset
 echo 'The installed package read teams over the LAN, restored them offline, and reopened Town Square.'
 run_stages external-links

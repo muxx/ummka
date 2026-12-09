@@ -35,8 +35,18 @@ test -s /usr/share/icons/hicolor/128x128/apps/ummka.png
 openbox --sm-disable >"$fixture/openbox.log" 2>&1 &
 wm_pid=$!
 timeout 15 sh -c 'until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id #"; do sleep .1; done'
+# xdotool --sync exits on BadWindow if a window disappears during its tree walk.
+# Repeat complete snapshots, accepting only a successful scan with a visible match.
+visible_windows() {
+    timeout 30 sh -s -- "$@" <<'WAIT'
+until matches=$(xdotool search --onlyvisible --all "$@" --name '^Ummka$') && [ -n "$matches" ]; do
+    sleep .1
+done
+printf '%s\n' "$matches"
+WAIT
+}
 gio launch "$launcher"
-window=$(timeout 30 xdotool search --sync --onlyvisible --name '^Ummka$' | head -n 1)
+window=$(visible_windows | head -n 1)
 test -n "$window"
 main_pid=$(xdotool getwindowpid "$window")
 test "$(readlink "/proc/$main_pid/exe")" = /usr/bin/ummka
@@ -51,7 +61,7 @@ until [ "$(xdotool getactivewindow 2>/dev/null)" = "$1" ]; do sleep .1; done
 WAIT
 }
 wait_active "$window"
-test "$(xdotool search --onlyvisible --name '^Ummka$')" = "$window"
+test "$(visible_windows)" = "$window"
 
 # With the other profile in front, each launcher must reactivate only its own window.
 mkdir "$fixture/other"
@@ -70,7 +80,7 @@ else
     wait "$contender_pid"
 fi
 contender_pid=
-peer=$(timeout 30 xdotool search --sync --onlyvisible --all --pid "$peer_pid" --name '^Ummka$' | head -n 1)
+peer=$(visible_windows --pid "$peer_pid" | head -n 1)
 test -n "$peer"
 test "$peer" != "$window"
 timeout 15 xdotool windowactivate --sync "$peer"
@@ -82,7 +92,7 @@ gio launch "$launcher"
 wait_active "$window"
 XDG_DATA_HOME="$fixture/other" timeout 20 /usr/bin/ummka
 wait_active "$peer"
-test "$(xdotool search --onlyvisible --name '^Ummka$' | wc -l)" -eq 2
+test "$(visible_windows | wc -l)" -eq 2
 echo "Both profile launchers restored their original windows."
 
 # Preserve an ordinary launch when the previous owner exits during the handoff.
@@ -97,7 +107,7 @@ until grep -qx ready "$1"; do sleep .1; done
 WAIT
 XDG_DATA_HOME="$closing" /usr/bin/ummka &
 contender_pid=$!
-restored=$(timeout 30 xdotool search --sync --onlyvisible --all --pid "$contender_pid" --name '^Ummka$' | head -n 1)
+restored=$(visible_windows --pid "$contender_pid" | head -n 1)
 test -n "$restored"
 wait "$closing_pid"
 closing_pid=
@@ -107,6 +117,6 @@ echo "The launcher took over when its previous owner exited."
 # Opening the first window did not require a live session bus before profile activation.
 DBUS_SESSION_BUS_ADDRESS="unix:path=$fixture/missing-bus" XDG_DATA_HOME="$fixture/standalone" /usr/bin/ummka &
 standalone_pid=$!
-standalone=$(timeout 30 xdotool search --sync --onlyvisible --all --pid "$standalone_pid" --name '^Ummka$' | head -n 1)
+standalone=$(visible_windows --pid "$standalone_pid" | head -n 1)
 test -n "$standalone"
 echo "The first window opened with the session bus unavailable."

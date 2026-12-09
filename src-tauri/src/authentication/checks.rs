@@ -5,6 +5,8 @@ use crate::rest::RestConnection;
 mod browser;
 #[cfg(any(target_os = "android", target_os = "macos"))]
 mod history;
+#[cfg(target_os = "macos")]
+pub(crate) use history::quit_during_identity;
 mod password_form;
 mod persistence;
 mod sign_out;
