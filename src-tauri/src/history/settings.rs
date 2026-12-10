@@ -5,6 +5,25 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDisplayLanguage {
+    locale: String,
+    profile_updated_at: i64,
+}
+
+const READ_DISPLAY_LANGUAGE: &str =
+    "SELECT locale,profile_updated_at FROM account_display_language WHERE owner=1";
+
+impl SavedDisplayLanguage {
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            locale: row.get(0)?,
+            profile_updated_at: row.get(1)?,
+        })
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum NameFormat {
@@ -121,8 +140,19 @@ fn deserialize_present_bool<'de, D: Deserializer<'de>>(
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum DisplayLanguage {
+    En,
+    Ru,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServerPolicy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    available_display_languages: Option<Vec<DisplayLanguage>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_display_language: Option<DisplayLanguage>,
     #[serde(default)]
     scheduled_posts_enabled: bool,
     #[serde(default)]
@@ -219,6 +249,40 @@ impl AccountHistory {
             settings.conversation_visibility =
                 visibility::read_visibility(tx, settings.preferences.as_mut())?;
             Ok(settings)
+        })
+    }
+
+    pub fn read_account_display_language(
+        &mut self,
+    ) -> Result<Option<SavedDisplayLanguage>, HistoryError> {
+        self.read(|tx| {
+            tx.query_row(READ_DISPLAY_LANGUAGE, [], SavedDisplayLanguage::read)
+                .optional()
+        })
+    }
+
+    pub fn store_account_display_language(
+        &mut self,
+        locale: &str,
+        profile_updated_at: i64,
+    ) -> Result<SavedDisplayLanguage, HistoryError> {
+        let valid_locale = locale.is_empty()
+            || (locale.len() <= 35
+                && locale.starts_with(|c: char| c.is_ascii_alphabetic())
+                && locale
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')));
+        if !valid_locale || profile_updated_at <= 0 {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO account_display_language(owner,locale,profile_updated_at) VALUES(1,?1,?2)
+                ON CONFLICT(owner) DO UPDATE SET locale=excluded.locale,profile_updated_at=excluded.profile_updated_at
+                WHERE excluded.profile_updated_at>=account_display_language.profile_updated_at",
+                params![locale, profile_updated_at],
+            )?;
+            tx.query_row(READ_DISPLAY_LANGUAGE, [], SavedDisplayLanguage::read)
         })
     }
 

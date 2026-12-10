@@ -1,8 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { targetPlatform } from "./build-platform";
 import { ChannelsWorkspace } from "./channels/ChannelsWorkspace";
 import { PublishedLinkNavigation } from "./channels/PublishedPostLink";
 import { AccountTeamWindow } from "./entry/AccountTeamWindow";
+import {
+  type AccountDisplayLanguages,
+  createAccountDisplayLanguages,
+} from "./entry/account-display-language.ts";
 import { EntryWindow } from "./entry/EntryWindow";
 import { type EntryLanguage, entryText } from "./entry/language";
 import { ServerSignIn } from "./entry/ServerSignIn";
@@ -59,7 +69,12 @@ function prepareAccountConnection(
   };
 }
 
-export function App({ language }: { language: EntryLanguage }) {
+export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
+  const [accountLanguage, setAccountLanguage] = useState<EntryLanguage>();
+  const language = accountLanguage ?? deviceLanguage;
+  useLayoutEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
   const [notifications] = useState(() =>
     targetPlatform === "darwin"
       ? desktopNotifications(language, macNotificationCenter)
@@ -87,6 +102,8 @@ export function App({ language }: { language: EntryLanguage }) {
     };
   }, [notifications]);
   const [threadReads] = useState(createThreadReadCoordination);
+  const [displayLanguages] = useState(createAccountDisplayLanguages);
+  useEffect(() => () => displayLanguages.close(), [displayLanguages]);
   const [entry, setEntry] = useState<{
     attempt: number;
     signedIn?: SignedInPresentation;
@@ -115,11 +132,13 @@ export function App({ language }: { language: EntryLanguage }) {
         registerReading={notifications?.registerReading}
         key={entry.attempt}
         language={language}
+        onDisplayLanguageChanged={setAccountLanguage}
         reopen={reopen}
         recheckPrepared={recheckPrepared}
         inbox={inbox}
         signedIn={entry.signedIn}
         threadReads={threadReads}
+        displayLanguages={displayLanguages}
       />
     </AppUpdates>
   );
@@ -128,20 +147,24 @@ function EntryRoute({
   accounts,
   registerReading,
   language,
+  onDisplayLanguageChanged,
   reopen,
   recheckPrepared,
   inbox,
   signedIn,
   threadReads,
+  displayLanguages,
 }: {
   accounts: AccountConnections | null;
   registerReading?: RegisterNotificationReading;
   language: EntryLanguage;
+  onDisplayLanguageChanged: (locale: EntryLanguage | undefined) => void;
   reopen: (signedIn?: SignedInPresentation) => void;
   recheckPrepared: () => void;
   inbox: ReturnType<typeof useSystemPermalink>;
   signedIn?: SignedInPresentation;
   threadReads: ThreadReadCoordination;
+  displayLanguages: AccountDisplayLanguages;
 }) {
   const [requestAtStart] = useState(inbox.request);
   const [preparingServer, setPreparingServer] = useState<string | null>();
@@ -178,7 +201,11 @@ function EntryRoute({
             launch: { ...result, claimConnection: preparation.claim },
             routed: false,
           });
-        } else setPrepared({ launch: result, routed: false });
+        } else {
+          if (result.status === "sign_in_required")
+            displayLanguages.retire(result.serverUrl);
+          setPrepared({ launch: result, routed: false });
+        }
       },
       (error) => {
         if (active) {
@@ -190,7 +217,7 @@ function EntryRoute({
       active = false;
       preparation?.discard();
     };
-  }, [accounts, signedIn]);
+  }, [accounts, displayLanguages, signedIn]);
   useEffect(() => {
     if (!inbox.ready || prepared?.routed) return;
     const launch = prepared?.launch;
@@ -341,8 +368,11 @@ function EntryRoute({
             registerReading={registerReading}
             claimPreparedConnection={launch.claimConnection}
             language={language}
+            onDisplayLanguageChanged={onDisplayLanguageChanged}
             threadReads={threadReads}
+            displayLanguages={displayLanguages}
             onSessionEnded={(connection) => {
+              displayLanguages.retire(launch.serverUrl, launch.userId);
               if (connection)
                 accounts?.retire(launch.serverUrl, connection.rid);
               reopen();

@@ -1,7 +1,13 @@
-import { useId } from "react";
+import { useContext, useId } from "react";
 import { usesCommandKey } from "../build-platform";
 import { WindowSelect } from "../controls/WindowSelect";
-import type { EntryLanguage } from "../entry/language";
+import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
+import {
+  accountLanguageLabel,
+  accountLanguageName,
+  type EntryLanguage,
+  isEntryLanguage,
+} from "../entry/language";
 import {
   type AccountDisplaySetting,
   matchesAccountDisplaySetting,
@@ -22,6 +28,7 @@ export const accountPreferenceNames = {
     quickReactions: "Недавние реакции при наведении",
     clickToReply: "Открывать тред щелчком по сообщению",
     renderEmoticons: "Заменять :) на эмодзи",
+    accountLocale: accountLanguageLabel.ru,
   },
   en: {
     clock: "Time",
@@ -33,6 +40,7 @@ export const accountPreferenceNames = {
     quickReactions: "Recent reactions on hover",
     clickToReply: "Open threads by clicking a message",
     renderEmoticons: "Render emoticons as emojis",
+    accountLocale: accountLanguageLabel.en,
   },
 };
 
@@ -60,6 +68,7 @@ export function AccountPreferenceSettings({
   failed: (key: string, title: string) => void;
 }) {
   const ru = language === "ru";
+  const accountLanguage = useContext(AccountDisplayLanguage);
   const offlineId = useId();
   const label = (r: string, e: string) => (ru ? r : e);
   const names = accountPreferenceNames[language];
@@ -300,6 +309,87 @@ export function AccountPreferenceSettings({
         ],
         (value) => ({ kind: "clock", value: value === "24" }),
       )}
+      {accountLanguage && (
+        <AccountLanguageSelect
+          preference={accountLanguage}
+          language={language}
+          offlineId={reason && offlineId}
+        />
+      )}
     </div>
+  );
+}
+
+function AccountLanguageSelect({
+  preference,
+  language,
+  offlineId,
+}: {
+  preference: NonNullable<React.ContextType<typeof AccountDisplayLanguage>>;
+  language: EntryLanguage;
+  offlineId?: string;
+}) {
+  const { locale, availableLanguages, canChange, change, changing } =
+    preference;
+  const title = accountPreferenceNames[language].accountLocale;
+  const ru = language === "ru";
+  const options = [
+    { value: "ru" as const, label: "Русский" },
+    { value: "en" as const, label: "English" },
+  ].filter(
+    ({ value }) => !availableLanguages || availableLanguages.includes(value),
+  );
+  const current = locale || language;
+  const unavailable = !options.some(({ value }) => value === current);
+  const unsupported = Boolean(locale) && !isEntryLanguage(current);
+  const serverRestricted = Boolean(locale) && unavailable && !unsupported;
+  const unavailableLabel = unsupported
+    ? " (not supported)"
+    : serverRestricted
+      ? " (unavailable on this server)"
+      : "";
+  const hint = [];
+  if (unsupported)
+    hint.push(
+      "Ummka is using English for the interface and dates because this account language isn’t supported.",
+    );
+  if (serverRestricted)
+    hint.push(
+      "Ummka is using English for the interface and dates because this account language isn’t available on this server.",
+    );
+  if (options.length === 0)
+    hint.push(
+      ru
+        ? "На этом сервере нет языков, которые поддерживает Умка."
+        : "No languages supported by Ummka are available on this server.",
+    );
+  return (
+    <WindowSelect
+      label={title}
+      value={current}
+      options={[
+        ...(unavailable
+          ? [
+              {
+                value: current,
+                label: accountLanguageName(current) + unavailableLabel,
+                disabledReason: !locale
+                  ? ru
+                    ? "Текущий язык интерфейса"
+                    : "Current interface language"
+                  : "Current Mattermost account language",
+              },
+            ]
+          : []),
+        ...options,
+      ]}
+      hint={hint.join(" ") || (ru ? "Интерфейс и даты" : "Interface and dates")}
+      disabled={!canChange || changing || options.length === 0}
+      describedBy={offlineId}
+      commitUnchanged={!locale}
+      onChange={(value) => {
+        if (isEntryLanguage(value)) void change(value);
+      }}
+    />
   );
 }

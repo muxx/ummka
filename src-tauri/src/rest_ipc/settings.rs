@@ -1,6 +1,8 @@
 use super::{exchange::ExchangeError, session};
 use crate::{
-    history::{AccountHistory, HistoryError, ServerPolicyLoad, WorkspaceSettings},
+    history::{
+        AccountHistory, HistoryError, SavedDisplayLanguage, ServerPolicyLoad, WorkspaceSettings,
+    },
     realtime::{ClientEventAddress, EventRoute},
     sessions::AccountSessions,
 };
@@ -22,6 +24,33 @@ pub(crate) async fn read_workspace_settings<R: Runtime>(
             &webview.state::<AccountSessions>(),
             AccountHistory::read_workspace_settings,
         )
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn read_account_display_language<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+) -> Result<Option<SavedDisplayLanguage>, ExchangeError> {
+    session(&webview, rid)?
+        .with_history(
+            &webview.state::<AccountSessions>(),
+            AccountHistory::read_account_display_language,
+        )
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn store_account_display_language<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    locale: String,
+    profile_updated_at: i64,
+) -> Result<SavedDisplayLanguage, ExchangeError> {
+    session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |history| {
+            history.store_account_display_language(&locale, profile_updated_at)
+        })
         .await
 }
 

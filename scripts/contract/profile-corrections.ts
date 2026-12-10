@@ -149,6 +149,7 @@ export function correctOwnProfilePatch(
     !ownProfileFields.every(
       (name) => object(fields[name], name).type === "string",
     ) ||
+    object(fields.locale, "locale").type !== "string" ||
     !Array.isArray(parameters) ||
     parameters.length !== 1 ||
     object(parameters[0], "PatchUser parameter").name !== "user_id"
@@ -171,6 +172,7 @@ export function correctOwnProfilePatch(
               ...Object.fromEntries(
                 ownProfileFields.map((name) => [name, fields[name]]),
               ),
+              locale: { type: "string", enum: ["ru", "en"] },
               notify_props: {
                 type: "object",
                 additionalProperties: { type: "string" },

@@ -1,5 +1,7 @@
 import {
+  type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -11,7 +13,9 @@ import {
   FeedbackNotice,
   useFeedbackDeferral,
 } from "../controls/FeedbackNotice.tsx";
-import { watchDialogs } from "../controls/open-dialog.ts";
+import { openDialog, watchDialogs } from "../controls/open-dialog.ts";
+import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
+import { accountLanguageLabel, type EntryLanguage } from "../entry/language.ts";
 
 export const workspaceFeedbackDuration = 2600;
 
@@ -20,6 +24,7 @@ type FeedbackOptions = {
   tone: "error" | "success" | "info";
   announcementOnly?: boolean;
   scope?: "account";
+  key?: string;
   route?: string;
 };
 
@@ -35,6 +40,7 @@ type FeedbackMessage = {
   sequence: number;
   options: FeedbackOptions;
   shown: boolean;
+  shownInline?: boolean;
 };
 
 type FeedbackState = {
@@ -56,6 +62,10 @@ function createAccountNotice(lifetime?: AbortSignal) {
     publish,
     expire(value: FeedbackMessage) {
       if (value === current) publish({ ...value, shown: false });
+    },
+    markInline(value: FeedbackMessage) {
+      if (value === current && !value.shownInline)
+        publish({ ...value, shownInline: true });
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -82,6 +92,7 @@ function noticeFor(account: FeedbackOwner["account"]) {
 let nextSequence = 0;
 
 const ignoreDialogs = () => () => {};
+const emptyNotice = () => null;
 const hasDialog = () => Boolean(document.querySelector("dialog[open]"));
 
 function useExpiry(
@@ -98,15 +109,50 @@ function useExpiry(
   }, [message, expire]);
 }
 
+export function useInlineAccountFeedback(
+  account: FeedbackOwner["account"] | null,
+  key: string,
+  dialog: RefObject<HTMLDialogElement | null>,
+) {
+  const shared = useMemo(() => account && noticeFor(account), [account]);
+  const current = useSyncExternalStore(
+    shared?.subscribe ?? ignoreDialogs,
+    shared?.get ?? emptyNotice,
+  );
+  const pending =
+    current?.shown && current.options.key === key ? current : null;
+  const active = useSyncExternalStore(
+    pending ? watchDialogs : ignoreDialogs,
+    pending ? openDialog : emptyNotice,
+  );
+  const message = active !== null && active === dialog.current ? pending : null;
+  useLayoutEffect(() => {
+    if (message) shared?.markInline(message);
+  }, [message, shared]);
+  useLayoutEffect(
+    () => () => {
+      const last = shared?.get();
+      if (last?.shownInline && last.options.key === key) shared?.expire(last);
+    },
+    [shared, key],
+  );
+  useExpiry(message, shared?.expire ?? emptyNotice);
+  return message;
+}
+
 export function useWorkspaceFeedback(
   account: FeedbackOwner["account"],
   teamId: string,
   hidden = false,
+  language?: EntryLanguage,
 ) {
+  const { result: languageResult, takeResult } =
+    useContext(AccountDisplayLanguage) ?? {};
   const owner = useMemo(() => ({ account, teamId }), [account, teamId]);
   const active = useRef<typeof owner | null>(null);
   const shared = useMemo(() => noticeFor(account), [account]);
-  const accountNotice = useSyncExternalStore(shared.subscribe, shared.get);
+  const storedNotice = useSyncExternalStore(shared.subscribe, shared.get);
+  const accountNotice = storedNotice?.shownInline ? null : storedNotice;
   const activeRoutes = useRef<readonly string[]>([]);
   const [state, setState] = useState(emptyFeedback);
   const notice = state.notice?.owner === owner ? state.notice : null;
@@ -192,6 +238,25 @@ export function useWorkspaceFeedback(
     },
     [owner, shared],
   );
+  useEffect(() => {
+    if (!languageResult || !language || account.lifetime?.aborted) return;
+    const result = takeResult?.();
+    if (!result) return;
+    const display = result.confirmed ? result.locale : language;
+    const name = accountLanguageLabel[display];
+    const message = result.confirmed
+      ? display === "ru"
+        ? `Сохранена настройка «${name}».`
+        : `Saved “${name}”.`
+      : display === "ru"
+        ? `Не удалось сохранить «${name}».`
+        : `Couldn’t save “${name}”.`;
+    report(message, {
+      key: "accountLocale",
+      scope: "account",
+      tone: result.confirmed ? "success" : "error",
+    });
+  }, [account, language, languageResult, report, takeResult]);
   const setActiveRoutes = useCallback((routes: readonly string[]) => {
     activeRoutes.current = routes;
     const keepActive = (current: FeedbackMessage | null) =>

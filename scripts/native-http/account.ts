@@ -50,6 +50,8 @@ export function respondToAccount(
     response.end(
       JSON.stringify({
         id: "f".repeat(26),
+        locale: "en",
+        update_at: 100,
         roles: "system_user",
         notify_props: {
           desktop: "mention",

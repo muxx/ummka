@@ -811,7 +811,7 @@ fn legacy_empty_channel_cursor_is_rechecked_without_losing_saved_rows() -> Resul
     use crate::history::schema::{self, Migration};
     let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
     let owner = account(URL, ALICE);
-    let mut old = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..91])?;
+    let mut old = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..92])?;
     let token = old.restore(&owner)?;
     old.write(&token, |tx| {
         let w:i64=tx.query_row("INSERT INTO history_window(channel_id,collapsed,recent,older,newer,covered_from) VALUES(?1,0,1,'','',100) RETURNING id",[CHANNEL],|r|r.get(0))?;
@@ -831,7 +831,7 @@ fn legacy_empty_channel_cursor_is_rechecked_without_losing_saved_rows() -> Resul
             objects: m.objects,
         })
         .collect();
-    broken[92].statements = &[
+    broken[93].statements = &[
         "UPDATE history_window SET older_pending=1",
         "SELECT * FROM missing_boundary_state",
     ];
@@ -839,8 +839,8 @@ fn legacy_empty_channel_cursor_is_rechecked_without_losing_saved_rows() -> Resul
         HistoryDatabase::open_with(dir.path(), URL, &broken),
         Err(HistoryError::Storage)
     ));
-    let old = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..91])?;
-    assert_eq!(schema::version(&old.connection)?, 91);
+    let old = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..92])?;
+    assert_eq!(schema::version(&old.connection)?, 92);
     assert_eq!(
         old.connection
             .query_row("SELECT older FROM history_window", [], |r| r
@@ -879,7 +879,7 @@ fn legacy_empty_channel_cursor_is_rechecked_without_losing_saved_rows() -> Resul
         WindowEdge::End
     );
     assert!(matches!(
-        HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..91]),
+        HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..92]),
         Err(HistoryError::UnsupportedSchema)
     ));
     Ok(())

@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import {
+  patchAccountDisplayLanguage,
+  readAccountDisplayLanguage,
+} from "../../../src/mattermost/account-display-language.ts";
 import { prepareOwnProfileEditability } from "../../../src/mattermost/own-profile-editability.ts";
 import { patchOwnProfileFields } from "../../../src/mattermost/own-profile-fields.ts";
 import { loadWorkspaceConfiguration } from "../../../src/mattermost/workspace-server.ts";
@@ -68,9 +72,52 @@ export async function checkOwnProfileFields(
 ) {
   const user = new UsersApi(config);
   const read = () => user.getUser({ userId: "me" });
+  const { server } = await loadWorkspaceConfiguration(config);
+  assert.deepEqual(server.availableDisplayLanguages, ["en"]);
+  assert.equal(server.defaultDisplayLanguage, "en");
   const original = await read();
   assert.equal(original.id, id);
   await checkOwnership(config, original, version, false);
+  const { signal } = new AbortController();
+  const originalLocale = original.locale;
+  assert.ok(originalLocale === "en" || originalLocale === "ru");
+  try {
+    for (const locale of ["ru", "en"] as const) {
+      assert.equal(
+        (await patchAccountDisplayLanguage(config, id, locale, signal)).locale,
+        locale,
+      );
+      assert.equal(
+        (await readAccountDisplayLanguage(config, id, signal)).locale,
+        locale,
+      );
+      assert.deepEqual(fields(await read()), fields(original));
+    }
+    // The test server can clear the locale outside Ummka’s restricted write surface.
+    const token = await config.accessToken?.();
+    assert.ok(token);
+    const cleared = await fetch(`${config.basePath}/api/v4/users/me/patch`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ locale: "" }),
+      signal,
+    });
+    assert.equal(cleared.status, 200);
+    await cleared.body?.cancel();
+    assert.equal(
+      (await readAccountDisplayLanguage(config, id, signal)).locale,
+      "",
+    );
+    assert.deepEqual(fields(await read()), fields(original));
+  } finally {
+    await patchAccountDisplayLanguage(config, id, originalLocale, signal);
+  }
+  console.log(
+    `Mattermost ${version} verified signed language changes and readback after clearing the account locale.`,
+  );
   const before = fields(original);
   let expected = before;
   try {

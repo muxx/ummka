@@ -200,6 +200,8 @@ fn main() {
         "acknowledge_channel_notice",
         "close_channel_observer",
         "read_workspace_settings",
+        "read_account_display_language",
+        "store_account_display_language",
         "read_composer_preferences",
         "begin_composer_preferences_read",
         "store_composer_preferences_read",

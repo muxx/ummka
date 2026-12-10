@@ -8,6 +8,7 @@ import {
   AccountTeamWindow,
   type TeamWorkspace,
 } from "../../src/entry/AccountTeamWindow.tsx";
+import { createAccountDisplayLanguages } from "../../src/entry/account-display-language.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 
@@ -106,6 +107,7 @@ export async function checkOpenSchedule(
   const root = createRoot(host);
   const options = { container: host, timeout: 7000 };
   const threadReads = createThreadReadCoordination();
+  const displayLanguages = createAccountDisplayLanguages();
   const originalOnline = Object.getOwnPropertyDescriptor(navigator, "onLine");
   const sessionEnded = () => {
     throw Error("The signed session ended during schedule observation");
@@ -146,6 +148,7 @@ export async function checkOpenSchedule(
           serverUrl={replacement ? peer : primary}
           userId={replacement ? peerId : owner}
           language="en"
+          displayLanguages={displayLanguages}
           threadReads={threadReads}
           onSessionEnded={sessionEnded}
         >

@@ -57,6 +57,11 @@ import type {
   AccountThreadReads,
   ThreadReadCoordination,
 } from "../mattermost/thread-read-coordination";
+import {
+  AccountDisplayLanguage,
+  type AccountDisplayLanguages,
+  useAccountDisplayLanguage,
+} from "./account-display-language.ts";
 import { EntryWindow } from "./EntryWindow";
 import { FirstTeamChoice, type FirstTeamSelection } from "./FirstTeamChoice";
 import { type EntryLanguage, entryText } from "./language";
@@ -114,6 +119,7 @@ type Props = {
   registerReading?: RegisterNotificationReading;
   claimPreparedConnection?: () => Promise<Connection>;
   threadReads: ThreadReadCoordination;
+  displayLanguages: AccountDisplayLanguages;
   siteName?: string;
   deviceServers?: {
     installations: readonly string[];
@@ -123,6 +129,7 @@ type Props = {
     changed: Parameters<typeof ServerSignIn>[0]["onAccountChanged"];
   };
   language: EntryLanguage;
+  onDisplayLanguageChanged?: (locale: EntryLanguage | undefined) => void;
   onSessionEnded: (connection: Connection | null) => void;
   systemPost?: SystemPostRequest;
   opening?: SignedLinkOpening;
@@ -169,9 +176,11 @@ function AccountWindow({
   openConnection = openAccountRestConnection,
   registerReading,
   threadReads,
+  displayLanguages,
   siteName,
   deviceServers,
   language,
+  onDisplayLanguageChanged,
   onSessionEnded,
   children,
   systemPost,
@@ -238,6 +247,16 @@ function AccountWindow({
   const policy = useAccountPolicy(
     directory ? connection.current : null,
     online,
+  );
+  const displayLanguage = useAccountDisplayLanguage(
+    directory ? connection.current : null,
+    {
+      online,
+      policy: policy.server.value,
+      policyConfirmed: policy.server.status === "ready",
+    },
+    onDisplayLanguageChanged,
+    displayLanguages.bind(serverUrl, userId),
   );
   const invalidation = useRef<
     ((issue: "session" | "unauthorized") => void) | null
@@ -958,48 +977,50 @@ function AccountWindow({
       <ChannelEventTargetContext.Provider value={events}>
         <PrivateMessages value={responses.current}>
           <ComposerFormattingPreferences value={formatting.current}>
-            {children({
-              serverUrl,
-              userId,
-              team: selected,
-              connection: connection.current,
-              commandCatalog:
-                catalog?.owner === connection.current &&
-                catalog.teamId === selected.id
-                  ? catalog.rows
-                  : null,
-              bookmarkWrites,
-              threadReads: readScope.current,
-              online,
-              policy,
-              sessionIssue,
-              exit: { cleanup, run: runExit },
-              directoryNotice: notice,
-              directoryCode,
-              checkPersonalRead: personalChecks.current,
-              teamChoice: {
-                teams: orderJoinedTeams(teams, language),
-                select: (team) =>
-                  choose(team, {
-                    kind: "workspace",
-                    onAccepted: captureTeamChange(team.id),
-                  }),
-                refresh: async (signal) => {
-                  const owner = connection.current;
-                  if (!owner || signal.aborted) return false;
-                  const active = () =>
-                    !signal.aborted &&
-                    !exiting.current &&
-                    connection.current === owner;
-                  const published = await owner.refreshJoinedTeams(signal);
-                  return Boolean(
-                    published && active() && (await read(owner, active)),
-                  );
+            <AccountDisplayLanguage value={displayLanguage}>
+              {children({
+                serverUrl,
+                userId,
+                team: selected,
+                connection: connection.current,
+                commandCatalog:
+                  catalog?.owner === connection.current &&
+                  catalog.teamId === selected.id
+                    ? catalog.rows
+                    : null,
+                bookmarkWrites,
+                threadReads: readScope.current,
+                online,
+                policy,
+                sessionIssue,
+                exit: { cleanup, run: runExit },
+                directoryNotice: notice,
+                directoryCode,
+                checkPersonalRead: personalChecks.current,
+                teamChoice: {
+                  teams: orderJoinedTeams(teams, language),
+                  select: (team) =>
+                    choose(team, {
+                      kind: "workspace",
+                      onAccepted: captureTeamChange(team.id),
+                    }),
+                  refresh: async (signal) => {
+                    const owner = connection.current;
+                    if (!owner || signal.aborted) return false;
+                    const active = () =>
+                      !signal.aborted &&
+                      !exiting.current &&
+                      connection.current === owner;
+                    const published = await owner.refreshJoinedTeams(signal);
+                    return Boolean(
+                      published && active() && (await read(owner, active)),
+                    );
+                  },
                 },
-              },
-              messages,
-              systemPost,
-            })}
+                messages,
+                systemPost,
+              })}
+            </AccountDisplayLanguage>
           </ComposerFormattingPreferences>
         </PrivateMessages>
         {messageDialog}

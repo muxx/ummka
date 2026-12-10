@@ -395,6 +395,8 @@ export function fixture({
       ),
       preferences,
     }),
+    readCachedAccountDisplayLanguage: vi.fn().mockResolvedValue(null),
+    refreshAccountDisplayLanguage: vi.fn().mockResolvedValue("en"),
     refreshWorkspaceServerPolicy: vi
       .fn<Account["refreshWorkspaceServerPolicy"]>()
       .mockResolvedValue(true),

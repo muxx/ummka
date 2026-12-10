@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { targetPlatform } from "../../src/build-platform.ts";
 import { AccountTeamWindow } from "../../src/entry/AccountTeamWindow.tsx";
+import { createAccountDisplayLanguages } from "../../src/entry/account-display-language.ts";
 import { accountEventConnections } from "../../src/mattermost/account-event-connections.ts";
 import {
   forgetInstallation,
@@ -39,6 +40,7 @@ export async function checkAccountHistory(server: string) {
           serverUrl={server}
           userId={user}
           language="en"
+          displayLanguages={createAccountDisplayLanguages()}
           threadReads={createThreadReadCoordination()}
           onSessionEnded={() => {
             throw Error("Prepared Android account retired");

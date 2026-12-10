@@ -1,4 +1,5 @@
 import type { Preference } from "../../vendor/mattermost/index.js";
+import { type EntryLanguage, isEntryLanguage } from "../entry/language.ts";
 import { DirectoryValueError } from "./account-directory-error.ts";
 import { locksTeammateName, normalizedNameFormat } from "./channel-profiles.ts";
 import {
@@ -17,6 +18,8 @@ type LicenseSettings = {
 
 type Settings = {
   Version?: unknown;
+  AvailableLocales?: string;
+  DefaultClientLocale?: string;
   EnableLinkPreviews?: string;
   EnableEmojiPicker?: string;
   SendPushNotifications?: string;
@@ -313,6 +316,8 @@ function fileUploadSettings(
 }
 
 export type ServerPolicy = {
+  availableDisplayLanguages?: EntryLanguage[];
+  defaultDisplayLanguage?: EntryLanguage;
   linkPreviewsEnabled?: boolean;
   emojiPickerEnabled?: boolean;
   notificationDelivery?: { push?: boolean; email?: boolean };
@@ -398,7 +403,12 @@ export function workspaceServerPolicy(
       : license.IsLicensed === "true"
         ? editLimit
         : undefined;
+  const defaultDisplayLanguage = config.DefaultClientLocale;
   return {
+    ...(config.AvailableLocales && {
+      availableDisplayLanguages:
+        config.AvailableLocales.split(",").filter(isEntryLanguage),
+    }),
     ...(emojiPickerEnabled !== undefined && { emojiPickerEnabled }),
     ...(linkPreviewsEnabled !== undefined && { linkPreviewsEnabled }),
     ...((push !== undefined || email !== undefined) && {
@@ -455,6 +465,10 @@ export function workspaceServerPolicy(
         positiveLimit(config.MinimumHashtagLength, "hashtag length"),
       ),
     }),
+    ...(defaultDisplayLanguage &&
+      isEntryLanguage(defaultDisplayLanguage) && {
+        defaultDisplayLanguage,
+      }),
     search: {
       allTeams: config.EnableCrossTeamSearch === "true",
       files:
