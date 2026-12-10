@@ -11,7 +11,11 @@ static void png_failure(png_structp png, png_const_charp message) {
 static void image_warning(png_structp png, png_const_charp message) {
     // PNG §11.2.3 permits padding after the zlib stream inside the final IDAT.
     // libpng 1.6 exposes warning text, with distinct diagnostics for excess rows and bad CRCs.
-    if (strcmp(message, "IDAT: Extra compressed data") != 0) png_failure(png, message);
+    if (strcmp(message, "IDAT: Extra compressed data") == 0) return;
+    // libpng recognizes legacy sRGB profiles by fingerprint. This advisory does
+    // not change the interpretation of their samples as sRGB.
+    if (strcmp(message, "iCCP: known incorrect sRGB profile") == 0) return;
+    png_failure(png, message);
 }
 
 // A PNG can describe its source color space with an ICC profile, an sRGB tag,
@@ -56,11 +60,12 @@ static cmsHPROFILE png_profile(png_structp png, png_infop info, int gray) {
 }
 
 Image read_png(void) {
-    png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, png_failure, NULL);
+    png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, png_failure, image_warning);
     if (!png) _exit(STORAGE);
     png_infop info = png_create_info_struct(png);
     if (!info) _exit(STORAGE);
     png_init_io(png, stdin);
+    png_set_benign_errors(png, 1);
     png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
     png_set_user_limits(png, PNG_UINT_31_MAX, PNG_UINT_31_MAX);
     png_read_info(png, info);
@@ -78,10 +83,6 @@ Image read_png(void) {
     cmsUInt32Number flags = cmsFLAGS_COPY_ALPHA | (keep_16 ? cmsFLAGS_NOOPTIMIZE : 0u);
     cmsHTRANSFORM transform = profile ? to_srgb(profile, input_format, TYPE_RGBA_8, flags) : NULL;
 
-    // Header metadata may carry advisory profile warnings. IDAT integrity warnings
-    // must reject the entire frame, even when the expected rows have been produced.
-    png_set_benign_errors(png, 1);
-    png_set_error_fn(png, NULL, png_failure, image_warning);
     if (depth == 16 && !keep_16) png_set_scale_16(png);
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     if (keep_16) png_set_swap(png); // LittleCMS reads host-endian 16-bit samples.

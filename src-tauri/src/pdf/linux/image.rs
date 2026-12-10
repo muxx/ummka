@@ -87,6 +87,10 @@ mod tests {
             [0, 0, 0, 0, 0, 255, 0, 255]
         );
         assert_eq!(rgba(&transparent, 1, 1, [1, 1]), [0, 255, 0, 128]);
+        assert_eq!(
+            rgba(fixture!("indexed-alpha.png"), 1, 1, [1, 1]),
+            [200, 100, 64, 32]
+        );
         let jpeg = fixture!("preview.jpg");
         let pixels = rgba(jpeg, 96, 96, [48, 32]);
         for (y, expected) in [(4, [230, 20, 30]), (25, [20, 36, 220])] {
@@ -163,6 +167,7 @@ mod tests {
             &png[..png.len() - 6],
             &jpeg[..jpeg.len() - 2],
             fixture!("extra-row.png"),
+            fixture!("misordered-alpha.png"),
             b"GIF89a",
             b"",
         ] {
