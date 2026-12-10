@@ -643,7 +643,7 @@ export function accountHistorySync(
       const since =
         previous?.threads?.[rootId] ??
         (await store.oldestThreadMember(address));
-      if (!since) return false;
+      if (!since) return { verify: false };
       const delta = await owner.page(
         {
           kind: "since",
@@ -657,12 +657,16 @@ export function accountHistorySync(
       signal.throwIfAborted();
       if (delta.limited) {
         await verifySavedBodies(channelId, rootId, delta, signal);
-        return true;
+        return { verify: true };
       }
       const updated = Math.max(since, delta.updated);
-      if (updated !== previous?.threads?.[rootId])
-        await saveThreadMark(address, updated, signal);
-      return false;
+      return {
+        verify: false,
+        afterFill:
+          updated !== previous?.threads?.[rootId]
+            ? () => saveThreadMark(address, updated, signal)
+            : undefined,
+      };
     },
     freshQueue(generation: number) {
       if (queueGeneration === generation || lifetime.aborted) return;

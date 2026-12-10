@@ -12,12 +12,17 @@ export type ThreadHistoryAddress = Omit<
 >;
 type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
 type Page = { kind: "inaccessible" } | { kind: "page"; next: Cursor | null };
+export type VisitReconciliation = {
+  verify: boolean;
+  afterFill?: () => Promise<void>;
+};
 type Job = {
   address: ThreadHistoryAddress;
   signal: AbortController;
   refresh: boolean;
   fromVisit: boolean;
   checkVisit: boolean;
+  afterFill?: () => Promise<void>;
   forward?: Cursor;
   olderTurn?: boolean;
   previous?: string;
@@ -79,7 +84,7 @@ export function accountThreadHistorySync(
   reconcileVisit?: (
     address: ThreadHistoryAddress,
     signal: AbortSignal,
-  ) => Promise<boolean>,
+  ) => Promise<VisitReconciliation>,
 ) {
   const jobs = new Map<string, Job>();
   let running = false;
@@ -93,9 +98,10 @@ export function accountThreadHistorySync(
     const { address, signal: controller } = job;
     const signal = controller.signal;
     if (job.checkVisit && reconcileVisit) {
-      const verify = await reconcileVisit(address, signal);
+      const { verify, afterFill } = await reconcileVisit(address, signal);
       signal.throwIfAborted();
       job.checkVisit = false;
+      job.afterFill = afterFill;
       job.verify ||= verify;
       return false;
     }
@@ -119,13 +125,17 @@ export function accountThreadHistorySync(
       });
       signal.throwIfAborted();
       if (snapshot.kind === "unavailable") {
+        job.afterFill = undefined;
         return true;
       }
       if (snapshot.kind === "missing") {
         query = { ...address, direction: "up" };
       } else if (refresh) {
         const last = snapshot.replies.at(-1);
-        if (snapshot.down.kind === "restricted") return true;
+        if (snapshot.down.kind === "restricted") {
+          job.afterFill = undefined;
+          return true;
+        }
         query = last
           ? {
               ...address,
@@ -163,6 +173,7 @@ export function accountThreadHistorySync(
     const page = await fetch(query, signal);
     signal.throwIfAborted();
     if (page.kind === "inaccessible") {
+      job.afterFill = undefined;
       return true;
     }
     // A verification joining an in-flight older page still needs the signed head.
@@ -219,6 +230,11 @@ export function accountThreadHistorySync(
         let complete: boolean;
         try {
           complete = await step(job);
+          if (complete && job.afterFill && jobs.get(key) === job) {
+            await job.afterFill();
+            job.afterFill = undefined;
+            complete = !job.refresh && !job.forward && !job.verify;
+          }
           job.backoff = 1000;
         } catch (error) {
           resumeAt = Math.max(resumeAt, Date.now() + historyRetryAfter(error));

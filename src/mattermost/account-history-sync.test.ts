@@ -840,7 +840,10 @@ test("visiting an unfollowed upgraded thread reconciles edits and deletions belo
       limited: false,
     };
   });
-  expect(await sync.reconcileVisit(address, lifetime.signal)).toBe(false);
+  const visit = await sync.reconcileVisit(address, lifetime.signal);
+  expect(visit.verify).toBe(false);
+  expect(store.advance).not.toHaveBeenCalled();
+  await visit.afterFill?.();
   expect(owner.page.mock.calls[0][0]).toMatchObject({
     kind: "since",
     since: 99,
@@ -851,7 +854,9 @@ test("visiting an unfollowed upgraded thread reconciles edits and deletions belo
     updated: 200,
     threads: { [address.rootId]: 151 },
   });
-  expect(await sync.reconcileVisit(address, lifetime.signal)).toBe(false);
+  expect((await sync.reconcileVisit(address, lifetime.signal)).verify).toBe(
+    false,
+  );
   expect(owner.page.mock.calls[1][0]).toMatchObject({
     kind: "since",
     since: 150,
@@ -932,9 +937,9 @@ test("a capped visit checks thread-only bodies omitted by the signed delta", asy
     updated: 200,
     limited: true,
   });
-  await expect(sync.reconcileVisit(address, lifetime.signal)).resolves.toBe(
-    true,
-  );
+  await expect(sync.reconcileVisit(address, lifetime.signal)).resolves.toEqual({
+    verify: true,
+  });
   expect(owner.verifyPost).toHaveBeenCalledExactlyOnceWith(
     address.channelId,
     saved,
@@ -1250,3 +1255,84 @@ test.each(["post", "head"])(
     lifetime.abort();
   },
 );
+
+test("an explicit visit and a sweep sharing a held tail leave the old root mark for restart", async () => {
+  const { accountThreadHistorySync } = await import("./thread-history-sync.ts");
+  const { store, owner, address } = fixture(200);
+  const old = { updated: 200, ids: [], threads: { [address.rootId]: 200 } };
+  await store.advance(address.channelId, true, await store.checkpoint(), old);
+  const reply = {
+    id: "p".repeat(26),
+    rootId: address.rootId,
+    version: 300,
+    createAt: 300,
+  };
+  owner.page.mockResolvedValue({
+    changes: [reply],
+    order: [reply.id],
+    oldest: 300,
+    updated: 300,
+    limited: false,
+  });
+  function start(hold: boolean) {
+    const lifetime = new AbortController();
+    const tail = pending<void>(),
+      started = pending<void>();
+    let history: ReturnType<typeof accountHistorySync>;
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async () => ({
+        kind: "ready",
+        root: {
+          id: address.rootId,
+          createAt: 100,
+        } as import("./local-history.ts").LocalPost,
+        replies: [
+          {
+            id: "old",
+            createAt: 200,
+          } as import("./local-history.ts").LocalPost,
+        ],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      }),
+      async (query, signal) => {
+        expect(query.direction).toBe("down");
+        started.resolve();
+        if (hold) await tail.promise;
+        signal.throwIfAborted();
+        return { kind: "page", next: null };
+      },
+      (a, signal) => history.reconcileVisit(a, signal),
+    );
+    history = accountHistorySync(
+      store,
+      { ...owner, thread: worker.ensure, cancel: worker.cancel },
+      lifetime.signal,
+    );
+    return { worker, history, lifetime, tail, started };
+  }
+  const first = start(true);
+  const visit = first.worker.ensure(address, true, false, true);
+  await first.started.promise;
+  first.history.online(true);
+  await vi.waitFor(async () =>
+    expect(await store.checkpoint()).toEqual({
+      updated: 300,
+      ids: [reply.id],
+      threads: { [address.rootId]: 200 },
+    }),
+  );
+  first.lifetime.abort();
+  first.tail.resolve();
+  await expect(visit).rejects.toMatchObject({ name: "AbortError" });
+  const next = start(false);
+  next.history.online(true);
+  await next.started.promise;
+  await vi.waitFor(async () =>
+    expect(await store.checkpoint()).toMatchObject({
+      threads: { [address.rootId]: 300 },
+    }),
+  );
+  next.lifetime.abort();
+});
