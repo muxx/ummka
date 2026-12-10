@@ -171,6 +171,32 @@ function pdfPage(page) {
   );
 }
 
+function checkRotatedPage() {
+  imports.gi.versions.Gdk = "3.0";
+  const { Gdk } = imports.gi;
+  Gdk.init([]);
+  const root = Gdk.get_default_root_window();
+  const sheet = (node) => node.get_name() === "Page 2 of 5";
+  const page = waitFor(sheet, "the rotated sheet");
+  const bounds = (node) => node.get_extents(Atspi.CoordType.SCREEN);
+  const before = bounds(page);
+  const document = control(Atspi.Role.DOCUMENT_FRAME, "Pages of “roadmap.pdf”");
+  if (!document.grab_focus()) throw new Error("Cannot focus the PDF document");
+  key("Down");
+  waitFor((node) => {
+    if (!sheet(node)) return false;
+    const rect = bounds(node);
+    if (rect.y >= before.y) return false;
+    // The rotated 200 × 300 sheet has a blue square centered at (160, 110).
+    const x = Math.round(rect.x + (rect.width * 160) / 200);
+    const y = Math.round(rect.y + (rect.height * 110) / 300);
+    if (x < 0 || y < 0 || x >= root.get_width() || y >= root.get_height())
+      return false;
+    const pixel = Gdk.pixbuf_get_from_window(root, x, y, 1, 1)?.get_pixels();
+    return pixel && pixel[0] === 0 && pixel[1] === 0 && pixel[2] === 255;
+  }, "the blue marker on the scrolled, zoomed page");
+}
+
 function closePdf(name) {
   key("Escape");
   waitFor(
@@ -371,6 +397,7 @@ switch (ARGV[1]) {
     pdfZoom(100);
     key("ctrl+equal");
     pdfZoom(125);
+    checkRotatedPage();
     availablePdfSave().do_action(0);
     const save = control(Atspi.Role.PUSH_BUTTON, "Save");
     const filename = waitFor(

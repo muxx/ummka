@@ -416,9 +416,7 @@ export function PdfPages({
                 width: layout.paperWidth,
               }}
             >
-              <p className="pdf-accessible">
-                {accessible.get(paper.number)}
-              </p>
+              <p className="pdf-accessible">{accessible.get(paper.number)}</p>
             </section>
           ))}
           {ready && (
