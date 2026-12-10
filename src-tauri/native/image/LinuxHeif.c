@@ -43,7 +43,7 @@ static cmsHPROFILE nclx_profile(heif_color_profile_nclx *tag) {
 }
 
 static cmsHTRANSFORM color_transform(heif_image_handle *handle, heif_image *decoded) {
-    size_t size = heif_image_handle_get_raw_color_profile_size(handle);
+    size_t size = heif_image_get_raw_color_profile_size(decoded);
     if (!size) {
         heif_color_profile_nclx *tag;
         heif_error result = heif_image_handle_get_nclx_color_profile(handle, &tag);
@@ -57,7 +57,7 @@ static cmsHTRANSFORM color_transform(heif_image_handle *handle, heif_image *deco
     }
     if (size > UINT32_MAX) _exit(INVALID);
     void *profile = allocate(size);
-    check(heif_image_handle_get_raw_color_profile(handle, profile));
+    check(heif_image_get_raw_color_profile(decoded, profile));
     cmsHPROFILE input = cmsOpenProfileFromMem(profile, (cmsUInt32Number)size);
     free(profile);
     if (!input) _exit(INVALID);
@@ -102,6 +102,11 @@ static Image copy_pixels(heif_image *decoded, cmsHTRANSFORM transform) {
     return img;
 }
 
+static int hevc_still(heif_brand2 brand) {
+    return brand == heif_brand2_heic || brand == heif_brand2_heix || brand == heif_brand2_heim ||
+           brand == heif_brand2_heis;
+}
+
 // The four-byte major brand follows the standard or extended ISO box header.
 // libheif validates the complete box and its size when opening the context.
 static int still_heif(const uint8_t *bytes, size_t length) {
@@ -112,10 +117,17 @@ static int still_heif(const uint8_t *bytes, size_t length) {
     if (brand == heif_brand2_mif1) return 1;
     if (brand == heif_brand2_mif3) {
         if (length < header + 8) return 0;
-        brand = heif_fourcc_to_brand((const char *)bytes + header + 4);
+        return hevc_still(heif_fourcc_to_brand((const char *)bytes + header + 4));
     }
-    return brand == heif_brand2_heic || brand == heif_brand2_heix || brand == heif_brand2_heim ||
-           brand == heif_brand2_heis;
+    if (brand != heif_brand2_mif2) return hevc_still(brand);
+    heif_brand2 *compatible;
+    int count;
+    if (heif_list_compatible_brands(bytes, (int)length, &compatible, &count).code != heif_error_Ok)
+        return 0;
+    int accepted = 0;
+    for (int i = 0; i < count; ++i) accepted |= hevc_still(compatible[i]);
+    heif_free_list_of_compatible_brands(compatible);
+    return accepted;
 }
 
 int read_frame(size_t length, unsigned w, unsigned h, int original) {

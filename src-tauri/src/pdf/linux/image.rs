@@ -125,6 +125,10 @@ mod tests {
             let rgba = &frame.rgba[4 * (y * 6 + x)..][..4];
             assert!(rgba.iter().zip(expected).all(|(&c, e)| c.abs_diff(e) <= 3));
         }
+        let mut structural = photo.to_vec();
+        structural[8..12].copy_from_slice(b"mif2");
+        let mif2 = card_image_pixels(resources, readonly(&structural), 12, 12).unwrap();
+        assert_eq!(mif2.rgba, frame.rgba);
         let profile = card_image_pixels(resources, readonly(fixture!("p3.heic")), 8, 8).unwrap();
         let [r, g, b, a] = profile.rgba[..] else {
             panic!("expected one pixel")
@@ -159,6 +163,10 @@ mod tests {
             card_image_pixels(resources, readonly(fixture!("gray-linear.heic")), 32, 32).unwrap();
         near(sample(&gray, 8, 8), [137, 137, 137, 255], 1);
         near(sample(&gray, 24, 8), [188, 188, 188, 255], 1);
+
+        let identity =
+            card_image_pixels(resources, readonly(fixture!("gray-identity.heic")), 32, 32).unwrap();
+        assert_eq!(identity.rgba, gray.rgba);
 
         let limited =
             card_image_pixels(resources, readonly(fixture!("gray-limited.heic")), 32, 32).unwrap();
