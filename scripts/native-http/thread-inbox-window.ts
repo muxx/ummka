@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { json, text } from "node:stream/consumers";
 import { respondToAccount } from "./account.ts";
 import { threadRevisitFixture } from "./thread-revisit.ts";
-import { respondToWorkspace } from "./workspace.ts";
+import { fixtureChannelPosts, respondToWorkspace } from "./workspace.ts";
 
 function signal() {
   let resolve!: () => void;
@@ -434,27 +434,20 @@ export function threadInboxWindowFixture(
     } else if (path === `channels/${createdRoom.id}/posts`) {
       assert.ok(creationRequests.includes("published-channels"));
       assert.ok(creationRequests.includes("published-members"));
-      assert.deepEqual(query, {
-        page: "0",
-        per_page: "60",
-        skipFetchThreads: "false",
-        collapsedThreads: "true",
-        collapsedThreadsExtended: "false",
-      });
       const post = {
         ...make("e".repeat(26), "Created channel history", 563, me),
         channel_id: createdRoom.id,
         root_id: "",
       };
       send(
-        {
+        fixtureChannelPosts(url, {
           order: [post.id],
           posts: { [post.id]: post },
           first_inaccessible_post_time: 0,
           prev_post_id: "",
           next_post_id: "",
-        },
-        "history",
+        }),
+        url.searchParams.has("since") ? "history-delta" : "history",
         "GET",
         200,
         creationRequests,
