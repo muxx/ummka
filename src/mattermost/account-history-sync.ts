@@ -17,7 +17,6 @@ import type {
 } from "./channel-post-event-history.ts";
 import { temporaryHistoryFailure } from "./history-read-failure.ts";
 import { PostObservationSuperseded } from "./message-anchors.ts";
-import { waitForActiveRead } from "./read-reconciliation.ts";
 import {
   historyRetryAfter,
   type ThreadHistoryAddress,
@@ -464,14 +463,16 @@ export function accountHistorySync(
     signal: AbortSignal,
   ) {
     try {
-      return await waitForActiveRead(
-        signal,
-        owner.isMember(team, channel, signal),
-      );
+      // The signed transport cancels a held request. Await its own result so a
+      // rate limit already received by the generated client reaches the scheduler.
+      return await owner.isMember(team, channel, signal);
     } catch (error) {
       if (rateLimitedResponse(error)) throw error;
       signal.throwIfAborted();
-      if (!temporaryHistoryFailure(error)) throw error;
+      const teamRefused =
+        error instanceof ResponseError &&
+        [403, 404].includes(error.response.status);
+      if (!teamRefused && !temporaryHistoryFailure(error)) throw error;
       if (error instanceof ResponseError) void releaseErrorBody(error);
       return false;
     }

@@ -1,5 +1,6 @@
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { expect, test, vi } from "vitest";
-import { ResponseError } from "../../vendor/mattermost/index.js";
+import { ChannelsApi, ResponseError } from "../../vendor/mattermost/index.js";
 import {
   accountHistorySync,
   type QueuedHistory,
@@ -9,6 +10,8 @@ import type {
   HistoryPageReceipt,
 } from "./channel-history-refresh.ts";
 import type { HistoryPostAddress } from "./channel-post-event-history.ts";
+import { openAccountRestConnection } from "./native-rest.ts";
+import { waitForActiveRead } from "./read-reconciliation.ts";
 import {
   bindAccountDirectoryReads,
   sidebarReadsFor,
@@ -656,7 +659,9 @@ test.each([true, false])(
       });
       sync.freshQueue(2);
       await entered.promise;
-      owner.isMember.mockReturnValueOnce(probe.promise);
+      owner.isMember.mockImplementationOnce((_team, _channel, signal) =>
+        waitForActiveRead(signal, probe.promise),
+      );
       const event = created("1");
       await sync.notice({ kind: "posts", changes: [event] });
       await vi.waitFor(() => expect(owner.isMember).toHaveBeenCalledOnce());
@@ -789,6 +794,109 @@ test.each([true, false])(
       directory.resolve();
       head.resolve();
       lifetime.abort();
+    }
+  },
+);
+
+test("a native membership rate limit received before catalog cancellation delays live work", async () => {
+  vi.useFakeTimers();
+  const { sync, owner, created, store, lifetime } = fixture(200);
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  const directory = pending<void>();
+  const user = "v".repeat(26);
+  mockIPC(async (command) => {
+    if (
+      command === "open_rest_connection" ||
+      command === "prepare_rest_request"
+    )
+      return 17;
+    if (command === "send_rest_request")
+      return { status: 429, headers: [["Retry-After", "120"]], hasBody: false };
+  });
+  const account = await openAccountRestConnection(
+    "https://rate-limit.test",
+    user,
+  );
+  const generated = ChannelsApi.prototype.getChannelMembersForUserRaw;
+  const signed = vi
+    .spyOn(ChannelsApi.prototype, "getChannelMembersForUserRaw")
+    .mockImplementation(async function (this: ChannelsApi, ...args) {
+      try {
+        return await generated.apply(this, args);
+      } catch (error) {
+        expect(error).toBeInstanceOf(ResponseError);
+        directory.resolve();
+        throw error;
+      }
+    });
+  try {
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const previous = await owner.catalog.mock.results[0].value;
+    owner.catalog.mockImplementationOnce(async () => {
+      await directory.promise;
+      return previous;
+    });
+    sync.freshQueue(2);
+    await vi.advanceTimersByTimeAsync(0);
+    owner.isMember.mockImplementation(
+      async (team, channel, signal) =>
+        (await account.readOwnChannelMembership(team, channel, signal)) ===
+        "member",
+    );
+    const event = created("7");
+    await sync.notice({ kind: "posts", changes: [event] });
+    const receipt = readEventReceipt([event], lifetime.signal);
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(signed).toHaveBeenCalledOnce();
+    expect(owner.post).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.finish).toHaveBeenCalledOnce();
+    await expect(receipt).resolves.toMatchObject({
+      result: { kind: "applied" },
+    });
+  } finally {
+    directory.resolve();
+    lifetime.abort();
+    signed.mockRestore();
+    await account.close();
+    clearMocks();
+    vi.useRealTimers();
+  }
+});
+
+test.each([403, 404])(
+  "a previous team's %i leaves a shared channel for the new team's signed directory",
+  async (status) => {
+    vi.useFakeTimers();
+    const { sync, owner, channelId, created, store, lifetime } = fixture(200);
+    const directory = pending<void>();
+    try {
+      sync.online(true);
+      await vi.advanceTimersByTimeAsync(0);
+      const previous = await owner.catalog.mock.results[0].value;
+      owner.catalog.mockImplementationOnce(async () => {
+        await directory.promise;
+        return {
+          ...previous,
+          channels: new Map([[channelId, "z".repeat(26)]]),
+        };
+      });
+      sync.freshQueue(2);
+      await vi.advanceTimersByTimeAsync(0);
+      owner.isMember.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status })),
+      );
+      await sync.notice({ kind: "posts", changes: [created("7")] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.post).not.toHaveBeenCalled();
+      directory.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.finish).toHaveBeenCalledOnce();
+    } finally {
+      directory.resolve();
+      lifetime.abort();
+      vi.useRealTimers();
     }
   },
 );
