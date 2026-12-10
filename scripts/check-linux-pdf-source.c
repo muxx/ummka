@@ -35,6 +35,8 @@ int main(void) {
     check_failure(4, "password");
     check_failure(5, "invalid");
     check_failure(6, "storage"); // An opened directory.
+    check_failure(7, "invalid"); // PDFium parsed a nonempty invalid file.
+    check_failure(8, "storage"); // PDFium attempted to read a write-only file.
     FPDF_DestroyLibrary();
     return 0;
 }
