@@ -1,6 +1,7 @@
 use super::super::{PdfError, raster};
 use std::{
     fs::File,
+    os::unix::fs::FileExt,
     path::Path,
     process::{ChildStdout, Command, Stdio},
 };
@@ -40,7 +41,24 @@ fn run<T>(
     original: bool,
     read: impl FnOnce(&mut ChildStdout, i32, i32) -> Result<T, PdfError>,
 ) -> Result<T, PdfError> {
-    let mut command = Command::new(resources.join("image/ummka-image-reader"));
+    // Load the HEIF/FFmpeg libraries only for container originals. Decoding and
+    // format validation stay in the restricted child, using the same open file.
+    let mut header = [0; 8];
+    if original {
+        file.read_exact_at(&mut header, 0).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                PdfError::Invalid
+            } else {
+                PdfError::Storage
+            }
+        })?;
+    }
+    let worker = if &header[4..] == b"ftyp" {
+        "image/ummka-heif-reader"
+    } else {
+        "image/ummka-image-reader"
+    };
+    let mut command = Command::new(resources.join(worker));
     super::terminate_with_parent(&mut command);
     command.args([width.to_string(), height.to_string()]);
     if original {
@@ -86,6 +104,40 @@ mod tests {
 
     fn decode(data: &[u8], width: i32, height: i32) -> Result<Vec<u8>, PdfError> {
         image_pixels(Path::new("/usr/lib/Ummka"), readonly(data), width, height)
+    }
+
+    #[test]
+    #[ignore = "reads HEIC originals through the installed Debian reader"]
+    fn installed_heic_photos() {
+        let resources = Path::new("/usr/lib/Ummka");
+        let photo = fixture!("card-oriented.heic");
+        let frame = card_image_pixels(resources, readonly(photo), 12, 12).unwrap();
+        assert_eq!(frame.format, raster::CardImageFormat::Heif);
+        assert_eq!((frame.source_width, frame.source_height), (24, 48));
+        assert_eq!((frame.width, frame.height), (6, 12));
+        // Compare the interiors of the rotated color blocks with ImageIO's sRGB output.
+        for (x, y, expected) in [
+            (1, 2, [5, 30, 209, 255]),
+            (4, 2, [197, 21, 40, 255]),
+            (1, 9, [235, 231, 100, 255]),
+            (4, 9, [20, 179, 8, 255]),
+        ] {
+            let rgba = &frame.rgba[4 * (y * 6 + x)..][..4];
+            assert!(rgba.iter().zip(expected).all(|(&c, e)| c.abs_diff(e) <= 3));
+        }
+        let profile = card_image_pixels(resources, readonly(fixture!("p3.heic")), 8, 8).unwrap();
+        let [r, g, b, a] = profile.rgba[..] else {
+            panic!("expected one pixel")
+        };
+        assert!(r.abs_diff(211) <= 1 && g.abs_diff(87) <= 1 && b.abs_diff(52) <= 1);
+        assert_eq!(a, 123);
+        let alpha =
+            card_image_pixels(resources, readonly(fixture!("thumbnail.heic")), 8, 8).unwrap();
+        assert_eq!((alpha.width, alpha.height), (4, 2));
+        assert_eq!(alpha.rgba[7], 128);
+        assert_eq!(alpha.rgba[8..12], [0; 4]);
+        assert!(card_image_pixels(resources, readonly(&photo[..32]), 12, 12).is_err());
+        assert!(decode(photo, 12, 12).is_err());
     }
 
     #[test]

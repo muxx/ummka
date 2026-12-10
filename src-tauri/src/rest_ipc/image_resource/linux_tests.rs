@@ -36,6 +36,15 @@ async fn installed_selected_draft_revokes_active_frame() {
     )
     .await;
     check_revocation(
+        "photo.heic",
+        include_bytes!(
+            "../../../../scripts/native-http/fixtures/attachment-images/card-oriented.heic"
+        ),
+        (24, 48),
+        [7, 29, 210, 255],
+    )
+    .await;
+    check_revocation(
         "photo.png",
         include_bytes!(
             "../../../../scripts/native-http/fixtures/attachment-images/apng-separate-poster.png"
@@ -90,6 +99,33 @@ async fn check_revocation(name: &str, data: &[u8], size: (u32, u32), expected: [
         }),
     )
     .unwrap();
+    let preview = grant_image_source(
+        view.clone(),
+        rid,
+        RequestedImage::Raster(RasterSource::Draft {
+            workspace,
+            file: file.id,
+            preview: true,
+        }),
+    )
+    .unwrap();
+    let (owner, preview_grant) = resolve(view, &preview).unwrap();
+    let Content::Raster(preview_raster) = &preview_grant.content else {
+        panic!("missing preview")
+    };
+    let (response, _) = preview_raster
+        .read(
+            app.handle(),
+            &owner.http,
+            &sessions,
+            &preview_grant.lifetime,
+        )
+        .await
+        .unwrap();
+    let reader = png::Decoder::new(std::io::Cursor::new(response.body()))
+        .read_info()
+        .unwrap();
+    assert_eq!((reader.info().width, reader.info().height), size);
     let (owner, grant) = resolve(view, &path).unwrap();
     let Content::Raster(raster) = &grant.content else {
         panic!("missing raster grant")
@@ -115,6 +151,7 @@ async fn check_revocation(name: &str, data: &[u8], size: (u32, u32), expected: [
     assert_eq!(pixel, expected);
     draft_files::remove(view, rid, workspace, &draft, file.id).unwrap();
     assert!(grant.lifetime.is_cancelled());
+    assert!(preview_grant.lifetime.is_cancelled());
     let result = tokio::time::timeout(Duration::from_secs(3), read).await;
     release.send(()).unwrap();
     assert!(
@@ -123,4 +160,38 @@ async fn check_revocation(name: &str, data: &[u8], size: (u32, u32), expected: [
             .is_err()
     );
     assert!(image_source_result(view.clone(), path).is_none());
+}
+
+#[tokio::test]
+#[ignore = "uses the HEIC reader installed by the Debian package"]
+async fn installed_failed_heic_preview_keeps_upload_bytes() {
+    use tokio::io::AsyncReadExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("incomplete.heic");
+    let photo = include_bytes!(
+        "../../../../scripts/native-http/fixtures/attachment-images/card-oriented.heic"
+    );
+    let incomplete = &photo[..32];
+    std::fs::write(&path, incomplete).unwrap();
+    let selected = SelectedDocument::from_selected_path(path).await.unwrap();
+    let result = crate::rest_ipc::draft_image::raster(
+        &selected,
+        dir.path(),
+        &CancellationToken::new(),
+        true,
+        |file, w, h| {
+            crate::pdf::card_image_pixels(std::path::Path::new("/usr/lib/Ummka"), file, w, h)
+        },
+    )
+    .await;
+    assert_eq!(result, Err(tauri::http::StatusCode::UNPROCESSABLE_ENTITY));
+    let mut upload = Vec::new();
+    selected
+        .open()
+        .await
+        .unwrap()
+        .read_to_end(&mut upload)
+        .await
+        .unwrap();
+    assert_eq!(upload, incomplete);
 }

@@ -1,5 +1,6 @@
 #ifndef UMMKA_LINUX_IMAGE_H
 #define UMMKA_LINUX_IMAGE_H
+#include "../pdf/Raster.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -47,5 +48,8 @@ int exif_orientation(const uint8_t *data, unsigned length);
 int read_webp(size_t length, int width, int height);
 Image read_gif(void);
 Image read_png(void);
+int read_frame(size_t size, unsigned w, unsigned h, int original);
+int write_frame(Image image, UmmkaCardImageFormat format, int transform,
+                unsigned w, unsigned h, int original);
 Image read_jpeg(int *orientation_flags);
 #endif
