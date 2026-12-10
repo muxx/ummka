@@ -1,6 +1,9 @@
 .team-profile-dialog:not([data-presentation]) {
   block-size: min(24rem, 82dvh);
 }
+.team-profile-dialog[data-team-icon]:not([data-presentation]) {
+  block-size: min(30rem, 82dvh);
+}
 .team-profile-dialog[data-platform="android"][data-presentation="screen"] {
   --window-dialog-safe-bottom: var(
     --android-navigation-bottom,
@@ -36,7 +39,38 @@
   resize: none;
 }
 .team-profile-dialog[data-presentation="screen"]
-  :is(.directory-join-close, footer button, input) {
+  :is(
+    .directory-join-close,
+    footer button,
+    input,
+    .team-icon-editor__controls > button
+  ) {
   min-inline-size: 44px;
   min-block-size: 44px;
+}
+.team-icon-editor {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+}
+.team-icon-editor > :is(h3, p) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.team-icon-editor > h3 {
+  font-size: 0.875rem;
+}
+.team-icon-editor > .channels-team__icon {
+  width: 52px;
+  height: 52px;
+}
+.team-icon-editor__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.team-icon-editor__status {
+  min-height: 2.5em;
+  color: var(--muted);
 }

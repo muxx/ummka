@@ -39,7 +39,13 @@ function ObservedEventWorkspace({
     reportConnection(connection);
     return () => reportConnection();
   }, [connection, reportConnection]);
-  return <ChannelsWorkspace workspace={workspace} language="en" />;
+  return (
+    <ChannelsWorkspace
+      iconVerifications={new Map()}
+      workspace={workspace}
+      language="en"
+    />
+  );
 }
 
 function inspectThreadPane(pane: Element | null) {

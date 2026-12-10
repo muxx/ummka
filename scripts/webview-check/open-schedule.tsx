@@ -67,6 +67,7 @@ function Probe({
   }, [workspace, schedule, report]);
   return (
     <ChannelsWorkspace
+      iconVerifications={new Map()}
       key={JSON.stringify([workspace.connection.rid, workspace.team.id])}
       workspace={workspace}
       language="en"

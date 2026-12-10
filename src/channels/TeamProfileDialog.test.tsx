@@ -8,6 +8,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { hasDocumentPicker, isMobile } from "../build-platform.ts";
+import type { TeamIconEditorAccount } from "./TeamIconEditor.tsx";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./workspace-dom.test-utils.ts";
@@ -16,7 +18,7 @@ const teamId = "t".repeat(26);
 const original = { displayName: "Winter", description: "Current description" };
 afterEach(cleanup);
 
-function show(menuName = original.displayName) {
+function show(icon?: TeamIconEditorAccount, version?: number) {
   const account = {
     readTeamProfile: vi.fn<WorkspaceConnection["readTeamProfile"]>(),
     patchTeamProfile: vi.fn<WorkspaceConnection["patchTeamProfile"]>(),
@@ -24,6 +26,7 @@ function show(menuName = original.displayName) {
   const refresh = vi
     .fn<(signal: AbortSignal) => Promise<boolean>>()
     .mockResolvedValue(true);
+  const verifications = new Map();
   render(<button type="button">Team menu</button>);
   const opener = screen.getByRole<HTMLButtonElement>("button", {
     name: "Team menu",
@@ -32,25 +35,360 @@ function show(menuName = original.displayName) {
     account,
     opener,
     refresh,
-    open() {
-      const view = render(
+    open(menuName = original.displayName) {
+      const dialog = (online: boolean) => (
         <TeamProfileDialog
           account={account}
           teamId={teamId}
           menuName={menuName}
           allowed
-          online
+          online={online}
           language="en"
+          icon={
+            icon && {
+              account: icon,
+              name: original.displayName,
+              version,
+              verifications,
+            }
+          }
           opener={opener}
           refresh={refresh}
           close={() => view.unmount()}
           sessionIssue={vi.fn()}
-        />,
+        />
       );
-      return within(screen.getByRole("dialog", { name: "Team settings" }));
+      const view = render(dialog(true));
+      return {
+        ...within(screen.getByRole("dialog", { name: "Team settings" })),
+        setOnline: (online: boolean) => view.rerender(dialog(online)),
+      };
     },
   };
 }
+
+test.skipIf(!hasDocumentPicker)(
+  "checks an unconfirmed icon upload without deleting the unsaved team name or sending again",
+  async () => {
+    const icon = {
+      lifetime: new AbortController().signal,
+      imageSources: { peek: vi.fn(), acquire: vi.fn() },
+      readTeamIconVersion: vi
+        .fn<WorkspaceConnection["readTeamIconVersion"]>()
+        .mockResolvedValue(0),
+      chooseTeamIcon: vi
+        .fn<WorkspaceConnection["chooseTeamIcon"]>()
+        .mockResolvedValue({ kind: "unconfirmed" }),
+      removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
+    };
+    const { account, open, refresh } = show(icon);
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    await waitFor(() => expect(name.readOnly).toBe(false));
+    fireEvent.change(name, { target: { value: "Snow" } });
+    const region = within(dialog.getByRole("region", { name: "Team icon" }));
+    const choose = region.getByRole("button", { name: "Choose image" });
+    choose.focus();
+    fireEvent.click(choose);
+    const check = await region.findByRole("button", { name: "Check" });
+    expect(document.activeElement).toBe(check);
+    expect(name.value).toBe("Snow");
+    expect(refresh).not.toHaveBeenCalled();
+    fireEvent.click(check);
+    await region.findByText("This team has no icon.");
+    expect(name.value).toBe("Snow");
+    expect(icon.chooseTeamIcon).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      expect.any(AbortSignal),
+    );
+    expect(icon.readTeamIconVersion).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      expect.any(AbortSignal),
+    );
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(account.patchTeamProfile).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(!hasDocumentPicker)(
+  "keeps Check available until the current icon image loads",
+  async () => {
+    const version = 1577934245000;
+    const decode = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("Image response failed"))
+      .mockResolvedValueOnce(undefined);
+    vi.stubGlobal(
+      "Image",
+      class {
+        decode = decode;
+      },
+    );
+    const image = {
+      url: "blob:team-icon",
+      result: vi.fn().mockResolvedValue(null),
+    };
+    const icon = {
+      lifetime: new AbortController().signal,
+      imageSources: {
+        peek: vi.fn(),
+        acquire: vi.fn().mockResolvedValue(image),
+      },
+      readTeamIconVersion: vi
+        .fn<WorkspaceConnection["readTeamIconVersion"]>()
+        .mockResolvedValue(version),
+      chooseTeamIcon: vi
+        .fn<WorkspaceConnection["chooseTeamIcon"]>()
+        .mockResolvedValue({ kind: "unconfirmed" }),
+      removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
+    };
+    try {
+      const { account, open, refresh } = show(icon);
+      account.readTeamProfile.mockResolvedValue(original);
+      const dialog = open();
+      await dialog.findByRole("button", { name: "Save" });
+      fireEvent.click(dialog.getByRole("button", { name: "Choose image" }));
+      const check = await dialog.findByRole("button", { name: "Check" });
+      fireEvent.click(check);
+      await dialog.findByText(
+        "Couldn’t load the current team icon. Select Check to try again.",
+      );
+      expect(check.getAttribute("aria-disabled")).toBe("false");
+      expect(refresh).not.toHaveBeenCalled();
+
+      fireEvent.click(check);
+      await dialog.findByText("Showing the current team icon.");
+      expect(icon.chooseTeamIcon).toHaveBeenCalledOnce();
+      expect(icon.readTeamIconVersion).toHaveBeenCalledTimes(2);
+      expect(icon.imageSources.acquire).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          kind: "team",
+          id: teamId,
+          version,
+          revision: expect.any(Number),
+        }),
+        expect.any(AbortSignal),
+      );
+      expect(refresh).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+test.skipIf(!hasDocumentPicker)(
+  "keeps the active description and restores the pending icon check after closing settings",
+  async () => {
+    let finishUpload!: (result: { kind: "unconfirmed" }) => void;
+    const icon = {
+      lifetime: new AbortController().signal,
+      imageSources: { peek: vi.fn(), acquire: vi.fn() },
+      readTeamIconVersion: vi
+        .fn<WorkspaceConnection["readTeamIconVersion"]>()
+        .mockResolvedValue(0),
+      chooseTeamIcon: vi
+        .fn<WorkspaceConnection["chooseTeamIcon"]>()
+        .mockReturnValue(
+          new Promise((resolve) => {
+            finishUpload = resolve;
+          }),
+        ),
+      removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
+    };
+    const { account, open, refresh } = show(icon);
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    await dialog.findByRole("button", { name: "Save" });
+    const choose = dialog.getByRole("button", { name: "Choose image" });
+    const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Description",
+    });
+    choose.focus();
+    fireEvent.click(choose);
+    description.focus();
+    fireEvent.change(description, { target: { value: "Keep typing here" } });
+    finishUpload({ kind: "unconfirmed" });
+    await dialog.findByRole("button", { name: "Check" });
+    expect(document.activeElement).toBe(description);
+    expect(description.value).toBe("Keep typing here");
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+
+    const reopened = open();
+    const check = await reopened.findByRole("button", { name: "Check" });
+    expect(refresh).not.toHaveBeenCalled();
+    fireEvent.click(check);
+    await reopened.findByText("This team has no icon.");
+    expect(icon.chooseTeamIcon).toHaveBeenCalledOnce();
+    expect(icon.readTeamIconVersion).toHaveBeenCalledOnce();
+    expect(refresh).toHaveBeenCalledOnce();
+    fireEvent.click(reopened.getByRole("button", { name: "Cancel" }));
+    const verified = open();
+    await verified.findByRole("button", { name: "Choose image" });
+    expect(verified.queryByRole("button", { name: "Check" })).toBeNull();
+  },
+);
+
+test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
+  "reveals the warning beside Check after %s activation in a short dialog",
+  async (input) => {
+    const icon = {
+      lifetime: new AbortController().signal,
+      imageSources: { peek: vi.fn(), acquire: vi.fn() },
+      readTeamIconVersion: vi.fn<WorkspaceConnection["readTeamIconVersion"]>(),
+      chooseTeamIcon: vi
+        .fn<WorkspaceConnection["chooseTeamIcon"]>()
+        .mockResolvedValue({ kind: "unconfirmed" }),
+      removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
+    };
+    const { account, open } = show(icon);
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    await dialog.findByRole("button", { name: "Save" });
+    const section = within(dialog.getByRole("region", { name: "Team icon" }));
+    const choose = section.getByRole("button", { name: "Choose image" });
+    const status = section.getByRole("status");
+    const fields = choose.closest<HTMLElement>(".create-channel-fields");
+    if (!fields) throw new Error("Missing team profile scroll area");
+    fields.getBoundingClientRect = () => new DOMRect(0, 70, 500, 86);
+    choose.getBoundingClientRect = () =>
+      new DOMRect(0, 110 - fields.scrollTop, 60, 30);
+    status.getBoundingClientRect = () =>
+      new DOMRect(0, 172 - fields.scrollTop, 400, 19);
+    if (input === "keyboard") choose.focus({ preventScroll: true });
+    else if (document.activeElement instanceof HTMLElement)
+      document.activeElement.blur();
+    fireEvent.click(choose);
+    const check = await section.findByRole("button", { name: "Check" });
+    expect(document.activeElement).toBe(
+      input === "keyboard" ? check : document.body,
+    );
+    expect(check.getBoundingClientRect().top).toBeGreaterThanOrEqual(70);
+    expect(status.getBoundingClientRect().bottom).toBeLessThanOrEqual(156);
+  },
+);
+
+test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
+  "keeps the icon result in view on resize and reconnect after %s activation with a profile error",
+  async (input) => {
+    const icon = {
+      lifetime: new AbortController().signal,
+      imageSources: { peek: vi.fn(), acquire: vi.fn() },
+      readTeamIconVersion: vi.fn<WorkspaceConnection["readTeamIconVersion"]>(),
+      chooseTeamIcon: vi
+        .fn<WorkspaceConnection["chooseTeamIcon"]>()
+        .mockResolvedValue({ kind: "unconfirmed" }),
+      removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
+    };
+    const { account, open } = show(icon);
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    const save = await dialog.findByRole("button", { name: "Save" });
+    const description = dialog.getByRole("textbox", { name: "Description" });
+    const fields = description.closest<HTMLElement>(".create-channel-fields");
+    if (!fields) throw new Error("Missing team profile scroll area");
+    let viewportHeight = 130;
+    Object.defineProperty(fields, "clientHeight", {
+      get: () => viewportHeight,
+    });
+    fields.getBoundingClientRect = () => new DOMRect(0, 0, 500, viewportHeight);
+    description.getBoundingClientRect = () =>
+      new DOMRect(0, 200 - fields.scrollTop, 400, 80);
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly notify: () => void) {}
+        observe(node: Element) {
+          observers.set(node, this.notify);
+        }
+        disconnect() {}
+      },
+    );
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    bounds.mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("create-channel-hint")
+        ? new DOMRect(0, 284 - fields.scrollTop, 400, 18)
+        : new DOMRect();
+    });
+    try {
+      fireEvent.change(description, { target: { value: "é".repeat(128) } });
+      fireEvent.click(save);
+      expect(fields.scrollTop).toBeGreaterThan(0);
+      fields.scrollTop = 0;
+      const choose = dialog.getByRole("button", { name: "Choose image" });
+      if (input === "keyboard") choose.focus({ preventScroll: true });
+      else if (document.activeElement instanceof HTMLElement)
+        document.activeElement.blur();
+      fireEvent.click(choose);
+      const notifySize = observers.get(fields);
+      if (!notifySize) throw new Error("Missing scroll area resize observer");
+      notifySize();
+      const check = await dialog.findByRole("button", { name: "Check" });
+      expect(document.activeElement).toBe(
+        input === "keyboard" ? check : document.body,
+      );
+      expect(fields.scrollTop).toBe(0);
+
+      const section = within(dialog.getByRole("region", { name: "Team icon" }));
+      check.getBoundingClientRect = () =>
+        new DOMRect(50, 20 - fields.scrollTop, 60, 30);
+      section.getByRole("status").getBoundingClientRect = () =>
+        new DOMRect(0, 58 - fields.scrollTop, 400, 40);
+      viewportHeight = 120;
+      notifySize();
+      expect(fields.scrollTop).toBe(0);
+      expect(document.activeElement).toBe(
+        input === "keyboard" ? check : document.body,
+      );
+      dialog.setOnline(false);
+      expect(check.getAttribute("aria-disabled")).toBe("true");
+      dialog.setOnline(true);
+      expect(check.getAttribute("aria-disabled")).toBe("false");
+      expect(fields.scrollTop).toBe(0);
+      expect(document.activeElement).toBe(
+        input === "keyboard" ? check : document.body,
+      );
+      expect(description.getAttribute("aria-invalid")).toBe("true");
+      expect(account.patchTeamProfile).not.toHaveBeenCalled();
+    } finally {
+      bounds.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+test("a held key cannot repeat a refused icon removal", async () => {
+  const image = { url: "blob:team-icon", result: async () => null };
+  const icon = {
+    lifetime: new AbortController().signal,
+    imageSources: { peek: () => image, acquire: async () => image },
+    readTeamIconVersion: vi.fn<WorkspaceConnection["readTeamIconVersion"]>(),
+    chooseTeamIcon: vi.fn<WorkspaceConnection["chooseTeamIcon"]>(),
+    removeTeamIcon: vi
+      .fn<WorkspaceConnection["removeTeamIcon"]>()
+      .mockResolvedValue({
+        kind: "refused",
+        refusal: { status: 403, code: "fixture.forbidden", message: "Refused" },
+      }),
+  };
+  const { account, open } = show(icon, 1577934245000);
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  const remove = await dialog.findByRole<HTMLButtonElement>("button", {
+    name: "Remove icon",
+  });
+  expect(remove.disabled).toBe(false);
+  remove.focus();
+  fireEvent.click(remove);
+  await dialog.findByText("Mattermost refused the change.");
+  expect(fireEvent.keyDown(remove, { key: "Enter", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(remove, { key: " ", repeat: true })).toBe(false);
+  expect(icon.removeTeamIcon).toHaveBeenCalledOnce();
+});
 
 test("checks an uncertain save without repeating it and refreshes the team menu", async () => {
   const { account, open, opener, refresh } = show();
@@ -136,6 +474,31 @@ test("keeps the selected control focused when the team profile loads", async () 
   await dialog.findByRole("button", { name: "Save" });
   expect(document.activeElement).toBe(description);
 });
+
+test.skipIf(isMobile).each([true, false])(
+  "focuses the loaded team name only if it fits in the scroll area (%s)",
+  async (fits) => {
+    const { account, open } = show();
+    let resolveProfile!: (profile: typeof original) => void;
+    account.readTeamProfile.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveProfile = resolve;
+      }),
+    );
+    const dialog = open();
+    const heading = dialog.getByRole("heading", { name: "Team settings" });
+    const name = dialog.getByRole("textbox", { name: "Team name" });
+    const fields = name.closest(".create-channel-fields");
+    if (!fields) throw new Error("Missing team profile scroll area");
+    fields.getBoundingClientRect = () => new DOMRect(0, 60, 500, 140);
+    name.getBoundingClientRect = () =>
+      new DOMRect(0, fits ? 145 : 190, 400, 35);
+    expect(document.activeElement).toBe(heading);
+    resolveProfile(original);
+    await dialog.findByRole("button", { name: "Save" });
+    expect(document.activeElement).toBe(fits ? name : heading);
+  },
+);
 
 test.each(["save", "check"])(
   "shows the confirmed profile and retries only the menu refresh after %s",
@@ -225,12 +588,12 @@ test("keeps the edited field when the server reports other values", async () => 
 test.each(["Winter", "Snow"])(
   "refreshes a stale menu name %s when Check observes a normalized rename",
   async (menuName) => {
-    const { account, open, refresh, opener } = show(menuName);
+    const { account, open, refresh, opener } = show();
     account.readTeamProfile
       .mockResolvedValueOnce(original)
       .mockResolvedValueOnce({ ...original, displayName: "Snow" });
     account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
-    const dialog = open();
+    const dialog = open(menuName);
     const save = await dialog.findByRole("button", { name: "Save" });
     const name = dialog.getByRole<HTMLInputElement>("textbox", {
       name: "Team name",
@@ -366,7 +729,7 @@ test("saves only the remaining draft after a refresh-only retry", async () => {
   );
 });
 
-test("suppresses a held Enter in the name field after a refused save", async () => {
+test("reveals a refused save from the name field and suppresses a held Enter", async () => {
   const { account, open } = show();
   account.readTeamProfile.mockResolvedValueOnce(original);
   account.patchTeamProfile.mockResolvedValueOnce({
@@ -378,11 +741,18 @@ test("suppresses a held Enter in the name field after a refused save", async () 
   const name = dialog.getByRole<HTMLInputElement>("textbox", {
     name: "Team name",
   });
+  const fields = name.closest<HTMLElement>(".create-channel-fields");
+  if (!fields) throw new Error("Missing team profile scroll area");
+  const feedback = dialog.getByRole("status");
+  fields.getBoundingClientRect = () => new DOMRect(0, 60, 500, 130);
+  feedback.getBoundingClientRect = () =>
+    new DOMRect(0, 260 - fields.scrollTop, 400, 40);
   name.focus();
   fireEvent.change(name, { target: { value: "Snow" } });
   expect(fireEvent.keyDown(name, { key: "Enter" })).toBe(true);
   fireEvent.submit(name.form as HTMLFormElement);
   await dialog.findByText("Mattermost refused the change.");
+  expect(feedback.getBoundingClientRect().bottom).toBeLessThanOrEqual(190);
   expect(document.activeElement).toBe(name);
   expect(fireEvent.keyDown(name, { key: "Enter", repeat: true })).toBe(false);
   expect(fireEvent.keyDown(name, { key: " ", repeat: true })).toBe(true);

@@ -8,6 +8,7 @@ export type TeamIconSource = {
   account: Pick<WorkspaceConnection, "lifetime" | "imageSources">;
   id: string;
   lastTeamIconUpdate?: number;
+  revision?: number;
   online: boolean;
 };
 export function TeamSidebarIcon({
@@ -17,7 +18,7 @@ export function TeamSidebarIcon({
   name: string;
   source?: TeamIconSource;
 }) {
-  const { account, id, lastTeamIconUpdate, online } = source ?? {};
+  const { account, id, lastTeamIconUpdate, online, revision } = source ?? {};
   const identity = useMemo(
     () =>
       id && lastTeamIconUpdate && online
@@ -29,16 +30,19 @@ export function TeamSidebarIcon({
     account?.imageSources,
     identity,
     account?.lifetime,
+    false,
+    revision,
   );
   const [failed, setFailed] = useState<string>();
+  const imageKey = address && `${address.url}:${revision ?? 0}`;
   const initial = firstGrapheme(name);
   return (
     <span ref={target} className="channels-team__icon" aria-hidden="true">
-      {address && failed !== address.url ? (
+      {address && imageKey && failed !== imageKey ? (
         <AvatarImage
           key={address.url}
           src={address.url}
-          onError={() => setFailed(address.url)}
+          onError={() => setFailed(imageKey)}
         >
           {initial}
         </AvatarImage>

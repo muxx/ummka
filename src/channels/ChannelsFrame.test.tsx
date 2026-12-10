@@ -496,6 +496,78 @@ test("loads only the visible current team image and retires older versions and a
   expect(read.mock.calls[2][1].aborted).toBe(true);
 });
 
+test("acquires the verified image after the original request failed to return an address", async () => {
+  let intersect: IntersectionObserverCallback | undefined;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe() {
+        intersect = this.callback;
+      }
+      disconnect() {}
+    },
+  );
+  const address = { url: "blob:team-icon", result: async () => null };
+  const peek = vi.fn<() => typeof address | undefined>();
+  const acquire = vi
+    .fn<() => Promise<typeof address>>()
+    .mockRejectedValueOnce(new Error("Image grant failed"))
+    .mockResolvedValue(address);
+  const source = {
+    account: {
+      lifetime: new AbortController().signal,
+      imageSources: { peek, acquire },
+    },
+    id: "a".repeat(26),
+    lastTeamIconUpdate: 1,
+    online: true,
+  };
+  const props = frame();
+  const { rerender } = render(<ChannelsFrame {...props} teamIcon={source} />);
+  await act(async () => {
+    intersect?.(
+      [{ isIntersecting: true } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+  });
+  const team = screen.getByRole("button", { name: "Switch team, Aurora" });
+  expect(acquire).toHaveBeenCalledOnce();
+  expect(team.querySelector("img")).toBeNull();
+  peek.mockReturnValue(address);
+  rerender(<ChannelsFrame {...props} teamIcon={{ ...source, revision: 1 }} />);
+  expect(acquire).toHaveBeenCalledTimes(2);
+  expect(team.querySelector("img")?.src).toBe(address.url);
+});
+
+test("restores the same team icon URL after its image is verified", async () => {
+  const address = { url: "blob:team-icon", result: async () => null };
+  const source = {
+    account: {
+      lifetime: new AbortController().signal,
+      imageSources: { peek: () => address, acquire: async () => address },
+    },
+    id: "a".repeat(26),
+    lastTeamIconUpdate: 1,
+    online: true,
+  };
+  const props = frame();
+  const { rerender } = render(<ChannelsFrame {...props} teamIcon={source} />);
+  const team = screen.getByRole("button", { name: "Switch team, Aurora" });
+  const image = team.querySelector("img");
+  if (!image) throw Error("Missing initial team icon request");
+  fireEvent.error(image);
+  expect(team.querySelector("img")).toBeNull();
+  rerender(<ChannelsFrame {...props} teamIcon={{ ...source, revision: 1 }} />);
+  const restored = team.querySelector("img");
+  expect(restored?.src).toBe(address.url);
+  if (!restored) throw Error("Missing retried team icon request");
+  fireEvent.load(restored);
+  expect(restored.style.visibility).toBe("visible");
+  rerender(<ChannelsFrame {...props} teamIcon={{ ...source, revision: 2 }} />);
+  expect(team.querySelector("img")).toBe(restored);
+});
+
 test("restores the thread opener, or the heading after removal, and keeps the conversation mounted", () => {
   const props = frame();
   const { rerender } = render(<ChannelsFrame {...props} />);

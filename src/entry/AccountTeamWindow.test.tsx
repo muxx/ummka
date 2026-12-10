@@ -725,6 +725,48 @@ test("an account retired by another process is resolved again at launch", async 
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test("publishes a refreshed team icon only when its version matches the checked one", async () => {
+  const prior = { ...first, lastTeamIconUpdate: 1 };
+  const next = { ...first, lastTeamIconUpdate: 2 };
+  const db = fixture({ teams: [prior], selectedTeam: first.id });
+  let workspace: TeamWorkspace | undefined;
+  render(
+    <AccountTeamWindow
+      displayLanguages={displayLanguages}
+      threadReads={threadReads}
+      language="ru"
+      serverUrl={server}
+      userId={user}
+      onSessionEnded={vi.fn()}
+    >
+      {(value) => {
+        workspace = value;
+        return <span>Icon {value.team.lastTeamIconUpdate}</span>;
+      }}
+    </AccountTeamWindow>,
+  );
+  await screen.findByText("Icon 1");
+  db.readJoinedTeams.mockResolvedValue({
+    teams: [next],
+    selectedTeam: first.id,
+  });
+  const signal = new AbortController().signal;
+  await act(async () => {
+    expect(
+      await workspace?.teamChoice.refresh(signal, { version: 0, revision: 1 }),
+    ).toBe(false);
+  });
+  expect(screen.getByText("Icon 1")).toBeTruthy();
+  expect(workspace?.teamChoice.iconRevision).toBe(0);
+  await act(async () => {
+    expect(
+      await workspace?.teamChoice.refresh(signal, { version: 2, revision: 2 }),
+    ).toBe(true);
+  });
+  expect(screen.getByText("Icon 2")).toBeTruthy();
+  expect(workspace?.teamChoice.iconRevision).toBe(2);
+});
+
 test("a successful SQLite selection survives a read failure before any new refresh begins", async () => {
   const old = { teams: [first, second], selectedTeam: first.id };
   const db = fixture(old);

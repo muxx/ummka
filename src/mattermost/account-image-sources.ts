@@ -7,7 +7,8 @@ import { messageMediaOperation } from "./message-media-operation.ts";
 
 export type ImageTarget =
   | { kind: "draft"; workspace: number; file: string; preview?: boolean }
-  | { kind: "team" | "profile"; id: string; version: number }
+  | { kind: "team"; id: string; version: number; revision?: number }
+  | { kind: "profile"; id: string; version: number }
   | { kind: "emoji"; id: string }
   | { kind: "attachment"; request: AttachmentImageRequest }
   | {
@@ -96,6 +97,14 @@ export function accountImageSources(
       }
     }
   }
+  function sourceKey(source: ImageTarget, native: ImageTarget) {
+    // A verified revision gets its own WebView URL at the same signed version.
+    return JSON.stringify(
+      source.kind === "team" && source.revision !== undefined
+        ? [native, source.revision]
+        : native,
+    );
+  }
   function revoke(entry: Entry) {
     entry.owner.abort(new DOMException("Image source released", "AbortError"));
     if (entry.path)
@@ -122,13 +131,13 @@ export function accountImageSources(
   return {
     retireEmoji,
     peek(source: ImageTarget) {
-      return sources.get(JSON.stringify(nativeTarget(source)))?.address;
+      return sources.get(sourceKey(source, nativeTarget(source)))?.address;
     },
     acquire(target: ImageTarget, signal: AbortSignal) {
       lifetime.throwIfAborted();
       signal.throwIfAborted();
       const source = nativeTarget(target);
-      const id = JSON.stringify(source);
+      const id = sourceKey(target, source);
       let entry = sources.get(id);
       if (!entry) {
         const ready = invoke<string>("grant_image_source", { rid, source })
@@ -231,18 +240,27 @@ export type ImageSources = Omit<
   "retireEmoji"
 >;
 
-export async function prepareProfileImage(
+export function prepareProfileImage(
   sources: ImageSources,
   identity: { id: string; lastPictureUpdate: number },
+  signal: AbortSignal,
+) {
+  return prepareAccountImage(
+    sources,
+    { kind: "profile", id: identity.id, version: identity.lastPictureUpdate },
+    signal,
+  );
+}
+
+export async function prepareAccountImage(
+  sources: ImageSources,
+  target: Extract<ImageTarget, { kind: "profile" | "team" }>,
   signal: AbortSignal,
 ) {
   const owner = new AbortController();
   const active = AbortSignal.any([owner.signal, signal]);
   try {
-    const source = await sources.acquire(
-      { kind: "profile", id: identity.id, version: identity.lastPictureUpdate },
-      active,
-    );
+    const source = await sources.acquire(target, active);
     active.throwIfAborted();
     const image = new Image();
     image.src = source.url;
@@ -255,7 +273,9 @@ export async function prepareProfileImage(
       if (result && result.status >= 400 && result.status <= 599)
         throw new ResponseError(
           new Response(null, { status: result.status }),
-          "Profile image unavailable",
+          target.kind === "team"
+            ? "Team image unavailable"
+            : "Profile image unavailable",
         );
       throw error;
     }

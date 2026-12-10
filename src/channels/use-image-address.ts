@@ -10,6 +10,7 @@ export function useImageAddress(
   source: ImageTarget | undefined,
   lifetime: AbortSignal | undefined,
   requested = false,
+  revision?: number,
 ) {
   const target = useRef<HTMLSpanElement>(null);
   const [shown, setShown] = useState<{
@@ -18,19 +19,26 @@ export function useImageAddress(
     signal: AbortSignal;
   }>();
   const [unavailable, setUnavailable] = useState<ImageTarget>();
+  const previousRevision = useRef(revision);
   useLayoutEffect(() => {
+    const revisionChanged = previousRevision.current !== revision;
+    previousRevision.current = revision;
     const cell = target.current;
     if (!source || !sources || !lifetime || lifetime.aborted || !cell) return;
+    const request =
+      source.kind === "team" && revision !== undefined
+        ? { ...source, revision }
+        : source;
     const owner = new AbortController();
     const retire = () => {
       owner.abort();
       setShown(undefined);
     };
     const load = () => {
-      const pending = sources.acquire(source, owner.signal);
+      const pending = sources.acquire(request, owner.signal);
       // A render-time peek can belong to a row that releases its URL during
       // this commit. Acquire our own reader before exposing even a warm URL.
-      const warm = sources.peek(source);
+      const warm = sources.peek(request);
       const show = (address: ImageAddress) => {
         if (!owner.signal.aborted)
           setShown({ target: source, address, signal: owner.signal });
@@ -46,7 +54,12 @@ export function useImageAddress(
       );
     };
     let observer: IntersectionObserver | undefined;
-    if (requested || (source.kind !== "emoji" && sources.peek(source))) load();
+    if (
+      requested ||
+      revisionChanged ||
+      (source.kind !== "emoji" && sources.peek(request))
+    )
+      load();
     else {
       observer = new IntersectionObserver((entries) => {
         if (
@@ -67,7 +80,7 @@ export function useImageAddress(
       owner.abort();
       lifetime.removeEventListener("abort", retire);
     };
-  }, [sources, source, lifetime, requested]);
+  }, [sources, source, lifetime, requested, revision]);
   const address =
     shown &&
     shown.target === source &&

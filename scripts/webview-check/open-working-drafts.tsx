@@ -56,7 +56,13 @@ function Probe({
   }, [connection, holdRead]);
   const source = useWorkingDraftList(connection, workspace.team.id);
   useLayoutEffect(() => report(source), [report, source]);
-  return <ChannelsWorkspace workspace={workspace} language="en" />;
+  return (
+    <ChannelsWorkspace
+      iconVerifications={new Map()}
+      workspace={workspace}
+      language="en"
+    />
+  );
 }
 
 export async function checkOpenWorkingDrafts(

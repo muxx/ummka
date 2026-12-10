@@ -29,6 +29,7 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { TeamSwitchDialog } from "../entry/TeamSwitchDialog.tsx";
 import { teamChoiceText } from "../entry/team-choice-text.ts";
+import type { TeamIconVerification } from "../entry/team-icon-verifications.ts";
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
@@ -501,9 +502,11 @@ const workingDraftsRoute = "working-drafts";
 
 export function ChannelsWorkspace({
   workspace,
+  iconVerifications,
   language,
 }: {
   workspace: TeamWorkspace;
+  iconVerifications: Map<string, TeamIconVerification>;
   language: EntryLanguage;
 }) {
   const { connection, team, userId, serverUrl, policy, online, sessionIssue } =
@@ -2785,6 +2788,7 @@ export function ChannelsWorkspace({
     id: team.id,
     lastTeamIconUpdate: team.lastTeamIconUpdate,
     online,
+    revision: workspace.teamChoice.iconRevision,
   };
   const sidebarContext = settings && {
     connection,
@@ -7005,6 +7009,13 @@ export function ChannelsWorkspace({
           allowed={canEditTeamProfile}
           language={language}
           online={online}
+          icon={{
+            account: connection,
+            name: teamName,
+            version: team.lastTeamIconUpdate,
+            revision: workspace.teamChoice.iconRevision,
+            verifications: iconVerifications,
+          }}
           opener={accountOverlay.opener}
           refresh={workspace.teamChoice.refresh}
           close={() => setAccountOverlay(null)}

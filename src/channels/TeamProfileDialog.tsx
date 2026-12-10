@@ -16,7 +16,14 @@ import {
   WindowDialog,
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { TeamIconVerification } from "../entry/team-icon-verifications.ts";
+import type { VerifiedTeamIcon } from "../mattermost/joined-teams.ts";
 import type { TeamProfilePatch } from "../mattermost/team-profile.ts";
+import { revealInForm } from "./reveal-in-form.ts";
+import {
+  TeamIconEditor,
+  type TeamIconEditorAccount,
+} from "./TeamIconEditor.tsx";
 import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -39,23 +46,6 @@ function sameDescription(left: string, right: string) {
   return left.replace(/\r\n?/g, "\n") === right.replace(/\r\n?/g, "\n");
 }
 
-function revealInForm(body: HTMLElement, target: HTMLElement, start = target) {
-  const viewport = body.getBoundingClientRect();
-  const targetBounds = target.getBoundingClientRect();
-  // Keep the preceding field visible as space permits. A long message starts
-  // at the top of the scroll area so its first line can still be read.
-  const top = Math.min(
-    targetBounds.top,
-    Math.max(
-      start.getBoundingClientRect().top,
-      targetBounds.bottom - viewport.height,
-    ),
-  );
-  const bottom = Math.min(targetBounds.bottom, top + viewport.height);
-  if (top < viewport.top) body.scrollTop += top - viewport.top;
-  else if (bottom > viewport.bottom) body.scrollTop += bottom - viewport.bottom;
-}
-
 export function TeamProfileDialog({
   account,
   teamId,
@@ -63,6 +53,7 @@ export function TeamProfileDialog({
   allowed,
   online,
   language,
+  icon,
   opener,
   refresh,
   close,
@@ -74,8 +65,18 @@ export function TeamProfileDialog({
   allowed: boolean;
   online: boolean;
   language: EntryLanguage;
+  icon?: {
+    account: TeamIconEditorAccount;
+    name: string;
+    version?: number;
+    revision?: number;
+    verifications: Map<string, TeamIconVerification>;
+  };
   opener: HTMLButtonElement;
-  refresh: (signal: AbortSignal) => Promise<boolean>;
+  refresh: (
+    signal: AbortSignal,
+    verifiedIcon?: VerifiedTeamIcon,
+  ) => Promise<boolean>;
   close: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -87,18 +88,22 @@ export function TeamProfileDialog({
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const fields = useRef<HTMLDivElement>(null);
   const feedback = useRef<HTMLParagraphElement>(null);
+  const pointerAction = useRef<HTMLButtonElement | null>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [working, setWorking] = useState<
     "reading" | "saving" | "checking" | null
   >(null);
+  const previousWork = useRef(working);
   const [pending, setPending] = useState<Pending>();
   const [message, setMessage] = useState("");
   const [issue, setIssue] = useState<{ field: Field }>();
   const [unavailable, setUnavailable] = useState(false);
+  const [iconWorking, setIconWorking] = useState(false);
   const locked = !allowed || unavailable;
-  const blocked = locked || !online || working !== null;
+  const profileBlocked = locked || !online || working !== null;
+  const blocked = profileBlocked || iconWorking;
   const status = locked
     ? text.unavailable
     : working
@@ -111,12 +116,20 @@ export function TeamProfileDialog({
   useDialogViewport(dialog);
   const hasEditor = editor !== null;
   useLayoutEffect(() => {
+    const name = titleInput.current;
+    const body = fields.current;
     if (
       hasEditor &&
       !isMobile &&
+      name &&
+      body &&
       heading.current?.ownerDocument.activeElement === heading.current
-    )
-      titleInput.current?.focus({ preventScroll: true });
+    ) {
+      const field = name.getBoundingClientRect();
+      const viewport = body.getBoundingClientRect();
+      if (field.top >= viewport.top && field.bottom <= viewport.bottom)
+        name.focus({ preventScroll: true });
+    }
   }, [hasEditor]);
   useLayoutEffect(() => {
     if (pending) submitButton.current?.focus({ preventScroll: true });
@@ -130,10 +143,12 @@ export function TeamProfileDialog({
     input?.focus({ preventScroll: true });
   }, [issue]);
   useLayoutEffect(() => {
+    const finishedWork = previousWork.current !== null && working === null;
+    previousWork.current = working;
     const body = fields.current;
     if (!body || working) return;
     const input =
-      issue && !blocked
+      issue && !profileBlocked
         ? issue.field === "displayName"
           ? titleInput.current
           : descriptionInput.current
@@ -144,32 +159,55 @@ export function TeamProfileDialog({
       : status
         ? feedback.current
         : null;
-    const reveal = () => {
-      if (target) revealInForm(body, target, input ?? target);
-    };
-    reveal();
-    let bodyHeight = body.clientHeight;
-    const resize = new ResizeObserver(() => {
-      const height = body.clientHeight;
-      const resized = height !== bodyHeight;
-      bodyHeight = height;
-      const active = body.ownerDocument.activeElement;
-      // When the keyboard opens during an edit, keep the field in view.
+    const reveal = (resized: boolean, preserveFocus = true) => {
+      const { activeElement, body: documentBody } = body.ownerDocument;
+      const active =
+        activeElement === documentBody ? pointerAction.current : activeElement;
       if (
+        preserveFocus &&
         active !== input &&
         active instanceof HTMLElement &&
-        body.contains(active) &&
-        active.matches("input:not([readonly]), textarea:not([readonly])")
+        body.contains(active)
       ) {
-        if (resized) revealInForm(body, active);
-        return;
+        const actionStatus =
+          active instanceof HTMLButtonElement
+            ? active
+                .closest("section")
+                ?.querySelector<HTMLElement>('[role="status"]')
+            : null;
+        if (
+          actionStatus ||
+          active.matches("input:not([readonly]), textarea:not([readonly])")
+        ) {
+          if (resized) revealInForm(body, actionStatus ?? active, active);
+          return;
+        }
       }
-      reveal();
+      if (target) revealInForm(body, target, input ?? target);
+    };
+    reveal(false, !finishedWork);
+    let bodyHeight = body.clientHeight;
+    let bodyWidth = body.clientWidth;
+    let targetHeight = target?.clientHeight;
+    const resize = new ResizeObserver(() => {
+      const height = body.clientHeight;
+      const width = body.clientWidth;
+      const feedbackHeight = target?.clientHeight;
+      const resized = height !== bodyHeight || width !== bodyWidth;
+      if (!resized && feedbackHeight === targetHeight) return;
+      bodyHeight = height;
+      bodyWidth = width;
+      targetHeight = feedbackHeight;
+      reveal(resized);
     });
     resize.observe(body);
     if (target) resize.observe(target);
     return () => resize.disconnect();
-  }, [blocked, issue, status, working]);
+  }, [issue, profileBlocked, status, working]);
+
+  function clearPointerAction() {
+    pointerAction.current = null;
+  }
 
   function finish() {
     dialog.current?.close();
@@ -178,7 +216,7 @@ export function TeamProfileDialog({
   }
 
   function dismiss() {
-    if (working === "saving" || working === "checking") return;
+    if (iconWorking || working === "saving" || working === "checking") return;
     request.current?.abort();
     finish();
   }
@@ -368,8 +406,10 @@ export function TeamProfileDialog({
     else void read();
   }
 
-  const frozen = blocked || Boolean(pending) || !editor;
-  const canDismiss = working !== "saving" && working !== "checking";
+  const frozen =
+    locked || !online || working !== null || Boolean(pending) || !editor;
+  const canDismiss =
+    !iconWorking && working !== "saving" && working !== "checking";
   const action = working
     ? text[working]
     : pending?.kind === "refresh"
@@ -394,6 +434,7 @@ export function TeamProfileDialog({
       ref={dialog}
       presentation="screen"
       className="directory-join-dialog create-channel-dialog team-profile-dialog"
+      data-team-icon={icon ? "true" : undefined}
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault();
@@ -413,12 +454,28 @@ export function TeamProfileDialog({
       </header>
       <form
         noValidate
+        onFocusCapture={clearPointerAction}
+        onPointerDownCapture={clearPointerAction}
         onSubmit={(event) => {
           event.preventDefault();
           submit();
         }}
       >
         <div ref={fields} className="create-channel-fields">
+          {icon && (
+            <TeamIconEditor
+              {...icon}
+              teamId={teamId}
+              language={language}
+              online={online}
+              scrollArea={fields}
+              pointerAction={pointerAction}
+              blocked={frozen}
+              refresh={refresh}
+              onWorking={setIconWorking}
+              sessionIssue={sessionIssue}
+            />
+          )}
           <div>
             <label>
               {text.name}
