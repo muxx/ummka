@@ -1688,6 +1688,33 @@ test("a bulk verification with an overlapping read requires an accepted team tot
   view.close();
 });
 
+test.each([true, false])(
+  "a newly unread row remains counted while the team total includes the pending read: %s",
+  async (includesPending) => {
+    const { account, view } = setup();
+    account.readFollowedThreadTotals.mockResolvedValue({
+      ...totals,
+      totalUnreadThreads: 1,
+    });
+    await view.refreshTotals();
+    account.readFollowedThreads.mockResolvedValue(page([a]));
+    await view.show("unread");
+    const release = view.previewReadRow(a.id, a.lastReplyAt);
+    expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(0);
+    account.readFollowedThreads.mockResolvedValue(
+      page(includesPending ? [a, b] : [b]),
+    );
+    account.readFollowedThreadTotals.mockResolvedValue({
+      ...totals,
+      totalUnreadThreads: includesPending ? 2 : 1,
+    });
+    await view.refreshReadState();
+    expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(1);
+    release?.();
+    view.close();
+  },
+);
+
 test("a team refresh crossing a pending read waits for reconciliation without subtracting twice", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a, b]));

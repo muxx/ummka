@@ -50,11 +50,14 @@ afterEach(() => {
 test("reads one confirmed root for me under the installation prefix with no query", async () => {
   const { account, fetchApi } = fixture();
   const signal = new AbortController().signal;
-  fetchApi.mockResolvedValueOnce(Response.json(wire));
+  fetchApi.mockResolvedValueOnce(
+    Response.json({ ...wire, last_reply_at: 1710000000000 }),
+  );
   expect(await account.readFollowedThreadState(target, signal)).toEqual({
     id: target.rootId,
     following: true,
     lastViewedAt: wire.last_viewed_at,
+    lastReplyAt: 1710000000000,
     unreadReplies: 0,
     unreadMentions: 1,
   });
@@ -103,6 +106,7 @@ test.each([
     { ...wire, post: { ...post, root_id: undefined } },
     200,
   ],
+  ["invalid last reply time", { ...wire, last_reply_at: -1 }, 200],
   ["negative count", { ...wire, unread_replies: -1 }, 200],
   ["fractional count", { ...wire, unread_mentions: 1.5 }, 200],
   ["missing count", { ...wire, unread_mentions: undefined }, 200],

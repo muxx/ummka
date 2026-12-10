@@ -254,11 +254,25 @@ export function openThreadInbox(
       );
       if (!newer) read++;
     }
+    let visibleUnread = 0;
+    if (totalsNeedRecheck) {
+      // A team total may already include our write. Distinct signed unread
+      // memberships still contribute even when the previous baseline was zero.
+      for (const [id, { order, mark }] of memberships) {
+        if (order <= totalsOrder || mark.unreadReplies === 0) continue;
+        const covered = boundaries.get(id);
+        if (covered === undefined || (mark.lastReplyAt ?? 0) > covered)
+          visibleUnread++;
+      }
+    }
     return {
       ...counts,
       value: {
         ...counts.value,
-        totalUnreadThreads: Math.max(0, counts.value.totalUnreadThreads - read),
+        totalUnreadThreads: Math.max(
+          visibleUnread,
+          counts.value.totalUnreadThreads - read,
+        ),
       },
     };
   }
@@ -1011,6 +1025,9 @@ export function openThreadInbox(
         pages[tab === "unread" ? "followed" : "unread"].rows?.find(
           (row) => row.id === id,
         );
+      // A point read can already know about a reply beyond both the open
+      // window and the listed row. Only a covering preview can clear its dot.
+      if ((membership.lastReplyAt ?? 0) > through) return;
       const preview: ReadPreview = {
         id,
         through,

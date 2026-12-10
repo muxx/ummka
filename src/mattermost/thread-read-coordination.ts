@@ -13,6 +13,7 @@ type Transport = Pick<
   | "readFollowedThreadState"
 >;
 type Membership = Awaited<ReturnType<Transport["readFollowedThreadState"]>>;
+type CheckBeforeRead = Parameters<Transport["markFollowedThreadRead"]>[5];
 type Target = Parameters<Transport["readFollowedThreadState"]>[0];
 type ReadState = Awaited<ReturnType<Transport["markFollowedThreadRead"]>>;
 type AutoReadReview =
@@ -22,6 +23,7 @@ export type ThreadReadReply = { id: string; createAt: number };
 export type ThreadReadWindow = {
   rows: readonly ThreadReadReply[];
   through: number;
+  readAt?: number;
 };
 type Action = "auto" | "read" | "unread";
 export type ThreadMarkPost = ThreadPost & { createAt: number };
@@ -225,6 +227,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   kind: "auto";
                   reply?: ThreadReadReply;
                   prepareWindow?: () => ThreadReadWindow;
+                  checkBeforeRead?: CheckBeforeRead;
                 }
               | Manual,
             observer?: AbortSignal,
@@ -300,6 +303,8 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   (command.reply || command.prepareWindow)
                   ? () => {
                       dispatchedWindow = command.prepareWindow?.();
+                      if (dispatchedWindow?.readAt !== undefined)
+                        return dispatchedWindow.readAt;
                       return command.reply
                         ? Math.max(
                             Date.now(),
@@ -311,6 +316,9 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   : undefined,
                 signal,
                 onSend,
+                ...(command.kind === "auto" && command.checkBeforeRead
+                  ? ([command.checkBeforeRead] as const)
+                  : []),
               );
             }
             let outcome: Outcome;
@@ -451,6 +459,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               observer: AbortSignal,
               reply?: ThreadReadReply,
               prepareWindow?: () => ThreadReadWindow,
+              checkBeforeRead?: CheckBeforeRead,
             ): Promise<Outcome> {
               // A newer reply may arrive while the previous receipt is in flight.
               // Only the still-mounted observer for the latest delivery may continue.
@@ -472,7 +481,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               )
                 return notSent("busy");
               const pending = write(
-                { kind: "auto", reply, prepareWindow },
+                { kind: "auto", reply, prepareWindow, checkBeforeRead },
                 observer,
               );
               root.autoWrite = pending;

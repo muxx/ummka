@@ -199,42 +199,63 @@ export function useThreadPaneRead(
   ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
     let through: number | undefined;
+    let previewMembership: ReturnType<typeof inbox.currentMembership>;
     let finishPreview: ReturnType<typeof inbox.previewReadRow>;
     const prepareWindow = () => {
       const window = readWindow();
       const next = Math.max(reply?.createAt ?? 0, window.through);
-      if (next !== through) {
+      const membership = inbox.currentMembership(rootId);
+      if (next !== through || membership !== previewMembership) {
         through = next;
+        previewMembership = membership;
         const previous = finishPreview;
         finishPreview = inbox.previewReadRow(
           rootId,
           through,
-          window.atEnd && Boolean(known?.unreadReplies),
+          window.atEnd && Boolean(membership?.unreadReplies),
         );
         previous?.();
       }
-      return window;
+      const latest = membership?.lastReplyAt;
+      return latest !== undefined && latest > next
+        ? { ...window, readAt: next }
+        : window;
     };
-    try {
-      // History can take longer than a team refresh. Keep the opening scroll
-      // boundary, but check the contribution against the accepted total.
+    const checkBeforeRead = async (active: AbortSignal) => {
+      // The account runs this check after any earlier thread or team write.
       let membership = inbox.currentMembership(rootId);
       while (!membership) {
         const accept = inbox.beginMembershipRead();
-        const observed = await visit.observe(signal);
-        if (!observed || signal.aborted || !visit.isCurrent()) return;
+        const observed = await visit.observe(active);
+        active.throwIfAborted();
+        if (!observed || !visit.isCurrent())
+          throw new DOMException("Thread visit ended", "AbortError");
         accept(observed);
         membership = inbox.currentMembership(rootId);
       }
+      const visibleThrough = Math.max(
+        reply?.createAt ?? 0,
+        readWindow().through,
+      );
+      if (
+        membership.lastReplyAt !== undefined &&
+        membership.lastReplyAt > visibleThrough &&
+        membership.lastViewedAt >= visibleThrough
+      )
+        return membership;
       if (
         !membership.unreadReplies &&
         (!reply || reply.createAt <= membership.lastViewedAt)
-      ) {
-        setCommandMark(membership);
-        inbox.observeRead(membership);
+      )
         return membership;
-      }
-      const outcome = await visit.auto(signal, reply, prepareWindow);
+    };
+    try {
+      const outcome = await visit.auto(
+        signal,
+        reply,
+        prepareWindow,
+        checkBeforeRead,
+      );
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
         const verified = reply ? through : undefined;
