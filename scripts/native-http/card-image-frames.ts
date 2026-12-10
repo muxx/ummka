@@ -7,8 +7,9 @@ import {
   cardFrameTarget,
 } from "../webview-check/card-image-fixture.ts";
 
+// Its separate default image has the same translucent pixels as thumbnail.png.
 const png = readFileSync(
-  new URL("./fixtures/attachment-images/thumbnail.png", import.meta.url),
+  new URL("./fixtures/attachment-images/apng-alpha.png", import.meta.url),
 );
 const jpeg = readFileSync(
   new URL("./fixtures/attachment-images/card-oriented.jpg", import.meta.url),

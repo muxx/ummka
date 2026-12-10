@@ -86,7 +86,7 @@ int main(int argc, char **argv) {
     if (original && length == 12 && !memcmp(signature, "RIFF", 4) && !memcmp(signature + 8, "WEBP", 4))
         return read_webp((size_t)status.st_size, (int)w, (int)h);
     if (length >= 8 && !memcmp(signature, "\x89PNG\r\n\x1a\n", 8)) {
-        image = read_png(original);
+        image = read_png();
         format = UMMKA_CARD_PNG;
     } else if (length >= 2 && signature[0] == 0xff && signature[1] == 0xd8) {
         image = read_jpeg(original ? &transform : NULL);

@@ -15,12 +15,14 @@ async fn installed_selected_draft_revokes_active_frame() {
         include_bytes!(
             "../../../../scripts/native-http/fixtures/attachment-images/card-oriented.jpg"
         ),
+        (24, 48),
         [5, 30, 210, 255],
     )
     .await;
     check_revocation(
         "photo.webp",
         include_bytes!("../../rest/card_image_sources/raster/fixtures/orientation-6.webp"),
+        (24, 48),
         [14, 38, 220, 255],
     )
     .await;
@@ -29,12 +31,22 @@ async fn installed_selected_draft_revokes_active_frame() {
         include_bytes!(
             "../../../../scripts/native-http/fixtures/attachment-images/offset-interlaced.gif"
         ),
+        (24, 48),
         [0; 4],
+    )
+    .await;
+    check_revocation(
+        "photo.png",
+        include_bytes!(
+            "../../../../scripts/native-http/fixtures/attachment-images/apng-separate-poster.png"
+        ),
+        (48, 24),
+        [0, 160, 86, 255],
     )
     .await;
 }
 
-async fn check_revocation(name: &str, data: &[u8], expected: [u8; 4]) {
+async fn check_revocation(name: &str, data: &[u8], size: (u32, u32), expected: [u8; 4]) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(name);
     std::fs::write(&path, data).unwrap();
@@ -99,7 +111,7 @@ async fn check_revocation(name: &str, data: &[u8], expected: [u8; 4]) {
         result = &mut read => panic!("read completed before the worker returned pixels: {:?}", result.is_ok()),
         ready = tokio::time::timeout(Duration::from_secs(5), ready.recv()) => ready.unwrap().unwrap(),
     };
-    assert_eq!((width, height), (24, 48));
+    assert_eq!((width, height), size);
     assert_eq!(pixel, expected);
     draft_files::remove(view, rid, workspace, &draft, file.id).unwrap();
     assert!(grant.lifetime.is_cancelled());

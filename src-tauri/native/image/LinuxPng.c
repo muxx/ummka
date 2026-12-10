@@ -30,7 +30,6 @@ static ColorTags color_tags(png_structp png, png_infop info) {
     ColorTags tags = {0};
     for (int i = 0; i < count; i++) {
         const png_unknown_chunk *chunk = &chunks[i];
-        if (memcmp(chunk->name, "acTL", 4) == 0) _exit(UNSUPPORTED);
         if (memcmp(chunk->name, "cICP", 4) == 0) {
             if (tags.cicp || chunk->location != PNG_HAVE_IHDR || chunk->size != 4 ||
                 chunk->data[2] != 0 || chunk->data[3] > 1) _exit(INVALID);
@@ -102,7 +101,7 @@ static cmsHPROFILE png_profile(png_structp png, png_infop info, int gray) {
     return make_profile(gray, white, primaries, has_gamma ? gamma : 0.0);
 }
 
-Image read_png(int original) {
+Image read_png(void) {
     png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, png_failure, image_warning);
     if (!png) _exit(STORAGE);
     png_infop info = png_create_info_struct(png);
@@ -111,7 +110,8 @@ Image read_png(int original) {
     png_set_benign_errors(png, 1);
     png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
     png_set_user_limits(png, PNG_UINT_31_MAX, PNG_UINT_31_MAX);
-    png_set_keep_unknown_chunks(png, PNG_HANDLE_CHUNK_ALWAYS, (png_const_bytep)"cICP\0sRGB\0acTL", original ? 3 : 2);
+    // libpng reads the default PNG image (IDAT), also used by Mattermost for APNG previews.
+    png_set_keep_unknown_chunks(png, PNG_HANDLE_CHUNK_ALWAYS, (png_const_bytep)"cICP\0sRGB", 2);
     png_read_info(png, info);
     unsigned width = png_get_image_width(png, info), height = png_get_image_height(png, info);
     check_dimensions(width, height);
