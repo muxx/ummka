@@ -254,6 +254,18 @@ fn check_open_cancellation(scenario: Scenario) {
                     (size.width, size.height)
                 );
                 assert_eq!(page.text, "𝄞Я\r\nxЯ𝄞");
+                let region = Region {
+                    page_width: 320,
+                    x: 0,
+                    y: 0,
+                    width: 2,
+                    height: 2,
+                };
+                let tile = render_cached_pdf_region(view.clone(), rid, ready.document, 1, region)
+                    .await
+                    .unwrap();
+                assert!(matches!(tauri::ipc::IpcResponse::body(tile).unwrap(),
+                    tauri::ipc::InvokeResponseBody::Raw(bytes) if bytes == [255; 16]));
                 close_cached_pdf(view.clone(), rid, ready.document)
                     .await
                     .unwrap();
@@ -344,6 +356,62 @@ async fn installed_reader_exit_releases_the_open_resource() {
     .unwrap();
     assert!(resource.native.lock().unwrap().is_none());
     assert!(!account.is_cancelled());
+}
+
+#[tokio::test]
+#[cfg(target_os = "linux")]
+#[ignore = "uses the installed Debian reader"]
+async fn installed_close_and_logout_interrupt_raster_delivery() {
+    use rustix::process::{Signal, WaitOptions, kill_process, waitpid};
+
+    for logout in [false, true] {
+        let account = CancellationToken::new();
+        let lifetime = account.child_token();
+        let (reader, pages) = Document::open(
+            std::fs::File::open("/tmp/ummka-fixture-pages.pdf").unwrap(),
+            std::path::Path::new("/usr/lib/Ummka"),
+            &lifetime,
+        )
+        .await
+        .unwrap();
+        let pid = reader.pid;
+        let exited = reader.exited.clone();
+        let client = reader.client.clone();
+        let doc = OpenDocument::new(reader, pages, lifetime);
+
+        kill_process(pid, Signal::STOP).unwrap();
+        assert!(
+            waitpid(Some(pid), WaitOptions::UNTRACED)
+                .unwrap()
+                .unwrap()
+                .1
+                .stopped()
+        );
+        let tile = client.render(
+            2,
+            Region {
+                page_width: 600,
+                x: 0,
+                y: 0,
+                width: 600,
+                height: 900,
+            },
+        );
+        tokio::pin!(tile);
+        tokio::select! { biased; _ = &mut tile => panic!("stopped reader replied"), _ = std::future::ready(()) => {} }
+        if logout {
+            account.cancel();
+        } else {
+            drop(doc);
+        }
+        tokio::time::timeout(Duration::from_secs(3), async {
+            assert!(tile.await.is_err());
+            exited.cancelled().await;
+        })
+        .await
+        .unwrap();
+        assert_eq!(account.is_cancelled(), logout);
+    }
 }
 
 #[cfg(target_os = "linux")]

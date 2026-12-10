@@ -169,6 +169,7 @@ androidComponents.onVariants { variant ->
     val adapter = tasks.register<CompilePdfReader>("compile${variant.name.replaceFirstChar { it.uppercase() }}PdfReader") {
         source.set(layout.projectDirectory.file("src/main/pdf/document.c"))
         pageHeader.set(rootProject.layout.projectDirectory.file("../../native/pdf/PdfiumPage.h"))
+        pdfRasterHeader.set(rootProject.layout.projectDirectory.file("../../native/pdf/PdfiumRaster.h"))
         sourceHeader.set(rootProject.layout.projectDirectory.file("../../native/pdf/PdfiumSource.h"))
         rasterHeader.set(rootProject.layout.projectDirectory.file("../../native/pdf/Raster.h"))
         headers.set(prepare.flatMap { it.headers })
