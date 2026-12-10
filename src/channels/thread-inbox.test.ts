@@ -1277,6 +1277,9 @@ test("an edited root updates its retained row, keeping only names of files still
       page([
         {
           ...old,
+          lastViewedAt: 52,
+          unreadReplies: 0,
+          unreadMentions: 0,
           post: {
             ...old.post,
             updateAt: 2,
@@ -1791,6 +1794,58 @@ test.each([3, 4])(
     view.close();
   },
 );
+
+test("an unchanged signed row during an opening write keeps the successful read after its receipt", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.refreshTotals();
+  await view.show("followed");
+  const finish = view.previewReadRow(a.id, a.lastReplyAt);
+  await view.refreshReadState();
+  const replacement = deferred<Page>();
+  const total = deferred<typeof totals>();
+  account.readFollowedThreads.mockReturnValueOnce(replacement.promise);
+  account.readFollowedThreadTotals.mockReturnValueOnce(total.promise);
+  const mark = {
+    ...a,
+    lastViewedAt: a.lastReplyAt,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  };
+  finish?.(mark, a.lastReplyAt);
+  expect(view.getSnapshot().page.rows?.[0].unreadReplies).toBe(0);
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(3);
+  view.close();
+  replacement.resolve(page([mark]));
+  total.resolve({ ...totals, totalUnreadThreads: 3 });
+});
+
+test("a retained unread slot uses a newer signed membership from Followed", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a, b]))
+    .mockResolvedValueOnce(page([b]));
+  await view.show("unread");
+  view.select(a.id);
+  await view.confirmRead({
+    ...a,
+    lastViewedAt: a.lastReplyAt,
+    unreadReplies: 0,
+  });
+  await view.refreshReadState();
+  expect(view.getSnapshot().page.rows?.[0].unreadReplies).toBe(0);
+  const newer = { ...a, lastReplyAt: a.lastReplyAt + 20, unreadReplies: 1 };
+  account.readFollowedThreads.mockResolvedValueOnce(page([newer, b]));
+  await view.show("followed");
+  expect(view.latestMembership(a.id)?.lastReplyAt).toBe(newer.lastReplyAt);
+  await view.show("unread");
+  expect(view.getSnapshot().page.rows?.[0]).toMatchObject({
+    id: a.id,
+    lastReplyAt: newer.lastReplyAt,
+    unreadReplies: 1,
+  });
+  view.close();
+});
 
 test("a delayed list publishes the winning point membership with its original pagination cursor", async () => {
   const { account, view } = setup();

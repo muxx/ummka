@@ -263,7 +263,13 @@ export function useThreadPaneRead(
       );
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         if (finishPreview) finishPreview(outcome.mark, through);
-        else void inbox.confirmRead(outcome.mark, through, null);
+        else
+          void inbox.confirmRead(
+            outcome.mark,
+            through,
+            null,
+            previewMembership,
+          );
         const accepted = inbox.latestMembership(rootId) ?? outcome.mark;
         setCommandMark(accepted);
         return accepted;

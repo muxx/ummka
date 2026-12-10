@@ -388,7 +388,7 @@ export function openThreadInbox(
           : undefined;
       const signed = withMembership(
         row,
-        retained ?? memberships.get(row.id)?.mark,
+        memberships.get(row.id)?.mark ?? retained,
       );
       const next =
         root && root.post !== signed.post
@@ -985,6 +985,7 @@ export function openThreadInbox(
     mark: Read,
     verifiedThrough?: number,
     owner?: ReadPreview | null,
+    atDispatch?: Read,
   ) {
     const lastReply = Math.max(
       ...tabs.map(
@@ -1000,7 +1001,9 @@ export function openThreadInbox(
     // A remote manual unread can move the mark backwards without a new reply.
     if (
       verifiedThrough !== undefined &&
-      ((concurrent && !sameRead(concurrent, mark)) ||
+      ((concurrent &&
+        !sameRead(concurrent, mark) &&
+        (!atDispatch || !sameRead(concurrent, atDispatch))) ||
         (signed?.lastReplyAt !== undefined &&
           signed.lastReplyAt > verifiedThrough &&
           signed.lastReplyAt > (mark.lastReplyAt ?? mark.lastViewedAt)))
@@ -1110,7 +1113,7 @@ export function openThreadInbox(
       publish();
       return (mark?: Read, verifiedThrough?: number) => {
         if (!previewReads.includes(preview)) return;
-        if (mark) void confirmRead(mark, verifiedThrough, preview);
+        if (mark) void confirmRead(mark, verifiedThrough, preview, membership);
         previewReads = previewReads.filter(
           (candidate) => candidate !== preview,
         );
