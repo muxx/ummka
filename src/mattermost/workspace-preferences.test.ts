@@ -55,6 +55,7 @@ test("distinguishes confirmed display defaults from a snapshot saved before disp
 test.each([
   ["availability_status_on_posts", "showPostPresence"],
   ["click_to_reply", "clickToReply"],
+  ["render_emoticons_as_emoji", "renderEmoticons"],
 ] as const)(
   "projects %s and uses the WebApp default for older accounts",
   (name, field) => {

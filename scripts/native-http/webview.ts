@@ -5044,6 +5044,12 @@ export function webviewServers(
         ...Array.from({ length: 2 }, () => "live-own-status-recent"),
         "account-notifications-start",
         "account-notifications-finish",
+        ...Array.from({ length: 2 }, () => [
+          "emoticon-display-setting-write",
+          "browser-entry-users/me/preferences",
+          "browser-entry-users/me/teams",
+          "browser-entry-users/me/teams/members",
+        ]).flat(),
         "browser-action-confirmed",
         "browser-action-confirmed",
         "post-presence-search",

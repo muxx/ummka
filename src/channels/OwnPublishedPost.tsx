@@ -49,10 +49,11 @@ import {
   AttachmentPreview,
   AttachmentWindow,
 } from "./PublishedAttachments.tsx";
+import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
-import { publishedPostSummary } from "./published-post-summary.ts";
+import { publishedPostPreview } from "./published-post-summary.ts";
 import { formatReplyCount } from "./reply-count.ts";
 import { useComposerSuggestions } from "./use-composer-suggestions.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
@@ -864,10 +865,14 @@ function OwnPostDialog({
     };
   }, [connection, post.channelId, post.id, root, versions]);
   const latest = remote?.kind === "post" ? remote.post : post;
-  const excerpt = unavailable
-    ? ""
-    : (publishedPostSummary(latest) ??
-      attachmentExcerpt(latest.attachments, language));
+  const preview =
+    unavailable || versions ? undefined : publishedPostPreview(latest);
+  const excerpt =
+    unavailable || versions
+      ? ""
+      : (
+          preview?.text ?? attachmentExcerpt(latest.attachments, language)
+        ).slice(0, 160);
   const count = latest.threadSummary?.replyCount ?? form.deletionReplyCount;
   const checkingCount =
     root &&
@@ -894,7 +899,6 @@ function OwnPostDialog({
   const note = unavailable
     ? ""
     : [
-        excerpt?.slice(0, 160),
         root &&
           count !== undefined &&
           count > 0 &&
@@ -1020,10 +1024,20 @@ function OwnPostDialog({
           </>
         ) : (
           <>
-            {(note || subjectAuthor) && (
+            {(excerpt || note || subjectAuthor) && (
               <p className="own-post-dialog__note" dir="auto">
                 {subjectAuthor && <bdi>{subjectAuthor}</bdi>}
-                {subjectAuthor && note && " · "}
+                {subjectAuthor && (excerpt || note) && " · "}
+                {preview ? (
+                  <PublishedCompactText
+                    content={preview}
+                    end={160}
+                    resolveMentions={false}
+                  />
+                ) : (
+                  excerpt
+                )}
+                {excerpt && note && " "}
                 {note}
               </p>
             )}

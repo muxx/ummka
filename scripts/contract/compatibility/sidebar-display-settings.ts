@@ -107,6 +107,7 @@ export async function checkSidebarDisplaySettings(
     ["display_settings", "link_previews"],
     ["display_settings", "availability_status_on_posts"],
     ["display_settings", "click_to_reply"],
+    ["display_settings", "render_emoticons_as_emoji"],
   ].map(([category, name]) => ({
     userId: owner.id,
     category,
@@ -290,6 +291,7 @@ export async function checkSidebarDisplaySettings(
       { kind: "nameFormat", value: "nickname_full_name" },
       { kind: "postPresence", value: false },
       { kind: "clickToReply", value: false },
+      { kind: "renderEmoticons", value: false },
     ] as const)
       await writeAccountDisplaySetting(owner.write, owner.id, setting);
     const changedSettings = sidebarPreferences(
@@ -303,11 +305,13 @@ export async function checkSidebarDisplaySettings(
       linkPreviews: false,
       showPostPresence: false,
       clickToReply: false,
+      renderEmoticons: false,
     });
     assert.equal(changedSettings.nameFormat, "nickname_full_name");
     for (const [kind, name, field] of [
       ["postPresence", "availability_status_on_posts", "showPostPresence"],
       ["clickToReply", "click_to_reply", "clickToReply"],
+      ["renderEmoticons", "render_emoticons_as_emoji", "renderEmoticons"],
     ] as const) {
       for (const value of [false, true]) {
         await writeAccountDisplaySetting(owner.write, owner.id, {

@@ -38,6 +38,7 @@ import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
 import {
   checkAccountNotifications,
   checkCustomStatusEditor,
+  checkEmoticonDisplay,
   checkOwnProfileEditor,
   checkPostPresenceSetting,
   setAvatarPresence,
@@ -389,6 +390,9 @@ async function checkBrowserWorkspace(
     name: "Message #Town Square…",
   });
   if (isAndroid) checkMobileComposerGap(townDraft);
+  await fixtureStep("browser-emoticon-display", () =>
+    checkEmoticonDisplay(host, townDraft),
+  );
   await fixtureStep("channel-mention-picker", () =>
     checkComposerMentionPicker(host, townDraft),
   );

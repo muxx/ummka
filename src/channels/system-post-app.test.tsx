@@ -5091,6 +5091,88 @@ test("the saved click-to-reply preference applies to the desktop message gesture
   await screen.findByRole("button", { name: "Close thread" });
 });
 
+test("the account emoticon checkbox changes rendered posts while preserving the draft source", async () => {
+  vi.stubGlobal("matchMedia", (query: string) =>
+    Object.assign(new EventTarget(), {
+      matches: query.includes("pointer: coarse"),
+    }),
+  );
+  const message = "Release ready :) :D `:)` :tada:";
+  const { account } = publishedConversation(message);
+  const settings = await account.readWorkspaceSettings();
+  const write = vi.fn(async ({ value }: { value: boolean }) => {
+    account.readWorkspaceSettings.mockResolvedValue({
+      ...settings,
+      preferences: {
+        ...settings.preferences,
+        display: { ...settings.preferences.display, renderEmoticons: value },
+      },
+    });
+    return true;
+  });
+  write.mockResolvedValueOnce(false);
+  Object.assign(account, { updateAccountDisplaySetting: write });
+  await openSyntheticDesign();
+  const published = () => screen.getByText(/^Release ready/u);
+  async function checkActions(expected: string) {
+    const row = published().closest("article");
+    if (!row) throw Error("Published message article missing");
+    fireEvent.click(
+      within(row).getByRole("button", {
+        name: /Message actions/,
+      }),
+    );
+    const actions = within(
+      await screen.findByRole("dialog", { name: "Message actions" }),
+    );
+    expect(actions.getByText(/^Release ready/u).textContent).toBe(expected);
+    fireEvent.click(actions.getByRole("button", { name: "Close" }));
+  }
+  await waitFor(() =>
+    expect(published().textContent).toBe("Release ready 🙂 😄 :) 🎉"),
+  );
+  await checkActions("Release ready 🙂 😄 :) 🎉");
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  const name = "Render emoticons as emojis";
+  const checkbox = dialog.getByRole<HTMLInputElement>("checkbox", { name });
+  expect(checkbox.checked).toBe(true);
+  fireEvent.click(checkbox);
+  await dialog.findByText(`Couldn’t save “${name}”.`);
+  expect(checkbox.checked).toBe(true);
+  expect(published().textContent).toBe("Release ready 🙂 😄 :) 🎉");
+  fireEvent.click(checkbox);
+  await dialog.findByText(`Saved “${name}”.`);
+  expect(write).toHaveBeenLastCalledWith(
+    { kind: "renderEmoticons", value: false },
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  await waitFor(() =>
+    expect(published().textContent).toBe("Release ready :) :D :) 🎉"),
+  );
+  await checkActions("Release ready :) :D :) 🎉");
+
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Design…",
+  });
+  const draft = "Draft :) `:)` :tada:";
+  fireEvent.input(field, { target: { value: draft } });
+  fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+  const preview = await screen.findByRole("region", {
+    name: "Message preview",
+  });
+  expect(preview.textContent).toBe("Draft :) :) 🎉");
+  expect(field.value).toBe(draft);
+});
+
 test.each([
   "refusal",
   "readback",

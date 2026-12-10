@@ -3,6 +3,7 @@ import type { FileInfo } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
+import { DisplayPreferences } from "./display-preferences.ts";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { PostExcerptAction } from "./PostExcerptAction.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
@@ -118,9 +119,11 @@ export function SearchPostResult({
   const id = useId();
   const text = searchCopy[language];
   const profiles = useContext(PublishedMentionProfiles);
+  const textEmoticons =
+    useContext(DisplayPreferences)?.renderEmoticons !== false;
   const { content, parts } = useMemo(
-    () => searchPostFragment(row, pattern(matches), language),
-    [row, pattern, matches, language],
+    () => searchPostFragment(row, pattern(matches), language, textEmoticons),
+    [row, pattern, matches, language, textEmoticons],
   );
   const label =
     parts.map((part) => searchPartLabel(part, content, profiles)).join("") ||

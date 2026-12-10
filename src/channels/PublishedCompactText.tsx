@@ -1,7 +1,10 @@
 import { Fragment, type ReactNode } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { PublishedHashtag } from "./PublishedHashtag.tsx";
-import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
+import {
+  PublishedInlineEmoji,
+  PublishedTextEmoticon,
+} from "./PublishedInlineEmoji.tsx";
 import { PublishedMention, PublishedMentionText } from "./PublishedMention.tsx";
 import { PublishedPostLink } from "./PublishedPostLink.tsx";
 import { publishedInlineText } from "./published-post-document.ts";
@@ -58,10 +61,18 @@ export function PublishedCompactText({
     if (run.token?.kind === "emoji") {
       child = (
         <span className="published-compact-emoji">
-          <PublishedInlineEmoji
-            name={run.token.name}
-            literal={run.token.text}
-          />
+          {run.token.emoticon ? (
+            <PublishedTextEmoticon
+              name={run.token.name}
+              literal={run.token.text}
+              quoteSource={run.token.quoteSource}
+            />
+          ) : (
+            <PublishedInlineEmoji
+              name={run.token.name}
+              literal={run.token.text}
+            />
+          )}
         </span>
       );
     } else if (hashtagLinks && run.token?.kind === "hashtag") {

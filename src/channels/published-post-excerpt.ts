@@ -22,6 +22,7 @@ type ExcerptOptions = {
   includeTableCells?: boolean;
   includeTaskMarkers?: boolean;
   boldHeadings?: boolean;
+  textEmoticons?: boolean;
 };
 
 /** Flatten blocks while keeping authored styles and the source offsets of inline tokens. */
@@ -32,6 +33,7 @@ export function compactPostText(
     includeTableCells = true,
     includeTaskMarkers = false,
     boldHeadings = false,
+    textEmoticons,
   }: ExcerptOptions = {},
 ): CompactPostText {
   const runs: Run[] = [];
@@ -72,8 +74,23 @@ export function compactPostText(
           write(node.text, styles);
           break;
         case "hashtag":
-        case "emoji":
           write(node.text, styles, node);
+          break;
+        case "emoji":
+          if (
+            node.emoticon &&
+            (textEmoticons === false ||
+              (textEmoticons === true && node.quoteSource))
+          )
+            write(node.text, styles);
+          // Search uses offsets from the text that the reader will see.
+          else if (
+            node.emoticon &&
+            textEmoticons === true &&
+            node.text.startsWith("\\")
+          )
+            write(node.text.slice(1), styles);
+          else write(node.text, styles, node);
           break;
         case "mention":
           write(node.text, styles, mentions === "resolve" ? node : undefined);

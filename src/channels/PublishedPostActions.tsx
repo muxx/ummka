@@ -28,13 +28,14 @@ import {
 } from "./own-published-post-copy.ts";
 import { CollectionMark } from "./PostCollectionPane.tsx";
 import { PostTimestamp } from "./PostTimestamp.tsx";
+import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import {
   PostReactionPeopleAction,
   PostReactionToolbar,
 } from "./PublishedPostReactions.tsx";
 import type { PostActionScope, QuoteDraft } from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
-import { publishedPostSummary } from "./published-post-summary.ts";
+import { publishedPostPreview } from "./published-post-summary.ts";
 import { quoteMarkdown } from "./quote-selection.ts";
 import { ReplyIcon } from "./ReplyIcon.tsx";
 import {
@@ -324,11 +325,14 @@ function ActionDialog({
   const title = useId();
   const { message, cards, attachments } = post;
   const showExcerpt = Boolean(postTime);
-  const excerpt = useMemo(() => {
-    if (!showExcerpt) return "";
-    const summary = publishedPostSummary({ message, cards });
-    return summary ?? attachmentExcerpt(attachments, language);
-  }, [attachments, cards, language, message, showExcerpt]);
+  const preview = useMemo(
+    () => (showExcerpt ? publishedPostPreview({ message, cards }) : undefined),
+    [cards, message, showExcerpt],
+  );
+  const excerpt =
+    showExcerpt && !preview
+      ? attachmentExcerpt(attachments, language)
+      : preview?.text;
   const { close, deleteScrollTop, ownsRoute, text } = scope;
   const stamp = postTime ? `${postTime.dayLabel}, ${postTime.label}` : "";
   useLayoutEffect(() => {
@@ -523,7 +527,14 @@ function ActionDialog({
               className="post-actions-excerpt anchored-menu__preview"
               dir="auto"
             >
-              {excerpt}
+              {preview ? (
+                <PublishedCompactText
+                  content={preview}
+                  resolveMentions={false}
+                />
+              ) : (
+                excerpt
+              )}
             </p>
           )}
         </div>
