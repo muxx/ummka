@@ -133,7 +133,7 @@ test.each([false, true])(
     const check = await region.findByRole("button", { name: "Check" });
     expect(check).toBe(rotate);
     expect(document.activeElement).toBe(check);
-    expect(region.getByText(before)).toBeTruthy();
+    expect(region.queryByText(before)).toBeNull();
     let verifying = region;
     if (reopen) {
       fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));

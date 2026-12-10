@@ -148,6 +148,7 @@ export function TeamInviteRotation({
       signal.throwIfAborted();
       if (result.kind === "unauthorized") {
         clearVerification();
+        setUrl(null);
         sessionIssue("unauthorized");
         return;
       }
@@ -182,11 +183,6 @@ export function TeamInviteRotation({
   return (
     <section className="team-invite-rotation" aria-labelledby={heading}>
       <h3 id={heading}>{text.heading}</h3>
-      {url && (
-        <p dir="ltr" className="team-invite-rotation-link">
-          {url}
-        </p>
-      )}
       {showAction && (
         <button
           className="form-action team-invite-rotation__action"
@@ -201,6 +197,11 @@ export function TeamInviteRotation({
             {label}
           </StableActionLabel>
         </button>
+      )}
+      {!pending && url && (
+        <p dir="ltr" className="team-invite-rotation-link">
+          {url}
+        </p>
       )}
       <p className="team-invite-rotation-status" role="status">
         {online ? message : text.offline}

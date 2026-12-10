@@ -1548,6 +1548,7 @@ test("keeps invitation verification when a system permalink switches servers dur
     ).getByRole("button", { name: "Regenerate" }),
   );
   expect(regenerateTeamInviteLink).toHaveBeenCalledOnce();
+  expect(there.queryByText(before)).toBeNull();
 
   await openServer(next, otherUser);
   await screen.findByRole("button", {
