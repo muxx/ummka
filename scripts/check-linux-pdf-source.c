@@ -9,10 +9,14 @@
 static void check_failure(int fd, const char *reason) {
     OpenPdf *document = NULL;
     int count = 0;
+    // With no concurrent file operations, the reader will acquire this slot.
+    int next_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    assert(next_fd >= 0 && close(next_fd) == 0);
     const char *result = ummka_pdf_open(fd, &document, &count);
     assert(result && strcmp(result, reason) == 0);
     assert(document == NULL && count == 0);
     assert(fcntl(fd, F_GETFD) >= 0);
+    assert(fcntl(next_fd, F_GETFD) < 0 && errno == EBADF);
 }
 
 int main(void) {

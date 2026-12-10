@@ -31,7 +31,7 @@ fetch() {
 cli_name=gh_${verifier}_linux_${cli_arch}
 fetch "$cli_name.tar.gz" "$(property "verifier.linux_$cli_arch")" \
     "https://github.com/cli/cli/releases/download/v$verifier/$cli_name.tar.gz"
-tar xzf "$cache/$cli_name.tar.gz" -C "$stage" "$cli_name/bin/gh"
+tar --no-same-owner -xzf "$cache/$cli_name.tar.gz" -C "$stage" "$cli_name/bin/gh"
 
 engine=pdfium-linux-$arch.tgz
 fetch "$engine" "$(property "linux.$arch.archive")" \
@@ -40,7 +40,7 @@ archive=$cache/$engine
 "$stage/$cli_name/bin/gh" attestation verify "$archive" --repo bblanchon/pdfium-binaries \
     --signer-workflow bblanchon/pdfium-binaries/.github/workflows/build-all.yml \
     --source-digest "$recipe" --bundle "$supply/provenance.jsonl" --custom-trusted-root "$supply/trusted-root.jsonl"
-tar xzf "$archive" -C "$stage" include/fpdfview.h lib/libpdfium.so
+tar --no-same-owner -xzf "$archive" -C "$stage" include/fpdfview.h lib/libpdfium.so
 cc -std=c11 -Wall -Wextra -Wconversion -Werror -I "$stage/include" -I src-tauri/native/pdf \
     scripts/check-linux-pdf-source.c -L "$stage/lib" -lpdfium -o "$stage/check"
 fixtures=scripts/native-http/fixtures
