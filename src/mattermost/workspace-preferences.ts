@@ -19,6 +19,7 @@ type LicenseSettings = {
 type Settings = {
   Version?: unknown;
   AvailableLocales?: string;
+  DefaultClientLocale?: string;
   EnableLinkPreviews?: string;
   EnableEmojiPicker?: string;
   SendPushNotifications?: string;
@@ -311,6 +312,7 @@ function fileUploadSettings(
 
 export type ServerPolicy = {
   availableDisplayLanguages?: EntryLanguage[];
+  defaultDisplayLanguage?: EntryLanguage;
   linkPreviewsEnabled?: boolean;
   emojiPickerEnabled?: boolean;
   notificationDelivery?: { push?: boolean; email?: boolean };
@@ -396,6 +398,7 @@ export function workspaceServerPolicy(
       : license.IsLicensed === "true"
         ? editLimit
         : undefined;
+  const defaultDisplayLanguage = config.DefaultClientLocale;
   return {
     ...(config.AvailableLocales && {
       availableDisplayLanguages:
@@ -457,6 +460,10 @@ export function workspaceServerPolicy(
         positiveLimit(config.MinimumHashtagLength, "hashtag length"),
       ),
     }),
+    ...(defaultDisplayLanguage &&
+      isEntryLanguage(defaultDisplayLanguage) && {
+        defaultDisplayLanguage,
+      }),
     search: {
       allTeams: config.EnableCrossTeamSearch === "true",
       files:

@@ -346,10 +346,10 @@ function AccountLanguageSelect({
   ].filter(
     ({ value }) => !availableLanguages || availableLanguages.includes(value),
   );
-  const current = locale ?? language;
+  const current = locale || language;
   const unavailable = !options.some(({ value }) => value === current);
-  const unsupported = locale !== null && !isEntryLanguage(locale);
-  const serverRestricted = locale !== null && unavailable && !unsupported;
+  const unsupported = Boolean(locale) && !isEntryLanguage(current);
+  const serverRestricted = Boolean(locale) && unavailable && !unsupported;
   const unavailableLabel = unsupported
     ? " (not supported)"
     : serverRestricted
@@ -380,12 +380,11 @@ function AccountLanguageSelect({
               {
                 value: current,
                 label: accountLanguageName(current) + unavailableLabel,
-                disabledReason:
-                  locale === null
-                    ? ru
-                      ? "Текущий язык интерфейса"
-                      : "Current interface language"
-                    : "Current Mattermost account language",
+                disabledReason: !locale
+                  ? ru
+                    ? "Текущий язык интерфейса"
+                    : "Current interface language"
+                  : "Current Mattermost account language",
               },
             ]
           : []),
@@ -399,7 +398,7 @@ function AccountLanguageSelect({
         options.length === 0
       }
       describedBy={offlineId}
-      commitUnchanged={locale === null}
+      commitUnchanged={!locale}
       onChange={(value) => {
         if (!isEntryLanguage(value)) return;
         void change(value).then((confirmed) => {

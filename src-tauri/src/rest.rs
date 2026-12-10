@@ -842,6 +842,7 @@ mod tests {
             Some(r#"{"roles":"system_admin"}"#),
             Some(r#"{"notify_props":{}}"#),
             Some(r#"{"locale":"es"}"#),
+            Some(r#"{"locale":""}"#),
             Some(r#"{"locale":"en-AU"}"#),
             Some(r#"{"locale":null}"#),
             Some(r#"{"locale":"en","nickname":"Something"}"#),

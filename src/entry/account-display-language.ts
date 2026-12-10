@@ -7,6 +7,7 @@ import {
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
+import type { ServerPolicy } from "../mattermost/workspace-preferences.ts";
 import { type EntryLanguage, isEntryLanguage } from "./language.ts";
 
 type Connection = Pick<
@@ -36,9 +37,14 @@ export const AccountDisplayLanguage = createContext<DisplayLanguage | null>(
 export function useAccountDisplayLanguage(
   connection: Connection | null,
   online: boolean,
-  availableLanguages?: readonly EntryLanguage[] | null,
+  policy: Pick<
+    ServerPolicy,
+    "availableDisplayLanguages" | "defaultDisplayLanguage"
+  > | null,
   onApply?: (locale: EntryLanguage | undefined) => void,
 ): DisplayLanguage {
+  const availableLanguages =
+    policy === null ? null : policy.availableDisplayLanguages;
   const owner = useRef<Owner | null>(null);
   const [observed, setObserved] = useState<{
     connection: Connection;
@@ -46,12 +52,14 @@ export function useAccountDisplayLanguage(
   }>();
   const [changing, setChanging] = useState(false);
   const locale = observed?.connection === connection ? observed.locale : null;
+  const preferred =
+    locale === "" ? (policy?.defaultDisplayLanguage ?? "en") : locale;
   const effective =
-    locale === null
+    preferred === null
       ? undefined
-      : isEntryLanguage(locale) &&
-          (!availableLanguages || availableLanguages.includes(locale))
-        ? locale
+      : isEntryLanguage(preferred) &&
+          (!availableLanguages || availableLanguages.includes(preferred))
+        ? preferred
         : "en";
   useLayoutEffect(() => onApply?.(effective), [effective, onApply]);
   useLayoutEffect(() => () => onApply?.(undefined), [onApply]);
@@ -67,12 +75,19 @@ export function useAccountDisplayLanguage(
     };
     owner.current = current;
     setChanging(false);
+    let refreshing = false;
     function publish(locale: string | null, revision: number) {
-      if (locale && !current.signal.aborted && revision === current.revision)
+      if (
+        locale !== null &&
+        !current.signal.aborted &&
+        revision === current.revision
+      )
         setObserved({ connection: current.connection, locale });
     }
     async function refresh() {
-      if (current.writing || current.signal.aborted || !online) return;
+      if (refreshing || current.writing || current.signal.aborted || !online)
+        return;
+      refreshing = true;
       const revision = ++current.revision;
       try {
         publish(
@@ -83,6 +98,8 @@ export function useAccountDisplayLanguage(
         );
       } catch {
         // A failed refresh leaves the last confirmed language available offline.
+      } finally {
+        refreshing = false;
       }
     }
     async function start() {

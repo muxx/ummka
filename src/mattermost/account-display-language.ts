@@ -12,7 +12,7 @@ function observedLanguage(profile: User, userId: string) {
   if (
     id !== userId ||
     typeof locale !== "string" ||
-    !/^[a-z][a-z0-9_-]{0,34}$/iu.test(locale) ||
+    (locale !== "" && !/^[a-z][a-z0-9_-]{0,34}$/iu.test(locale)) ||
     !Number.isSafeInteger(updateAt) ||
     updateAt === undefined ||
     updateAt <= 0

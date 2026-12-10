@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { useAccountDisplayLanguage } from "./account-display-language.ts";
-import { entryLanguage } from "./language.ts";
+import { type EntryLanguage, entryLanguage } from "./language.ts";
 
 test("detects a device language before mounting on an older WebView", () => {
   const descriptor = Object.getOwnPropertyDescriptor(Object, "hasOwn");
@@ -29,7 +29,7 @@ test("keeps the initial confirmed language when focus and a failed refresh arriv
   };
   const apply = vi.fn();
   const { result } = renderHook(() =>
-    useAccountDisplayLanguage(connection, true, undefined, apply),
+    useAccountDisplayLanguage(connection, true, {}, apply),
   );
 
   window.dispatchEvent(new Event("focus"));
@@ -53,7 +53,7 @@ test("reads back an applied language when the write reply was lost", async () =>
   };
   const apply = vi.fn();
   const { result } = renderHook(() =>
-    useAccountDisplayLanguage(connection, true, undefined, apply),
+    useAccountDisplayLanguage(connection, true, {}, apply),
   );
   await waitFor(() => expect(result.current.locale).toBe("en"));
   await act(async () => {
@@ -63,4 +63,54 @@ test("reads back an applied language when the write reply was lost", async () =>
   expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledTimes(2);
   expect(result.current.locale).toBe("ru");
   expect(apply).toHaveBeenLastCalledWith("ru");
+});
+
+test("shares a pending signed profile refresh with focus", async () => {
+  let resolveProfile!: (locale: string) => void;
+  const profile = new Promise<string>((resolve) => {
+    resolveProfile = resolve;
+  });
+  const connection = {
+    lifetime: new AbortController().signal,
+    readCachedAccountDisplayLanguage: vi.fn(async () => "en"),
+    refreshAccountDisplayLanguage: vi.fn(() => profile),
+    updateAccountDisplayLanguage: vi.fn(),
+  };
+  const apply = vi.fn();
+  const { result } = renderHook(() =>
+    useAccountDisplayLanguage(connection, true, {}, apply),
+  );
+  await waitFor(() =>
+    expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce(),
+  );
+  window.dispatchEvent(new Event("focus"));
+  expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce();
+  await act(async () => resolveProfile("ru"));
+  expect(result.current.locale).toBe("ru");
+  expect(apply).toHaveBeenLastCalledWith("ru");
+});
+
+test("a cleared profile uses the server default instead of the cached selection", async () => {
+  const connection = {
+    lifetime: new AbortController().signal,
+    readCachedAccountDisplayLanguage: vi.fn(async () => "ru"),
+    refreshAccountDisplayLanguage: vi.fn(async () => ""),
+    updateAccountDisplayLanguage: vi.fn(),
+  };
+  const apply = vi.fn();
+  const { result, rerender } = renderHook(
+    (defaultDisplayLanguage: EntryLanguage) =>
+      useAccountDisplayLanguage(
+        connection,
+        true,
+        { defaultDisplayLanguage },
+        apply,
+      ),
+    { initialProps: "en" as EntryLanguage },
+  );
+  await waitFor(() => expect(result.current.locale).toBe(""));
+  expect(apply).toHaveBeenLastCalledWith("en");
+  rerender("ru");
+  expect(apply).toHaveBeenLastCalledWith("ru");
+  expect(connection.updateAccountDisplayLanguage).not.toHaveBeenCalled();
 });

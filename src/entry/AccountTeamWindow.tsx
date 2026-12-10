@@ -247,7 +247,7 @@ function AccountWindow({
   const displayLanguage = useAccountDisplayLanguage(
     directory ? connection.current : null,
     online,
-    policy.server.value ? policy.server.value.availableDisplayLanguages : null,
+    policy.server.value,
     onDisplayLanguageChanged,
   );
   const invalidation = useRef<

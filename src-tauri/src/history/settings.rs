@@ -132,6 +132,8 @@ enum DisplayLanguage {
 pub struct ServerPolicy {
     #[serde(skip_serializing_if = "Option::is_none")]
     available_display_languages: Option<Vec<DisplayLanguage>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_display_language: Option<DisplayLanguage>,
     #[serde(default)]
     scheduled_posts_enabled: bool,
     #[serde(default)]
@@ -247,13 +249,13 @@ impl AccountHistory {
         locale: &str,
         profile_updated_at: i64,
     ) -> Result<String, HistoryError> {
-        if !(1..=35).contains(&locale.len())
-            || !locale.starts_with(|c: char| c.is_ascii_alphabetic())
-            || !locale
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-            || profile_updated_at <= 0
-        {
+        let valid_locale = locale.is_empty()
+            || (locale.len() <= 35
+                && locale.starts_with(|c: char| c.is_ascii_alphabetic())
+                && locale
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')));
+        if !valid_locale || profile_updated_at <= 0 {
             return Err(HistoryError::InvalidDirectory);
         }
         self.write(|tx| {
