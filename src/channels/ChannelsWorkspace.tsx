@@ -6855,22 +6855,23 @@ export function ChannelsWorkspace({
               }
               onOpenThread={(post) => {
                 inbox.cancelPreparation();
-                channelLink?.stop("paused");
-                position?.system?.showPendingActions();
-                publishedReading?.interrupt();
-                setClosedRequest(position?.request.requestId ?? null);
-                collections.close(false);
-                setInfoChannel(null);
-                if (thread?.id === post.id) return;
+                if (activeThread?.id === post.id) return;
+                const show = (opening?: ThreadOpeningResult) => {
+                  channelLink?.stop("paused");
+                  position?.system?.showPendingActions();
+                  publishedReading?.interrupt();
+                  setClosedRequest(position?.request.requestId ?? null);
+                  collections.close(false);
+                  setInfoChannel(null);
+                  setThread({ post, opening });
+                };
                 if (
                   !post.rootId &&
-                  (thread ||
+                  (activeThread ||
                     inbox.model?.currentMembership(post.id)?.unreadReplies)
                 ) {
-                  void inbox.prepareChannelThread(post, (opening) =>
-                    setThread({ post, opening }),
-                  );
-                } else setThread({ post });
+                  void inbox.prepareChannelThread(post, show);
+                } else show();
               }}
               openThreadPostId={activeThread?.id}
               collapsedThreads={settings.collapsedThreads}

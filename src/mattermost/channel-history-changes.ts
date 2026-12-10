@@ -33,10 +33,18 @@ type Subscription = {
   sourceChanged?: (change: SourceChange) => void;
 };
 type AccountKey = string | symbol;
+type QuoteSource = {
+  posts: Map<string, symbol>;
+  reading: Set<Set<string>>;
+};
+export type QuoteSourceRead = {
+  guard(post: Pick<LocalPost, "id" | "rootId">): () => boolean;
+  finish(): void;
+};
 type Audience = {
   channels: Map<string, Map<Listener, Subscription>>;
   handles: number;
-  quoteSources: Map<string, symbol>;
+  quoteSources: Map<string, QuoteSource>;
 };
 const audiences = new Map<string, Audience>();
 const publications = new Map<AccountKey, Promise<void>>();
@@ -47,7 +55,7 @@ export function createChannelHistoryChanges(account?: string) {
   const audience = (account && audiences.get(account)) || {
     channels: new Map<string, Map<Listener, Subscription>>(),
     handles: 0,
-    quoteSources: new Map<string, symbol>(),
+    quoteSources: new Map<string, QuoteSource>(),
   };
   audience.handles++;
   if (account) audiences.set(account, audience);
@@ -58,11 +66,44 @@ export function createChannelHistoryChanges(account?: string) {
     for (const listener of channels.get(channelId)?.keys() ?? [])
       listener(...args);
   }
+  function changedQuote(channelId: string, postId: string) {
+    const source = audience.quoteSources.get(channelId);
+    if (!source) return;
+    source.posts.delete(postId);
+    for (const changes of source.reading) changes.add(postId);
+  }
   return {
-    observeQuoteSource(channelId: string) {
-      const token = audience.quoteSources.get(channelId) ?? Symbol();
-      audience.quoteSources.set(channelId, token);
-      return () => !closed && audience.quoteSources.get(channelId) === token;
+    observeQuoteSource(channelId: string): QuoteSourceRead {
+      const source = audience.quoteSources.get(channelId) ?? {
+        posts: new Map<string, symbol>(),
+        reading: new Set<Set<string>>(),
+      };
+      audience.quoteSources.set(channelId, source);
+      // SQLite returns the root ID. Until then an edit or deletion may concern either body.
+      const changes = new Set<string>();
+      source.reading.add(changes);
+      function token(id: string) {
+        const value = source.posts.get(id) ?? Symbol();
+        source.posts.set(id, value);
+        return value;
+      }
+      return {
+        guard({ id, rootId }) {
+          if (changes.has(id) || (rootId && changes.has(rootId)))
+            return () => false;
+          const body = token(id);
+          const root = rootId && token(rootId);
+          return () =>
+            !closed &&
+            audience.quoteSources.get(channelId) === source &&
+            source.posts.get(id) === body &&
+            (!rootId || source.posts.get(rootId) === root);
+        },
+        finish() {
+          source.reading.delete(changes);
+          changes.clear();
+        },
+      };
     },
     async publishAfterCommit<T>(operation: () => Promise<T>) {
       const committed = (publications.get(key) ?? Promise.resolve()).then(
@@ -101,7 +142,8 @@ export function createChannelHistoryChanges(account?: string) {
       return unsubscribe;
     },
     sourceChanged(channelId: string, change: SourceChange) {
-      audience.quoteSources.delete(channelId);
+      if ("postId" in change) changedQuote(channelId, change.postId);
+      else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])
         listener.sourceChanged?.(change);
     },
@@ -143,7 +185,8 @@ export function createChannelHistoryChanges(account?: string) {
       signedReadStartedAt?: number,
       access?: readonly LiveHistoryAccess[],
     ) {
-      audience.quoteSources.delete(channelId);
+      if (!posts || access?.length) audience.quoteSources.delete(channelId);
+      else for (const post of posts) changedQuote(channelId, post.id);
       const observed: Parameters<Listener> = [source, posts, forwardOrder];
       if (signedReadStartedAt !== undefined) observed.push(signedReadStartedAt);
       if (access?.length) observed[5] = access;

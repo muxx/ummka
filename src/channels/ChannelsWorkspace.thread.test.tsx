@@ -27262,3 +27262,46 @@ test.each([0, 3])(
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   },
 );
+
+test("switching away from an addressed reply keeps it visible until the saved destination opens", async () => {
+  const account = mount(true, true, { second: true });
+  await screen.findByText(root.message);
+  account.setPosition({
+    request: {
+      kind: "focus",
+      requestId: 1,
+      rid: account.rid,
+      teamId: team.id,
+      post: { ...reply, messageSource: null },
+    },
+    membership: "",
+  });
+  const pane = () =>
+    within(screen.getByRole("complementary", { name: "Thread" }));
+  await screen.findByRole("complementary", { name: "Thread" });
+  await pane().findByText(reply.message);
+  const held = deferred<Awaited<ReturnType<Connection["readThreadWindow"]>>>();
+  account.readThreadWindow.mockClear().mockReturnValueOnce(held.promise);
+  const row = within(screen.getByRole("main", { name: "General" }))
+    .getByText(secondRoot.message, { selector: "article p" })
+    .closest("article");
+  if (!row) throw Error("Missing destination thread");
+  fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
+  await waitFor(() =>
+    expect(account.readThreadWindow).toHaveBeenCalledWith(
+      expect.objectContaining({ rootId: secondRoot.id }),
+    ),
+  );
+  expect(pane().getByText(reply.message)).toBeTruthy();
+  await act(async () =>
+    held.resolve({
+      kind: "ready",
+      root: { ...secondRoot, rootId: null, messageSource: null },
+      replies: [],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+  );
+  await pane().findByText(secondRoot.message);
+  expect(pane().queryByText(reply.message)).toBeNull();
+});

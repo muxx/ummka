@@ -46,16 +46,36 @@ test("a failed local write releases the account queue", async () => {
 test("opening quotes follow the source channel across windows of the same account", () => {
   const opening = createChannelHistoryChanges("account");
   const source = createChannelHistoryChanges("account");
-  const allowed = opening.observeQuoteSource("releases");
+  function guard(channel: string) {
+    const read = opening.observeQuoteSource(channel);
+    const current = read.guard({ id: "post", rootId: "root" });
+    read.finish();
+    return current;
+  }
+  const allowed = guard("releases");
   source.notifyAccess("elsewhere", undefined, { kind: "body", postId: "post" });
   expect(allowed()).toBe(true);
   source.sourceChanged("releases", { kind: "left" });
   expect(allowed()).toBe(false);
-  const rechecked = opening.observeQuoteSource("releases");
+  const rechecked = guard("releases");
   source.reconcileSources({ kind: "roster", teams: new Set() });
   expect(rechecked()).toBe(false);
-  const offline = opening.observeQuoteSource("direct");
+  const offline = guard("direct");
   opening.close();
   expect(offline()).toBe(false);
   source.close();
+});
+
+test("a reply's root is checked against changes committed before SQLite returned it", () => {
+  const history = createChannelHistoryChanges();
+  const read = history.observeQuoteSource("room");
+  history.sourceChanged("room", { kind: "deleted", postId: "old-root" });
+  const kept = read.guard({ id: "reply", rootId: "other-root" });
+  const denied = read.guard({ id: "another-reply", rootId: "old-root" });
+  read.finish();
+  expect(kept()).toBe(true);
+  expect(denied()).toBe(false);
+  history.sourceChanged("room", { kind: "edited", postId: "reply" });
+  expect(kept()).toBe(false);
+  history.close();
 });

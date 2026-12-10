@@ -1,3 +1,4 @@
+import type { QuoteSourceRead } from "./channel-history-changes.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { LinkPreview } from "./integration-cards.ts";
 import type { LocalPost } from "./local-history.ts";
@@ -20,9 +21,9 @@ export async function preparePermalinkQuotes(
   authors: (
     ids: string[],
   ) => Promise<(id: string) => ChannelProfile | undefined>,
-  observe: (channel: string) => () => boolean,
+  observe: (channel: string) => QuoteSourceRead,
 ): Promise<LocalPost[]> {
-  const sources = new Map<string, { target: Target; current: () => boolean }>();
+  const sources = new Map<string, Target>();
   const references = new Map<Permalink, string>();
   for (const row of rows) {
     for (const card of row.cards ?? []) {
@@ -36,38 +37,53 @@ export async function preparePermalinkQuotes(
       references.set(ref, key);
       if (!sources.has(key))
         sources.set(key, {
-          target: { channelId: ref.channelId, postId: ref.postId, sourceTeam },
-          current: observe(ref.channelId),
+          channelId: ref.channelId,
+          postId: ref.postId,
+          sourceTeam,
         });
     }
   }
   if (!sources.size) return rows;
   // An unavailable quote or profile does not invalidate the timeline read.
   // Rebuild every reference below to discard any projection from a prior visit.
-  const bodies = await read(
-    Array.from(sources.values(), ({ target }) => target),
-  ).catch(() => undefined);
-  if (bodies && bodies.length !== sources.size)
-    throw new TypeError("Incomplete SQLite quote projection");
+  const targets = [...sources.values()];
+  const observations = new Map<string, QuoteSourceRead>();
+  for (const { channelId } of targets)
+    if (!observations.has(channelId))
+      observations.set(channelId, observe(channelId));
+  const saved = new Map<string, { post: LocalPost; current: () => boolean }>();
+  try {
+    const bodies = await read(targets).catch(() => undefined);
+    if (bodies && bodies.length !== sources.size)
+      throw new TypeError("Incomplete SQLite quote projection");
+    let index = 0;
+    for (const [key, target] of sources) {
+      const post = bodies?.[index++];
+      if (
+        post &&
+        post.id === target.postId &&
+        post.channelId === target.channelId
+      ) {
+        const current = observations.get(target.channelId)?.guard(post);
+        if (current) saved.set(key, { post, current });
+      }
+    }
+  } finally {
+    for (const observation of observations.values()) observation.finish();
+  }
   const ids = [
-    ...new Set(bodies?.flatMap((body) => (body ? [body.userId] : []))),
+    ...new Set(Array.from(saved.values(), ({ post }) => post.userId)),
   ];
   const profile = ids.length
     ? await authors(ids).catch(() => undefined)
     : undefined;
   const picked = new Map<string, Projected[typeof openingQuote]>();
-  let index = 0;
-  for (const [key, { current, target }] of sources) {
-    const post = bodies?.[index++];
-    if (
-      profile &&
-      post &&
-      post.id === target.postId &&
-      post.channelId === target.channelId
-    )
+  if (profile) {
+    for (const [key, { post, current }] of saved) {
       picked.set(key, () =>
         current() ? { post, profile: profile(post.userId) } : undefined,
       );
+    }
   }
   return rows.map((row) => {
     if (!row.cards?.some((card) => card.linkPreview?.kind === "permalink"))

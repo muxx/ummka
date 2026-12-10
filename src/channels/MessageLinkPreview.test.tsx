@@ -10,6 +10,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
+import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import {
@@ -509,7 +510,7 @@ test.each([false, true])(
       [parent, parent],
       read,
       async () => () => undefined,
-      () => () => permitted,
+      () => ({ guard: () => () => permitted, finish() {} }),
     );
     expect(read).toHaveBeenCalledExactlyOnceWith([
       {
@@ -539,6 +540,55 @@ test.each([false, true])(
   },
 );
 
+test.each(["elsewhere", "source", "root"])(
+  "a prepared reply quote respects %s changes during profile loading",
+  async (changed) => {
+    const history = createChannelHistoryChanges();
+    const rootId = "r".repeat(26);
+    const target = { ...source, rootId };
+    const [prepared] = await preparePermalinkQuotes(
+      [
+        {
+          ...source,
+          id: post.id,
+          cards: [{ fields: [], linkPreview: reference }],
+        },
+      ],
+      async () => [target],
+      async () => {
+        history.notify(reference.channelId, undefined, []);
+        const id =
+          changed === "elsewhere"
+            ? "x".repeat(26)
+            : changed === "root"
+              ? rootId
+              : source.id;
+        history.notify(reference.channelId, undefined, [
+          { kind: "remove", id, channelId: reference.channelId },
+        ]);
+        return () => undefined;
+      },
+      history.observeQuoteSource,
+    );
+    const ref = prepared.cards?.[0].linkPreview;
+    if (ref?.kind !== "permalink") throw Error("Missing prepared reference");
+    renderQuote(
+      {
+        readPermalinkPost: vi.fn(() => new Promise<LocalPost | null>(() => {})),
+        subscribeToChannelHistory: vi.fn(() => () => {}),
+        readSavedProfiles: vi.fn(),
+        readConversationRecipient: vi.fn(),
+      },
+      undefined,
+      ref,
+    );
+    expect(Boolean(screen.queryByText("Private release"))).toBe(
+      changed === "elsewhere",
+    );
+    history.close();
+  },
+);
+
 test.each(["source", "author"])(
   "a failed %s read opens the retained message without its previous quote",
   async (failed) => {
@@ -549,7 +599,7 @@ test.each(["source", "author"])(
     };
     const read = vi.fn().mockResolvedValue([source]);
     const authors = vi.fn().mockResolvedValue(() => undefined);
-    const observe = () => () => true;
+    const observe = () => ({ guard: () => () => true, finish() {} });
     const retained = await preparePermalinkQuotes(
       [parent],
       read,
