@@ -40,7 +40,8 @@ function fixture() {
     readChannelFile: vi.fn<WorkspaceConnection["readChannelFile"]>(),
     readPostFiles: vi.fn<WorkspaceConnection["readPostFiles"]>(),
     observeOriginal: vi.fn<WorkspaceConnection["observeOriginal"]>(),
-    canDecodeImages: true,
+    canReadImagePreviews: true,
+    canReadImageOriginals: true,
     canReadPdf: true,
     openCachedPdf: vi.fn<WorkspaceConnection["openCachedPdf"]>(),
   };
@@ -187,7 +188,7 @@ test("server ordering, scoped file preview, restricted files and the installatio
 });
 test("a bookmark without a supported file action keeps Edit and Delete", async () => {
   const ctx = fixture();
-  ctx.account.canDecodeImages = false;
+  ctx.account.canReadImagePreviews = false;
   ctx.account.canReadPdf = false;
   ctx.can.mockImplementation(
     (action) => action === "edit" || action === "delete",

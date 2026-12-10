@@ -31,7 +31,11 @@ import {
   AttachmentPreview,
   AttachmentWindow,
 } from "./PublishedAttachments.tsx";
-import { isPicture, type PublishedFile } from "./post-attachment-cards.ts";
+import {
+  canShowPicture,
+  isPicture,
+  type PublishedFile,
+} from "./post-attachment-cards.ts";
 import { useImageAddress } from "./use-image-address.ts";
 import "./draft-attachments.css";
 
@@ -177,10 +181,11 @@ function AttachmentTile({
   const pane = useContext(AttachmentWindow);
   const local = selected?.workspace !== undefined && upload?.kind !== "ready";
   const canOpen =
-    pane?.canOpenFile(descriptor) &&
+    pane?.canOpenFile(descriptor, local) &&
     (!local || !!pane.connection.openDraftPreview);
   const imagePreview =
-    image && imageAccount && (!pane || pane.connection.canDecodeImages);
+    imageAccount &&
+    (pane ? canShowPicture(descriptor, pane.connection, local) : image);
   const content = (
     <>
       {imagePreview ? (

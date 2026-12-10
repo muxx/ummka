@@ -2614,7 +2614,9 @@ export async function openAccountRestConnection(
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
-    canDecodeImages: isAndroid || targetPlatform === "darwin",
+    canReadImagePreviews:
+      isAndroid || targetPlatform === "darwin" || targetPlatform === "linux",
+    canReadImageOriginals: isAndroid || targetPlatform === "darwin",
     canReadPdf:
       isAndroid || targetPlatform === "darwin" || targetPlatform === "linux",
     async openDraftPreview(
