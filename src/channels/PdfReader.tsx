@@ -178,10 +178,11 @@ export function PdfReader({
   useEffect(() => {
     if (state.status !== "ready") return;
     let live = true;
+    const opening = new AbortController();
     let current: PdfDocument | undefined;
     setFailure(null);
     void connection
-      .openCachedPdf(fileId, workspace)
+      .openCachedPdf(fileId, workspace, opening.signal)
       .then(async (doc) => {
         if (!live) {
           await doc.close();
@@ -195,6 +196,7 @@ export function PdfReader({
       });
     return () => {
       live = false;
+      opening.abort();
       setOpened(null);
       if (current) void current.close().catch(() => {});
     };

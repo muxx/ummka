@@ -21,6 +21,29 @@ impl From<ExchangeError> for PdfError {
     }
 }
 
+// A completed blocking task can lose a race with viewer dismissal. Tokio
+// drops its unread result on the caller, while XPC/Binder close can block.
+#[cfg(any(not(target_os = "linux"), test))]
+struct PendingNative<T: Send + 'static>(Option<T>);
+
+#[cfg(any(not(target_os = "linux"), test))]
+impl<T: Send + 'static> Drop for PendingNative<T> {
+    fn drop(&mut self) {
+        if let Some(native) = self.0.take() {
+            tauri::async_runtime::spawn_blocking(move || drop(native));
+        }
+    }
+}
+
+#[cfg(any(not(target_os = "linux"), test))]
+fn blocking_open<T: Send + 'static>(
+    open: impl FnOnce() -> Result<(T, i32), PdfError> + Send + 'static,
+) -> tokio::task::JoinHandle<Result<(PendingNative<T>, i32), PdfError>> {
+    tokio::task::spawn_blocking(move || {
+        open().map(|(native, pages)| (PendingNative(Some(native)), pages))
+    })
+}
+
 struct OpenDocument {
     pages: i32,
     lifetime: CancellationToken,
@@ -33,17 +56,37 @@ impl Drop for OpenDocument {
     }
 }
 
+async fn release_native(native: Arc<Mutex<Option<Document>>>) -> Result<(), PdfError> {
+    let release = move || {
+        native.lock().unwrap().take();
+    };
+    // Linux drops a socket and signals the async child supervisor. XPC and
+    // Binder close synchronously and may wait for a native decoder.
+    #[cfg(target_os = "linux")]
+    release();
+    #[cfg(not(target_os = "linux"))]
+    tauri::async_runtime::spawn_blocking(release)
+        .await
+        .map_err(|_| PdfError::Closed)?;
+    Ok(())
+}
+
 impl OpenDocument {
     fn new(document: Document, pages: i32, lifetime: CancellationToken) -> Self {
+        #[cfg(target_os = "linux")]
+        let exit = document.exited.clone();
         let native = Arc::new(Mutex::new(Some(document)));
         let end = lifetime.clone();
         let retained = native.clone();
         tauri::async_runtime::spawn(async move {
+            #[cfg(target_os = "linux")]
+            tokio::select! {
+                _ = end.cancelled() => {},
+                _ = exit.cancelled() => end.cancel(),
+            }
+            #[cfg(not(target_os = "linux"))]
             end.cancelled().await;
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                retained.lock().unwrap().take();
-            })
-            .await;
+            let _ = release_native(retained).await;
         });
         Self {
             pages,
@@ -57,10 +100,12 @@ impl OpenDocument {
             return Err(PdfError::Closed);
         }
         // Each read also observes a logout or replacement from another running copy.
-        if let Err(error) = owner
-            .with_history(sessions, |history| history.read(|_| Ok(())))
-            .await
-        {
+        let observed = tokio::select! {
+            biased;
+            _ = self.lifetime.cancelled() => return Err(PdfError::Closed),
+            result = owner.with_history(sessions, |history| history.read(|_| Ok(()))) => result,
+        };
+        if let Err(error) = observed {
             self.lifetime.cancel();
             return Err(error.into());
         }
@@ -84,13 +129,13 @@ pub(crate) struct PageResult<T> {
     page: T,
 }
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
 async fn selected_pdf_file(
     doc: &Arc<crate::device_document::SelectedDocument>,
     cache_dir: &std::path::Path,
 ) -> Result<std::fs::File, PdfError> {
     use tauri::http::StatusCode;
-    super::draft_image::seekable(doc, cache_dir, 256 * 1024 * 1024)
+    super::selected_file::seekable(doc, cache_dir, 256 * 1024 * 1024)
         .await
         .map_err(|status| match status {
             StatusCode::GONE => PdfError::Missing,
@@ -105,13 +150,31 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
     rid: ResourceId,
     file_id: String,
     workspace: Option<ResourceId>,
+    operation: Option<ResourceId>,
 ) -> Result<OpenResult, PdfError> {
     if workspace.is_none() && !is_mattermost_id(&file_id) {
         return Err(PdfError::Invalid);
     }
     let owner = session(&webview, rid)?;
+    let pending = match operation {
+        Some(id) => super::media::operation_lifetime(&owner, id).map_err(|_| PdfError::Closed)?,
+        None => owner.lifetime.clone(),
+    };
+    tokio::select! {
+        biased;
+        _ = pending.cancelled() => Err(PdfError::Closed),
+        result = open_document(&webview, &owner, file_id, workspace) => result,
+    }
+}
+
+async fn open_document<R: Runtime>(
+    webview: &Webview<R>,
+    owner: &Session,
+    file_id: String,
+    workspace: Option<ResourceId>,
+) -> Result<OpenResult, PdfError> {
     let sessions = webview.state::<AccountSessions>();
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
     let selected = workspace
         .map(|rid| uuid::Uuid::parse_str(&file_id).map(|id| (rid, id)))
         .transpose()
@@ -127,10 +190,10 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
             })?
             .ok_or(PdfError::Missing)
     };
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
     let (file, lifetime) = if let Some((workspace, id)) = selected {
         let (doc, grant) =
-            super::media::selected_source(&owner, workspace, id).map_err(|_| PdfError::Missing)?;
+            super::media::selected_source(owner, workspace, id).map_err(|_| PdfError::Missing)?;
         let dir = webview
             .path()
             .app_cache_dir()
@@ -143,13 +206,27 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
     } else {
         (cached.await?, owner.lifetime.child_token())
     };
-    #[cfg(not(any(target_os = "macos", target_os = "android")))]
+    #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
     let (file, lifetime) = (cached.await?, owner.lifetime.child_token());
-    let (native, pages) = tauri::async_runtime::spawn_blocking(move || Document::open(file))
+    #[cfg(target_os = "linux")]
+    let (native, pages) = {
+        let resources = webview
+            .path()
+            .resource_dir()
+            .map_err(|_| PdfError::Storage)?;
+        Document::open(file, &resources, &lifetime).await?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (mut pending, pages) = blocking_open(move || Document::open(file))
         .await
         .map_err(|_| PdfError::Storage)??;
+    #[cfg(not(target_os = "linux"))]
+    let native = pending
+        .0
+        .take()
+        .expect("completed PDF open owns its document");
     let document = OpenDocument::new(native, pages, lifetime);
-    document.check(&owner, &sessions).await?;
+    document.check(owner, &sessions).await?;
     let id = owner.open_resources()?.add(document);
     Ok(OpenResult {
         document: id,
@@ -249,11 +326,7 @@ pub(crate) async fn close_cached_pdf<R: Runtime>(
         doc
     };
     doc.lifetime.cancel();
-    tauri::async_runtime::spawn_blocking(move || {
-        doc.native.lock().unwrap().take();
-    })
-    .await
-    .map_err(|_| PdfError::Closed)
+    release_native(doc.native.clone()).await
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -336,3 +409,6 @@ mod tests {
         assert!(document.lifetime.is_cancelled());
     }
 }
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod lifecycle_tests;

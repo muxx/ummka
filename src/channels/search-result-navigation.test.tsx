@@ -926,6 +926,7 @@ test.each(["pdf", "png"])(
       expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(
         firstFile,
         undefined,
+        expect.any(AbortSignal),
       );
     } else expect(modal.classList.contains("media-gallery")).toBe(true);
     expect(account.readChannelFile).toHaveBeenCalledExactlyOnceWith(
@@ -1021,7 +1022,11 @@ test("opens the PDF on the published card addressed from file search and returns
   card.focus();
   fireEvent.click(card);
   await screen.findByRole("document", { name: /Pages of “first.pdf”/u });
-  expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(firstFile, undefined);
+  expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(
+    firstFile,
+    undefined,
+    expect.any(AbortSignal),
+  );
   expect(acquire).not.toHaveBeenCalled();
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByRole("dialog", { name: "first.pdf" })).toBeNull();

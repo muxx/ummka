@@ -51,8 +51,7 @@ static inline void ummka_pdf_close(OpenPdf *pdf) {
     free(pdf);
 }
 
-// The caller owns fd. A successful document owns a duplicate until close.
-static inline const char *ummka_pdf_open(int fd, OpenPdf **document, int *page_count) {
+static inline const char *ummka_pdf_length(int fd, unsigned long *length) {
     struct stat info;
     if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
         return "storage";
@@ -63,6 +62,12 @@ static inline const char *ummka_pdf_open(int fd, OpenPdf **document, int *page_c
     if ((uint64_t)info.st_size > (uint64_t)ULONG_MAX) {
         return "size";
     }
+    *length = (unsigned long)info.st_size;
+    return NULL;
+}
+
+// The caller owns fd. A successful document owns a duplicate until close.
+static inline const char *ummka_pdf_open_source(int fd, unsigned long length, OpenPdf **document, int *page_count) {
     OpenPdf *pdf = calloc(1, sizeof(*pdf));
     if (pdf == NULL) {
         return "storage";
@@ -72,7 +77,7 @@ static inline const char *ummka_pdf_open(int fd, OpenPdf **document, int *page_c
         free(pdf);
         return "storage";
     }
-    pdf->source = (FPDF_FILEACCESS){(unsigned long)info.st_size, ummka_pdf_read_block, pdf};
+    pdf->source = (FPDF_FILEACCESS){length, ummka_pdf_read_block, pdf};
     pdf->doc = FPDF_LoadCustomDocument(&pdf->source, NULL);
     if (pdf->doc == NULL) {
         unsigned long code = FPDF_GetLastError();
@@ -89,5 +94,11 @@ static inline const char *ummka_pdf_open(int fd, OpenPdf **document, int *page_c
     *document = pdf;
     *page_count = count;
     return NULL;
+}
+
+static inline const char *ummka_pdf_open(int fd, OpenPdf **document, int *page_count) {
+    unsigned long length;
+    const char *error = ummka_pdf_length(fd, &length);
+    return error ? error : ummka_pdf_open_source(fd, length, document, page_count);
 }
 #endif

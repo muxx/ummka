@@ -484,6 +484,7 @@ test("a late document open after redaction closes the native handle without pain
     expect(r.connection.openCachedPdf).toHaveBeenCalledTimes(1),
   );
   ui.change([message({ redactedFileCount: 1 })]);
+  expect(r.connection.openCachedPdf.mock.calls[0]?.[2]?.aborted).toBe(true);
   await act(async () => publish(r.doc));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("Roadmap.pdf")).toBeNull();
@@ -506,6 +507,7 @@ test("replacing the account closes the open PDF even when the address and file I
   expect(next.connection.openCachedPdf).toHaveBeenCalledExactlyOnceWith(
     a,
     undefined,
+    expect.any(AbortSignal),
   );
 });
 

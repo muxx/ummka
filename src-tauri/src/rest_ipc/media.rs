@@ -43,7 +43,7 @@ impl AttachmentOperation {
 pub(crate) struct DraftPreview {
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    workspace: Option<ResourceId>,
+    pub(super) workspace: Option<ResourceId>,
 }
 
 #[tauri::command]
@@ -93,6 +93,17 @@ pub(super) fn selected_source(
         return Err(Error::Unavailable);
     }
     Ok((source.clone(), action.operation.cancel.child_token()))
+}
+pub(super) fn operation_lifetime(
+    owner: &Session,
+    operation: ResourceId,
+) -> Result<CancellationToken, Error> {
+    let action = owner
+        .open_resources()
+        .map_err(|_| Error::Cancelled)?
+        .get::<MediaAction>(operation)
+        .map_err(|_| Error::Cancelled)?;
+    Ok(action.operation.cancel.clone())
 }
 impl Resource for MediaAction {}
 

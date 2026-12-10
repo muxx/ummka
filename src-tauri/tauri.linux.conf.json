@@ -8,9 +8,12 @@
     "linux": {
       "deb": {
         "section": "net",
-        "files": { "/usr/lib/Ummka/sounds/": "target/linux-notification-sounds/" },
+        "files": {
+          "/usr/lib/Ummka/sounds/": "target/linux-notification-sounds/",
+          "/usr/lib/Ummka/pdf/": "target/linux-pdf/"
+        },
         "desktopTemplate": "linux/Ummka.desktop.hbs",
-        "depends": ["ca-certificates", "desktop-file-utils", "gstreamer1.0-libav", "librsvg2-common"],
+        "depends": ["ca-certificates", "desktop-file-utils", "gstreamer1.0-libav", "librsvg2-common", "libseccomp2"],
         "recommends": ["gnome-keyring"]
       }
     }

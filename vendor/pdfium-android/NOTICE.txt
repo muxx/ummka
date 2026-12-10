@@ -1,4 +1,4 @@
-ummka for Android includes PDFium, built by bblanchon/pdfium-binaries.
+Ummka includes PDFium, built by bblanchon/pdfium-binaries.
 The source revisions and archive digests are listed in release.properties
 in the ummka source distribution.
 

@@ -44,6 +44,8 @@ pub(crate) mod profiles;
 pub(crate) mod recent_emoji;
 mod response;
 pub(crate) mod schedule;
+#[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
+mod selected_file;
 pub(crate) mod server_drafts;
 pub(crate) mod settings;
 pub(crate) mod sidebar;

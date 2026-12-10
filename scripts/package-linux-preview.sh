@@ -12,6 +12,7 @@ for input in public/sounds/notifications/*.mp3; do
     name=$(basename "$input" .mp3)
     mpg123 -q -w "$sounds/$name.wav" "$input"
 done
+sh scripts/build-linux-pdf-worker.sh
 # The URI association belongs to the distribution package and its disposable runner.
 build_profile=debug
 case "${1:-}" in
@@ -37,6 +38,12 @@ test "$(dpkg-deb -f "$package" Package)" = ummka
 test "$(dpkg-deb -f "$package" Version)" = "$version"
 test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
 dpkg-deb --fsys-tarfile "$package" | tar -xO usr/bin/ummka | cmp "$profile/ummka" -
+# Compare every license and both native binaries with the verified build inputs.
+check=$(mktemp -d)
+trap 'rm -rf "$check"' EXIT
+dpkg-deb --fsys-tarfile "$package" | tar -xf - -C "$check" usr/lib/Ummka/pdf
+diff -qr src-tauri/target/linux-pdf "$check/usr/lib/Ummka/pdf"
+test -x "$check/usr/lib/Ummka/pdf/ummka-pdf-reader"
 launcher=$(dpkg-deb --fsys-tarfile "$package" | tar -xO usr/share/applications/Ummka.desktop)
 if "$register_links"; then
     printf '%s\n' "$launcher" | grep -Fx 'MimeType=x-scheme-handler/ummka'
