@@ -3038,6 +3038,8 @@ test("generated team profile writes require a field before sending", async () =>
     { displayName: Symbol("not a string") },
     { displayName: "New name", description: 5 },
     { display_name: "Wire name", description: "" },
+    { allowOpenInvite: "false" },
+    { allowedDomains: "example.test", allowOpenInvite: 0 },
   ]) {
     assert.equal(instanceOfPatchTeamRequest(patchTeamRequest), false);
     await assert.rejects(
@@ -3050,6 +3052,7 @@ test("generated team profile writes require a field before sending", async () =>
     { displayName: "New name" },
     { description: "" },
     { displayName: "New name", description: "" },
+    { allowOpenInvite: false },
   ]) {
     await teams.patchTeam({ teamId: "team", patchTeamRequest });
   }
@@ -3057,6 +3060,7 @@ test("generated team profile writes require a field before sending", async () =>
     { display_name: "New name" },
     { description: "" },
     { display_name: "New name", description: "" },
+    { allow_open_invite: false },
   ]);
 });
 
@@ -3128,7 +3132,7 @@ test("generated team profile writes reject a body missing at serialization", asy
   assert.throws(() => PatchTeamRequestToJSONTyped(null), missingBody);
 });
 
-test("generated team profile codecs distinguish model and wire fields", () => {
+test("generated team settings codecs distinguish model and wire fields", () => {
   for (const invalid of [
     null,
     [],
@@ -3136,14 +3140,26 @@ test("generated team profile codecs distinguish model and wire fields", () => {
     { description: 5 },
     { display_name: "Name", description: null },
     { displayName: "Unexpected model key", description: "" },
+    { allow_open_invite: "false" },
+    { allow_open_invite: false, allowed_domains: null },
   ]) {
     assert.throws(
       () => PatchTeamRequestFromJSON(invalid),
       /Invalid PatchTeamRequest/,
     );
   }
-  const model = { displayName: "New name", description: "" };
-  const wire = { display_name: "New name", description: "" };
+  const model = {
+    displayName: "New name",
+    description: "",
+    allowOpenInvite: false,
+    allowedDomains: "",
+  };
+  const wire = {
+    display_name: "New name",
+    description: "",
+    allow_open_invite: false,
+    allowed_domains: "",
+  };
   assert.equal(instanceOfPatchTeamRequest(model), true);
   assert.deepEqual(PatchTeamRequestToJSON(model), wire);
   assert.deepEqual(PatchTeamRequestFromJSON(wire), model);

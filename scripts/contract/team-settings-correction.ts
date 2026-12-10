@@ -35,9 +35,9 @@ export function correctTeamSettingsPatch(source: Fields, newer: Fields) {
     type: "object",
     additionalProperties: false,
     minProperties: 1,
-    "x-typescript-fetch-nonempty-string-object": true,
+    "x-typescript-fetch-nonempty-object": true,
     "x-typescript-fetch-wire-type":
-      "{ display_name: string | undefined; description: string | undefined }",
+      "{ display_name: string | undefined; description: string | undefined; allow_open_invite: boolean | undefined; allowed_domains: string | undefined }",
     properties: {
       display_name: { type: "string", minLength: 1, maxLength: 64 },
       description: {

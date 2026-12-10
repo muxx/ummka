@@ -5,7 +5,7 @@
   * @interface {{classname}}
   */
 -export interface {{classname}} {{#parent}}extends {{{.}}} {{/parent}}{
-+{{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}interface {{classname}}Fields{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}{{^vendorExtensions.x-typescript-fetch-nonempty-string-object}}export interface {{classname}}{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}} {{#parent}}extends {{{.}}} {{/parent}}{
++{{#vendorExtensions.x-typescript-fetch-nonempty-object}}interface {{classname}}Fields{{/vendorExtensions.x-typescript-fetch-nonempty-object}}{{^vendorExtensions.x-typescript-fetch-nonempty-object}}export interface {{classname}}{{/vendorExtensions.x-typescript-fetch-nonempty-object}} {{#parent}}extends {{{.}}} {{/parent}}{
  {{/parentIsOneOf}}
  {{#parentIsOneOf}}
   */
@@ -15,11 +15,11 @@
  {{/vars}}
 -}{{#parentIsOneOf}};{{/parentIsOneOf}}{{#hasEnums}}
 +}{{#parentIsOneOf}};{{/parentIsOneOf}}
-+{{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++{{#vendorExtensions.x-typescript-fetch-nonempty-object}}
 +export type {{classname}} = {
 +    [K in keyof {{classname}}Fields]-?: Required<Pick<{{classname}}Fields, K>> & {{classname}}Fields;
 +}[keyof {{classname}}Fields];
-+{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++{{/vendorExtensions.x-typescript-fetch-nonempty-object}}
 +{{#hasEnums}}
 
  {{#vars}}
@@ -30,25 +30,25 @@
  {{>modelGenericInterfaces}}
 
 
-+{{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++{{#vendorExtensions.x-typescript-fetch-nonempty-object}}
 +function snapshot{{classname}}(value: unknown): {{classname}} | null {
 +    if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
-+    const fields = [{{#vars}}'{{name}}', {{/vars}}];
-+    if (Object.keys(value).some(field => !fields.includes(field))) return null;
++    const fields: Record<string, string> = { {{#vars}}'{{name}}': '{{#isString}}string{{/isString}}{{#isBoolean}}boolean{{/isBoolean}}', {{/vars}} };
++    if (Object.keys(value).some(field => !Object.hasOwn(fields, field))) return null;
 +    const record = value as Record<string, unknown>;
 +    const snapshot = { {{#vars}}'{{name}}': record['{{name}}'], {{/vars}} };
-+    const values = Object.values(snapshot);
-+    if (values.every(field => field === undefined)
-+        || values.some(field => field !== undefined && typeof field !== 'string')) return null;
++    const values = Object.entries(snapshot);
++    if (values.every(([, field]) => field === undefined)
++        || values.some(([key, field]) => field !== undefined && typeof field !== fields[key])) return null;
 +    return snapshot as {{classname}};
 +}
 +
-+{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++{{/vendorExtensions.x-typescript-fetch-nonempty-object}}
  /**
   * Check if a given object implements the {{classname}} interface.
   */
 -export function instanceOf{{classname}}(value: object): value is {{classname}} {
-+export function instanceOf{{classname}}(value: {{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}unknown{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}{{^vendorExtensions.x-typescript-fetch-nonempty-string-object}}object{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}): value is {{classname}} {
++export function instanceOf{{classname}}(value: {{#vendorExtensions.x-typescript-fetch-nonempty-object}}unknown{{/vendorExtensions.x-typescript-fetch-nonempty-object}}{{^vendorExtensions.x-typescript-fetch-nonempty-object}}object{{/vendorExtensions.x-typescript-fetch-nonempty-object}}): value is {{classname}} {
      {{#vars}}
      {{#required}}
      {{#hasSanitizedName}}
@@ -56,12 +56,12 @@
      if ({{{vendorExtensions.x-typescript-fetch-not-enum-comparison}}}) return false;
      {{/vendorExtensions.x-typescript-fetch-not-enum-comparison}}
      {{/vars}}
-+    {{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++    {{#vendorExtensions.x-typescript-fetch-nonempty-object}}
 +    return snapshot{{classname}}(value) !== null;
-+    {{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}
-+    {{^vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++    {{/vendorExtensions.x-typescript-fetch-nonempty-object}}
++    {{^vendorExtensions.x-typescript-fetch-nonempty-object}}
      return true;
-+    {{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++    {{/vendorExtensions.x-typescript-fetch-nonempty-object}}
  }
 
  export function {{classname}}FromJSON(json: any): {{classname}} {
@@ -69,14 +69,14 @@
          return json;
      }
  {{/vendorExtensions.x-typescript-fetch-wire-type}}
-+    {{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++    {{#vendorExtensions.x-typescript-fetch-nonempty-object}}
 +    const wireFields = [{{#vars}}'{{baseName}}', {{/vars}}];
 +    if (Array.isArray(json)
 +        || Object.keys(json).some(field => !wireFields.includes(field))
 +        || wireFields.some(field => json[field] === null)) {
 +        throw new TypeError('Invalid {{classname}} JSON');
 +    }
-+    {{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++    {{/vendorExtensions.x-typescript-fetch-nonempty-object}}
  {{#discriminator}}
      if (!ignoreDiscriminator) {
  {{#discriminator.mappedModels}}
@@ -85,20 +85,20 @@
  }
 
 -export function {{classname}}ToJSONTyped(value?: {{#hasReadOnly}}Omit<{{classname}}, {{#readOnlyVars}}'{{name}}'{{^-last}}|{{/-last}}{{/readOnlyVars}}>{{/hasReadOnly}}{{^hasReadOnly}}{{classname}}{{/hasReadOnly}} | null, ignoreDiscriminator: boolean = false): {{#vendorExtensions.x-typescript-fetch-wire-type}}{{{vendorExtensions.x-typescript-fetch-wire-type}}} | null | undefined{{/vendorExtensions.x-typescript-fetch-wire-type}}{{^vendorExtensions.x-typescript-fetch-wire-type}}any{{/vendorExtensions.x-typescript-fetch-wire-type}} {
-+export function {{classname}}ToJSONTyped({{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}value: {{classname}}{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}{{^vendorExtensions.x-typescript-fetch-nonempty-string-object}}value?: {{#hasReadOnly}}Omit<{{classname}}, {{#readOnlyVars}}'{{name}}'{{^-last}}|{{/-last}}{{/readOnlyVars}}>{{/hasReadOnly}}{{^hasReadOnly}}{{classname}}{{/hasReadOnly}} | null{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}, ignoreDiscriminator: boolean = false): {{#vendorExtensions.x-typescript-fetch-wire-type}}{{{vendorExtensions.x-typescript-fetch-wire-type}}}{{^vendorExtensions.x-typescript-fetch-nonempty-string-object}} | null | undefined{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}{{/vendorExtensions.x-typescript-fetch-wire-type}}{{^vendorExtensions.x-typescript-fetch-wire-type}}any{{/vendorExtensions.x-typescript-fetch-wire-type}} {
++export function {{classname}}ToJSONTyped({{#vendorExtensions.x-typescript-fetch-nonempty-object}}value: {{classname}}{{/vendorExtensions.x-typescript-fetch-nonempty-object}}{{^vendorExtensions.x-typescript-fetch-nonempty-object}}value?: {{#hasReadOnly}}Omit<{{classname}}, {{#readOnlyVars}}'{{name}}'{{^-last}}|{{/-last}}{{/readOnlyVars}}>{{/hasReadOnly}}{{^hasReadOnly}}{{classname}}{{/hasReadOnly}} | null{{/vendorExtensions.x-typescript-fetch-nonempty-object}}, ignoreDiscriminator: boolean = false): {{#vendorExtensions.x-typescript-fetch-wire-type}}{{{vendorExtensions.x-typescript-fetch-wire-type}}}{{^vendorExtensions.x-typescript-fetch-nonempty-object}} | null | undefined{{/vendorExtensions.x-typescript-fetch-nonempty-object}}{{/vendorExtensions.x-typescript-fetch-wire-type}}{{^vendorExtensions.x-typescript-fetch-wire-type}}any{{/vendorExtensions.x-typescript-fetch-wire-type}} {
      {{#hasVars}}
-+    {{^vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++    {{^vendorExtensions.x-typescript-fetch-nonempty-object}}
      if (value == null) {
          return value;
      }
-+    {{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}
-+    {{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++    {{/vendorExtensions.x-typescript-fetch-nonempty-object}}
++    {{#vendorExtensions.x-typescript-fetch-nonempty-object}}
 +    const snapshot = snapshot{{classname}}(value);
 +    if (snapshot === null) {
 +        throw new TypeError('Invalid {{classname}} model');
 +    }
 +    value = snapshot;
-+    {{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++    {{/vendorExtensions.x-typescript-fetch-nonempty-object}}
      {{#discriminator}}
 
      if (!ignoreDiscriminator) {

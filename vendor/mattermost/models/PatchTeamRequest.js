@@ -1,14 +1,14 @@
 function snapshotPatchTeamRequest(value) {
     if (value === null || typeof value !== 'object' || Array.isArray(value))
         return null;
-    const fields = ['displayName', 'description',];
-    if (Object.keys(value).some(field => !fields.includes(field)))
+    const fields = { 'displayName': 'string', 'description': 'string', 'allowOpenInvite': 'boolean', 'allowedDomains': 'string', };
+    if (Object.keys(value).some(field => !Object.hasOwn(fields, field)))
         return null;
     const record = value;
-    const snapshot = { 'displayName': record['displayName'], 'description': record['description'], };
-    const values = Object.values(snapshot);
-    if (values.every(field => field === undefined)
-        || values.some(field => field !== undefined && typeof field !== 'string'))
+    const snapshot = { 'displayName': record['displayName'], 'description': record['description'], 'allowOpenInvite': record['allowOpenInvite'], 'allowedDomains': record['allowedDomains'], };
+    const values = Object.entries(snapshot);
+    if (values.every(([, field]) => field === undefined)
+        || values.some(([key, field]) => field !== undefined && typeof field !== fields[key]))
         return null;
     return snapshot;
 }
@@ -22,7 +22,7 @@ export function PatchTeamRequestFromJSONTyped(json, ignoreDiscriminator) {
     if (json == null || typeof json !== 'object') {
         throw new TypeError('Invalid PatchTeamRequest JSON');
     }
-    const wireFields = ['display_name', 'description',];
+    const wireFields = ['display_name', 'description', 'allow_open_invite', 'allowed_domains',];
     if (Array.isArray(json)
         || Object.keys(json).some(field => !wireFields.includes(field))
         || wireFields.some(field => json[field] === null)) {
