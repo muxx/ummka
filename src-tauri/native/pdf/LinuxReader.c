@@ -12,7 +12,7 @@ static int32_t error_code(const char *error) {
     return -4;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     // fd 0 is the authorized original. fd 1 is the private parent socket.
     if (close_range(2, UINT_MAX, 0) != 0)
         return 1;
@@ -21,6 +21,11 @@ int main(void) {
     const char *error = flags < 0 || (flags & O_ACCMODE) != O_RDONLY
         ? "storage" : ummka_pdf_length(STDIN_FILENO, &length);
     if (restrict_reader() != 0)
+        return 1;
+
+    // Check an ordinary pathname after installing the filter, before decoding.
+    // The launcher normally supplies the packaged executable's path as argv[0].
+    if (argc != 1 || open(argv[0], O_RDONLY | O_CLOEXEC) != -1 || errno != EPERM)
         return 1;
 
     // Wait for the parent to start this document before parsing it.

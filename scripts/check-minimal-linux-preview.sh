@@ -171,7 +171,8 @@ docker exec --user ubuntu "$desktop" sh -ec '
     for check in pdf::linux::tests::installed_document \
         rest_ipc::pdf::lifecycle_tests::installed_reader_exit_releases_the_open_resource \
         rest_ipc::pdf::lifecycle_tests::installed_pending_open_is_cancelled_by_its_caller \
-        rest_ipc::pdf::lifecycle_tests::installed_draft_opens_and_revocation_cancels_the_reader; do
+        rest_ipc::pdf::lifecycle_tests::installed_draft_opens_and_revocation_cancels_the_reader \
+        rest_ipc::pdf::lifecycle_tests::installed_draft_revocation_interrupts_final_history_check; do
         xvfb-run -a /tmp/gtk-test "$check" --exact --ignored > /tmp/pdf.log || { cat /tmp/pdf.log; exit 1; }
         grep -F "1 passed; 0 failed" /tmp/pdf.log
     done

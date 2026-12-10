@@ -54,6 +54,13 @@ fn installed_draft_opens_and_revocation_cancels_the_reader() {
     check_open_cancellation(Scenario::Selected);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "uses the installed Debian reader"]
+fn installed_draft_revocation_interrupts_final_history_check() {
+    check_open_cancellation(Scenario::SelectedAfterReply);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scenario {
     History,
@@ -61,6 +68,8 @@ enum Scenario {
     Cached,
     #[cfg(target_os = "linux")]
     Selected,
+    #[cfg(target_os = "linux")]
+    SelectedAfterReply,
 }
 
 fn check_open_cancellation(scenario: Scenario) {
@@ -113,7 +122,7 @@ fn check_open_cancellation(scenario: Scenario) {
                 view.path().resource_dir().unwrap(),
                 std::path::Path::new("/usr/lib/Ummka")
             );
-            if scenario == Scenario::Selected {
+            if matches!(scenario, Scenario::Selected | Scenario::SelectedAfterReply) {
                 use crate::{
                     device_document::SelectedDocument,
                     rest_ipc::{draft_files, media},
@@ -156,10 +165,33 @@ fn check_open_cancellation(scenario: Scenario) {
                 close_cached_pdf(view.clone(), rid, ready.document)
                     .await
                     .unwrap();
-                cancel_stopped_reader(open(), || {
-                    draft_files::remove(view, rid, workspace, &draft, file.id).unwrap()
-                })
-                .await;
+                let revoke = || draft_files::remove(view, rid, workspace, &draft, file.id).unwrap();
+                if scenario == Scenario::SelectedAfterReply {
+                    let _gate = history.lock().await;
+                    let baseline = Arc::strong_count(&history);
+                    let opening = open();
+                    tokio::pin!(opening);
+                    // A selected file first acquires history after the page-count reply.
+                    // with_history owns an Arc while it waits on the locked connection.
+                    tokio::select! {
+                        biased;
+                        _ = &mut opening => panic!("open escaped the history gate"),
+                        () = async {
+                            tokio::time::timeout(Duration::from_secs(3), async {
+                                while Arc::strong_count(&history) == baseline { tokio::task::yield_now().await; }
+                            }).await.unwrap()
+                        } => {}
+                    }
+                    revoke();
+                    assert!(matches!(
+                        tokio::time::timeout(Duration::from_secs(2), opening)
+                            .await
+                            .unwrap(),
+                        Err(PdfError::Closed)
+                    ));
+                } else {
+                    cancel_stopped_reader(open(), revoke).await;
+                }
                 close();
             } else {
                 cancel_stopped_reader(

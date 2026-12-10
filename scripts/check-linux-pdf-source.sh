@@ -3,6 +3,8 @@ set -eu
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 sh scripts/prepare-linux-pdfium.sh "$stage"
+gcc-13 -std=c11 -O0 -fanalyzer -Wall -Wextra -Wconversion -Werror \
+    -I "$stage/include" -I src-tauri/native/pdf -c src-tauri/native/pdf/LinuxReader.c -o "$stage/reader.o"
 gcc-13 -std=c11 -Wall -Wextra -Wconversion -Werror -I "$stage/include" -I src-tauri/native/pdf \
     scripts/check-linux-pdf-source.c -Wl,--wrap=FPDF_LoadCustomDocument,--wrap=FPDF_CloseDocument \
     -L "$stage/lib" -lpdfium -o "$stage/check"

@@ -88,10 +88,12 @@ impl OpenDocument {
             return Err(PdfError::Closed);
         }
         // Each read also observes a logout or replacement from another running copy.
-        if let Err(error) = owner
-            .with_history(sessions, |history| history.read(|_| Ok(())))
-            .await
-        {
+        let observed = tokio::select! {
+            biased;
+            _ = self.lifetime.cancelled() => return Err(PdfError::Closed),
+            result = owner.with_history(sessions, |history| history.read(|_| Ok(()))) => result,
+        };
+        if let Err(error) = observed {
             self.lifetime.cancel();
             return Err(error.into());
         }

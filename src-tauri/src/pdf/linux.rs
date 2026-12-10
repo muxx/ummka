@@ -154,7 +154,18 @@ mod tests {
         let valid = include_bytes!("../../../scripts/native-http/fixtures/to-unicode.pdf");
         let locked = include_bytes!("../../../scripts/native-http/fixtures/locked.pdf");
         let lifetime = CancellationToken::new();
-        let (doc, count) = Document::open(source(valid), resources, &lifetime)
+        use std::os::unix::process::CommandExt;
+        // The installed binary checks that opening argv[0] is denied under its
+        // policy. Supply a readable private marker, distinct from the PDF on fd 0.
+        let profile = tempfile::tempdir().unwrap();
+        let marker = profile.path().join("account-marker");
+        std::fs::write(&marker, b"private fixture").unwrap();
+        assert_eq!(std::fs::read(&marker).unwrap(), b"private fixture");
+        let mut worker = Command::new(resources.join("pdf/ummka-pdf-reader"));
+        worker.as_std_mut().arg0(marker);
+        let (doc, count) = Document::spawn(worker, source(valid))
+            .unwrap()
+            .opened(&lifetime)
             .await
             .unwrap();
         assert_eq!(count, 4);
@@ -162,6 +173,17 @@ mod tests {
         let status = std::fs::read_to_string(pid.join("status")).unwrap();
         assert!(status.lines().any(|line| line == "NoNewPrivs:\t1"));
         assert!(status.lines().any(|line| line == "Seccomp:\t2"));
+        let filters = |status: &str| -> u32 {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("Seccomp_filters:"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap()
+        };
+        let parent = std::fs::read_to_string("/proc/thread-self/status").unwrap();
+        assert!(filters(&status) > filters(&parent));
         let exited = doc.exited.clone();
         drop(doc);
         tokio::time::timeout(Duration::from_secs(3), exited.cancelled())
