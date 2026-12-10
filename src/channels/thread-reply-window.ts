@@ -57,12 +57,13 @@ export type ThreadPage =
     })
   | { kind: "unavailable"; reason: Exclude<SavedRefusal["reason"], "reply"> }
   | { kind: "unavailable"; reason: "reply"; cursor: Cursor };
+export type ThreadViewPageRequest = ThreadPageRequest & { verifyTail?: true };
 type Account = Pick<NativeAccount, "lifetime" | "readSavedProfiles"> & {
   observeReadingPlace?: ReturnType<
     typeof import("./read-saved-thread.ts").threadHistoryAccount
   >["observeReadingPlace"];
   readThreadPage(
-    query: ThreadPageRequest,
+    query: ThreadViewPageRequest,
     signal?: AbortSignal,
     keepPlace?: boolean | "openingUnread",
   ): Promise<ThreadPage>;
@@ -717,13 +718,13 @@ export function openThreadReplyWindow(
     };
   }
   const failedReads: Partial<
-    Record<Direction, { kind: ReadKind; query?: ThreadPageRequest }>
+    Record<Direction, { kind: ReadKind; query?: ThreadViewPageRequest }>
   > = {};
   async function read(
     signal: AbortSignal,
     direction: Direction,
     kind: ReadKind,
-    query?: ThreadPageRequest,
+    query?: ThreadViewPageRequest,
     recheckTail = true,
   ): Promise<void> {
     const quietly = kind === "retained";
@@ -833,6 +834,7 @@ export function openThreadReplyWindow(
             ...scope,
             direction,
             cursor: previous && cursorFor(previous),
+            verifyTail: true,
           };
         }
       }

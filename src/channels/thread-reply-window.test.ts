@@ -169,6 +169,7 @@ test.each([true, false])(
       ...scope,
       direction: "down",
       cursor: cursor(previous),
+      verifyTail: true,
     });
     expect(reader.readReceiptWindow()).toMatchObject({
       atEnd: present,

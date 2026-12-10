@@ -374,6 +374,67 @@ const scope = {
   collapsedThreads: true,
 };
 
+test("deleting the sort cursor during a saved tail check leaves signed replies readable", async () => {
+  const [first, removed, last, incoming] = numberedReplies(4);
+  const account = {
+    lifetime: new AbortController().signal,
+    completeThreadHistory: vi.fn(async () => {}),
+    readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+    readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(async () => ({
+      kind: "page",
+      root: { ...root, rootId: "", messageSource: undefined },
+      replies: [last, incoming].map((row) => ({
+        ...row,
+        rootId: root.id,
+        messageSource: undefined,
+      })),
+      next: null,
+    })),
+    readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async ({ position }) => {
+        if (position.kind === "around" && position.postId === removed.id)
+          return { kind: "unavailable", reason: "reply" };
+        return {
+          kind: "ready",
+          root,
+          replies: [first, last, incoming],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      },
+    ),
+  };
+  const reader = openThreadReplyWindow(
+    threadHistoryAccount(account, "t".repeat(26)),
+    scope,
+    undefined,
+    root,
+    {
+      root,
+      replies: [first, removed, last],
+      up: { status: "end" },
+      down: { status: "end" },
+      cardRevisions: new Map(),
+    },
+  );
+  await reader.open();
+  expect(account.readThreadPage.mock.calls[0][0]).toEqual({
+    ...scope,
+    direction: "down",
+    cursor: { id: removed.id, createAt: removed.createAt },
+  });
+  expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([
+    first.id,
+    last.id,
+    incoming.id,
+  ]);
+  expect(reader.readReceiptWindow()).toMatchObject({
+    atEnd: true,
+    through: incoming.createAt,
+  });
+  reader.close();
+});
+
 test("reconciliation removes only genuine omissions when the reader scrolls outside the signed page", async () => {
   const rows = numberedReplies(180);
   let release!: () => void;

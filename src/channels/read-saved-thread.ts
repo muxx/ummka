@@ -10,7 +10,11 @@ import {
   type ThreadOpeningMark,
   type ThreadReadingPlace,
 } from "./thread-inbox.ts";
-import { type ThreadPage, threadHistorySeed } from "./thread-reply-window.ts";
+import {
+  type ThreadPage,
+  type ThreadViewPageRequest,
+  threadHistorySeed,
+} from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type Reader = Pick<
@@ -190,7 +194,7 @@ export function threadHistoryAccount(
     lifetime: connection.lifetime,
     readSavedProfiles: connection.readSavedProfiles,
     async readThreadPage(
-      query: Parameters<WorkspaceConnection["readThreadPage"]>[0],
+      { verifyTail, ...query }: ThreadViewPageRequest,
       signal?: AbortSignal,
       keepPlace: boolean | "openingUnread" = false,
     ): Promise<ThreadPage> {
@@ -215,11 +219,11 @@ export function threadHistoryAccount(
       const signedReplyIds = new Set(page.replies.map((row) => row.id));
       const middle = page.replies[Math.floor(page.replies.length / 2)];
       function requestPosition(): ThreadWindowQuery["position"] {
-        // An empty forward page proves the tail. Its excluded cursor may already be gone.
+        // A tail check uses the cursor only for sorting. It can disappear
+        // before the signed page is projected through SQLite.
         if (
-          query.direction === "down" &&
-          !signed.next &&
-          !signed.replies.length
+          verifyTail ||
+          (query.direction === "down" && !signed.next && !signed.replies.length)
         )
           return { kind: "latest" };
         if (query.cursor) return { kind: "around", postId: query.cursor.id };
@@ -248,7 +252,8 @@ export function threadHistoryAccount(
           position,
           limit,
         });
-      const continuation = signed.replies.length ? query.cursor : undefined;
+      const continuation =
+        signed.replies.length && !verifyTail ? query.cursor : undefined;
       let snapshot = await readWindow(position);
       const refused = new Set<string>();
       // Only a refusal of the request cursor can restrict that edge. A page
