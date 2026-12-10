@@ -131,6 +131,41 @@ mod tests {
         };
         assert!(r.abs_diff(211) <= 1 && g.abs_diff(87) <= 1 && b.abs_diff(52) <= 1);
         assert_eq!(a, 123);
+        let nclx =
+            card_image_pixels(resources, readonly(fixture!("nclx-p3.heic")), 24, 48).unwrap();
+        let sample = |frame: &raster::CardFrame, x: usize, y: usize| {
+            let at = (y * frame.width as usize + x) * 4;
+            <[u8; 4]>::try_from(&frame.rgba[at..at + 4]).unwrap()
+        };
+        let near = |pixel: [u8; 4], reference: [u8; 4], tolerance: u8| {
+            assert!(
+                pixel
+                    .into_iter()
+                    .zip(reference)
+                    .all(|(c, e)| c.abs_diff(e) <= tolerance),
+                "pixel {pixel:?} differs from {reference:?}"
+            );
+        };
+        near(sample(&nclx, 6, 12), [0, 31, 219, 255], 1);
+        near(sample(&nclx, 18, 12), [218, 0, 30, 255], 1);
+        near(sample(&nclx, 6, 36), [236, 230, 70, 255], 1);
+        near(sample(&nclx, 18, 36), [0, 183, 0, 255], 1);
+
+        // A camera-sized input and the upstream two-photo collection exercise
+        // full-resolution decoding and selection of the primary photo.
+        let high =
+            card_image_pixels(resources, readonly(fixture!("camera-size.heic")), 128, 128).unwrap();
+        assert_eq!((high.source_width, high.source_height), (3024, 4032));
+        assert_eq!((high.width, high.height), (96, 128));
+        near(sample(&high, 24, 32), [5, 30, 209, 255], 2);
+        near(sample(&high, 72, 96), [20, 180, 6, 255], 2);
+        let collection = File::open(std::env::var_os("UMMKA_HEIF_TEST_PHOTO").unwrap()).unwrap();
+        let primary = card_image_pixels(resources, collection, 128, 128).unwrap();
+        assert_eq!((primary.source_width, primary.source_height), (1280, 854));
+        assert_eq!((primary.width, primary.height), (128, 85));
+        // ImageIO and the Linux area average use different sampling kernels.
+        near(sample(&primary, 32, 21), [187, 223, 253, 255], 12);
+        near(sample(&primary, 96, 63), [31, 41, 46, 255], 12);
         let alpha =
             card_image_pixels(resources, readonly(fixture!("thumbnail.heic")), 8, 8).unwrap();
         assert_eq!((alpha.width, alpha.height), (4, 2));

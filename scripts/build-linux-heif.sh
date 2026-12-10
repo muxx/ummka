@@ -17,9 +17,13 @@ cmake -S "$source_dir" -B "$build/cmake" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_TESTING=OFF -DBUILD_DOCUMENTATION=OFF -DWITH_EXAMPLES=OFF -DWITH_GDK_PIXBUF=OFF \
     -DENABLE_PLUGIN_LOADING=OFF -DENABLE_MULTITHREADING_SUPPORT=OFF \
     -DWITH_AOM_DECODER=OFF -DWITH_AOM_ENCODER=OFF -DWITH_LIBDE265=OFF -DWITH_X265=OFF \
-    -DWITH_FFMPEG_DECODER=ON -DWITH_LIBSHARPYUV=OFF
+    -DWITH_X264=OFF -DWITH_OpenH264_DECODER=OFF -DWITH_FFMPEG_DECODER=ON -DWITH_LIBSHARPYUV=OFF
 cmake --build "$build/cmake" --parallel 4
 cmake --install "$build/cmake" --strip
+gcc-13 -std=c11 -O0 -fanalyzer -Wall -Wextra -Wconversion -Werror -I"$build/install/include" \
+    scripts/check-linux-heif-codecs.c -L"$build/install/lib" -Wl,-rpath,"$build/install/lib" \
+    -lheif -o "$build/check-codecs"
+"$build/check-codecs"
 cp -L "$build/install/lib/libheif.so.1" "$dest/libheif.so.1"
 mkdir -p "$dest/libheif-source"
 cp "$source_dir/COPYING" "$cache/$archive" "$dest/libheif-source/"

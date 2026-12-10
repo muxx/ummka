@@ -1,5 +1,6 @@
 #include "LinuxImage.h"
 #include <libheif/heif.h>
+#include <libavutil/csp.h>
 #include <string.h>
 
 static void check(heif_error error) {
@@ -8,8 +9,50 @@ static void check(heif_error error) {
     _exit(INVALID);
 }
 
-static cmsHTRANSFORM color_transform(heif_image_handle *handle, size_t size) {
-    if (!size) return NULL;
+// The interleaved plane contains source RGB. libheif has already applied
+// the YCbCr matrix and range, so only the primaries and transfer remain.
+static cmsHPROFILE nclx_profile(heif_color_profile_nclx *tag) {
+    enum AVColorTransferCharacteristic trc = (enum AVColorTransferCharacteristic)tag->transfer_characteristics;
+    enum AVColorPrimaries prim = (enum AVColorPrimaries)tag->color_primaries;
+    if (prim == AVCOL_PRI_UNSPECIFIED) prim = AVCOL_PRI_BT709;
+    if (trc == AVCOL_TRC_UNSPECIFIED) trc = AVCOL_TRC_IEC61966_2_1;
+    if (prim == AVCOL_PRI_BT709 && trc == AVCOL_TRC_IEC61966_2_1) return NULL;
+    const AVColorPrimariesDesc *colors = av_csp_primaries_desc_from_id(prim);
+    av_csp_trc_function encode = av_csp_trc_func_from_id(trc);
+    if (!colors || !encode) _exit(INVALID);
+
+    // Invert the registered transfer with LittleCMS. FFmpeg's PQ function
+    // takes absolute cd/m²; diffuse white in BT.2408 is 203 cd/m².
+    float samples[4096];
+    double white_level = trc == AVCOL_TRC_SMPTE2084 ? 203.0 : 1.0;
+    for (unsigned i = 0; i < 4096; ++i) samples[i] = (float)encode(white_level * i / 4095.0);
+    cmsToneCurve *encoded = cmsBuildTabulatedToneCurveFloat(NULL, 4096, samples);
+    if (!encoded) _exit(STORAGE);
+    cmsToneCurve *linear = cmsReverseToneCurveEx(4096, encoded);
+    cmsFreeToneCurve(encoded);
+    if (!linear) _exit(INVALID);
+    cmsToneCurve *curves[] = {linear, linear, linear};
+    cmsCIExyY white = {av_q2d(colors->wp.x), av_q2d(colors->wp.y), 1};
+    cmsCIExyYTRIPLE rgb = {{av_q2d(colors->prim.r.x), av_q2d(colors->prim.r.y), 1},
+                           {av_q2d(colors->prim.g.x), av_q2d(colors->prim.g.y), 1},
+                           {av_q2d(colors->prim.b.x), av_q2d(colors->prim.b.y), 1}};
+    cmsHPROFILE profile = cmsCreateRGBProfile(&white, &rgb, curves);
+    cmsFreeToneCurve(linear);
+    if (!profile) _exit(INVALID);
+    return profile;
+}
+
+static cmsHTRANSFORM color_transform(heif_image_handle *handle) {
+    size_t size = heif_image_handle_get_raw_color_profile_size(handle);
+    if (!size) {
+        heif_color_profile_nclx *tag;
+        heif_error result = heif_image_handle_get_nclx_color_profile(handle, &tag);
+        if (result.code == heif_error_Color_profile_does_not_exist) return NULL;
+        check(result);
+        cmsHPROFILE profile = nclx_profile(tag);
+        heif_nclx_color_profile_free(tag);
+        return profile ? to_srgb(profile, TYPE_RGBA_8, TYPE_RGBA_8, cmsFLAGS_COPY_ALPHA) : NULL;
+    }
     if (size > UINT32_MAX) _exit(INVALID);
     void *profile = allocate(size);
     check(heif_image_handle_get_raw_color_profile(handle, profile));
@@ -61,18 +104,16 @@ int read_frame(size_t length, unsigned w, unsigned h, int original) {
     check(heif_context_read_from_memory_without_copy(context, bytes, length, NULL));
     heif_image_handle *handle;
     check(heif_context_get_primary_image_handle(context, &handle));
-    size_t profile_size = heif_image_handle_get_raw_color_profile_size(handle);
     heif_decoding_options *options = heif_decoding_options_alloc();
     if (!options) _exit(STORAGE);
     options->num_codec_threads = 1;
     options->strict_decoding = 1;
     options->convert_hdr_to_8bit = 1;
-    // Keep source color values for the ICC transform. Otherwise request sRGB from libheif.
-    options->output_image_nclx_profile_passthrough = profile_size != 0;
+    options->output_image_nclx_profile_passthrough = 1;
     heif_image *decoded;
     check(heif_decode_image(handle, &decoded, heif_colorspace_RGB, heif_chroma_interleaved_RGBA, options));
     heif_decoding_options_free(options);
-    cmsHTRANSFORM transform = color_transform(handle, profile_size);
+    cmsHTRANSFORM transform = color_transform(handle);
     Image img = copy_pixels(decoded, transform);
     if (transform) cmsDeleteTransform(transform);
     heif_image_release(decoded);

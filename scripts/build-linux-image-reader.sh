@@ -15,4 +15,4 @@ gcc-13 "$@" "$native/LinuxImage.c" "$native/LinuxPictures.c" "$native/LinuxPng.c
     "$native/WebpFrame.c" -lpng -lgif -ljpeg -lexif -llcms2 -lwebpdemux -lwebp -lm -lseccomp \
     -o "$dest/ummka-image-reader"
 gcc-13 "$@" -I"$build/install/include" "$native/LinuxImage.c" "$native/LinuxHeif.c" \
-    -L"$build/install/lib" -Wl,-rpath,\$ORIGIN -lheif -llcms2 -lm -lseccomp -o "$dest/ummka-heif-reader"
+    -L"$build/install/lib" -Wl,-rpath,\$ORIGIN -lheif -lavutil -llcms2 -lm -lseccomp -o "$dest/ummka-heif-reader"
