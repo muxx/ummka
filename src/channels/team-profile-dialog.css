@@ -4,3 +4,8 @@
 .team-profile-dialog textarea {
   resize: none;
 }
+.team-profile-dialog[data-presentation="screen"]
+  :is(.directory-join-close, footer button, input) {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}

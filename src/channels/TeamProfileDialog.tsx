@@ -31,7 +31,7 @@ type Profile = NonNullable<Awaited<ReturnType<Account["readTeamProfile"]>>>;
 type Field = keyof Profile;
 type Editor = { initial: Profile; draft: Profile; conflict?: TeamProfilePatch };
 type Pending =
-  | { kind: "verify"; patch: TeamProfilePatch }
+  | { kind: "verify"; patch: TeamProfilePatch; refreshName?: true }
   | { kind: "refresh" };
 
 export function TeamProfileDialog({
@@ -167,24 +167,28 @@ export function TeamProfileDialog({
           return;
         }
         const conflict: TeamProfilePatch = {};
-        for (const field of ["displayName", "description"] as const)
-          if (
-            check.patch[field] !== undefined &&
-            check.patch[field] !== current[field]
-          )
+        const remaining: TeamProfilePatch = {};
+        for (const field of ["displayName", "description"] as const) {
+          const value = check.patch[field];
+          if (value !== undefined && value !== current[field]) {
             conflict[field] = current[field];
-        if (Object.keys(conflict).length) {
-          if (check.patch.displayName === current.displayName) {
+            remaining[field] = value;
+          }
+        }
+        if (Object.keys(remaining).length) {
+          if (
+            check.refreshName ||
+            check.patch.displayName === current.displayName
+          ) {
+            setPending({ kind: "verify", patch: remaining, refreshName: true });
+            setMessage(text.checkRefreshFailed);
             const refreshed = await refresh(signal);
             signal.throwIfAborted();
-            if (!refreshed) {
-              setMessage(text.checkRefreshFailed);
-              return;
-            }
+            if (!refreshed) return;
           }
           setEditor({
             initial: current,
-            draft: { ...current, ...check.patch },
+            draft: { ...current, ...remaining },
             conflict,
           });
           setPending(undefined);
@@ -320,6 +324,10 @@ export function TeamProfileDialog({
                 aria-invalid={issue === "displayName" || undefined}
                 aria-describedby={nameHint ? `${id}-name-hint` : undefined}
                 onChange={(event) => change("displayName", event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing)
+                    guardButtonActivation(event);
+                }}
               />
             </label>
             {nameHint && (

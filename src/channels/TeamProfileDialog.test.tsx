@@ -168,3 +168,71 @@ test.each([true, false])(
     expect(account.patchTeamProfile).toHaveBeenCalledOnce();
   },
 );
+
+test("does not resend a confirmed name after a failed catalog refresh and a newer rename", async () => {
+  const { account, open, refresh } = show();
+  account.readTeamProfile
+    .mockResolvedValueOnce(original)
+    .mockResolvedValueOnce({
+      displayName: "Snow",
+      description: "Updated elsewhere",
+    })
+    .mockResolvedValueOnce({
+      displayName: "Spring",
+      description: "Updated elsewhere",
+    });
+  refresh.mockResolvedValueOnce(false);
+  account.patchTeamProfile
+    .mockResolvedValueOnce({ kind: "unconfirmed" })
+    .mockResolvedValueOnce({
+      kind: "applied",
+      profile: { displayName: "Spring", description: "My draft" },
+    });
+  const dialog = open();
+  const save = await dialog.findByRole("button", { name: "Save" });
+  const name = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Team name",
+  });
+  const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Description",
+  });
+  fireEvent.change(name, { target: { value: "Snow" } });
+  fireEvent.change(description, { target: { value: "My draft" } });
+  fireEvent.click(save);
+  fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+  await dialog.findByText("Couldn’t update the team menu. Check again.");
+  fireEvent.click(dialog.getByRole("button", { name: "Check" }));
+  const saveDescription = await dialog.findByRole("button", { name: "Save" });
+  expect(name.value).toBe("Spring");
+  expect(description.value).toBe("My draft");
+  fireEvent.click(saveDescription);
+  expect(account.patchTeamProfile).toHaveBeenNthCalledWith(
+    2,
+    teamId,
+    { description: "My draft" },
+    expect.any(AbortSignal),
+  );
+});
+
+test("suppresses a held Enter in the name field after a refused save", async () => {
+  const { account, open } = show();
+  account.readTeamProfile.mockResolvedValueOnce(original);
+  account.patchTeamProfile.mockResolvedValueOnce({
+    kind: "refused",
+    refusal: { status: 400, code: "fixture.bad_request", message: "Refused" },
+  });
+  const dialog = open();
+  await dialog.findByRole("button", { name: "Save" });
+  const name = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Team name",
+  });
+  name.focus();
+  fireEvent.change(name, { target: { value: "Snow" } });
+  expect(fireEvent.keyDown(name, { key: "Enter" })).toBe(true);
+  fireEvent.submit(name.form as HTMLFormElement);
+  await dialog.findByText("Mattermost refused the change.");
+  expect(document.activeElement).toBe(name);
+  expect(fireEvent.keyDown(name, { key: "Enter", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(name, { key: " ", repeat: true })).toBe(true);
+  expect(account.patchTeamProfile).toHaveBeenCalledOnce();
+});
