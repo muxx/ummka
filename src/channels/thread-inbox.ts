@@ -16,6 +16,16 @@ import type {
 import type { RemovedThreadRoot } from "./thread-reply-window.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
+export function hasThreadReadPreview(
+  previews: readonly { id: string; through: number }[],
+  rootId: string,
+  lastReplyAt: number,
+) {
+  return previews.some(
+    (preview) => preview.id === rootId && preview.through >= lastReplyAt,
+  );
+}
+
 type Account = ReturnType<typeof accountFollowedThreads>;
 type PageRead = Account["readFollowedThreads"];
 type Reader = Pick<Account, "readFollowedThreadTotals"> & {

@@ -8385,6 +8385,16 @@ test.each([false, true])(
     expect(row.textContent).not.toContain("1 new reply");
     expect(row.hasAttribute("data-unread")).toBe(false);
     expect(unread.textContent).toBe("Unread");
+    fireEvent.click(
+      within(pane).getByRole("button", { name: "Discussion actions" }),
+    );
+    const actions = await screen.findByRole("dialog", {
+      name: "Discussion actions",
+    });
+    expect(
+      within(actions).getByRole("button", { name: "Mark as unread" }),
+    ).toBeTruthy();
+    fireEvent.click(within(actions).getByRole("button", { name: "Close" }));
     const draft = await within(pane).findByRole<HTMLTextAreaElement>(
       "textbox",
       {
