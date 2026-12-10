@@ -1447,6 +1447,9 @@ test("sends a guest invitation only to the selected channels and restores focus 
   fireEvent.click(dialog.getByRole("button", { name: "Choose" }));
   fireEvent.click(dialog.getByRole("checkbox", { name: "Support" }));
   fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+  await waitFor(() =>
+    expect(submit.getAttribute("aria-disabled")).toBe("false"),
+  );
   fireEvent.click(submit);
   await screen.findByRole("button", { name: "Team menu" });
   expect(account.inviteTeamGuests).toHaveBeenCalledExactlyOnceWith(
@@ -1609,7 +1612,9 @@ test("waits for the initial guest channel and asks for a new selection if eligib
   expect(account.inviteTeamGuests).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole("button", { name: "Change" }));
   fireEvent.click(dialog.getByRole("button", { name: "Back" }));
-  expect(submit.getAttribute("aria-disabled")).toBe("false");
+  await waitFor(() =>
+    expect(submit.getAttribute("aria-disabled")).toBe("false"),
+  );
 });
 
 test("shows the currently selected channel count before resending a guest invitation", async () => {
@@ -1644,6 +1649,9 @@ test("shows the currently selected channel count before resending a guest invita
   fireEvent.change(search, { target: { value: address } });
   fireEvent.keyDown(search, { key: "Enter" });
   const invite = dialog.getByRole("button", { name: "Invite" });
+  await waitFor(() =>
+    expect(invite.getAttribute("aria-disabled")).toBe("false"),
+  );
   fireEvent.click(invite);
   const previousName = /guest@example.*channels: 2.*Result unconfirmed/;
   await dialog.findByRole("checkbox", { name: previousName });
@@ -1654,6 +1662,9 @@ test("shows the currently selected channel count before resending a guest invita
   expect(
     dialog.getByRole("checkbox", { name: /guest@example.*channels: 1/ }),
   ).toBeTruthy();
+  await waitFor(() =>
+    expect(invite.getAttribute("aria-disabled")).toBe("false"),
+  );
   fireEvent.click(invite);
   const confirm = screen.getByRole("dialog", {
     name: "Send another invitation?",

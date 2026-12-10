@@ -330,10 +330,13 @@ export function TeamInvitePeopleDialog({
     ({ id: channelId, source }) =>
       source === "public" && !guestPolicyState.value?.has(channelId),
   );
-  const checkingGuestSelection = publicGuestChannels.some(
-    ({ id: channelId }) =>
-      publicChannelChecks.get(channelId)?.status === "checking",
-  );
+  const checkingGuestSelection =
+    (guestPolicyState.status === "refreshing" &&
+      guestChannels.length > publicGuestChannels.length) ||
+    publicGuestChannels.some(
+      ({ id: channelId }) =>
+        publicChannelChecks.get(channelId)?.status === "checking",
+    );
   const guestSelectionFailed = publicGuestChannels.some(
     ({ id: channelId }) =>
       publicChannelChecks.get(channelId)?.status === "failed",
@@ -1148,6 +1151,7 @@ export function TeamInvitePeopleDialog({
             type="button"
             className="form-action"
             aria-disabled={!guestAllowed || !online || Boolean(working)}
+            onKeyDown={guardButtonActivation}
             onClick={() => {
               if (!guestAllowed || !online || operation.current) return;
               discardUnavailableGuestChannels();
@@ -1408,7 +1412,12 @@ export function TeamInvitePeopleDialog({
       </header>
       {choosingChannels && guest ? (
         <section className="modal-scroll recipient-picker__results">
-          <button type="button" className="form-action" onClick={closeChannels}>
+          <button
+            type="button"
+            className="form-action"
+            onKeyDown={guardButtonActivation}
+            onClick={closeChannels}
+          >
             {guestText.back}
           </button>
           <h3
