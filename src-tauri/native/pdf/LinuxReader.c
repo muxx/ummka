@@ -75,7 +75,13 @@ int main(int argc, char **argv) {
 
     // Check an ordinary pathname after installing the filter, before decoding.
     // The launcher normally supplies the packaged executable's path as argv[0].
-    if (argc != 1 || open(argv[0], O_RDONLY | O_CLOEXEC) != -1 || errno != EPERM)
+    if (argc != 1) return 1;
+    int probe = open(argv[0], O_RDONLY | O_CLOEXEC);
+    if (probe >= 0) {
+        close(probe);
+        return 1;
+    }
+    if (errno != EPERM)
         return 1;
 
     // Wait for the parent to start this document before parsing it.
