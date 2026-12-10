@@ -589,38 +589,68 @@ export async function openAccountRestConnection(
   type DisplayLanguageObservation = Awaited<
     ReturnType<typeof readAccountDisplayLanguage>
   >;
-  let latestDisplayLanguage: DisplayLanguageObservation | undefined;
-  function rememberDisplayLanguage(observed: DisplayLanguageObservation) {
+  let latestDisplayLanguage:
+    | { observed: DisplayLanguageObservation; request: number }
+    | undefined;
+  let displayLanguageRequest = 0;
+  let displayLanguageCache = Promise.resolve();
+  function rememberDisplayLanguage(
+    observed: DisplayLanguageObservation,
+    request: number,
+  ) {
     if (
       latestDisplayLanguage &&
-      latestDisplayLanguage.profileUpdatedAt > observed.profileUpdatedAt
+      (latestDisplayLanguage.observed.profileUpdatedAt >
+        observed.profileUpdatedAt ||
+        (latestDisplayLanguage.observed.profileUpdatedAt ===
+          observed.profileUpdatedAt &&
+          latestDisplayLanguage.request > request))
     )
-      return latestDisplayLanguage.locale;
-    latestDisplayLanguage = observed;
-    return observed.locale;
+      return latestDisplayLanguage;
+    latestDisplayLanguage = { observed, request };
+    return latestDisplayLanguage;
   }
-  async function cacheDisplayLanguage(
+  function cacheDisplayLanguage(
     observed: DisplayLanguageObservation,
+    request: number,
     signal: AbortSignal,
   ) {
     signal.throwIfAborted();
-    const locale = rememberDisplayLanguage(observed);
-    try {
-      const saved = await readWhileOpen(
-        () =>
-          invoke<DisplayLanguageObservation>("store_account_display_language", {
-            rid,
-            ...observed,
-          }),
-        signal,
-      );
-      return rememberDisplayLanguage(saved);
-    } catch (error) {
+    const observation = rememberDisplayLanguage(observed, request);
+    const store = displayLanguageCache.then(async () => {
       signal.throwIfAborted();
-      if (error !== "history_storage_unavailable") throw error;
-      // The signed result can still be applied to this session.
-      return latestDisplayLanguage?.locale ?? locale;
-    }
+      // Earlier requests can return the same millisecond timestamp as a save.
+      if (
+        observation.request !== request ||
+        latestDisplayLanguage !== observation
+      )
+        return;
+      try {
+        const saved = await readWhileOpen(
+          () =>
+            invoke<DisplayLanguageObservation>(
+              "store_account_display_language",
+              {
+                rid,
+                ...observed,
+              },
+            ),
+          signal,
+        );
+        rememberDisplayLanguage(saved, request);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error !== "history_storage_unavailable") throw error;
+        // The signed result can still be applied to this session.
+      }
+    });
+    displayLanguageCache = store.then(
+      () => {},
+      () => {},
+    );
+    return store.then(
+      () => (latestDisplayLanguage ?? observation).observed.locale,
+    );
   }
   function readGuestChannelCatalog<T>(
     read: (active: AbortSignal) => Promise<T>,
@@ -3977,24 +4007,26 @@ export async function openAccountRestConnection(
           { rid },
         );
         return saved
-          ? rememberDisplayLanguage(saved)
-          : (latestDisplayLanguage?.locale ?? null);
+          ? rememberDisplayLanguage(saved, 0).observed.locale
+          : (latestDisplayLanguage?.observed.locale ?? null);
       });
     },
     refreshAccountDisplayLanguage(signal?: AbortSignal) {
+      const request = ++displayLanguageRequest;
       return runAccountRequest(async (active) => {
         const observed = await readAccountDisplayLanguage(
           config,
           userId,
           active,
         );
-        return cacheDisplayLanguage(observed, active);
+        return cacheDisplayLanguage(observed, request, active);
       }, signal);
     },
     updateAccountDisplayLanguage(
       locale: PatchUserRequestLocaleEnum,
       signal?: AbortSignal,
     ) {
+      const request = ++displayLanguageRequest;
       return runAccountRequest(async (active) => {
         const observed = await patchAccountDisplayLanguage(
           config,
@@ -4002,7 +4034,8 @@ export async function openAccountRestConnection(
           locale,
           active,
         );
-        return cacheDisplayLanguage(observed, active);
+        await cacheDisplayLanguage(observed, request, active);
+        return observed.locale;
       }, signal);
     },
     subscribeToWorkspacePreferences(listener: () => void) {

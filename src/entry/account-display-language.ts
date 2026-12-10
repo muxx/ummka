@@ -2,8 +2,7 @@ import {
   createContext,
   useEffect,
   useLayoutEffect,
-  useRef,
-  useState,
+  useSyncExternalStore,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
@@ -17,16 +16,6 @@ type Connection = Pick<
   | "refreshAccountDisplayLanguage"
   | "updateAccountDisplayLanguage"
 >;
-type Owner = {
-  connection: Connection;
-  signal: AbortSignal;
-  revision: number;
-  refreshing: boolean;
-  writing: boolean;
-  refresh: (reconnected?: boolean) => Promise<void>;
-  refreshAfterWrite?: boolean;
-  resumeVerification?: () => void;
-};
 type DisplayLanguage = {
   locale: string | null;
   availableLanguages?: readonly EntryLanguage[];
@@ -36,10 +25,173 @@ type DisplayLanguage = {
   check: () => void;
   change: (locale: EntryLanguage) => Promise<boolean>;
 };
+type Phase = "saving" | "verify" | null;
+const initialLanguage: { locale: string | null; phase: Phase } = {
+  locale: null,
+  phase: null,
+};
+const readInitialLanguage = () => initialLanguage;
+const noSubscription = () => () => {};
 
 export const AccountDisplayLanguage = createContext<DisplayLanguage | null>(
   null,
 );
+
+function accountLanguageStore(connection: Connection) {
+  const signal = connection.lifetime;
+  const listeners = new Set<() => void>();
+  let snapshot = initialLanguage;
+  let started = false;
+  let initialized = false;
+  let online = false;
+  let revision = 0;
+  let refreshing = false;
+  let refreshQueued = false;
+  let refreshAfterWrite = false;
+  let resumeVerification: (() => void) | undefined;
+
+  function publish(locale: string | null, phase: Phase) {
+    if (snapshot.locale === locale && snapshot.phase === phase) return;
+    snapshot = { locale, phase };
+    for (const listener of listeners) listener();
+  }
+
+  async function refresh(reconnected = false) {
+    if (!initialized || snapshot.phase || signal.aborted || !online) return;
+    if (refreshing) {
+      refreshQueued ||= reconnected;
+      return;
+    }
+    refreshing = true;
+    const request = ++revision;
+    let failed = false;
+    try {
+      const locale = await connection.refreshAccountDisplayLanguage(signal);
+      if (locale !== null && request === revision && !signal.aborted)
+        publish(locale, null);
+    } catch {
+      failed = true;
+    } finally {
+      refreshing = false;
+      const retry = refreshQueued && (failed || request !== revision);
+      refreshQueued = false;
+      if (retry) void refresh();
+    }
+  }
+
+  async function start() {
+    const request = revision;
+    try {
+      const locale = await connection.readCachedAccountDisplayLanguage();
+      if (locale !== null && request === revision && !signal.aborted)
+        publish(locale, null);
+    } catch {
+      // A signed refresh can still establish the language if the cache cannot open.
+    }
+    initialized = true;
+    await refresh();
+  }
+
+  async function verify(locale: EntryLanguage) {
+    while (!signal.aborted) {
+      if (online) {
+        refreshAfterWrite = false;
+        try {
+          const confirmed =
+            await connection.refreshAccountDisplayLanguage(signal);
+          // Readback can arrive before Mattermost finishes the original write.
+          if (confirmed === locale) return confirmed;
+        } catch {
+          // Keep the write blocked while its outcome is unknown.
+        }
+      }
+      signal.throwIfAborted();
+      if (online && refreshAfterWrite) continue;
+      await new Promise<void>((resolve) => {
+        const resume = () => {
+          resumeVerification = undefined;
+          signal.removeEventListener("abort", resume);
+          resolve();
+        };
+        resumeVerification = resume;
+        signal.addEventListener("abort", resume, { once: true });
+        publish(snapshot.locale, "verify");
+      });
+      if (!signal.aborted) publish(snapshot.locale, "saving");
+    }
+    return null;
+  }
+
+  return {
+    get: () => snapshot,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setOnline(value: boolean) {
+      online = value;
+      if (!started) {
+        started = true;
+        void start();
+      } else if (online) {
+        if (resumeVerification) resumeVerification();
+        else if (snapshot.phase) refreshAfterWrite = true;
+        else void refresh(true);
+      }
+    },
+    refreshOnFocus() {
+      void refresh();
+    },
+    check() {
+      if (online) resumeVerification?.();
+    },
+    async change(locale: EntryLanguage) {
+      if (!online || signal.aborted || snapshot.phase) return false;
+      const supersededRead = refreshing;
+      revision++;
+      publish(snapshot.locale, "saving");
+      try {
+        const confirmed = await connection
+          .updateAccountDisplayLanguage(locale, signal)
+          .catch((error: unknown) => {
+            signal.throwIfAborted();
+            if (error instanceof ResponseError && error.response.status < 500)
+              throw error;
+            return verify(locale);
+          });
+        if (signal.aborted) return false;
+        if (confirmed !== null) {
+          refreshAfterWrite = false;
+          publish(confirmed, "saving");
+        }
+        return confirmed === locale;
+      } catch {
+        return false;
+      } finally {
+        publish(snapshot.locale, null);
+        if (refreshAfterWrite || supersededRead) {
+          refreshAfterWrite = false;
+          void refresh(true);
+        }
+      }
+    },
+  };
+}
+
+const accountLanguages = new WeakMap<
+  AbortSignal,
+  ReturnType<typeof accountLanguageStore>
+>();
+function displayLanguageFor(connection: Connection) {
+  let store = accountLanguages.get(connection.lifetime);
+  if (!store) {
+    store = accountLanguageStore(connection);
+    accountLanguages.set(connection.lifetime, store);
+  }
+  return store;
+}
 
 export function useAccountDisplayLanguage(
   connection: Connection | null,
@@ -57,16 +209,13 @@ export function useAccountDisplayLanguage(
   },
   onApply?: (locale: EntryLanguage | undefined) => void,
 ): DisplayLanguage {
+  const store = connection ? displayLanguageFor(connection) : null;
+  const { locale, phase } = useSyncExternalStore(
+    store?.subscribe ?? noSubscription,
+    store?.get ?? readInitialLanguage,
+  );
   const availableLanguages = policy?.availableDisplayLanguages;
   const canChange = online && policyConfirmed && policy !== null;
-  const network = useRef(online);
-  const owner = useRef<Owner | null>(null);
-  const [observed, setObserved] = useState<{
-    connection: Connection;
-    locale: string;
-  }>();
-  const [phase, setPhase] = useState<"saving" | "verify" | null>(null);
-  const locale = observed?.connection === connection ? observed.locale : null;
   const preferred =
     locale === "" ? (policy?.defaultDisplayLanguage ?? "en") : locale;
   const effective =
@@ -78,173 +227,12 @@ export function useAccountDisplayLanguage(
         : "en";
   useLayoutEffect(() => onApply?.(effective), [effective, onApply]);
   useLayoutEffect(() => () => onApply?.(undefined), [onApply]);
-  useLayoutEffect(() => {
-    network.current = online;
-  }, [online]);
-
+  useEffect(() => store?.setOnline(online), [store, online]);
   useEffect(() => {
-    if (!connection) return;
-    const lifetime = new AbortController();
-    const current: Owner = {
-      connection,
-      signal: AbortSignal.any([lifetime.signal, connection.lifetime]),
-      revision: 0,
-      refreshing: false,
-      writing: false,
-      refresh,
-    };
-    owner.current = current;
-    setPhase(null);
-    let initialized = false;
-    let refreshQueued = false;
-    function publish(locale: string | null, revision: number) {
-      if (
-        locale !== null &&
-        !current.signal.aborted &&
-        revision === current.revision
-      )
-        setObserved({ connection: current.connection, locale });
-    }
-    async function refresh(reconnected = false) {
-      if (
-        !initialized ||
-        current.writing ||
-        current.signal.aborted ||
-        !network.current
-      )
-        return;
-      if (current.refreshing) {
-        refreshQueued ||= reconnected;
-        return;
-      }
-      current.refreshing = true;
-      const revision = ++current.revision;
-      let failed = false;
-      try {
-        publish(
-          await current.connection.refreshAccountDisplayLanguage(
-            current.signal,
-          ),
-          revision,
-        );
-      } catch {
-        // A failed refresh leaves the last confirmed language available offline.
-        failed = true;
-      } finally {
-        current.refreshing = false;
-        const retry =
-          refreshQueued && (failed || revision !== current.revision);
-        refreshQueued = false;
-        if (retry) void refresh();
-      }
-    }
-    const refreshOnFocus = () => {
-      void refresh();
-    };
-    async function start() {
-      const revision = current.revision;
-      try {
-        publish(
-          await current.connection.readCachedAccountDisplayLanguage(),
-          revision,
-        );
-      } catch {}
-      if (current.signal.aborted) return;
-      initialized = true;
-      window.addEventListener("focus", refreshOnFocus);
-      await refresh();
-    }
-    void start();
-    return () => {
-      lifetime.abort();
-      window.removeEventListener("focus", refreshOnFocus);
-      if (owner.current === current) owner.current = null;
-    };
-  }, [connection]);
-
-  useEffect(() => {
-    const current = owner.current;
-    if (!online || !current) return;
-    if (current.resumeVerification) current.resumeVerification();
-    else if (current.writing) current.refreshAfterWrite = true;
-    else void current.refresh(true);
-  }, [online]);
-
-  async function change(locale: EntryLanguage) {
-    const current = owner.current;
-    if (
-      !current ||
-      current.connection !== connection ||
-      !canChange ||
-      current.writing ||
-      (availableLanguages && !availableLanguages.includes(locale))
-    )
-      return false;
-    const supersededRead = current.refreshing;
-    current.writing = true;
-    current.revision++;
-    setPhase("saving");
-    const verify = async () => {
-      while (!current.signal.aborted) {
-        if (network.current) {
-          current.refreshAfterWrite = false;
-          try {
-            const confirmed =
-              await current.connection.refreshAccountDisplayLanguage(
-                current.signal,
-              );
-            // Readback can arrive before Mattermost finishes the original write.
-            if (confirmed === locale) return confirmed;
-          } catch {
-            // The profile remains unconfirmed. Keep the write blocked until checked.
-          }
-        }
-        current.signal.throwIfAborted();
-        if (network.current && current.refreshAfterWrite) continue;
-        setPhase("verify");
-        await new Promise<void>((resolve) => {
-          const resume = () => {
-            current.resumeVerification = undefined;
-            current.signal.removeEventListener("abort", resume);
-            resolve();
-          };
-          current.resumeVerification = resume;
-          current.signal.addEventListener("abort", resume, { once: true });
-        });
-        if (!current.signal.aborted) setPhase("saving");
-      }
-      return null;
-    };
-    try {
-      const confirmed = await current.connection
-        .updateAccountDisplayLanguage(locale, current.signal)
-        .catch((error: unknown) => {
-          current.signal.throwIfAborted();
-          if (error instanceof ResponseError && error.response.status < 500) {
-            current.refreshAfterWrite ||= supersededRead;
-            throw error;
-          }
-          return verify();
-        });
-      if (current.signal.aborted || owner.current !== current) return false;
-      if (confirmed !== null) {
-        current.refreshAfterWrite = false;
-        setObserved({ connection: current.connection, locale: confirmed });
-      }
-      return confirmed === locale;
-    } catch {
-      return false;
-    } finally {
-      current.writing = false;
-      if (owner.current === current) {
-        setPhase(null);
-        if (current.refreshAfterWrite) {
-          current.refreshAfterWrite = false;
-          void current.refresh(true);
-        }
-      }
-    }
-  }
+    if (!store) return;
+    window.addEventListener("focus", store.refreshOnFocus);
+    return () => window.removeEventListener("focus", store.refreshOnFocus);
+  }, [store]);
 
   return {
     locale,
@@ -252,9 +240,13 @@ export function useAccountDisplayLanguage(
     canChange,
     changing: phase !== null,
     verificationPending: phase === "verify",
-    check: () => {
-      if (network.current) owner.current?.resumeVerification?.();
-    },
-    change,
+    check: () => store?.check(),
+    change: async (locale) =>
+      Boolean(
+        store &&
+          canChange &&
+          (!availableLanguages || availableLanguages.includes(locale)) &&
+          (await store.change(locale)),
+      ),
   };
 }

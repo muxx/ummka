@@ -218,6 +218,93 @@ test("refreshes the saved language when a refused write superseded a signed read
   expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledTimes(2);
 });
 
+test("refreshes after a successful save overlaps a newer profile observation", async () => {
+  let resolveRead!: (locale: string) => void;
+  const heldRead = new Promise<string>((resolve) => {
+    resolveRead = resolve;
+  });
+  const connection = {
+    lifetime: new AbortController().signal,
+    readCachedAccountDisplayLanguage: vi.fn(async () => "en"),
+    refreshAccountDisplayLanguage: vi
+      .fn()
+      .mockReturnValueOnce(heldRead)
+      .mockResolvedValueOnce("en"),
+    updateAccountDisplayLanguage: vi.fn().mockResolvedValue("ru"),
+  };
+  const { result } = renderHook(() =>
+    useAccountDisplayLanguage(connection, { online: true, ...confirmedPolicy }),
+  );
+  await waitFor(() =>
+    expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce(),
+  );
+  await act(async () => {
+    await expect(result.current.change("ru")).resolves.toBe(true);
+  });
+  expect(result.current.locale).toBe("ru");
+  await act(async () => resolveRead("en"));
+  expect(result.current.locale).toBe("en");
+  expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledTimes(2);
+});
+
+test("a new window for the same login resumes an unfinished save without another write", async () => {
+  const lifetime = new AbortController();
+  let resolveReadback!: (locale: string) => void;
+  const readback = new Promise<string>((resolve) => {
+    resolveReadback = resolve;
+  });
+  const connection = {
+    lifetime: lifetime.signal,
+    readCachedAccountDisplayLanguage: vi.fn(async () => "en"),
+    refreshAccountDisplayLanguage: vi
+      .fn()
+      .mockResolvedValueOnce("en")
+      .mockResolvedValueOnce("en")
+      .mockReturnValueOnce(readback),
+    updateAccountDisplayLanguage: vi
+      .fn()
+      .mockRejectedValue(Error("Write reply lost")),
+  };
+  const policy = { online: true, ...confirmedPolicy };
+  const first = renderHook(() => useAccountDisplayLanguage(connection, policy));
+  await waitFor(() => expect(first.result.current.locale).toBe("en"));
+  let completion!: Promise<boolean>;
+  act(() => {
+    completion = first.result.current.change("ru");
+  });
+  await waitFor(() =>
+    expect(first.result.current.verificationPending).toBe(true),
+  );
+  first.unmount();
+  const otherAccount = {
+    ...connection,
+    lifetime: new AbortController().signal,
+    readCachedAccountDisplayLanguage: vi.fn(async () => "es"),
+    refreshAccountDisplayLanguage: vi.fn(async () => "es"),
+  };
+  const other = renderHook(() =>
+    useAccountDisplayLanguage(otherAccount, policy),
+  );
+  await waitFor(() => expect(other.result.current.locale).toBe("es"));
+  expect(other.result.current.changing).toBe(false);
+  other.unmount();
+  const returnedLease = { ...connection };
+  const reopened = renderHook(() =>
+    useAccountDisplayLanguage(returnedLease, policy),
+  );
+  expect(reopened.result.current.changing).toBe(true);
+  expect(reopened.result.current.locale).toBe("en");
+  await expect(reopened.result.current.change("ru")).resolves.toBe(false);
+  await act(async () => {
+    resolveReadback("ru");
+    await expect(completion).resolves.toBe(true);
+  });
+  expect(reopened.result.current.locale).toBe("ru");
+  expect(reopened.result.current.changing).toBe(false);
+  expect(connection.updateAccountDisplayLanguage).toHaveBeenCalledOnce();
+  expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledTimes(3);
+});
+
 test("uses a reconnect that arrives before a failed profile refresh completes", async () => {
   let rejectRefresh!: (error: Error) => void;
   const priorRead = new Promise<string>((_, reject) => {

@@ -7484,6 +7484,62 @@ test("confirmed languages survive cache failures without retaining old WebView a
   }
 });
 
+test("an earlier profile read with the same timestamp cannot undo a cached language save", async () => {
+  const id = "u".repeat(26);
+  const url = "https://chat.example.test";
+  let resolveRead!: (user: User) => void;
+  const held = new Promise<User>((resolve) => {
+    resolveRead = resolve;
+  });
+  const read = vi.spyOn(UsersApi.prototype, "getUser").mockReturnValue(held);
+  const patch = vi
+    .spyOn(UsersApi.prototype, "patchUser")
+    .mockResolvedValue({ id, locale: "ru", updateAt: 10 });
+  let saved = { locale: "en", profileUpdatedAt: 10 };
+  const store = vi.fn((observation: typeof saved) => {
+    saved =
+      observation.profileUpdatedAt >= saved.profileUpdatedAt
+        ? observation
+        : saved;
+    return saved;
+  });
+  ipc.mockImplementation(async (command, args) => {
+    if (command === "open_rest_connection") return 27;
+    if (command === "read_account_display_language") return saved;
+    if (command === "store_account_display_language")
+      return store(args as typeof saved);
+    if (command === "close_rest_connection") return;
+    throw Error(command);
+  });
+  const account = await openAccountRestConnection(url, id);
+  try {
+    const earlier = account.refreshAccountDisplayLanguage();
+    await expect(account.updateAccountDisplayLanguage("ru")).resolves.toBe(
+      "ru",
+    );
+    resolveRead({ id, locale: "en", updateAt: 10 });
+    await expect(earlier).resolves.toBe("ru");
+    expect(store).toHaveBeenCalledExactlyOnceWith({
+      rid: 27,
+      locale: "ru",
+      profileUpdatedAt: 10,
+    });
+    await account.close();
+    const reopened = await openAccountRestConnection(url, id);
+    try {
+      await expect(reopened.readCachedAccountDisplayLanguage()).resolves.toBe(
+        "ru",
+      );
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    read.mockRestore();
+    patch.mockRestore();
+    await account.close();
+  }
+});
+
 test("the signed account observer publishes closed-channel revocations and confirmed display preferences", async () => {
   const receive = vi
     .fn<
