@@ -20649,6 +20649,64 @@ test("a delayed opening receipt leaves the newer signed unread dot in the follow
   );
   expect(model.getSnapshot().page.rows?.[0]?.lastReplyAt).toBe(300);
   expect(row.querySelector(".inbox-unread-dot")).toBeTruthy();
+  const pane = within(screen.getByRole("complementary", { name: "Thread" }));
+  fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
+  const menu = within(
+    await screen.findByRole("dialog", { name: "Discussion actions" }),
+  );
+  expect(menu.getByRole("button", { name: "Mark as read" })).toBeTruthy();
+  await act(async () => held.resolve({ items: [advanced], nextBefore: null }));
+});
+
+test("a superseded point read cannot rewind a newer signed list row or the header action", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const opened = vi.spyOn(threadInbox, "openThreadInbox");
+  const account = mount(true);
+  const post = unreadInbox(account);
+  const point =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValue(point.promise);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  const model = opened.mock.results.at(-1)?.value;
+  if (!model) throw Error("Missing mounted thread inbox");
+  await act(async () => model.refreshTotals());
+  fireEvent.click(row);
+  await waitFor(() =>
+    expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+  );
+  const advanced = { ...inboxItem(post), lastReplyAt: 300, unreadReplies: 2 };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [advanced],
+    nextBefore: null,
+  });
+  await act(async () => model.refreshReadState());
+  const held =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+  account.readFollowedThreads.mockReturnValue(held.promise);
+  await act(async () =>
+    point.resolve({
+      id: post.id,
+      following: true,
+      lastReplyAt: 202,
+      lastViewedAt: 202,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    }),
+  );
+  expect(model.getSnapshot().page.rows?.[0]).toMatchObject({
+    lastReplyAt: 300,
+    unreadReplies: 2,
+  });
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
+  expect(
+    within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Mark as read" }),
+  ).toBeTruthy();
   await act(async () => held.resolve({ items: [advanced], nextBefore: null }));
 });
 

@@ -160,9 +160,14 @@ export function useThreadPaneRead(
     void visit.observe(request.signal).then(
       (mark) => {
         if (request.signal.aborted) return;
-        if (mark) observe?.(mark);
-        setObservation(mark ?? "missing");
-        if (mark && opening.cached && mark.unreadReplies === 0)
+        const winner = mark && observe ? observe(mark) : mark;
+        setObservation(winner ?? "missing");
+        if (
+          mark &&
+          winner === mark &&
+          opening.cached &&
+          mark.unreadReplies === 0
+        )
           inbox?.observeRead(mark);
       },
       (error: unknown) => {
@@ -257,10 +262,11 @@ export function useThreadPaneRead(
         checkBeforeRead,
       );
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
-        setCommandMark(outcome.mark);
         if (finishPreview) finishPreview(outcome.mark, through);
         else void inbox.confirmRead(outcome.mark, through, null);
-        return outcome.mark;
+        const accepted = inbox.latestMembership(rootId) ?? outcome.mark;
+        setCommandMark(accepted);
+        return accepted;
       }
       if (outcome.kind === "unknown") {
         if (visit.isCurrent()) handleError(outcome.error, visit);
@@ -341,19 +347,22 @@ export function useThreadPaneRead(
     )
       return;
     try {
-      const mark = await visit.observe(signal);
+      const accept = inbox.beginMembershipRead();
+      const answer = await visit.observe(signal);
       if (!signal.aborted && !inbox.isRootUnavailable(rootId)) {
-        if (!mark) {
+        if (!answer) {
           inbox.observeMissingMembership(rootId);
           return;
         }
+        const mark = accept(answer);
+        if (!mark) return;
         if (
           manual?.status === "unknown" &&
           visit.getUncertainty()?.action === "auto"
         )
           setManual({ status: "checked", mark });
         setCommandMark(mark);
-        inbox.observeRead(mark);
+        if (mark === answer) inbox.observeRead(mark);
       }
     } catch (error) {
       if (!signal.aborted) handleError(error, visit, onRevoked);
@@ -367,7 +376,14 @@ export function useThreadPaneRead(
       listed ??
       (typeof observation === "object" ? observation : undefined) ??
       (!online || visit?.getAutoReview() ? cached : undefined));
-  const known = commandMark ?? mark;
+  const membership = useSyncExternalStore(
+    useCallback(
+      (listener) => inbox?.subscribe(listener) ?? (() => {}),
+      [inbox],
+    ),
+    () => inbox?.latestMembership(rootId),
+  );
+  const known = (commandMark ?? mark) && (membership ?? commandMark ?? mark);
   const action = known
     ? known.unreadReplies > 0
       ? ("read" as const)

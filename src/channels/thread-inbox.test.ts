@@ -1747,6 +1747,47 @@ test("a signed read-to-unread transition adds to the team total including off-pa
   view.close();
 });
 
+test.each([3, 4])(
+  "an intervening team total can already include the new unread thread; reconcile to %i",
+  async (settledCount) => {
+    const { account, view } = setup();
+    account.readFollowedThreads.mockResolvedValue(
+      page([a, { ...b, unreadReplies: 0 }]),
+    );
+    await view.refreshTotals();
+    await view.show("followed");
+    await view.refreshTotals();
+    view.beginMembershipRead()(a);
+    const finish = view.previewReadRow(a.id, a.lastReplyAt);
+    account.readFollowedThreads.mockResolvedValue(page([a, b]));
+    await view.refreshReadState();
+    expect(view.getSnapshot().page.rows?.[1].unreadReplies).toBe(
+      b.unreadReplies,
+    );
+    expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(3);
+    const read = {
+      ...a,
+      lastViewedAt: a.lastReplyAt,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    };
+    account.readFollowedThreads.mockResolvedValue(page([read, b]));
+    account.readFollowedThreadTotals.mockResolvedValue({
+      ...totals,
+      totalUnreadThreads: settledCount,
+    });
+    finish?.(read, a.lastReplyAt);
+    await vi.waitFor(() => {
+      expect(view.getSnapshot().totals.status).toBe("ready");
+      expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(
+        settledCount,
+      );
+      expect(view.getSnapshot().page.rows?.[0].unreadReplies).toBe(0);
+    });
+    view.close();
+  },
+);
+
 test("a partial opening receipt preserves the signed reply beyond the next queued preview", async () => {
   const { account, view } = setup();
   const original = { ...a, lastReplyAt: 50 };

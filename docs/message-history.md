@@ -21,6 +21,10 @@ The channel reader asks SQLite for the latest window, an unread boundary, or the
 
 Selecting a row in **Threads** starts a local thread read and a server check of the destination. An explicit reply target takes precedence over the saved reading place. Otherwise the reader uses the place, the known unread boundary, or the latest page. When the root is visible, the reader saves the scroll offset within it and the first reply in the displayed window. A refresh or its retry keeps the reading position even when the unread boundary is outside that window. The inbox can show a saved root and replies while Mattermost is still checking the destination. A read receipt requires the current visit and the existing foreground and visibility checks. [Inbox selection](../src/channels/use-workspace-thread-inbox.ts) · [Local selection](../src/channels/read-saved-thread.ts) · [Thread pane](../src/channels/ThreadPane.tsx)
 
+The dot in **Threads** belongs to one followed thread. The badge counts unread threads across the team, including rows outside the loaded list. Mattermost reads the list and the total separately. Opening a fully visible unread thread removes its dot and its contribution together. If the total is newer than the row, the saved conversation opens while Ummka checks that thread's membership. The inbox and the header use the same signed observation. A receipt through an older reply preserves any newer unread reply.
+
+If another thread becomes unread during the write, the badge adds it when its previous read state was confirmed after the last team total. If that total may already include the thread, the inbox keeps the known contribution until it can accept a fresh total after the write. [Inbox counts](../src/channels/thread-inbox.ts) · [Read coordination](../src/channels/use-thread-pane-read.ts)
+
 | SQLite result | Meaning |
 | --- | --- |
 | `ready` | A visible root and a bounded, ordered slice of a confirmed window. A saved empty thread has zero replies and two confirmed ends. |

@@ -210,7 +210,8 @@ export function openThreadInbox(
 
   function observeMembership(mark: Read, order: number) {
     const prior = memberships.get(mark.id);
-    if (closed || (prior && order < prior.order)) return;
+    if (closed) return;
+    if (prior && order < prior.order) return prior.mark;
     memberships.set(mark.id, {
       order,
       mark,
@@ -219,6 +220,7 @@ export function openThreadInbox(
           ? prior.initiallyUnread
           : mark.unreadReplies > 0,
     });
+    return mark;
   }
   function currentMembership(id: string) {
     const saved = memberships.get(id);
@@ -1041,6 +1043,7 @@ export function openThreadInbox(
     );
   }
   return {
+    latestMembership: (id: string) => memberships.get(id)?.mark,
     currentMembership,
     hasCurrentMembership(row: Row) {
       const current = currentMembership(row.id);
