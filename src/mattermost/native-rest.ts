@@ -319,7 +319,7 @@ import {
   updateSidebarDisplaySetting,
 } from "./sidebar-display-settings.ts";
 import {
-  createDirectoryReadQueue,
+  bindAccountDirectoryReads,
   sidebarReadsFor,
 } from "./sidebar-read-queue.ts";
 import type { StandardEmojiTone } from "./standard-emoji-picker.ts";
@@ -2011,7 +2011,11 @@ export async function openAccountRestConnection(
     commands,
     withAccountLifetime,
   );
-  const rosterReads = createDirectoryReadQueue("concurrent");
+  const rosterReads = bindAccountDirectoryReads(
+    canonicalServerUrl(serverUrl),
+    userId,
+    accountLifetime.signal,
+  );
   async function refreshJoinedTeams(active: AbortSignal) {
     const finishImagePreferenceRead = observeImageDefault(
       disclosureScope(canonicalServerUrl(serverUrl), userId),
@@ -4535,8 +4539,11 @@ export async function openAccountRestConnection(
           import("./thread-history-sync.ts").ThreadHistoryAddress
         >();
         for (const team of roster.teams) {
-          if (!(await refreshTeamSidebar(team.id, signal)))
-            throw new PostObservationSuperseded();
+          const stored = await sidebarReadsFor(
+            accountLifetime.signal,
+            team.id,
+          ).passive(signal, (active) => refreshTeamSidebar(team.id, active));
+          if (!stored) throw new PostObservationSuperseded();
           const sidebar = await readTeamSidebar(team.id);
           if (!sidebar) throw Error("Missing signed sidebar");
           for (const c of sidebar.data.channels)

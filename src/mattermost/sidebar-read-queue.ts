@@ -76,10 +76,49 @@ export function createDirectoryReadQueue(foreground: "ordered" | "concurrent") {
   return { action, passive, reserve };
 }
 
-const accounts = new WeakMap<
-  AbortSignal,
-  Map<string, ReturnType<typeof createDirectoryReadQueue>>
+type DirectoryQueue = ReturnType<typeof createDirectoryReadQueue>;
+type TeamQueues = Map<string, DirectoryQueue>;
+const accounts = new WeakMap<AbortSignal, TeamQueues>();
+const connections = new Map<
+  string,
+  {
+    teams: TeamQueues;
+    roster: DirectoryQueue;
+    count: number;
+  }
 >();
+
+// The history observer and the workspace can use separate native handles for
+// the same SQLite account. They must order their signed directory reads together.
+export function bindAccountDirectoryReads(
+  server: string,
+  user: string,
+  lifetime: AbortSignal,
+) {
+  lifetime.throwIfAborted();
+  const key = JSON.stringify([server, user]);
+  let scope = connections.get(key);
+  if (!scope) {
+    scope = {
+      teams: new Map(),
+      roster: createDirectoryReadQueue("concurrent"),
+      count: 0,
+    };
+    connections.set(key, scope);
+  }
+  scope.count++;
+  accounts.set(lifetime, scope.teams);
+  const bound = scope;
+  lifetime.addEventListener(
+    "abort",
+    () => {
+      accounts.delete(lifetime);
+      if (--bound.count === 0) connections.delete(key);
+    },
+    { once: true },
+  );
+  return scope.roster;
+}
 
 export function sidebarReadsFor(lifetime: AbortSignal, team: string) {
   let teams = accounts.get(lifetime);
