@@ -6,8 +6,13 @@ use std::{
     process::{Child, Command, Stdio},
     time::Duration,
 };
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static ON_READER_SPAWN: Box<dyn Fn(rustix::process::Pid) + Send + Sync>;
+}
 
 pub(crate) struct Document {
     child: Child,
@@ -61,10 +66,16 @@ impl Document {
     }
 
     async fn opened(mut self, lifetime: &CancellationToken) -> Result<(Self, i32), PdfError> {
+        #[cfg(test)]
+        let _ = ON_READER_SPAWN.try_with(|notify| notify(self.process_id()));
+        let exchange = async {
+            self.control.write_u8(b'O').await?;
+            self.control.read_i32().await
+        };
         let reply = tokio::select! {
             biased;
             _ = lifetime.cancelled() => return Err(PdfError::Closed),
-            result = tokio::time::timeout(Duration::from_secs(15), self.control.read_i32()) =>
+            result = tokio::time::timeout(Duration::from_secs(15), exchange) =>
                 result.map_err(|_| PdfError::Storage)?.map_err(|_| PdfError::Storage)?,
         };
         match reply {
@@ -133,19 +144,6 @@ mod tests {
         assert!(status.lines().any(|line| line == "NoNewPrivs:\t1"));
         assert!(status.lines().any(|line| line == "Seccomp:\t2"));
         drop(doc);
-        assert!(!pid.exists());
-        let pending = Document::spawn(
-            Command::new(resources.join("pdf/ummka-pdf-reader")),
-            source(valid),
-        )
-        .unwrap();
-        let pid = process(&pending);
-        let cancelled = CancellationToken::new();
-        cancelled.cancel();
-        assert!(matches!(
-            pending.opened(&cancelled).await,
-            Err(PdfError::Closed)
-        ));
         assert!(!pid.exists());
         for (bytes, expected) in [
             (locked.as_slice(), PdfError::Password),

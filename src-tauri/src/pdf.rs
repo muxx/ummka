@@ -47,6 +47,8 @@ pub(crate) struct Page {
 mod linux;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::Document;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use linux::ON_READER_SPAWN;
 #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
 pub(crate) struct Document;
 #[cfg(not(any(target_os = "macos", target_os = "android")))]

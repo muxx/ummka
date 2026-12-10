@@ -23,6 +23,10 @@ int main(void) {
     if (restrict_reader() != 0)
         return 1;
 
+    // Wait for the parent to start this document before parsing it.
+    char request;
+    if (read(STDOUT_FILENO, &request, 1) != 1 || request != 'O')
+        return 1;
     FPDF_InitLibrary();
     OpenPdf *pdf = NULL;
     int pages = 0;

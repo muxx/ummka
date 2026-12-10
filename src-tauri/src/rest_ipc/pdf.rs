@@ -385,6 +385,17 @@ mod lifecycle_tests {
 
     #[test]
     fn closing_a_pending_cached_open_keeps_the_account_active() {
+        check_open_cancellation(false);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "uses the installed Debian reader"]
+    fn installed_pending_open_is_cancelled_by_its_caller() {
+        check_open_cancellation(true);
+    }
+
+    fn check_open_cancellation(installed: bool) {
         let app = crate::build(tauri::test::mock_builder(), crate::context()).unwrap();
         let window = WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
@@ -406,18 +417,73 @@ mod lifecycle_tests {
                 .unwrap();
             let owner = Session::new(signed);
             let account = owner.lifetime.clone();
-            let history = Arc::new(tokio::sync::Mutex::new(
-                AccountHistory::open(storage.path(), &Account::new(site, &user).unwrap()).unwrap(),
-            ));
+            let mut cached =
+                AccountHistory::open(storage.path(), &Account::new(site, &user).unwrap()).unwrap();
+            let id = "f".repeat(26);
+            let crate::history::originals::OriginalStart::Write(attempt, mut writer) =
+                cached.start_original(&id).unwrap()
+            else {
+                panic!("empty history");
+            };
+            std::io::Write::write_all(
+                &mut writer,
+                include_bytes!("../../../scripts/native-http/fixtures/to-unicode.pdf"),
+            )
+            .unwrap();
+            drop(writer);
+            cached.publish_original(attempt, || Ok(())).unwrap();
+            let history = Arc::new(tokio::sync::Mutex::new(cached));
             assert!(owner.history.set(Arc::downgrade(&history)).is_ok());
             let rid = view.resources_table().add(owner);
             let operation = super::super::media::prepare_message_media(view.clone(), rid).unwrap();
-            // Pause the command before its file is available. The caller has no document ID.
-            let gate = history.lock().await;
-            let opening = open_cached_pdf(view.clone(), rid, "f".repeat(26), None, Some(operation));
+            let opening = open_cached_pdf(view.clone(), rid, id, None, Some(operation));
+            let close = || {
+                super::super::media::close_message_media(view.clone(), rid, operation).unwrap();
+            };
+            #[cfg(target_os = "linux")]
+            if installed {
+                use rustix::process::{Signal, WaitOptions, kill_process, waitpid};
+                assert_eq!(
+                    view.path().resource_dir().unwrap(),
+                    std::path::Path::new("/usr/lib/Ummka")
+                );
+                let (send, mut received) = tokio::sync::mpsc::unbounded_channel();
+                let stop = Box::new(move |pid| {
+                    kill_process(pid, Signal::STOP).unwrap();
+                    assert!(
+                        waitpid(Some(pid), WaitOptions::UNTRACED)
+                            .unwrap()
+                            .unwrap()
+                            .1
+                            .stopped()
+                    );
+                    send.send(pid).unwrap();
+                });
+                let opening = crate::pdf::ON_READER_SPAWN.scope(stop, opening);
+                tokio::pin!(opening);
+                // Poll the real command until it has sent Open to the stopped reader
+                // and is waiting for its reply without a document ID.
+                let pid = tokio::select! {
+                    biased;
+                    _ = &mut opening => panic!("stopped reader replied"),
+                    pid = tokio::time::timeout(Duration::from_secs(5), received.recv()) => pid.unwrap().unwrap(),
+                };
+                close();
+                assert!(matches!(
+                    tokio::time::timeout(Duration::from_secs(2), opening)
+                        .await
+                        .unwrap(),
+                    Err(PdfError::Closed)
+                ));
+                assert!(!std::path::Path::new(&format!("/proc/{}", pid.as_raw_nonzero())).exists());
+                assert!(!account.is_cancelled());
+                return;
+            }
+            assert!(!installed);
+            let _gate = history.lock().await;
             tokio::pin!(opening);
             tokio::select! { biased; _ = &mut opening => panic!("cached open must be pending"), () = async {} => {} }
-            super::super::media::close_message_media(view.clone(), rid, operation).unwrap();
+            close();
             assert!(matches!(
                 tokio::time::timeout(Duration::from_secs(2), opening)
                     .await
@@ -425,7 +491,6 @@ mod lifecycle_tests {
                 Err(PdfError::Closed)
             ));
             assert!(!account.is_cancelled());
-            drop(gate);
         });
     }
 

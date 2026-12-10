@@ -166,8 +166,12 @@ docker network disconnect bridge "$desktop"
 run_stages sign-in
 docker network disconnect "${project}_default" "$desktop"
 docker exec --user ubuntu "$desktop" sh -ec '
-    for check in pdf::linux::tests::installed_document rest_ipc::pdf::lifecycle_tests::installed_reader_exit_releases_the_open_resource; do
-        /tmp/gtk-test "$check" --exact --ignored > /tmp/pdf.log || { cat /tmp/pdf.log; exit 1; }
+    pdf_profile=$(mktemp -d)
+    export XDG_DATA_HOME="$pdf_profile/data" XDG_CONFIG_HOME="$pdf_profile/config" XDG_CACHE_HOME="$pdf_profile/cache"
+    for check in pdf::linux::tests::installed_document \
+        rest_ipc::pdf::lifecycle_tests::installed_reader_exit_releases_the_open_resource \
+        rest_ipc::pdf::lifecycle_tests::installed_pending_open_is_cancelled_by_its_caller; do
+        xvfb-run -a /tmp/gtk-test "$check" --exact --ignored > /tmp/pdf.log || { cat /tmp/pdf.log; exit 1; }
         grep -F "1 passed; 0 failed" /tmp/pdf.log
     done
 '
