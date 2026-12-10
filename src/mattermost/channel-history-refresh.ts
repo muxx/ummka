@@ -6,9 +6,10 @@ import type {
 } from "../../vendor/mattermost/index.js";
 import { channelHistoryPage, historyPageSize } from "./channel-history-page.ts";
 import {
-  attachChannelMentionSnapshot,
+  attachCommittedPostFields,
   type ChannelMentionSnapshots,
   type ChannelPostChange,
+  type SummaryOverrides,
 } from "./channel-post-records.ts";
 import {
   assembleFocusedHistory,
@@ -89,6 +90,7 @@ interface ChannelHistoryWriter {
       reactionUpdates?: ChannelReactionUpdates;
       withheld?: string[];
       channelMentionSnapshots?: ChannelMentionSnapshots;
+      summaryOverrides?: SummaryOverrides;
     }
   >;
   cancel(load: number): Promise<void>;
@@ -245,6 +247,7 @@ export async function refreshChannelHistory(
       confirmed,
       withheld,
       channelMentionSnapshots,
+      summaryOverrides,
       reactionUpdates,
       ...result
     } = await writer.store(load, page);
@@ -252,7 +255,11 @@ export async function refreshChannelHistory(
     const changes = page.changes
       .filter((change) => accepted.has(change.id))
       .map((change) =>
-        attachChannelMentionSnapshot(change, channelMentionSnapshots),
+        attachCommittedPostFields(
+          change,
+          channelMentionSnapshots,
+          summaryOverrides,
+        ),
       );
     if (onReceipt && result.kind === "applied") {
       const wire = source[0]?.posts ?? {};

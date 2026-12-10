@@ -38,14 +38,25 @@ export type StoredChannelMentions = {
 
 export type ChannelMentionSnapshots = Record<string, StoredChannelMentions>;
 
-export function attachChannelMentionSnapshot(
+export type SummaryOverrides = Record<
+  string,
+  NonNullable<ReturnType<typeof threadSummary>> | null
+>;
+
+export function attachCommittedPostFields(
   change: ChannelPostChange,
-  snapshots?: ChannelMentionSnapshots,
+  mentions?: ChannelMentionSnapshots,
+  summaries?: SummaryOverrides,
 ): ChannelPostChange {
-  const mentions = snapshots?.[change.id];
-  return change.kind === "save" && mentions
-    ? { ...change, ...mentions }
-    : change;
+  if (change.kind !== "save") return change;
+  const mention = mentions?.[change.id];
+  const summary = summaries?.[change.id];
+  if (!mention && summary === undefined) return change;
+  return {
+    ...change,
+    ...mention,
+    ...(summary !== undefined && { threadSummary: summary ?? undefined }),
+  };
 }
 
 export type PostAcknowledgements =

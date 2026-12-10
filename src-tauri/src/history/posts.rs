@@ -472,6 +472,8 @@ pub struct PageCommit {
     pub reaction_updates: Option<CommittedReactions>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub channel_mention_snapshots: HashMap<String, StoredChannelMentions>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub summary_overrides: HashMap<String, Option<ThreadSummary>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -653,7 +655,7 @@ impl StoredPost {
             from_webhook: row.get(16)?,
             display_priority: row.get(17)?,
             ai_attribution,
-            thread_summary: ThreadSummary::from_row(row)?.map(Box::new),
+            thread_summary: ThreadSummary::from_row(row, 12)?.map(Box::new),
             attachments: PostAttachments::from_row(row)?,
             cards: cards::from_row(row, 20)?,
             reactions,
@@ -1750,6 +1752,7 @@ impl AccountHistory {
                     confirmed: vec![],
                     reaction_updates: None,
                     channel_mention_snapshots: HashMap::new(),
+                    summary_overrides: HashMap::new(),
                     withheld: vec![],
                     preview_access: None,
                     retained_order: vec![],
@@ -1759,6 +1762,8 @@ impl AccountHistory {
                 }
 
                 receipt.window = write_page(tx, &load, changes, page, &mut receipt)?;
+                receipt.summary_overrides =
+                    confirmed_summary_overrides(tx, changes, &receipt.confirmed)?;
                 receipt.channel_mention_snapshots =
                     confirmed_channel_mentions(tx, changes, &receipt.confirmed)?;
                 if let Some((channel_id, thread_id)) =
@@ -1989,6 +1994,33 @@ fn write_page(
         );
     }
     Ok(PageWrite::Applied)
+}
+
+fn confirmed_summary_overrides(
+    tx: &Transaction<'_>,
+    changes: &[PostChange],
+    confirmed: &[String],
+) -> rusqlite::Result<HashMap<String, Option<ThreadSummary>>> {
+    let confirmed: HashSet<_> = confirmed.iter().map(String::as_str).collect();
+    let mut overrides = HashMap::new();
+    let mut read = tx.prepare_cached(
+        "SELECT reply_count,last_reply_at,participant_ids FROM history_thread_summary WHERE post_id=?1",
+    )?;
+    for change in changes {
+        if let PostChange::Save(post) = change
+            && let Some(supplied) = &post.thread_summary
+            && confirmed.contains(post.id.as_str())
+        {
+            let committed = read
+                .query_row([&post.id], |row| ThreadSummary::from_row(row, 0))
+                .optional()?
+                .flatten();
+            if committed.as_ref() != Some(supplied.as_ref()) {
+                overrides.insert(post.id.clone(), committed);
+            }
+        }
+    }
+    Ok(overrides)
 }
 
 fn confirmed_channel_mentions(

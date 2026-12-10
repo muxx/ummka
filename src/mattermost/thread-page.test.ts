@@ -297,6 +297,9 @@ test.each(["applied", "cancelled", "superseded"] as const)(
         return {
           kind: "thread",
           confirmed: [rootId, idA, idB],
+          summaryOverrides: {
+            [rootId]: { replyCount: 8, lastReplyAt: 1003, participantIds: [] },
+          },
           reactionUpdates,
           cards: [null, null, null],
           reactions: [
@@ -341,6 +344,19 @@ test.each(["applied", "cancelled", "superseded"] as const)(
           },
         ],
       });
+    if (outcome !== "superseded")
+      expect(
+        notify.mock.calls.find((call) => Array.isArray(call[1]))?.[1],
+      ).toContainEqual(
+        expect.objectContaining({
+          id: rootId,
+          threadSummary: {
+            replyCount: 8,
+            lastReplyAt: 1003,
+            participantIds: [],
+          },
+        }),
+      );
     expect(notify.mock.calls.filter((call) => call[4])).toEqual([
       [
         account.lifetime,

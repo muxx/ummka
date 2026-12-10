@@ -77,7 +77,14 @@ fn check_thread_summary_order(
     let channel_page = root_page(30, channel);
     if thread_first {
         store.apply_channel_window(thread_load, &thread)?;
-        store.apply_channel_window(channel_load, &channel_page)?;
+        let receipt = store.commit_channel_window(channel_load, &channel_page)?;
+        assert_eq!(
+            receipt.summary_overrides[ROOT]
+                .as_ref()
+                .unwrap()
+                .reply_count,
+            latest
+        );
     } else {
         store.apply_channel_window(channel_load, &channel_page)?;
         store.apply_channel_window(thread_load, &thread)?;
@@ -90,6 +97,40 @@ fn check_thread_summary_order(
         saved.posts[0].thread_summary.as_ref().unwrap().reply_count,
         latest
     );
+    Ok(())
+}
+
+#[test]
+fn same_count_point_allows_only_the_newest_full_metadata() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+    let full = |count, time| {
+        let mut page = root_page(30, count);
+        let PostChange::Save(root) = &mut page.changes[0] else {
+            unreachable!()
+        };
+        root.post_type = "system_displayname_change".into();
+        root.thread_summary.as_mut().unwrap().last_reply_at = time;
+        page
+    };
+    apply(&mut store, &full(7, 10))?;
+    let stale_count = store.begin_channel_load(CHANNEL)?;
+    let older = store.begin_channel_load(CHANNEL)?;
+    let current = store.begin_channel_load(CHANNEL)?;
+    let point = store.begin_cached_post_observation(ROOT.into())?;
+    store.observe_cached_post(
+        point,
+        serde_json::from_value(serde_json::json!({
+            "channelId":CHANNEL,"createAt":1,"updateAt":30,"eventReplyCount":7
+        }))
+        .unwrap(),
+    )?;
+    store.commit_channel_window(current, &full(7, 13))?;
+    for (ticket, page) in [(older, full(7, 12)), (stale_count, full(6, 11))] {
+        let receipt = store.commit_channel_window(ticket, &page)?;
+        let summary = receipt.summary_overrides[ROOT].as_ref().unwrap();
+        assert_eq!((summary.reply_count, summary.last_reply_at), (7, 13));
+    }
     Ok(())
 }
 
