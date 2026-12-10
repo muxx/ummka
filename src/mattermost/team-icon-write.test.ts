@@ -67,6 +67,24 @@ test("removes only the selected icon and distinguishes refusal from an unconfirm
     )
     .mockResolvedValueOnce(
       Response.json(
+        {
+          id: "api.team.remove_team_icon.get_team.app_error",
+          status_code: 400,
+        },
+        { status: 400 },
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          id: "api.team.remove_team_icon.get_team.app_error",
+          status_code: 404,
+        },
+        { status: 400 },
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json(
         { id: "api.team.team_icon.update.app_error", status_code: 400 },
         { status: 400 },
       ),
@@ -81,10 +99,20 @@ test("removes only the selected icon and distinguishes refusal from an unconfirm
     kind: "refused",
     refusal: { status: 403 },
   });
+  await expect(removeTeamIcon(teams, teamId, signal)).resolves.toMatchObject({
+    kind: "refused",
+    refusal: {
+      status: 400,
+      code: "api.team.remove_team_icon.get_team.app_error",
+    },
+  });
   await expect(removeTeamIcon(teams, teamId, signal)).resolves.toEqual({
     kind: "unconfirmed",
   });
-  expect(fetchApi).toHaveBeenCalledTimes(4);
+  await expect(removeTeamIcon(teams, teamId, signal)).resolves.toEqual({
+    kind: "unconfirmed",
+  });
+  expect(fetchApi).toHaveBeenCalledTimes(6);
   for (const [url, init] of fetchApi.mock.calls) {
     expect(url).toBe(`${address}/image`);
     expect(init?.method).toBe("DELETE");

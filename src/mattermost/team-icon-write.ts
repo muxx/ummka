@@ -121,9 +121,13 @@ export async function removeTeamIcon(
     signal.throwIfAborted();
     const result = await mutationFailure(error);
     signal.throwIfAborted();
-    // Permission denial precedes the write. Other errors cannot confirm absence.
-    return result.kind === "refused" && result.refusal.status !== 403
-      ? ({ kind: "unconfirmed" } as const)
-      : result;
+    if (result.kind !== "refused") return result;
+    const { status, code } = result.refusal;
+    // Permission and team lookup failures precede the icon write.
+    return status === 403 ||
+      (status === 400 &&
+        code === "api.team.remove_team_icon.get_team.app_error")
+      ? result
+      : ({ kind: "unconfirmed" } as const);
   }
 }
