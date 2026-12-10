@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { hasPrimaryShortcutModifier } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import { PdfSurface } from "./PdfSurface.tsx";
@@ -270,6 +271,7 @@ export function PdfPages({
   const keyboard = useEffectEvent((event: KeyboardEvent) => {
     if (event.isComposing || event.defaultPrevented || event.altKey) return;
     if (event.metaKey || event.ctrlKey) {
+      if (!hasPrimaryShortcutModifier(event)) return;
       if (event.key === "+" || event.key === "=") magnify(zoom + 0.25);
       else if (event.key === "-" || event.key === "_") magnify(zoom - 0.25);
       else if (event.key === "0") magnify(1);

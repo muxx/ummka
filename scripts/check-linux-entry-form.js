@@ -98,6 +98,74 @@ function enter(role, name, value) {
   ).wait_check(null);
 }
 
+function key(chord) {
+  Gio.Subprocess.new(
+    ["xdotool", "key", "--clearmodifiers", chord],
+    Gio.SubprocessFlags.NONE,
+  ).wait_check(null);
+}
+
+function pdfCard(name) {
+  return waitFor(
+    (node) =>
+      node.get_role() === Atspi.Role.PUSH_BUTTON &&
+      node.get_name().startsWith(`Open attachment ${name}`) &&
+      node.get_state_set().contains(Atspi.StateType.SHOWING),
+    `card for ${name}`,
+  );
+}
+
+function readPdf(name, online) {
+  const tile = pdfCard(name);
+  if (!tile.grab_focus()) throw new Error(`Cannot focus ${name}`);
+  key("Return");
+  if (online) {
+    // The viewer may already have the original from an earlier opening.
+    const action = waitFor(
+      (node) =>
+        node.get_name() === `Pages of “${name}”` ||
+        (node.get_role() === Atspi.Role.PUSH_BUTTON &&
+          node.get_name() === "Get file"),
+      `reader or download action for ${name}`,
+    );
+    if (action.get_name() === "Get file") action.do_action(0);
+  }
+  return waitFor(
+    (node) =>
+      node.get_name() === `Pages of “${name}”` &&
+      node.get_state_set().contains(Atspi.StateType.SHOWING),
+    `pages of ${name}`,
+  );
+}
+
+function pdfZoom(percent) {
+  return control(Atspi.Role.PUSH_BUTTON, `Zoom ${percent} %, Fit to width`);
+}
+
+function pdfPage(page) {
+  const count = `${page} of 5`;
+  return waitFor(
+    (node) =>
+      node.get_role() === Atspi.Role.STATUS_BAR &&
+      find(
+        node,
+        (child) => hasText(child, count) || hasText(child, `Page ${count}`),
+      ),
+    `current page ${count}`,
+  );
+}
+
+function closePdf(name) {
+  key("Escape");
+  waitFor(
+    (node) =>
+      node.get_role() === Atspi.Role.PUSH_BUTTON &&
+      node.get_name().startsWith(`Open attachment ${name}`) &&
+      node.get_state_set().contains(Atspi.StateType.FOCUSED),
+    `return to card for ${name}`,
+  );
+}
+
 switch (ARGV[1]) {
   case undefined:
     waitFor(
@@ -266,6 +334,75 @@ switch (ARGV[1]) {
     );
     if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
       throw new Error("Cannot close the second link notice");
+    break;
+  }
+  case "pdf-card": {
+    readPdf("roadmap.pdf", true);
+    pdfZoom(100);
+    control(Atspi.Role.PUSH_BUTTON, "Next page").do_action(0);
+    waitFor(
+      (node) => hasText(node, "Polar page two"),
+      "the rotated PDF page text",
+    );
+    pdfPage(2);
+    key("ctrl+equal");
+    pdfZoom(125);
+    key("ctrl+minus");
+    pdfZoom(100);
+    key("ctrl+equal");
+    pdfZoom(125);
+    key("ctrl+0");
+    pdfZoom(100);
+    key("ctrl+equal");
+    pdfZoom(125);
+    control(Atspi.Role.PUSH_BUTTON, "Save file…").do_action(0);
+    const save = control(Atspi.Role.PUSH_BUTTON, "Save");
+    const filename = waitFor(
+      (node) => node.get_editable_text_iface() && hasText(node, "roadmap.pdf"),
+      "the proposed GTK filename",
+    );
+    Atspi.EditableText.prototype.set_text_contents.call(
+      filename,
+      "/tmp/saved-roadmap.pdf",
+    );
+    save.do_action(0);
+    waitFor(
+      () => GLib.file_test("/tmp/saved-roadmap.pdf", GLib.FileTest.IS_REGULAR),
+      "saved original",
+    );
+    control(Atspi.Role.PUSH_BUTTON, "Save file…").do_action(0);
+    control(Atspi.Role.PUSH_BUTTON, "Save");
+    key("Escape");
+    pdfZoom(125);
+    closePdf("roadmap.pdf");
+    readPdf("roadmap.pdf", false);
+    pdfZoom(125);
+    pdfPage(2);
+    closePdf("roadmap.pdf");
+    const thread = waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.PUSH_BUTTON &&
+        node.get_name().startsWith("Open thread, 1 reply"),
+      "the PDF discussion",
+    );
+    thread.do_action(0);
+    readPdf("checklist.pdf", true);
+    waitFor(
+      (node) => hasText(node, "This page has no text layer."),
+      "scan description",
+    );
+    closePdf("checklist.pdf");
+    break;
+  }
+  case "pdf-offline": {
+    readPdf("roadmap.pdf", false);
+    pdfZoom(100);
+    pdfPage(1);
+    waitFor(
+      (node) => hasText(node, "Polar page one"),
+      "first page after offline restart",
+    );
+    closePdf("roadmap.pdf");
     break;
   }
   case "external-links": {

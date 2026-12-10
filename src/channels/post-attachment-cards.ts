@@ -134,15 +134,16 @@ export function videoMime(file: PublishedFile) {
 }
 type PreviewHost = {
   openMessageVideo?: unknown;
-  canDecodeAttachments: boolean;
+  canDecodeImages: boolean;
+  canReadPdf: boolean;
   readMessageDocument?: unknown;
   saveMessageFile?: unknown;
 };
 
 export function filePreview(file: PublishedFile, host: PreviewHost) {
   if (host.openMessageVideo && videoMime(file)) return "video";
-  if (host.canDecodeAttachments && isPicture(file)) return "picture";
-  if (host.canDecodeAttachments && isReadablePdf(file)) return "pdf";
+  if (host.canDecodeImages && isPicture(file)) return "picture";
+  if (host.canReadPdf && isReadablePdf(file)) return "pdf";
   return host.readMessageDocument ? textFormat(file) : undefined;
 }
 
@@ -153,7 +154,8 @@ export function canOpenAttachment(file: PublishedFile, host: PreviewHost) {
       filePreview(file, host) ||
       (!file.mimeType &&
         !fileExtension(file) &&
-        (host.canDecodeAttachments ||
+        (host.canDecodeImages ||
+          host.canReadPdf ||
           host.readMessageDocument ||
           host.openMessageVideo)),
   );
