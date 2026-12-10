@@ -21,7 +21,11 @@ export async function checkTeamProfile(
   const initial = await teams.getTeam(address);
   assert.equal(initial.id, teamId);
   assert.equal(typeof initial.displayName, "string");
-  assert.equal(typeof initial.description, "string");
+  assert.ok(
+    initial.description?.trim(),
+    "The fixture needs a nonempty description",
+  );
+  assert.equal(initial.allowOpenInvite, true);
 
   const headers = {
     Authorization: `Bearer ${adminToken}`,
@@ -75,6 +79,11 @@ export async function checkTeamProfile(
     const nameResult = await renamed.value();
     assert.equal(nameResult.displayName, displayName);
     assert.equal(nameResult.description, initial.description);
+
+    const savedName = await teams.getTeam(address);
+    assert.equal(savedName.displayName, displayName);
+    assert.equal(savedName.description, initial.description);
+    assert.equal(savedName.allowOpenInvite, initial.allowOpenInvite);
     await assert.rejects(teams.patchTeam(request("С".repeat(65))), status(400));
 
     const changed = await memberTeams.patchTeam({

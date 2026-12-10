@@ -2326,10 +2326,29 @@ await checkTeamInviteLink(
   token,
   version,
 );
+const profileFixtureTeam = await (
+  await create(
+    "teams",
+    {
+      name: "team-profile-contract",
+      display_name: "Team profile contract",
+      description: "Team resources and contacts",
+      type: "I",
+      allow_open_invite: true,
+    },
+    token,
+  )
+).json();
+assert.ok(profileFixtureTeam.id);
+await create(
+  `teams/${profileFixtureTeam.id}/members`,
+  { team_id: profileFixtureTeam.id, user_id: reader.id },
+  token,
+);
 await checkTeamProfile(
   session,
   new Configuration({ basePath: base, accessToken: readerToken }),
-  rolesFixtureTeam.id,
+  profileFixtureTeam.id,
   token,
   version,
 );
