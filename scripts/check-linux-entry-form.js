@@ -106,7 +106,7 @@ function key(chord) {
   ).wait_check(null);
 }
 
-function pdfCard(name) {
+function attachmentCard(name) {
   return waitFor(
     (node) =>
       node.get_role() === Atspi.Role.PUSH_BUTTON &&
@@ -117,7 +117,7 @@ function pdfCard(name) {
 }
 
 function readPdf(name, online) {
-  const tile = pdfCard(name);
+  const tile = attachmentCard(name);
   if (!tile.grab_focus()) throw new Error(`Cannot focus ${name}`);
   key("Return");
   if (online) {
@@ -199,7 +199,7 @@ function checkRotatedPage() {
   }, "the blue marker on the scrolled, zoomed page");
 }
 
-function closePdf(name) {
+function closeAttachment(name) {
   key("Escape");
   waitFor(
     (node) =>
@@ -380,6 +380,76 @@ switch (ARGV[1]) {
       throw new Error("Cannot close the second link notice");
     break;
   }
+  case "photo-gallery":
+  case "photo-offline": {
+    Gdk.init([]);
+    const names = ["panorama.png", "panels.jpg"];
+    const tile = waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.PUSH_BUTTON &&
+        node.get_state_set().contains(Atspi.StateType.SHOWING) &&
+        names.some((name) =>
+          node.get_name().startsWith(`Open attachment ${name}`),
+        ),
+      "the first gallery tile",
+    );
+    const first = names.find((name) => tile.get_name().includes(name));
+    const second = names.find((name) => name !== first);
+    function rendered(name) {
+      waitFor((node) => {
+        if (node.get_role() !== Atspi.Role.DIALOG || node.get_name() !== name)
+          return false;
+        const rect = node.get_extents(Atspi.CoordType.SCREEN);
+        const sample = Gdk.pixbuf_get_from_window(
+          Gdk.get_default_root_window(),
+          rect.x + Math.floor(rect.width / 2) - 48,
+          rect.y + Math.floor(rect.height / 2) - 80,
+          96,
+          200,
+        );
+        if (!sample) return false;
+        const pixels = sample.get_pixels(),
+          stride = sample.get_rowstride(),
+          channels = sample.get_n_channels();
+        let redBand = false;
+        for (let y = 0; y < sample.get_height(); y++) {
+          const row = y * stride;
+          if (name === "panorama.png") {
+            // The preview retains these stripes. The 120px thumbnail blends them into purple.
+            let stripes = 0;
+            for (let x = 0; x < sample.get_width(); x++) {
+              const i = row + x * channels;
+              const red = pixels[i] > 200 && pixels[i + 2] < 60;
+              const blue = pixels[i + 2] > 200 && pixels[i] < 60;
+              if (stripes % 2 === 0 ? red : blue) stripes++;
+              if (stripes === 4) return true;
+            }
+          } else {
+            const i = row + 48 * channels;
+            if (pixels[i] > 200 && pixels[i + 1] < 50 && pixels[i + 2] < 60)
+              redBand = true;
+            if (
+              redBand &&
+              pixels[i] < 50 &&
+              pixels[i + 1] < 70 &&
+              pixels[i + 2] > 195
+            )
+              return true;
+          }
+        }
+        return false;
+      }, `the pixels of ${name}`);
+    }
+    if (!tile.grab_focus()) throw new Error("Cannot focus the gallery tile");
+    key("Return");
+    rendered(first);
+    control(Atspi.Role.PUSH_BUTTON, "Next image").do_action(0);
+    rendered(second);
+    control(Atspi.Role.PUSH_BUTTON, "Previous image").do_action(0);
+    rendered(first);
+    closeAttachment(first);
+    break;
+  }
   case "pdf-card": {
     Gdk.init([]);
     readPdf("roadmap.pdf", true);
@@ -430,11 +500,11 @@ switch (ARGV[1]) {
     key("Escape");
     availablePdfSave();
     pdfZoom(125);
-    closePdf("roadmap.pdf");
+    closeAttachment("roadmap.pdf");
     readPdf("roadmap.pdf", false);
     pdfZoom(125);
     pdfPage(2);
-    closePdf("roadmap.pdf");
+    closeAttachment("roadmap.pdf");
     const thread = waitFor(
       (node) =>
         node.get_role() === Atspi.Role.PUSH_BUTTON &&
@@ -456,7 +526,7 @@ switch (ARGV[1]) {
         pagePixelMatches(rect, 0.75, 0.25, 90, 90, 90)
       );
     }, "the scanned image in the thread reply");
-    closePdf("checklist.pdf");
+    closeAttachment("checklist.pdf");
     break;
   }
   case "pdf-offline": {
@@ -467,7 +537,7 @@ switch (ARGV[1]) {
       (node) => hasText(node, "Polar page one"),
       "first page after offline restart",
     );
-    closePdf("roadmap.pdf");
+    closeAttachment("roadmap.pdf");
     break;
   }
   case "external-links": {

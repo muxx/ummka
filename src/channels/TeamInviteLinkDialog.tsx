@@ -9,6 +9,7 @@ import {
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { PanelState } from "./PanelState.tsx";
+import { teamInviteRotationCopy } from "./team-invite-rotation-copy.ts";
 import { useTeamInviteLink } from "./use-team-invite-link.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./team-invite-link-dialog.css";
@@ -19,6 +20,7 @@ export const teamInviteCopy = {
     link: "Invite link",
     loading: "Loading the invite link…",
     unavailable: "This team has no active invite link.",
+    checkingAccess: teamInviteRotationCopy.en.checkAccess,
     denied: "You don’t have permission to invite people to this team.",
     offline: "Connect to the internet to get the invite link.",
     failed: "Couldn’t load the invite link.",
@@ -35,6 +37,7 @@ export const teamInviteCopy = {
     link: "Ссылка-приглашение",
     loading: "Читаем ссылку…",
     unavailable: "Для этой команды нет действующей ссылки.",
+    checkingAccess: teamInviteRotationCopy.ru.checkAccess,
     denied: "У вас нет права приглашать в эту команду.",
     offline: "Подключитесь к сети, чтобы получить ссылку.",
     failed: "Не удалось прочитать ссылку.",
@@ -55,6 +58,7 @@ export function TeamInviteLinkDialog({
   language,
   allowed,
   online,
+  accessClosure,
   invalidatedUrls,
   unverifiedUrl,
   opener,
@@ -67,6 +71,7 @@ export function TeamInviteLinkDialog({
   language: EntryLanguage;
   allowed: boolean;
   online: boolean;
+  accessClosure?: boolean;
   invalidatedUrls?: ReadonlySet<string>;
   unverifiedUrl?: string;
   opener: HTMLButtonElement;
@@ -84,6 +89,7 @@ export function TeamInviteLinkDialog({
     teamId,
     allowed,
     online,
+    accessClosure,
     invalidatedUrls,
     unverifiedUrl,
     sessionIssue,

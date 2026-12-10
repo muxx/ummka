@@ -155,17 +155,28 @@ export async function checkOwnMembershipEvents(account: Account) {
     if (!after)
       throw Error("Membership replay removed the saved channel window");
     const expectedPosts = cached.posts.map((post, index) => {
-      if (post.reactionObservation === undefined) return post;
-      const next = after.posts[index]?.reactionObservation;
-      // Reaction projections carry the account's latest history observation.
+      const expected = { ...post };
+      // Both projections are stamped from the account observation in the same SQLite row.
+      for (const key of [
+        "reactionObservation",
+        "threadSummaryObservation",
+      ] as const) {
+        const previous = post[key];
+        if (previous === undefined) continue;
+        const next = after.posts[index]?.[key];
+        if (next === undefined || BigInt(next) <= BigInt(previous))
+          throw Error(`Membership replay did not advance ${key}`);
+        expected[key] = next;
+      }
       if (
-        next === undefined ||
-        BigInt(next) <= BigInt(post.reactionObservation)
+        expected.reactionObservation !== undefined &&
+        expected.threadSummaryObservation !== undefined &&
+        expected.reactionObservation !== expected.threadSummaryObservation
       )
         throw Error(
-          "Membership replay did not advance the reaction projection",
+          "Membership replay returned different account observations for the same post",
         );
-      return { ...post, reactionObservation: next };
+      return expected;
     });
     if (
       JSON.stringify(after) !==

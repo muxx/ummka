@@ -827,7 +827,7 @@ test("restores the second file for one post and keeps bookmarks without a post a
 
 test("file search keeps Show message when its host cannot open the result", async () => {
   const { account } = fixture();
-  account.canDecodeImages = false;
+  account.canReadImagePreviews = false;
   account.canReadPdf = false;
   account.readFileSearchPage
     .mockResolvedValueOnce({
@@ -4806,7 +4806,7 @@ test.each([true, false])(
   "channel file pagination restores focus when PDF preview is unavailable (linked %s)",
   async (linked) => {
     const { account } = fixture();
-    account.canDecodeImages = false;
+    account.canReadImagePreviews = false;
     account.canReadPdf = false;
     fireEvent.click(await screen.findByRole("button", { name: "Design" }));
     await screen.findByRole("heading", { level: 1, name: "Design" });

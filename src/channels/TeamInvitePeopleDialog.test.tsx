@@ -78,6 +78,7 @@ function show() {
       },
     ) {
       let online = true;
+      let accessClosure = false;
       let emailAllowed = mail;
       let confirmedEmailPolicy: object | undefined = initialPolicy;
       let guestState = guest;
@@ -94,6 +95,7 @@ function show() {
           allowed={!guest?.only}
           showLink={showLink}
           linkAllowed={showLink}
+          accessClosure={accessClosure}
           emailAllowed={emailAllowed}
           confirmedEmailPolicy={confirmedEmailPolicy}
           showMembers={!guest?.only}
@@ -111,6 +113,10 @@ function show() {
         unmount: view.unmount,
         setOnline(next: boolean) {
           online = next;
+          view.rerender(picker());
+        },
+        setAccessClosure(next: boolean) {
+          accessClosure = next;
           view.rerender(picker());
         },
         setEmailPolicy(allowed: boolean, confirmation?: object) {
@@ -133,6 +139,23 @@ function show() {
 }
 
 afterEach(cleanup);
+
+test("withholds the invitation link from the people picker while checking access", async () => {
+  const { account, open } = show();
+  const url = "https://chat.example.test/invite/before";
+  account.readTeamInviteLink.mockResolvedValue(url);
+  const dialog = open(teamId, true);
+  await dialog.findByDisplayValue(url);
+  dialog.setAccessClosure(true);
+  await dialog.findByText("Check team access to see the invitation link.");
+  expect(dialog.queryByDisplayValue(url)).toBeNull();
+  expect(
+    dialog
+      .getByRole("button", { name: "Copy link" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  expect(account.readTeamInviteLink).toHaveBeenCalledOnce();
+});
 
 test("keeps displayed results without restarting the same signed search", async () => {
   vi.useFakeTimers();

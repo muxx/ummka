@@ -2642,7 +2642,9 @@ export async function openAccountRestConnection(
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
-    canDecodeImages: isAndroid || targetPlatform === "darwin",
+    canReadImagePreviews:
+      isAndroid || targetPlatform === "darwin" || targetPlatform === "linux",
+    canReadImageOriginals: isAndroid || targetPlatform === "darwin",
     canReadPdf:
       isAndroid || targetPlatform === "darwin" || targetPlatform === "linux",
     async openDraftPreview(
@@ -3562,7 +3564,7 @@ export async function openAccountRestConnection(
     },
     readTeamAccess(teamId: string, signal?: AbortSignal) {
       return runAccountRequest(
-        (active) => readTeamAccess(teamsApi, teamId, active),
+        (active) => readTeamAccess(teamsApi, config.basePath, teamId, active),
         signal,
       );
     },
@@ -3573,7 +3575,15 @@ export async function openAccountRestConnection(
       signal?: AbortSignal,
     ) {
       return runAccountRequest(
-        (active) => patchTeamAccess(teamsApi, teamId, original, draft, active),
+        (active) =>
+          patchTeamAccess(
+            teamsApi,
+            config.basePath,
+            teamId,
+            original,
+            draft,
+            active,
+          ),
         signal,
       );
     },

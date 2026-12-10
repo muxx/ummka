@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { ChannelsWorkspace } from "../../src/channels/ChannelsWorkspace.tsx";
 import { AccountTeamWindow } from "../../src/entry/AccountTeamWindow.tsx";
 import { createAccountDisplayLanguages } from "../../src/entry/account-display-language.ts";
+import { emptyTeamSettingsVerifications } from "../../src/entry/team-settings-verifications.ts";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
@@ -44,11 +45,7 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
         >
           {(workspace) => (
             <ChannelsWorkspace
-              teamVerifications={{
-                icons: new Map(),
-                invitationLinks: new Map(),
-                invalidatedInvitationLinks: new Map(),
-              }}
+              teamVerifications={emptyTeamSettingsVerifications()}
               key={`${workspace.connection.rid}:${workspace.team.id}`}
               workspace={workspace}
               language="en"

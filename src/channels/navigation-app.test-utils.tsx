@@ -254,7 +254,8 @@ export function fixture({
     next: null,
   });
   const account = {
-    canDecodeImages: true,
+    canReadImagePreviews: true,
+    canReadImageOriginals: true,
     canReadPdf: true,
     getSavedPostPresentation: savedPosts.getPresentation,
     getSavedPostState: savedPosts.get,
