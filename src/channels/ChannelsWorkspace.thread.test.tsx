@@ -20482,82 +20482,98 @@ test.each([
   },
 );
 
-test("reading the first page of an unlisted thread preserves the team count until its tail is verified", async () => {
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const opened = vi.spyOn(threadInbox, "openThreadInbox");
-  const account = mount(true);
-  const post = localRoot();
-  const first = {
-    ...reply,
-    userId: foreign,
-    rootId: post.id,
-    channelId: general,
-    createAt: 201,
-    updateAt: 201,
-    message: "First unread of two",
-  };
-  account.readFollowedThreads.mockResolvedValue({
-    items: [],
-    nextBefore: null,
-  });
-  account.readFollowedThreadState.mockResolvedValue({
-    id: post.id,
-    following: true,
-    lastViewedAt: 200,
-    unreadReplies: 2,
-    unreadMentions: 0,
-  });
-  const pendingWrite =
-    deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
-  account.markFollowedThreadRead.mockReturnValue(pendingWrite.promise);
-  account.readThreadPage.mockImplementation(async ({ direction }) => ({
-    ...page,
-    root: {
-      ...post,
-      rootId: "",
-      messageSource: undefined,
-      threadSummary: undefined,
-      lastReplyAt: undefined,
-    },
-    replies: direction === "down" ? [first] : [],
-    next:
-      direction === "down" ? { id: first.id, createAt: first.createAt } : null,
-  }));
-  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
-  const tab = await screen.findByRole("tab", { name: /Unread/ });
-  await waitFor(() => expect(tab.textContent).toBe("Unread1"));
-  fireEvent.click(screen.getByRole("button", { name: "General" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
-  );
-  const pane = within(
-    await screen.findByRole("complementary", { name: "Thread" }),
-  );
-  await pane.findByText(first.message);
-  await waitFor(() =>
-    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
-  );
-  const state = opened.mock.results.at(-1)?.value?.getSnapshot();
-  expect(state?.previewReads).toContainEqual({
-    id: post.id,
-    through: first.createAt,
-  });
-  expect(state?.totals.value?.totalUnreadThreads).toBe(1);
-  fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
-  const menu = within(
-    await screen.findByRole("dialog", { name: "Discussion actions" }),
-  );
-  expect(menu.getByRole("button", { name: "Mark as read" })).toBeTruthy();
-  expect(menu.queryByRole("button", { name: "Mark as unread" })).toBeNull();
-  await act(async () =>
-    pendingWrite.resolve({
+test.each([true, false])(
+  "reading a partial thread bounds the write and preserves its unread count (listed: %s)",
+  async (listed) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
+    const account = mount(true);
+    const post = listed ? inboxRow(account) : localRoot();
+    const first = {
+      ...reply,
+      userId: foreign,
+      rootId: post.id,
+      channelId: post.channelId,
+      createAt: 201,
+      updateAt: 201,
+      message: "First unread of two",
+    };
+    account.readFollowedThreads.mockResolvedValue({
+      items: listed
+        ? [{ ...inboxItem(post), lastReplyAt: first.createAt }]
+        : [],
+      nextBefore: null,
+    });
+    account.readFollowedThreadState.mockResolvedValue({
       id: post.id,
-      lastViewedAt: 201,
-      unreadReplies: 1,
+      following: true,
+      ...(listed && { lastReplyAt: first.createAt }),
+      lastViewedAt: 200,
+      unreadReplies: 2,
       unreadMentions: 0,
-    }),
-  );
-});
+    });
+    const pendingWrite =
+      deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
+    account.markFollowedThreadRead.mockReturnValue(pendingWrite.promise);
+    account.readThreadPage.mockImplementation(async ({ direction }) => ({
+      ...page,
+      root: {
+        ...post,
+        rootId: "",
+        messageSource: undefined,
+        threadSummary: undefined,
+        lastReplyAt: undefined,
+      },
+      replies: direction === "down" ? [first] : [],
+      next:
+        direction === "down"
+          ? { id: first.id, createAt: first.createAt }
+          : null,
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const tab = await screen.findByRole("tab", { name: /Unread/ });
+    await waitFor(() => expect(tab.textContent).toBe("Unread1"));
+    if (listed) {
+      fireEvent.click(tab);
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Review this build/ }),
+      );
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "General" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+    }
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(first.message);
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    const state = opened.mock.results.at(-1)?.value?.getSnapshot();
+    expect(account.markFollowedThreadRead.mock.calls[0][2]).toBe(
+      first.createAt,
+    );
+    expect(state?.previewReads).toEqual([]);
+    if (listed) expect(tab.textContent).toBe("Unread1");
+    expect(state?.totals.value?.totalUnreadThreads).toBe(1);
+    fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
+    const menu = within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    );
+    expect(menu.getByRole("button", { name: "Mark as read" })).toBeTruthy();
+    expect(menu.queryByRole("button", { name: "Mark as unread" })).toBeNull();
+    await act(async () =>
+      pendingWrite.resolve({
+        id: post.id,
+        lastViewedAt: 201,
+        unreadReplies: 1,
+        unreadMentions: 0,
+      }),
+    );
+  },
+);
 
 test("a late unread mark before a saved window fetches the first unread without scrolling", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);

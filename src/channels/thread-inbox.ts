@@ -229,6 +229,13 @@ export function openThreadInbox(
     const prior = memberships.get(mark.id);
     if (closed) return;
     if (prior && order < prior.order) return prior.mark;
+    const covered = confirmedCoverage.get(mark.id);
+    if (
+      covered !== undefined &&
+      mark.unreadReplies > 0 &&
+      (mark.lastViewedAt < covered || (mark.lastReplyAt ?? 0) > covered)
+    )
+      confirmedCoverage.delete(mark.id);
     memberships.set(mark.id, {
       order,
       mark,
@@ -1000,10 +1007,16 @@ export function openThreadInbox(
       mark.unreadReplies === 0 && mark.lastViewedAt >= lastReply;
     const concurrent = observedDuringPreview.get(mark.id);
     const signed = memberships.get(mark.id)?.mark;
+    const bothRead =
+      fullyRead &&
+      concurrent?.unreadReplies === 0 &&
+      concurrent.lastViewedAt >=
+        Math.max(lastReply, concurrent.lastReplyAt ?? 0);
     // A remote manual unread can move the mark backwards without a new reply.
     if (
       verifiedThrough !== undefined &&
       ((concurrent &&
+        !bothRead &&
         !sameRead(concurrent, mark) &&
         (!atDispatch || !sameRead(concurrent, atDispatch))) ||
         (signed?.lastReplyAt !== undefined &&
@@ -1011,6 +1024,8 @@ export function openThreadInbox(
           signed.lastReplyAt > (mark.lastReplyAt ?? mark.lastViewedAt)))
     )
       return refreshReadState();
+    if (bothRead && concurrent.lastViewedAt > mark.lastViewedAt)
+      mark = concurrent;
     let covered = confirmedCoverage.has(mark.id);
     for (const entry of pendingCoverage) {
       if (

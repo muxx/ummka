@@ -1877,6 +1877,60 @@ test("a queued read keeps its receipt after an earlier list mark and a partial o
   view.close();
 });
 
+test("another device can mark the last read reply unread while totals are held", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.refreshTotals();
+  await view.show("followed");
+  const finish = view.previewReadRow(a.id, 50);
+  const unread = { ...a, lastViewedAt: 49, unreadReplies: 1 };
+  account.readFollowedThreads.mockResolvedValue(page([unread]));
+  account.readFollowedThreadTotals.mockReturnValue(
+    deferred<typeof totals>().promise,
+  );
+  finish?.({ ...a, lastViewedAt: 50, unreadReplies: 0, unreadMentions: 0 }, 50);
+  void view.refreshReadState();
+  await vi.waitFor(() =>
+    expect(view.getSnapshot().page.rows?.[0]?.lastViewedAt).toBe(49),
+  );
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(4);
+  const second = view.previewReadRow(a.id, 50);
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(3);
+  second?.();
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(4);
+  view.close();
+});
+
+test.each([45, 55])(
+  "both devices confirm reading the thread, with the other view through %i",
+  async (otherTime) => {
+    const { account, view } = setup();
+    const original = { ...a, lastReplyAt: 42 };
+    account.readFollowedThreads.mockResolvedValue(page([original]));
+    await view.refreshTotals();
+    await view.show("followed");
+    const finish = view.previewReadRow(a.id, 50);
+    const read = {
+      ...original,
+      lastViewedAt: otherTime,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    };
+    account.readFollowedThreads.mockResolvedValue(page([read]));
+    await view.refreshReadState();
+    account.readFollowedThreads.mockReturnValue(deferred<Page>().promise);
+    account.readFollowedThreadTotals.mockReturnValue(
+      deferred<typeof totals>().promise,
+    );
+    finish?.({ ...read, lastViewedAt: 50 }, 50);
+    expect(view.getSnapshot().page.rows?.[0]?.lastViewedAt).toBe(
+      Math.max(50, otherTime),
+    );
+    expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(3);
+    view.close();
+  },
+);
+
 test("a retained unread slot uses a newer signed membership from Followed", async () => {
   const { account, view } = setup();
   account.readFollowedThreads

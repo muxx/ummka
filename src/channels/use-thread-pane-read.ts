@@ -200,25 +200,33 @@ export function useThreadPaneRead(
   ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
     let through: number | undefined;
+    let atEnd: boolean | undefined;
     let previewMembership: ReturnType<typeof inbox.currentMembership>;
     let finishPreview: ReturnType<typeof inbox.previewReadRow>;
     const prepareWindow = () => {
       const window = readWindow();
       const next = Math.max(reply?.createAt ?? 0, window.through);
       const membership = inbox.currentMembership(rootId);
-      if (next !== through || membership !== previewMembership) {
+      if (
+        next !== through ||
+        window.atEnd !== atEnd ||
+        membership !== previewMembership
+      ) {
+        atEnd = window.atEnd;
         through = next;
         previewMembership = membership;
         const previous = finishPreview;
-        finishPreview = inbox.previewReadRow(
-          rootId,
-          through,
-          window.atEnd && Boolean(membership?.unreadReplies),
-        );
+        finishPreview = atEnd
+          ? inbox.previewReadRow(
+              rootId,
+              through,
+              Boolean(membership?.unreadReplies),
+            )
+          : undefined;
         previous?.();
       }
       const latest = membership?.lastReplyAt;
-      return latest !== undefined && latest > next
+      return !window.atEnd || (latest !== undefined && latest > next)
         ? { ...window, readAt: next }
         : window;
     };
