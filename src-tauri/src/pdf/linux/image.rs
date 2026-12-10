@@ -119,6 +119,12 @@ mod tests {
             assert_eq!(decode(gif, 16, 16), Err(PdfError::Invalid));
         }
 
+        // A P3 profile stored after the second frame still describes the poster palette.
+        let profiled = original(fixture!("p3-animation.gif"), 48, 24)
+            .await
+            .unwrap();
+        assert_eq!(&profiled.rgba[..4], &[244, 0, 30, 255]);
+
         // macOS ImageIO returns this local palette over a transparent 24×48 canvas.
         let frame = original(offset, 100, 100).await.unwrap();
         assert_eq!((frame.source_width, frame.source_height), (24, 48));
