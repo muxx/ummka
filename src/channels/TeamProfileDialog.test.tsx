@@ -167,6 +167,10 @@ test.each([
     message: "Couldn’t check the invitation link.",
   },
   {
+    outcome: "pre-write link",
+    message: "Mattermost returned the previous link. Check the link again.",
+  },
+  {
     outcome: "read forbidden",
     message: "You don’t have permission to change this team’s invitation link.",
   },
@@ -184,6 +188,8 @@ test.each([
       );
     } else if (outcome === "read failed") {
       readTeamInviteLink.mockRejectedValueOnce(new Error("Offline"));
+    } else if (outcome === "pre-write link") {
+      readTeamInviteLink.mockResolvedValueOnce(before);
     } else readTeamInviteLink.mockResolvedValueOnce(null);
     readTeamInviteLink.mockResolvedValueOnce(after);
     const regenerateTeamInviteLink = vi
@@ -217,6 +223,9 @@ test.each([
     fireEvent.click(check);
     await invitation.findByText(message);
     expect(invitation.queryByText(before)).toBeNull();
+    expect(
+      invitation.queryByRole("button", { name: "Regenerate link" }),
+    ).toBeNull();
     fireEvent.click(invitation.getByRole("button", { name: "Check" }));
     await invitation.findByText(after);
     expect(name.value).toBe("Snow");

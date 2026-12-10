@@ -14,6 +14,7 @@ export function useTeamInviteLink({
   allowed,
   online,
   invalidatedUrls,
+  unverifiedUrl,
   sessionIssue,
 }: {
   account: Pick<WorkspaceConnection, "readTeamInviteLink">;
@@ -21,6 +22,7 @@ export function useTeamInviteLink({
   allowed: boolean;
   online: boolean;
   invalidatedUrls?: ReadonlySet<string>;
+  unverifiedUrl?: string;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const read = useRef<AbortController | null>(null);
@@ -50,7 +52,7 @@ export function useTeamInviteLink({
           setState(
             !link
               ? { kind: "unavailable" }
-              : invalidatedUrls?.has(link)
+              : link === unverifiedUrl || invalidatedUrls?.has(link)
                 ? { kind: "failed" }
                 : { kind: "ready", url: link },
           );
@@ -70,7 +72,15 @@ export function useTeamInviteLink({
       controller.abort();
       read.current = null;
     };
-  }, [account, allowed, online, teamId, attempt, invalidatedUrls]);
+  }, [
+    account,
+    allowed,
+    online,
+    teamId,
+    attempt,
+    invalidatedUrls,
+    unverifiedUrl,
+  ]);
 
   async function copyLink() {
     const signal = read.current?.signal;

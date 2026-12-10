@@ -32,6 +32,7 @@ function show(
     allowed?: boolean;
     online?: boolean;
     invalidatedUrls?: ReadonlySet<string>;
+    unverifiedUrl?: string;
   } = {},
 ) {
   const read = vi.fn<WorkspaceConnection["readTeamInviteLink"]>();
@@ -89,22 +90,27 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "clipboard");
 });
 
-test("refuses to copy a signed response containing the invalidated link", async () => {
-  const { open, read, writeText } = show({ invalidatedUrls: new Set([url]) });
-  const replacement = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;
-  read.mockResolvedValueOnce(url).mockResolvedValueOnce(replacement);
-  const dialog = open();
-  const retry = await dialog.findByRole("button", { name: "Retry" });
-  expect(dialog.queryByText(url)).toBeNull();
-  expect(dialog.queryByRole("button", { name: /^Copy(?: link)?$/ })).toBeNull();
-  expect(writeText).not.toHaveBeenCalled();
-  fireEvent.click(retry);
-  await dialog.findByText(replacement);
-  fireEvent.click(copyButton(dialog));
-  await waitFor(() =>
-    expect(writeText).toHaveBeenCalledExactlyOnceWith(replacement),
-  );
-});
+test.each([{ invalidatedUrls: new Set([url]) }, { unverifiedUrl: url }])(
+  "withholds the previous link when verification rejects it (%s)",
+  async (initial) => {
+    const { open, read, writeText } = show(initial);
+    const replacement = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;
+    read.mockResolvedValueOnce(url).mockResolvedValueOnce(replacement);
+    const dialog = open();
+    const retry = await dialog.findByRole("button", { name: "Retry" });
+    expect(dialog.queryByText(url)).toBeNull();
+    expect(
+      dialog.queryByRole("button", { name: /^Copy(?: link)?$/ }),
+    ).toBeNull();
+    expect(writeText).not.toHaveBeenCalled();
+    fireEvent.click(retry);
+    await dialog.findByText(replacement);
+    fireEvent.click(copyButton(dialog));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(replacement),
+    );
+  },
+);
 
 test("keeps the copy button in place while reading and copies only after activation", async () => {
   const { read, open, writeText, opener } = show();

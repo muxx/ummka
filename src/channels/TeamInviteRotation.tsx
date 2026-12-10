@@ -103,12 +103,15 @@ export function TeamInviteRotation({
       setMessage(text.readFailed);
       return;
     }
-    if (next && invalidatedLinks.get(teamId)?.has(next)) {
+    if (
+      next &&
+      (next === check?.previous || invalidatedLinks.get(teamId)?.has(next))
+    ) {
       setUrl(undefined);
       setMessage(text.checkAgain);
       return;
     }
-    if (next && check && next !== check.previous) invalidate(check.previous);
+    if (next && check) invalidate(check.previous);
     setUrl(next);
     clearVerification();
     setMessage(

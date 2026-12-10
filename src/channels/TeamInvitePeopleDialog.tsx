@@ -148,6 +148,7 @@ export function TeamInvitePeopleDialog({
   showLink,
   linkAllowed,
   invalidatedUrls,
+  unverifiedUrl,
   emailAllowed,
   confirmedEmailPolicy,
   showMembers = true,
@@ -167,6 +168,7 @@ export function TeamInvitePeopleDialog({
   showLink: boolean;
   linkAllowed: boolean;
   invalidatedUrls?: ReadonlySet<string>;
+  unverifiedUrl?: string;
   emailAllowed?: boolean;
   confirmedEmailPolicy?: object;
   showMembers?: boolean;
@@ -511,6 +513,7 @@ export function TeamInvitePeopleDialog({
     allowed: showLink && linkAllowed,
     online,
     invalidatedUrls,
+    unverifiedUrl,
     sessionIssue,
   });
   const reading = useChannelListPages({
