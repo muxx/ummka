@@ -1,0 +1,1 @@
+The unmodified `apple-gainmap.jpg` test photograph comes from Google's libultrahdr test data. [Original file](https://github.com/google/libultrahdr/blob/fe01a19802437cafd92e391de5c49d4414dd6153/tests/data/apple_gainmap_new.jpg) · [Creative Commons Attribution 4.0 International](https://github.com/google/libultrahdr/blob/fe01a19802437cafd92e391de5c49d4414dd6153/tests/data/LICENSE)
