@@ -1,4 +1,6 @@
 mod cpu;
+#[cfg(test)]
+mod raster_tests;
 use super::{Page, PageSize, PdfError, Region};
 use cpu::CpuBudget;
 const CPU_LIMIT: Duration = Duration::from_secs(10);
@@ -21,6 +23,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 #[cfg(test)]
 tokio::task_local! {
+    pub(crate) static PAUSE_RASTER_AFTER_PIXEL: tokio::sync::mpsc::UnboundedSender<[u8; 4]>;
     pub(crate) static ON_READER_SPAWN: Box<dyn Fn(rustix::process::Pid) + Send + Sync>;
 }
 
@@ -50,22 +53,73 @@ impl PageClient {
         self.page(number, true).await
     }
 
-    pub(crate) async fn render(self, _: i32, region: Region) -> Result<Vec<u8>, PdfError> {
-        region.byte_length()?;
-        Err(PdfError::Unsupported)
+    pub(crate) async fn render(self, number: i32, region: Region) -> Result<Vec<u8>, PdfError> {
+        let length = region.byte_length()?;
+        self.request(
+            b'R',
+            &[
+                number,
+                region.page_width,
+                region.x,
+                region.y,
+                region.width,
+                region.height,
+            ],
+            async move |socket| {
+                let mut rgba = vec![0; length];
+                #[cfg(test)]
+                if let Ok(notify) = PAUSE_RASTER_AFTER_PIXEL.try_with(Clone::clone) {
+                    let mut pixel = [0; 4];
+                    socket.read_exact(&mut pixel).await?;
+                    notify.send(pixel).unwrap();
+                    // The command remains inside the real socket transfer until closed.
+                    std::future::pending::<()>().await;
+                }
+                socket.read_exact(&mut rgba).await?;
+                Ok(Ok(rgba))
+            },
+        )
+        .await
     }
 
     async fn page(self, number: i32, text: bool) -> Result<Page, PdfError> {
+        self.request(
+            if text { b'T' } else { b'S' },
+            &[number],
+            async move |socket| page_reply(socket, text).await,
+        )
+        .await
+    }
+
+    async fn request<T>(
+        self,
+        command: u8,
+        fields: &[i32],
+        body: impl AsyncFnOnce(&mut tokio::net::UnixStream) -> io::Result<Result<T, PdfError>>,
+    ) -> Result<T, PdfError> {
         let mut socket = self.control.lock().await;
         if self.stop.is_cancelled() {
             return Err(PdfError::Closed);
         }
         // Once a command starts, abandoning a partial frame must retire this socket.
         let interrupted = self.stop.clone().drop_guard();
-        let reply = tokio::time::timeout(
-            Duration::from_secs(15),
-            page_reply(&mut socket, number, text),
-        )
+        let reply = tokio::time::timeout(Duration::from_secs(15), async {
+            let mut frame = Vec::with_capacity(1 + 4 * fields.len());
+            frame.push(command);
+            for field in fields {
+                frame.extend_from_slice(&field.to_be_bytes());
+            }
+            socket.write_all(&frame).await?;
+            match socket.read_i32().await? {
+                0 => body(&mut socket).await,
+                -1 => Ok(Err(PdfError::Invalid)),
+                -4 => Ok(Err(PdfError::Storage)),
+                -5 => Ok(Err(PdfError::Page)),
+                -6 if command == b'T' => Ok(Err(PdfError::TextLimit)),
+                -7 if command == b'R' => Ok(Err(PdfError::RasterBounds)),
+                _ => Err(io::ErrorKind::InvalidData.into()),
+            }
+        })
         .await
         .map_err(|_| PdfError::Storage)?
         .map_err(|_| PdfError::Storage)?;
@@ -77,20 +131,8 @@ impl PageClient {
 
 async fn page_reply(
     socket: &mut tokio::net::UnixStream,
-    number: i32,
     text: bool,
 ) -> io::Result<Result<Page, PdfError>> {
-    socket.write_u8(if text { b'T' } else { b'S' }).await?;
-    socket.write_i32(number).await?;
-    let status = socket.read_i32().await?;
-    match status {
-        0 => {}
-        -1 => return Ok(Err(PdfError::Invalid)),
-        -4 => return Ok(Err(PdfError::Storage)),
-        -5 => return Ok(Err(PdfError::Page)),
-        -6 => return Ok(Err(PdfError::TextLimit)),
-        _ => return Err(io::ErrorKind::InvalidData.into()),
-    }
     let width = f64::from(socket.read_f32().await?);
     let height = f64::from(socket.read_f32().await?);
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
