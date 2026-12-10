@@ -79,7 +79,7 @@ compose cp "$PWD/scripts/native-http/fixtures/grayscale-scan.pdf" mattermost:/tm
 as_preview post create preview:dev-test-group --message "PDF reading check" --file /tmp/roadmap.pdf
 pdf_post=$(as_preview post list preview:dev-test-group --number 5 --json | node -p "JSON.parse(require('node:fs').readFileSync(0)).find(p => p.message === 'PDF reading check').id")
 as_preview post create preview:dev-test-group --reply-to "$pdf_post" --message "Scanned checklist" --file /tmp/checklist.pdf
-compose cp "$PWD/scripts/native-http/fixtures/attachment-images/wide.png" mattermost:/tmp/panorama.png
+compose cp "$PWD/scripts/native-http/fixtures/attachment-images/gallery-stripes.png" mattermost:/tmp/panorama.png
 compose cp "$PWD/scripts/native-http/fixtures/attachment-images/preview.jpg" mattermost:/tmp/panels.jpg
 as_preview post create preview:dev-test-group --message "Gallery check" --file /tmp/panorama.png --file /tmp/panels.jpg
 photo_post=$(as_preview post list preview:dev-test-group --number 5 --json | node -p "JSON.parse(require('node:fs').readFileSync(0)).find(p => p.message === 'Gallery check').id")
