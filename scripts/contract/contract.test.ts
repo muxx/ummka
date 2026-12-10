@@ -4709,6 +4709,7 @@ test("own profile patch is self-scoped, preserves profile strings and the comple
     ...Object.fromEntries(
       properties.map((field) => [field, { type: "string" }]),
     ),
+    locale: { type: "string", enum: ["ru", "en"] },
     notify_props: { type: "object", additionalProperties: { type: "string" } },
   });
   const notifyProps = {
@@ -4721,6 +4722,13 @@ test("own profile patch is self-scoped, preserves profile strings and the comple
     wire,
   );
   assert.deepEqual(PatchUserRequestFromJSON(wire).notifyProps, notifyProps);
+  for (const locale of ["ru", "en"] as const) {
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(PatchUserRequestToJSON({ locale }))),
+      { locale },
+    );
+    assert.equal(PatchUserRequestFromJSON({ locale }).locale, locale);
+  }
   assert.equal(at(op, [...schema, "minProperties"]), 1);
   assert.equal(at(op, [...schema, "additionalProperties"]), false);
   assert.equal(at(op, ["requestBody", "required"]), true);

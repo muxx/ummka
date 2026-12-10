@@ -20,6 +20,8 @@ fn open(path: &Path) -> AccountHistory {
 }
 fn policy() -> ServerPolicy {
     ServerPolicy {
+        available_display_languages: None,
+        default_display_language: None,
         scheduled_posts_enabled: false,
         recurring_scheduled_posts_enabled: false,
         user_statuses_enabled: true,
@@ -863,6 +865,64 @@ fn sync_upgrade_preserves_v89_click_preference_through_rollback_and_reopening()
         assert_eq!(receipt, (7,123));
         Ok(())
     })?;
+    Ok(())
+}
+
+#[test]
+fn v92_caches_the_confirmed_account_language_and_rejects_stale_profiles() -> Result<(), HistoryError>
+{
+    let root = tempdir().unwrap();
+    let old = &MIGRATIONS[..91];
+    let mut previous = HistoryDatabase::open_with(root.path(), URL, old)?;
+    let owner = previous.restore(&account())?;
+    let original = preferences();
+    previous.write(&owner, |tx| original.publish(tx))?;
+    drop(previous);
+
+    let mut current = open(root.path());
+    assert_eq!(current.read_account_display_language()?, None);
+    assert_eq!(
+        current.store_account_display_language("es", 10)?.locale,
+        "es"
+    );
+    assert_eq!(
+        current.store_account_display_language("ru", 9)?,
+        SavedDisplayLanguage {
+            locale: "es".into(),
+            profile_updated_at: 10
+        }
+    );
+    assert_eq!(
+        current.store_account_display_language("en", 11)?.locale,
+        "en"
+    );
+    assert_eq!(
+        current.store_account_display_language("invalid locale", 12),
+        Err(HistoryError::InvalidDirectory)
+    );
+    assert_eq!(current.store_account_display_language("", 12)?.locale, "");
+    assert_eq!(current.store_account_display_language("ru", 11)?.locale, "");
+    let mut restricted = policy();
+    restricted.available_display_languages = Some(vec![DisplayLanguage::En]);
+    restricted.default_display_language = Some(DisplayLanguage::En);
+    let load = current.begin_server_policy_load()?;
+    assert!(current.store_server_policy(load, &restricted)?);
+    drop(current);
+    let mut reopened = open(root.path());
+    assert_eq!(
+        reopened.read_account_display_language()?,
+        Some(SavedDisplayLanguage {
+            locale: String::new(),
+            profile_updated_at: 12
+        })
+    );
+    let stored = reopened.read_workspace_settings()?;
+    assert_eq!(stored.preferences, Some(original));
+    assert_eq!(stored.server, Some(restricted));
+    assert!(matches!(
+        HistoryDatabase::open_with(root.path(), URL, old),
+        Err(HistoryError::UnsupportedSchema)
+    ));
     Ok(())
 }
 

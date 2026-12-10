@@ -6,6 +6,7 @@ import {
   CommandsApi,
   Configuration,
   FilesApi,
+  type PatchUserRequestLocaleEnum,
   type Post,
   PostsApi,
   ResponseError,
@@ -43,6 +44,10 @@ import {
   releaseErrorBody,
   rethrowWithoutBody,
 } from "./account-directory-error.ts";
+import {
+  patchAccountDisplayLanguage,
+  readAccountDisplayLanguage,
+} from "./account-display-language.ts";
 import {
   type AccountDisplaySetting,
   writeAccountDisplaySetting,
@@ -588,6 +593,72 @@ export async function openAccountRestConnection(
     return readWhileOpen(
       () => withAbortSignals([signal, accountLifetime.signal], run),
       signal,
+    );
+  }
+  type DisplayLanguageObservation = Awaited<
+    ReturnType<typeof readAccountDisplayLanguage>
+  >;
+  let latestDisplayLanguage:
+    | { observed: DisplayLanguageObservation; request: number }
+    | undefined;
+  let displayLanguageRequest = 0;
+  let displayLanguageCache = Promise.resolve();
+  function rememberDisplayLanguage(
+    observed: DisplayLanguageObservation,
+    request: number,
+  ) {
+    if (
+      latestDisplayLanguage &&
+      (latestDisplayLanguage.observed.profileUpdatedAt >
+        observed.profileUpdatedAt ||
+        (latestDisplayLanguage.observed.profileUpdatedAt ===
+          observed.profileUpdatedAt &&
+          latestDisplayLanguage.request > request))
+    )
+      return latestDisplayLanguage;
+    latestDisplayLanguage = { observed, request };
+    return latestDisplayLanguage;
+  }
+  function cacheDisplayLanguage(
+    observed: DisplayLanguageObservation,
+    request: number,
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted();
+    const observation = rememberDisplayLanguage(observed, request);
+    const store = displayLanguageCache.then(async () => {
+      signal.throwIfAborted();
+      // Earlier requests can return the same millisecond timestamp as a save.
+      if (
+        observation.request !== request ||
+        latestDisplayLanguage !== observation
+      )
+        return;
+      try {
+        const saved = await readWhileOpen(
+          () =>
+            invoke<DisplayLanguageObservation>(
+              "store_account_display_language",
+              {
+                rid,
+                ...observed,
+              },
+            ),
+          signal,
+        );
+        rememberDisplayLanguage(saved, request);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error !== "history_storage_unavailable") throw error;
+        // The signed result can still be applied to this session.
+      }
+    });
+    displayLanguageCache = store.then(
+      () => {},
+      () => {},
+    );
+    return store.then(
+      () => (latestDisplayLanguage ?? observation).observed.locale,
     );
   }
   function readGuestChannelCatalog<T>(
@@ -3958,6 +4029,44 @@ export async function openAccountRestConnection(
           }),
         };
       });
+    },
+    readCachedAccountDisplayLanguage() {
+      return readWhileOpen(async () => {
+        const saved = await invoke<DisplayLanguageObservation | null>(
+          "read_account_display_language",
+          { rid },
+        );
+        return saved
+          ? rememberDisplayLanguage(saved, 0).observed.locale
+          : (latestDisplayLanguage?.observed.locale ?? null);
+      });
+    },
+    refreshAccountDisplayLanguage(signal?: AbortSignal) {
+      const request = ++displayLanguageRequest;
+      return runAccountRequest(async (active) => {
+        const observed = await readAccountDisplayLanguage(
+          config,
+          userId,
+          active,
+        );
+        return cacheDisplayLanguage(observed, request, active);
+      }, signal);
+    },
+    updateAccountDisplayLanguage(
+      locale: PatchUserRequestLocaleEnum,
+      signal?: AbortSignal,
+    ) {
+      const request = ++displayLanguageRequest;
+      return runAccountRequest(async (active) => {
+        const observed = await patchAccountDisplayLanguage(
+          config,
+          userId,
+          locale,
+          active,
+        );
+        await cacheDisplayLanguage(observed, request, active);
+        return observed.locale;
+      }, signal);
     },
     subscribeToWorkspacePreferences(listener: () => void) {
       if (retired) return () => {};

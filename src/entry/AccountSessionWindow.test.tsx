@@ -14,6 +14,7 @@ import {
 } from "../mattermost/native-rest";
 import { AccountSessionWindow } from "./AccountSessionWindow";
 import { AccountTeamWindow, type TeamWorkspace } from "./AccountTeamWindow";
+import { createAccountDisplayLanguages } from "./account-display-language.ts";
 
 import "../channels/workspace-dom.test-utils.ts";
 
@@ -79,6 +80,7 @@ async function fixture() {
   let sessionIssue!: TeamWorkspace["sessionIssue"];
   const view = render(
     <AccountTeamWindow
+      displayLanguages={createAccountDisplayLanguages()}
       threadReads={createThreadReadCoordination()}
       serverUrl={serverUrl}
       userId={userId}
