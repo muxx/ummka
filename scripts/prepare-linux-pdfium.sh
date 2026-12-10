@@ -32,4 +32,4 @@ archive=$cache/$engine
 "$stage/$cli_name/bin/gh" attestation verify "$archive" --repo bblanchon/pdfium-binaries \
     --signer-workflow bblanchon/pdfium-binaries/.github/workflows/build-all.yml \
     --source-digest "$recipe" --bundle "$supply/provenance.jsonl" --custom-trusted-root "$supply/trusted-root.jsonl"
-tar --no-same-owner -xzf "$archive" -C "$stage" include/fpdfview.h lib/libpdfium.so LICENSE licenses
+tar --no-same-owner -xzf "$archive" -C "$stage" include/fpdfview.h include/fpdf_text.h include/fpdf_searchex.h lib/libpdfium.so LICENSE licenses

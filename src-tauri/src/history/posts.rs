@@ -3,7 +3,7 @@ use super::cards::{self, CardSnapshot, IntegrationCard};
 use super::post_acknowledgements::{self, PostAcknowledgements};
 use super::post_reminders::{self, PostReminderTarget, StoredPostReminder};
 use super::reactions::{self, PostReaction, ReactionSnapshot};
-use super::thread_summary::{LAST_OBSERVATION, ThreadSummary};
+use super::thread_summary::ThreadSummary;
 use super::{
     AccountHistory, ChannelHistoryPage, HistoryError, HistoryOwner, WindowSource, windows,
 };
@@ -50,6 +50,8 @@ pub struct StoredPost {
     pub(super) channel_mentions: Option<ChannelMentions>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(super) channel_mentions_observation: Option<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub thread_summary_observation: Option<String>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub has_saved_event_reply: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -355,7 +357,6 @@ pub struct ChannelPostLoad {
     owner: HistoryOwner,
     channel_id: String,
     revision: i64,
-    observed_summary: i64,
     observed_attachments: i64,
     observation_order: i64,
 }
@@ -393,7 +394,6 @@ pub(crate) struct CachedPostObservation {
     post_id: String,
     channel_revision: Option<(KnownPostChannel, i64)>,
     focused_load: Option<ChannelPostLoad>,
-    observed_summary: i64,
     observation_order: i64,
 }
 
@@ -463,6 +463,13 @@ pub enum PageWrite {
     },
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredThreadSummary {
+    pub thread_summary: Option<ThreadSummary>,
+    pub thread_summary_observation: String,
+}
+
 /// The cursor and individual body confirmations are independent outcomes of one transaction.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -474,6 +481,8 @@ pub struct PageCommit {
     pub reaction_updates: Option<CommittedReactions>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub channel_mention_snapshots: HashMap<String, StoredChannelMentions>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub thread_summary_snapshots: HashMap<String, StoredThreadSummary>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -526,7 +535,7 @@ macro_rules! post_projection {
                   SELECT 1 FROM history_post reply WHERE reply.root_id=p.id
                      AND EXISTS (SELECT 1 FROM history_visible_post visible
                                  WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END,
-              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT)
+              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT), s.point_reply_count
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -640,6 +649,11 @@ impl StoredPost {
                 .transpose()?,
             channel_mentions: read_channel_mentions(row, 31)?,
             channel_mentions_observation: row.get(32)?,
+            thread_summary_observation: if row.get::<_, Option<String>>(3)?.is_none() {
+                row.get(22)?
+            } else {
+                None
+            },
             id,
             channel_id,
             user_id: row.get(2)?,
@@ -655,7 +669,7 @@ impl StoredPost {
             from_webhook: row.get(16)?,
             display_priority: row.get(17)?,
             ai_attribution,
-            thread_summary: ThreadSummary::from_row(row)?.map(Box::new),
+            thread_summary: ThreadSummary::from_row(row, 12)?.map(Box::new),
             attachments: PostAttachments::from_row(row)?,
             cards: cards::from_row(row, 20)?,
             reactions,
@@ -797,7 +811,6 @@ impl ChannelPostLoad {
             owner,
             revision: deletion_revision(tx, &channel_id)?,
             channel_id,
-            observed_summary: tx.query_row(LAST_OBSERVATION, [], |row| row.get(0))?,
             observed_attachments: tx
                 .query_row(attachments::LAST_OBSERVATION, [], |row| row.get(0))?,
             observation_order: reserve_observation(tx)?,
@@ -1199,19 +1212,15 @@ impl AccountHistory {
             let focused_load = focused_channel
                 .map(|id| ChannelPostLoad::begin(tx, owner.clone(), id))
                 .transpose()?;
-            let (observed_summary, observation_order) = match &focused_load {
-                Some(load) => (load.observed_summary, load.observation_order),
-                None => (
-                    tx.query_row(LAST_OBSERVATION, [], |row| row.get(0))?,
-                    reserve_observation(tx)?,
-                ),
+            let observation_order = match &focused_load {
+                Some(load) => load.observation_order,
+                None => reserve_observation(tx)?,
             };
             Ok(CachedPostObservation {
                 owner,
                 post_id,
                 channel_revision,
                 focused_load,
-                observed_summary,
                 observation_order,
             })
         })
@@ -1477,7 +1486,7 @@ impl AccountHistory {
                         tx,
                         &ticket.post_id,
                         observation.update_at,
-                        ticket.observed_summary,
+                        ticket.observation_order,
                         true,
                     )?
                 } else {
@@ -1757,6 +1766,7 @@ impl AccountHistory {
                     confirmed: vec![],
                     reaction_updates: None,
                     channel_mention_snapshots: HashMap::new(),
+                    thread_summary_snapshots: HashMap::new(),
                     withheld: vec![],
                     preview_access: None,
                     retained_order: vec![],
@@ -1766,6 +1776,8 @@ impl AccountHistory {
                 }
 
                 receipt.window = write_page(tx, &load, changes, page, &mut receipt)?;
+                receipt.thread_summary_snapshots =
+                    confirmed_thread_summary_snapshots(tx, changes, &receipt.confirmed)?;
                 receipt.channel_mention_snapshots =
                     confirmed_channel_mentions(tx, changes, &receipt.confirmed)?;
                 if let Some((channel_id, thread_id)) =
@@ -1873,7 +1885,7 @@ fn write_page(
         tx,
         load,
         accepted.iter().copied(),
-        page.is_some_and(|p| p.collapsed_threads),
+        page.is_some_and(ChannelHistoryPage::includes_thread_summaries),
         None,
     )?;
     if let Some(page) = page {
@@ -1998,6 +2010,34 @@ fn write_page(
     Ok(PageWrite::Applied)
 }
 
+fn confirmed_thread_summary_snapshots(
+    tx: &Transaction<'_>,
+    changes: &[PostChange],
+    confirmed: &[String],
+) -> rusqlite::Result<HashMap<String, StoredThreadSummary>> {
+    let confirmed: HashSet<_> = confirmed.iter().map(String::as_str).collect();
+    let mut snapshots = HashMap::new();
+    let mut read = tx.prepare_cached(
+        "SELECT s.reply_count,s.last_reply_at,s.participant_ids,s.point_reply_count,CAST(clock.priority AS TEXT)
+         FROM history_post_observation clock LEFT JOIN history_thread_summary s ON s.post_id=?1 WHERE clock.owner=1",
+    )?;
+    for change in changes {
+        if let PostChange::Save(post) = change
+            && post.thread_summary.is_some()
+            && confirmed.contains(post.id.as_str())
+        {
+            let committed = read.query_row([&post.id], |row| {
+                Ok(StoredThreadSummary {
+                    thread_summary: ThreadSummary::from_row(row, 0)?,
+                    thread_summary_observation: row.get(4)?,
+                })
+            })?;
+            snapshots.insert(post.id.clone(), committed);
+        }
+    }
+    Ok(snapshots)
+}
+
 fn confirmed_channel_mentions(
     tx: &Transaction<'_>,
     changes: &[PostChange],
@@ -2051,7 +2091,7 @@ fn write_changes<'a>(
     tx: &Transaction<'_>,
     load: &ChannelPostLoad,
     changes: impl IntoIterator<Item = &'a PostChange>,
-    collapsed: bool,
+    full_thread_summaries: bool,
     signed_root: Option<&str>,
 ) -> Result<(HashSet<String>, Option<CommittedReactions>), HistoryError> {
     let channel = load.channel_id.as_str();
@@ -2092,7 +2132,7 @@ fn write_changes<'a>(
                 }
                 if let Some(summary) = &p.thread_summary {
                     if p.root_id.is_some()
-                        || (!collapsed
+                        || (!full_thread_summaries
                             && (!p.post_type.starts_with("system_")
                                 || p.post_type == "system_auto_responder"
                                 || summary.last_reply_at != 0
@@ -2252,7 +2292,13 @@ fn write_changes<'a>(
                 store_reminder()?;
                 attachments::store(tx, p, load.observed_attachments)?;
                 if let Some(summary) = &p.thread_summary {
-                    summary.store(tx, &p.id, p.update_at, load.observed_summary, !collapsed)?;
+                    summary.store(
+                        tx,
+                        &p.id,
+                        p.update_at,
+                        load.observation_order,
+                        !full_thread_summaries,
+                    )?;
                 }
             }
             PostChange::Remove { .. } => removals.push(id),

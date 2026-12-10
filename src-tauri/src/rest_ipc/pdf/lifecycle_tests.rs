@@ -101,6 +101,10 @@ enum Scenario {
     SelectedAfterReply,
     #[cfg(target_os = "linux")]
     BusyClose,
+    #[cfg(target_os = "linux")]
+    RasterClose,
+    #[cfg(target_os = "linux")]
+    RasterLogout,
 }
 
 fn check_open_cancellation(scenario: Scenario) {
@@ -153,6 +157,50 @@ fn check_open_cancellation(scenario: Scenario) {
                 view.path().resource_dir().unwrap(),
                 std::path::Path::new("/usr/lib/Ummka")
             );
+            if matches!(scenario, Scenario::RasterClose | Scenario::RasterLogout) {
+                let ready = open_cached_pdf(view.clone(), rid, id, None, Some(operation))
+                    .await
+                    .unwrap();
+                let doc = session(view, rid)
+                    .unwrap()
+                    .open_resources()
+                    .unwrap()
+                    .get::<OpenDocument>(ready.document)
+                    .unwrap();
+                let exited = doc.native.lock().unwrap().as_ref().unwrap().exited.clone();
+                let region = Region {
+                    page_width: 6400,
+                    x: 0,
+                    y: 0,
+                    width: 1024,
+                    height: 1024,
+                };
+                let (notify, mut received) = tokio::sync::mpsc::unbounded_channel();
+                let tile = crate::pdf::PAUSE_RASTER_AFTER_PIXEL.scope(
+                    notify,
+                    render_cached_pdf_region(view.clone(), rid, ready.document, 1, region),
+                );
+                tokio::pin!(tile);
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    tokio::select! {
+                        _ = &mut tile => panic!("tile returned before closing the viewer"),
+                        pixel = received.recv() => assert_eq!(pixel.unwrap(), [255; 4]),
+                    }
+                    if scenario == Scenario::RasterLogout {
+                        super::super::close_rest_connection(view.clone(), rid).unwrap();
+                    } else {
+                        close_cached_pdf(view.clone(), rid, ready.document)
+                            .await
+                            .unwrap();
+                    }
+                    assert!(matches!(tile.await, Err(PdfError::Closed)));
+                    exited.cancelled().await;
+                })
+                .await
+                .unwrap();
+                assert_eq!(account.is_cancelled(), scenario == Scenario::RasterLogout);
+                return;
+            }
             if scenario == Scenario::BusyClose {
                 let mut documents = Vec::new();
                 for _ in 0..2 {
@@ -240,6 +288,32 @@ fn check_open_cancellation(scenario: Scenario) {
                 };
                 let ready = open().await.unwrap();
                 assert_eq!(ready.pages, 4);
+                let size = read_cached_pdf_page_size(view.clone(), rid, ready.document, 1)
+                    .await
+                    .unwrap()
+                    .page;
+                let page = read_cached_pdf_page(view.clone(), rid, ready.document, 1)
+                    .await
+                    .unwrap()
+                    .page;
+                assert_eq!((size.width, size.height), (320.0, 110.0));
+                assert_eq!(
+                    (page.size.width, page.size.height),
+                    (size.width, size.height)
+                );
+                assert_eq!(page.text, "𝄞Я\r\nxЯ𝄞");
+                let region = Region {
+                    page_width: 320,
+                    x: 0,
+                    y: 0,
+                    width: 2,
+                    height: 2,
+                };
+                let tile = render_cached_pdf_region(view.clone(), rid, ready.document, 1, region)
+                    .await
+                    .unwrap();
+                assert!(matches!(tauri::ipc::IpcResponse::body(tile).unwrap(),
+                    tauri::ipc::InvokeResponseBody::Raw(bytes) if bytes == [255; 16]));
                 close_cached_pdf(view.clone(), rid, ready.document)
                     .await
                     .unwrap();
@@ -330,6 +404,14 @@ async fn installed_reader_exit_releases_the_open_resource() {
     .unwrap();
     assert!(resource.native.lock().unwrap().is_none());
     assert!(!account.is_cancelled());
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "uses the installed Debian reader"]
+fn installed_close_and_logout_interrupt_raster_delivery() {
+    check_open_cancellation(Scenario::RasterClose);
+    check_open_cancellation(Scenario::RasterLogout);
 }
 
 #[cfg(target_os = "linux")]

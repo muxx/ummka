@@ -21,6 +21,10 @@ export type ThreadAddress = Pick<
 >;
 export type SavedThread = Extract<LocalThreadWindow, { kind: "ready" }>;
 
+export type ThreadOpeningResult =
+  | { result: Awaited<ReturnType<typeof readSavedThread>> }
+  | { error: unknown };
+
 export async function readSavedThread(
   account: Reader,
   address: ThreadAddress,
@@ -28,6 +32,7 @@ export async function readSavedThread(
   replyId: string | undefined,
   lastViewedAt: number | undefined,
   signal: AbortSignal,
+  phase: "prepare" | "open" = "open",
 ) {
   let rechecked = false;
   async function read(
@@ -42,6 +47,7 @@ export async function readSavedThread(
       result.kind !== "unavailable" ||
       result.reason === "deleted" ||
       (savedPlace && result.reason === "reply") ||
+      phase === "prepare" ||
       rechecked ||
       navigator.onLine === false
     )
@@ -240,7 +246,7 @@ export function threadHistoryAccount(
           return;
         if (place.atEnd) {
           if (
-            keepPlace === "openingUnread" &&
+            (keepPlace === "openingUnread" || snapshot.down.kind === "local") &&
             !checkedLatest &&
             snapshot.down.kind !== "end"
           )

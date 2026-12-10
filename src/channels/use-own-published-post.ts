@@ -8,7 +8,10 @@ import {
   useState,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { mergePostChannelMentions } from "../mattermost/channel-post-records.ts";
+import {
+  mergePostChannelMentions,
+  withStoredDiscussion,
+} from "../mattermost/channel-post-records.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { mutationFailure } from "../mattermost/mutation-error.ts";
 import {
@@ -34,9 +37,35 @@ import {
   publishedPostActions,
   samePostContent,
 } from "./own-post-presentation.ts";
+import type { OpenThreadSession } from "./ThreadPane.tsx";
 import type { ComposerMentionSource } from "./use-composer-mention-choices.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
+
+function sameThreadSummary(
+  a: LocalPost["threadSummary"],
+  b: LocalPost["threadSummary"],
+) {
+  if (a === b) return true;
+  if (
+    !a ||
+    !b ||
+    a.replyCount !== b.replyCount ||
+    a.lastReplyAt !== b.lastReplyAt
+  )
+    return false;
+  const previous = a.participantIds;
+  const next = b.participantIds;
+  return (
+    previous === next ||
+    Boolean(
+      previous &&
+        next &&
+        previous.length === next.length &&
+        previous.every((id, i) => id === next[i]),
+    )
+  );
+}
 
 export type PostSurface = "channel" | "thread";
 export type PostOpening = {
@@ -95,6 +124,7 @@ export type PostReading =
     ));
 
 type Settings = {
+  claimSource: () => void;
   route: string;
   connection: WorkspaceConnection;
   files: ComposerFiles | null;
@@ -110,6 +140,8 @@ type Settings = {
   mentions?: (channelId: string) => ComposerMentionSource | undefined;
   sessionIssue: (issue: "session" | "unauthorized") => void;
   onDeleteRoot: (post: LocalPost) => void;
+  channelRoot: (id: string) => LocalPost | undefined;
+  threadReader: () => OpenThreadSession["reader"] | undefined;
   visiblePost: (id: string) => PostOpening | undefined;
   composerField: (surface: PostSurface) => HTMLTextAreaElement | null;
   notify: (notice: "edited" | "removed" | "wait") => void;
@@ -267,10 +299,9 @@ export function useOwnPublishedPost(settings: Settings) {
   function presentSignedPost(original: LocalPost, post: LocalPost) {
     const known = availablePost(original);
     if (!known || post.updateAt < known.updateAt) return known;
-    const latest = {
-      ...post,
-      threadSummary: post.threadSummary ?? known.threadSummary,
-    };
+    const latest = post.threadSummary
+      ? post
+      : withStoredDiscussion(post, known);
     present(post.id, { kind: "post", post: latest });
     return latest;
   }
@@ -323,8 +354,9 @@ export function useOwnPublishedPost(settings: Settings) {
       current.current.notify("wait");
       return false;
     }
-    const post = availablePost(opening.post);
-    if (!post) return false;
+    const known = availablePost(opening.post);
+    if (!known) return false;
+    const post = withStoredDiscussion(known, opening.post);
     const rights = controls(post);
     if (
       checks.current.has(opening.post.id) ||
@@ -333,6 +365,13 @@ export function useOwnPublishedPost(settings: Settings) {
       (kind === "history" && !rights.history)
     )
       return false;
+    // Keep an opened root subscribed between actions, including while its
+    // timeline is still reading the previous SQLite window.
+    if (
+      post !== known ||
+      (post.rootId === null && !observed.current.has(post.id))
+    )
+      present(post.id, { kind: "post", post });
     if (prior) close(prior, false);
     const value: PostForm = {
       ...opening,
@@ -350,6 +389,7 @@ export function useOwnPublishedPost(settings: Settings) {
     focusReturnRequest.current = null;
     countedReplyChanges.current.clear();
     draft.current = post.message;
+    current.current.claimSource();
     show(value);
     if (kind === "history") void readVersions(value);
     return true;
@@ -847,7 +887,7 @@ export function useOwnPublishedPost(settings: Settings) {
       const { kind: _kind, ...saved } = change;
       const post =
         !saved.threadSummary && prior.threadSummary
-          ? { ...saved, threadSummary: prior.threadSummary }
+          ? withStoredDiscussion(saved, prior)
           : saved;
       if (observedPost?.kind === "unavailable") {
         // A signed read begun after our denial is evidence that this post is readable again.
@@ -867,7 +907,7 @@ export function useOwnPublishedPost(settings: Settings) {
       if (
         change.updateAt < prior.updateAt ||
         (sameContent &&
-          post.threadSummary?.replyCount === prior.threadSummary?.replyCount)
+          sameThreadSummary(post.threadSummary, prior.threadSummary))
       )
         continue;
       present(post.id, { kind: "post", post });
@@ -976,6 +1016,35 @@ export function useOwnPublishedPost(settings: Settings) {
   }, [form, settings.server]);
 
   const presented = form?.route === route ? form : null;
+  // A commit may precede the first action, while the timeline still presents
+  // an older window. Reconcile the open action as soon as its source rereads.
+  const rootAction = presented?.post.rootId === null ? presented : null;
+  const channelRoot =
+    rootAction?.surface === "channel"
+      ? settings.channelRoot(rootAction.post.id)
+      : undefined;
+  const threadReader =
+    rootAction?.surface === "thread" ? settings.threadReader() : undefined;
+  const observeSourceRoot = useEffectEvent((row: LocalPost) => {
+    const live = foreground.current;
+    if (live?.post.id !== row.id || row.threadSummaryObservation === undefined)
+      return;
+    const known = availablePost(live.post);
+    if (!known) return;
+    const post = withStoredDiscussion(known, row);
+    if (post !== known) present(post.id, { kind: "post", post });
+  });
+  useLayoutEffect(() => {
+    if (channelRoot) observeSourceRoot(channelRoot);
+    if (!threadReader) return;
+    const reconcile = () => {
+      const row = threadReader.getSnapshot().root;
+      if (row) observeSourceRoot(row);
+    };
+    const stop = threadReader.subscribe(reconcile);
+    reconcile();
+    return stop;
+  }, [channelRoot, threadReader]);
   const editPost =
     presented &&
     (presented.kind === "edit" || presented.fromEdit) &&
@@ -1090,13 +1159,17 @@ export function timelinePostPresentation(
     (form.kind === "edit" || form.fromEdit)
       ? form
       : null;
-  const post: TimelineMessage =
+  const body: TimelineMessage =
     edit?.post ??
     (!stored.outgoing &&
     reading?.kind === "post" &&
     reading.post.updateAt >= stored.updateAt
       ? mergePostChannelMentions(reading.post, reading.post, stored, false)
       : stored);
+  const post: TimelineMessage =
+    !stored.outgoing && !body.outgoing
+      ? withStoredDiscussion(body, stored)
+      : body;
   return { post, reading, edit };
 }
 

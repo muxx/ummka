@@ -10,7 +10,7 @@ import { hasDocumentPicker } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import type { TeamIconVerification } from "../entry/team-icon-verifications.ts";
+import type { TeamIconVerification } from "../entry/team-settings-verifications.ts";
 import { prepareAccountImage } from "../mattermost/account-image-sources.ts";
 import type { VerifiedTeamIcon } from "../mattermost/joined-teams.ts";
 import { revealInForm } from "./reveal-in-form.ts";

@@ -157,10 +157,11 @@ test.each([
   "profiles",
   "prepared return",
   "restored end",
+  "live end",
 ])(
   "restores the current reading place after a delayed %s projection",
   async (stage) => {
-    const atEnd = stage === "restored end";
+    const atEnd = stage === "restored end" || stage === "live end";
     const rows = Array.from({ length: 180 }, (_, i) => ({
       ...reply,
       id: String(i + 1).padStart(26, "p"),
@@ -289,7 +290,7 @@ test.each([
         cursor: rows[119],
       },
       undefined,
-      atEnd ? "openingUnread" : true,
+      stage === "restored end" ? "openingUnread" : true,
     );
     if (stage === "server")
       expect(account.readThreadWindow).not.toHaveBeenCalled();

@@ -27,6 +27,7 @@ type Job = {
   forward?: Cursor;
   olderTurn?: boolean;
   previous?: string;
+  repeatedPendingTail?: boolean;
   verify?: boolean;
   older?: Cursor;
   retryAt: number;
@@ -111,6 +112,7 @@ export function accountThreadHistorySync(
       return false;
     }
     let query: ThreadPageRequest;
+    let pendingTail = false;
     const verifying = job.verify;
     if (verifying) {
       query = { ...address, direction: "up", cursor: job.older };
@@ -129,12 +131,46 @@ export function accountThreadHistorySync(
         position: { kind: refresh ? "latest" : "oldestInLatest" },
       });
       signal.throwIfAborted();
+      // A one-row slice at the start of a complete window cannot describe its
+      // far edge. Check that edge before declaring the whole job complete.
+      let down = snapshot.kind === "ready" ? snapshot.down : undefined;
+      if (
+        !refresh &&
+        !job.forward &&
+        !job.refresh &&
+        snapshot.kind === "ready" &&
+        (snapshot.up.kind === "end" || snapshot.up.kind === "restricted") &&
+        down?.kind === "local"
+      ) {
+        const latest = await read({
+          ...address,
+          limit: 1,
+          position: { kind: "latest" },
+        });
+        signal.throwIfAborted();
+        if (latest.kind === "unavailable") {
+          job.afterFill = undefined;
+          return true;
+        }
+        if (latest.kind === "missing") {
+          job.refresh = true;
+          return false;
+        }
+        down = latest.down;
+      }
       if (snapshot.kind === "unavailable") {
         job.afterFill = undefined;
         return true;
       }
       if (snapshot.kind === "missing") {
         query = { ...address, direction: "up" };
+      } else if (down?.kind === "pendingTail") {
+        pendingTail = true;
+        query = {
+          ...address,
+          direction: "down",
+          cursor: down.cursor ?? undefined,
+        };
       } else if (refresh) {
         const last = snapshot.replies.at(-1);
         if (snapshot.down.kind === "restricted") {
@@ -172,8 +208,11 @@ export function accountThreadHistorySync(
       query.cursor,
       query.fromCreateAt,
     ]);
-    if (token === job.previous)
+    const repeated = token === job.previous;
+    // The first shared page may predate the reply that reopened the tail.
+    if (repeated && (!pendingTail || job.repeatedPendingTail))
       throw Error("Thread synchronization did not advance.");
+    job.repeatedPendingTail = repeated;
     job.previous = token;
     const page = await fetch(query, signal);
     signal.throwIfAborted();

@@ -44,7 +44,7 @@ pub enum Direction {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PageBounds {
-    collapsed: bool,
+    pub(super) collapsed: bool,
     direction: Direction,
     cursor: Option<Cursor>,
     from_create_at: Option<i64>,

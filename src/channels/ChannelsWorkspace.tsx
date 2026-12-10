@@ -29,7 +29,7 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { TeamSwitchDialog } from "../entry/TeamSwitchDialog.tsx";
 import { teamChoiceText } from "../entry/team-choice-text.ts";
-import type { TeamIconVerification } from "../entry/team-icon-verifications.ts";
+import type { TeamSettingsVerifications } from "../entry/team-settings-verifications.ts";
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
@@ -502,11 +502,11 @@ const workingDraftsRoute = "working-drafts";
 
 export function ChannelsWorkspace({
   workspace,
-  iconVerifications,
+  teamVerifications,
   language,
 }: {
   workspace: TeamWorkspace;
-  iconVerifications: Map<string, TeamIconVerification>;
+  teamVerifications: TeamSettingsVerifications;
   language: EntryLanguage;
 }) {
   const { connection, team, userId, serverUrl, policy, online, sessionIssue } =
@@ -647,6 +647,11 @@ export function ChannelsWorkspace({
   }, [accountOverlay, directoryOpen, focusDirectory]);
   const directoryTitle = directoryCopy[language].title;
   const teamName = team.displayName || team.name;
+  const invalidatedInvitationUrls =
+    teamVerifications.invalidatedInvitationLinks.get(team.id);
+  const unverifiedInvitationUrl = teamVerifications.invitationLinks.get(
+    team.id,
+  )?.previous;
   useLayoutEffect(() => {
     if (!directoryOpen && restoreDirectoryFocus.current) {
       restoreDirectoryFocus.current = false;
@@ -769,6 +774,7 @@ export function ChannelsWorkspace({
     renderPage(page);
   }, []);
   function claimVisibleSource() {
+    inbox.cancelPreparation();
     const current = latestPage.current;
     if (typeof current !== "string" && "from" in current && current.choice)
       setPage(current.from);
@@ -1299,6 +1305,7 @@ export function ChannelsWorkspace({
     const root = position?.readingReturn?.threadRoot;
     if (readingInbox && root && !inbox.model) return;
     inboxRoute.current = next;
+    inbox.cancelPreparation();
     if (readingInbox && root) {
       if (inbox.resume(root, readingInbox.list)) {
         inboxMain.current = readingInbox;
@@ -1558,7 +1565,10 @@ export function ChannelsWorkspace({
         );
       },
       release: browser.releaseSearch,
-      cancelOpening: browser.cancelOpening,
+      cancelOpening: () => {
+        inbox.cancelPreparation();
+        browser.cancelOpening();
+      },
       stop: (session) => {
         if (
           browser.source?.model === session ||
@@ -1955,6 +1965,7 @@ export function ChannelsWorkspace({
     // A confirmed channel choice supersedes pending post reads even while
     // SQLite is saving it and the source pane still owns the screen.
     workspace.messages.cancelPending();
+    inbox.cancelPreparation();
     cancelDraftChoice.current?.("pending");
     function leaveSource() {
       dismissDrafts();
@@ -2841,19 +2852,24 @@ export function ChannelsWorkspace({
             data-surface={inbox.visible ? "selected-navigation" : undefined}
             aria-current={inbox.visible ? "page" : undefined}
             onClick={() => {
+              claimVisibleSource();
               if (inbox.visible) {
                 setPage("conversation");
                 return;
               }
-              dismissDrafts();
-              search.dismiss();
-              workspace.messages.clear();
-              collections.close(false);
-              setDirectoryOpen(false);
-              closeThread();
-              rememberInboxChannel();
-              setPage("conversation");
-              if (!inbox.show()) inboxList.current = undefined;
+              if (
+                !inbox.show(() => {
+                  dismissDrafts();
+                  search.dismiss();
+                  workspace.messages.clear();
+                  collections.close(false);
+                  setDirectoryOpen(false);
+                  closeThread();
+                  rememberInboxChannel();
+                  setPage("conversation");
+                })
+              )
+                inboxList.current = undefined;
             }}
           >
             <ThreadMark />
@@ -4465,6 +4481,7 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
     reportFeedback,
+    claimVisibleSource,
     channelVisible && channel?.deleteAt === 0 && !historyDenied
       ? {
           channelId: channel.id,
@@ -4620,6 +4637,7 @@ export function ChannelsWorkspace({
     sessionIssue,
   });
   const ownPublished = useOwnPublishedPost({
+    claimSource: claimVisibleSource,
     route: presentationScope,
     connection,
     userId,
@@ -4664,6 +4682,8 @@ export function ChannelsWorkspace({
     sessionIssue,
     composerField: (surface) =>
       surface === "thread" ? replyField.current : draftField.current,
+    channelRoot: (id) => timeline.page?.posts.find((post) => post.id === id),
+    threadReader: () => eventThread.current?.reader,
     visiblePost(id) {
       const frame = host.current;
       const selector = `article[data-post-id="${CSS.escape(id)}"]`;
@@ -5414,6 +5434,16 @@ export function ChannelsWorkspace({
       ref={host}
       className="workspace-window"
       onFocusCapture={retainResultControl}
+      onClickCapture={(event) => {
+        if (
+          !inbox.visible &&
+          event.target instanceof Element &&
+          event.target.closest(
+            "button, a[href], input, textarea, select, label, summary, [contenteditable=true], [role=button], [role=option]",
+          )
+        )
+          inbox.cancelPreparation();
+      }}
     >
       <ChannelsFrame
         compact={compact}
@@ -6272,9 +6302,7 @@ export function ChannelsWorkspace({
         channelSwitchRequest={
           selected?.id === chosen ? selected.switchRequest : undefined
         }
-        onPendingSourceChange={
-          switchingChannel && mobilePage.choice ? claimVisibleSource : undefined
-        }
+        onSourceRouteChange={claimVisibleSource}
         routePending={
           switchingChannel ||
           Boolean(browser.handoff) ||
@@ -6408,6 +6436,7 @@ export function ChannelsWorkspace({
                   <ThreadPane
                     key={JSON.stringify([
                       connection.rid,
+                      selection ? "inbox" : "channel",
                       panePost.channelId,
                       panePost.id,
                       position?.system ? position.request.requestId : null,
@@ -6449,6 +6478,7 @@ export function ChannelsWorkspace({
                     inboxWindow={
                       selection
                         ? {
+                            localOpening: selection.localOpening,
                             confirmedRoot: selection.confirmedRoot,
                             replyCount: selectionRow?.replyCount,
                             opening: selection.opening,
@@ -6762,6 +6792,7 @@ export function ChannelsWorkspace({
                   : undefined
               }
               onOpenThread={(post) => {
+                inbox.cancelPreparation();
                 channelLink?.stop("paused");
                 position?.system?.showPendingActions();
                 publishedReading?.interrupt();
@@ -7014,8 +7045,18 @@ export function ChannelsWorkspace({
             name: teamName,
             version: team.lastTeamIconUpdate,
             revision: workspace.teamChoice.iconRevision,
-            verifications: iconVerifications,
+            verifications: teamVerifications.icons,
           }}
+          inviteRotation={
+            canInvite && !team.groupConstrained
+              ? {
+                  account: connection,
+                  verifications: teamVerifications.invitationLinks,
+                  invalidatedLinks:
+                    teamVerifications.invalidatedInvitationLinks,
+                }
+              : undefined
+          }
           opener={accountOverlay.opener}
           refresh={workspace.teamChoice.refresh}
           close={() => setAccountOverlay(null)}
@@ -7030,6 +7071,8 @@ export function ChannelsWorkspace({
           language={language}
           allowed={canInvite}
           online={online}
+          invalidatedUrls={invalidatedInvitationUrls}
+          unverifiedUrl={unverifiedInvitationUrl}
           opener={accountOverlay.opener}
           close={() => setAccountOverlay(null)}
           sessionIssue={sessionIssue}
@@ -7046,6 +7089,8 @@ export function ChannelsWorkspace({
           allowed={canAddTeamMember}
           showLink={accountOverlay.showLink}
           linkAllowed={canInvite}
+          invalidatedUrls={invalidatedInvitationUrls}
+          unverifiedUrl={unverifiedInvitationUrl}
           emailAllowed={canInviteByEmail}
           confirmedEmailPolicy={policy.confirmedServerPolicy}
           showMembers={accountOverlay.showMembers}

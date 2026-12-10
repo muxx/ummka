@@ -5,12 +5,12 @@ use super::{
 };
 use crate::history::{
     AccountHistory, HistoryDatabase, HistoryError, PageWrite, PostChange, WindowSource,
-    posts::READ,
-    schema::MIGRATIONS,
-    thread_summary::{LAST_OBSERVATION, ThreadSummary},
+    posts::READ, schema::MIGRATIONS, thread_summary::ThreadSummary,
 };
 use rusqlite::params;
 use std::path::Path;
+
+const LAST_OBSERVATION: &str = "SELECT COALESCE(MAX(observation),0) FROM history_thread_summary";
 
 const URL: &str = "https://history.example.test/summary";
 const ROOT: &str = "rrrrrrrrrrrrrrrrrrrrrrrrrr";
@@ -33,6 +33,244 @@ fn root_page(version: i64, reply_count: i64) -> crate::history::ChannelHistoryPa
         },
     }));
     result
+}
+
+#[test]
+fn collapsed_thread_page_updates_the_channel_summary_after_reopen() -> Result<(), HistoryError> {
+    for thread_first in [true, false] {
+        for counts in [(5, 6, 7), (7, 6, 7), (8, 7, 6)] {
+            check_thread_summary_order(thread_first, counts)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_thread_summary_order(
+    thread_first: bool,
+    (initial, channel, latest): (i64, i64, i64),
+) -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    apply(&mut store, &root_page(30, initial))?;
+    let channel_load = store.begin_channel_load(CHANNEL)?;
+    let thread_load = store.begin_channel_load(CHANNEL)?;
+    let mut thread = root_page(30, latest);
+    thread.order.clear();
+    thread.collapsed_threads = false;
+    thread.source = WindowSource::Thread {
+        root_id: ROOT.into(),
+        page: Some(
+            serde_json::from_value(serde_json::json!({
+                "collapsed": true, "direction": "up", "limit": 1,
+                "next": {"id": OTHER, "createAt": 4}
+            }))
+            .unwrap(),
+        ),
+    };
+    let mut response = page(WindowSource::Latest, &[(OTHER, 4)]);
+    let PostChange::Save(reply) = &mut response.changes[0] else {
+        unreachable!()
+    };
+    reply.root_id = Some(ROOT.into());
+    thread.changes.extend(response.changes);
+    let channel_page = root_page(30, channel);
+    if thread_first {
+        store.apply_channel_window(thread_load, &thread)?;
+        let receipt = store.commit_channel_window(channel_load, &channel_page)?;
+        assert_eq!(
+            receipt.thread_summary_snapshots[ROOT]
+                .thread_summary
+                .as_ref()
+                .unwrap()
+                .reply_count,
+            latest
+        );
+    } else {
+        store.apply_channel_window(channel_load, &channel_page)?;
+        store.apply_channel_window(thread_load, &thread)?;
+    }
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let saved = store.read_latest_window(CHANNEL, true, 10)?.unwrap();
+    assert_eq!(saved.posts.len(), 1);
+    assert_eq!(
+        saved.posts[0].thread_summary.as_ref().unwrap().reply_count,
+        latest
+    );
+    Ok(())
+}
+
+#[test]
+fn same_count_point_allows_only_the_newest_full_metadata() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+    let full = |count, time| {
+        let mut page = root_page(30, count);
+        let PostChange::Save(root) = &mut page.changes[0] else {
+            unreachable!()
+        };
+        root.post_type = "system_displayname_change".into();
+        root.thread_summary.as_mut().unwrap().last_reply_at = time;
+        page
+    };
+    apply(&mut store, &full(7, 10))?;
+    let stale_count = store.begin_channel_load(CHANNEL)?;
+    let older = store.begin_channel_load(CHANNEL)?;
+    let current = store.begin_channel_load(CHANNEL)?;
+    let point = store.begin_cached_post_observation(ROOT.into())?;
+    store.observe_cached_post(
+        point,
+        serde_json::from_value(serde_json::json!({
+            "channelId":CHANNEL,"createAt":1,"updateAt":30,"eventReplyCount":7
+        }))
+        .unwrap(),
+    )?;
+    store.commit_channel_window(current, &full(7, 13))?;
+    for (ticket, page) in [(older, full(7, 12)), (stale_count, full(6, 11))] {
+        let receipt = store.commit_channel_window(ticket, &page)?;
+        let snapshot = &receipt.thread_summary_snapshots[ROOT];
+        let saved = store.read_post(ROOT)?.unwrap();
+        assert_eq!(
+            saved.thread_summary_observation.as_ref(),
+            Some(&snapshot.thread_summary_observation)
+        );
+        let summary = snapshot.thread_summary.as_ref().unwrap();
+        assert_eq!((summary.reply_count, summary.last_reply_at), (7, 13));
+    }
+    Ok(())
+}
+
+#[test]
+fn count_only_uses_metadata_from_the_latest_full_request_in_every_completion_order()
+-> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = AccountHistory::open(dir.path(), &owner)?;
+        let full = |count, time, user: &str| {
+            let mut page = root_page(30, count);
+            let PostChange::Save(root) = &mut page.changes[0] else {
+                unreachable!()
+            };
+            root.post_type = "system_displayname_change".into();
+            let summary = root.thread_summary.as_mut().unwrap();
+            summary.last_reply_at = time;
+            summary.participant_ids = Some(vec![user.into()]);
+            page
+        };
+        apply(&mut store, &full(5, 50, ALICE))?;
+        let mut tickets = [
+            Some(store.begin_channel_load(CHANNEL)?),
+            Some(store.begin_channel_load(CHANNEL)?),
+        ];
+        let mut point = Some(store.begin_cached_post_observation(ROOT.into())?);
+        for step in order {
+            if step == 2 {
+                store.observe_cached_post(
+                    point.take().unwrap(),
+                    serde_json::from_value(serde_json::json!({
+                        "channelId":CHANNEL,"createAt":1,"updateAt":30,"eventReplyCount":7
+                    }))
+                    .unwrap(),
+                )?;
+            } else {
+                let page = if step == 0 {
+                    full(7, 70, ALICE)
+                } else {
+                    full(6, 80, BOB)
+                };
+                store.commit_channel_window(tickets[step].take().unwrap(), &page)?;
+            }
+        }
+        drop(store);
+        let mut store = AccountHistory::open(dir.path(), &owner)?;
+        let summary = store.read_post(ROOT)?.unwrap().thread_summary.unwrap();
+        assert_eq!(
+            (
+                summary.reply_count,
+                summary.last_reply_at,
+                summary.participant_ids
+            ),
+            (7, 0, None),
+            "{order:?}"
+        );
+        apply(&mut store, &full(7, 90, BOB))?;
+        let summary = store.read_post(ROOT)?.unwrap().thread_summary.unwrap();
+        assert_eq!(
+            (
+                summary.reply_count,
+                summary.last_reply_at,
+                summary.participant_ids
+            ),
+            (7, 90, Some(vec![BOB.into()]))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn populated_summary_survives_dispatch_migration_and_older_client() -> Result<(), HistoryError> {
+    use crate::history::schema::Migration;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let prior = &MIGRATIONS[..94];
+    let mut old = HistoryDatabase::open_with(dir.path(), URL, prior)?;
+    let handle = old.restore(&owner)?;
+    old.write(&handle, |tx| {
+        tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned) VALUES(?1,?2,?3,1,1,0,'','prior','',0)",params![ROOT,CHANNEL,ALICE])?;
+        tx.execute("INSERT INTO history_thread_summary(post_id,root_version,reply_count,last_reply_at,participant_ids) VALUES(?1,1,5,10,?2)",params![ROOT,serde_json::json!([ALICE]).to_string()])
+    })?;
+    drop(old);
+    let mut broken = prior
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    broken.push(Migration {
+        statements: MIGRATIONS[94].statements,
+        objects: prior[93].objects,
+    });
+    assert!(HistoryDatabase::open_with(dir.path(), URL, &broken).is_err());
+    drop(HistoryDatabase::open_with(dir.path(), URL, prior)?);
+    let mut fresh = AccountHistory::open(dir.path(), &owner)?;
+    let summary = fresh.read_post(ROOT)?.unwrap().thread_summary.unwrap();
+    assert_eq!(summary.reply_count, 5);
+    assert_eq!(summary.last_reply_at, 10);
+    assert_eq!(summary.participant_ids, Some(vec![ALICE.to_string()]));
+    assert_eq!(
+        fresh.read(|tx| tx.query_row(
+            "SELECT dispatch FROM history_thread_summary WHERE post_id=?1",
+            [ROOT],
+            |r| r.get::<_, i64>(0)
+        ))?,
+        0
+    );
+    apply(&mut fresh, &root_page(1, 6))?;
+    drop(fresh);
+    assert_eq!(
+        HistoryDatabase::open_with(dir.path(), URL, prior).err(),
+        Some(HistoryError::UnsupportedSchema)
+    );
+    assert_eq!(
+        AccountHistory::open(dir.path(), &owner)?
+            .read_post(ROOT)?
+            .unwrap()
+            .thread_summary
+            .unwrap()
+            .reply_count,
+        6
+    );
+    Ok(())
 }
 
 #[test]
@@ -91,6 +329,11 @@ fn check_removed_event_reply(
     };
     root.post_type = "system_displayname_change".into();
     apply(&mut store, &initial)?;
+    let previous_revision = store
+        .read_post(ROOT)?
+        .unwrap()
+        .thread_summary_observation
+        .unwrap();
     let reply = page(WindowSource::Latest, &[(OTHER, 2)]);
     let mut reply = reply.changes;
     let PostChange::Save(post) = &mut reply[0] else {
@@ -142,6 +385,15 @@ fn check_removed_event_reply(
     assert!(store.read_post(OTHER)?.is_none());
     let saved = store.read_post(ROOT)?.unwrap();
     assert!(saved.thread_summary.is_none());
+    assert!(
+        saved
+            .thread_summary_observation
+            .as_ref()
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+            > previous_revision.parse::<i64>().unwrap()
+    );
     assert_eq!(saved.has_saved_event_reply, remaining.then_some(true));
     if remaining {
         let held = store.begin_cached_post_observation("eeeeeeeeeeeeeeeeeeeeeeeeee".into())?;

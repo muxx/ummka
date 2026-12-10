@@ -10,6 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { hasDocumentPicker, isMobile } from "../build-platform.ts";
 import type { TeamIconEditorAccount } from "./TeamIconEditor.tsx";
+import type { TeamInviteRotationAccount } from "./TeamInviteRotation.tsx";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./workspace-dom.test-utils.ts";
@@ -18,7 +19,15 @@ const teamId = "t".repeat(26);
 const original = { displayName: "Winter", description: "Current description" };
 afterEach(cleanup);
 
-function show(icon?: TeamIconEditorAccount, version?: number) {
+function show({
+  icon,
+  version,
+  inviteRotation,
+}: {
+  icon?: TeamIconEditorAccount;
+  version?: number;
+  inviteRotation?: TeamInviteRotationAccount;
+} = {}) {
   const account = {
     readTeamProfile: vi.fn<WorkspaceConnection["readTeamProfile"]>(),
     patchTeamProfile: vi.fn<WorkspaceConnection["patchTeamProfile"]>(),
@@ -27,6 +36,8 @@ function show(icon?: TeamIconEditorAccount, version?: number) {
     .fn<(signal: AbortSignal) => Promise<boolean>>()
     .mockResolvedValue(true);
   const verifications = new Map();
+  const invitationVerifications = new Map();
+  const invalidatedLinks = new Map();
   render(<button type="button">Team menu</button>);
   const opener = screen.getByRole<HTMLButtonElement>("button", {
     name: "Team menu",
@@ -52,6 +63,13 @@ function show(icon?: TeamIconEditorAccount, version?: number) {
               verifications,
             }
           }
+          inviteRotation={
+            inviteRotation && {
+              account: inviteRotation,
+              verifications: invitationVerifications,
+              invalidatedLinks,
+            }
+          }
           opener={opener}
           refresh={refresh}
           close={() => view.unmount()}
@@ -67,6 +85,227 @@ function show(icon?: TeamIconEditorAccount, version?: number) {
   };
 }
 
+test.each([false, true])(
+  "verifies a lost invite rotation without another write (reopen: %s)",
+  async (reopen) => {
+    const before =
+      "https://chat.example.test/install/signup_user_complete/?id=" +
+      "i".repeat(26);
+    const after =
+      "https://chat.example.test/install/signup_user_complete/?id=" +
+      "j".repeat(26);
+    const invite = {
+      readTeamInviteLink: vi
+        .fn<WorkspaceConnection["readTeamInviteLink"]>()
+        .mockResolvedValueOnce(before)
+        .mockResolvedValueOnce(after),
+      regenerateTeamInviteLink: vi
+        .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+        .mockResolvedValue({ kind: "unconfirmed" }),
+    };
+    const { account, open, refresh } = show({ inviteRotation: invite });
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    const region = within(
+      dialog.getByRole("region", { name: "Invitation link" }),
+    );
+    await region.findByText(before);
+    fireEvent.change(name, { target: { value: "Snow" } });
+    const rotate = region.getByRole("button", { name: "Regenerate link" });
+    fireEvent.click(rotate);
+    const confirmation = within(
+      screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+    );
+    const cancel = confirmation.getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    expect(document.activeElement).toBe(rotate);
+    expect(invite.regenerateTeamInviteLink).not.toHaveBeenCalled();
+    fireEvent.click(rotate);
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+      ).getByRole("button", { name: "Regenerate" }),
+    );
+    const check = await region.findByRole("button", { name: "Check" });
+    expect(check).toBe(rotate);
+    expect(document.activeElement).toBe(check);
+    expect(region.queryByText(before)).toBeNull();
+    let verifying = region;
+    if (reopen) {
+      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+      const reopened = open();
+      await reopened.findByRole("button", { name: "Save" });
+      verifying = within(
+        reopened.getByRole("region", { name: "Invitation link" }),
+      );
+      expect(invite.readTeamInviteLink).toHaveBeenCalledOnce();
+      expect(verifying.queryByText(before)).toBeNull();
+    }
+    const action = await verifying.findByRole("button", { name: "Check" });
+    fireEvent.click(action);
+    await verifying.findByText(after);
+    expect(document.activeElement).toBe(action);
+    if (!reopen) expect(name.value).toBe("Snow");
+    expect(invite.regenerateTeamInviteLink).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      expect.any(AbortSignal),
+    );
+    expect(invite.readTeamInviteLink).toHaveBeenCalledTimes(2);
+    expect(account.patchTeamProfile).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  { outcome: "read failed", message: "Couldn’t check the invitation link." },
+  {
+    outcome: "no visible code",
+    message: "Couldn’t check the invitation link.",
+  },
+  {
+    outcome: "pre-write link",
+    message: "Mattermost returned the previous link. Check the link again.",
+  },
+  {
+    outcome: "read forbidden",
+    message: "You don’t have permission to change this team’s invitation link.",
+  },
+])(
+  "keeps Check after an uncertain rotation and an unsuccessful read ($outcome)",
+  async ({ outcome, message }) => {
+    const before = `https://chat.example.test/signup_user_complete/?id=${"a".repeat(26)}`;
+    const after = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;
+    const readTeamInviteLink = vi
+      .fn<WorkspaceConnection["readTeamInviteLink"]>()
+      .mockResolvedValueOnce(before);
+    if (outcome === "read forbidden") {
+      readTeamInviteLink.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    } else if (outcome === "read failed") {
+      readTeamInviteLink.mockRejectedValueOnce(new Error("Offline"));
+    } else if (outcome === "pre-write link") {
+      readTeamInviteLink.mockResolvedValueOnce(before);
+    } else readTeamInviteLink.mockResolvedValueOnce(null);
+    readTeamInviteLink.mockResolvedValueOnce(after);
+    const regenerateTeamInviteLink = vi
+      .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+      .mockResolvedValue({ kind: "unconfirmed" });
+    const { account, open } = show({
+      inviteRotation: { readTeamInviteLink, regenerateTeamInviteLink },
+    });
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    const invitation = within(
+      dialog.getByRole("region", { name: "Invitation link" }),
+    );
+    await invitation.findByText(before);
+    fireEvent.change(name, { target: { value: "Snow" } });
+    fireEvent.click(
+      invitation.getByRole("button", { name: "Regenerate link" }),
+    );
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+      ).getByRole("button", { name: "Regenerate" }),
+    );
+    await invitation.findByText(
+      "No reply. Check whether the invitation link changed.",
+    );
+    const check = invitation.getByRole("button", { name: "Check" });
+    fireEvent.click(check);
+    await invitation.findByText(message);
+    expect(invitation.queryByText(before)).toBeNull();
+    expect(
+      invitation.queryByRole("button", { name: "Regenerate link" }),
+    ).toBeNull();
+    fireEvent.click(invitation.getByRole("button", { name: "Check" }));
+    await invitation.findByText(after);
+    expect(name.value).toBe("Snow");
+    expect(regenerateTeamInviteLink).toHaveBeenCalledOnce();
+    expect(readTeamInviteLink).toHaveBeenCalledTimes(3);
+  },
+);
+
+test("reveals the invitation result while keeping Check visible in a short dialog", async () => {
+  const before = `https://chat.example.test/signup_user_complete/?id=${"a".repeat(26)}`;
+  const readTeamInviteLink = vi
+    .fn<WorkspaceConnection["readTeamInviteLink"]>()
+    .mockResolvedValue(before);
+  const regenerateTeamInviteLink = vi
+    .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+    .mockResolvedValue({ kind: "unconfirmed" });
+  const { account, open } = show({
+    inviteRotation: { readTeamInviteLink, regenerateTeamInviteLink },
+  });
+  account.readTeamProfile.mockResolvedValue(original);
+  const invitation = within(
+    open().getByRole("region", { name: "Invitation link" }),
+  );
+  await invitation.findByText(before);
+  const rotate = invitation.getByRole("button", { name: "Regenerate link" });
+  const feedback = invitation.getByRole("status");
+  const fields = rotate.closest<HTMLElement>(".create-channel-fields");
+  if (!fields) throw new Error("Missing team profile scroll area");
+  fields.getBoundingClientRect = () => new DOMRect(0, 70, 500, 94);
+  rotate.getBoundingClientRect = () =>
+    new DOMRect(0, 118 - fields.scrollTop, 60, 30);
+  feedback.getBoundingClientRect = () =>
+    new DOMRect(0, 180 - fields.scrollTop, 400, 27);
+  fireEvent.click(rotate);
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+    ).getByRole("button", { name: "Regenerate" }),
+  );
+  await invitation.findByText(
+    "No reply. Check whether the invitation link changed.",
+  );
+  const check = invitation.getByRole("button", { name: "Check" });
+  expect(document.activeElement).toBe(check);
+  expect(check.getBoundingClientRect().top).toBeGreaterThanOrEqual(70);
+  expect(feedback.getBoundingClientRect().bottom).toBeLessThanOrEqual(164);
+});
+
+test("displays the confirmed invitation without reading a lagging replica", async () => {
+  const before = `https://chat.example.test/signup_user_complete/?id=${"a".repeat(26)}`;
+  const stale = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;
+  const after = `https://chat.example.test/signup_user_complete/?id=${"c".repeat(26)}`;
+  const readTeamInviteLink = vi
+    .fn<WorkspaceConnection["readTeamInviteLink"]>()
+    .mockResolvedValueOnce(before)
+    .mockResolvedValue(stale);
+  const regenerateTeamInviteLink = vi
+    .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+    .mockResolvedValue({ kind: "applied", url: after });
+  const { account, open } = show({
+    inviteRotation: { readTeamInviteLink, regenerateTeamInviteLink },
+  });
+  account.readTeamProfile.mockResolvedValue(original);
+  const invitation = within(
+    open().getByRole("region", { name: "Invitation link" }),
+  );
+  await invitation.findByText(before);
+  fireEvent.click(invitation.getByRole("button", { name: "Regenerate link" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+    ).getByRole("button", { name: "Regenerate" }),
+  );
+  await invitation.findByText(after);
+  expect(invitation.queryByText(stale)).toBeNull();
+  expect(invitation.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(readTeamInviteLink).toHaveBeenCalledOnce();
+  expect(regenerateTeamInviteLink).toHaveBeenCalledOnce();
+});
+
 test.skipIf(!hasDocumentPicker)(
   "checks an unconfirmed icon upload without deleting the unsaved team name or sending again",
   async () => {
@@ -81,7 +320,7 @@ test.skipIf(!hasDocumentPicker)(
         .mockResolvedValue({ kind: "unconfirmed" }),
       removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
     };
-    const { account, open, refresh } = show(icon);
+    const { account, open, refresh } = show({ icon });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
     const name = dialog.getByRole<HTMLInputElement>("textbox", {
@@ -146,7 +385,7 @@ test.skipIf(!hasDocumentPicker)(
       removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
     };
     try {
-      const { account, open, refresh } = show(icon);
+      const { account, open, refresh } = show({ icon });
       account.readTeamProfile.mockResolvedValue(original);
       const dialog = open();
       await dialog.findByRole("button", { name: "Save" });
@@ -199,7 +438,7 @@ test.skipIf(!hasDocumentPicker)(
         ),
       removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
     };
-    const { account, open, refresh } = show(icon);
+    const { account, open, refresh } = show({ icon });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
     await dialog.findByRole("button", { name: "Save" });
@@ -244,7 +483,7 @@ test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
         .mockResolvedValue({ kind: "unconfirmed" }),
       removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
     };
-    const { account, open } = show(icon);
+    const { account, open } = show({ icon });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
     await dialog.findByRole("button", { name: "Save" });
@@ -283,7 +522,7 @@ test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
         .mockResolvedValue({ kind: "unconfirmed" }),
       removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
     };
-    const { account, open } = show(icon);
+    const { account, open } = show({ icon });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
     const save = await dialog.findByRole("button", { name: "Save" });
@@ -375,7 +614,7 @@ test("a held key cannot repeat a refused icon removal", async () => {
         refusal: { status: 403, code: "fixture.forbidden", message: "Refused" },
       }),
   };
-  const { account, open } = show(icon, 1577934245000);
+  const { account, open } = show({ icon, version: 1577934245000 });
   account.readTeamProfile.mockResolvedValue(original);
   const dialog = open();
   const remove = await dialog.findByRole<HTMLButtonElement>("button", {

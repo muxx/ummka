@@ -1,9 +1,10 @@
-import { fireEvent, within } from "@testing-library/dom";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import {
   AttachmentWindow,
+  PublishedAttachments,
   useAttachmentWindow,
 } from "../../src/channels/PublishedAttachments.tsx";
 
@@ -12,7 +13,8 @@ const channelId = "c".repeat(26),
 const name = "longfilename".repeat(32) + ".md";
 const context = "UnbrokenChannelName".repeat(32);
 const connection = {
-  canDecodeAttachments: true,
+  canDecodeImages: true,
+  canReadPdf: true,
   async readMessageDocument(_post: string | null, file: string) {
     return file === fileId
       ? "---\nstate: ready\n---\n# Sample document"
@@ -86,7 +88,114 @@ function Fixture() {
     </AttachmentWindow>
   );
 }
+function SavedPhoto({
+  account,
+}: {
+  account: Parameters<typeof useAttachmentWindow>[0]["connection"];
+}) {
+  const attachment = useAttachmentWindow(
+    {
+      connection: account,
+      online: true,
+      sessionIssue() {
+        throw Error("Lost fixture session");
+      },
+    },
+    channelId,
+    context,
+  );
+  return (
+    <AttachmentWindow value={attachment}>
+      <PublishedAttachments
+        post={{
+          id: "p".repeat(26),
+          userId: "u".repeat(26),
+          rootId: null,
+          channelId,
+          createAt: 1,
+          updateAt: 1,
+          editAt: 0,
+          type: "",
+          message: "",
+          messageSource: null,
+          hashtags: "",
+          isPinned: false,
+          attachments: {
+            fileIds: [fileId],
+            files: [
+              {
+                id: fileId,
+                name: "Portrait.png",
+                width: 1122,
+                height: 1402,
+                hasPreviewImage: true,
+              },
+            ],
+          },
+        }}
+        authorName="Ada"
+        language="en"
+      />
+      <p>Next message</p>
+    </AttachmentWindow>
+  );
+}
+
+// The timeline must reserve the slot from SQLite metadata before image bytes arrive.
+async function checkSavedPhotoLayout() {
+  const host = document.createElement("div");
+  host.style.width = "320px";
+  document.body.append(host);
+  const root = createRoot(host);
+  const controller = new AbortController();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const canvas = document.createElement("canvas");
+  canvas.width = 8;
+  canvas.height = 10;
+  const url = canvas.toDataURL();
+  const account = {
+    ...connection,
+    lifetime: controller.signal,
+    imageSources: {
+      peek: () => undefined,
+      async acquire() {
+        await gate;
+        return { url, result: async () => null };
+      },
+    },
+  };
+  try {
+    flushSync(() => root.render(<SavedPhoto account={account} />));
+    const box = host.querySelector<HTMLElement>(".media-photo");
+    if (!box || box.querySelector("img"))
+      throw Error("Expected an unpainted photo slot");
+    const next = within(host).getByText("Next message");
+    const top = next.getBoundingClientRect().top;
+    const rect = box.getBoundingClientRect();
+    if (
+      rect.height < 100 ||
+      Math.abs(rect.width / rect.height - 1122 / 1402) > 0.02
+    )
+      throw Error("Saved photo dimensions did not reserve the portrait");
+    release();
+    await waitFor(() => {
+      if (!box.querySelector("img")?.naturalWidth)
+        throw Error("Photo did not decode");
+    });
+    if (Math.abs(next.getBoundingClientRect().top - top) > 1)
+      throw Error("Decoding a photo moved the next message");
+  } finally {
+    release();
+    controller.abort();
+    root.unmount();
+    host.remove();
+  }
+}
 export async function checkAttachmentWidth() {
+  await checkSavedPhotoLayout();
   const host = document.createElement("div");
   host.style.width = "320px";
   host.style.height = "260px";

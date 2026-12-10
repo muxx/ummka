@@ -2,9 +2,16 @@ import assert from "node:assert/strict";
 import { readTeamInviteLink } from "../../../src/mattermost/team-invite-link.ts";
 import {
   type Configuration,
+  type PatchTeamRequest,
   ResponseError,
   TeamsApi,
 } from "../../../vendor/mattermost/index.js";
+
+function permissionRefused(error: unknown) {
+  if (!(error instanceof ResponseError)) return false;
+  void error.response.body?.cancel().catch(() => {});
+  return error.response.status === 403;
+}
 
 export async function checkTeamInviteLink(
   admin: Configuration,
@@ -14,6 +21,7 @@ export async function checkTeamInviteLink(
   adminToken: string,
   version: string,
 ) {
+  const teams = new TeamsApi(admin);
   const memberTeams = new TeamsApi(member);
   const headers = {
     Authorization: `Bearer ${adminToken}`,
@@ -25,8 +33,9 @@ export async function checkTeamInviteLink(
   const team = (await raw.json()) as { id: string; invite_id?: string };
   assert.equal(team.id, teamId);
   assert.ok(team.invite_id, "The administrator has no team invite code");
-  const signed = await new TeamsApi(admin).getTeam({ teamId });
+  const signed = await teams.getTeam({ teamId });
   assert.equal(signed.id, teamId);
+  assert.equal(signed.type, "I");
   assert.ok(
     signed.inviteId === team.invite_id,
     "The SDK changed the invite code",
@@ -94,26 +103,62 @@ export async function checkTeamInviteLink(
       await setPermissions([...ordinary, grant]);
       await assert.rejects(
         memberTeams.regenerateTeamInviteId({ teamId }),
-        (error) => {
-          if (!(error instanceof ResponseError)) return false;
-          void error.response.body?.cancel().catch(() => {});
-          return error.response.status === 403;
-        },
+        permissionRefused,
         `A member with only ${grant} could regenerate the invite code`,
+      );
+    }
+    await teams.patchTeam({
+      teamId,
+      patchTeamRequest: {
+        allowOpenInvite: true,
+        allowedDomains: "example.test",
+      },
+    });
+    await setPermissions([...ordinary, "manage_team"]);
+    for (const patchTeamRequest of [
+      { allowOpenInvite: false },
+      { allowedDomains: "" },
+    ] satisfies PatchTeamRequest[]) {
+      await assert.rejects(
+        memberTeams.patchTeam({ teamId, patchTeamRequest }),
+        permissionRefused,
+        "A member without invite_user could save team access",
       );
     }
     await setPermissions([...ordinary, "manage_team", "invite_user"]);
     const before = await memberTeams.getTeam({ teamId });
+    assert.equal(before.type, signed.type);
+    assert.equal(before.allowOpenInvite, true);
+    assert.equal(before.allowedDomains, "example.test");
     assert.ok(
       before.inviteId === team.invite_id,
       "A refused write changed the invite code",
+    );
+    const savedAccess = await memberTeams.patchTeam({
+      teamId,
+      patchTeamRequest: { allowOpenInvite: false, allowedDomains: "" },
+    });
+    const confirmedAccess = await memberTeams.getTeam({ teamId });
+    for (const access of [savedAccess, confirmedAccess]) {
+      assert.equal(access.id, teamId);
+      assert.equal(access.type, signed.type);
+      assert.equal(access.allowOpenInvite, false);
+      assert.equal(access.allowedDomains, "");
+    }
+    assert.ok(
+      savedAccess.inviteId && savedAccess.inviteId !== before.inviteId,
+      "Saving both fields with the required permissions did not rotate the code",
+    );
+    assert.ok(
+      savedAccess.inviteId === confirmedAccess.inviteId,
+      "The combined write did not persist the new invite code",
     );
     const updated = await memberTeams.regenerateTeamInviteId({ teamId });
     const confirmed = await memberTeams.getTeam({ teamId });
     assert.equal(updated.id, teamId);
     assert.equal(confirmed.id, teamId);
     assert.ok(
-      confirmed.inviteId && confirmed.inviteId !== before.inviteId,
+      confirmed.inviteId && confirmed.inviteId !== savedAccess.inviteId,
       "The signed write did not regenerate the invite code",
     );
     assert.ok(
@@ -124,14 +169,65 @@ export async function checkTeamInviteLink(
     await setPermissions(permissions);
   }
 
+  const current = await teams.getTeam({ teamId });
+  assert.equal(current.allowOpenInvite, false);
+  async function patchAccess(fields: PatchTeamRequest) {
+    const saved = await teams.patchTeam({ teamId, patchTeamRequest: fields });
+    const confirmed = await teams.getTeam({ teamId });
+    assert.equal(saved.type, signed.type);
+    assert.equal(confirmed.type, signed.type);
+    return confirmed;
+  }
+  try {
+    const domains = await patchAccess({ allowedDomains: "example.test" });
+    assert.equal(domains.allowedDomains, "example.test");
+    assert.equal(domains.allowOpenInvite, current.allowOpenInvite);
+    assert.ok(
+      domains.inviteId === current.inviteId,
+      "A domain-only patch changed the invite code",
+    );
+    const open = await patchAccess({ allowOpenInvite: true });
+    assert.equal(open.allowOpenInvite, true);
+    assert.equal(open.allowedDomains, domains.allowedDomains);
+    assert.ok(
+      open.inviteId === domains.inviteId,
+      "Opening the team changed the invite code",
+    );
+    const closed = await patchAccess({ allowOpenInvite: false });
+    assert.equal(closed.allowOpenInvite, false);
+    assert.equal(closed.allowedDomains, open.allowedDomains);
+    assert.ok(
+      closed.inviteId && closed.inviteId !== open.inviteId,
+      "Closing the team kept the previous invite code",
+    );
+    const repeated = await patchAccess({ allowOpenInvite: false });
+    assert.equal(repeated.allowOpenInvite, false);
+    assert.equal(repeated.allowedDomains, closed.allowedDomains);
+    assert.ok(
+      repeated.inviteId && repeated.inviteId !== closed.inviteId,
+      "Resaving closed access kept the previous invite code",
+    );
+    const cleared = await patchAccess({ allowedDomains: "" });
+    assert.equal(cleared.allowedDomains, "");
+    assert.equal(cleared.allowOpenInvite, repeated.allowOpenInvite);
+    assert.ok(
+      cleared.inviteId === repeated.inviteId,
+      "Clearing domains changed the invite code",
+    );
+    console.log(
+      `Mattermost ${version} verified domain-only writes preserve invite codes and each explicit false rotates the link without changing the team type.`,
+    );
+  } finally {
+    await patchAccess({ allowedDomains: current.allowedDomains ?? "" });
+  }
+
   const anonymous = await fetch(path);
   assert.equal(anonymous.status, 401);
   await anonymous.body?.cancel();
-  await assert.rejects(new TeamsApi(outsider).getTeam({ teamId }), (error) => {
-    if (!(error instanceof ResponseError)) return false;
-    void error.response.body?.cancel().catch(() => {});
-    return error.response.status === 403;
-  });
+  await assert.rejects(
+    new TeamsApi(outsider).getTeam({ teamId }),
+    permissionRefused,
+  );
   console.log(
     `Mattermost ${version} verified team invite-code reads and rotation under signed team grants.`,
   );

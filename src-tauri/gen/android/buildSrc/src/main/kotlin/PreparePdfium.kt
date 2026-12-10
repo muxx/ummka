@@ -49,7 +49,7 @@ abstract class PreparePdfium : DefaultTask() {
             directory.resolve("release.properties").inputStream().use { load(it) }
         }
         val documents = lock.stringPropertyNames().filter { it == "LICENSE" || it.startsWith("licenses/") }.toSet()
-        val includes = setOf("include/fpdfview.h", "include/fpdf_text.h")
+        val includes = setOf("include/fpdfview.h", "include/fpdf_text.h", "include/fpdf_searchex.h")
         val selected = abis.get()
         require(selected.isNotEmpty() && selected.size == selected.toSet().size)
         val inputs = packages.files.associateBy { it.name }

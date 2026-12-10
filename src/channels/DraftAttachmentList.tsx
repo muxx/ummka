@@ -180,7 +180,7 @@ function AttachmentTile({
     pane?.canOpenFile(descriptor) &&
     (!local || !!pane.connection.openDraftPreview);
   const imagePreview =
-    image && imageAccount && (!pane || pane.connection.canDecodeAttachments);
+    image && imageAccount && (!pane || pane.connection.canDecodeImages);
   const content = (
     <>
       {imagePreview ? (

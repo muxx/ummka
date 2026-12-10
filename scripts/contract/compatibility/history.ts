@@ -684,6 +684,17 @@ for (const post of [root, reply]) {
   assert.equal(thread.firstInaccessiblePostTime, 0);
   assert.equal(thread.hasNext, false);
 }
+const partialThread = await readThreadPage(memberPosts, {
+  channelId,
+  rootId: root.id,
+  collapsedThreads: true,
+  direction: "up",
+  perPage: 1,
+});
+assert.equal(partialThread.kind, "page");
+assert.equal(partialThread.replies.length, 1);
+assert.equal(partialThread.root.replyCount, 2);
+assert.equal(partialThread.root.lastReplyAt, lastReply.create_at);
 const firstPage = await memberPosts.getPostThread({
   postId: root.id,
   perPage: 1,

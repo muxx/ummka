@@ -165,13 +165,14 @@ import {
   type PostEventWrite,
 } from "./channel-post-event-history.ts";
 import {
-  attachChannelMentionSnapshot,
+  attachCommittedPostFields,
   type ChannelMentionSnapshots,
   type ChannelPostChange as CommittedPostChange,
   channelPostChange,
   type PostAcknowledgements,
   type StoredChannelMentions,
   type StoredPostReminder,
+  type ThreadSummarySnapshots,
 } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
@@ -337,6 +338,11 @@ import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
+import {
+  patchTeamAccess,
+  readTeamAccess,
+  type TeamAccessDraft,
+} from "./team-access.ts";
 import { inviteTeamEmails, inviteTeamGuests } from "./team-email-invite.ts";
 import {
   chooseTeamIcon,
@@ -1308,6 +1314,7 @@ export async function openAccountRestConnection(
             reactionUpdates?: ChannelReactionUpdates;
             withheld?: string[];
             channelMentionSnapshots?: ChannelMentionSnapshots;
+            threadSummarySnapshots?: ThreadSummarySnapshots;
           }
       >("store_channel_history_page", {
         rid,
@@ -1320,6 +1327,7 @@ export async function openAccountRestConnection(
         reactionUpdates?: ChannelReactionUpdates;
         withheld?: string[];
         channelMentionSnapshots?: ChannelMentionSnapshots;
+        threadSummarySnapshots?: ThreadSummarySnapshots;
       };
     },
     cancel: async (load: number) => {
@@ -2210,6 +2218,7 @@ export async function openAccountRestConnection(
         if (page.kind === "page") {
           changes = [page.root, ...page.replies].map((post) =>
             channelPostChange(channelId, post.id, post, {
+              collapsedThreads: query.collapsedThreads,
               reactionCoverage: "complete",
               acknowledgementCoverage: "complete",
               reminderCoverage: "complete",
@@ -2313,7 +2322,11 @@ export async function openAccountRestConnection(
         const confirmed = changes
           .filter((post) => accepted.has(post.id))
           .map((post) =>
-            attachChannelMentionSnapshot(post, stored.channelMentionSnapshots),
+            attachCommittedPostFields(
+              post,
+              stored.channelMentionSnapshots,
+              stored.threadSummarySnapshots,
+            ),
           );
         const superseded =
           stored.kind === "superseded" ||
@@ -2601,7 +2614,9 @@ export async function openAccountRestConnection(
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
-    canDecodeAttachments: isAndroid || targetPlatform === "darwin",
+    canDecodeImages: isAndroid || targetPlatform === "darwin",
+    canReadPdf:
+      isAndroid || targetPlatform === "darwin" || targetPlatform === "linux",
     async openDraftPreview(
       workspace: number,
       file: string,
@@ -3507,13 +3522,30 @@ export async function openAccountRestConnection(
     },
     regenerateTeamInviteLink(teamId: string, signal?: AbortSignal) {
       return runAccountRequest(
-        (active) => regenerateTeamInviteLink(teamsApi, teamId, active),
+        (active) => regenerateTeamInviteLink(config, teamId, active),
         signal,
       );
     },
     readTeamProfile(teamId: string, signal?: AbortSignal) {
       return runAccountRequest(
         (active) => readTeamProfile(teamsApi, teamId, active),
+        signal,
+      );
+    },
+    readTeamAccess(teamId: string, signal?: AbortSignal) {
+      return runAccountRequest(
+        (active) => readTeamAccess(teamsApi, teamId, active),
+        signal,
+      );
+    },
+    patchTeamAccess(
+      teamId: string,
+      original: TeamAccessDraft,
+      draft: TeamAccessDraft,
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) => patchTeamAccess(teamsApi, teamId, original, draft, active),
         signal,
       );
     },

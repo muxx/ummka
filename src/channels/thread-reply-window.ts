@@ -15,6 +15,7 @@ import {
   newerStoredReminder,
   type StoredChannelMentions,
   type StoredPostReminder,
+  withStoredDiscussion,
 } from "../mattermost/channel-post-records.ts";
 import type {
   CardRevision,
@@ -108,6 +109,7 @@ interface ReplyWindow {
 }
 
 type RetainedEdge = {
+  pendingTail?: true;
   fromCreateAt?: number;
   local?: ReadLocalEdge;
   status: "ready" | "end" | "restricted";
@@ -128,6 +130,12 @@ type ReadLocalEdge = (
   cursor: Cursor,
 ) => Promise<import("../mattermost/local-history.ts").LocalThreadWindow>;
 function localEdge(side: ThreadWindowEdge, read: ReadLocalEdge): RetainedEdge {
+  if (side.kind === "pendingTail")
+    return {
+      status: "ready",
+      pendingTail: true,
+      cursor: side.cursor ?? undefined,
+    };
   return side.kind === "end" || side.kind === "restricted"
     ? { status: side.kind }
     : {
@@ -713,7 +721,8 @@ export function openThreadReplyWindow(
     direction: Direction,
     kind: ReadKind,
     query?: ThreadPageRequest,
-  ) {
+    recheckTail = true,
+  ): Promise<void> {
     const quietly = kind === "retained";
     const savedEdge = localEdges[direction];
     const cursor = cursors[direction];
@@ -761,7 +770,7 @@ export function openThreadReplyWindow(
           const next =
             blocked < 0 ? part[direction] : { kind: "restricted" as const };
           localEdges[direction] = localEdge(next, savedEdge.local);
-          cursors[direction] = "cursor" in next ? next.cursor : undefined;
+          cursors[direction] = localEdges[direction].cursor;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
           for (const row of visibleRows) {
             rows.set(
@@ -800,7 +809,7 @@ export function openThreadReplyWindow(
         }
       }
       pendingLocal.delete(direction);
-      const time = unread?.lastViewedAt;
+      const time = savedEdge?.pendingTail ? undefined : unread?.lastViewedAt;
       // The strict upper query from t + 1 includes replies at t. Zero is unbounded.
       const fromCreateAt =
         direction === "down"
@@ -824,7 +833,7 @@ export function openThreadReplyWindow(
         signal,
         kind === "initial" && openingAtUnread && retained
           ? "openingUnread"
-          : quietly,
+          : quietly || Boolean(savedEdge?.pendingTail),
       );
       if (signal.aborted) return;
       const visible = await prepareVisiblePage(
@@ -877,7 +886,7 @@ export function openThreadReplyWindow(
       delete localEdges[direction];
       cursors[direction] = visible.page.next ?? undefined;
       const observedRoot = merge(state.root, root, "refresh", stamp);
-      finish(direction, {
+      const next: ReplyWindow = {
         ...state,
         savedAuthorsPrepared: true,
         ...(!retained &&
@@ -892,7 +901,28 @@ export function openThreadReplyWindow(
         [direction]: { status: visible.page.next ? "ready" : "end" },
         ...(visible.page.stored &&
           storedView(visible.page.stored, direction, observedRoot, replies)),
-      });
+      };
+      // A newer reply observation can outlive an empty page that was already
+      // in flight. Check again with a request dispatched after that observation.
+      const tail = visible.page.stored?.down;
+      if (
+        direction === "down" &&
+        savedEdge?.pendingTail &&
+        tail?.pendingTail &&
+        savedEdge.cursor?.id === tail.cursor?.id
+      ) {
+        if (recheckTail) {
+          publish({ ...next, down: { status: "loading" } });
+          return read("down", "edge", undefined, false);
+        }
+        failedReads.down = { kind: "edge" };
+        next.down = {
+          status: "error",
+          reason: "unknown",
+          error: new Error("Thread tail is still unverified"),
+        };
+      }
+      finish(direction, next);
     } catch (error) {
       if (lifetime.signal.aborted) return;
       stopOnReadRefusal(error);
@@ -1092,6 +1122,7 @@ export function openThreadReplyWindow(
     if (last && lacksOverlap(visible)) {
       // No overlap between the fresh end and the previous end. Leave the gap
       // on the existing forward control; the unread tail is not contiguous.
+      delete localEdges.down;
       cursors.down = { id: last.id, createAt: last.createAt };
       publish({
         ...state,
@@ -1305,15 +1336,22 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       const restored = [];
       let mentionsChanged = false;
+      let root = state.root;
       for (const change of changes) {
         if (
           change.kind !== "save" ||
-          change.cachedProjection ||
           change.channelId !== channelId ||
           change.rootId !== (change.id === rootId ? null : rootId) ||
           deleted.has(change.id)
         )
           continue;
+        if (
+          change.id === rootId &&
+          root &&
+          change.threadSummaryObservation !== undefined
+        )
+          root = withStoredDiscussion(root, change);
+        if (change.cachedProjection) continue;
         mentionsChanged = rememberChannelMentions(change) || mentionsChanged;
         if (change.id === rootId) continue;
         verified.add(change.id);
@@ -1327,8 +1365,8 @@ export function openThreadReplyWindow(
           restored.push(withCommittedChannelMentions(change));
         }
       }
-      if (!restored.length && !mentionsChanged) return;
-      const root = state.root && withCommittedChannelMentions(state.root);
+      if (!restored.length && !mentionsChanged && root === state.root) return;
+      if (root) root = withCommittedChannelMentions(root);
       const replies = state.replies.map(withCommittedChannelMentions);
       if (
         restored.length ||
@@ -1343,6 +1381,10 @@ export function openThreadReplyWindow(
             : replies,
         });
     },
+    pendingTailCursor: () =>
+      localEdges.down?.pendingTail
+        ? (localEdges.down.cursor?.id ?? "")
+        : undefined,
     hasStoredWindow: Boolean(parked),
     hasLocalEdge: (direction: Direction) =>
       Boolean(localEdges[direction]?.local),

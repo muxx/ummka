@@ -264,6 +264,9 @@ test.each(["applied", "cancelled", "superseded"] as const)(
         [rootId]: {
           ...root,
           ...baseRow,
+          replyCount: 7,
+          lastReplyAt: 1002,
+          participants: [{ id: reactor }],
           metadata: {
             reactions: [reaction],
             priority: { requestedAck: true },
@@ -294,6 +297,16 @@ test.each(["applied", "cancelled", "superseded"] as const)(
         return {
           kind: "thread",
           confirmed: [rootId, idA, idB],
+          threadSummarySnapshots: {
+            [rootId]: {
+              threadSummary: {
+                replyCount: 8,
+                lastReplyAt: 1003,
+                participantIds: [],
+              },
+              threadSummaryObservation: "17",
+            },
+          },
           reactionUpdates,
           cards: [null, null, null],
           reactions: [
@@ -338,6 +351,20 @@ test.each(["applied", "cancelled", "superseded"] as const)(
           },
         ],
       });
+    if (outcome !== "superseded")
+      expect(
+        notify.mock.calls.find((call) => Array.isArray(call[1]))?.[1],
+      ).toContainEqual(
+        expect.objectContaining({
+          id: rootId,
+          threadSummaryObservation: "17",
+          threadSummary: {
+            replyCount: 8,
+            lastReplyAt: 1003,
+            participantIds: [],
+          },
+        }),
+      );
     expect(notify.mock.calls.filter((call) => call[4])).toEqual([
       [
         account.lifetime,
@@ -369,7 +396,15 @@ test.each(["applied", "cancelled", "superseded"] as const)(
             },
           },
           changes: [
-            expect.objectContaining({ id: rootId, reactions: [reaction] }),
+            expect.objectContaining({
+              id: rootId,
+              reactions: [reaction],
+              threadSummary: {
+                replyCount: 7,
+                lastReplyAt: 1002,
+                participantIds: [reactor],
+              },
+            }),
             expect.objectContaining({ id: idA }),
             expect.objectContaining({ id: idB, reactions: [] }),
           ],

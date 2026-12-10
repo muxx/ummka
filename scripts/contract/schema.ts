@@ -139,7 +139,7 @@ import {
   teamMemberAdditionRequest,
   teamMemberAdditionResult,
 } from "./team-member-correction.ts";
-import { correctTeamProfile } from "./team-profile-correction.ts";
+import { correctTeamSettingsPatch } from "./team-settings-correction.ts";
 import {
   correctThreadListModel,
   correctThreadListQuery,
@@ -683,7 +683,7 @@ export function buildSpecification(
         object(object(read("channels-12.1.0.yaml")[path], path)[method], id),
       );
     else if (id === "PatchTeam")
-      paths[path][method] = correctTeamProfile(
+      paths[path][method] = correctTeamSettingsPatch(
         operation,
         read("teams-12.1.0.yaml"),
       );

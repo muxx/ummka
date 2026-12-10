@@ -65,7 +65,7 @@ import "./pdf-reader.css";
 type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
   connection: Pick<
     TeamWorkspace["connection"],
-    "readPostFiles" | "canDecodeAttachments"
+    "readPostFiles" | "canDecodeImages" | "canReadPdf"
   > &
     ReaderConnection &
     Partial<
@@ -323,7 +323,7 @@ function FileImage({
     [request, retry, workspace, file.id],
   );
   const { target, address, unavailable } = useImageAddress(
-    window?.connection.canDecodeAttachments
+    window?.connection.canDecodeImages
       ? window.connection.imageSources
       : undefined,
     source,
@@ -1167,7 +1167,7 @@ export function PublishedAttachments({
       </p>
     );
   if (!files.length || !window) return null;
-  const pictures = window.connection.canDecodeAttachments
+  const pictures = window.connection.canDecodeImages
     ? files.filter(isPicture)
     : [];
   const onlyPictures = pictures.length === files.length;
@@ -1340,7 +1340,7 @@ function AttachmentButton({
   const name = attachmentName(item, index + 1, language);
   const [missing, setMissing] = useState<ReaderConnection>();
   const pane = useContext(AttachmentWindow);
-  const pdf = pane?.connection.canDecodeAttachments && isReadablePdf(item);
+  const pdf = pane?.connection.canReadPdf && isReadablePdf(item);
   useEffect(() => {
     if (!offlineOwner || !pdf) return;
     try {
