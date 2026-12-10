@@ -84,6 +84,55 @@ function page(
     next: next ?? null,
   };
 }
+test.each([false, true])(
+  "a stationary pending tail is checked once more and remains retryable on repeated stalls (%s)",
+  async (stallAgain) => {
+    const prior = local("p", 130),
+      next = local("n", 140);
+    const parent = { ...root, rootId: null, messageSource: null };
+    const seed = threadHistorySeed(
+      {
+        kind: "ready",
+        root: parent,
+        replies: [prior],
+        up: { kind: "end" },
+        down: {
+          kind: "pendingTail",
+          cursor: { id: prior.id, createAt: prior.createAt },
+        },
+      },
+      async () => ({ kind: "missing" }),
+      true,
+    );
+    let checks = 0;
+    const readThreadPage = vi.fn(async () => {
+      checks++;
+      return checks <= (stallAgain ? 2 : 1)
+        ? { ...page([]), stored: seed }
+        : page([next]);
+    });
+    const reader = openThreadReplyWindow(
+      { readThreadPage },
+      scope,
+      undefined,
+      parent,
+      seed,
+    );
+    await reader.open();
+    expect(checks).toBe(2);
+    if (stallAgain) {
+      expect(reader.getSnapshot().down.status).toBe("error");
+      expect(reader.pendingTailCursor()).toBe(prior.id);
+      await reader.retry("down");
+      expect(checks).toBe(3);
+    }
+    expect(reader.getSnapshot().down.status).toBe("end");
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([
+      prior.id,
+      next.id,
+    ]);
+  },
+);
 test("the first pending reply in a previously empty thread reaches the signed page API", async () => {
   const first = local("p", 130);
   const api = {

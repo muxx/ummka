@@ -769,6 +769,7 @@ export function ChannelsWorkspace({
     renderPage(page);
   }, []);
   function claimVisibleSource() {
+    inbox.cancelPreparation();
     const current = latestPage.current;
     if (typeof current !== "string" && "from" in current && current.choice)
       setPage(current.from);
@@ -6281,9 +6282,7 @@ export function ChannelsWorkspace({
         channelSwitchRequest={
           selected?.id === chosen ? selected.switchRequest : undefined
         }
-        onPendingSourceChange={
-          switchingChannel && mobilePage.choice ? claimVisibleSource : undefined
-        }
+        onSourceRouteChange={claimVisibleSource}
         routePending={
           switchingChannel ||
           Boolean(browser.handoff) ||

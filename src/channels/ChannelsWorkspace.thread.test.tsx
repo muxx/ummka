@@ -524,6 +524,9 @@ function mount(
     readTeamSidebar: vi
       .fn()
       .mockResolvedValue({ selectedChannel: general, data }),
+    readChannelNotifications: vi
+      .fn<Connection["readChannelNotifications"]>()
+      .mockResolvedValue({ account: {}, channel: {} }),
     readChannelMemberCount: vi
       .fn<Connection["readChannelMemberCount"]>()
       .mockResolvedValue(options.typing ? 2 : 7),
@@ -2971,9 +2974,14 @@ test.each(["receipt", "outbox"] as const)(
   },
 );
 
-test.each(["channel", "threads"] as const)(
-  "an outgoing reply stays visible during a silent tail check from %s",
-  async (entry) => {
+test.each([
+  ["channel", false],
+  ["threads", false],
+  ["channel", true],
+  ["threads", true],
+] as const)(
+  "an outgoing reply stays visible during a silent tail check from %s (earlier empty response %s)",
+  async (entry, joinedOlderRead) => {
     const account = mount(true);
     const post = entry === "threads" ? inboxRow(account) : localRoot();
     const prior = {
@@ -3023,13 +3031,15 @@ test.each(["channel", "threads"] as const)(
     account.readPendingPosts.mockImplementation(async ({ rootId }) =>
       rootId === post.id ? [pending] : [],
     );
-    account.readThreadPage.mockImplementation(async () => {
+    let forward = 0;
+    account.readThreadPage.mockImplementation(async ({ direction }) => {
       await held.promise;
-      complete = true;
+      if (direction === "down") forward++;
+      complete = !joinedOlderRead || forward >= 2;
       return {
         ...page,
         root: { ...post, rootId: "", messageSource: undefined },
-        replies: [{ ...own, messageSource: undefined }],
+        replies: complete ? [{ ...own, messageSource: undefined }] : [],
       };
     });
     if (entry === "threads") {
@@ -3057,6 +3067,7 @@ test.each(["channel", "threads"] as const)(
     await waitFor(() =>
       expect(account.retireDeliveredPosts).toHaveBeenCalled(),
     );
+    if (joinedOlderRead) expect(forward).toBe(2);
     expect(pane.getAllByText(own.message)).toHaveLength(1);
     expect(pane.getByText(own.message).closest("article")).toBe(ownRow);
   },
@@ -21026,7 +21037,12 @@ test("thread navigation keeps the previous conversation until the latest selecti
   ).toHaveLength(2);
 });
 
-test.each(["discussion", "search button", "search shortcut"] as const)(
+test.each([
+  "discussion",
+  "search button",
+  "search shortcut",
+  "channel info",
+] as const)(
   "a newer %s supersedes a staged return to Threads",
   async (entry) => {
     const account = mount(true);
@@ -21051,6 +21067,8 @@ test.each(["discussion", "search button", "search shortcut"] as const)(
     });
     fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
     if (entry === "discussion") fireEvent.click(open);
+    else if (entry === "channel info")
+      fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
     else if (entry === "search button")
       fireEvent.click(
         screen.getByRole("button", { name: "Search in this conversation" }),
@@ -21063,10 +21081,17 @@ test.each(["discussion", "search button", "search shortcut"] as const)(
         metaKey: usesMacOSOverlay,
         ctrlKey: !usesMacOSOverlay,
       });
-    if (entry !== "discussion")
+    if (entry.startsWith("search"))
       await screen.findByRole("combobox", { name: "Search messages" });
+    const details =
+      entry === "channel info"
+        ? await screen.findByRole("complementary", {
+            name: "About this channel",
+          })
+        : null;
     await act(async () => held.resolve());
-    if (entry !== "discussion") {
+    if (details) expect(details.isConnected).toBe(true);
+    if (entry.startsWith("search")) {
       const query = screen.getByRole("combobox", { name: "Search messages" });
       expect(document.activeElement).toBe(query);
       fireEvent.keyDown(query, { key: "Escape" });

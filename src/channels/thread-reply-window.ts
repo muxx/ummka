@@ -717,7 +717,8 @@ export function openThreadReplyWindow(
     direction: Direction,
     kind: ReadKind,
     query?: ThreadPageRequest,
-  ) {
+    recheckTail = true,
+  ): Promise<void> {
     const quietly = kind === "retained";
     const savedEdge = localEdges[direction];
     const cursor = cursors[direction];
@@ -881,7 +882,7 @@ export function openThreadReplyWindow(
       delete localEdges[direction];
       cursors[direction] = visible.page.next ?? undefined;
       const observedRoot = merge(state.root, root, "refresh", stamp);
-      finish(direction, {
+      const next: ReplyWindow = {
         ...state,
         savedAuthorsPrepared: true,
         ...(!retained &&
@@ -896,7 +897,28 @@ export function openThreadReplyWindow(
         [direction]: { status: visible.page.next ? "ready" : "end" },
         ...(visible.page.stored &&
           storedView(visible.page.stored, direction, observedRoot, replies)),
-      });
+      };
+      // A newer reply observation can outlive an empty page that was already
+      // in flight. Check again with a request dispatched after that observation.
+      const tail = visible.page.stored?.down;
+      if (
+        direction === "down" &&
+        savedEdge?.pendingTail &&
+        tail?.pendingTail &&
+        savedEdge.cursor?.id === tail.cursor?.id
+      ) {
+        if (recheckTail) {
+          publish({ ...next, down: { status: "loading" } });
+          return read("down", "edge", undefined, false);
+        }
+        failedReads.down = { kind: "edge" };
+        next.down = {
+          status: "error",
+          reason: "unknown",
+          error: new Error("Thread tail is still unverified"),
+        };
+      }
+      finish(direction, next);
     } catch (error) {
       if (lifetime.signal.aborted) return;
       stopOnReadRefusal(error);

@@ -85,7 +85,7 @@ type FrameProps = {
   onNavigation: (opener: HTMLButtonElement) => void;
   drawerOpen?: boolean;
   routePending?: boolean;
-  onPendingSourceChange?: () => void;
+  onSourceRouteChange?: () => void;
   channelSwitchRequest?: number;
   addressRequestId?: number;
   addressFromDialog?: boolean;
@@ -213,7 +213,7 @@ export function ChannelsFrame({
   onNavigation,
   drawerOpen,
   routePending,
-  onPendingSourceChange,
+  onSourceRouteChange,
   channelSwitchRequest,
   addressRequestId,
   addressFromDialog,
@@ -333,11 +333,9 @@ export function ChannelsFrame({
       addressRequestId !== undefined &&
       addressRequestId !== old.addressRequestId;
     const paneChanged = old.page !== visiblePage || old.id !== routeId;
-    if (routePending) {
-      // A newer route opened in the interactive source takes over a held channel choice.
-      if (paneChanged || enteringAddress) onPendingSourceChange?.();
-      return;
-    }
+    // A route chosen in the still-interactive source supersedes any deferred destination.
+    if (paneChanged || enteringAddress) onSourceRouteChange?.();
+    if (routePending) return;
     priorRoute.current = {
       page: visiblePage,
       contentPage,
@@ -418,7 +416,7 @@ export function ChannelsFrame({
     returningToPanel,
     channelSwitchRequest,
     routePending,
-    onPendingSourceChange,
+    onSourceRouteChange,
     addressRequestId,
     addressFromDialog,
     returningToAddress,
