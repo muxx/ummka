@@ -86,7 +86,12 @@ export async function checkBrowserAccountLanguage(
   const displayTab = settings.queryByRole("tab", { name: "Display" });
   click(displayTab ?? settings.getByRole("button", { name: /^Display/u }));
   const choose = async (label: string, from: string, to: string) => {
-    click(await settings.findByRole("button", { name: from }));
+    const trigger = await settings.findByRole("button", { name: from });
+    await waitFor(() => {
+      if (trigger.getAttribute("aria-disabled") === "true")
+        throw Error("The signed account language choices are not ready");
+    });
+    click(trigger);
     const list = within(
       await within(document.body).findByRole("listbox", { name: label }),
     );

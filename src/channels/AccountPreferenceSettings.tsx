@@ -312,7 +312,6 @@ export function AccountPreferenceSettings({
         <AccountLanguageSelect
           preference={accountLanguage}
           language={language}
-          online={context.online}
           offlineId={reason && offlineId}
           saved={saved}
           failed={failed}
@@ -325,19 +324,18 @@ export function AccountPreferenceSettings({
 function AccountLanguageSelect({
   preference,
   language,
-  online,
   offlineId,
   saved,
   failed,
 }: {
   preference: NonNullable<React.ContextType<typeof AccountDisplayLanguage>>;
   language: EntryLanguage;
-  online: boolean;
   offlineId?: string;
   saved: (key: string, title: string) => void;
   failed: (key: string, title: string) => void;
 }) {
-  const { locale, availableLanguages, change, changing } = preference;
+  const { locale, availableLanguages, canChange, change, changing } =
+    preference;
   const title = accountPreferenceNames[language].accountLocale;
   const ru = language === "ru";
   const options = [
@@ -391,12 +389,7 @@ function AccountLanguageSelect({
         ...options,
       ]}
       hint={hint.join(" ") || (ru ? "Интерфейс и даты" : "Interface and dates")}
-      disabled={
-        !online ||
-        changing ||
-        availableLanguages === null ||
-        options.length === 0
-      }
+      disabled={!canChange || changing || options.length === 0}
       describedBy={offlineId}
       commitUnchanged={!locale}
       onChange={(value) => {

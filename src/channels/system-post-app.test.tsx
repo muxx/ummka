@@ -5137,6 +5137,9 @@ test("the unsupported account display language uses English until the user expli
     const trigger = settingsDialog.getByRole("button", {
       name: current,
     });
+    await waitFor(() =>
+      expect(trigger.getAttribute("aria-disabled")).toBeNull(),
+    );
     fireEvent.click(trigger);
     const list = within(
       await screen.findByRole("listbox", { name: "Language" }),
@@ -5202,13 +5205,17 @@ test.each(["en", "es"])(
       dialog.getByText(/account language isn’t available on this server/u),
     ).toBeTruthy();
     expect(write).not.toHaveBeenCalled();
-    fireEvent.click(trigger);
     if (available === "es") {
       expect(trigger.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(trigger);
       expect(dialog.getByText(/No languages supported by Ummka/u)).toBeTruthy();
       expect(screen.queryByRole("listbox", { name: "Language" })).toBeNull();
       return;
     }
+    await waitFor(() =>
+      expect(trigger.getAttribute("aria-disabled")).toBeNull(),
+    );
+    fireEvent.click(trigger);
     const list = within(
       await screen.findByRole("listbox", { name: "Language" }),
     );
@@ -5226,6 +5233,51 @@ test.each(["en", "es"])(
     );
   },
 );
+
+test("the language selector waits for a signed server policy after loading older account settings", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Release ready");
+  const previous = await account.readWorkspaceSettings();
+  let confirmPolicy!: () => void;
+  const confirmation = new Promise<void>((resolve) => {
+    confirmPolicy = resolve;
+  });
+  account.refreshWorkspaceServerPolicy.mockImplementation(async () => {
+    await confirmation;
+    account.readWorkspaceSettings.mockResolvedValue({
+      ...previous,
+      server: workspaceServerPolicy({ AvailableLocales: "en" }, {}),
+    });
+    return true;
+  });
+  const write = vi.fn(async () => "ru");
+  Object.assign(account, { updateAccountDisplayLanguage: write });
+  await openSyntheticDesign();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  const trigger = await dialog.findByRole("button", {
+    name: "Language English",
+  });
+  expect(trigger.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("listbox", { name: "Language" })).toBeNull();
+  expect(write).not.toHaveBeenCalled();
+
+  await act(async () => confirmPolicy());
+  await waitFor(() => expect(trigger.getAttribute("aria-disabled")).toBeNull());
+  fireEvent.click(trigger);
+  const list = within(await screen.findByRole("listbox", { name: "Language" }));
+  expect(list.getAllByRole("option")).toHaveLength(1);
+  expect(list.getByRole("option", { name: "English" })).toBeTruthy();
+});
 
 test("the account emoticon checkbox changes rendered posts while preserving the draft source", async () => {
   vi.stubGlobal("matchMedia", (query: string) =>

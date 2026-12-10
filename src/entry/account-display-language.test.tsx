@@ -3,6 +3,8 @@ import { expect, test, vi } from "vitest";
 import { useAccountDisplayLanguage } from "./account-display-language.ts";
 import { type EntryLanguage, entryLanguage } from "./language.ts";
 
+const confirmedPolicy = { policy: {}, policyConfirmed: true };
+
 test("detects a device language before mounting on an older WebView", () => {
   const descriptor = Object.getOwnPropertyDescriptor(Object, "hasOwn");
   let detected: string[];
@@ -29,7 +31,11 @@ test("keeps the initial confirmed language when focus and a failed refresh arriv
   };
   const apply = vi.fn();
   const { result } = renderHook(() =>
-    useAccountDisplayLanguage(connection, true, {}, apply),
+    useAccountDisplayLanguage(
+      connection,
+      { online: true, ...confirmedPolicy },
+      apply,
+    ),
   );
 
   window.dispatchEvent(new Event("focus"));
@@ -53,7 +59,11 @@ test("reads back an applied language when the write reply was lost", async () =>
   };
   const apply = vi.fn();
   const { result } = renderHook(() =>
-    useAccountDisplayLanguage(connection, true, {}, apply),
+    useAccountDisplayLanguage(
+      connection,
+      { online: true, ...confirmedPolicy },
+      apply,
+    ),
   );
   await waitFor(() => expect(result.current.locale).toBe("en"));
   await act(async () => {
@@ -78,7 +88,11 @@ test("shares a pending signed profile refresh with focus", async () => {
   };
   const apply = vi.fn();
   const { result } = renderHook(() =>
-    useAccountDisplayLanguage(connection, true, {}, apply),
+    useAccountDisplayLanguage(
+      connection,
+      { online: true, ...confirmedPolicy },
+      apply,
+    ),
   );
   await waitFor(() =>
     expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce(),
@@ -102,8 +116,11 @@ test("a cleared profile uses the server default instead of the cached selection"
     (defaultDisplayLanguage: EntryLanguage) =>
       useAccountDisplayLanguage(
         connection,
-        true,
-        { defaultDisplayLanguage },
+        {
+          online: true,
+          policyConfirmed: true,
+          policy: { defaultDisplayLanguage },
+        },
         apply,
       ),
     { initialProps: "en" as EntryLanguage },
@@ -114,3 +131,55 @@ test("a cleared profile uses the server default instead of the cached selection"
   expect(apply).toHaveBeenLastCalledWith("ru");
   expect(connection.updateAccountDisplayLanguage).not.toHaveBeenCalled();
 });
+
+test.each([true, false])(
+  "reconciles a lost reply across reconnect (%s before the loss)",
+  async (reconnectFirst) => {
+    let rejectWrite!: (error: Error) => void;
+    const pendingWrite = new Promise<string>((_, reject) => {
+      rejectWrite = reject;
+    });
+    let server = "en";
+    const connection = {
+      lifetime: new AbortController().signal,
+      readCachedAccountDisplayLanguage: vi.fn(async () => server),
+      refreshAccountDisplayLanguage: vi.fn(async () => server),
+      updateAccountDisplayLanguage: vi.fn(
+        (_language: EntryLanguage, _signal: AbortSignal) => pendingWrite,
+      ),
+    };
+    const apply = vi.fn();
+    const { result, rerender } = renderHook(
+      (online: boolean) =>
+        useAccountDisplayLanguage(
+          connection,
+          { online, ...confirmedPolicy },
+          apply,
+        ),
+      { initialProps: true },
+    );
+    await waitFor(() => expect(result.current.locale).toBe("en"));
+    let completion!: Promise<boolean>;
+    act(() => {
+      completion = result.current.change("ru");
+    });
+    const signal = connection.updateAccountDisplayLanguage.mock.calls[0][1];
+    rerender(false);
+    if (reconnectFirst) rerender(true);
+    expect(signal.aborted).toBe(false);
+    expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce();
+    server = "ru";
+    await act(async () => rejectWrite(Error("Response lost")));
+    if (!reconnectFirst) {
+      expect(result.current.changing).toBe(true);
+      expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce();
+      rerender(true);
+    }
+    await act(async () => {
+      await expect(completion).resolves.toBe(true);
+    });
+    expect(connection.updateAccountDisplayLanguage).toHaveBeenCalledOnce();
+    expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledTimes(2);
+    expect(apply).toHaveBeenLastCalledWith("ru");
+  },
+);

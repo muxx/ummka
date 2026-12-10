@@ -22,10 +22,14 @@ type Owner = {
   signal: AbortSignal;
   revision: number;
   writing: boolean;
+  refresh: () => Promise<void>;
+  refreshAfterWrite?: boolean;
+  resumeVerification?: () => void;
 };
 type DisplayLanguage = {
   locale: string | null;
-  availableLanguages?: readonly EntryLanguage[] | null;
+  availableLanguages?: readonly EntryLanguage[];
+  canChange: boolean;
   changing: boolean;
   change: (locale: EntryLanguage) => Promise<boolean>;
 };
@@ -36,15 +40,23 @@ export const AccountDisplayLanguage = createContext<DisplayLanguage | null>(
 
 export function useAccountDisplayLanguage(
   connection: Connection | null,
-  online: boolean,
-  policy: Pick<
-    ServerPolicy,
-    "availableDisplayLanguages" | "defaultDisplayLanguage"
-  > | null,
+  {
+    online,
+    policy,
+    policyConfirmed,
+  }: {
+    online: boolean;
+    policy: Pick<
+      ServerPolicy,
+      "availableDisplayLanguages" | "defaultDisplayLanguage"
+    > | null;
+    policyConfirmed: boolean;
+  },
   onApply?: (locale: EntryLanguage | undefined) => void,
 ): DisplayLanguage {
-  const availableLanguages =
-    policy === null ? null : policy.availableDisplayLanguages;
+  const availableLanguages = policy?.availableDisplayLanguages;
+  const canChange = online && policyConfirmed && policy !== null;
+  const network = useRef(online);
   const owner = useRef<Owner | null>(null);
   const [observed, setObserved] = useState<{
     connection: Connection;
@@ -63,6 +75,9 @@ export function useAccountDisplayLanguage(
         : "en";
   useLayoutEffect(() => onApply?.(effective), [effective, onApply]);
   useLayoutEffect(() => () => onApply?.(undefined), [onApply]);
+  useLayoutEffect(() => {
+    network.current = online;
+  }, [online]);
 
   useEffect(() => {
     if (!connection) return;
@@ -72,9 +87,11 @@ export function useAccountDisplayLanguage(
       signal: AbortSignal.any([lifetime.signal, connection.lifetime]),
       revision: 0,
       writing: false,
+      refresh,
     };
     owner.current = current;
     setChanging(false);
+    let initialized = false;
     let refreshing = false;
     function publish(locale: string | null, revision: number) {
       if (
@@ -85,7 +102,13 @@ export function useAccountDisplayLanguage(
         setObserved({ connection: current.connection, locale });
     }
     async function refresh() {
-      if (refreshing || current.writing || current.signal.aborted || !online)
+      if (
+        !initialized ||
+        refreshing ||
+        current.writing ||
+        current.signal.aborted ||
+        !network.current
+      )
         return;
       refreshing = true;
       const revision = ++current.revision;
@@ -111,6 +134,7 @@ export function useAccountDisplayLanguage(
         );
       } catch {}
       if (current.signal.aborted) return;
+      initialized = true;
       window.addEventListener("focus", refresh);
       await refresh();
     }
@@ -120,16 +144,23 @@ export function useAccountDisplayLanguage(
       window.removeEventListener("focus", refresh);
       if (owner.current === current) owner.current = null;
     };
-  }, [connection, online]);
+  }, [connection]);
+
+  useEffect(() => {
+    const current = owner.current;
+    if (!online || !current) return;
+    if (current.resumeVerification) current.resumeVerification();
+    else if (current.writing) current.refreshAfterWrite = true;
+    else void current.refresh();
+  }, [online]);
 
   async function change(locale: EntryLanguage) {
     const current = owner.current;
     if (
       !current ||
       current.connection !== connection ||
-      !online ||
+      !canChange ||
       current.writing ||
-      availableLanguages === null ||
       (availableLanguages && !availableLanguages.includes(locale))
     )
       return false;
@@ -139,25 +170,46 @@ export function useAccountDisplayLanguage(
     try {
       const confirmed = await current.connection
         .updateAccountDisplayLanguage(locale, current.signal)
-        .catch((error: unknown) => {
+        .catch(async (error: unknown) => {
           current.signal.throwIfAborted();
           if (error instanceof ResponseError && error.response.status < 500)
             throw error;
+          if (!network.current) {
+            await new Promise<void>((resolve) => {
+              const resume = () => {
+                current.resumeVerification = undefined;
+                current.signal.removeEventListener("abort", resume);
+                resolve();
+              };
+              current.resumeVerification = resume;
+              current.signal.addEventListener("abort", resume, { once: true });
+            });
+            current.signal.throwIfAborted();
+          }
+          current.refreshAfterWrite = false;
           return current.connection.refreshAccountDisplayLanguage(
             current.signal,
           );
         });
       if (current.signal.aborted || owner.current !== current) return false;
-      if (confirmed !== null)
+      if (confirmed !== null) {
+        current.refreshAfterWrite = false;
         setObserved({ connection: current.connection, locale: confirmed });
+      }
       return confirmed === locale;
     } catch {
       return false;
     } finally {
       current.writing = false;
-      if (owner.current === current) setChanging(false);
+      if (owner.current === current) {
+        setChanging(false);
+        if (current.refreshAfterWrite) {
+          current.refreshAfterWrite = false;
+          void current.refresh();
+        }
+      }
     }
   }
 
-  return { locale, availableLanguages, changing, change };
+  return { locale, availableLanguages, canChange, changing, change };
 }
