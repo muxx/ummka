@@ -21040,6 +21040,7 @@ test("thread navigation keeps the previous conversation until the latest selecti
 test.each([
   "discussion",
   "inline edit",
+  "message menu",
   "search button",
   "search shortcut",
   "channel info",
@@ -21067,7 +21068,9 @@ test.each([
       return read(q);
     });
     fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
-    if (entry === "inline edit") {
+    if (entry === "message menu")
+      fireEvent.click(await rowActions(root.message));
+    else if (entry === "inline edit") {
       const field = screen.getByRole("textbox", { name: /Message.*General/i });
       field.focus();
       fireEvent.keyDown(field, { key: "ArrowUp" });
@@ -21096,7 +21099,12 @@ test.each([
             name: "About this channel",
           })
         : null;
+    const menu =
+      entry === "message menu"
+        ? await screen.findByRole("dialog", { name: "Message actions" })
+        : null;
     await act(async () => held.resolve());
+    if (menu) expect(menu.isConnected).toBe(true);
     if (entry === "inline edit") {
       const edit = screen.getByRole<HTMLTextAreaElement>("textbox", {
         name: "Edit message",

@@ -4476,6 +4476,7 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
     reportFeedback,
+    claimVisibleSource,
     channelVisible && channel?.deleteAt === 0 && !historyDenied
       ? {
           channelId: channel.id,
