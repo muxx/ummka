@@ -211,6 +211,7 @@ async function controlStep(
     | "inbox-open-started"
     | "inbox-release-open"
     | "inbox-hidden"
+    | "inbox-read-received"
     | "inbox-back"
     | "revisit-start"
     | "revisit-hold"
@@ -484,6 +485,9 @@ export async function checkThreadInboxWindow(url: string) {
       throw Error(
         "Closing the discussion menu lost its opener, draft or reading position",
       );
+    // The dot clears optimistically. Observe the actual receipt before the
+    // next independent action changes this thread's membership.
+    if (android || present) await controlStep(url, "inbox-read-received");
     const toggle = await thread.findByRole("button", {
       name: "Follow thread",
       pressed: true,

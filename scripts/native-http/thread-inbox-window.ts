@@ -72,6 +72,7 @@ export function threadInboxWindowFixture(
     other,
   );
   const visits: string[] = [];
+  const readReceipt = signal();
   const creationRequests: string[] = [];
   const creationReads = signal();
   const editRequests: string[] = [];
@@ -146,6 +147,10 @@ export function threadInboxWindowFixture(
       await back();
       res.writeHead(204).end();
       visits.push("back");
+    } else if (path === "system/ping" && query.step === "inbox-read-received") {
+      assert.equal(req.headers.authorization, undefined);
+      await readReceipt.promise;
+      res.writeHead(204).end();
     } else if (path === "system/ping" && query.step === "inbox-verify") {
       console.log("Authenticated inbox requests:", visits.join(", "));
       assert.equal(req.headers.authorization, undefined);
@@ -624,6 +629,7 @@ export function threadInboxWindowFixture(
         "mark",
         "PUT",
       );
+      readReceipt.resolve();
     } else if (path === "users/ids") {
       const ids = await json(req);
       assert(
