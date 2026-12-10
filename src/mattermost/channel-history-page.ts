@@ -149,7 +149,8 @@ export function describeChannelHistoryPage(
     order: [...order],
     changes,
     prevPostId,
-    ...(prevPostId === "" &&
+    ...((prevPostId === "" ||
+      (prevPostId && (source.kind === "latest" || source.kind === "before"))) &&
       !provesOlderEnd(request, order.length) && { olderEndUnverified: true }),
     nextPostId,
     firstInaccessiblePostTime,

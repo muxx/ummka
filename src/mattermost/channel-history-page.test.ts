@@ -55,6 +55,10 @@ it("an empty older cursor on a full page leaves its boundary unverified", () => 
   const full = { ...response([a, b]), prevPostId: "" };
   const same = { ...read, perPage: 2 };
   for (const query of [same, { ...same, before: anchor }]) {
+    expect(
+      channelHistoryPage(query, { ...full, prevPostId: anchor })
+        .olderEndUnverified,
+    ).toBe(true);
     expect(channelHistoryPage(query, full).olderEndUnverified).toBe(true);
     expect(
       channelHistoryPage(query, { ...full, order: [a] }).olderEndUnverified,

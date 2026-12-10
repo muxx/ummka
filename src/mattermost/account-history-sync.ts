@@ -737,9 +737,6 @@ export function accountHistorySync(
       for (const channelId of work.keys()) {
         await yieldToJournal();
         signal.throwIfAborted();
-        // Requeued continuations follow the first pass through the channels.
-        // Let queued live failures enter backoff before starting another page.
-        if (failure && work.get(channelId)) break;
         if (!state.channels.has(channelId)) {
           work.delete(channelId);
           continue;
@@ -750,6 +747,9 @@ export function accountHistorySync(
           const active = AbortSignal.any([signal, controller.signal]);
           if (heads.delete(channelId))
             await refreshChannel(channelId, state, active, yieldToJournal);
+          // Finish independent catalog checks, then let a failed live
+          // receipt enter backoff before starting any more unread pages.
+          if (deferredChannels.size) continue;
           const previousEdge = work.get(channelId);
           const next =
             previousEdge === undefined

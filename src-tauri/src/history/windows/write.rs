@@ -237,6 +237,12 @@ fn candidates<'a>(
             })?;
         for row in rows {
             let (window, anchor, target_is_older, anchor_stamp) = row?;
+            if page.older_end_unverified
+                && !target_is_older
+                && visible.last().is_some_and(|row| anchor_stamp < row.1)
+            {
+                continue;
+            }
             windows.insert(window);
             if anchor_stamp == stamp {
                 let edge = if target_is_older {
@@ -442,7 +448,11 @@ pub(in crate::history) fn record(
     {
         return Err(HistoryError::InvalidPost);
     }
-    let mut overlaps = candidates(tx, page, &visible, newer, older)?;
+    // A strict-time cursor can skip peers of the last returned post.
+    // Keep the cursor for paging, but join saved windows only through an
+    // observed overlap until this group has been checked.
+    let adjacent_older = older.filter(|_| !page.older_end_unverified);
+    let mut overlaps = candidates(tx, page, &visible, newer, adjacent_older)?;
     let latest = tail && accept_recent(tx, page, observation)?;
     if latest
         && let Some(id) = recent_id(tx, page)?
@@ -496,7 +506,14 @@ pub(in crate::history) fn record(
     let last = visible[visible.len() - 1].0;
     clear_replaced_neighbors(tx, window, &visible, newer, older)?;
     track_hint(tx, window, page.collapsed_threads, first, false, newer)?;
-    track_hint(tx, window, page.collapsed_threads, last, true, older)?;
+    track_hint(
+        tx,
+        window,
+        page.collapsed_threads,
+        last,
+        true,
+        older.map(|id| if page.older_end_unverified { "" } else { id }),
+    )?;
     let full = bounds(tx, window)?;
     let old_top = previous.iter().find(|b| b.newest == full.newest);
     let old_bottom = previous.iter().find(|b| b.oldest == full.oldest);
@@ -534,7 +551,13 @@ pub(in crate::history) fn record(
     });
     // Only legacy pages lack the original request size. A fresh signed
     // head can settle that distinction even when all its posts share a time.
-    let older_pending = if prev.as_deref() != Some("") || unchanged_start || observed_start {
+    let older_pending = if prev.as_deref().is_some_and(|cursor| !cursor.is_empty()) {
+        if reported_older {
+            i64::from(page.older_end_unverified)
+        } else {
+            old_bottom.map_or(0, |b| b.older_pending)
+        }
+    } else if prev.is_none() || unchanged_start || observed_start {
         0
     } else if !(latest && cursors_current && matches!(page.source, WindowSource::Latest))
         && previous
@@ -607,7 +630,10 @@ pub(in crate::history) fn forget_posts(
                 remaining.mode,
                 &last,
                 true,
-                remaining.older.as_deref(),
+                remaining
+                    .older
+                    .as_deref()
+                    .filter(|_| remaining.older_pending == 0),
             )?;
         } else {
             if remaining.recent {

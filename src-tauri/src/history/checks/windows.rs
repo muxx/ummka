@@ -980,6 +980,37 @@ fn reordered_replay_preserves_only_an_unchanged_oldest_group() -> Result<(), His
 }
 
 #[test]
+fn full_head_requires_an_overlap_before_joining_a_saved_cursor() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let mut earlier = page(focus(F), &[(F, 90)]);
+    earlier.next_post_id = Some(A.into());
+    apply(&mut db, &earlier)?;
+    let mut head = page(WindowSource::Latest, &[(D, 101), (A, 100)]);
+    head.prev_post_id = Some(F.into());
+    head.older_end_unverified = true;
+    apply(&mut db, &head)?;
+    drop(db);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let head = db.read_latest_window(CHANNEL, false, 10)?.unwrap();
+    assert_eq!(ids(&head), [D, A]);
+    assert_eq!(head.older, WindowEdge::More(F.into()));
+    assert_eq!(unread_pivot(&mut db, 95)?.as_deref(), Some(D));
+    let mut checked = page(
+        WindowSource::Before { post_id: D.into() },
+        &[(A, 100), (B, 100), (F, 90)],
+    );
+    checked.prev_post_id = Some(String::new());
+    apply(&mut db, &checked)?;
+    let joined = db.read_latest_window(CHANNEL, false, 10)?.unwrap();
+    assert_eq!(joined.posts.len(), 4);
+    assert!(ids(&joined).contains(&B));
+    assert_eq!(unread_pivot(&mut db, 95)?, None);
+    Ok(())
+}
+
+#[test]
 fn signed_older_cursor_reopens_a_reordered_timestamp_group() -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
     let owner = account(URL, ALICE);
