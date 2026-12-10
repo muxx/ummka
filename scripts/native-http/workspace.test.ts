@@ -31,7 +31,11 @@ import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
 import { startFixture } from "./fixture.ts";
 import { threadInboxWindowFixture } from "./thread-inbox-window.ts";
-import { dockSnapshotVisits, respondToWorkspace } from "./workspace.ts";
+import {
+  dockSnapshotVisits,
+  releaseThreadTotalsVisit,
+  respondToWorkspace,
+} from "./workspace.ts";
 
 test("the signed WebView fixture distinguishes ID omission from exact refusal", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "ummka-fixture-profile-batches-"));
@@ -415,5 +419,17 @@ test("the Dock can read the other team advertised by the workspace Back fixture"
   assert.deepEqual(
     visits.sort(),
     [...dockSnapshotVisits, "background-thread-totals"].sort(),
+  );
+  const release = "b".repeat(26);
+  await loadTeamDirectory(api, who, release);
+  assert.equal(
+    visits.filter((name) => name === releaseThreadTotalsVisit).length,
+    1,
+  );
+  assert.equal(
+    visits.filter(
+      (name) => name === `browser-entry-users/me/teams/${release}/channels`,
+    ).length,
+    2,
   );
 });

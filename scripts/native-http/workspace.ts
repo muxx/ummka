@@ -22,12 +22,13 @@ import {
 import { truncateStatusAcknowledgement } from "./own-status-write.ts";
 
 const releaseTeam = `browser-entry-users/me/teams/${"b".repeat(26)}`;
-export const releaseChannelsVisit = `${releaseTeam}/channels`;
+const releaseChannelsVisit = `${releaseTeam}/channels`;
+export const releaseThreadTotalsVisit = `${releaseTeam}/threads`;
 export const dockSnapshotVisits = [
   releaseChannelsVisit,
   `${releaseChannelsVisit}/members`,
   `${releaseChannelsVisit}/categories`,
-  `${releaseTeam}/threads`,
+  releaseThreadTotalsVisit,
   "browser-entry-users/me/preferences",
   "browser-entry-users/me/teams",
   "browser-entry-users/me/teams/members",
