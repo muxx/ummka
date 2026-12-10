@@ -5470,9 +5470,13 @@ test("global search returns to the same directory filter before leaving the cata
   expect(draft.value).toBe("My pending message");
 });
 
-test.each(["history", "workspace"] as const)(
-  "a mounted team's sidebar takes priority across account handles when %s starts first",
-  async (first) => {
+test.each([
+  ["mount", "history"],
+  ["mount", "workspace"],
+  ["refocus", "history"],
+] as const)(
+  "a team's sidebar takes priority across account handles on %s when %s starts first",
+  async (entry, first) => {
     const server = "https://sidebar-order.example.test";
     const view = mount(false, false);
     bindAccountDirectoryReads(server, userId, view.lifetime);
@@ -5513,6 +5517,14 @@ test.each(["history", "workspace"] as const)(
     });
     const catalog = () =>
       createSync.mock.calls[0][1].catalog(observer.lifetime);
+    if (entry === "refocus") {
+      view.refreshTeamSidebar.mockResolvedValueOnce(true);
+      await act(async () => view.setOnline(true));
+      await waitFor(() =>
+        expect(view.refreshTeamSidebar).toHaveBeenCalledOnce(),
+      );
+      view.refreshTeamSidebar.mockClear();
+    }
     view.refreshTeamSidebar.mockReturnValueOnce(visible.promise);
     let sweep: ReturnType<typeof catalog> | undefined;
     try {
@@ -5520,7 +5532,13 @@ test.each(["history", "workspace"] as const)(
         sweep = catalog();
         await started.promise;
       }
-      await act(async () => view.setOnline(true));
+      if (entry === "mount") await act(async () => view.setOnline(true));
+      else {
+        const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+        fireEvent(window, new Event("blur"));
+        focus.mockReturnValue(true);
+        await act(async () => fireEvent(window, new Event("focus")));
+      }
       await waitFor(() =>
         expect(view.refreshTeamSidebar).toHaveBeenCalledOnce(),
       );
@@ -5537,6 +5555,10 @@ test.each(["history", "workspace"] as const)(
       expect(load).toHaveBeenCalledTimes(first === "history" ? 1 : 0);
       await act(async () => visible.resolve(true));
       await sweep;
+      expect(observer.refreshJoinedTeams).toHaveBeenCalledWith(
+        observer.lifetime,
+        "background",
+      );
       expect(load).toHaveBeenCalledTimes(first === "history" ? 2 : 1);
     } finally {
       visible.resolve(true);

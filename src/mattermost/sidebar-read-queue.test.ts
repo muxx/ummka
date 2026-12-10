@@ -37,7 +37,7 @@ test("the history observer cannot supersede a workspace sidebar read through ano
     calls.push("workspace commit");
   });
   await started;
-  const sweep = history.passive(background.signal, async () => {
+  const sweep = history.background(background.signal, async () => {
     calls.push("history begin");
   });
   await sidebarReadsFor(peer.signal, "team").passive(peer.signal, async () => {

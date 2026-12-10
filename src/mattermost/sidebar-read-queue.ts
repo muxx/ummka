@@ -76,7 +76,26 @@ export function createDirectoryReadQueue(foreground: "ordered" | "concurrent") {
   return { action, passive, reserve };
 }
 
-type DirectoryQueue = ReturnType<typeof createDirectoryReadQueue>;
+// Both foreground actions and directory reconciliation can interrupt history.
+// Within that group, actions still interrupt a refocus or event-driven read.
+function accountDirectoryQueue(foreground: "ordered" | "concurrent") {
+  const directory = createDirectoryReadQueue(foreground);
+  const history = createDirectoryReadQueue("concurrent");
+  function directoryTurn(method: "action" | "passive") {
+    return <T>(
+      signal: AbortSignal,
+      read: (active: AbortSignal) => Promise<T>,
+    ) => history.action(signal, (active) => directory[method](active, read));
+  }
+  return {
+    action: directoryTurn("action"),
+    passive: directoryTurn("passive"),
+    background: history.passive,
+    reserve: directory.reserve,
+  };
+}
+
+type DirectoryQueue = ReturnType<typeof accountDirectoryQueue>;
 type TeamQueues = Map<string, DirectoryQueue>;
 const accounts = new WeakMap<AbortSignal, TeamQueues>();
 const connections = new Map<
@@ -101,7 +120,7 @@ export function bindAccountDirectoryReads(
   if (!scope) {
     scope = {
       teams: new Map(),
-      roster: createDirectoryReadQueue("concurrent"),
+      roster: accountDirectoryQueue("concurrent"),
       count: 0,
     };
     connections.set(key, scope);
@@ -128,7 +147,7 @@ export function sidebarReadsFor(lifetime: AbortSignal, team: string) {
   }
   let reads = teams.get(team);
   if (!reads) {
-    reads = createDirectoryReadQueue("ordered");
+    reads = accountDirectoryQueue("ordered");
     teams.set(team, reads);
   }
   return reads;

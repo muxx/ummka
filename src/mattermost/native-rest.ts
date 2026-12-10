@@ -3804,7 +3804,7 @@ export async function openAccountRestConnection(
     },
     refreshJoinedTeams(
       signal?: AbortSignal,
-      priority: "action" | "passive" = "action",
+      priority: "action" | "passive" | "background" = "action",
     ) {
       return rosterReads[priority](accountSignal(signal), refreshJoinedTeams);
     },
@@ -4521,7 +4521,7 @@ export async function openAccountRestConnection(
     },
     {
       async catalog(signal) {
-        if (!(await api.refreshJoinedTeams(signal, "passive")))
+        if (!(await api.refreshJoinedTeams(signal, "background")))
           throw new PostObservationSuperseded();
         const [roster, settings] = await Promise.all([
           readJoinedTeams(),
@@ -4542,7 +4542,7 @@ export async function openAccountRestConnection(
           const stored = await sidebarReadsFor(
             accountLifetime.signal,
             team.id,
-          ).passive(signal, (active) => refreshTeamSidebar(team.id, active));
+          ).background(signal, (active) => refreshTeamSidebar(team.id, active));
           if (!stored) throw new PostObservationSuperseded();
           const sidebar = await readTeamSidebar(team.id);
           if (!sidebar) throw Error("Missing signed sidebar");
