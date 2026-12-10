@@ -7033,7 +7033,11 @@ export function ChannelsWorkspace({
                 }
               : undefined
           }
-          access={canInvite ? connection : undefined}
+          access={
+            canInvite
+              ? { account: connection, verifications: teamVerifications.access }
+              : undefined
+          }
           opener={accountOverlay.opener}
           refresh={workspace.teamChoice.refresh}
           close={() => setAccountOverlay(null)}

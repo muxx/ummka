@@ -11,6 +11,7 @@ import {
   type TeamWorkspace,
 } from "../../src/entry/AccountTeamWindow.tsx";
 import { createAccountDisplayLanguages } from "../../src/entry/account-display-language.ts";
+import { emptyTeamSettingsVerifications } from "../../src/entry/team-settings-verifications.ts";
 import {
   connectInstallation,
   forgetInstallation,
@@ -41,11 +42,7 @@ function ObservedEventWorkspace({
   }, [connection, reportConnection]);
   return (
     <ChannelsWorkspace
-      teamVerifications={{
-        icons: new Map(),
-        invitationLinks: new Map(),
-        invalidatedInvitationLinks: new Map(),
-      }}
+      teamVerifications={emptyTeamSettingsVerifications()}
       workspace={workspace}
       language="en"
     />

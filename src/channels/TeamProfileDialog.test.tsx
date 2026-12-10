@@ -41,6 +41,7 @@ function show({
   const verifications = new Map();
   const invitationVerifications = new Map();
   const invalidatedLinks = new Map();
+  const accessVerifications = new Map();
   render(<button type="button">Team menu</button>);
   const opener = screen.getByRole<HTMLButtonElement>("button", {
     name: "Team menu",
@@ -73,7 +74,9 @@ function show({
               invalidatedLinks,
             }
           }
-          access={access}
+          access={
+            access && { account: access, verifications: accessVerifications }
+          }
           opener={opener}
           refresh={refresh}
           close={() => view.unmount()}
@@ -96,63 +99,80 @@ const openAccess = {
   policyEnforced: false,
 };
 
-test("checks an uncertain access change and refreshes the link without dropping the team name draft", async () => {
-  const before = "https://chat.example.test/invite/before";
-  const after = "https://chat.example.test/invite/after";
-  const invite = {
-    readTeamInviteLink: vi
-      .fn<WorkspaceConnection["readTeamInviteLink"]>()
-      .mockResolvedValueOnce(before)
-      .mockResolvedValueOnce(after),
-    regenerateTeamInviteLink:
-      vi.fn<WorkspaceConnection["regenerateTeamInviteLink"]>(),
-  };
-  const access = {
-    readTeamAccess: vi
-      .fn<WorkspaceConnection["readTeamAccess"]>()
-      .mockResolvedValueOnce(openAccess)
-      .mockResolvedValueOnce({ ...openAccess, allowOpenInvite: false }),
-    patchTeamAccess: vi
-      .fn<WorkspaceConnection["patchTeamAccess"]>()
-      .mockResolvedValue({ kind: "unconfirmed" }),
-  };
-  const { account, open } = show({ inviteRotation: invite, access });
-  account.readTeamProfile.mockResolvedValue(original);
-  const dialog = open();
-  const name = dialog.getByRole<HTMLInputElement>("textbox", {
-    name: "Team name",
-  });
-  const settings = within(dialog.getByRole("region", { name: "Team access" }));
-  const checkbox = await settings.findByRole("checkbox", {
-    name: "Allow open membership",
-  });
-  await dialog.findByText(before);
-  fireEvent.change(name, { target: { value: "Snow" } });
-  fireEvent.click(checkbox);
-  expect(settings.getByText(/invalidates the previous link/).hidden).toBe(
-    false,
-  );
+test.each([false, true])(
+  "checks an uncertain access change and refreshes the link (reopen: %s)",
+  async (reopen) => {
+    const before = "https://chat.example.test/invite/before";
+    const after = "https://chat.example.test/invite/after";
+    const invite = {
+      readTeamInviteLink: vi
+        .fn<WorkspaceConnection["readTeamInviteLink"]>()
+        .mockResolvedValueOnce(before)
+        .mockResolvedValue(after),
+      regenerateTeamInviteLink:
+        vi.fn<WorkspaceConnection["regenerateTeamInviteLink"]>(),
+    };
+    const access = {
+      readTeamAccess: vi
+        .fn<WorkspaceConnection["readTeamAccess"]>()
+        .mockResolvedValueOnce(openAccess)
+        .mockResolvedValueOnce({ ...openAccess, allowOpenInvite: false }),
+      patchTeamAccess: vi
+        .fn<WorkspaceConnection["patchTeamAccess"]>()
+        .mockResolvedValue({ kind: "unconfirmed" }),
+    };
+    const { account, open } = show({ inviteRotation: invite, access });
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    const settings = within(
+      dialog.getByRole("region", { name: "Team access" }),
+    );
+    const checkbox = await settings.findByRole("checkbox", {
+      name: "Allow open membership",
+    });
+    await dialog.findByText(before);
+    fireEvent.change(name, { target: { value: "Snow" } });
+    fireEvent.click(checkbox);
+    expect(settings.getByText(/invalidates the previous link/).hidden).toBe(
+      false,
+    );
 
-  const save = settings.getByRole("button", { name: "Save access" });
-  fireEvent.click(save);
-  const check = await settings.findByRole("button", { name: "Check" });
-  expect(check).toBe(save);
-  expect(document.activeElement).toBe(save);
-  expect(dialog.getByText(before)).toBeTruthy();
-  fireEvent.click(check);
-  await settings.findByText("Access saved.");
-  await dialog.findByText(after);
-  expect(name.value).toBe("Snow");
-  expect(account.patchTeamProfile).not.toHaveBeenCalled();
-  expect(invite.regenerateTeamInviteLink).not.toHaveBeenCalled();
-  expect(access.patchTeamAccess).toHaveBeenCalledExactlyOnceWith(
-    teamId,
-    openAccess,
-    { allowOpenInvite: false, allowedDomains: openAccess.allowedDomains },
-    expect.any(AbortSignal),
-  );
-  expect(access.readTeamAccess).toHaveBeenCalledTimes(2);
-});
+    const save = settings.getByRole("button", { name: "Save access" });
+    fireEvent.click(save);
+    const check = await settings.findByRole("button", { name: "Check" });
+    expect(check).toBe(save);
+    expect(document.activeElement).toBe(save);
+    expect(dialog.getByText(before)).toBeTruthy();
+    let verifying = settings;
+    let openDialog = dialog;
+    if (reopen) {
+      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+      openDialog = open();
+      await openDialog.findByRole("button", { name: "Save details" });
+      verifying = within(
+        openDialog.getByRole("region", { name: "Team access" }),
+      );
+      expect(access.readTeamAccess).toHaveBeenCalledOnce();
+      expect(verifying.queryByRole("textbox")).toBeNull();
+    }
+    fireEvent.click(await verifying.findByRole("button", { name: "Check" }));
+    await verifying.findByText("Access saved.");
+    await openDialog.findByText(after);
+    if (!reopen) expect(name.value).toBe("Snow");
+    expect(account.patchTeamProfile).not.toHaveBeenCalled();
+    expect(invite.regenerateTeamInviteLink).not.toHaveBeenCalled();
+    expect(access.patchTeamAccess).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      openAccess,
+      { allowOpenInvite: false, allowedDomains: openAccess.allowedDomains },
+      expect.any(AbortSignal),
+    );
+    expect(access.readTeamAccess).toHaveBeenCalledTimes(2);
+  },
+);
 
 test.each(["policy", "group"] as const)(
   "keeps the openness control out of %s-managed settings",

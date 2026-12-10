@@ -17,6 +17,7 @@ import {
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type {
+  TeamAccessVerification,
   TeamIconVerification,
   TeamInviteVerification,
 } from "../entry/team-settings-verifications.ts";
@@ -90,7 +91,10 @@ export function TeamProfileDialog({
     verifications: Map<string, TeamInviteVerification>;
     invalidatedLinks: Map<string, Set<string>>;
   };
-  access?: TeamAccessAccount;
+  access?: {
+    account: TeamAccessAccount;
+    verifications: Map<string, TeamAccessVerification>;
+  };
   opener: HTMLButtonElement;
   refresh: (
     signal: AbortSignal,
@@ -561,7 +565,7 @@ export function TeamProfileDialog({
           )}
           {!locked && access && (
             <TeamAccessSettings
-              account={access}
+              {...access}
               teamId={teamId}
               language={language}
               online={online}

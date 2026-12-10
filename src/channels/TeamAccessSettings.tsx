@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { TeamAccessVerification } from "../entry/team-settings-verifications.ts";
 import type {
   TeamAccessSettings as StoredAccess,
   TeamAccessDraft,
@@ -26,6 +27,7 @@ function sameAccess(left: TeamAccessDraft, right: TeamAccessDraft) {
 
 export function TeamAccessSettings({
   account,
+  verifications,
   teamId,
   language,
   online,
@@ -35,6 +37,7 @@ export function TeamAccessSettings({
   sessionIssue,
 }: {
   account: TeamAccessAccount;
+  verifications: Map<string, TeamAccessVerification>;
   teamId: string;
   language: EntryLanguage;
   online: boolean;
@@ -49,9 +52,9 @@ export function TeamAccessSettings({
   const primary = useRef<HTMLButtonElement>(null);
   const domainInput = useRef<HTMLInputElement>(null);
   const [editor, setEditor] = useState<Editor>();
-  const [pending, setPending] = useState<TeamAccessDraft>();
+  const [pending, setPending] = useState(() => verifications.get(teamId));
   const [working, setWorking] = useState<"reading" | "saving">();
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(() => (pending ? text.unknown : ""));
   const [unavailable, setUnavailable] = useState(false);
   const [invalidDomains, setInvalidDomains] = useState(false);
   const immutable = blocked || Boolean(working) || Boolean(pending) || !online;
@@ -74,7 +77,6 @@ export function TeamAccessSettings({
 
   function refuse() {
     setUnavailable(true);
-    setPending(undefined);
   }
 
   async function run(
@@ -119,18 +121,24 @@ export function TeamAccessSettings({
     const compared = pending && {
       allowOpenInvite: current.policyEnforced
         ? current.allowOpenInvite
-        : pending.allowOpenInvite,
-      allowedDomains: pending.allowedDomains,
+        : pending.draft.allowOpenInvite,
+      allowedDomains: pending.draft.allowedDomains,
     };
     const different = compared && !sameAccess(compared, current);
-    if (editor?.original.allowOpenInvite && !current.allowOpenInvite)
+    if (
+      (pending?.previouslyOpen ?? editor?.original.allowOpenInvite) &&
+      !current.allowOpenInvite
+    )
       linkChanged();
     setEditor({ original: current, draft: different ? compared : current });
+    verifications.delete(teamId);
     setPending(undefined);
     setMessage(!pending ? "" : different ? text.different : text.saved);
   }
 
-  const start = useEffectEvent(() => void run("reading", read, false));
+  const start = useEffectEvent(() => {
+    if (!pending) void run("reading", read, false);
+  });
   const release = useEffectEvent(() => onWorking(false));
   useEffect(() => {
     start();
@@ -165,7 +173,12 @@ export function TeamAccessSettings({
       } else if (result.kind === "refused") {
         refuse();
       } else if (result.kind === "unconfirmed") {
-        setPending(draft);
+        const verification = {
+          draft,
+          previouslyOpen: editor.original.allowOpenInvite,
+        };
+        verifications.set(teamId, verification);
+        setPending(verification);
         setMessage(text.unknown);
       } else {
         if (editor.original.allowOpenInvite && !draft.allowOpenInvite)

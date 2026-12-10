@@ -31,6 +31,7 @@ import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils.
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+import { emptyTeamSettingsVerifications } from "../entry/team-settings-verifications.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { accountEventConnections } from "../mattermost/account-event-connections.ts";
 import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
@@ -201,11 +202,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const teamVerifications = {
-  icons: new Map(),
-  invitationLinks: new Map(),
-  invalidatedInvitationLinks: new Map(),
-};
+const teamVerifications = emptyTeamSettingsVerifications();
 
 type DraftFileOwner = Awaited<ReturnType<Connection["openDraftFileWorkspace"]>>;
 
