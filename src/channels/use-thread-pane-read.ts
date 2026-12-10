@@ -60,7 +60,13 @@ export function useThreadPaneRead(
     // A hidden or revalidating list can still contain the pre-notification mark.
     return {
       confirmed:
-        online && initial && page?.status === "ready" ? row : undefined,
+        online &&
+        initial &&
+        page?.status === "ready" &&
+        row &&
+        inbox?.hasCurrentMembership(row)
+          ? row
+          : undefined,
       cached: row ?? initial,
     };
   });
@@ -150,9 +156,15 @@ export function useThreadPaneRead(
     )
       return;
     const request = new AbortController();
+    const observe = inbox?.beginMembershipRead();
     void visit.observe(request.signal).then(
       (mark) => {
-        if (!request.signal.aborted) setObservation(mark ?? "missing");
+        if (request.signal.aborted) return;
+        const winner =
+          mark && observe
+            ? observe(mark, Boolean(opening.cached && mark.unreadReplies === 0))
+            : mark;
+        setObservation(winner ?? "missing");
       },
       (error: unknown) => {
         if (request.signal.aborted) return;
@@ -169,35 +181,102 @@ export function useThreadPaneRead(
       },
     );
     return () => request.abort();
-  }, [online, visit, listed, manualObserved, observation, denied, handleError]);
+  }, [
+    online,
+    visit,
+    listed,
+    manualObserved,
+    observation,
+    denied,
+    handleError,
+    inbox,
+    opening,
+  ]);
 
   async function confirmView(
     signal: AbortSignal,
-    readWindow: () => ThreadReadWindow,
+    readWindow: () => ThreadReadWindow & { atEnd: boolean },
     reply?: ThreadReadReply,
   ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
     let through: number | undefined;
-    let finishPreview: (() => void) | undefined;
+    let atEnd: boolean | undefined;
+    let previewMembership: ReturnType<typeof inbox.currentMembership>;
+    let finishPreview: ReturnType<typeof inbox.previewReadRow>;
     const prepareWindow = () => {
       const window = readWindow();
-      if (reply) {
-        const next = Math.max(reply.createAt, window.through);
-        if (next !== through) {
-          through = next;
-          const previous = finishPreview;
-          finishPreview = inbox.previewReadRow(rootId, through);
-          previous?.();
-        }
+      const next = Math.max(reply?.createAt ?? 0, window.through);
+      const membership = inbox.currentMembership(rootId);
+      if (
+        next !== through ||
+        window.atEnd !== atEnd ||
+        membership !== previewMembership
+      ) {
+        atEnd = window.atEnd;
+        through = next;
+        previewMembership = membership;
+        const previous = finishPreview;
+        finishPreview = atEnd
+          ? inbox.previewReadRow(
+              rootId,
+              through,
+              Boolean(membership?.unreadReplies),
+            )
+          : undefined;
+        previous?.();
       }
-      return window;
+      const latest = membership?.lastReplyAt;
+      return !window.atEnd || (latest !== undefined && latest > next)
+        ? { ...window, readAt: next }
+        : window;
+    };
+    const checkBeforeRead = async (active: AbortSignal) => {
+      // The account runs this check after any earlier thread or team write.
+      let membership = inbox.currentMembership(rootId);
+      while (!membership) {
+        const accept = inbox.beginMembershipRead();
+        const observed = await visit.observe(active);
+        active.throwIfAborted();
+        if (!observed || !visit.isCurrent())
+          throw new DOMException("Thread visit ended", "AbortError");
+        accept(observed);
+        membership = inbox.currentMembership(rootId);
+      }
+      const visibleThrough = Math.max(
+        reply?.createAt ?? 0,
+        readWindow().through,
+      );
+      if (
+        membership.lastReplyAt !== undefined &&
+        membership.lastReplyAt > visibleThrough &&
+        membership.lastViewedAt >= visibleThrough
+      )
+        return membership;
+      if (
+        !membership.unreadReplies &&
+        (!reply || reply.createAt <= membership.lastViewedAt)
+      )
+        return membership;
     };
     try {
-      const outcome = await visit.auto(signal, reply, prepareWindow);
+      const outcome = await visit.auto(
+        signal,
+        reply,
+        prepareWindow,
+        checkBeforeRead,
+      );
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
-        setCommandMark(outcome.mark);
-        void inbox.confirmRead(outcome.mark, through);
-        return outcome.mark;
+        if (finishPreview) finishPreview(outcome.mark, through);
+        else
+          void inbox.confirmRead(
+            outcome.mark,
+            through,
+            null,
+            previewMembership,
+          );
+        const accepted = inbox.latestMembership(rootId) ?? outcome.mark;
+        setCommandMark(accepted);
+        return accepted;
       }
       if (outcome.kind === "unknown") {
         if (visit.isCurrent()) handleError(outcome.error, visit);
@@ -278,19 +357,21 @@ export function useThreadPaneRead(
     )
       return;
     try {
-      const mark = await visit.observe(signal);
+      const accept = inbox.beginMembershipRead();
+      const answer = await visit.observe(signal);
       if (!signal.aborted && !inbox.isRootUnavailable(rootId)) {
-        if (!mark) {
+        if (!answer) {
           inbox.observeMissingMembership(rootId);
           return;
         }
+        const mark = accept(answer, true);
+        if (!mark) return;
         if (
           manual?.status === "unknown" &&
           visit.getUncertainty()?.action === "auto"
         )
           setManual({ status: "checked", mark });
         setCommandMark(mark);
-        inbox.observeRead(mark);
       }
     } catch (error) {
       if (!signal.aborted) handleError(error, visit, onRevoked);
@@ -303,8 +384,15 @@ export function useThreadPaneRead(
     : (manual?.mark ??
       listed ??
       (typeof observation === "object" ? observation : undefined) ??
-      (!online ? cached : undefined));
-  const known = commandMark ?? mark;
+      (!online || visit?.getAutoReview() ? cached : undefined));
+  const membership = useSyncExternalStore(
+    useCallback(
+      (listener) => inbox?.subscribe(listener) ?? (() => {}),
+      [inbox],
+    ),
+    () => inbox?.latestMembership(rootId),
+  );
+  const known = (commandMark ?? mark) && (membership ?? commandMark ?? mark);
   const action = known
     ? known.unreadReplies > 0
       ? ("read" as const)

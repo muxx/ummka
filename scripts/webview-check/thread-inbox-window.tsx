@@ -211,6 +211,7 @@ async function controlStep(
     | "inbox-open-started"
     | "inbox-release-open"
     | "inbox-hidden"
+    | "inbox-read-received"
     | "inbox-back"
     | "revisit-start"
     | "revisit-hold"
@@ -484,6 +485,9 @@ export async function checkThreadInboxWindow(url: string) {
       throw Error(
         "Closing the discussion menu lost its opener, draft or reading position",
       );
+    // The dot clears optimistically. Observe the actual receipt before the
+    // next independent action changes this thread's membership.
+    if (android || present) await controlStep(url, "inbox-read-received");
     const toggle = await thread.findByRole("button", {
       name: "Follow thread",
       pressed: true,
@@ -611,17 +615,15 @@ export async function checkThreadInboxWindow(url: string) {
     const row = anchor(pane);
     const feed = pane.querySelector<HTMLElement>(".thread-feed");
     if (!row || !feed) throw Error("Missing reading position");
-    // Measure the settled reading line after the first page's entrance motion.
-    await Promise.allSettled(
-      feed
-        .getAnimations({ subtree: true })
-        .filter(
-          (motion) =>
-            motion instanceof CSSAnimation &&
-            motion.animationName === "thread-replies-enter",
-        )
-        .map((motion) => motion.finished),
-    );
+    // This scenario compares the settled reading line across six visits. A
+    // background WKWebView can suspend the entrance animation's finished promise.
+    for (const motion of feed.getAnimations({ subtree: true })) {
+      if (
+        motion instanceof CSSAnimation &&
+        motion.animationName === "thread-replies-enter"
+      )
+        motion.finish();
+    }
     feed.scrollTop +=
       row.getBoundingClientRect().top -
       feed.getBoundingClientRect().top -

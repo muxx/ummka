@@ -282,9 +282,12 @@ export function openThreadReplyWindow(
   const anchor = focus && { id: focus.id, createAt: focus.createAt };
   const cursors: Record<Direction, ThreadPageRequest["cursor"]> = {
     up: retained?.up.cursor ?? anchor,
-    down: retained?.replies.length
-      ? cursorFor(retained.replies[retained.replies.length - 1])
-      : (retained?.down.cursor ?? anchor),
+    down:
+      retained?.down.fromCreateAt !== undefined
+        ? undefined
+        : retained?.replies.length
+          ? cursorFor(retained.replies[retained.replies.length - 1])
+          : (retained?.down.cursor ?? anchor),
   };
   const localEdges: Partial<Record<Direction, RetainedEdge>> = {
     ...(parked && { up: parked.up, down: parked.down }),
@@ -1390,6 +1393,9 @@ export function openThreadReplyWindow(
     readReceiptWindow() {
       const rows = state.replies.filter((row) => verified.has(row.id));
       return {
+        atEnd:
+          state.down.status === "end" &&
+          rows.at(-1)?.id === state.replies.at(-1)?.id,
         rows,
         through: rows.reduce((time, row) => Math.max(time, row.createAt), 0),
       };

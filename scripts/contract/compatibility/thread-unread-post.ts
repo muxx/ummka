@@ -49,6 +49,7 @@ export async function checkThreadUnreadPost(
     scope: { userId: string; teamId: string; threadId: string },
     postId: string,
     expected: number[],
+    lastReplyAt: number,
   ) => {
     const [lastViewedAt, unreadReplies, unreadMentions] = expected;
     assert.deepEqual(
@@ -56,7 +57,13 @@ export async function checkThreadUnreadPost(
         id: postId,
         rootId: postId === scope.threadId ? null : scope.threadId,
       }),
-      { id: scope.threadId, lastViewedAt, unreadReplies, unreadMentions },
+      {
+        id: scope.threadId,
+        lastViewedAt,
+        unreadReplies,
+        unreadMentions,
+        lastReplyAt,
+      },
     );
     assert.deepEqual(
       receipt(await list(reader, scope.teamId, scope.threadId), scope.threadId),
@@ -103,12 +110,12 @@ export async function checkThreadUnreadPost(
       first.createAt > boundary ? 2 : 1,
       first.createAt >= boundary ? 2 : 1,
     ];
-    await mark(scope, last.id, fromLast);
-    await mark(scope, last.id, fromLast);
-    await mark(scope, root.id, [root.createAt - 1, 2, 2]);
+    await mark(scope, last.id, fromLast, last.createAt);
+    await mark(scope, last.id, fromLast, last.createAt);
+    await mark(scope, root.id, [root.createAt - 1, 2, 2], last.createAt);
     assert.equal((await reader.stopFollowingThread(scope)).status, "OK");
     assert.equal(await list(reader, teamId, root.id), undefined);
-    await mark(scope, last.id, fromLast);
+    await mark(scope, last.id, fromLast, last.createAt);
     assert.deepEqual(
       receipt(await list(writer, teamId, root.id), root.id),
       writerBefore,
@@ -136,7 +143,7 @@ export async function checkThreadUnreadPost(
   );
   const scope = { userId: "me", teamId: ties.teamId, threadId: root.id };
   for (const reply of [late, twin]) {
-    await mark(scope, reply.id, [at - 1, 2, 3]);
+    await mark(scope, reply.id, [at - 1, 2, 3], at);
   }
   console.log(
     `Mattermost ${version} confirmed both tied replies give the same boundary, two unread replies and three mentions.`,

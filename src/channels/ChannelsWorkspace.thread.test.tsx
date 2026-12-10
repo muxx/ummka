@@ -87,6 +87,7 @@ import {
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import { threadHistoryFixture } from "./thread-history.test-utils.ts";
+import * as threadInbox from "./thread-inbox.ts";
 import * as threadReplies from "./thread-reply-window.ts";
 import * as threadSelectionMotion from "./thread-selection-motion.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
@@ -512,11 +513,15 @@ function mount(
         new ResponseError(new Response(null, { status: 404 })),
       ),
     markThreadUnreadFromPost: vi.fn<Connection["markThreadUnreadFromPost"]>(),
-    markFollowedThreadRead(
-      ...[team, root, at, signal, sent]: Parameters<
+    async markFollowedThreadRead(
+      ...[team, root, at, signal, sent, checkBeforeRead]: Parameters<
         Connection["markFollowedThreadRead"]
       >
     ) {
+      if (checkBeforeRead && signal) {
+        const mark = await checkBeforeRead(signal);
+        if (mark) return mark;
+      }
       return writeThreadRead(
         team,
         root,
@@ -8473,6 +8478,7 @@ test.each([false, true])(
     fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
     const unread = await screen.findByRole("tab", { name: /Unread/ });
     fireEvent.click(unread);
+    expect(unread.textContent).toBe("Unread1");
     const row = await screen.findByRole("button", {
       name: /Review this build/,
     });
@@ -8505,7 +8511,19 @@ test.each([false, true])(
     await waitFor(() =>
       expect(connection.markFollowedThreadRead).toHaveBeenCalledOnce(),
     );
-    expect(row.textContent).toContain("1 new reply");
+    expect(row.textContent).not.toContain("1 new reply");
+    expect(row.hasAttribute("data-unread")).toBe(false);
+    expect(unread.textContent).toBe("Unread");
+    fireEvent.click(
+      within(pane).getByRole("button", { name: "Discussion actions" }),
+    );
+    const actions = await screen.findByRole("dialog", {
+      name: "Discussion actions",
+    });
+    expect(
+      within(actions).getByRole("button", { name: "Mark as unread" }),
+    ).toBeTruthy();
+    fireEvent.click(within(actions).getByRole("button", { name: "Close" }));
     const draft = await within(pane).findByRole<HTMLTextAreaElement>(
       "textbox",
       {
@@ -9008,13 +9026,7 @@ test("disabling collapsed threads while a root is opening retires the inbox and 
 
 test("a rejected view keeps its unread row and retries the same discussion when the window regains focus", async () => {
   const account = mount(true);
-  const source = inboxRow(account);
-  account.readThreadPage.mockResolvedValue({
-    kind: "page",
-    root: { ...source, rootId: "", messageSource: undefined },
-    replies: [],
-    next: null,
-  });
+  unreadInbox(account);
   account.markFollowedThreadRead
     .mockRejectedValueOnce(Error("request failed"))
     .mockImplementationOnce(async (_team, id, lastViewedAt = Date.now()) => ({
@@ -20416,8 +20428,9 @@ test.each([
       pane = within(
         await screen.findByRole("complementary", { name: "Thread" }),
       );
-      await pane.findByText("Reply number 61");
-      expect(pane.queryByText("Already read reply")).toBeNull();
+      // The preceding point read updated the loaded row. Reopening uses its
+      // confirmed unread boundary immediately while the next page is held.
+      await pane.findByText("Already read reply");
       expect(account.readThreadPage).not.toHaveBeenCalled();
       await act(async () =>
         nextMark.resolve({
@@ -20458,10 +20471,107 @@ test.each([
       account.readThreadPage.mock.calls
         .filter(([q]) => !q.cursor)
         .map(([q]) => [q.direction, q.fromCreateAt]),
-    ).toEqual([
-      ["up", 201],
-      ["down", 200],
-    ]);
+    ).toEqual(
+      entry === "parked recovery before mark"
+        ? [["down", 200]]
+        : [
+            ["up", 201],
+            ["down", 200],
+          ],
+    );
+  },
+);
+
+test.each([true, false])(
+  "reading a partial thread bounds the write and preserves its unread count (listed: %s)",
+  async (listed) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
+    const account = mount(true);
+    const post = listed ? inboxRow(account) : localRoot();
+    const first = {
+      ...reply,
+      userId: foreign,
+      rootId: post.id,
+      channelId: post.channelId,
+      createAt: 201,
+      updateAt: 201,
+      message: "First unread of two",
+    };
+    account.readFollowedThreads.mockResolvedValue({
+      items: listed
+        ? [{ ...inboxItem(post), lastReplyAt: first.createAt }]
+        : [],
+      nextBefore: null,
+    });
+    account.readFollowedThreadState.mockResolvedValue({
+      id: post.id,
+      following: true,
+      ...(listed && { lastReplyAt: first.createAt }),
+      lastViewedAt: 200,
+      unreadReplies: 2,
+      unreadMentions: 0,
+    });
+    const pendingWrite =
+      deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
+    account.markFollowedThreadRead.mockReturnValue(pendingWrite.promise);
+    account.readThreadPage.mockImplementation(async ({ direction }) => ({
+      ...page,
+      root: {
+        ...post,
+        rootId: "",
+        messageSource: undefined,
+        threadSummary: undefined,
+        lastReplyAt: undefined,
+      },
+      replies: direction === "down" ? [first] : [],
+      next:
+        direction === "down"
+          ? { id: first.id, createAt: first.createAt }
+          : null,
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const tab = await screen.findByRole("tab", { name: /Unread/ });
+    await waitFor(() => expect(tab.textContent).toBe("Unread1"));
+    if (listed) {
+      fireEvent.click(tab);
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Review this build/ }),
+      );
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "General" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+    }
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(first.message);
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    const state = opened.mock.results.at(-1)?.value?.getSnapshot();
+    expect(account.markFollowedThreadRead.mock.calls[0][2]).toBe(
+      first.createAt,
+    );
+    expect(state?.previewReads).toEqual([]);
+    if (listed) expect(tab.textContent).toBe("Unread1");
+    expect(state?.totals.value?.totalUnreadThreads).toBe(1);
+    fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
+    const menu = within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    );
+    expect(menu.getByRole("button", { name: "Mark as read" })).toBeTruthy();
+    expect(menu.queryByRole("button", { name: "Mark as unread" })).toBeNull();
+    await act(async () =>
+      pendingWrite.resolve({
+        id: post.id,
+        lastViewedAt: 201,
+        unreadReplies: 1,
+        unreadMentions: 0,
+      }),
+    );
   },
 );
 
@@ -20689,6 +20799,327 @@ test("deleting the root locks a cold inbox thread while its opening mark is pend
   );
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   expect(pane.queryByText("Review", { exact: false })).toBeNull();
+});
+
+test("opening a cached thread already read on another device preserves the other unread thread", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const opened = vi.spyOn(threadInbox, "openThreadInbox");
+  const account = mount(true);
+  const post = unreadInbox(account);
+  const remaining = {
+    total: 3,
+    totalUnreadThreads: 1,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  };
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...remaining,
+    totalUnreadThreads: 2,
+  });
+  const membership =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValue(membership.promise);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  const model = opened.mock.results.at(-1)?.value;
+  if (!model) throw Error("Missing mounted thread inbox");
+  account.readFollowedThreadTotals.mockResolvedValue(remaining);
+  const refreshed = deferred<typeof remaining>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(refreshed.promise);
+  const pages = account.readFollowedThreads.mock.calls.length;
+  let refreshing!: Promise<void>;
+  await act(async () => {
+    refreshing = model.refreshReadState();
+  });
+  await waitFor(() => {
+    expect(account.readFollowedThreads.mock.calls.length).toBeGreaterThan(
+      pages,
+    );
+    expect(model.getSnapshot().page.status).toBe("ready");
+  });
+  await act(async () => {
+    refreshed.resolve(remaining);
+    await refreshing;
+  });
+  const tab = screen.getByRole("tab", { name: /Unread/ });
+  expect(tab.textContent).toBe("Unread1");
+  fireEvent.click(row);
+  await waitFor(() =>
+    expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+  );
+  expect(tab.textContent).toBe("Unread1");
+  await act(async () =>
+    membership.resolve({
+      id: post.id,
+      following: true,
+      lastViewedAt: 202,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    }),
+  );
+  await waitFor(() =>
+    expect(model.getSnapshot().page.rows?.[0]?.unreadReplies).toBe(0),
+  );
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  expect(tab.textContent).toBe("Unread1");
+});
+
+test.each(["history", "write queue", "unseen reply"] as const)(
+  "a team total accepted during %s rechecks the thread before projecting a covering read",
+  async (phase) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
+    const account = mount(true);
+    const post = unreadInbox(account);
+    const page = account.readThreadPage.getMockImplementation();
+    if (!page) throw Error("Missing signed page fixture");
+    const gate = deferred<void>();
+    account.readThreadPage.mockImplementation(async (...args) => {
+      if (phase !== "write queue") await gate.promise;
+      return page(...args);
+    });
+    const connection = account.accountConnection;
+    const queued = deferred<void>();
+    if (phase === "write queue") {
+      const write = connection.markFollowedThreadRead.bind(connection);
+      vi.spyOn(connection, "markFollowedThreadRead").mockImplementation(
+        async (...args) => {
+          queued.resolve();
+          await gate.promise;
+          return write(...args);
+        },
+      );
+    }
+    const result = {
+      total: 3,
+      totalUnreadThreads: 2,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    };
+    account.readFollowedThreadTotals.mockResolvedValue(result);
+    const membership =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    account.readFollowedThreadState.mockReturnValue(membership.promise);
+    const receipt =
+      deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
+    account.markFollowedThreadRead.mockReturnValue(receipt.promise);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const row = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    fireEvent.click(row);
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    if (phase === "write queue") await queued.promise;
+    const model = opened.mock.results.at(-1)?.value;
+    if (!model) throw Error("Missing mounted thread inbox");
+    account.readFollowedThreadTotals.mockResolvedValue({
+      ...result,
+      totalUnreadThreads: 1,
+    });
+    await act(async () => model.refreshTotals());
+    await act(async () => gate.resolve());
+    await screen.findByText("Unread proof");
+    await waitFor(() =>
+      expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+    );
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    expect(screen.getByRole("tab", { name: /Unread/ }).textContent).toBe(
+      "Unread1",
+    );
+    const read = {
+      id: post.id,
+      following: true as const,
+      lastViewedAt: 200,
+      unreadReplies: phase === "unseen reply" ? 2 : 1,
+      unreadMentions: 0,
+      lastReplyAt: phase === "unseen reply" ? 350 : 202,
+    };
+    await act(async () => membership.resolve(read));
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    if (phase === "unseen reply") {
+      expect(model.getSnapshot().previewReads).toEqual([]);
+      expect(account.markFollowedThreadRead.mock.calls[0]?.[2]).toBe(202);
+    } else {
+      expect(model.getSnapshot().previewReads).toContainEqual(
+        expect.objectContaining({ id: post.id }),
+      );
+    }
+    expect(screen.getByRole("tab", { name: /Unread/ }).textContent).toBe(
+      phase === "unseen reply" ? "Unread1" : "Unread",
+    );
+    await act(async () =>
+      receipt.resolve({ ...read, lastViewedAt: 202, unreadReplies: 0 }),
+    );
+  },
+);
+
+test.each([true, false])(
+  "a delayed opening receipt reconciles a signed refresh (new reply: %s)",
+  async (newReply) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
+    const account = mount(true);
+    const post = unreadInbox(account);
+    const original = inboxItem(post);
+    const receipt =
+      deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
+    account.markFollowedThreadRead.mockReturnValue(receipt.promise);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const row = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    fireEvent.click(row);
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    expect(row.querySelector(".inbox-unread-dot")).toBeNull();
+    const model = opened.mock.results.at(-1)?.value;
+    if (!model) throw Error("Missing mounted thread inbox");
+    const advanced = newReply
+      ? { ...original, lastReplyAt: 300, unreadReplies: 2 }
+      : original;
+    account.readFollowedThreads.mockResolvedValue({
+      items: [advanced],
+      nextBefore: null,
+    });
+    await act(async () => model.refreshReadState());
+    expect(Boolean(row.querySelector(".inbox-unread-dot"))).toBe(newReply);
+    const held =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+    account.readFollowedThreads.mockReturnValue(held.promise);
+    await act(async () =>
+      receipt.resolve({
+        id: post.id,
+        lastViewedAt: 202,
+        lastReplyAt: 202,
+        unreadReplies: 0,
+        unreadMentions: 0,
+      }),
+    );
+    expect(model.getSnapshot().page.rows?.[0]?.lastReplyAt).toBe(
+      advanced.lastReplyAt,
+    );
+    expect(Boolean(row.querySelector(".inbox-unread-dot"))).toBe(newReply);
+    const pane = within(screen.getByRole("complementary", { name: "Thread" }));
+    fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
+    const menu = within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    );
+    expect(
+      menu.getByRole("button", {
+        name: newReply ? "Mark as read" : "Mark as unread",
+      }),
+    ).toBeTruthy();
+    await act(async () =>
+      held.resolve({ items: [advanced], nextBefore: null }),
+    );
+  },
+);
+
+test("a superseded point read cannot rewind a newer signed list row or the header action", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const opened = vi.spyOn(threadInbox, "openThreadInbox");
+  const account = mount(true);
+  const post = unreadInbox(account);
+  const point =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValue(point.promise);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  const model = opened.mock.results.at(-1)?.value;
+  if (!model) throw Error("Missing mounted thread inbox");
+  await act(async () => model.refreshTotals());
+  fireEvent.click(row);
+  await waitFor(() =>
+    expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+  );
+  const advanced = { ...inboxItem(post), lastReplyAt: 300, unreadReplies: 2 };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [advanced],
+    nextBefore: null,
+  });
+  await act(async () => model.refreshReadState());
+  const held =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+  account.readFollowedThreads.mockReturnValue(held.promise);
+  await act(async () =>
+    point.resolve({
+      id: post.id,
+      following: true,
+      lastReplyAt: 202,
+      lastViewedAt: 202,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    }),
+  );
+  expect(model.getSnapshot().page.rows?.[0]).toMatchObject({
+    lastReplyAt: 300,
+    unreadReplies: 2,
+  });
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
+  expect(
+    within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Mark as read" }),
+  ).toBeTruthy();
+  await act(async () => held.resolve({ items: [advanced], nextBefore: null }));
+});
+
+test("a late list keeps the membership from a newer point request in both the row and header", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const opened = vi.spyOn(threadInbox, "openThreadInbox");
+  const account = mount(true);
+  const post = unreadInbox(account);
+  const rowMark = inboxItem(post);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  const model = opened.mock.results.at(-1)?.value;
+  if (!model) throw Error("Missing mounted thread inbox");
+  const list =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+  account.readFollowedThreads.mockReturnValueOnce(list.promise);
+  const before = account.readFollowedThreads.mock.calls.length;
+  let refresh!: Promise<void>;
+  await act(async () => {
+    refresh = model.refreshReadState();
+  });
+  await waitFor(() =>
+    expect(account.readFollowedThreads.mock.calls.length).toBeGreaterThan(
+      before,
+    ),
+  );
+  account.readFollowedThreadState.mockResolvedValue({
+    ...rowMark,
+    following: true,
+    lastReplyAt: 300,
+    unreadReplies: 2,
+  });
+  fireEvent.click(row);
+  await waitFor(() =>
+    expect(model.latestMembership(post.id)?.lastReplyAt).toBe(300),
+  );
+  await act(async () => {
+    list.resolve({
+      items: [{ ...rowMark, lastViewedAt: 202, unreadReplies: 0 }],
+      nextBefore: null,
+    });
+    await refresh;
+  });
+  expect(row.querySelector(".inbox-unread-dot")).toBeTruthy();
+  expect(model.getSnapshot().page.rows?.[0]?.lastReplyAt).toBe(300);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
+  const menu = within(
+    await screen.findByRole("dialog", { name: "Discussion actions" }),
+  );
+  expect(menu.getByRole("button", { name: "Mark as read" })).toBeTruthy();
 });
 
 test("retrying a failed opening page confirms the visible thread once", async () => {
@@ -25627,6 +26058,97 @@ test.each([
   expect(menu.queryByRole("button", { name: "Reply" })).toBeNull();
 });
 
+test.each([true, false])(
+  "a partial opening receipt keeps the optimistic total for a queued live reply (entry owned a preview: %s)",
+  async (initiallyCovered) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
+    const { account, openThread, deliver } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const first = { ...reply, userId: foreign };
+    const arrival = {
+      ...first,
+      id: liveReply.postId,
+      createAt: Date.now() + 5000,
+      message: "Reply before the first receipt",
+    };
+    const mark = {
+      id: root.id,
+      lastViewedAt: first.createAt - 1,
+      unreadReplies: 1,
+      unreadMentions: 0,
+    };
+    account.readFollowedThreadState.mockResolvedValue({
+      ...mark,
+      lastReplyAt: initiallyCovered ? first.createAt : arrival.createAt,
+      following: true,
+    });
+    const initial = deferred<typeof mark>();
+    const subsequent = deferred<typeof mark>();
+    account.markFollowedThreadRead
+      .mockImplementationOnce((_team, _root, _at, _signal, sent) => {
+        sent?.();
+        return initial.promise;
+      })
+      .mockImplementation((_team, _root, _at, _signal, sent) => {
+        sent?.();
+        return subsequent.promise;
+      });
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: [first],
+    });
+    await screen.findByText(root.message);
+    const model = opened.mock.results.at(-1)?.value;
+    if (!model) throw Error("Missing mounted thread inbox");
+    account.readFollowedThreadTotals.mockResolvedValue({
+      total: 2,
+      totalUnreadThreads: 2,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    });
+    await act(async () => model.refreshTotals());
+    const pane = within(await openThread());
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    expect(model.getSnapshot().totals.value?.totalUnreadThreads).toBe(
+      initiallyCovered ? 1 : 2,
+    );
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: [first, arrival],
+    });
+    await deliver(liveReply);
+    await pane.findByText(arrival.message);
+    await waitFor(() =>
+      expect(model.getSnapshot().previewReads).toContainEqual(
+        expect.objectContaining({
+          id: root.id,
+          through: arrival.createAt,
+        }),
+      ),
+    );
+    await act(async () =>
+      initial.resolve({ ...mark, lastViewedAt: first.createAt + 1 }),
+    );
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+    );
+    expect(model.getSnapshot().previewReads).toHaveLength(1);
+    expect(model.getSnapshot().totals.value?.totalUnreadThreads).toBe(1);
+    await act(async () =>
+      subsequent.resolve({
+        ...mark,
+        lastViewedAt: arrival.createAt + 1,
+        unreadReplies: 0,
+      }),
+    );
+  },
+);
+
 test.each(["focused", "background"] as const)(
   "a %s open thread confirms another author's live reply without reopening",
   async (mode) => {
@@ -26068,6 +26590,10 @@ test.each([340, 360])(
       unreadMentions: 0,
       unreadReplies: through < arrival.createAt ? 1 : 0,
     };
+    account.readFollowedThreadState.mockResolvedValue({
+      ...read,
+      following: true,
+    });
     const held = deferred<typeof read>();
     account.markFollowedThreadRead
       .mockImplementationOnce((_team, _root, _at, _signal, sent) => {
