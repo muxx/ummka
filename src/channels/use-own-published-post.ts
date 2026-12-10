@@ -377,7 +377,6 @@ export function useOwnPublishedPost(settings: Settings) {
     const known = availablePost(opening.post);
     if (!known) return false;
     const post = withStoredDiscussion(known, opening.post);
-    if (post !== known) present(post.id, { kind: "post", post });
     const rights = controls(post);
     if (
       checks.current.has(opening.post.id) ||
@@ -386,6 +385,13 @@ export function useOwnPublishedPost(settings: Settings) {
       (kind === "history" && !rights.history)
     )
       return false;
+    // Keep an opened root subscribed between actions, including while its
+    // timeline is still reading the previous SQLite window.
+    if (
+      post !== known ||
+      (post.rootId === null && !observed.current.has(post.id))
+    )
+      present(post.id, { kind: "post", post });
     if (prior) close(prior, false);
     const value: PostForm = {
       ...opening,
