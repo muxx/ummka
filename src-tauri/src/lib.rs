@@ -261,6 +261,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::events::acknowledge_channel_notice,
             rest_ipc::events::close_channel_observer,
             rest_ipc::settings::read_workspace_settings,
+            rest_ipc::settings::read_account_display_language,
+            rest_ipc::settings::store_account_display_language,
             rest_ipc::composer_preferences::read_composer_preferences,
             rest_ipc::composer_preferences::begin_composer_preferences_read,
             rest_ipc::composer_preferences::store_composer_preferences_read,

@@ -385,7 +385,8 @@ mod tests {
                 let mut socket = acceptor.accept(socket).await.unwrap();
                 let mut incomplete = Vec::new();
                 let _ = socket.read_to_end(&mut incomplete).await;
-                // Aborting a request body can also close TLS before HTTP headers are flushed.
+                // A short source can abort before the client flushes HTTP headers.
+                // If it sent a length, the peer must have received fewer bytes.
                 if known_length
                     && let Some(end_of_headers) =
                         incomplete.windows(4).position(|bytes| bytes == b"\r\n\r\n")

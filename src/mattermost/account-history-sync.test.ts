@@ -70,6 +70,19 @@ function fixture(initial: number | null = null) {
         return true;
       },
     ),
+    unreadContinuation: vi
+      .fn<
+        (
+          _id: string,
+          _mode: boolean,
+          at: number,
+        ) => Promise<{
+          postId: string | null;
+          oldest: number;
+          windowId: string;
+        } | null>
+      >()
+      .mockResolvedValue(null),
     oldestMember: vi.fn(
       async (_channel: string, _mode: boolean): Promise<number | null> => null,
     ),
@@ -95,6 +108,7 @@ function fixture(initial: number | null = null) {
     following: vi.fn(async () => false),
     catalog: vi.fn(async () => ({
       collapsed: true,
+      visits: new Map<string, { at: number; unread: boolean }>(),
       channels: new Map([[channelId, teamId]]),
       threads: new Map([[rootId, address]]),
     })),
@@ -146,6 +160,7 @@ function fixture(initial: number | null = null) {
     channelId,
     rootId,
     pending,
+    teamId,
   };
 }
 test("a cold account prepares its followed threads and channel head before the first visit", async () => {
@@ -165,6 +180,356 @@ test("a cold account prepares its followed threads and channel head before the f
   ]);
   lifetime.abort();
 });
+test("a quiet migrated unread channel verifies its head in the background", async () => {
+  const { sync, owner, store, channelId, lifetime } = fixture(200);
+  const state = await owner.catalog();
+  state.visits.set(channelId, { at: 100, unread: true });
+  owner.catalog.mockResolvedValue(state);
+  store.unreadContinuation.mockResolvedValueOnce({
+    postId: null,
+    oldest: 200,
+    windowId: "1",
+  });
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(store.unreadContinuation).toHaveBeenCalledTimes(2),
+  );
+  expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([
+    "since",
+    "latest",
+  ]);
+  lifetime.abort();
+});
+
+test("prepares every unread page before a visit and resumes from SQLite on reconnect", async () => {
+  const { sync, owner, store, channelId, lifetime } = fixture(100);
+  const catalog = await owner.catalog();
+  owner.catalog.mockResolvedValue(
+    Object.assign(catalog, {
+      visits: new Map([[channelId, { at: 10, unread: true }]]),
+    }),
+  );
+  const posts = Array.from({ length: 209 }, (_, i) => ({
+    id: String(209 - i).padStart(26, "0"),
+    channelId,
+    userId: "peer",
+    rootId: null,
+    createAt: 209 - i,
+    updateAt: 209 - i,
+    editAt: 0,
+    message: "sample",
+    messageSource: null,
+    type: "",
+    hashtags: "",
+    isPinned: false,
+  }));
+  let saved = 60;
+  store.unreadContinuation.mockImplementation(async (_id, _mode, at) => {
+    const edge = posts[saved - 1];
+    return edge.createAt > at && saved < posts.length
+      ? { postId: posts[saved - 2].id, oldest: edge.createAt, windowId: "1" }
+      : null;
+  });
+  const ordinary = owner.page.getMockImplementation();
+  if (!ordinary) throw Error("Missing fixture page");
+  owner.page.mockImplementation(async (q, signal) => {
+    if (q.kind !== "before") return ordinary(q, signal);
+    const i = posts.findIndex((p) => p.id === q.postId);
+    expect(i).toBe(saved - 2);
+    saved = Math.min(i + 1 + 60, posts.length);
+    return ordinary(q, signal);
+  });
+  sync.online(true);
+  await vi.waitFor(() => expect(saved).toBe(posts.length));
+  expect(
+    owner.page.mock.calls.filter(([q]) => q.kind === "before"),
+  ).toHaveLength(3);
+  sync.online(false);
+  store.unreadContinuation.mockClear();
+  sync.online(true);
+  await vi.waitFor(() => expect(store.unreadContinuation).toHaveBeenCalled());
+  expect(
+    owner.page.mock.calls.filter(([q]) => q.kind === "before"),
+  ).toHaveLength(3);
+  lifetime.abort();
+});
+
+test("a live channel head prepares its unread span even when the channel was read at startup", async () => {
+  const { sync, owner, store, channelId, created, lifetime } = fixture(100);
+  const catalog = await owner.catalog();
+  catalog.visits.set(channelId, { at: 10, unread: false });
+  owner.catalog.mockResolvedValue(catalog);
+  sync.online(true);
+  await vi.waitFor(() => expect(owner.page).toHaveBeenCalled());
+  expect(store.unreadContinuation).not.toHaveBeenCalled();
+  await sync.notice({
+    kind: "ownReadChange",
+    scope: "channelViews",
+    channelTimes: { [channelId]: 20 },
+  });
+  store.unreadContinuation.mockResolvedValueOnce({
+    windowId: "1",
+    postId: "p".repeat(26),
+    oldest: 50,
+  });
+  await sync.notice({
+    kind: "posts",
+    changes: [{ ...created("3"), rootId: null }],
+  });
+  await vi.waitFor(() =>
+    expect(store.unreadContinuation).toHaveBeenCalledTimes(2),
+  );
+  expect(store.unreadContinuation).toHaveBeenCalledWith(channelId, true, 20);
+  expect(
+    owner.page.mock.calls.filter(([q]) => q.kind === "before"),
+  ).toHaveLength(1);
+  lifetime.abort();
+});
+
+test.each(["unchanged", "viewed", "marked unread"] as const)(
+  "a held catalog preserves live work and ordered read state (%s)",
+  async (change) => {
+    const { sync, owner, store, channelId, created, lifetime } = fixture(100);
+    const initial = await owner.catalog();
+    initial.visits.set(channelId, { at: 10, unread: false });
+    owner.catalog.mockResolvedValue(initial);
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.page).toHaveBeenCalled());
+    const held = pending<void>(),
+      entered = pending<void>();
+    owner.catalog.mockImplementationOnce(async () => {
+      const snapshot = {
+        ...initial,
+        visits: new Map([[channelId, { at: 10, unread: false }]]),
+      };
+      entered.resolve();
+      await held.promise;
+      return snapshot;
+    });
+    await sync.notice({ kind: "reconcile" });
+    await entered.promise;
+    if (change !== "unchanged")
+      await sync.notice({
+        kind: "ownReadChange",
+        scope: "channelViews",
+        channelTimes: { [channelId]: 90 },
+      });
+    store.unreadContinuation.mockImplementationOnce(async (_id, _mode, at) =>
+      at < 50 ? { windowId: "1", postId: "p".repeat(26), oldest: 50 } : null,
+    );
+    await sync.notice({
+      kind: "posts",
+      changes: [{ ...created("3"), rootId: null }],
+    });
+    await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce());
+    if (change === "marked unread") {
+      owner.catalog.mockResolvedValueOnce({
+        ...initial,
+        visits: new Map([[channelId, { at: 5, unread: true }]]),
+      });
+      await sync.notice({
+        kind: "ownReadChange",
+        scope: "channelUnread",
+        channelId,
+        postId: created("3").postId,
+        lastViewedAt: 5,
+        msgCount: 0,
+        msgCountRoot: 0,
+        mentionCount: 0,
+        mentionCountRoot: 0,
+        urgentMentionCount: 0,
+      });
+    }
+    held.resolve();
+    const expected =
+      change === "marked unread" ? 5 : change === "viewed" ? 90 : 10;
+    await vi.waitFor(() =>
+      expect(store.unreadContinuation).toHaveBeenCalledWith(
+        channelId,
+        true,
+        expected,
+      ),
+    );
+    expect(
+      owner.page.mock.calls.filter(([q]) => q.kind === "before"),
+    ).toHaveLength(change === "viewed" ? 0 : 1);
+    lifetime.abort();
+  },
+);
+
+test("a rate-limited live unread fill survives retry with stale read counters", async () => {
+  const { sync, owner, store, channelId, created, lifetime } = fixture(100);
+  const state = await owner.catalog();
+  state.visits.set(channelId, { at: 10, unread: false });
+  owner.catalog.mockResolvedValue(state);
+  const ordinary = owner.page.getMockImplementation();
+  if (!ordinary) throw Error("Missing fixture page");
+  let pages = 0;
+  store.unreadContinuation.mockImplementation(async () =>
+    pages < 2 ? { postId: "p".repeat(26), oldest: 100, windowId: "1" } : null,
+  );
+  owner.page.mockImplementation(async (q, signal) => {
+    if (q.kind === "before" && ++pages === 1)
+      throw new ResponseError(
+        new Response(null, { status: 429, headers: { "Retry-After": "1" } }),
+      );
+    return ordinary(q, signal);
+  });
+  vi.useFakeTimers();
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.page).toHaveBeenCalled());
+    await sync.notice({
+      kind: "posts",
+      changes: [{ ...created("3"), rootId: null }],
+    });
+    await vi.waitFor(() => expect(pages).toBe(1));
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(pages).toBe(2));
+    expect(store.finish).toHaveBeenCalledOnce();
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test.each(["live", "foreground", "repopulated"] as const)(
+  "%s replacement of a queued unread window starts from the new continuation",
+  async (source) => {
+    const { sync, owner, store, channelId, teamId, created, lifetime } =
+      fixture(100);
+    const state = await owner.catalog();
+    const second = "b".repeat(26),
+      third = "z".repeat(26);
+    for (const id of [channelId, second, third]) {
+      state.channels.set(id, teamId);
+      state.visits.set(id, { at: 10, unread: true });
+    }
+    owner.catalog.mockResolvedValue(state);
+    let oldest = 50;
+    let completed = false;
+    store.unreadContinuation.mockImplementation(async (id) =>
+      id === channelId && !completed
+        ? {
+            postId: String(oldest),
+            oldest,
+            windowId: source === "repopulated" ? "1" : String(oldest),
+          }
+        : null,
+    );
+    const ordinary = owner.page.getMockImplementation();
+    if (!ordinary) throw Error("Missing fixture page");
+    owner.page.mockImplementation(async (q, signal) => {
+      if (q.channelId === second && oldest === 50) {
+        if (source === "live")
+          await sync.notice({
+            kind: "posts",
+            changes: [{ ...created("3"), rootId: null }],
+          });
+        oldest = 200;
+      }
+      if (q.kind === "before" && q.postId === "200") completed = true;
+      return ordinary(q, signal);
+    });
+    sync.online(true);
+    await vi.waitFor(() => expect(completed).toBe(true));
+    expect(
+      owner.page.mock.calls.flatMap(([q]) =>
+        q.kind === "before" ? [q.postId] : [],
+      ),
+    ).toEqual(["50", "200"]);
+    lifetime.abort();
+  },
+);
+
+test.each([false, true])(
+  "a failed live read retries before the next unread page (new live head: %s)",
+  async (reset) => {
+    const { sync, owner, store, teamId, created, lifetime } = fixture(100);
+    const channel = "b".repeat(26);
+    const state = await owner.catalog();
+    state.channels.set(channel, teamId);
+    state.visits.set(channel, { at: 10, unread: true });
+    owner.catalog.mockResolvedValue(state);
+    const second = pending<void>();
+    let fills = 0;
+    store.unreadContinuation.mockImplementation(async (id) =>
+      id === channel && fills < 2
+        ? { postId: String(50 - fills), oldest: 50 - fills, windowId: "1" }
+        : null,
+    );
+    const ordinary = owner.page.getMockImplementation();
+    if (!ordinary) throw Error("Missing fixture page");
+    owner.post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    owner.page.mockImplementation(async (q, signal) => {
+      if (q.kind === "before") {
+        if (++fills === 1)
+          await sync.notice({
+            kind: "posts",
+            changes: [
+              created("3"),
+              ...(reset
+                ? [{ ...created("4"), channelId: channel, rootId: null }]
+                : []),
+            ],
+          });
+        else await second.promise;
+      }
+      return ordinary(q, signal);
+    });
+    vi.useFakeTimers();
+    try {
+      sync.online(true);
+      await vi.waitFor(() =>
+        expect(owner.post.mock.calls.length).toBe(reset ? 2 : 1),
+      );
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.waitFor(() =>
+        expect(store.finish).toHaveBeenCalledTimes(reset ? 2 : 1),
+      );
+      expect(owner.post).toHaveBeenCalledTimes(reset ? 3 : 2);
+    } finally {
+      second.resolve();
+      lifetime.abort();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("unread fills rotate between channels and leave a stationary time cursor for the next sweep", async () => {
+  const { sync, owner, store, channelId, teamId, lifetime } = fixture(100);
+  const other = "q".repeat(26);
+  const state = await owner.catalog();
+  state.channels.set(other, teamId);
+  owner.catalog.mockResolvedValue(
+    Object.assign(state, {
+      visits: new Map([
+        [channelId, { at: 10, unread: true }],
+        [other, { at: 20, unread: true }],
+      ]),
+    }),
+  );
+  store.unreadContinuation.mockResolvedValue({
+    windowId: "1",
+    postId: "p".repeat(26),
+    oldest: 30,
+  });
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(store.unreadContinuation).toHaveBeenCalledTimes(4),
+  );
+  expect(store.unreadContinuation.mock.calls.map(([id]) => id)).toEqual([
+    channelId,
+    other,
+    channelId,
+    other,
+  ]);
+  expect(
+    owner.page.mock.calls.filter(([q]) => q.kind === "before"),
+  ).toHaveLength(2);
+  lifetime.abort();
+});
+
 test("disconnected receipts survive until the channel and subscription catalog is confirmed", async () => {
   const { sync, owner, store, address, created, channelId, lifetime, pending } =
     fixture(150);
@@ -343,6 +708,7 @@ test("a signed channel refusal reaches the open draft before an unrelated channe
       [channelId, address.teamId],
       [other, address.teamId],
     ]),
+    visits: new Map(),
     threads: new Map(),
   });
   const hold = pending<void>();
@@ -588,6 +954,7 @@ test("a fresh queue delivers a confirmed channel's live receipt while another te
       [channelId, teamId],
       [other, visibleTeam],
     ]),
+    visits: new Map(),
     threads: new Map(),
   };
   owner.catalog.mockResolvedValue(state);
@@ -654,6 +1021,7 @@ test.each([true, false])(
         return {
           collapsed: true,
           channels: new Map(member ? [[channelId, address.teamId]] : []),
+          visits: new Map(),
           threads: new Map(),
         };
       });
@@ -760,6 +1128,7 @@ test.each([true, false])(
         return {
           ...previous,
           channels: member ? previous.channels : new Map(),
+          visits: new Map(),
           threads: new Map(),
         };
       });
@@ -1236,6 +1605,7 @@ test("a stale joined channel cannot reject a live receipt in another channel", a
       [channelId, address.teamId],
       [peer, address.teamId],
     ]),
+    visits: new Map(),
     threads: new Map(),
   });
   const started = pending<void>(),
@@ -1416,6 +1786,7 @@ test("archiving a channel retires active subscription work while preserving a vi
   owner.catalog.mockResolvedValue({
     collapsed: true,
     channels: new Map(),
+    visits: new Map(),
     threads: new Map(),
   });
   await sync.notice({
@@ -1488,6 +1859,7 @@ test("archive interrupts a held channel head before the next page or point verif
   owner.catalog.mockResolvedValue({
     collapsed: true,
     channels: new Map(),
+    visits: new Map(),
     threads: new Map(),
   });
   await sync.notice({
@@ -1584,6 +1956,7 @@ test.each(["post", "head"])(
     owner.catalog.mockResolvedValue({
       collapsed: true,
       channels: new Map(),
+      visits: new Map(),
       threads: new Map(),
     });
     await sync.notice({
@@ -1699,6 +2072,7 @@ test("a live post is projected between two exact reads of an unrelated capped ch
       [channelId, address.teamId],
       [peer, address.teamId],
     ]),
+    visits: new Map(),
     threads: new Map(),
   });
   owner.page.mockImplementation(async (q) => ({

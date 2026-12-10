@@ -6,6 +6,7 @@ import {
   CommandsApi,
   Configuration,
   FilesApi,
+  type PatchUserRequestLocaleEnum,
   type Post,
   PostsApi,
   ResponseError,
@@ -43,6 +44,10 @@ import {
   releaseErrorBody,
   rethrowWithoutBody,
 } from "./account-directory-error.ts";
+import {
+  patchAccountDisplayLanguage,
+  readAccountDisplayLanguage,
+} from "./account-display-language.ts";
 import {
   type AccountDisplaySetting,
   writeAccountDisplaySetting,
@@ -326,6 +331,7 @@ import {
   bindAccountDirectoryReads,
   sidebarReadsFor,
 } from "./sidebar-read-queue.ts";
+import { unreadVisitTime } from "./sidebar-rows.ts";
 import type { StandardEmojiTone } from "./standard-emoji-picker.ts";
 import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
@@ -588,6 +594,72 @@ export async function openAccountRestConnection(
     return readWhileOpen(
       () => withAbortSignals([signal, accountLifetime.signal], run),
       signal,
+    );
+  }
+  type DisplayLanguageObservation = Awaited<
+    ReturnType<typeof readAccountDisplayLanguage>
+  >;
+  let latestDisplayLanguage:
+    | { observed: DisplayLanguageObservation; request: number }
+    | undefined;
+  let displayLanguageRequest = 0;
+  let displayLanguageCache = Promise.resolve();
+  function rememberDisplayLanguage(
+    observed: DisplayLanguageObservation,
+    request: number,
+  ) {
+    if (
+      latestDisplayLanguage &&
+      (latestDisplayLanguage.observed.profileUpdatedAt >
+        observed.profileUpdatedAt ||
+        (latestDisplayLanguage.observed.profileUpdatedAt ===
+          observed.profileUpdatedAt &&
+          latestDisplayLanguage.request > request))
+    )
+      return latestDisplayLanguage;
+    latestDisplayLanguage = { observed, request };
+    return latestDisplayLanguage;
+  }
+  function cacheDisplayLanguage(
+    observed: DisplayLanguageObservation,
+    request: number,
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted();
+    const observation = rememberDisplayLanguage(observed, request);
+    const store = displayLanguageCache.then(async () => {
+      signal.throwIfAborted();
+      // Earlier requests can return the same millisecond timestamp as a save.
+      if (
+        observation.request !== request ||
+        latestDisplayLanguage !== observation
+      )
+        return;
+      try {
+        const saved = await readWhileOpen(
+          () =>
+            invoke<DisplayLanguageObservation>(
+              "store_account_display_language",
+              {
+                rid,
+                ...observed,
+              },
+            ),
+          signal,
+        );
+        rememberDisplayLanguage(saved, request);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error !== "history_storage_unavailable") throw error;
+        // The signed result can still be applied to this session.
+      }
+    });
+    displayLanguageCache = store.then(
+      () => {},
+      () => {},
+    );
+    return store.then(
+      () => (latestDisplayLanguage ?? observation).observed.locale,
     );
   }
   function readGuestChannelCatalog<T>(
@@ -3959,6 +4031,44 @@ export async function openAccountRestConnection(
         };
       });
     },
+    readCachedAccountDisplayLanguage() {
+      return readWhileOpen(async () => {
+        const saved = await invoke<DisplayLanguageObservation | null>(
+          "read_account_display_language",
+          { rid },
+        );
+        return saved
+          ? rememberDisplayLanguage(saved, 0).observed.locale
+          : (latestDisplayLanguage?.observed.locale ?? null);
+      });
+    },
+    refreshAccountDisplayLanguage(signal?: AbortSignal) {
+      const request = ++displayLanguageRequest;
+      return runAccountRequest(async (active) => {
+        const observed = await readAccountDisplayLanguage(
+          config,
+          userId,
+          active,
+        );
+        return cacheDisplayLanguage(observed, request, active);
+      }, signal);
+    },
+    updateAccountDisplayLanguage(
+      locale: PatchUserRequestLocaleEnum,
+      signal?: AbortSignal,
+    ) {
+      const request = ++displayLanguageRequest;
+      return runAccountRequest(async (active) => {
+        const observed = await patchAccountDisplayLanguage(
+          config,
+          userId,
+          locale,
+          active,
+        );
+        await cacheDisplayLanguage(observed, request, active);
+        return observed.locale;
+      }, signal);
+    },
     subscribeToWorkspacePreferences(listener: () => void) {
       if (retired) return () => {};
       workspacePreferenceListeners.add(listener);
@@ -4562,6 +4672,13 @@ export async function openAccountRestConnection(
         syncState({ kind: "finish", channelId, postId, revision }),
       forget: (channelId) => syncState({ kind: "forget", channelId }),
       retain: (channels) => syncState({ kind: "retain", channels }),
+      unreadContinuation: (channelId, collapsed, lastViewedAt) =>
+        syncState({
+          kind: "unreadContinuation",
+          channelId,
+          collapsed,
+          lastViewedAt,
+        }),
       oldestMember: (channelId, collapsed) =>
         syncState({ kind: "oldestMember", channelId, collapsed }),
       oldestThreadMember: ({
@@ -4592,6 +4709,7 @@ export async function openAccountRestConnection(
           settings.server,
         );
         const channels = new Map<string, string>();
+        const visits = new Map<string, { at: number; unread: boolean }>();
         const threads = new Map<
           string,
           import("./thread-history-sync.ts").ThreadHistoryAddress
@@ -4604,8 +4722,15 @@ export async function openAccountRestConnection(
           if (!stored) throw new PostObservationSuperseded();
           const sidebar = await readTeamSidebar(team.id);
           if (!sidebar) throw Error("Missing signed sidebar");
-          for (const c of sidebar.data.channels)
-            if (!c.deleteAt && !channels.has(c.id)) channels.set(c.id, team.id);
+          for (const c of sidebar.data.channels) {
+            if (c.deleteAt || channels.has(c.id)) continue;
+            channels.set(c.id, team.id);
+            if (c.lastViewedAt !== null)
+              visits.set(c.id, {
+                at: c.lastViewedAt,
+                unread: unreadVisitTime(c, collapsed) !== null,
+              });
+          }
           if (!collapsed) continue;
           let before: string | undefined;
           do {
@@ -4626,7 +4751,7 @@ export async function openAccountRestConnection(
             before = page.nextBefore ?? undefined;
           } while (before);
         }
-        return { collapsed, channels, threads };
+        return { collapsed, channels, threads, visits };
       },
       isMember: async (teamId, channelId, signal) =>
         (await api.readOwnChannelMembership(teamId, channelId, signal)) ===

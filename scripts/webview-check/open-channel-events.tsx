@@ -10,6 +10,7 @@ import {
   AccountTeamWindow,
   type TeamWorkspace,
 } from "../../src/entry/AccountTeamWindow.tsx";
+import { createAccountDisplayLanguages } from "../../src/entry/account-display-language.ts";
 import {
   connectInstallation,
   forgetInstallation,
@@ -210,6 +211,7 @@ export async function checkOpenChannelEvents(
                   serverUrl={server}
                   userId={"b".repeat(26)}
                   language="en"
+                  displayLanguages={createAccountDisplayLanguages()}
                   threadReads={createThreadReadCoordination()}
                   onSessionEnded={() => {
                     throw Error(

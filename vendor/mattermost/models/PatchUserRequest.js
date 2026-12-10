@@ -1,3 +1,7 @@
+export const PatchUserRequestLocaleEnum = {
+    Ru: 'ru',
+    En: 'en',
+};
 export function instanceOfPatchUserRequest(value) {
     return true;
 }
@@ -13,6 +17,7 @@ export function PatchUserRequestFromJSONTyped(json, ignoreDiscriminator) {
         'lastName': json['last_name'] == null ? undefined : json['last_name'],
         'nickname': json['nickname'] == null ? undefined : json['nickname'],
         'position': json['position'] == null ? undefined : json['position'],
+        'locale': json['locale'] == null ? undefined : json['locale'],
         'notifyProps': json['notify_props'] == null ? undefined : json['notify_props'],
     };
 }
@@ -28,6 +33,7 @@ export function PatchUserRequestToJSONTyped(value, ignoreDiscriminator = false) 
         'last_name': value['lastName'],
         'nickname': value['nickname'],
         'position': value['position'],
+        'locale': value['locale'],
         'notify_props': value['notifyProps'],
     };
 }

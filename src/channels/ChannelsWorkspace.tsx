@@ -847,6 +847,7 @@ export function ChannelsWorkspace({
     connection,
     team.id,
     Boolean(revocationActive || resultRevocation),
+    language,
   );
   useLayoutEffect(() => {
     if (requestedPosition) setDraftSection(null);

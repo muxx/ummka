@@ -40,6 +40,7 @@ import { createDirectoryReadQueue } from "../mattermost/sidebar-read-queue";
 import {
   type SidebarPreferences,
   sidebarPreferences,
+  workspaceServerPolicy,
 } from "../mattermost/workspace-preferences.ts";
 import {
   design,
@@ -53,6 +54,7 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 import { createPublishedReadingHistory } from "./published-reading-history.ts";
+import { workspaceFeedbackDuration } from "./WorkspaceFeedback.tsx";
 
 vi.mock("../entry/use-system-permalink.tsx", { spy: true });
 
@@ -1635,7 +1637,7 @@ test("losing the position before acknowledging a system post offers an explicit 
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 
-test.each(["Cancel", "Close", "Escape"] as const)(
+test.each(["Cancel", "Close", "the native cancel event"] as const)(
   "declining private membership with %s dismisses just this delivery and preserves its old draft",
   async (action) => {
     queue.push({ id: "1", href: href(root.id) });
@@ -1648,7 +1650,8 @@ test.each(["Cancel", "Close", "Escape"] as const)(
       name: "Join the private channel?",
     });
     expect(acks).toHaveLength(0);
-    if (action === "Escape") fireEvent.keyDown(document.body, { key: action });
+    if (action === "the native cancel event")
+      fireEvent(dialog, new Event("cancel", { cancelable: true }));
     else fireEvent.click(within(dialog).getByRole("button", { name: action }));
     await waitFor(() => expect(queue).toHaveLength(0));
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
@@ -5090,6 +5093,400 @@ test("the saved click-to-reply preference applies to the desktop message gesture
   fireEvent.click(message(), { detail: 1 });
   await screen.findByRole("button", { name: "Close thread" });
 });
+
+test("the unsupported account display language uses English until the user explicitly saves a language", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account, view } = publishedConversation("Release ready");
+  let locale = "es";
+  const refresh = vi.fn(async () => locale);
+  const write = vi.fn(async (value: string) => {
+    locale = value;
+    return locale;
+  });
+  write.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  Object.assign(account, {
+    readCachedAccountDisplayLanguage: vi.fn(async () => locale),
+    refreshAccountDisplayLanguage: refresh,
+    updateAccountDisplayLanguage: write,
+  });
+  view.rerender(<App language="ru" />);
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  await waitFor(() => expect(document.documentElement.lang).toBe("en"));
+  await openSyntheticDesign();
+  const draft = "Keep the current draft";
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Design…",
+  });
+  fireEvent.input(field, {
+    target: { value: draft },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const settingsDialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  const displayTab = settingsDialog.queryByRole("tab", { name: "Display" });
+  fireEvent.click(
+    displayTab ?? settingsDialog.getByRole("button", { name: "Display" }),
+  );
+  const unsupported = "Language Español (not supported)";
+  const explanation = /using English for the interface and dates/u;
+  expect(settingsDialog.getByText(explanation)).toBeTruthy();
+  expect(write).not.toHaveBeenCalled();
+
+  async function select(current: string, value: string) {
+    const trigger = settingsDialog.getByRole("button", {
+      name: current,
+    });
+    await waitFor(() =>
+      expect(trigger.getAttribute("aria-disabled")).toBeNull(),
+    );
+    fireEvent.click(trigger);
+    const list = within(
+      await screen.findByRole("listbox", { name: "Language" }),
+    );
+    fireEvent.click(list.getByRole("option", { name: value }));
+  }
+  await select(unsupported, "English");
+  await settingsDialog.findByText("Couldn’t save “Language”.");
+  expect(
+    settingsDialog.getByRole("button", { name: unsupported }),
+  ).toBeTruthy();
+  expect(locale).toBe("es");
+  await select(unsupported, "English");
+  const savedNotice = await settingsDialog.findByText("Saved “Language”.");
+  expect(savedNotice.getAttribute("role")).toBe("status");
+  expect(savedNotice.classList.contains("settings-result")).toBe(true);
+  expect(settingsDialog.queryByText(explanation)).toBeNull();
+  expect(write).toHaveBeenLastCalledWith("en", expect.any(AbortSignal));
+  expect(document.documentElement.lang).toBe("en");
+
+  await select("Language English", "Русский");
+  await waitFor(() => expect(document.documentElement.lang).toBe("ru"));
+  const russian = within(
+    await screen.findByRole("dialog", {
+      name: /^(Настройки|Отображение)$/u,
+    }),
+  );
+  expect(russian.getByRole("button", { name: "Язык Русский" })).toBeTruthy();
+  fireEvent.click(russian.getByRole("button", { name: "Закрыть" }));
+  expect(field.isConnected).toBe(true);
+  expect(field.value).toBe(draft);
+});
+
+test.each(["en", "es"])(
+  "limits the display language to the server list %s",
+  async (available) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account, view } = publishedConversation("Release ready");
+    const settings = await account.readWorkspaceSettings();
+    account.readWorkspaceSettings.mockResolvedValue({
+      ...settings,
+      server: workspaceServerPolicy({ AvailableLocales: available }, {}),
+    });
+    account.refreshAccountDisplayLanguage.mockResolvedValue("ru");
+    const write = vi.fn(async () => "en");
+    Object.assign(account, { updateAccountDisplayLanguage: write });
+    view.rerender(<App language="ru" />);
+    await openSyntheticDesign();
+    await waitFor(() => expect(document.documentElement.lang).toBe("en"));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Display" }) ??
+        dialog.getByRole("button", { name: "Display" }),
+    );
+    const restricted = "Русский (unavailable on this server)";
+    const trigger = dialog.getByRole("button", {
+      name: `Language ${restricted}`,
+    });
+    expect(
+      dialog.getByText(/account language isn’t available on this server/u),
+    ).toBeTruthy();
+    expect(write).not.toHaveBeenCalled();
+    if (available === "es") {
+      expect(trigger.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(trigger);
+      expect(dialog.getByText(/No languages supported by Ummka/u)).toBeTruthy();
+      expect(screen.queryByRole("listbox", { name: "Language" })).toBeNull();
+      return;
+    }
+    await waitFor(() =>
+      expect(trigger.getAttribute("aria-disabled")).toBeNull(),
+    );
+    fireEvent.click(trigger);
+    const list = within(
+      await screen.findByRole("listbox", { name: "Language" }),
+    );
+    expect(
+      list
+        .getByRole("option", { name: /^Русский/u })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    expect(list.getAllByRole("option")).toHaveLength(2);
+    fireEvent.click(list.getByRole("option", { name: "English" }));
+    await dialog.findByRole("button", { name: "Language English" });
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      "en",
+      expect.any(AbortSignal),
+    );
+  },
+);
+
+test("the language selector waits for a signed server policy after loading older account settings", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Release ready");
+  const previous = await account.readWorkspaceSettings();
+  let confirmPolicy!: () => void;
+  const confirmation = new Promise<void>((resolve) => {
+    confirmPolicy = resolve;
+  });
+  account.refreshWorkspaceServerPolicy.mockImplementation(async () => {
+    await confirmation;
+    account.readWorkspaceSettings.mockResolvedValue({
+      ...previous,
+      server: workspaceServerPolicy({ AvailableLocales: "en" }, {}),
+    });
+    return true;
+  });
+  const write = vi.fn(async () => "ru");
+  Object.assign(account, { updateAccountDisplayLanguage: write });
+  await openSyntheticDesign();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  const trigger = await dialog.findByRole("button", {
+    name: "Language English",
+  });
+  expect(trigger.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("listbox", { name: "Language" })).toBeNull();
+  expect(write).not.toHaveBeenCalled();
+
+  await act(async () => confirmPolicy());
+  await waitFor(() => expect(trigger.getAttribute("aria-disabled")).toBeNull());
+  fireEvent.click(trigger);
+  const list = within(await screen.findByRole("listbox", { name: "Language" }));
+  expect(list.getAllByRole("option")).toHaveLength(1);
+  expect(list.getByRole("option", { name: "English" })).toBeTruthy();
+});
+
+test("a language save can be checked and acknowledged in the active team", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Release ready", true);
+  let finishWrite!: () => void;
+  const heldWrite = new Promise<void>((resolve) => {
+    finishWrite = resolve;
+  });
+  const write = vi.fn(async () => {
+    await heldWrite;
+    account.refreshAccountDisplayLanguage
+      .mockRejectedValueOnce(Error("Temporary read failure"))
+      .mockResolvedValue("ru");
+    throw Error("Write reply lost");
+  });
+  Object.assign(account, { updateAccountDisplayLanguage: write });
+  async function displaySettings() {
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Display" }) ??
+        dialog.getByRole("button", { name: "Display" }),
+    );
+    return dialog;
+  }
+  await screen.findByRole("button", { name: "Team menu, Winter" });
+  const winterSettings = await displaySettings();
+  const trigger = await winterSettings.findByRole("button", {
+    name: "Language English",
+  });
+  await waitFor(() => expect(trigger.getAttribute("aria-disabled")).toBeNull());
+  fireEvent.click(trigger);
+  const list = within(await screen.findByRole("listbox", { name: "Language" }));
+  fireEvent.click(list.getByRole("option", { name: "Русский" }));
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  fireEvent.click(winterSettings.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Summer" }));
+  await screen.findByRole("button", { name: "Team menu, Summer" });
+  const summerSettings = await displaySettings();
+  await summerSettings.findByText("Saving…");
+  await act(async () => finishWrite());
+  const check = await summerSettings.findByRole("button", {
+    name: "Check “Language”",
+  });
+  expect(
+    summerSettings
+      .getByRole("button", { name: "Language English" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  expect(write).toHaveBeenCalledOnce();
+  fireEvent.click(check);
+  await summerSettings.findByText("Сохранена настройка «Язык».");
+  expect(document.documentElement.lang).toBe("ru");
+  expect(write).toHaveBeenCalledOnce();
+  fireEvent.click(summerSettings.getByRole("button", { name: "Закрыть" }));
+  expect(screen.queryByText("Сохранена настройка «Язык».")).toBeNull();
+});
+
+test("the language save result waits while another settings picker is open", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Release ready");
+  let refuseWrite!: () => void;
+  const pendingWrite = new Promise<string>((_, reject) => {
+    refuseWrite = () =>
+      reject(new ResponseError(new Response(null, { status: 403 })));
+  });
+  const write = vi.fn(() => pendingWrite);
+  Object.assign(account, { updateAccountDisplayLanguage: write });
+  await openSyntheticDesign();
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  const locale = await dialog.findByRole("button", {
+    name: "Language English",
+  });
+  await waitFor(() => expect(locale.getAttribute("aria-disabled")).toBeNull());
+  fireEvent.click(locale);
+  const language = within(
+    await screen.findByRole("listbox", { name: "Language" }),
+  );
+  fireEvent.click(language.getByRole("option", { name: "Русский" }));
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  fireEvent.click(dialog.getByRole("button", { name: /^Time /u }));
+  const time = within(await screen.findByRole("listbox", { name: "Time" }));
+  await act(async () => refuseWrite());
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      window.setTimeout(resolve, workspaceFeedbackDuration + 1),
+    );
+  });
+  expect(dialog.queryByText("Couldn’t save “Language”.")).toBeNull();
+  fireEvent.click(time.getByRole("option", { selected: true }));
+  await dialog.findByText("Couldn’t save “Language”.");
+}, 8000);
+
+test.skipIf(!isAndroid)(
+  "an Android saved server resumes language confirmation on a new connection",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = boot();
+    const original = new AbortController();
+    const returning = new AbortController();
+    let storedLocale = "en";
+    const write = vi.fn().mockRejectedValue(Error("Write reply lost"));
+    const read = vi.fn(async () => storedLocale);
+    const first = {
+      ...account,
+      lifetime: original.signal,
+      close: vi.fn(async () => original.abort()),
+      updateAccountDisplayLanguage: write,
+      refreshAccountDisplayLanguage: read,
+    };
+    const next = {
+      ...first,
+      rid: 14,
+      lifetime: returning.signal,
+      close: vi.fn(async () => returning.abort()),
+    };
+    const other = {
+      ...account,
+      rid: 15,
+      lifetime: new AbortController().signal,
+    };
+    type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+    vi.mocked(openAccountRestConnection).mockImplementation(
+      async (url) =>
+        (url === nested
+          ? other
+          : original.signal.aborted
+            ? next
+            : first) as unknown as Connection,
+    );
+
+    async function displaySettings() {
+      fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+      const dialog = within(
+        await screen.findByRole("dialog", { name: "Settings" }),
+      );
+      fireEvent.click(
+        dialog.queryByRole("tab", { name: "Display" }) ??
+          dialog.getByRole("button", { name: "Display" }),
+      );
+      return dialog;
+    }
+    async function switchSaved(url: string) {
+      const picker = vi.mocked(useSystemPermalink).mock.results.at(-1)?.value;
+      if (!picker) throw Error("Missing saved server selection");
+      await act(async () => picker.selectSaved(url));
+      await screen.findByRole("button", { name: "Settings" });
+    }
+
+    const initial = await displaySettings();
+    const language = await initial.findByRole("button", {
+      name: "Language English",
+    });
+    await waitFor(() =>
+      expect(language.getAttribute("aria-disabled")).toBeNull(),
+    );
+    fireEvent.click(language);
+    const list = within(
+      await screen.findByRole("listbox", { name: "Language" }),
+    );
+    fireEvent.click(list.getByRole("option", { name: "Русский" }));
+    await initial.findByRole("button", { name: "Check “Language”" });
+    expect(write).toHaveBeenCalledOnce();
+    await switchSaved(nested);
+    expect(first.close).toHaveBeenCalledOnce();
+    await switchSaved(base);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    const resumed = await displaySettings();
+    const check = await resumed.findByRole("button", {
+      name: "Check “Language”",
+    });
+    expect(
+      resumed
+        .getByRole("button", { name: "Language English" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    storedLocale = "ru";
+    fireEvent.click(check);
+    const confirmation = await resumed.findByText(
+      "Сохранена настройка «Язык».",
+    );
+    expect(confirmation.classList.contains("settings-result")).toBe(true);
+    expect(document.documentElement.lang).toBe("ru");
+    expect(write).toHaveBeenCalledOnce();
+  },
+);
 
 test("the account emoticon checkbox changes rendered posts while preserving the draft source", async () => {
   vi.stubGlobal("matchMedia", (query: string) =>

@@ -9,6 +9,7 @@ import {
   AccountTeamWindow,
   type TeamWorkspace,
 } from "../../src/entry/AccountTeamWindow.tsx";
+import { createAccountDisplayLanguages } from "../../src/entry/account-display-language.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 
@@ -148,6 +149,7 @@ export async function checkOpenWorkingDrafts(
         serverUrl={serverUrl}
         userId={owner}
         language="en"
+        displayLanguages={createAccountDisplayLanguages()}
         threadReads={createThreadReadCoordination()}
         onSessionEnded={() => {
           throw Error("The signed draft window lost its session");

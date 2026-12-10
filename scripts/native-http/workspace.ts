@@ -224,6 +224,7 @@ export type WorkspaceFixtureState = {
   customCategoryDrag?: boolean;
   townFavorite?: boolean;
   checkedOwnPresence?: boolean;
+  accountLanguage?: { locale: string; updatedAt: number; writes: number };
   display?: Record<string, string>;
   accountNotifications?: Record<string, string>;
   ownProfileActive?: boolean;
@@ -461,6 +462,34 @@ export async function respondToWorkspace(
       default:
         throw Error("Unexpected extra signed profile write");
     }
+  }
+  if (
+    visible?.accountLanguage &&
+    (path === "users/me" || path === "users/me/patch")
+  ) {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    const language = visible.accountLanguage;
+    if (path === "users/me/patch") {
+      assert.equal(req.method, "PUT");
+      const locale = ["en", "ru", "en"][language.writes];
+      assert.ok(locale);
+      assert.deepEqual(await readJson(req), { locale });
+      language.locale = locale;
+      language.updatedAt++;
+      language.writes++;
+    } else assert.equal(req.method, "GET");
+    return json(
+      {
+        id: member,
+        locale: language.locale,
+        update_at: language.updatedAt,
+      },
+      path === "users/me"
+        ? "live-account-language-read"
+        : "live-account-language-write",
+    );
   }
   if (visible && path === categoryPath && req.method === "POST") {
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);

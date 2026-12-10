@@ -592,6 +592,11 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 json!({"rid":0,"observer":"owner"}),
             ),
             ("read_workspace_settings", json!({"rid":0})),
+            ("read_account_display_language", json!({"rid":0})),
+            (
+                "store_account_display_language",
+                json!({"rid":0,"locale":"en","profileUpdatedAt":1}),
+            ),
             ("begin_workspace_policy_load", json!({"rid":0})),
             (
                 "store_workspace_policy",

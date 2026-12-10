@@ -2796,6 +2796,7 @@ test("opens a native account by installation and user ID", async () => {
     "readAccountDirectory",
     "readAssociatedMentionGroups",
     "readAttachmentImage",
+    "readCachedAccountDisplayLanguage",
     "readChannelBookmarks",
     "readChannelDirectoryPage",
     "readChannelFile",
@@ -2894,6 +2895,7 @@ test("opens a native account by installation and user ID", async () => {
     "recordChannelVisit",
     "recordChannelsRead",
     "recordPostRefusal",
+    "refreshAccountDisplayLanguage",
     "refreshAcknowledgedPostReactions",
     "refreshChannelHistory",
     "refreshCommandCatalog",
@@ -2954,6 +2956,7 @@ test("opens a native account by installation and user ID", async () => {
     "subscribeToSavedPostWrites",
     "subscribeToWorkspacePreferences",
     "transitionDraftCommand",
+    "updateAccountDisplayLanguage",
     "updateAccountDisplaySetting",
     "updateChannelBookmark",
     "updateChannelNotifications",
@@ -7426,6 +7429,116 @@ test("settled observer attempts detach from the account lifetime on older WebVie
     if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
     else Reflect.deleteProperty(AbortSignal, "any");
     ipc.mockResolvedValueOnce(undefined);
+    await account.close();
+  }
+});
+
+test("confirmed languages survive cache failures without retaining old WebView abort listeners", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  const id = "u".repeat(26);
+  const read = vi
+    .spyOn(UsersApi.prototype, "getUser")
+    .mockResolvedValue({ id, locale: "en", updateAt: 10 });
+  const patch = vi
+    .spyOn(UsersApi.prototype, "patchUser")
+    .mockResolvedValue({ id, locale: "ru", updateAt: 11 });
+  ipc.mockImplementation(async (command) => {
+    if (command === "open_rest_connection") return 27;
+    if (command === "read_account_display_language")
+      return { locale: "en", profileUpdatedAt: 10 };
+    if (command === "store_account_display_language")
+      throw "history_storage_unavailable";
+    if (command === "close_rest_connection") return;
+    throw Error(command);
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    id,
+  );
+  const owner = new AbortController();
+  const add = vi.spyOn(owner.signal, "addEventListener");
+  const remove = vi.spyOn(owner.signal, "removeEventListener");
+  try {
+    await expect(account.readCachedAccountDisplayLanguage()).resolves.toBe(
+      "en",
+    );
+    await expect(
+      account.updateAccountDisplayLanguage("ru", owner.signal),
+    ).resolves.toBe("ru");
+    // Both the stored profile and a late signed read can still describe the earlier locale.
+    await expect(
+      account.refreshAccountDisplayLanguage(owner.signal),
+    ).resolves.toBe("ru");
+    await expect(account.readCachedAccountDisplayLanguage()).resolves.toBe(
+      "ru",
+    );
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(remove).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
+    patch.mockRestore();
+    add.mockRestore();
+    remove.mockRestore();
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
+    await account.close();
+  }
+});
+
+test("an earlier profile read with the same timestamp cannot undo a cached language save", async () => {
+  const id = "u".repeat(26);
+  const url = "https://chat.example.test";
+  let resolveRead!: (user: User) => void;
+  const held = new Promise<User>((resolve) => {
+    resolveRead = resolve;
+  });
+  const read = vi.spyOn(UsersApi.prototype, "getUser").mockReturnValue(held);
+  const patch = vi
+    .spyOn(UsersApi.prototype, "patchUser")
+    .mockResolvedValue({ id, locale: "ru", updateAt: 10 });
+  let saved = { locale: "en", profileUpdatedAt: 10 };
+  const store = vi.fn((observation: typeof saved) => {
+    saved =
+      observation.profileUpdatedAt >= saved.profileUpdatedAt
+        ? observation
+        : saved;
+    return saved;
+  });
+  ipc.mockImplementation(async (command, args) => {
+    if (command === "open_rest_connection") return 27;
+    if (command === "read_account_display_language") return saved;
+    if (command === "store_account_display_language")
+      return store(args as typeof saved);
+    if (command === "close_rest_connection") return;
+    throw Error(command);
+  });
+  const account = await openAccountRestConnection(url, id);
+  try {
+    const earlier = account.refreshAccountDisplayLanguage();
+    await expect(account.updateAccountDisplayLanguage("ru")).resolves.toBe(
+      "ru",
+    );
+    resolveRead({ id, locale: "en", updateAt: 10 });
+    await expect(earlier).resolves.toBe("ru");
+    expect(store).toHaveBeenCalledExactlyOnceWith({
+      rid: 27,
+      locale: "ru",
+      profileUpdatedAt: 10,
+    });
+    await account.close();
+    const reopened = await openAccountRestConnection(url, id);
+    try {
+      await expect(reopened.readCachedAccountDisplayLanguage()).resolves.toBe(
+        "ru",
+      );
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    read.mockRestore();
+    patch.mockRestore();
     await account.close();
   }
 });

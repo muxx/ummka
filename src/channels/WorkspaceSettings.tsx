@@ -1,5 +1,6 @@
 import {
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -17,6 +18,7 @@ import { WindowSelect } from "../controls/WindowSelect";
 import { saveDeviceSpelling, useDeviceSpelling } from "../device/spelling";
 import { AccountSecuritySettings } from "../entry/AccountSecuritySettings";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow";
+import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
 import type { EntryLanguage } from "../entry/language";
 import { openExternalPostLink } from "../mattermost/external-post-link";
 import type { OwnAccountSecurity } from "../mattermost/own-account-security";
@@ -40,7 +42,10 @@ import {
   changeConversationLimit,
   type SidebarCommandContext,
 } from "./SidebarCommands";
-import { workspaceFeedbackDuration } from "./WorkspaceFeedback";
+import {
+  useInlineAccountFeedback,
+  workspaceFeedbackDuration,
+} from "./WorkspaceFeedback";
 import "./workspace-settings.css";
 
 type PreferenceResult = {
@@ -420,6 +425,7 @@ export default function WorkspaceSettings({
                   language={language}
                   failures={results.filter((item) => !item.saved)}
                   beforeRetry={focusSection}
+                  dialog={dialog}
                 />
               )}
           </section>
@@ -557,12 +563,14 @@ function PreferenceFeedback({
   language,
   failures,
   beforeRetry,
+  dialog,
 }: {
   context: SidebarCommandContext;
   section: "messages" | "display" | "sidebar";
   language: EntryLanguage;
   failures: PreferenceResult[];
   beforeRetry: () => void;
+  dialog: RefObject<HTMLDialogElement | null>;
 }) {
   const keys: (keyof typeof names)[] =
     section === "display"
@@ -585,9 +593,39 @@ function PreferenceFeedback({
     key,
     operation: context.actions.blocked([key]),
   }));
+  const accountLanguage = useContext(AccountDisplayLanguage);
+  const languageResult = useInlineAccountFeedback(
+    section === "display" ? context.connection : null,
+    "accountLocale",
+    dialog,
+  );
+  const retries = operations.flatMap(({ key, operation }) =>
+    operation?.phase === "retry"
+      ? [{ key, retry: () => context.actions.retry(operation) }]
+      : [],
+  );
+  if (section === "display" && accountLanguage?.verificationPending)
+    retries.push({ key: "accountLocale", retry: accountLanguage.check });
   const ru = language === "ru";
+  const savedLanguage = languageResult?.options.tone === "success";
   return (
     <>
+      {section === "display" && (
+        <div
+          className={
+            savedLanguage ? "settings-result" : "workspace-announcement"
+          }
+          role="status"
+          aria-live="polite"
+        >
+          {savedLanguage && languageResult.message}
+        </div>
+      )}
+      {languageResult?.options.tone === "error" && (
+        <p className="settings-result" role="alert">
+          {languageResult.message}
+        </p>
+      )}
       {failures
         .filter((item) => keys.some((key) => key === item.key))
         .map((item) => (
@@ -597,30 +635,30 @@ function PreferenceFeedback({
               : `Couldn’t save “${item.title}”.`}
           </p>
         ))}
-      {operations.map(
-        ({ key, operation }) =>
-          operation?.phase === "retry" && (
-            <div key={key} className="settings-result" role="status">
-              {ru
-                ? `Не удалось подтвердить «${names[key]}».`
-                : `Couldn’t confirm “${names[key]}”.`}{" "}
-              <button
-                type="button"
-                className="form-action"
-                disabled={!context.online}
-                onClick={() => {
-                  beforeRetry();
-                  context.actions.retry(operation);
-                }}
-              >
-                {ru ? `Проверить «${names[key]}»` : `Check “${names[key]}”`}
-              </button>
-            </div>
-          ),
-      )}
-      {operations.some(
+      {retries.map(({ key, retry }) => (
+        <div key={key} className="settings-result" role="status">
+          {ru
+            ? `Не удалось подтвердить «${names[key]}».`
+            : `Couldn’t confirm “${names[key]}”.`}{" "}
+          <button
+            type="button"
+            className="form-action"
+            disabled={!context.online}
+            onClick={() => {
+              beforeRetry();
+              retry();
+            }}
+          >
+            {ru ? `Проверить «${names[key]}»` : `Check “${names[key]}”`}
+          </button>
+        </div>
+      ))}
+      {(operations.some(
         ({ operation }) => operation && operation.phase !== "retry",
-      ) && (
+      ) ||
+        (section === "display" &&
+          accountLanguage?.changing &&
+          !accountLanguage.verificationPending)) && (
         <p className="settings-result" role="status">
           {ru ? "Сохраняем…" : "Saving…"}
         </p>
