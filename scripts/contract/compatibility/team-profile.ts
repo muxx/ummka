@@ -23,7 +23,8 @@ export async function checkTeamProfile(
   assert.equal(initial.id, teamId);
   assert.equal(initial.name, "team-profile-contract");
   assert.equal(initial.type, "I");
-  assert.equal(typeof initial.displayName, "string");
+  const initialName = initial.displayName;
+  assert.ok(typeof initialName === "string");
   const initialDescription = initial.description;
   assert.ok(
     typeof initialDescription === "string" && initialDescription.trim(),
@@ -83,10 +84,12 @@ export async function checkTeamProfile(
       anonymous.patchTeam(request(displayName)),
       status(401),
     );
+    await checkSavedProfile(initialName, initialDescription);
     await assert.rejects(
       memberTeams.patchTeam(request(displayName)),
       status(403),
     );
+    await checkSavedProfile(initialName, initialDescription);
     await assert.rejects(
       teams.patchTeam({ ...request(displayName), teamId: "z".repeat(26) }),
       status(404),
@@ -116,6 +119,7 @@ export async function checkTeamProfile(
       teams.patchTeam(request(supplementaryLetter.repeat(65))),
       status(400),
     );
+    await checkSavedProfile(displayName, initialDescription);
 
     const changed = await memberTeams.patchTeam({
       ...address,
@@ -131,6 +135,7 @@ export async function checkTeamProfile(
       }),
       status(400),
     );
+    await checkSavedProfile(displayName, description);
     const cleared = await memberTeams.patchTeam({
       ...address,
       patchTeamRequest: { description: "" },
@@ -160,7 +165,7 @@ export async function checkTeamProfile(
     await teams.patchTeam({
       ...address,
       patchTeamRequest: {
-        displayName: initial.displayName,
+        displayName: initialName,
         description: initialDescription,
       },
     });
