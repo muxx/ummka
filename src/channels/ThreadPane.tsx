@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 import { targetPlatform } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { eventProfileIds } from "../mattermost/channel-event-details.ts";
+import { mergePostObservation } from "../mattermost/channel-post-records.ts";
 import {
   type NameFormat,
   teammateName,
@@ -323,10 +324,10 @@ export function ThreadPane(props: Props) {
       return;
     }
     const previous = selectedWindow ?? take?.(initial.post.channelId, rootId);
-    const opened = ({
-      snapshot,
-      place,
-    }: Awaited<ReturnType<typeof readSavedThread>>) => {
+    const opened = (
+      { snapshot, place }: Awaited<ReturnType<typeof readSavedThread>>,
+      updatedRoot?: LocalPost,
+    ) => {
       if (controller.signal.aborted) return;
       if (snapshot.kind === "unavailable") {
         if (snapshot.reason !== "reply") rejectLocalRead();
@@ -335,7 +336,10 @@ export function ThreadPane(props: Props) {
       }
       publishLocalRead(snapshot.kind === "ready");
       setOpening({
-        post: initial.post,
+        post:
+          updatedRoot && !("deleted" in initial.post) && !initial.post.rootId
+            ? mergePostObservation(initial.post, updatedRoot, "refresh")
+            : initial.post,
         lastViewedAt: initial.mark?.unreadReplies
           ? initial.mark.lastViewedAt
           : undefined,
@@ -347,7 +351,7 @@ export function ThreadPane(props: Props) {
     };
     const local = !readAttempt && initial.localOpening;
     if (local) {
-      if ("result" in local) opened(local.result);
+      if ("result" in local) opened(local.result, local.updatedRoot);
       else openingError(local.error);
     } else {
       void readSavedThread(
@@ -556,6 +560,22 @@ export function ThreadPane(props: Props) {
       !removedRoot &&
       (session.restoredRoot || (!prepared && !post.rootId)),
   );
+  const preparedOpening = initialPosition.current.localOpening;
+  const preparedMark =
+    preparedOpening && "result" in preparedOpening
+      ? preparedOpening.confirmedMark
+      : undefined;
+  // A prepared selection can start fetching the unread page while its independent
+  // point membership check still guards read receipts and menu actions.
+  const navigationMark =
+    read.openingMark ??
+    (read.pending &&
+    preparedMark === props.reading?.inbox?.currentMembership(rootId)
+      ? preparedMark
+      : undefined);
+  const unreadBoundary = navigationMark?.unreadReplies
+    ? navigationMark.lastViewedAt
+    : undefined;
   const personalUnread = collapsedThreads
     ? read.visit &&
       props.reading?.messageActions &&
@@ -591,17 +611,17 @@ export function ThreadPane(props: Props) {
               }
             : props.inboxWindow
         }
-        waitingForMark={observeBeforeOpen && read.pending}
+        waitingForMark={observeBeforeOpen && read.pending && !navigationMark}
         newOpeningUnread={
           observeBeforeOpen &&
           !read.manual &&
-          hasNewThreadUnread(session.retained?.place, read.openingMark)
+          hasNewThreadUnread(session.retained?.place, navigationMark)
         }
-        openingBoundary={observeBeforeOpen ? read.lastViewedAt : undefined}
+        openingBoundary={observeBeforeOpen ? unreadBoundary : undefined}
         retryObservation={read.retryObservation}
         commandAction={read.action}
         manual={read.manual}
-        lastViewedAt={read.lastViewedAt}
+        lastViewedAt={unreadBoundary}
         readThrough={read.readThrough}
         confirmView={
           props.reading?.visible && read.canAutoRead

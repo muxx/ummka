@@ -1,5 +1,6 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type {
+  LocalPost,
   LocalThreadWindow,
   ThreadWindowQuery,
 } from "../mattermost/local-history.ts";
@@ -26,7 +27,11 @@ export type ThreadAddress = Pick<
 export type SavedThread = Extract<LocalThreadWindow, { kind: "ready" }>;
 
 export type ThreadOpeningResult =
-  | { result: Awaited<ReturnType<typeof readSavedThread>> }
+  | {
+      result: Awaited<ReturnType<typeof readSavedThread>>;
+      confirmedMark?: ThreadOpeningMark;
+      updatedRoot?: LocalPost;
+    }
   | { error: unknown };
 
 export async function readSavedThread(

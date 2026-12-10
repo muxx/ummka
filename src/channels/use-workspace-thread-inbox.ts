@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
+import { mergePostObservation } from "../mattermost/channel-post-records.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import { readEventChannelHistory } from "./open-channel-events.ts";
@@ -602,6 +603,7 @@ export function useWorkspaceThreadInbox(
     const { channelId, id: rootId, controller } = request;
     const { signal } = controller;
     const touched = new Set<string>();
+    let updatedRoot: LocalPost | undefined;
     let changed = false;
     const unsubscribe = connection.subscribeToChannelHistory(
       channelId,
@@ -610,6 +612,19 @@ export function useWorkspaceThreadInbox(
         if (reaction) touched.add(reaction.postId);
         for (const row of rows ?? []) {
           if (row.kind === "save" && row.rootId === rootId) changed = true;
+          if (
+            row.id === rootId &&
+            row.kind === "save" &&
+            !row.rootId &&
+            !row.cachedProjection
+          )
+            updatedRoot = mergePostObservation<LocalPost>(
+              updatedRoot,
+              row,
+              "refresh",
+            );
+          if (row.id === rootId && row.kind === "remove")
+            updatedRoot = undefined;
           touched.add(row.id);
         }
       },
@@ -648,7 +663,12 @@ export function useWorkspaceThreadInbox(
             result.snapshot.kind !== "unavailable" ||
             result.snapshot.reason === "deleted"
           )
-            opening = { result };
+            opening = {
+              result,
+              ...(membership && { confirmedMark: membership }),
+              ...(result.snapshot.kind === "missing" &&
+                updatedRoot && { updatedRoot }),
+            };
         } catch (error) {
           opening = { error };
         }

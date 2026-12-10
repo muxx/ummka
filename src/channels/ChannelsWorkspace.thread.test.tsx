@@ -27117,3 +27117,71 @@ test("an offline thread can page back after a local continuation trims its older
   await pane.findByText(rows[0].message);
   expect(account.readThreadPage).not.toHaveBeenCalled();
 });
+
+test("a cold channel thread opens the edited root and requests its known unread boundary while membership is pending", async () => {
+  const account = mount(true, true, { second: true });
+  const destination = { ...secondRoot, rootId: null, messageSource: null };
+  const item = { ...inboxItem(destination), lastViewedAt: 190 };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [item],
+    nextBefore: null,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await screen.findByRole("button", { name: /Another question/ });
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const firstPane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await firstPane.findByText(reply.message);
+  const held = deferred<{ kind: "missing" }>();
+  const pending = deferred<never>();
+  account.readFollowedThreadState.mockReturnValue(pending.promise);
+  account.readThreadPage.mockClear().mockReturnValue(pending.promise);
+  account.readThreadWindow
+    .mockClear()
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValue({ kind: "missing" });
+  const row = within(screen.getByRole("main", { name: "General" }))
+    .getByText(secondRoot.message, { selector: "article p" })
+    .closest("article");
+  if (!row) throw Error("Missing destination thread");
+  fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
+  await waitFor(() =>
+    expect(account.readThreadWindow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rootId: destination.id,
+        position: { kind: "unread", lastViewedAt: 190 },
+      }),
+    ),
+  );
+  const edited = {
+    ...secondRoot,
+    message: "Edited during selection",
+    updateAt: secondRoot.updateAt + 1,
+  };
+  await act(async () => {
+    account.notifyChannelHistoryChanged(general, undefined, [
+      channelPostChange(general, edited.id, edited),
+    ]);
+    held.resolve({ kind: "missing" });
+  });
+  const selected = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await selected.findByText(edited.message);
+  expect(selected.queryByText(secondRoot.message)).toBeNull();
+  await waitFor(() =>
+    expect(
+      account.readThreadPage.mock.calls.some(
+        ([query]) =>
+          query.rootId === destination.id &&
+          query.direction === "down" &&
+          query.fromCreateAt === 190,
+      ),
+    ).toBe(true),
+  );
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});
