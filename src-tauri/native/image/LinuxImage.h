@@ -24,10 +24,9 @@ static inline void *allocate(size_t size) {
     return result;
 }
 
-static inline cmsHTRANSFORM to_srgb(const unsigned char *icc, unsigned size,
+static inline cmsHTRANSFORM to_srgb(cmsHPROFILE source,
                                    cmsUInt32Number input, cmsUInt32Number output,
                                    cmsUInt32Number flags) {
-    cmsHPROFILE source = cmsOpenProfileFromMem(icc, size);
     cmsHPROFILE target = cmsCreate_sRGBProfile();
     if (!source || !target) _exit(INVALID);
     cmsHTRANSFORM transform = cmsCreateTransform(source, input, target, output,

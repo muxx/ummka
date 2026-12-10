@@ -29,7 +29,7 @@ Image read_jpeg(void) {
     int cmyk = jpeg.jpeg_color_space == JCS_CMYK || jpeg.jpeg_color_space == JCS_YCCK;
     int gray = jpeg.jpeg_color_space == JCS_GRAYSCALE && tagged;
     jpeg.out_color_space = cmyk ? JCS_CMYK : gray ? JCS_GRAYSCALE : JCS_RGB;
-    cmsHTRANSFORM transform = tagged ? to_srgb(profile, size,
+    cmsHTRANSFORM transform = tagged ? to_srgb(cmsOpenProfileFromMem(profile, size),
         cmyk ? TYPE_CMYK_8 : gray ? TYPE_GRAY_8 : TYPE_RGB_8, TYPE_RGBA_8, 0) : NULL;
     free(profile);
     jpeg_start_decompress(&jpeg);

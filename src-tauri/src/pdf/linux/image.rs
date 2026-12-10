@@ -106,6 +106,11 @@ mod tests {
             assert!(a.abs_diff(b) <= 1);
         }
         assert_eq!(p3[3], 128);
+        assert_eq!(
+            rgba(fixture!("linear-gray.png"), 1, 1, [1, 1]),
+            [188, 188, 188, 128]
+        );
+        assert_eq!(rgba(fixture!("p3-chrm.png"), 1, 1, [1, 1]), p3);
         let jpeg_p3 = rgba(fixture!("p3.jpg"), 1, 1, [1, 1]);
         for (a, b) in jpeg_p3.iter().zip([215, 93, 52]) {
             assert!(a.abs_diff(b) <= 3);
@@ -122,6 +127,7 @@ mod tests {
             &png[..png.len() / 2],
             &png[..png.len() - 6],
             &jpeg[..jpeg.len() - 2],
+            fixture!("extra-row.png"),
             b"GIF89a",
             b"",
         ] {
