@@ -442,6 +442,45 @@ test.each(["live", "foreground", "repopulated"] as const)(
   },
 );
 
+test("a failed live read retries before another channel's next unread page", async () => {
+  const { sync, owner, store, teamId, created, lifetime } = fixture(100);
+  const channel = "b".repeat(26);
+  const state = await owner.catalog();
+  state.channels.set(channel, teamId);
+  state.visits.set(channel, { at: 10, unread: true });
+  owner.catalog.mockResolvedValue(state);
+  const second = pending<void>();
+  let fills = 0;
+  store.unreadContinuation.mockImplementation(async (id) =>
+    id === channel && fills < 2
+      ? { postId: String(50 - fills), oldest: 50 - fills, windowId: "1" }
+      : null,
+  );
+  const ordinary = owner.page.getMockImplementation();
+  if (!ordinary) throw Error("Missing fixture page");
+  owner.post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  owner.page.mockImplementation(async (q, signal) => {
+    if (q.kind === "before") {
+      if (++fills === 1)
+        await sync.notice({ kind: "posts", changes: [created("3")] });
+      else await second.promise;
+    }
+    return ordinary(q, signal);
+  });
+  vi.useFakeTimers();
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.post).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce());
+    expect(owner.post).toHaveBeenCalledTimes(2);
+  } finally {
+    second.resolve();
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
 test("unread fills rotate between channels and leave a stationary time cursor for the next sweep", async () => {
   const { sync, owner, store, channelId, teamId, lifetime } = fixture(100);
   const other = "q".repeat(26);

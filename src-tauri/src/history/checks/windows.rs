@@ -980,6 +980,26 @@ fn reordered_replay_preserves_only_an_unchanged_oldest_group() -> Result<(), His
 }
 
 #[test]
+fn signed_older_cursor_reopens_a_reordered_timestamp_group() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let mut initial = page(WindowSource::Latest, &[(A, 100), (B, 100), (C, 100)]);
+    initial.prev_post_id = Some(String::new());
+    apply(&mut db, &initial)?;
+    assert_eq!(unread_pivot(&mut db, 80)?, None);
+    let mut replay = page(WindowSource::Latest, &[(D, 101), (C, 100), (A, 100)]);
+    replay.prev_post_id = Some(F.into());
+    apply(&mut db, &replay)?;
+    drop(db);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let saved = db.read_latest_window(CHANNEL, false, 10)?.unwrap();
+    assert_eq!(saved.older, WindowEdge::More(F.into()));
+    assert_eq!(unread_pivot(&mut db, 80)?.as_deref(), Some(D));
+    Ok(())
+}
+
+#[test]
 fn a_full_single_timestamp_head_survives_reopen_without_an_invented_start()
 -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;

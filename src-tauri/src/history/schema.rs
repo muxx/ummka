@@ -1559,7 +1559,8 @@ macro_rules! history_sync_objects {
     ) };
 }
 const HISTORY_SYNC_OBJECTS: &[&str] = history_sync_objects!(WINDOWS_V75);
-const ACCOUNT_DISPLAY_LANGUAGE_OBJECTS: &[&str] = history_sync_objects!(WINDOWS_V75, ACCOUNT_DISPLAY_LANGUAGE);
+const ACCOUNT_DISPLAY_LANGUAGE_OBJECTS: &[&str] =
+    history_sync_objects!(WINDOWS_V75, ACCOUNT_DISPLAY_LANGUAGE);
 const WINDOWS_V93: &str = include_str!("migrations/0093_windows_schema.sql");
 const WINDOW_PROOF_OBJECTS: &[&str] = history_sync_objects!(WINDOWS_V93, ACCOUNT_DISPLAY_LANGUAGE);
 

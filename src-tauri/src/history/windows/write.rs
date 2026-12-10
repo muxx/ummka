@@ -514,18 +514,24 @@ pub(in crate::history) fn record(
         .is_some_and(|b| b.older.as_deref() == Some("") && b.older_pending == 0)
         && at_start.next().is_none()
         && oldest_inserted != full.oldest_at;
-    let observed_start = older == Some("")
-        && !page.older_end_unverified
-        && full.oldest_at == visible.last().map(|row| row.1);
-    let prev = if at_bottom { older } else { None }
-        .map(str::to_owned)
-        .or_else(|| {
-            if observed_start || unchanged_start {
-                Some(String::new())
-            } else {
-                old_bottom.and_then(|b| b.older.clone())
-            }
-        });
+    let reaches_oldest_group = full.oldest_at == visible.last().map(|row| row.1);
+    let observed_start = reaches_oldest_group && older == Some("") && !page.older_end_unverified;
+    // A nonempty signed cursor points below the whole timestamp group,
+    // including when a replay changes the last member's position.
+    let reported_older = reaches_oldest_group && older.is_some_and(|id| !id.is_empty());
+    let prev = if at_bottom || reported_older {
+        older
+    } else {
+        None
+    }
+    .map(str::to_owned)
+    .or_else(|| {
+        if observed_start || unchanged_start {
+            Some(String::new())
+        } else {
+            old_bottom.and_then(|b| b.older.clone())
+        }
+    });
     // Only legacy pages lack the original request size. A fresh signed
     // head can settle that distinction even when all its posts share a time.
     let older_pending = if prev.as_deref() != Some("") || unchanged_start || observed_start {
