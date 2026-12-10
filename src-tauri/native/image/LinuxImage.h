@@ -43,6 +43,8 @@ static inline void require_eof(void) {
     if (ferror(stdin)) _exit(STORAGE);
 }
 
+int exif_orientation(const uint8_t *data, unsigned length);
+int read_webp(size_t length, int width, int height);
 Image read_png(int original);
 Image read_jpeg(int *orientation_flags);
 #endif

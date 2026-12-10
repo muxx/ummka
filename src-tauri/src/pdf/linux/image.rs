@@ -89,6 +89,27 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "reads WebP originals through the installed Debian reader"]
+    async fn installed_webp_frames() {
+        let resources = Path::new("/usr/lib/Ummka");
+        crate::pdf::webp_check::check_frames(async |input: &[u8], bounds: (i32, i32)| {
+            let file = readonly(input);
+            crate::pdf::decode_image(tokio_util::sync::CancellationToken::new(), move || {
+                card_image_pixels(resources, file, bounds.0, bounds.1)
+            })
+            .await
+        })
+        .await
+        .unwrap();
+        let webp = include_bytes!("../../rest/card_image_sources/raster/fixtures/p3.webp");
+        assert_eq!(decode(webp, 16, 16), Err(PdfError::Invalid));
+        assert_eq!(
+            card_image_pixels(resources, readonly(&webp[..20]), 16, 16),
+            Err(PdfError::Invalid)
+        );
+    }
+
+    #[tokio::test]
     #[ignore = "reads the decoder installed by the Debian package"]
     async fn installed_original_images() {
         use raster::CardImageFormat::{Jpeg, Png};

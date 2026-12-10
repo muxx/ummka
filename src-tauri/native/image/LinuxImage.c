@@ -78,12 +78,14 @@ int main(int argc, char **argv) {
         return STORAGE;
     }
     if (errno != EPERM) return STORAGE;
-    unsigned char signature[8];
+    unsigned char signature[12];
     ssize_t length = pread(STDIN_FILENO, signature, sizeof(signature), 0);
     Image image;
     UmmkaCardImageFormat format;
     int transform = 0;
-    if (length == 8 && !memcmp(signature, "\x89PNG\r\n\x1a\n", 8)) {
+    if (original && length == 12 && !memcmp(signature, "RIFF", 4) && !memcmp(signature + 8, "WEBP", 4))
+        return read_webp((size_t)status.st_size, (int)w, (int)h);
+    if (length >= 8 && !memcmp(signature, "\x89PNG\r\n\x1a\n", 8)) {
         image = read_png(original);
         format = UMMKA_CARD_PNG;
     } else if (length >= 2 && signature[0] == 0xff && signature[1] == 0xd8) {

@@ -19,6 +19,7 @@ class HttpCheckAdmin : DeviceAdminReceiver()
 class HttpCheckInstrumentation : Instrumentation() {
     private external fun runChecks(ports: String, registryPath: String, accountPort: Int)
     private external fun runCardRaster(base: String, password: String, pem: String, api: Int): String
+    private external fun checkWebpFrames(directory: String)
     private external fun checkVault(phase: String)
     private lateinit var arguments: Bundle
 
@@ -71,6 +72,8 @@ class HttpCheckInstrumentation : Instrumentation() {
                     "The PDFium test requires a disconnected device"
                 }
                 System.loadLibrary("pdfium")
+                checkWebpFrames(app.cacheDir.absolutePath)
+                result.putString("webp", "frames-offline")
                 result.putString("pdfium", "loaded-offline")
                 finish(Activity.RESULT_OK, result)
                 return

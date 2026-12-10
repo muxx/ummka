@@ -21,6 +21,8 @@ abstract class CompileCardWebp : DefaultTask() {
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val source: DirectoryProperty
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val dependencies: DirectoryProperty
     @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val rasterHeader: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val frameSource: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val frameHeader: RegularFileProperty
     @get:Internal abstract val ndk: DirectoryProperty
     @get:InputFile @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val sdkProperties: RegularFileProperty
     @get:Input abstract val minSdk: Property<Int>
@@ -57,24 +59,27 @@ abstract class CompileCardWebp : DefaultTask() {
                     }
                 }
             }
-            val adapter = work.resolve("card_webp.o")
-            val adapterFlags = listOf(clang) + common + listOf("-std=c11", "-D_GNU_SOURCE",
-                "-Wall", "-Wextra", "-Wconversion", "-Werror",
-                "-I", rasterHeader.get().asFile.parent, "-I", webp.absolutePath, "-I", skcms.absolutePath,
-                inputs.resolve("card_webp.c").absolutePath) +
-                if (verifyService.get()) listOf("-DUMMKA_CARD_WEBP_CHECK") else emptyList()
-            commands.exec {
-                commandLine(adapterFlags + listOf("--analyze", "-Xanalyzer", "-analyzer-werror",
-                    "-Xanalyzer", "-analyzer-output=text"))
+            val adapters = listOf(inputs.resolve("card_webp.c"), frameSource.get().asFile).map { source ->
+                val flags = listOf(clang) + common + listOf("-std=c11", "-D_GNU_SOURCE",
+                    "-Wall", "-Wextra", "-Wconversion", "-Werror",
+                    "-I", rasterHeader.get().asFile.parent, "-I", frameHeader.get().asFile.parent,
+                    "-I", webp.absolutePath, "-I", webp.resolve("src").absolutePath, "-I", skcms.absolutePath, source.absolutePath) +
+                    if (verifyService.get()) listOf("-DUMMKA_CARD_WEBP_CHECK") else emptyList()
+                commands.exec {
+                    commandLine(flags + listOf("--analyze", "-Xanalyzer", "-analyzer-werror",
+                        "-Xanalyzer", "-analyzer-output=text"))
+                }
+                work.resolve("${source.nameWithoutExtension}.o").also { obj ->
+                    commands.exec { commandLine(flags + listOf("-c", "-o", obj.absolutePath)) }
+                }
             }
-            commands.exec { commandLine(adapterFlags + listOf("-c", "-o", adapter.absolutePath)) }
 
             val library = output.resolve(abi).apply { mkdirs() }.resolve("libummka_card_webp.so")
             commands.exec {
                 commandLine(listOf(clang) + common + listOf("-shared", "-I", webp.absolutePath,
                     "-DWEBP_HAVE_GCC_ATOMICS", "-Wl,--gc-sections,--no-undefined,-z,relro,-z,now,-z,max-page-size=16384",
                     "-Wl,-soname,${library.name}", "-Wl,--version-script=${inputs.resolve("exports.map")}") +
-                    webpSources + icc.map { it.absolutePath } + listOf(adapter.absolutePath, "-lm", "-o", library.absolutePath) +
+                    webpSources + icc.map { it.absolutePath } + adapters.map { it.absolutePath } + listOf("-lm", "-o", library.absolutePath) +
                     if (verifyService.get()) listOf("-llog") else emptyList())
             }
         }
