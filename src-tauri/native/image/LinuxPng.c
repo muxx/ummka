@@ -65,38 +65,47 @@ Image read_png(void) {
     int gray = type == PNG_COLOR_TYPE_GRAY || type == PNG_COLOR_TYPE_GRAY_ALPHA;
     cmsHPROFILE profile = png_profile(png, info, gray);
     int gray_profile = gray && profile;
-    cmsHTRANSFORM transform = profile ? to_srgb(profile, gray_profile ? TYPE_GRAYA_8 : TYPE_RGBA_8,
-                                                TYPE_RGBA_8, cmsFLAGS_COPY_ALPHA) : NULL;
+    int keep_16 = profile && depth == 16;
+    cmsUInt32Number input_format = gray_profile ? TYPE_GRAYA_8 : TYPE_RGBA_8;
+    if (keep_16) input_format = gray_profile ? TYPE_GRAYA_16 : TYPE_RGBA_16;
+    // Retain the 16-bit shadow tones through LittleCMS's final sRGB encoding.
+    cmsUInt32Number flags = cmsFLAGS_COPY_ALPHA | (keep_16 ? cmsFLAGS_NOOPTIMIZE : 0u);
+    cmsHTRANSFORM transform = profile ? to_srgb(profile, input_format, TYPE_RGBA_8, flags) : NULL;
 
     // Header metadata may carry advisory profile warnings. IDAT integrity warnings
     // must reject the entire frame, even when the expected rows have been produced.
     png_set_benign_errors(png, 0);
     png_set_error_fn(png, NULL, png_failure, png_failure);
-    if (depth == 16) png_set_scale_16(png);
+    if (depth == 16 && !keep_16) png_set_scale_16(png);
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (keep_16) png_set_swap(png); // LittleCMS reads host-endian 16-bit samples.
+#endif
     if (type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
     if (gray && depth < 8) png_set_expand_gray_1_2_4_to_8(png);
     if (gray && !gray_profile) png_set_gray_to_rgb(png);
     if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
-    else if (!(type & PNG_COLOR_MASK_ALPHA)) png_set_add_alpha(png, 255, PNG_FILLER_AFTER);
+    else if (!(type & PNG_COLOR_MASK_ALPHA)) png_set_add_alpha(png, keep_16 ? 65535 : 255, PNG_FILLER_AFTER);
     int passes = png_set_interlace_handling(png);
     png_read_update_info(png, info);
-    size_t stride = png_get_rowbytes(png, info);
-    if (stride != (size_t)width * (gray_profile ? 2u : 4u)) _exit(INVALID);
-    unsigned char *pixels = calloc((size_t)width * height, 4);
+    size_t input_stride = png_get_rowbytes(png, info);
+    size_t output_stride = (size_t)width * 4;
+    if (input_stride != (size_t)width * (gray_profile ? 2u : 4u) * (keep_16 ? 2u : 1u))
+        _exit(INVALID);
+    size_t stride = input_stride > output_stride ? input_stride : output_stride;
+    unsigned char *pixels = calloc(height, stride);
     if (!pixels) _exit(STORAGE);
-    // Keep each row in place across Adam7 passes. Expand tagged gray rows after decoding.
+    // Keep source precision and row positions across all Adam7 passes.
     for (int pass = 0; pass < passes; pass++)
         for (unsigned y = 0; y < height; y++)
-            png_read_row(png, pixels + (size_t)y * width * 4, NULL);
+            png_read_row(png, pixels + (size_t)y * stride, NULL);
     png_read_end(png, NULL);
     if (transform) {
-        unsigned char *gray_row = gray_profile ? allocate(stride) : NULL;
+        unsigned char *converted = allocate(output_stride);
         for (unsigned y = 0; y < height; y++) {
-            unsigned char *row = pixels + (size_t)y * width * 4;
-            if (gray_profile) memcpy(gray_row, row, stride);
-            cmsDoTransform(transform, gray_profile ? gray_row : row, row, width);
+            cmsDoTransform(transform, pixels + (size_t)y * stride, converted, width);
+            memcpy(pixels + (size_t)y * output_stride, converted, output_stride);
         }
-        free(gray_row);
+        free(converted);
         cmsDeleteTransform(transform);
     }
     // Match the native raster contract for fully transparent pixels.

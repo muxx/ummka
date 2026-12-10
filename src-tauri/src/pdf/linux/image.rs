@@ -110,6 +110,10 @@ mod tests {
             rgba(fixture!("linear-gray.png"), 1, 1, [1, 1]),
             [188, 188, 188, 128]
         );
+        assert_eq!(
+            rgba(fixture!("linear-gray16.png"), 4, 1, [4, 1]),
+            [5, 5, 5, 255, 6, 6, 6, 128, 6, 6, 6, 1, 10, 10, 10, 64]
+        );
         assert_eq!(rgba(fixture!("p3-chrm.png"), 1, 1, [1, 1]), p3);
         let jpeg_p3 = rgba(fixture!("p3.jpg"), 1, 1, [1, 1]);
         for (a, b) in jpeg_p3.iter().zip([215, 93, 52]) {
