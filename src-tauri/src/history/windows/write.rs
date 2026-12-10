@@ -13,7 +13,7 @@ struct Bounds {
     covered_from: i64,
     recent: bool,
     mode: bool,
-    older_pending: bool,
+    older_pending: i64,
 }
 
 const BOUNDS: &str = "SELECT
@@ -511,7 +511,7 @@ pub(in crate::history) fn record(
     let mut at_start = previous.iter().filter(|b| b.oldest_at == full.oldest_at);
     let unchanged_start = at_start
         .next()
-        .is_some_and(|b| b.older.as_deref() == Some("") && !b.older_pending)
+        .is_some_and(|b| b.older.as_deref() == Some("") && b.older_pending == 0)
         && at_start.next().is_none()
         && oldest_inserted != full.oldest_at;
     let observed_start = older == Some("")
@@ -526,7 +526,19 @@ pub(in crate::history) fn record(
                 old_bottom.and_then(|b| b.older.clone())
             }
         });
-    let older_pending = prev.as_deref() == Some("") && !unchanged_start && !observed_start;
+    // Only legacy pages lack the original request size. A fresh signed
+    // head can settle that distinction even when all its posts share a time.
+    let older_pending = if prev.as_deref() != Some("") || unchanged_start || observed_start {
+        0
+    } else if !(latest && cursors_current && matches!(page.source, WindowSource::Latest))
+        && previous
+            .iter()
+            .any(|b| b.oldest_at == full.oldest_at && b.older_pending == 2)
+    {
+        2
+    } else {
+        1
+    };
     if latest {
         demote_other_windows(tx, page, window)?;
     }

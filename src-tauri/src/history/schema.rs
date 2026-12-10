@@ -1390,7 +1390,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         statements: &[
-            "ALTER TABLE history_window ADD COLUMN older_pending INTEGER NOT NULL DEFAULT 0 CHECK (older_pending IN (0, 1))",
+            "ALTER TABLE history_window ADD COLUMN older_pending INTEGER NOT NULL DEFAULT 0 CHECK (older_pending IN (0, 1, 2))",
         ],
         objects: WINDOW_PROOF_OBJECTS,
     },
@@ -1398,7 +1398,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     // and recheck an empty cursor lazily when the unread range needs it.
     Migration {
         statements: &[
-            "UPDATE history_window SET older_pending=1 WHERE older='' AND EXISTS (SELECT 1 FROM history_window_post WHERE window_id=history_window.id)",
+            "UPDATE history_window SET older_pending=2 WHERE older='' AND EXISTS (SELECT 1 FROM history_window_post WHERE window_id=history_window.id)",
         ],
         objects: WINDOW_PROOF_OBJECTS,
     },

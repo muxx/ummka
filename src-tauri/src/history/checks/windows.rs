@@ -834,6 +834,8 @@ fn legacy_empty_channel_cursor_is_rechecked_without_losing_saved_rows() -> Resul
             tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned) VALUES(?1,?2,?3,?4,?4,0,'','cached','',0)",params![id,CHANNEL,BOB,at])?;
             tx.execute("INSERT INTO history_window_post(post_id,collapsed,window_id,created,tie) VALUES(?1,0,?2,?3,0)",params![id,w,at])?;
         }
+        let single:i64=tx.query_row("INSERT INTO history_window(channel_id,collapsed,recent,older,newer,covered_from) VALUES(?1,1,1,'','',101) RETURNING id",[CHANNEL],|r|r.get(0))?;
+        tx.execute("INSERT INTO history_window_post(post_id,collapsed,window_id,created,tie) VALUES(?1,1,?2,101,0)", params![A,single])?;
         Ok(())
     })?;
     drop(old);
@@ -866,6 +868,30 @@ fn legacy_empty_channel_cursor_is_rechecked_without_losing_saved_rows() -> Resul
     assert_eq!(
         ids(&upgraded.read_latest_window(CHANNEL, false, 3)?.unwrap()),
         [A, B]
+    );
+    let single_step = |db: &mut AccountHistory| {
+        use rusqlite::OptionalExtension;
+        db.read(|tx| {
+            tx.query_row(
+                crate::history::sync::UNREAD_CONTINUATION,
+                params![CHANNEL, true, 90],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+        })
+    };
+    assert_eq!(single_step(&mut upgraded)?, Some(None)); // refresh latest once
+    let mut head = page(WindowSource::Latest, &[(A, 101)]);
+    head.collapsed_threads = true;
+    head.prev_post_id = Some(String::new());
+    apply(&mut upgraded, &head)?;
+    assert_eq!(single_step(&mut upgraded)?, None);
+    assert_eq!(
+        upgraded
+            .read_latest_window(CHANNEL, true, 3)?
+            .unwrap()
+            .older,
+        WindowEdge::End
     );
     assert!(matches!(
         HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..91]),

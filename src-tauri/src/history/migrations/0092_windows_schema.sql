@@ -7,4 +7,4 @@ CREATE TABLE history_window (
     newer TEXT,
     older TEXT,
     covered_from INTEGER NOT NULL DEFAULT 0 CHECK (covered_from >= 0)
-, older_pending INTEGER NOT NULL DEFAULT 0 CHECK (older_pending IN (0, 1))) STRICT;
+, older_pending INTEGER NOT NULL DEFAULT 0 CHECK (older_pending IN (0, 1, 2))) STRICT;

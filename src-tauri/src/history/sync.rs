@@ -18,16 +18,17 @@ pub(super) const OLDEST_MEMBER: &str = "SELECT min(t) FROM (
 // channel head. A different saved window cannot prove the gap is filled.
 // 'before' excludes a whole millisecond, so start one timestamp inside it.
 pub(super) const UNREAD_CONTINUATION: &str = concat!("WITH edge AS MATERIALIZED (
-    SELECT o.id AS win, m.created FROM history_window o
+    SELECT o.id AS win, m.created, o.older_pending FROM history_window o
     LEFT JOIN history_access a ON a.channel_id=o.channel_id AND a.thread_id=''
     CROSS JOIN history_window_post m ON m.window_id=o.id
     CROSS JOIN history_visible_post p ON p.id=m.post_id
     WHERE o.channel_id=?1 AND o.collapsed=?2 AND o.recent=1 AND o.covered_from NOT BETWEEN 1 AND ?3 AND (", include_str!("windows/older_hint.sql"), ") IS NOT ''
     ORDER BY m.created,m.tie LIMIT 1
-) SELECT m.post_id,(SELECT created FROM edge),CAST(m.window_id AS TEXT) FROM history_window_post m
-    CROSS JOIN history_visible_post p ON p.id=m.post_id
-    WHERE m.window_id=(SELECT win FROM edge WHERE created>?3) AND m.created>(SELECT created FROM edge)
-    ORDER BY m.created,m.tie LIMIT 1");
+), continuation AS MATERIALIZED (
+    SELECT (SELECT m.post_id FROM history_window_post m CROSS JOIN history_visible_post p ON p.id=m.post_id
+            WHERE m.window_id=edge.win AND m.created>edge.created ORDER BY m.created,m.tie LIMIT 1) AS pivot,
+           created,win,older_pending FROM edge WHERE created>?3
+) SELECT pivot,created,CAST(win AS TEXT) FROM continuation WHERE pivot IS NOT NULL OR older_pending=2");
 
 pub(super) const OLDEST_THREAD_MEMBER: &str =
     "SELECT min(t) FROM (
@@ -155,7 +156,7 @@ pub(crate) enum State {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Continuation {
-    pub(super) post_id: String,
+    pub(super) post_id: Option<String>,
     pub(super) oldest: i64,
     pub(super) window_id: String,
 }

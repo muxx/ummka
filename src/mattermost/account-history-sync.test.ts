@@ -77,7 +77,7 @@ function fixture(initial: number | null = null) {
           _mode: boolean,
           at: number,
         ) => Promise<{
-          postId: string;
+          postId: string | null;
           oldest: number;
           windowId: string;
         } | null>
@@ -180,6 +180,27 @@ test("a cold account prepares its followed threads and channel head before the f
   ]);
   lifetime.abort();
 });
+test("a quiet migrated unread channel verifies its head in the background", async () => {
+  const { sync, owner, store, channelId, lifetime } = fixture(200);
+  const state = await owner.catalog();
+  state.visits.set(channelId, { at: 100, unread: true });
+  owner.catalog.mockResolvedValue(state);
+  store.unreadContinuation.mockResolvedValueOnce({
+    postId: null,
+    oldest: 200,
+    windowId: "1",
+  });
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(store.unreadContinuation).toHaveBeenCalledTimes(2),
+  );
+  expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([
+    "since",
+    "latest",
+  ]);
+  lifetime.abort();
+});
+
 test("prepares every unread page before a visit and resumes from SQLite on reconnect", async () => {
   const { sync, owner, store, channelId, lifetime } = fixture(100);
   const catalog = await owner.catalog();
@@ -372,7 +393,7 @@ test("a rate-limited live unread fill survives retry with stale read counters", 
   }
 });
 
-test.each(["live", "foreground"] as const)(
+test.each(["live", "foreground", "repopulated"] as const)(
   "%s replacement of a queued unread window starts from the new continuation",
   async (source) => {
     const { sync, owner, store, channelId, teamId, created, lifetime } =
@@ -389,7 +410,11 @@ test.each(["live", "foreground"] as const)(
     let completed = false;
     store.unreadContinuation.mockImplementation(async (id) =>
       id === channelId && !completed
-        ? { postId: String(oldest), oldest, windowId: String(oldest) }
+        ? {
+            postId: String(oldest),
+            oldest,
+            windowId: source === "repopulated" ? "1" : String(oldest),
+          }
         : null,
     );
     const ordinary = owner.page.getMockImplementation();

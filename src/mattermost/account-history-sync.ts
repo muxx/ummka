@@ -22,7 +22,11 @@ import {
   type ThreadHistoryAddress,
 } from "./thread-history-sync.ts";
 
-type UnreadContinuation = { postId: string; oldest: number; windowId: string };
+type UnreadContinuation = {
+  postId: string | null;
+  oldest: number;
+  windowId: string;
+};
 type Catalog = {
   collapsed: boolean;
   channels: Map<string, string>;
@@ -223,15 +227,18 @@ export function accountHistorySync(
     signal.throwIfAborted();
     if (
       !edge ||
-      (previous?.windowId === edge.windowId && edge.oldest >= previous.oldest)
+      (previous?.windowId === edge.windowId &&
+        edge.oldest === previous.oldest &&
+        (edge.postId === null) === (previous.postId === null))
     )
       return;
     await owner.page(
       {
         channelId,
         collapsedThreads: state.collapsed,
-        kind: "before",
-        postId: edge.postId,
+        ...(edge.postId === null
+          ? { kind: "latest" as const }
+          : { kind: "before" as const, postId: edge.postId }),
         perPage: historyPageSize,
       },
       signal,
