@@ -8349,6 +8349,7 @@ test.each([false, true])(
     fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
     const unread = await screen.findByRole("tab", { name: /Unread/ });
     fireEvent.click(unread);
+    expect(unread.textContent).toBe("Unread1");
     const row = await screen.findByRole("button", {
       name: /Review this build/,
     });
@@ -8381,7 +8382,9 @@ test.each([false, true])(
     await waitFor(() =>
       expect(connection.markFollowedThreadRead).toHaveBeenCalledOnce(),
     );
-    expect(row.textContent).toContain("1 new reply");
+    expect(row.textContent).not.toContain("1 new reply");
+    expect(row.hasAttribute("data-unread")).toBe(false);
+    expect(unread.textContent).toBe("Unread");
     const draft = await within(pane).findByRole<HTMLTextAreaElement>(
       "textbox",
       {

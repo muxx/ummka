@@ -157,6 +157,12 @@ export function openThreadInbox(
   let selectedId: string | null = null;
   let retainedRead: { id: string; mark?: Read } | null = null;
   let previewReads: readonly { id: string; through: number }[] = [];
+  // Absolute team counts also include threads outside the loaded list.
+  const projectedReads = new Map<
+    string,
+    { through: number; confirmed: boolean }
+  >();
+  let totalsNeedRecheck = false;
   const observedDuringPreview = new Map<string, Read>();
   let previewUnread: ReadonlySet<string> = new Set();
   let counts: Counts = { status: "idle", value: null };
@@ -207,6 +213,34 @@ export function openThreadInbox(
   >();
   const listeners = new Set<() => void>();
   const noUnreads = () => counts.value?.totalUnreadThreads === 0;
+  function projectedTotals(): Counts {
+    if (!counts.value || !projectedReads.size) return counts;
+    let read = 0;
+    for (const [id, receipt] of projectedReads) {
+      const covered = receipt.confirmed
+        ? receipt.through
+        : Math.max(
+            -1,
+            ...previewReads
+              .filter((entry) => entry.id === id)
+              .map((entry) => entry.through),
+          );
+      const newer = tabs.some((filter) =>
+        pages[filter].rows?.some(
+          (row) =>
+            row.id === id && row.unreadReplies > 0 && row.lastReplyAt > covered,
+        ),
+      );
+      if (!newer && covered >= 0) read++;
+    }
+    return {
+      ...counts,
+      value: {
+        ...counts.value,
+        totalUnreadThreads: Math.max(0, counts.value.totalUnreadThreads - read),
+      },
+    };
+  }
   const snapshot = () => ({
     tab,
     awaitingEarlier: requestedEarlier.has(tab),
@@ -220,7 +254,7 @@ export function openThreadInbox(
             status: "ready" as const,
           }
         : pages[tab],
-    totals: counts,
+    totals: projectedTotals(),
     closed,
   });
   let current = snapshot();
@@ -237,6 +271,8 @@ export function openThreadInbox(
       delete positions[filter];
     }
     counts = { status, value: null };
+    projectedReads.clear();
+    totalsNeedRecheck = false;
     refreshNeeded.clear();
     requestedEarlier.clear();
     retainedRead = null;
@@ -634,9 +670,18 @@ export function openThreadInbox(
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
       return () => {
+        // An absolute total fetched during a write may already include that read.
+        // Reconcile it after the pending receipts settle.
+        if ([...projectedReads.values()].some((read) => !read.confirmed)) {
+          totalsNeedRecheck = true;
+          counts = { ...counts, status: "ready" };
+          return;
+        }
+        totalsNeedRecheck = false;
         const gainedUnread =
           counts.value?.totalUnreadThreads === 0 &&
           value.totalUnreadThreads > 0;
+        projectedReads.clear();
         counts = { status: "ready", value };
         const unread = pages.unread;
         if (
@@ -853,6 +898,11 @@ export function openThreadInbox(
       !sameRead(concurrent, mark)
     )
       return refreshReadState();
+    const projected = projectedReads.get(mark.id);
+    if (projected && fullyRead) {
+      projected.confirmed = true;
+      projected.through = mark.lastViewedAt;
+    }
     return afterConfirmation((row, filter) => {
       if (row.id !== mark.id) return row;
       if (
@@ -908,8 +958,25 @@ export function openThreadInbox(
     );
   }
   return {
-    previewReadRow(id: string, through: number) {
+    previewReadRow(id: string, through: number, knownUnread = false) {
       if (closed) return;
+      const previous = previewReads.some(
+        (entry) => entry.id === id && entry.through >= through,
+      );
+      const row =
+        pages[tab].rows?.find((row) => row.id === id) ??
+        pages[tab === "unread" ? "followed" : "unread"].rows?.find(
+          (row) => row.id === id,
+        );
+      if (
+        counts.value &&
+        !previous &&
+        !projectedReads.has(id) &&
+        (row
+          ? row.unreadReplies > 0 && row.lastReplyAt <= through
+          : knownUnread)
+      )
+        projectedReads.set(id, { through, confirmed: false });
       const preview = { id, through };
       previewReads = [...previewReads, preview];
       publish();
@@ -919,11 +986,20 @@ export function openThreadInbox(
           (candidate) => candidate !== preview,
         );
         if (!previewReads.some((entry) => entry.id === id)) {
+          if (!projectedReads.get(id)?.confirmed) projectedReads.delete(id);
           observedDuringPreview.delete(id);
           if (retainedRead?.id === id && !retainedRead.mark)
             clearRetainedRead();
         }
-        if (!closed) publish();
+        if (!closed) {
+          publish();
+          if (
+            totalsNeedRecheck &&
+            !pending.has("totals") &&
+            ![...projectedReads.values()].some((read) => !read.confirmed)
+          )
+            void refreshTotals();
+        }
       };
     },
     previewUnreadRow(id: string) {

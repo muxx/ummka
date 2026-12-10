@@ -1463,7 +1463,53 @@ test("a local confirmation reissues the remote refresh for an adjacent thread", 
   view.close();
 });
 
-test("a pending live row never subtracts a second read from signed team totals", async () => {
+test("project one local read per covered unread thread and roll it back independently", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a, b]));
+  await view.show("followed");
+  const count = () => view.getSnapshot().totals.value?.totalUnreadThreads;
+  const first = view.previewReadRow(a.id, a.lastReplyAt);
+  expect(count()).toBe(3);
+  const duplicate = view.previewReadRow(a.id, a.lastReplyAt);
+  const partial = view.previewReadRow(b.id, b.lastReplyAt - 1);
+  expect(count()).toBe(3);
+  const second = view.previewReadRow(b.id, b.lastReplyAt);
+  expect(count()).toBe(2);
+  first?.();
+  expect(count()).toBe(2);
+  duplicate?.();
+  expect(count()).toBe(3);
+  second?.();
+  partial?.();
+  expect(count()).toBe(4);
+  view.close();
+});
+
+test("a confirmed preview keeps the projected total until a newer team count includes another thread", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.show("followed");
+  const signed = deferred<typeof totals>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(signed.promise);
+  const finish = view.previewReadRow(a.id, a.lastReplyAt);
+  const mark = {
+    id: a.id,
+    lastViewedAt: a.lastReplyAt,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  };
+  account.readFollowedThreads.mockResolvedValue(page([{ ...a, ...mark }, b]));
+  const confirmation = view.confirmRead(mark, a.lastReplyAt);
+  finish?.();
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(3);
+  signed.resolve(totals);
+  await confirmation;
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(4);
+  expect(view.getSnapshot().page.rows?.[0]?.unreadReplies).toBe(0);
+  view.close();
+});
+
+test("a team refresh crossing a pending read waits for reconciliation without subtracting twice", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a, b]));
   await view.show("followed");
@@ -1481,7 +1527,7 @@ test("a pending live row never subtracts a second read from signed team totals",
     await vi.waitFor(() =>
       expect(view.getSnapshot().totals.status).toBe("ready"),
     );
-    expect(view.getSnapshot().totals.value).toEqual(remaining);
+    expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(3);
     expect(view.getSnapshot().previewReads).toEqual([
       { id: a.id, through: a.lastReplyAt },
     ]);
@@ -1490,6 +1536,9 @@ test("a pending live row never subtracts a second read from signed team totals",
     await refresh;
     finish?.();
   }
+  await vi.waitFor(() =>
+    expect(view.getSnapshot().totals.value).toEqual(remaining),
+  );
 });
 
 test("a live receipt preserves a newer unread row outside the verified window until refresh", async () => {

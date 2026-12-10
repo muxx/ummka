@@ -181,14 +181,16 @@ export function useThreadPaneRead(
     let finishPreview: (() => void) | undefined;
     const prepareWindow = () => {
       const window = readWindow();
-      if (reply) {
-        const next = Math.max(reply.createAt, window.through);
-        if (next !== through) {
-          through = next;
-          const previous = finishPreview;
-          finishPreview = inbox.previewReadRow(rootId, through);
-          previous?.();
-        }
+      const next = Math.max(reply?.createAt ?? 0, window.through);
+      if (next !== through) {
+        through = next;
+        const previous = finishPreview;
+        finishPreview = inbox.previewReadRow(
+          rootId,
+          through,
+          Boolean(known?.unreadReplies),
+        );
+        previous?.();
       }
       return window;
     };
@@ -196,7 +198,7 @@ export function useThreadPaneRead(
       const outcome = await visit.auto(signal, reply, prepareWindow);
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
-        void inbox.confirmRead(outcome.mark, through);
+        void inbox.confirmRead(outcome.mark, reply ? through : undefined);
         return outcome.mark;
       }
       if (outcome.kind === "unknown") {
