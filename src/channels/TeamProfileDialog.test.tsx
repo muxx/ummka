@@ -234,6 +234,46 @@ test.each([
   },
 );
 
+test("reveals the invitation result while keeping Check visible in a short dialog", async () => {
+  const before = `https://chat.example.test/signup_user_complete/?id=${"a".repeat(26)}`;
+  const readTeamInviteLink = vi
+    .fn<WorkspaceConnection["readTeamInviteLink"]>()
+    .mockResolvedValue(before);
+  const regenerateTeamInviteLink = vi
+    .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+    .mockResolvedValue({ kind: "unconfirmed" });
+  const { account, open } = show({
+    inviteRotation: { readTeamInviteLink, regenerateTeamInviteLink },
+  });
+  account.readTeamProfile.mockResolvedValue(original);
+  const invitation = within(
+    open().getByRole("region", { name: "Invitation link" }),
+  );
+  await invitation.findByText(before);
+  const rotate = invitation.getByRole("button", { name: "Regenerate link" });
+  const feedback = invitation.getByRole("status");
+  const fields = rotate.closest<HTMLElement>(".create-channel-fields");
+  if (!fields) throw new Error("Missing team profile scroll area");
+  fields.getBoundingClientRect = () => new DOMRect(0, 70, 500, 94);
+  rotate.getBoundingClientRect = () =>
+    new DOMRect(0, 118 - fields.scrollTop, 60, 30);
+  feedback.getBoundingClientRect = () =>
+    new DOMRect(0, 180 - fields.scrollTop, 400, 27);
+  fireEvent.click(rotate);
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+    ).getByRole("button", { name: "Regenerate" }),
+  );
+  await invitation.findByText(
+    "No reply. Check whether the invitation link changed.",
+  );
+  const check = invitation.getByRole("button", { name: "Check" });
+  expect(document.activeElement).toBe(check);
+  expect(check.getBoundingClientRect().top).toBeGreaterThanOrEqual(70);
+  expect(feedback.getBoundingClientRect().bottom).toBeLessThanOrEqual(164);
+});
+
 test("displays the confirmed invitation without reading a lagging replica", async () => {
   const before = `https://chat.example.test/signup_user_complete/?id=${"a".repeat(26)}`;
   const stale = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;

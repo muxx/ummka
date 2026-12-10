@@ -1,10 +1,19 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import { PromptDialog, useModalDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamInviteVerification } from "../entry/team-settings-verifications.ts";
+import { revealInForm } from "./reveal-in-form.ts";
 import { teamInviteRotationCopy } from "./team-invite-rotation-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -22,6 +31,7 @@ export function TeamInviteRotation({
   language,
   online,
   blocked,
+  scrollArea,
   onWorking,
   sessionIssue,
 }: {
@@ -32,12 +42,14 @@ export function TeamInviteRotation({
   language: EntryLanguage;
   online: boolean;
   blocked: boolean;
+  scrollArea: RefObject<HTMLDivElement | null>;
   onWorking: (working: boolean) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const text = teamInviteRotationCopy[language];
   const heading = useId();
   const primary = useRef<HTMLButtonElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
   const request = useRef<AbortController | null>(null);
   const [url, setUrl] = useState<string | null>();
   const [working, setWorking] = useState(false);
@@ -45,6 +57,22 @@ export function TeamInviteRotation({
   const [pending, setPending] = useState(() => verifications.get(teamId));
   const [message, setMessage] = useState(() => (pending ? text.unknown : ""));
   const disabled = !online || blocked || working;
+
+  useLayoutEffect(() => {
+    const area = scrollArea.current;
+    const action = primary.current;
+    const hint = feedback.current;
+    if (
+      online &&
+      !working &&
+      message &&
+      area &&
+      hint &&
+      action &&
+      action === area.ownerDocument.activeElement
+    )
+      revealInForm(area, hint, action);
+  }, [message, online, scrollArea, working]);
 
   function readRefused() {
     setUrl(null);
@@ -203,7 +231,7 @@ export function TeamInviteRotation({
           {url}
         </p>
       )}
-      <p className="team-invite-rotation-status" role="status">
+      <p ref={feedback} className="team-invite-rotation-status" role="status">
         {online ? message : text.offline}
       </p>
       {confirmation && url && (

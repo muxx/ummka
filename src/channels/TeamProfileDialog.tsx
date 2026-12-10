@@ -544,6 +544,7 @@ export function TeamProfileDialog({
               language={language}
               online={online}
               blocked={frozen || iconWorking}
+              scrollArea={fields}
               onWorking={setRotationWorking}
               sessionIssue={sessionIssue}
             />
