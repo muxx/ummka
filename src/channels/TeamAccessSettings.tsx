@@ -232,23 +232,50 @@ export function TeamAccessSettings({
       return;
     }
     void run("saving", async (signal) => {
+      let original = editor.original;
+      let changes = draft;
+      if (original.allowOpenInvite !== draft.allowOpenInvite) {
+        const current = await account.readTeamAccess(teamId, signal);
+        signal.throwIfAborted();
+        if (!current) {
+          refuse();
+          return;
+        }
+        const allowedDomains =
+          original.allowedDomains === draft.allowedDomains
+            ? current.allowedDomains
+            : draft.allowedDomains;
+        if (current.policyEnforced || current.groupConstrained) {
+          setEditor({
+            original: current,
+            draft: { allowOpenInvite: current.allowOpenInvite, allowedDomains },
+          });
+          setMessage(text.notSaved);
+          return;
+        }
+        original = current;
+        changes = { allowOpenInvite: draft.allowOpenInvite, allowedDomains };
+      }
       const closesMembership =
-        editor.original.allowOpenInvite && !draft.allowOpenInvite;
+        original.allowOpenInvite && !changes.allowOpenInvite;
       const verification: TeamAccessVerification = {
-        original: editor.original,
-        draft,
+        original,
+        draft: changes,
         previousInvitations: closesMembership
-          ? [editor.original.invitationUrl, observedInvitation()].filter(
-              (link) => link !== undefined,
-            )
+          ? [
+              editor.original.invitationUrl,
+              original.invitationUrl,
+              observedInvitation(),
+            ].filter((link) => link !== undefined)
           : [],
         observedInvitations: new Set(),
       };
       verifications.set(teamId, verification);
+      if (closesMembership) onWorking(true);
       const result = await account.patchTeamAccess(
         teamId,
-        editor.original,
-        draft,
+        original,
+        changes,
         signal,
       );
       signal.throwIfAborted();
@@ -268,11 +295,11 @@ export function TeamAccessSettings({
         const invitationUrl =
           result.kind === "applied"
             ? result.invitationUrl
-            : editor.original.invitationUrl;
+            : original.invitationUrl;
         if (closesMembership) linkChanged(verification, invitationUrl);
         setEditor({
-          original: { ...editor.original, ...draft, invitationUrl },
-          draft,
+          original: { ...original, ...changes, invitationUrl },
+          draft: changes,
         });
         setMessage(text.saved);
       }

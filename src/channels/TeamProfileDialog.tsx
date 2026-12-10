@@ -97,6 +97,7 @@ export function TeamProfileDialog({
     account: TeamAccessAccount;
     verifications: Map<string, TeamAccessVerification>;
     invalidatedLinks: Map<string, Set<string>>;
+    expectedLinks: Map<string, string>;
   };
   opener: HTMLButtonElement;
   refresh: (
@@ -131,7 +132,9 @@ export function TeamProfileDialog({
   const [accessWorking, setAccessWorking] = useState(false);
   const [linkRevision, setLinkRevision] = useState(0);
   const invitation = useRef<string>(undefined);
-  const accessClosure = isClosingTeamAccess(access?.verifications.get(teamId));
+  const [accessClosure, setAccessClosure] = useState(() =>
+    isClosingTeamAccess(access?.verifications.get(teamId)),
+  );
   const teamActionWorking = iconWorking || rotationWorking || accessWorking;
   const locked = !allowed || unavailable;
   const profileBlocked = locked || !online || working !== null;
@@ -564,6 +567,7 @@ export function TeamProfileDialog({
               online={online}
               blocked={frozen || iconWorking || accessWorking}
               accessClosure={accessClosure}
+              expectedLinks={access?.expectedLinks}
               scrollArea={fields}
               onObservedLink={(link) => {
                 invitation.current = link;
@@ -586,9 +590,15 @@ export function TeamProfileDialog({
                 inviteRotation?.verifications.has(teamId) === true
               }
               scrollArea={fields}
-              onWorking={setAccessWorking}
+              onWorking={(working) => {
+                setAccessWorking(working);
+                setAccessClosure(
+                  isClosingTeamAccess(access.verifications.get(teamId)),
+                );
+              }}
               observedInvitation={() => invitation.current}
               linkChanged={(verification, replacement) => {
+                if (replacement) access.expectedLinks.set(teamId, replacement);
                 const previous = replacement
                   ? [
                       ...verification.previousInvitations,

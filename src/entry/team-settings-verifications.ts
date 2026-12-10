@@ -16,6 +16,7 @@ export type TeamSettingsVerifications = {
   icons: Map<string, TeamIconVerification>;
   invitationLinks: Map<string, TeamInviteVerification>;
   invalidatedInvitationLinks: Map<string, Set<string>>;
+  expectedInvitationLinks: Map<string, string>;
   access: Map<string, TeamAccessVerification>;
 };
 
@@ -36,11 +37,24 @@ export function invalidateTeamInvitation(
   else links.set(teamId, new Set([previous]));
 }
 
+export function observeExpectedInvitation(
+  expectedLinks: Map<string, string> | undefined,
+  teamId: string,
+  link: string,
+) {
+  const expected = expectedLinks?.get(teamId);
+  if (!expected) return true;
+  if (link !== expected) return false;
+  expectedLinks?.delete(teamId);
+  return true;
+}
+
 export function emptyTeamSettingsVerifications(): TeamSettingsVerifications {
   return {
     icons: new Map(),
     invitationLinks: new Map(),
     invalidatedInvitationLinks: new Map(),
+    expectedInvitationLinks: new Map(),
     access: new Map(),
   };
 }

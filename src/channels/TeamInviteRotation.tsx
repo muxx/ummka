@@ -14,6 +14,7 @@ import { PromptDialog, useModalDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   invalidateTeamInvitation,
+  observeExpectedInvitation,
   type TeamInviteVerification,
 } from "../entry/team-settings-verifications.ts";
 import { revealInForm } from "./reveal-in-form.ts";
@@ -30,6 +31,7 @@ export function TeamInviteRotation({
   account,
   verifications,
   invalidatedLinks,
+  expectedLinks,
   teamId,
   language,
   online,
@@ -43,6 +45,7 @@ export function TeamInviteRotation({
   account: TeamInviteRotationAccount;
   verifications: Map<string, TeamInviteVerification>;
   invalidatedLinks: Map<string, Set<string>>;
+  expectedLinks?: Map<string, string>;
   teamId: string;
   language: EntryLanguage;
   online: boolean;
@@ -139,7 +142,9 @@ export function TeamInviteRotation({
     }
     if (
       next &&
-      (next === check?.previous || invalidatedLinks.get(teamId)?.has(next))
+      (next === check?.previous ||
+        invalidatedLinks.get(teamId)?.has(next) ||
+        !observeExpectedInvitation(expectedLinks, teamId, next))
     ) {
       setUrl(undefined);
       setMessage(text.checkAgain);
@@ -193,6 +198,7 @@ export function TeamInviteRotation({
         return;
       }
       if (result.kind === "applied") {
+        expectedLinks?.delete(teamId);
         if (result.url !== previous)
           invalidateTeamInvitation(invalidatedLinks, teamId, previous);
         showLink(result.url);

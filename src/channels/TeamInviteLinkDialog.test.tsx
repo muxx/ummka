@@ -33,6 +33,7 @@ function show(
     online?: boolean;
     invalidatedUrls?: ReadonlySet<string>;
     unverifiedUrl?: string;
+    expectedLinks?: Map<string, string>;
   } = {},
 ) {
   const read = vi.fn<WorkspaceConnection["readTeamInviteLink"]>();
@@ -157,6 +158,24 @@ test("withholds the loaded link while team access is being verified", async () =
   update({ accessClosure: false, invalidatedUrls: new Set([url]) });
   await dialog.findByRole("button", { name: "Retry" });
   expect(dialog.queryByText(url)).toBeNull();
+});
+
+test("waits for the confirmed replacement before offering to copy an invitation", async () => {
+  const replacement = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;
+  const expectedLinks = new Map([[teamId, replacement]]);
+  const { open, read, writeText } = show({ expectedLinks });
+  read.mockResolvedValueOnce(url).mockResolvedValueOnce(replacement);
+  const dialog = open();
+  const retry = await dialog.findByRole("button", { name: "Retry" });
+  expect(dialog.queryByText(url)).toBeNull();
+  expect(expectedLinks.get(teamId)).toBe(replacement);
+  fireEvent.click(retry);
+  await dialog.findByText(replacement);
+  expect(expectedLinks.has(teamId)).toBe(false);
+  fireEvent.click(copyButton(dialog));
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(replacement),
+  );
 });
 
 test("retry re-reads the exact team and a clipboard failure stays in the dialog", async () => {

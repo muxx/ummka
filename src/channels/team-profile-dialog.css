@@ -150,8 +150,9 @@
   color: var(--muted);
 }
 .team-access-settings > label > small {
-  min-block-size: 2lh;
+  min-height: 2.5em;
   font-weight: 400;
+  line-height: 1.25;
 }
 .team-access-settings input[aria-invalid="true"] {
   border-color: var(--error);
@@ -172,14 +173,15 @@
   padding: 0;
 }
 .team-access-settings__status {
-  min-block-size: 2lh;
+  min-height: 2.5em;
+  line-height: 1.25;
 }
 @media (max-height: 360px) {
   .team-access-settings {
-    gap: 4px;
+    gap: 2px;
   }
   .team-access-settings__status {
-    min-block-size: 1lh;
+    min-height: 1.25em;
   }
 }
 .team-access-settings > .form-action {
