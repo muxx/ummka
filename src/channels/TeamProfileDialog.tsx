@@ -403,6 +403,7 @@ export function TeamProfileDialog({
       ref={dialog}
       presentation="screen"
       className="directory-join-dialog create-channel-dialog team-profile-dialog"
+      data-team-icon={icon ? "true" : undefined}
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault();

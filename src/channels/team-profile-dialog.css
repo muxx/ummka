@@ -1,6 +1,9 @@
 .team-profile-dialog:not([data-presentation]) {
   block-size: min(24rem, 82dvh);
 }
+.team-profile-dialog[data-team-icon]:not([data-presentation]) {
+  block-size: min(30rem, 82dvh);
+}
 .team-profile-dialog[data-platform="android"][data-presentation="screen"] {
   --window-dialog-safe-bottom: var(
     --android-navigation-bottom,

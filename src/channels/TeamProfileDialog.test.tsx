@@ -78,7 +78,9 @@ test.skipIf(!hasDocumentPicker)(
     await waitFor(() => expect(name.readOnly).toBe(false));
     fireEvent.change(name, { target: { value: "Snow" } });
     const region = within(dialog.getByRole("region", { name: "Team icon" }));
-    fireEvent.click(region.getByRole("button", { name: "Choose image" }));
+    const choose = region.getByRole("button", { name: "Choose image" });
+    choose.focus();
+    fireEvent.click(choose);
     const check = await region.findByRole("button", { name: "Check" });
     expect(document.activeElement).toBe(check);
     expect(name.value).toBe("Snow");
@@ -96,6 +98,58 @@ test.skipIf(!hasDocumentPicker)(
     );
     expect(refresh).toHaveBeenCalledOnce();
     expect(account.patchTeamProfile).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(!hasDocumentPicker)(
+  "keeps the active description and restores the pending icon check after closing settings",
+  async () => {
+    let finishUpload!: (result: { kind: "unconfirmed" }) => void;
+    const icon = {
+      lifetime: new AbortController().signal,
+      imageSources: { peek: vi.fn(), acquire: vi.fn() },
+      readTeamIconVersion: vi
+        .fn<WorkspaceConnection["readTeamIconVersion"]>()
+        .mockResolvedValue(1577934245000),
+      chooseTeamIcon: vi
+        .fn<WorkspaceConnection["chooseTeamIcon"]>()
+        .mockReturnValue(
+          new Promise((resolve) => {
+            finishUpload = resolve;
+          }),
+        ),
+      removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
+    };
+    const { account, open, refresh } = show(icon);
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    await dialog.findByRole("button", { name: "Save" });
+    const choose = dialog.getByRole("button", { name: "Choose image" });
+    const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Description",
+    });
+    choose.focus();
+    fireEvent.click(choose);
+    description.focus();
+    fireEvent.change(description, { target: { value: "Keep typing here" } });
+    finishUpload({ kind: "unconfirmed" });
+    await dialog.findByRole("button", { name: "Check" });
+    expect(document.activeElement).toBe(description);
+    expect(description.value).toBe("Keep typing here");
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+
+    const reopened = open();
+    const check = await reopened.findByRole("button", { name: "Check" });
+    expect(refresh).not.toHaveBeenCalled();
+    fireEvent.click(check);
+    await reopened.findByText("Showing the current team icon.");
+    expect(icon.chooseTeamIcon).toHaveBeenCalledOnce();
+    expect(icon.readTeamIconVersion).toHaveBeenCalledOnce();
+    expect(refresh).toHaveBeenCalledOnce();
+    fireEvent.click(reopened.getByRole("button", { name: "Cancel" }));
+    const verified = open();
+    await verified.findByRole("button", { name: "Choose image" });
+    expect(verified.queryByRole("button", { name: "Check" })).toBeNull();
   },
 );
 

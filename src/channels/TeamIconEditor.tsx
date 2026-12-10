@@ -16,6 +16,29 @@ export type TeamIconEditorAccount = TeamIconSource["account"] &
 type Action = "upload" | "removal";
 type Verification = { action: Action; applied: boolean };
 
+const verifications = new WeakMap<AbortSignal, Map<string, Verification>>();
+
+function rememberVerification(
+  lifetime: AbortSignal,
+  teamId: string,
+  verification?: Verification,
+) {
+  if (lifetime.aborted) return;
+  if (!verification) {
+    verifications.get(lifetime)?.delete(teamId);
+    return;
+  }
+  let teams = verifications.get(lifetime);
+  if (!teams) {
+    teams = new Map();
+    verifications.set(lifetime, teams);
+    lifetime.addEventListener("abort", () => verifications.delete(lifetime), {
+      once: true,
+    });
+  }
+  teams.set(teamId, verification);
+}
+
 export function TeamIconEditor({
   account,
   teamId,
@@ -45,7 +68,9 @@ export function TeamIconEditor({
   const primary = useRef<HTMLButtonElement>(null);
   const remove = useRef<HTMLButtonElement>(null);
   const [working, setWorking] = useState<Action | "checking">();
-  const [pending, setPending] = useState<Verification>();
+  const [pending, setPending] = useState(() =>
+    verifications.get(account.lifetime)?.get(teamId),
+  );
   const [status, setStatus] = useState("");
   const disabled = !online || blocked || working !== undefined;
 
@@ -57,6 +82,7 @@ export function TeamIconEditor({
       signal.throwIfAborted();
       if (latest === null || !(await refresh(signal))) return;
       signal.throwIfAborted();
+      rememberVerification(account.lifetime, teamId);
       setPending(undefined);
       setStatus(
         latest === 0 && verification.action === "removal"
@@ -80,6 +106,12 @@ export function TeamIconEditor({
     task: (signal: AbortSignal) => Promise<void>,
   ) {
     if (disabled || currentAction.current) return;
+    const focusDocument = (primary.current ?? remove.current)?.ownerDocument;
+    const beganOnAction = Boolean(
+      focusDocument?.activeElement &&
+        (focusDocument.activeElement === primary.current ||
+          focusDocument.activeElement === remove.current),
+    );
     const owner = new AbortController();
     const { signal } = owner;
     currentAction.current = owner;
@@ -98,7 +130,14 @@ export function TeamIconEditor({
       if (!signal.aborted) {
         setWorking(undefined);
         onWorking(false);
-        (primary.current ?? remove.current)?.focus({ preventScroll: true });
+        const active = focusDocument?.activeElement;
+        if (
+          active &&
+          (active === primary.current ||
+            active === remove.current ||
+            (beganOnAction && active === focusDocument?.body))
+        )
+          (primary.current ?? remove.current)?.focus({ preventScroll: true });
       }
     }
   }
@@ -114,10 +153,9 @@ export function TeamIconEditor({
         case "applied":
         case "unconfirmed": {
           const verification = { action, applied: result.kind === "applied" };
+          rememberVerification(account.lifetime, teamId, verification);
           setPending(verification);
-          setStatus(
-            verification.applied ? text.refreshFailed : text.unconfirmed,
-          );
+          setStatus("");
           if (verification.applied) await check(verification, signal);
           break;
         }
@@ -170,7 +208,14 @@ export function TeamIconEditor({
         </button>
       </div>
       <p className="team-icon-editor__status" role="status">
-        {working ? text[working] : status}
+        {working
+          ? text[working]
+          : status ||
+            (pending
+              ? pending.applied
+                ? text.refreshFailed
+                : text.unconfirmed
+              : "")}
       </p>
     </section>
   );
