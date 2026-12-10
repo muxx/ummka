@@ -17,6 +17,7 @@ import type {
 } from "./channel-post-event-history.ts";
 import { temporaryHistoryFailure } from "./history-read-failure.ts";
 import { PostObservationSuperseded } from "./message-anchors.ts";
+import { waitForActiveRead } from "./read-reconciliation.ts";
 import {
   historyRetryAfter,
   type ThreadHistoryAddress,
@@ -400,44 +401,39 @@ export function accountHistorySync(
   // Keep one journal reader and recheck each prior membership before serving it.
   async function readCatalogWithJournal(
     signal: AbortSignal,
-    readJournal: (
-      active: AbortSignal,
-      catalogReady: () => boolean,
-    ) => Promise<void>,
+    readJournal: (active: AbortSignal) => Promise<void>,
   ) {
     const controller = new AbortController();
     const active = AbortSignal.any([signal, controller.signal]);
     const request = owner.catalog(active);
-    let settled = false;
+    const checking = new AbortController();
+    const probe = AbortSignal.any([signal, checking.signal]);
     let resume: (() => void) | undefined;
     const notify = () => resume?.();
     function finish() {
-      settled = true;
+      checking.abort();
       notify();
     }
-    void request.then(finish, (error) => {
-      controller.abort(error);
-      finish();
-    });
+    void request.then(finish, finish);
     notifyCatalogWait = notify;
     signal.addEventListener("abort", notify, { once: true });
     try {
-      while (!settled) {
-        active.throwIfAborted();
-        if (journalQueued) await readJournal(active, () => settled);
-        active.throwIfAborted();
-        if (!settled && !journalQueued)
+      while (!checking.signal.aborted) {
+        signal.throwIfAborted();
+        if (journalQueued) await readJournal(probe);
+        signal.throwIfAborted();
+        if (!checking.signal.aborted && !journalQueued)
           await new Promise<void>((resolve) => {
             resume = resolve;
           });
       }
       return await request;
     } catch (error) {
-      // Preserve the signed catalog error if it cancelled a membership check.
-      if (settled && controller.signal.aborted) return await request;
+      // The completed catalog owns the next pass over any unfinished rows.
+      if (checking.signal.aborted && !signal.aborted) return await request;
       throw error;
     } finally {
-      if (!settled) controller.abort();
+      if (!checking.signal.aborted) controller.abort();
       notifyCatalogWait = undefined;
       signal.removeEventListener("abort", notify);
     }
@@ -454,8 +450,8 @@ export function accountHistorySync(
         const revision = catalogRevision;
         const previous = catalog;
         const state = previous
-          ? await readCatalogWithJournal(signal, (active, catalogReady) =>
-              drainJournal(previous, active, catalogReady),
+          ? await readCatalogWithJournal(signal, (active) =>
+              drainJournal(previous, active, true),
             )
           : await owner.catalog(signal);
         signal.throwIfAborted();
@@ -505,14 +501,14 @@ export function accountHistorySync(
       async function drainJournal(
         state: Catalog,
         signal: AbortSignal,
-        catalogReady?: () => boolean,
+        checkMembership = false,
       ) {
         const skipped = new Set(deferredChannels);
         journalQueued = false;
         for (;;) {
           signal.throwIfAborted();
-          if (catalogReady?.()) return;
           const pending = await store.pending([...skipped]);
+          signal.throwIfAborted();
           if (!pending.length) break;
           const channels = new Map<string, Work[]>();
           for (const row of pending) {
@@ -522,10 +518,15 @@ export function accountHistorySync(
           }
           for (const [channelId, rows] of channels) {
             try {
-              if (catalogReady) {
-                if (catalogReady()) return;
+              if (checkMembership) {
                 const team = state.channels.get(channelId);
-                if (!team || !(await owner.isMember(team, channelId, signal))) {
+                if (
+                  !team ||
+                  !(await waitForActiveRead(
+                    signal,
+                    owner.isMember(team, channelId, signal),
+                  ))
+                ) {
                   skipped.add(channelId);
                   continue;
                 }
@@ -584,6 +585,7 @@ export function accountHistorySync(
                     journalHead = undefined;
                   }
                 }
+                signal.throwIfAborted();
                 receipts.commit(rows, { ...written, head });
                 for (const id of new Set(
                   rows.map((r) => r.rootId ?? r.postId),
@@ -593,7 +595,7 @@ export function accountHistorySync(
                     a &&
                     !rows.some((r) => r.postId === id && r.kind === "deleted")
                   ) {
-                    if (catalogReady) refreshRoots.add(id);
+                    if (checkMembership) refreshRoots.add(id);
                     else prepare(a);
                   }
                 }

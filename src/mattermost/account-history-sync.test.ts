@@ -633,6 +633,55 @@ test("a fresh queue delivers a confirmed channel's live receipt while another te
   }
 });
 
+test.each([true, false])(
+  "a completed catalog cancels a held membership probe and settles the pending row (member=%s)",
+  async (member) => {
+    const { sync, owner, store, created, channelId, address, lifetime } =
+      fixture(200);
+    const { readEventReceipt } = await import("./channel-event-receipts.ts");
+    const directory = pending<void>(),
+      entered = pending<void>(),
+      probe = pending<boolean>();
+    try {
+      sync.online(true);
+      await vi.waitFor(() => expect(owner.page).toHaveBeenCalled());
+      owner.catalog.mockImplementationOnce(async () => {
+        entered.resolve();
+        await directory.promise;
+        return {
+          collapsed: true,
+          channels: new Map(member ? [[channelId, address.teamId]] : []),
+          threads: new Map(),
+        };
+      });
+      sync.freshQueue(2);
+      await entered.promise;
+      owner.isMember.mockReturnValueOnce(probe.promise);
+      const event = created("1");
+      await sync.notice({ kind: "posts", changes: [event] });
+      await vi.waitFor(() => expect(owner.isMember).toHaveBeenCalledOnce());
+      const receipt = readEventReceipt([event], lifetime.signal);
+      directory.resolve();
+      await vi.waitFor(() =>
+        expect(owner.isMember.mock.calls[0][2].aborted).toBe(true),
+      );
+      await expect(receipt).resolves.toMatchObject(
+        member ? { result: { kind: "applied" } } : { channelDenied: true },
+      );
+      expect(owner.post).toHaveBeenCalledTimes(Number(member));
+      if (member)
+        await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce());
+      probe.resolve(!member);
+      await new Promise((done) => setTimeout(done, 0));
+      expect(owner.post).toHaveBeenCalledTimes(Number(member));
+    } finally {
+      directory.resolve();
+      probe.resolve(false);
+      lifetime.abort();
+    }
+  },
+);
+
 test("the foreground receives each post only from its accepted journal revision", async () => {
   const { created, lifetime } = fixture();
   const { accountPostReceipts, readEventReceipt } = await import(
