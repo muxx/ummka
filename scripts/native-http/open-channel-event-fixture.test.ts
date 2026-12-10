@@ -285,3 +285,40 @@ test("the foreground event fixture separates REST startup from the fresh socket 
   assert.equal(writes.length, 2);
   assert.match(writes[1].toString(), /"event":"hello"/);
 });
+
+test("the unread head injects a 503 only after an Android Activity driver attaches", async (t) => {
+  let driver: ((visible: boolean) => Promise<void>) | undefined;
+  const fixture = openChannelEventFixture(() => driver);
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (!(await fixture.handle(req, res, url))) res.writeHead(500).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const port = (server.address() as AddressInfo).port;
+  const head = () =>
+    fetch(
+      `http://127.0.0.1:${port}/team/chat/secondary/api/v4/channels/${"c".repeat(26)}/posts?collapsedThreads=false`,
+      { headers: { Authorization: "Bearer fixture-second-session" } },
+    );
+  for (const android of [false, true]) {
+    if (android) driver = async () => {};
+    await fixture.control("event-window-unread");
+    const held = fixture.control("event-window-unread-own");
+    if (android) {
+      const first = await head();
+      assert.equal(first.status, 503);
+      await first.json();
+    }
+    const accepted = head();
+    await held;
+    await fixture.control("event-window-unread-batch");
+    const response = await accepted;
+    assert.equal(response.status, 200);
+    await response.json();
+  }
+});
