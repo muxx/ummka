@@ -739,18 +739,22 @@ fn unread_backfill_resumes_at_the_oldest_member_of_the_recent_window() -> Result
         &mut view,
         &page(WindowSource::Latest, &[(F, 60), (E, 50), (D, 40)]),
     )?;
-    fn cursor(view: &mut AccountHistory, at: i64) -> Result<Option<(String, i64)>, HistoryError> {
+    fn cursor(
+        view: &mut AccountHistory,
+        at: i64,
+    ) -> Result<Option<(String, i64, String)>, HistoryError> {
         use rusqlite::OptionalExtension;
         view.read(|tx| {
             tx.query_row(
                 crate::history::sync::UNREAD_CONTINUATION,
                 params![CHANNEL, false, at],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
         })
     }
-    assert_eq!(cursor(&mut view, 10)?, Some((E.into(), 40)));
+    let (pivot, oldest, window) = cursor(&mut view, 10)?.unwrap();
+    assert_eq!((pivot, oldest), (E.into(), 40));
     apply(
         &mut view,
         &page(
@@ -760,8 +764,16 @@ fn unread_backfill_resumes_at_the_oldest_member_of_the_recent_window() -> Result
     )?;
     drop(view);
     let mut view = AccountHistory::open(dir.path(), &owner)?;
-    assert_eq!(cursor(&mut view, 10)?, Some((C.into(), 20)));
+    assert_eq!(cursor(&mut view, 10)?, Some((C.into(), 20, window.clone())));
     assert_eq!(cursor(&mut view, 20)?, None);
+    let (x, y) = ("xxxxxxxxxxxxxxxxxxxxxxxxxx", "yyyyyyyyyyyyyyyyyyyyyyyyyy");
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(y, 210), (x, 200)]),
+    )?;
+    let (new_pivot, new_oldest, new_window) = cursor(&mut view, 10)?.unwrap();
+    assert_eq!((new_pivot, new_oldest), (y.into(), 200));
+    assert_ne!(window, new_window);
     Ok(())
 }
 

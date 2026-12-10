@@ -76,7 +76,11 @@ function fixture(initial: number | null = null) {
           _id: string,
           _mode: boolean,
           at: number,
-        ) => Promise<{ postId: string; oldest: number } | null>
+        ) => Promise<{
+          postId: string;
+          oldest: number;
+          windowId: string;
+        } | null>
       >()
       .mockResolvedValue(null),
     oldestMember: vi.fn(
@@ -202,7 +206,7 @@ test("prepares every unread page before a visit and resumes from SQLite on recon
   store.unreadContinuation.mockImplementation(async (_id, _mode, at) => {
     const edge = posts[saved - 1];
     return edge.createAt > at && saved < posts.length
-      ? { postId: posts[saved - 2].id, oldest: edge.createAt }
+      ? { postId: posts[saved - 2].id, oldest: edge.createAt, windowId: "1" }
       : null;
   });
   const ordinary = owner.page.getMockImplementation();
@@ -243,6 +247,7 @@ test("a live channel head prepares its unread span even when the channel was rea
     channelTimes: { [channelId]: 20 },
   });
   store.unreadContinuation.mockResolvedValueOnce({
+    windowId: "1",
     postId: "p".repeat(26),
     oldest: 50,
   });
@@ -260,41 +265,76 @@ test("a live channel head prepares its unread span even when the channel was rea
   lifetime.abort();
 });
 
-test("a signed live head keeps its unread fill through an older catalog response", async () => {
-  const { sync, owner, store, channelId, created, lifetime } = fixture(100);
-  const initial = await owner.catalog();
-  initial.visits.set(channelId, { at: 10, unread: false });
-  owner.catalog.mockResolvedValue(initial);
-  sync.online(true);
-  await vi.waitFor(() => expect(owner.page).toHaveBeenCalled());
-  const held = pending<void>(),
-    entered = pending<void>();
-  owner.catalog.mockImplementationOnce(async () => {
-    const snapshot = {
-      ...initial,
-      visits: new Map([[channelId, { at: 10, unread: false }]]),
-    };
-    entered.resolve();
-    await held.promise;
-    return snapshot;
-  });
-  await sync.notice({ kind: "reconcile" });
-  await entered.promise;
-  store.unreadContinuation.mockResolvedValueOnce({
-    postId: "p".repeat(26),
-    oldest: 50,
-  });
-  await sync.notice({
-    kind: "posts",
-    changes: [{ ...created("3"), rootId: null }],
-  });
-  await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce());
-  held.resolve();
-  await vi.waitFor(() =>
-    expect(owner.page.mock.calls.some(([q]) => q.kind === "before")).toBe(true),
-  );
-  lifetime.abort();
-});
+test.each(["unchanged", "viewed", "marked unread"] as const)(
+  "a held catalog preserves live work and ordered read state (%s)",
+  async (change) => {
+    const { sync, owner, store, channelId, created, lifetime } = fixture(100);
+    const initial = await owner.catalog();
+    initial.visits.set(channelId, { at: 10, unread: false });
+    owner.catalog.mockResolvedValue(initial);
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.page).toHaveBeenCalled());
+    const held = pending<void>(),
+      entered = pending<void>();
+    owner.catalog.mockImplementationOnce(async () => {
+      const snapshot = {
+        ...initial,
+        visits: new Map([[channelId, { at: 10, unread: false }]]),
+      };
+      entered.resolve();
+      await held.promise;
+      return snapshot;
+    });
+    await sync.notice({ kind: "reconcile" });
+    await entered.promise;
+    if (change !== "unchanged")
+      await sync.notice({
+        kind: "ownReadChange",
+        scope: "channelViews",
+        channelTimes: { [channelId]: 90 },
+      });
+    store.unreadContinuation.mockImplementationOnce(async (_id, _mode, at) =>
+      at < 50 ? { windowId: "1", postId: "p".repeat(26), oldest: 50 } : null,
+    );
+    await sync.notice({
+      kind: "posts",
+      changes: [{ ...created("3"), rootId: null }],
+    });
+    await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce());
+    if (change === "marked unread") {
+      owner.catalog.mockResolvedValueOnce({
+        ...initial,
+        visits: new Map([[channelId, { at: 5, unread: true }]]),
+      });
+      await sync.notice({
+        kind: "ownReadChange",
+        scope: "channelUnread",
+        channelId,
+        postId: created("3").postId,
+        lastViewedAt: 5,
+        msgCount: 0,
+        msgCountRoot: 0,
+        mentionCount: 0,
+        mentionCountRoot: 0,
+        urgentMentionCount: 0,
+      });
+    }
+    held.resolve();
+    const expected =
+      change === "marked unread" ? 5 : change === "viewed" ? 90 : 10;
+    await vi.waitFor(() =>
+      expect(store.unreadContinuation).toHaveBeenCalledWith(
+        channelId,
+        true,
+        expected,
+      ),
+    );
+    expect(
+      owner.page.mock.calls.filter(([q]) => q.kind === "before"),
+    ).toHaveLength(change === "viewed" ? 0 : 1);
+    lifetime.abort();
+  },
+);
 
 test("a rate-limited live unread fill survives retry with stale read counters", async () => {
   const { sync, owner, store, channelId, created, lifetime } = fixture(100);
@@ -305,7 +345,7 @@ test("a rate-limited live unread fill survives retry with stale read counters", 
   if (!ordinary) throw Error("Missing fixture page");
   let pages = 0;
   store.unreadContinuation.mockImplementation(async () =>
-    pages < 2 ? { postId: "p".repeat(26), oldest: 100 } : null,
+    pages < 2 ? { postId: "p".repeat(26), oldest: 100, windowId: "1" } : null,
   );
   owner.page.mockImplementation(async (q, signal) => {
     if (q.kind === "before" && ++pages === 1)
@@ -332,44 +372,50 @@ test("a rate-limited live unread fill survives retry with stale read counters", 
   }
 });
 
-test("a live head replacing a queued unread window starts from the new continuation", async () => {
-  const { sync, owner, store, channelId, teamId, created, lifetime } =
-    fixture(100);
-  const state = await owner.catalog();
-  const second = "b".repeat(26),
-    third = "z".repeat(26);
-  for (const id of [channelId, second, third]) {
-    state.channels.set(id, teamId);
-    state.visits.set(id, { at: 10, unread: true });
-  }
-  owner.catalog.mockResolvedValue(state);
-  let oldest = 50;
-  let completed = false;
-  store.unreadContinuation.mockImplementation(async (id) =>
-    id === channelId && !completed ? { postId: String(oldest), oldest } : null,
-  );
-  const ordinary = owner.page.getMockImplementation();
-  if (!ordinary) throw Error("Missing fixture page");
-  owner.page.mockImplementation(async (q, signal) => {
-    if (q.channelId === second && oldest === 50) {
-      await sync.notice({
-        kind: "posts",
-        changes: [{ ...created("3"), rootId: null }],
-      });
-      oldest = 200;
+test.each(["live", "foreground"] as const)(
+  "%s replacement of a queued unread window starts from the new continuation",
+  async (source) => {
+    const { sync, owner, store, channelId, teamId, created, lifetime } =
+      fixture(100);
+    const state = await owner.catalog();
+    const second = "b".repeat(26),
+      third = "z".repeat(26);
+    for (const id of [channelId, second, third]) {
+      state.channels.set(id, teamId);
+      state.visits.set(id, { at: 10, unread: true });
     }
-    if (q.kind === "before" && q.postId === "200") completed = true;
-    return ordinary(q, signal);
-  });
-  sync.online(true);
-  await vi.waitFor(() => expect(completed).toBe(true));
-  expect(
-    owner.page.mock.calls.flatMap(([q]) =>
-      q.kind === "before" ? [q.postId] : [],
-    ),
-  ).toEqual(["50", "200"]);
-  lifetime.abort();
-});
+    owner.catalog.mockResolvedValue(state);
+    let oldest = 50;
+    let completed = false;
+    store.unreadContinuation.mockImplementation(async (id) =>
+      id === channelId && !completed
+        ? { postId: String(oldest), oldest, windowId: String(oldest) }
+        : null,
+    );
+    const ordinary = owner.page.getMockImplementation();
+    if (!ordinary) throw Error("Missing fixture page");
+    owner.page.mockImplementation(async (q, signal) => {
+      if (q.channelId === second && oldest === 50) {
+        if (source === "live")
+          await sync.notice({
+            kind: "posts",
+            changes: [{ ...created("3"), rootId: null }],
+          });
+        oldest = 200;
+      }
+      if (q.kind === "before" && q.postId === "200") completed = true;
+      return ordinary(q, signal);
+    });
+    sync.online(true);
+    await vi.waitFor(() => expect(completed).toBe(true));
+    expect(
+      owner.page.mock.calls.flatMap(([q]) =>
+        q.kind === "before" ? [q.postId] : [],
+      ),
+    ).toEqual(["50", "200"]);
+    lifetime.abort();
+  },
+);
 
 test("unread fills rotate between channels and leave a stationary time cursor for the next sweep", async () => {
   const { sync, owner, store, channelId, teamId, lifetime } = fixture(100);
@@ -385,6 +431,7 @@ test("unread fills rotate between channels and leave a stationary time cursor fo
     }),
   );
   store.unreadContinuation.mockResolvedValue({
+    windowId: "1",
     postId: "p".repeat(26),
     oldest: 30,
   });

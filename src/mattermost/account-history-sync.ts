@@ -22,6 +22,7 @@ import {
   type ThreadHistoryAddress,
 } from "./thread-history-sync.ts";
 
+type UnreadContinuation = { postId: string; oldest: number; windowId: string };
 type Catalog = {
   collapsed: boolean;
   channels: Map<string, string>;
@@ -60,7 +61,7 @@ type Store = {
     channelId: string,
     collapsed: boolean,
     lastViewedAt: number,
-  ): Promise<{ postId: string; oldest: number } | null>;
+  ): Promise<UnreadContinuation | null>;
   oldestMember(channelId: string, collapsed: boolean): Promise<number | null>;
   oldestThreadMember(address: ThreadHistoryAddress): Promise<number | null>;
   members(
@@ -120,6 +121,7 @@ export function accountHistorySync(
   let registration: Promise<void> = Promise.resolve();
   let catalog: Catalog | undefined;
   let catalogRevision = 0;
+  let viewsDuringCatalog: Map<string, number> | undefined;
   let journalQueued = false;
   let notifyCatalogWait: (() => void) | undefined;
   let connection: AbortController | undefined;
@@ -212,14 +214,18 @@ export function accountHistorySync(
   async function extendUnreadWindow(
     channelId: string,
     state: Catalog,
-    previousOldest: number,
+    previous: UnreadContinuation | null,
     signal: AbortSignal,
   ) {
     const at = state.visits.get(channelId)?.at;
     if (at === undefined) return;
     const edge = await store.unreadContinuation(channelId, state.collapsed, at);
     signal.throwIfAborted();
-    if (!edge || edge.oldest >= previousOldest) return;
+    if (
+      !edge ||
+      (previous?.windowId === edge.windowId && edge.oldest >= previous.oldest)
+    )
+      return;
     await owner.page(
       {
         channelId,
@@ -230,7 +236,7 @@ export function accountHistorySync(
       },
       signal,
     );
-    return edge.oldest;
+    return edge;
   }
 
   async function refreshChannel(
@@ -510,7 +516,7 @@ export function accountHistorySync(
     }
   }
   // A catalog sweep refreshes heads; a signed live head only needs its unread continuation.
-  const work = new Map<string, number | undefined>();
+  const work = new Map<string, UnreadContinuation | null | undefined>();
   async function drain(signal: AbortSignal) {
     while (requested) {
       signal.throwIfAborted();
@@ -522,6 +528,8 @@ export function accountHistorySync(
       const awaitingCatalog = new Set<string>();
       if (!catalog || checking) {
         const revision = catalogRevision;
+        const viewTimes = new Map<string, number>();
+        viewsDuringCatalog = viewTimes;
         const previous = catalog;
         const state = previous
           ? await readCatalogWithJournal(signal, previous, (active, probe) =>
@@ -555,6 +563,12 @@ export function accountHistorySync(
               !state.threads.has(a.rootId)),
         );
         receipts.retain(state.channels);
+        // The channel list may have been read before later websocket views.
+        for (const [id, at] of viewTimes) {
+          const visit = state.visits.get(id);
+          if (visit) visit.at = Math.max(visit.at, at);
+        }
+        viewsDuringCatalog = undefined;
         catalog = state;
         for (const [rootId, address] of interruptedVisits) {
           interruptedVisits.delete(rootId);
@@ -667,7 +681,7 @@ export function accountHistorySync(
                 signal.throwIfAborted();
                 receipts.commit(rows, { ...written, head });
                 // A signed head can replace the window that supplied the queued timestamp.
-                if (head) work.set(channelId, Infinity);
+                if (head) work.set(channelId, null);
                 for (const id of new Set(
                   rows.map((r) => r.rootId ?? r.postId),
                 )) {
@@ -707,7 +721,7 @@ export function accountHistorySync(
       const heads = new Set(checking ? state.channels.keys() : []);
       for (const id of heads) {
         const fill = work.get(id) !== undefined || state.visits.get(id)?.unread;
-        work.set(id, fill ? Infinity : undefined);
+        work.set(id, fill ? null : undefined);
       }
       await drainJournal(state, signal);
       async function yieldToJournal() {
@@ -726,14 +740,14 @@ export function accountHistorySync(
           const active = AbortSignal.any([signal, controller.signal]);
           if (heads.delete(channelId))
             await refreshChannel(channelId, state, active, yieldToJournal);
-          const previousOldest = work.get(channelId);
+          const previousEdge = work.get(channelId);
           const next =
-            previousOldest === undefined
+            previousEdge === undefined
               ? undefined
               : await extendUnreadWindow(
                   channelId,
                   state,
-                  previousOldest,
+                  previousEdge,
                   active,
                 );
           work.delete(channelId);
@@ -821,6 +835,7 @@ export function accountHistorySync(
         },
       )
       .finally(() => {
+        viewsDuringCatalog = undefined;
         running = undefined;
         if (requested && connection && !retry) wake();
       });
@@ -967,6 +982,11 @@ export function accountHistorySync(
         notice.scope === "channelViews"
       ) {
         for (const [id, at] of Object.entries(notice.channelTimes)) {
+          if (viewsDuringCatalog)
+            viewsDuringCatalog.set(
+              id,
+              Math.max(at, viewsDuringCatalog.get(id) ?? 0),
+            );
           const visit = catalog?.visits.get(id);
           if (visit && at > visit.at) visit.at = at;
         }
