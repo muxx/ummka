@@ -3,10 +3,14 @@ use std::{
     fs::File,
     os::{fd::OwnedFd, unix::net::UnixStream},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::Stdio,
     time::Duration,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    sync::oneshot,
+};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
@@ -15,8 +19,11 @@ tokio::task_local! {
 }
 
 pub(crate) struct Document {
-    child: Child,
     control: tokio::net::UnixStream,
+    _stop: oneshot::Sender<()>,
+    pub(crate) exited: CancellationToken,
+    #[cfg(test)]
+    pub(crate) pid: rustix::process::Pid,
 }
 
 impl Document {
@@ -38,36 +45,45 @@ impl Document {
             .set_nonblocking(true)
             .map_err(|_| PdfError::Storage)?;
         let control = tokio::net::UnixStream::from_std(reader).map_err(|_| PdfError::Storage)?;
-        let child = worker
+        let mut child = worker
             .env_clear()
             .current_dir("/")
             .stdin(file)
             .stdout(Stdio::from(OwnedFd::from(writer)))
             .stderr(Stdio::null())
+            .kill_on_drop(true)
             .spawn()
             .map_err(|_| PdfError::Storage)?;
-        Ok(Self { child, control })
-    }
-
-    pub(crate) fn process_id(&self) -> rustix::process::Pid {
-        rustix::process::Pid::from_child(&self.child)
-    }
-
-    pub(crate) fn exit_fd(&self) -> Result<tokio::io::unix::AsyncFd<OwnedFd>, PdfError> {
-        use rustix::process::{PidfdFlags, pidfd_open};
-        let pidfd =
-            pidfd_open(self.process_id(), PidfdFlags::empty()).map_err(|_| PdfError::Storage)?;
-        // SAFETY: AsyncFd exclusively owns this pidfd. Its raw descriptor stays
-        // open and stable until AsyncFd unregisters and drops it.
-        unsafe {
-            tokio::io::unix::AsyncFd::register_with_interest(pidfd, tokio::io::Interest::READABLE)
-        }
-        .map_err(|_| PdfError::Storage)
+        #[cfg(test)]
+        let pid =
+            rustix::process::Pid::from_raw(i32::try_from(child.id().unwrap()).unwrap()).unwrap();
+        let (stop, closed) = oneshot::channel();
+        let exited = CancellationToken::new();
+        let reaped = exited.clone();
+        // One task owns the OS child until wait completes. Closing the document
+        // drops its socket and sender even if the kernel is still finishing I/O.
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = closed => {
+                    let _ = child.start_kill();
+                    let _ = child.wait().await;
+                }
+                _ = child.wait() => {}
+            }
+            reaped.cancel();
+        });
+        Ok(Self {
+            control,
+            _stop: stop,
+            exited,
+            #[cfg(test)]
+            pid,
+        })
     }
 
     async fn opened(mut self, lifetime: &CancellationToken) -> Result<(Self, i32), PdfError> {
         #[cfg(test)]
-        let _ = ON_READER_SPAWN.try_with(|notify| notify(self.process_id()));
+        let _ = ON_READER_SPAWN.try_with(|notify| notify(self.pid));
         let exchange = async {
             self.control.write_u8(b'O').await?;
             self.control.read_i32().await
@@ -88,14 +104,6 @@ impl Document {
     }
 }
 
-impl Drop for Document {
-    fn drop(&mut self) {
-        // This also covers cancellation of the opening future while PDFium is busy.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,26 +114,37 @@ mod tests {
         File::open(file.path()).unwrap()
     }
     fn process(document: &Document) -> PathBuf {
-        PathBuf::from(format!("/proc/{}", document.child.id()))
+        PathBuf::from(format!("/proc/{}", document.pid.as_raw_nonzero()))
     }
-    #[tokio::test]
-    async fn cancels_pending_open_and_reaps_worker_on_eof() {
+    #[tokio::test(flavor = "current_thread")]
+    async fn cancellation_returns_before_worker_exit_and_eventually_reaps_it() {
         let lifetime = CancellationToken::new();
         let mut waiting = Command::new("/bin/sleep");
         waiting.arg("60");
         let pending = Document::spawn(waiting, source(b"")).unwrap();
         let pid = process(&pending);
+        let exited = pending.exited.clone();
         let (result, ()) =
             tokio::join!(biased; pending.opened(&lifetime), async { lifetime.cancel() });
         assert!(matches!(result, Err(PdfError::Closed)));
+        // A single-thread runtime cannot run the supervisor until we yield.
+        // The IPC result is available even while this child is still alive.
+        assert!(!exited.is_cancelled() && pid.exists());
+        tokio::time::timeout(Duration::from_secs(3), exited.cancelled())
+            .await
+            .unwrap();
         assert!(!pid.exists());
 
-        let exited = Document::spawn(Command::new("/bin/false"), source(b"")).unwrap();
-        let pid = process(&exited);
+        let failed = Document::spawn(Command::new("/bin/false"), source(b"")).unwrap();
+        let pid = process(&failed);
+        let exited = failed.exited.clone();
         assert!(matches!(
-            exited.opened(&CancellationToken::new()).await,
+            failed.opened(&CancellationToken::new()).await,
             Err(PdfError::Storage)
         ));
+        tokio::time::timeout(Duration::from_secs(3), exited.cancelled())
+            .await
+            .unwrap();
         assert!(!pid.exists());
     }
     #[tokio::test]
@@ -143,7 +162,11 @@ mod tests {
         let status = std::fs::read_to_string(pid.join("status")).unwrap();
         assert!(status.lines().any(|line| line == "NoNewPrivs:\t1"));
         assert!(status.lines().any(|line| line == "Seccomp:\t2"));
+        let exited = doc.exited.clone();
         drop(doc);
+        tokio::time::timeout(Duration::from_secs(3), exited.cancelled())
+            .await
+            .unwrap();
         assert!(!pid.exists());
         for (bytes, expected) in [
             (locked.as_slice(), PdfError::Password),

@@ -34,9 +34,9 @@ impl Drop for OpenDocument {
 }
 
 impl OpenDocument {
-    fn new(document: Document, pages: i32, lifetime: CancellationToken) -> Result<Self, PdfError> {
+    fn new(document: Document, pages: i32, lifetime: CancellationToken) -> Self {
         #[cfg(target_os = "linux")]
-        let exit = document.exit_fd()?;
+        let exit = document.exited.clone();
         let native = Arc::new(Mutex::new(Some(document)));
         let end = lifetime.clone();
         let retained = native.clone();
@@ -44,7 +44,7 @@ impl OpenDocument {
             #[cfg(target_os = "linux")]
             tokio::select! {
                 _ = end.cancelled() => {},
-                _ = exit.readable() => end.cancel(),
+                _ = exit.cancelled() => end.cancel(),
             }
             #[cfg(not(target_os = "linux"))]
             end.cancelled().await;
@@ -53,11 +53,11 @@ impl OpenDocument {
             })
             .await;
         });
-        Ok(Self {
+        Self {
             pages,
             lifetime,
             native,
-        })
+        }
     }
 
     async fn check(&self, owner: &Session, sessions: &AccountSessions) -> Result<(), PdfError> {
@@ -183,7 +183,7 @@ async fn open_document<R: Runtime>(
     let (native, pages) = tauri::async_runtime::spawn_blocking(move || Document::open(file))
         .await
         .map_err(|_| PdfError::Storage)??;
-    let document = OpenDocument::new(native, pages, lifetime)?;
+    let document = OpenDocument::new(native, pages, lifetime);
     document.check(owner, &sessions).await?;
     let id = owner.open_resources()?.add(document);
     Ok(OpenResult {
@@ -475,7 +475,14 @@ mod lifecycle_tests {
                         .unwrap(),
                     Err(PdfError::Closed)
                 ));
-                assert!(!std::path::Path::new(&format!("/proc/{}", pid.as_raw_nonzero())).exists());
+                let proc = std::path::PathBuf::from(format!("/proc/{}", pid.as_raw_nonzero()));
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    while proc.exists() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .unwrap();
                 assert!(!account.is_cancelled());
                 return;
             }
@@ -513,13 +520,13 @@ mod lifecycle_tests {
         )
         .await
         .unwrap();
-        let pid = reader.process_id();
-        let resource = OpenDocument::new(reader, pages, lifetime).unwrap();
+        let pid = reader.pid;
+        let resource = OpenDocument::new(reader, pages, lifetime);
         rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
         let proc = std::path::PathBuf::from(format!("/proc/{}", pid.as_raw_nonzero()));
         tokio::time::timeout(Duration::from_secs(3), async {
             resource.lifetime.cancelled().await;
-            while proc.exists() {
+            while proc.exists() || resource.native.lock().unwrap().is_some() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
