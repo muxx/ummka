@@ -303,7 +303,10 @@ test("the unread head injects a 503 only after an Android Activity driver attach
   const head = () =>
     fetch(
       `http://127.0.0.1:${port}/team/chat/secondary/api/v4/channels/${"c".repeat(26)}/posts?collapsedThreads=false`,
-      { headers: { Authorization: "Bearer fixture-second-session" } },
+      {
+        headers: { Authorization: "Bearer fixture-second-session" },
+        signal: AbortSignal.timeout(2000),
+      },
     );
   for (const android of [false, true]) {
     if (android) driver = async () => {};
