@@ -74,12 +74,18 @@ link_post=$(as_preview post list preview:dev-test-group --number 5 --json | node
 
 docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tmp/ummka.deb:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
+    -v "$PWD/scripts/native-http/fixtures/clip.mp4:/tmp/clip.mp4:ro" \
     -v "$PWD/scripts/check-minimal-linux-links.sh:/tmp/check-links.sh:ro" \
     -v "$PWD/scripts/check-linux-entry-form.js:/tmp/check-entry.js:ro" ubuntu:24.04 sleep infinity >/dev/null
 docker exec "$desktop" sh -ec '
     apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
     update-ca-certificates
+'
+docker exec --user ubuntu "$desktop" sh -ec '
+    # The fixture has 15 H.264 frames. The installed deb provides the decoder.
+    gst-launch-1.0 -q filesrc location=/tmp/clip.mp4 ! decodebin ! videoconvert ! video/x-raw,format=RGB,width=64,height=48 ! filesink location=/tmp/clip.rgb
+    test "$(wc -c < /tmp/clip.rgb)" -eq "$((15 * 64 * 48 * 3))"
 '
 docker network connect "${project}_default" "$desktop"
 run_stages() {
