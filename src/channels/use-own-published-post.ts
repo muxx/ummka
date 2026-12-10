@@ -162,6 +162,7 @@ type Settings = {
   mentions?: (channelId: string) => ComposerMentionSource | undefined;
   sessionIssue: (issue: "session" | "unauthorized") => void;
   onDeleteRoot: (post: LocalPost) => void;
+  sourceRoot: (id: string, surface: PostSurface) => LocalPost | undefined;
   visiblePost: (id: string) => PostOpening | undefined;
   composerField: (surface: PostSurface) => HTMLTextAreaElement | null;
   notify: (notice: "edited" | "removed" | "wait") => void;
@@ -1035,6 +1036,24 @@ export function useOwnPublishedPost(settings: Settings) {
   }, [form, settings.server]);
 
   const presented = form?.route === route ? form : null;
+  // A commit may precede the first action, while the timeline still presents
+  // an older window. Reconcile the open action as soon as its source rereads.
+  const sourceRoot =
+    presented?.post.rootId === null
+      ? settings.sourceRoot(presented.post.id, presented.surface)
+      : undefined;
+  const observeSourceRoot = useEffectEvent((row: LocalPost) => {
+    const live = foreground.current;
+    if (live?.post.id !== row.id || row.threadSummaryObservation === undefined)
+      return;
+    const known = availablePost(live.post);
+    if (!known) return;
+    const post = withStoredDiscussion(known, row);
+    if (post !== known) present(post.id, { kind: "post", post });
+  });
+  useLayoutEffect(() => {
+    if (sourceRoot) observeSourceRoot(sourceRoot);
+  }, [sourceRoot]);
   const editPost =
     presented &&
     (presented.kind === "edit" || presented.fromEdit) &&

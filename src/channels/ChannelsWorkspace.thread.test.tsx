@@ -15961,30 +15961,36 @@ test.each([true, false])(
   },
 );
 
-test("Delete reopened before a timeline reread uses the summary committed between openings", async () => {
-  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
-  const account = mount(true, true, {
-    rootAuthor: foreign,
-    directoryPermissions: ["delete_others_posts"],
-  });
-  const dialog = () =>
-    within(screen.getByRole("dialog", { name: "Delete message?" }));
-  await invokeOwnAction(root.message, "Delete");
-  await dialog().findByText(/1 reply in the thread will be deleted/);
-  fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
-  const read = account.readChannelWindow.getMockImplementation();
-  if (!read) throw Error("Missing local window fixture");
-  const gate = deferred<void>();
-  account.readChannelWindow.mockImplementation(async (...args) => {
-    await gate.promise;
-    return read(...args);
-  });
-  act(() => account.commitRootSummary(3, 500, [foreign]));
-  await invokeOwnAction(root.message, "Delete");
-  await act(async () => gate.resolve());
-  await screen.findByRole("button", { name: /Open thread, 3 replies/ });
-  await dialog().findByText(/3 replies in the thread will be deleted/);
-});
+test.each([true, false])(
+  "Delete opened before a timeline reread shows the committed count (previously opened: %s)",
+  async (previouslyOpened) => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    const account = mount(true, true, {
+      rootAuthor: foreign,
+      directoryPermissions: ["delete_others_posts"],
+    });
+    const dialog = () =>
+      within(screen.getByRole("dialog", { name: "Delete message?" }));
+    await screen.findByText(root.message);
+    if (previouslyOpened) {
+      await invokeOwnAction(root.message, "Delete");
+      await dialog().findByText(/1 reply in the thread will be deleted/);
+      fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+    }
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing local window fixture");
+    const gate = deferred<void>();
+    account.readChannelWindow.mockImplementation(async (...args) => {
+      await gate.promise;
+      return read(...args);
+    });
+    act(() => account.commitRootSummary(3, 500, [foreign]));
+    await invokeOwnAction(root.message, "Delete");
+    await act(async () => gate.resolve());
+    await screen.findByRole("button", { name: /Open thread, 3 replies/ });
+    await dialog().findByText(/3 replies in the thread will be deleted/);
+  },
+);
 
 test("returning to a moderated channel root uses its latest committed summary at the same post version", async () => {
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);

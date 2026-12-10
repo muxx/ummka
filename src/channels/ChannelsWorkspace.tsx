@@ -4664,6 +4664,12 @@ export function ChannelsWorkspace({
     sessionIssue,
     composerField: (surface) =>
       surface === "thread" ? replyField.current : draftField.current,
+    sourceRoot(id, surface) {
+      if (surface === "channel")
+        return timeline.page?.posts.find((post) => post.id === id);
+      const root = eventThread.current?.reader.getSnapshot()?.root;
+      return root?.id === id ? root : undefined;
+    },
     visiblePost(id) {
       const frame = host.current;
       const selector = `article[data-post-id="${CSS.escape(id)}"]`;
