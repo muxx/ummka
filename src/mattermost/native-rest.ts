@@ -6,6 +6,7 @@ import {
   CommandsApi,
   Configuration,
   FilesApi,
+  type PatchUserRequestLocaleEnum,
   type Post,
   PostsApi,
   ResponseError,
@@ -39,6 +40,10 @@ import {
   releaseErrorBody,
   rethrowWithoutBody,
 } from "./account-directory-error.ts";
+import {
+  patchAccountDisplayLanguage,
+  readAccountDisplayLanguage,
+} from "./account-display-language.ts";
 import {
   type AccountDisplaySetting,
   writeAccountDisplaySetting,
@@ -3928,6 +3933,49 @@ export async function openAccountRestConnection(
           }),
         };
       });
+    },
+    readCachedAccountDisplayLanguage() {
+      return readWhileOpen(() =>
+        invoke<string | null>("read_account_display_language", { rid }),
+      );
+    },
+    refreshAccountDisplayLanguage(signal?: AbortSignal) {
+      return withAccountLifetime(async (active) => {
+        const observed = await readAccountDisplayLanguage(
+          config,
+          userId,
+          active,
+        );
+        return readWhileOpen(
+          () =>
+            invoke<string>("store_account_display_language", {
+              rid,
+              ...observed,
+            }),
+          active,
+        );
+      }, signal);
+    },
+    updateAccountDisplayLanguage(
+      locale: PatchUserRequestLocaleEnum,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(async (active) => {
+        const observed = await patchAccountDisplayLanguage(
+          config,
+          userId,
+          locale,
+          active,
+        );
+        return readWhileOpen(
+          () =>
+            invoke<string>("store_account_display_language", {
+              rid,
+              ...observed,
+            }),
+          active,
+        );
+      }, signal);
     },
     subscribeToWorkspacePreferences(listener: () => void) {
       if (retired) return () => {};

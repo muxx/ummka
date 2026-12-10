@@ -6,6 +6,8 @@ import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 async function nativeInput(
   port: string,
   step:
+    | "account-language-start"
+    | "account-language-finish"
     | "account-notifications-start"
     | "account-notifications-finish"
     | "custom-status-start"
@@ -67,6 +69,49 @@ function checkMobileHeading(surface: ReturnType<typeof within>) {
       throw Error(`Own profile ${name} has no 44px mobile touch target`);
     }
   }
+}
+
+export async function checkBrowserAccountLanguage(
+  host: HTMLElement,
+  draft: HTMLTextAreaElement,
+  port: string,
+) {
+  const ui = within(host);
+  const before = draft.value;
+  const click = (node: HTMLElement) => flushSync(() => fireEvent.click(node));
+  await nativeInput(port, "account-language-start");
+  window.dispatchEvent(new Event("focus"));
+  click(ui.getByRole("button", { name: "Settings" }));
+  const settings = within(await ui.findByRole("dialog", { name: "Settings" }));
+  const displayTab = settings.queryByRole("tab", { name: "Display" });
+  click(displayTab ?? settings.getByRole("button", { name: /^Display/u }));
+  const choose = async (label: string, from: string, to: string) => {
+    click(await settings.findByRole("button", { name: from }));
+    const list = within(
+      await within(document.body).findByRole("listbox", { name: label }),
+    );
+    click(list.getByRole("option", { name: to, exact: true }));
+  };
+  await settings.findByText(/using English for the interface and dates/u);
+  await choose("Language", "Language Español (not supported)", "English");
+  await settings.findByText("Saved “Language”.");
+  await choose("Language", "Language English", "Русский");
+  await ui.findByRole("dialog", { name: /^(Настройки|Отображение)$/u });
+  if (document.documentElement.lang !== "ru")
+    throw Error("The confirmed Russian locale did not reach the interface");
+  await choose("Язык", "Язык Русский", "English");
+  await ui.findByRole("dialog", { name: /^(Settings|Display)$/u });
+  await settings.findByRole("button", { name: "Language English" });
+  click(settings.getByRole("button", { name: "Close" }));
+  if (
+    document.documentElement.lang !== "en" ||
+    draft.value !== before ||
+    !draft.isConnected
+  )
+    throw Error(
+      "Restoring English changed the draft or failed to localize the interface",
+    );
+  await nativeInput(port, "account-language-finish");
 }
 
 export async function checkOwnProfileEditor(

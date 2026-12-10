@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { targetPlatform } from "./build-platform";
 import { ChannelsWorkspace } from "./channels/ChannelsWorkspace";
 import { PublishedLinkNavigation } from "./channels/PublishedPostLink";
@@ -59,7 +65,12 @@ function prepareAccountConnection(
   };
 }
 
-export function App({ language }: { language: EntryLanguage }) {
+export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
+  const [accountLanguage, setAccountLanguage] = useState<EntryLanguage>();
+  const language = accountLanguage ?? deviceLanguage;
+  useLayoutEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
   const [notifications] = useState(() =>
     targetPlatform === "darwin"
       ? desktopNotifications(language, macNotificationCenter)
@@ -115,6 +126,7 @@ export function App({ language }: { language: EntryLanguage }) {
         registerReading={notifications?.registerReading}
         key={entry.attempt}
         language={language}
+        onDisplayLanguageChanged={setAccountLanguage}
         reopen={reopen}
         recheckPrepared={recheckPrepared}
         inbox={inbox}
@@ -128,6 +140,7 @@ function EntryRoute({
   accounts,
   registerReading,
   language,
+  onDisplayLanguageChanged,
   reopen,
   recheckPrepared,
   inbox,
@@ -137,6 +150,7 @@ function EntryRoute({
   accounts: AccountConnections | null;
   registerReading?: RegisterNotificationReading;
   language: EntryLanguage;
+  onDisplayLanguageChanged: (locale: EntryLanguage | undefined) => void;
   reopen: (signedIn?: SignedInPresentation) => void;
   recheckPrepared: () => void;
   inbox: ReturnType<typeof useSystemPermalink>;
@@ -341,6 +355,7 @@ function EntryRoute({
             registerReading={registerReading}
             claimPreparedConnection={launch.claimConnection}
             language={language}
+            onDisplayLanguageChanged={onDisplayLanguageChanged}
             threadReads={threadReads}
             onSessionEnded={(connection) => {
               if (connection)

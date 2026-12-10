@@ -2900,10 +2900,13 @@ export function webviewServers(
     );
     if (workspace) {
       if (workspace === "live-roles" && reconnectingDesignRoles) {
-        assert.equal(
-          visits.filter((visit) => visit === "design-reconnect-profile").length,
-          1,
-          "the Design reconnect must read its profile once before its role definitions",
+        const reads = visits.filter(
+          (visit) => visit === "design-reconnect-profile",
+        ).length;
+        // The account language refresh can read the same profile concurrently.
+        assert(
+          reads === 1 || reads === 2,
+          `Expected a profile read for the Design roles and at most one language refresh, got ${reads}`,
         );
         visits.push("design-reconnect-roles");
         reconnectingDesignRoles = false;
@@ -3779,6 +3782,8 @@ export function webviewServers(
           "attachment-search-results",
           "recipient-picker-ime-back",
           "presence-back",
+          "account-language-start",
+          "account-language-finish",
           "account-notifications-start",
           "account-notifications-finish",
           "custom-status-start",
@@ -3909,6 +3914,23 @@ export function webviewServers(
       assert.equal(name, ["warning", "form"][presenceBack.length]);
       if (!(await press(pressWorkspaceBack))) return;
       presenceBack.push(name);
+    } else if (
+      step === "account-language-start" ||
+      step === "account-language-finish"
+    ) {
+      assert(!visits.includes(step));
+      if (step === "account-language-start") {
+        liveVisibility.accountLanguage = {
+          locale: "es",
+          updatedAt: 200,
+          writes: 0,
+        };
+      } else {
+        assert.equal(liveVisibility.accountLanguage?.locale, "en");
+        assert.equal(liveVisibility.accountLanguage?.writes, 3);
+        delete liveVisibility.accountLanguage;
+      }
+      visits.push(step);
     } else if (
       step === "account-notifications-start" ||
       step === "account-notifications-finish"
@@ -5044,6 +5066,10 @@ export function webviewServers(
         ...Array.from({ length: 2 }, () => "live-own-status-recent"),
         "account-notifications-start",
         "account-notifications-finish",
+        "account-language-start",
+        "account-language-finish",
+        "live-account-language-read",
+        ...Array.from({ length: 3 }, () => "live-account-language-write"),
         ...Array.from({ length: 2 }, () => [
           "emoticon-display-setting-write",
           "browser-entry-users/me/preferences",
@@ -5492,6 +5518,10 @@ export function webviewServers(
         ...accountRoster,
         ...peerCatalog,
         ...primaryCatalog,
+        // The account language is also read when the workspace regains focus.
+        "browser-action-confirmed",
+        "design-reconnect-profile",
+        "live-account-language-read",
         "empty-room-posts",
         "account-channel-delta",
         ...["c", "d", "s"].map((id) => `live-posts-${id.repeat(26)}`),

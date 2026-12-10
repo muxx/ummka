@@ -1,5 +1,6 @@
 import {
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -17,6 +18,7 @@ import { WindowSelect } from "../controls/WindowSelect";
 import { saveDeviceSpelling, useDeviceSpelling } from "../device/spelling";
 import { AccountSecuritySettings } from "../entry/AccountSecuritySettings";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow";
+import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
 import type { EntryLanguage } from "../entry/language";
 import { openExternalPostLink } from "../mattermost/external-post-link";
 import type { OwnAccountSecurity } from "../mattermost/own-account-security";
@@ -573,6 +575,7 @@ function PreferenceFeedback({
           "linkPreviews",
           "collapsePreviews",
           "renderEmoticons",
+          "accountLocale",
         ]
       : section === "sidebar"
         ? ["limit"]
@@ -585,6 +588,7 @@ function PreferenceFeedback({
     key,
     operation: context.actions.blocked([key]),
   }));
+  const accountLanguage = useContext(AccountDisplayLanguage);
   const ru = language === "ru";
   return (
     <>
@@ -618,9 +622,10 @@ function PreferenceFeedback({
             </div>
           ),
       )}
-      {operations.some(
+      {(operations.some(
         ({ operation }) => operation && operation.phase !== "retry",
-      ) && (
+      ) ||
+        (section === "display" && accountLanguage?.changing)) && (
         <p className="settings-result" role="status">
           {ru ? "Сохраняем…" : "Saving…"}
         </p>

@@ -1,7 +1,12 @@
-import { useId } from "react";
+import { useContext, useId } from "react";
 import { usesCommandKey } from "../build-platform";
 import { WindowSelect } from "../controls/WindowSelect";
-import type { EntryLanguage } from "../entry/language";
+import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
+import {
+  accountLanguageName,
+  type EntryLanguage,
+  isEntryLanguage,
+} from "../entry/language";
 import {
   type AccountDisplaySetting,
   matchesAccountDisplaySetting,
@@ -22,6 +27,7 @@ export const accountPreferenceNames = {
     quickReactions: "Недавние реакции при наведении",
     clickToReply: "Открывать тред щелчком по сообщению",
     renderEmoticons: "Заменять :) на эмодзи",
+    accountLocale: "Язык",
   },
   en: {
     clock: "Time",
@@ -33,6 +39,7 @@ export const accountPreferenceNames = {
     quickReactions: "Recent reactions on hover",
     clickToReply: "Open threads by clicking a message",
     renderEmoticons: "Render emoticons as emojis",
+    accountLocale: "Language",
   },
 };
 
@@ -60,6 +67,7 @@ export function AccountPreferenceSettings({
   failed: (key: string, title: string) => void;
 }) {
   const ru = language === "ru";
+  const accountLanguage = useContext(AccountDisplayLanguage);
   const offlineId = useId();
   const label = (r: string, e: string) => (ru ? r : e);
   const names = accountPreferenceNames[language];
@@ -300,6 +308,73 @@ export function AccountPreferenceSettings({
         ],
         (value) => ({ kind: "clock", value: value === "24" }),
       )}
+      {accountLanguage && (
+        <AccountLanguageSelect
+          preference={accountLanguage}
+          language={language}
+          online={context.online}
+          offlineId={reason && offlineId}
+          saved={saved}
+          failed={failed}
+        />
+      )}
     </div>
+  );
+}
+
+function AccountLanguageSelect({
+  preference,
+  language,
+  online,
+  offlineId,
+  saved,
+  failed,
+}: {
+  preference: NonNullable<React.ContextType<typeof AccountDisplayLanguage>>;
+  language: EntryLanguage;
+  online: boolean;
+  offlineId?: string;
+  saved: (key: string, title: string) => void;
+  failed: (key: string, title: string) => void;
+}) {
+  const { locale, change, changing } = preference;
+  const title = accountPreferenceNames[language].accountLocale;
+  const unsupported = locale !== null && !isEntryLanguage(locale);
+  return (
+    <WindowSelect
+      label={title}
+      value={locale ?? language}
+      options={[
+        ...(unsupported
+          ? [
+              {
+                value: locale,
+                label: `${accountLanguageName(locale)} (not supported)`,
+                disabledReason: "Current Mattermost account language",
+              },
+            ]
+          : []),
+        { value: "ru", label: "Русский" },
+        { value: "en", label: "English" },
+      ]}
+      hint={
+        unsupported
+          ? "Ummka is using English for the interface and dates because this account language isn’t supported."
+          : language === "ru"
+            ? "Интерфейс и даты"
+            : "Interface and dates"
+      }
+      disabled={!online || changing}
+      describedBy={offlineId}
+      commitUnchanged={locale === null}
+      onChange={(value) => {
+        if (!isEntryLanguage(value)) return;
+        void change(value).then((confirmed) => {
+          if (confirmed)
+            saved("accountLocale", accountPreferenceNames[value].accountLocale);
+          else failed("accountLocale", title);
+        });
+      }}
+    />
   );
 }

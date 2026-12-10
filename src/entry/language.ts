@@ -122,10 +122,27 @@ export const entryText = {
 
 export type EntryLanguage = keyof typeof entryText;
 
+export function isEntryLanguage(value: string): value is EntryLanguage {
+  return Object.hasOwn(entryText, value);
+}
+
+export function accountLanguageName(locale: string) {
+  try {
+    const [tag] = Intl.getCanonicalLocales(locale.replaceAll("_", "-"));
+    const name = new Intl.DisplayNames([tag], {
+      type: "language",
+      fallback: "none",
+    }).of(tag);
+    return name ? name[0].toLocaleUpperCase(tag) + name.slice(1) : locale;
+  } catch {
+    return locale;
+  }
+}
+
 export function entryLanguage(languages: readonly string[]): EntryLanguage {
   for (const tag of languages) {
     const primary = tag.split("-", 1)[0].toLowerCase();
-    if (primary === "en" || primary === "ru") return primary;
+    if (isEntryLanguage(primary)) return primary;
   }
   return "en";
 }

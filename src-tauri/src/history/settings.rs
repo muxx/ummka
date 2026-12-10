@@ -222,6 +222,42 @@ impl AccountHistory {
         })
     }
 
+    pub fn read_account_display_language(&mut self) -> Result<Option<String>, HistoryError> {
+        self.read(|tx| {
+            tx.query_row(
+                "SELECT locale FROM account_display_language WHERE owner=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
+    pub fn store_account_display_language(
+        &mut self,
+        locale: &str,
+        profile_updated_at: i64,
+    ) -> Result<String, HistoryError> {
+        if !(1..=35).contains(&locale.len())
+            || !locale.starts_with(|c: char| c.is_ascii_alphabetic())
+            || !locale
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            || profile_updated_at <= 0
+        {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO account_display_language(owner,locale,profile_updated_at) VALUES(1,?1,?2)
+                ON CONFLICT(owner) DO UPDATE SET locale=excluded.locale,profile_updated_at=excluded.profile_updated_at
+                WHERE excluded.profile_updated_at>=account_display_language.profile_updated_at",
+                params![locale, profile_updated_at],
+            )?;
+            tx.query_row("SELECT locale FROM account_display_language WHERE owner=1", [], |row| row.get(0))
+        })
+    }
+
     pub fn begin_server_policy_load(&mut self) -> Result<ServerPolicyLoad, HistoryError> {
         let id = self.write(|tx| {
             tx.query_row(

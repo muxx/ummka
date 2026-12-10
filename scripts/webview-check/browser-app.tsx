@@ -37,6 +37,7 @@ import { checkModalScroll } from "./modal-scroll.ts";
 import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
 import {
   checkAccountNotifications,
+  checkBrowserAccountLanguage,
   checkCustomStatusEditor,
   checkEmoticonDisplay,
   checkOwnProfileEditor,
@@ -390,6 +391,9 @@ async function checkBrowserWorkspace(
     name: "Message #Town Square…",
   });
   if (isAndroid) checkMobileComposerGap(townDraft);
+  await fixtureStep("browser-account-display-language", () =>
+    checkBrowserAccountLanguage(host, townDraft, controlPort),
+  );
   await fixtureStep("browser-emoticon-display", () =>
     checkEmoticonDisplay(host, townDraft),
   );

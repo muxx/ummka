@@ -5091,6 +5091,85 @@ test("the saved click-to-reply preference applies to the desktop message gesture
   await screen.findByRole("button", { name: "Close thread" });
 });
 
+test("the unsupported account display language uses English until the user explicitly saves a language", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account, view } = publishedConversation("Release ready");
+  let locale = "es";
+  const refresh = vi.fn(async () => locale);
+  const write = vi.fn(async (value: string) => {
+    locale = value;
+    return locale;
+  });
+  write.mockRejectedValueOnce(Error("Server rejected the language"));
+  Object.assign(account, {
+    readCachedAccountDisplayLanguage: vi.fn(async () => locale),
+    refreshAccountDisplayLanguage: refresh,
+    updateAccountDisplayLanguage: write,
+  });
+  view.rerender(<App language="ru" />);
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  await waitFor(() => expect(document.documentElement.lang).toBe("en"));
+  await openSyntheticDesign();
+  const draft = "Keep the current draft";
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Design…",
+  });
+  fireEvent.input(field, {
+    target: { value: draft },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const settingsDialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  const displayTab = settingsDialog.queryByRole("tab", { name: "Display" });
+  fireEvent.click(
+    displayTab ?? settingsDialog.getByRole("button", { name: "Display" }),
+  );
+  const unsupported = "Language Español (not supported)";
+  const explanation = /using English for the interface and dates/u;
+  expect(settingsDialog.getByText(explanation)).toBeTruthy();
+  expect(write).not.toHaveBeenCalled();
+
+  async function select(current: string, value: string) {
+    const trigger = settingsDialog.getByRole("button", {
+      name: current,
+      exact: true,
+    });
+    fireEvent.click(trigger);
+    const list = within(
+      await screen.findByRole("listbox", { name: "Language" }),
+    );
+    fireEvent.click(list.getByRole("option", { name: value, exact: true }));
+  }
+  await select(unsupported, "English");
+  await settingsDialog.findByText("Couldn’t save “Language”.");
+  expect(
+    settingsDialog.getByRole("button", { name: unsupported, exact: true }),
+  ).toBeTruthy();
+  expect(locale).toBe("es");
+  await select(unsupported, "English");
+  await settingsDialog.findByText("Saved “Language”.");
+  expect(settingsDialog.queryByText(explanation)).toBeNull();
+  expect(write).toHaveBeenLastCalledWith("en", expect.any(AbortSignal));
+  expect(document.documentElement.lang).toBe("en");
+
+  await select("Language English", "Русский");
+  await waitFor(() => expect(document.documentElement.lang).toBe("ru"));
+  const russian = within(
+    await screen.findByRole("dialog", {
+      name: /^(Настройки|Отображение)$/u,
+    }),
+  );
+  expect(
+    russian.getByRole("button", { name: "Язык Русский", exact: true }),
+  ).toBeTruthy();
+  fireEvent.click(russian.getByRole("button", { name: "Закрыть" }));
+  expect(field.isConnected).toBe(true);
+  expect(field.value).toBe(draft);
+});
+
 test("the account emoticon checkbox changes rendered posts while preserving the draft source", async () => {
   vi.stubGlobal("matchMedia", (query: string) =>
     Object.assign(new EventTarget(), {

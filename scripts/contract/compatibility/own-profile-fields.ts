@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import {
+  patchAccountDisplayLanguage,
+  readAccountDisplayLanguage,
+} from "../../../src/mattermost/account-display-language.ts";
 import { prepareOwnProfileEditability } from "../../../src/mattermost/own-profile-editability.ts";
 import { patchOwnProfileFields } from "../../../src/mattermost/own-profile-fields.ts";
 import { loadWorkspaceConfiguration } from "../../../src/mattermost/workspace-server.ts";
@@ -71,6 +75,27 @@ export async function checkOwnProfileFields(
   const original = await read();
   assert.equal(original.id, id);
   await checkOwnership(config, original, version, false);
+  const { signal } = new AbortController();
+  const originalLocale = original.locale;
+  assert.ok(originalLocale === "en" || originalLocale === "ru");
+  try {
+    for (const locale of ["ru", "en"] as const) {
+      assert.equal(
+        (await patchAccountDisplayLanguage(config, id, locale, signal)).locale,
+        locale,
+      );
+      assert.equal(
+        (await readAccountDisplayLanguage(config, id, signal)).locale,
+        locale,
+      );
+      assert.deepEqual(fields(await read()), fields(original));
+    }
+  } finally {
+    await patchAccountDisplayLanguage(config, id, originalLocale, signal);
+  }
+  console.log(
+    `Mattermost ${version} verified the signed account language update and exact locale readback.`,
+  );
   const before = fields(original);
   let expected = before;
   try {

@@ -26,6 +26,33 @@ pub(crate) async fn read_workspace_settings<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn read_account_display_language<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+) -> Result<Option<String>, ExchangeError> {
+    session(&webview, rid)?
+        .with_history(
+            &webview.state::<AccountSessions>(),
+            AccountHistory::read_account_display_language,
+        )
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn store_account_display_language<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    locale: String,
+    profile_updated_at: i64,
+) -> Result<String, ExchangeError> {
+    session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |history| {
+            history.store_account_display_language(&locale, profile_updated_at)
+        })
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn begin_workspace_policy_load<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,

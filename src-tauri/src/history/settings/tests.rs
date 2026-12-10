@@ -867,6 +867,43 @@ fn sync_upgrade_preserves_v89_click_preference_through_rollback_and_reopening()
 }
 
 #[test]
+fn v92_caches_the_confirmed_account_language_and_rejects_stale_profiles() -> Result<(), HistoryError>
+{
+    let root = tempdir().unwrap();
+    let old = &MIGRATIONS[..91];
+    let mut previous = HistoryDatabase::open_with(root.path(), URL, old)?;
+    let owner = previous.restore(&account())?;
+    let original = preferences();
+    previous.write(&owner, |tx| original.publish(tx))?;
+    drop(previous);
+
+    let mut current = open(root.path());
+    assert_eq!(current.read_account_display_language()?, None);
+    assert_eq!(current.store_account_display_language("es", 10)?, "es");
+    assert_eq!(current.store_account_display_language("ru", 9)?, "es");
+    assert_eq!(current.store_account_display_language("en", 11)?, "en");
+    assert_eq!(
+        current.store_account_display_language("invalid locale", 12),
+        Err(HistoryError::InvalidDirectory)
+    );
+    drop(current);
+    let mut reopened = open(root.path());
+    assert_eq!(
+        reopened.read_account_display_language()?.as_deref(),
+        Some("en")
+    );
+    assert_eq!(
+        reopened.read_workspace_settings()?.preferences,
+        Some(original)
+    );
+    assert!(matches!(
+        HistoryDatabase::open_with(root.path(), URL, old),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    Ok(())
+}
+
+#[test]
 fn v91_preserves_the_emoticon_preference_after_reopening() -> Result<(), HistoryError> {
     let root = tempdir().unwrap();
     let v90 = &MIGRATIONS[..90];

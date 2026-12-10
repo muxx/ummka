@@ -128,6 +128,9 @@ fn valid_own_profile_patch(bytes: &[u8]) -> bool {
     let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(bytes) else {
         return false;
     };
+    if let Some(locale) = fields.get("locale") {
+        return fields.len() == 1 && matches!(locale.as_str(), Some("en" | "ru"));
+    }
     !fields.is_empty()
         && fields.iter().all(|(name, value)| {
             matches!(
@@ -790,7 +793,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn own_profile_patch_requires_the_signed_me_route_and_four_string_fields() {
+    async fn own_profile_patch_requires_the_signed_me_route_and_allowed_fields() {
         let base = "https://fixture.test/team/chat";
         let user = "u".repeat(26);
         let sessions = AccountSessions::default();
@@ -812,7 +815,12 @@ mod tests {
         let path = "/api/v4/users/me/patch";
         let json = "application/json";
         let patch = r#"{"first_name":"","last_name":"Example","nickname":"Заря","position":""}"#;
-        for body in [r#"{"position":"Engineer"}"#, patch] {
+        for body in [
+            r#"{"position":"Engineer"}"#,
+            patch,
+            r#"{"locale":"ru"}"#,
+            r#"{"locale":"en"}"#,
+        ] {
             let allowed = request(reqwest::Method::PUT, path, json, Some(body));
             assert!(signed.check_request(&allowed).is_ok());
             assert_eq!(
@@ -833,6 +841,10 @@ mod tests {
             Some(r#"{"username":"other"}"#),
             Some(r#"{"roles":"system_admin"}"#),
             Some(r#"{"notify_props":{}}"#),
+            Some(r#"{"locale":"es"}"#),
+            Some(r#"{"locale":"en-AU"}"#),
+            Some(r#"{"locale":null}"#),
+            Some(r#"{"locale":"en","nickname":"Something"}"#),
             Some(r#"{"position":"Engineer"} trailing"#),
         ] {
             assert_eq!(
