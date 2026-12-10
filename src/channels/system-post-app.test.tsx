@@ -54,6 +54,7 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 import { createPublishedReadingHistory } from "./published-reading-history.ts";
+import { workspaceFeedbackDuration } from "./WorkspaceFeedback.tsx";
 
 vi.mock("../entry/use-system-permalink.tsx", { spy: true });
 
@@ -5340,6 +5341,53 @@ test("a language save can be checked and acknowledged in the active team", async
   expect(write).toHaveBeenCalledOnce();
   fireEvent.click(summerSettings.getByRole("button", { name: "Закрыть" }));
   expect(screen.queryByText("Сохранена настройка «Язык».")).toBeNull();
+});
+
+test("the language save result waits while another settings picker is open", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Release ready");
+  let refuseWrite!: () => void;
+  const pendingWrite = new Promise<string>((_, reject) => {
+    refuseWrite = () =>
+      reject(new ResponseError(new Response(null, { status: 403 })));
+  });
+  const write = vi.fn(() => pendingWrite);
+  Object.assign(account, { updateAccountDisplayLanguage: write });
+  await openSyntheticDesign();
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  const locale = await dialog.findByRole("button", {
+    name: "Language English",
+  });
+  await waitFor(() => expect(locale.getAttribute("aria-disabled")).toBeNull());
+  fireEvent.click(locale);
+  const language = within(
+    await screen.findByRole("listbox", { name: "Language" }),
+  );
+  fireEvent.click(language.getByRole("option", { name: "Русский" }));
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  fireEvent.click(dialog.getByRole("button", { name: /^Time /u }));
+  const time = within(await screen.findByRole("listbox", { name: "Time" }));
+  vi.useFakeTimers();
+  try {
+    await act(async () => refuseWrite());
+    await act(async () =>
+      vi.advanceTimersByTimeAsync(workspaceFeedbackDuration + 1),
+    );
+    expect(dialog.queryByText("Couldn’t save “Language”.")).toBeNull();
+    fireEvent.click(time.getByRole("option", { selected: true }));
+  } finally {
+    vi.useRealTimers();
+  }
+  await dialog.findByText("Couldn’t save “Language”.");
 });
 
 test("the account emoticon checkbox changes rendered posts while preserving the draft source", async () => {

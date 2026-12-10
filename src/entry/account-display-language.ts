@@ -184,6 +184,7 @@ export function useAccountDisplayLanguage(
           }
         }
         current.signal.throwIfAborted();
+        if (network.current && current.refreshAfterWrite) continue;
         setPhase("verify");
         await new Promise<void>((resolve) => {
           const resume = () => {

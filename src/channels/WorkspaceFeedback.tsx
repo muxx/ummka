@@ -1,4 +1,5 @@
 import {
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,7 +12,7 @@ import {
   FeedbackNotice,
   useFeedbackDeferral,
 } from "../controls/FeedbackNotice.tsx";
-import { watchDialogs } from "../controls/open-dialog.ts";
+import { openDialog, watchDialogs } from "../controls/open-dialog.ts";
 
 export const workspaceFeedbackDuration = 2600;
 
@@ -108,19 +109,30 @@ function useExpiry(
 export function useInlineAccountFeedback(
   account: FeedbackOwner["account"] | null,
   key: string,
+  dialog: RefObject<HTMLDialogElement | null>,
 ) {
   const shared = useMemo(() => account && noticeFor(account), [account]);
   const current = useSyncExternalStore(
     shared?.subscribe ?? ignoreDialogs,
     shared?.get ?? emptyNotice,
   );
-  const message =
+  const pending =
     current?.shown && current.options.key === key ? current : null;
+  const active = useSyncExternalStore(
+    pending ? watchDialogs : ignoreDialogs,
+    pending ? openDialog : emptyNotice,
+  );
+  const message = active !== null && active === dialog.current ? pending : null;
   useLayoutEffect(() => {
-    if (!message || !shared) return;
-    shared.markInline(message);
-    return () => shared.expire(message);
+    if (message) shared?.markInline(message);
   }, [message, shared]);
+  useLayoutEffect(
+    () => () => {
+      const last = shared?.get();
+      if (last?.shownInline && last.options.key === key) shared?.expire(last);
+    },
+    [shared, key],
+  );
   useExpiry(message, shared?.expire ?? emptyNotice);
   return message;
 }

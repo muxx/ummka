@@ -425,6 +425,7 @@ export default function WorkspaceSettings({
                   language={language}
                   failures={results.filter((item) => !item.saved)}
                   beforeRetry={focusSection}
+                  dialog={dialog}
                 />
               )}
           </section>
@@ -562,12 +563,14 @@ function PreferenceFeedback({
   language,
   failures,
   beforeRetry,
+  dialog,
 }: {
   context: SidebarCommandContext;
   section: "messages" | "display" | "sidebar";
   language: EntryLanguage;
   failures: PreferenceResult[];
   beforeRetry: () => void;
+  dialog: RefObject<HTMLDialogElement | null>;
 }) {
   const keys: (keyof typeof names)[] =
     section === "display"
@@ -594,6 +597,7 @@ function PreferenceFeedback({
   const languageResult = useInlineAccountFeedback(
     section === "display" ? context.connection : null,
     "accountLocale",
+    dialog,
   );
   const retries = operations.flatMap(({ key, operation }) =>
     operation?.phase === "retry"
