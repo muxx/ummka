@@ -27,7 +27,10 @@ import {
 } from "./PublishedCardImages.tsx";
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
 import { PublishedHashtag } from "./PublishedHashtag.tsx";
-import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
+import {
+  PublishedInlineEmoji,
+  PublishedTextEmoticon,
+} from "./PublishedInlineEmoji.tsx";
 import {
   type MentionProfiles,
   PublishedMention,
@@ -158,7 +161,16 @@ function inlineNode(
     case "mention":
       return <PublishedMention node={node} locale={locale} />;
     case "emoji":
-      return <PublishedInlineEmoji name={node.name} literal={node.text} />;
+      return node.emoticon ? (
+        <PublishedTextEmoticon
+          name={node.name}
+          literal={node.text}
+          quoteSource={node.quoteSource}
+          renderText={clipText ? (text) => bodyText(text, true) : undefined}
+        />
+      ) : (
+        <PublishedInlineEmoji name={node.name} literal={node.text} />
+      );
     case "code":
       return <code>{bodyText(node.text, clipText)}</code>;
     case "lineBreak":

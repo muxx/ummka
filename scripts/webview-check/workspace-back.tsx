@@ -21,6 +21,7 @@ import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
 import {
   checkAccountNotifications,
   checkCustomStatusEditor,
+  checkEmoticonDisplay,
   checkOwnProfileEditor,
   checkPostPresenceSetting,
   setClickToReply,
@@ -1102,6 +1103,9 @@ export async function checkDesktopBack(port: string, server: string) {
         throw Error("The desktop body gesture did not resume");
     });
   });
+  await fixtureStep("browser-emoticon-display", () =>
+    checkEmoticonDisplay(host, channel),
+  );
   await fixtureStep("desktop-find-in-channel", async () => {
     const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
     try {

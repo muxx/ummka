@@ -23,6 +23,7 @@ import {
   PublishedCardImage,
   type useVisibleCardImages,
 } from "./PublishedCardImages.tsx";
+import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import {
@@ -34,7 +35,7 @@ import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { initials } from "./profile-initials.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import { publishedPostDocument } from "./published-post-document.ts";
-import { publishedPostSummary } from "./published-post-summary.ts";
+import { publishedPostPreview } from "./published-post-summary.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./message-link-preview.css";
 
@@ -223,7 +224,7 @@ function Permalink({
   if (!quoted || !navigation) return null;
   const excerpt =
     quoted.post.cards?.length && !publishedPostDocument(quoted.post).length
-      ? publishedPostSummary(quoted.post)
+      ? publishedPostPreview(quoted.post)
       : undefined;
   const href =
     navigation.serverUrl.replace(/\/$/, "") +
@@ -265,7 +266,9 @@ function Permalink({
       <PublishedMentionChannel channelId={reference.channelId}>
         <PostBodyDisclosure locale={language} maxHeight={110}>
           {excerpt ? (
-            <div>{excerpt}</div>
+            <div>
+              <PublishedCompactText content={excerpt} resolveMentions={false} />
+            </div>
           ) : (
             <PublishedPostBody
               source={quoted.post}

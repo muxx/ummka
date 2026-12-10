@@ -38,8 +38,9 @@ export function searchPostFragment(
   row: ReceivedResultPost,
   pattern: RegExp | null,
   language: EntryLanguage,
+  textEmoticons = true,
 ) {
-  const content = publishedPostPreview(row);
+  const content = publishedPostPreview(row, { textEmoticons });
   const text = content?.text ?? attachmentExcerpt(row.attachments, language);
   const first = pattern ? text.search(pattern) : -1;
   const from = first < 40 ? 0 : first - 30;

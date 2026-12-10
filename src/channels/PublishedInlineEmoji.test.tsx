@@ -1,9 +1,14 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { DisplayPreferences } from "./display-preferences.ts";
+import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
+import { publishedPostDocument } from "./published-post-document.ts";
+import { compactPostText } from "./published-post-excerpt.ts";
+import { quoteSelection } from "./quote-selection.ts";
 import { SearchPostResult } from "./SearchResultRow.tsx";
 import { TimelinePost } from "./TimelinePost.tsx";
 
@@ -49,6 +54,161 @@ function post(body: string): LocalPost {
     messageSource: body,
   };
 }
+
+test("thread messages and compact excerpts share the account emoticon display preference", async () => {
+  const message = "Ready :) `:)` :tada: C:\\x-d folder\\x-d";
+  const row = post(message);
+  const parsed = publishedPostDocument(row);
+  const excerpt = compactPostText(parsed);
+  const channelDescription = compactPostText(parsed, {
+    textEmoticons: false,
+  });
+  const show = (renderEmoticons: boolean) => (
+    <DisplayPreferences
+      value={{
+        oneClickReactionsEnabled: true,
+        useMilitaryTime: false,
+        ...(!renderEmoticons && { renderEmoticons: false as const }),
+      }}
+    >
+      <TimelinePost
+        post={row}
+        locale="en"
+        time={time}
+        author={author}
+        inThread
+      />
+      <span data-test="excerpt">
+        <PublishedCompactText content={excerpt} />
+      </span>
+      <span data-test="description">
+        <PublishedCompactText content={channelDescription} />
+      </span>
+    </DisplayPreferences>
+  );
+  const { container, rerender } = render(show(true));
+  const read = () =>
+    [...container.querySelectorAll(".published-post p, [data-test]")].map(
+      (node) => node.textContent,
+    );
+  await waitFor(() =>
+    expect(read()).toEqual([
+      "Ready 🙂 :) 🎉 C:x-d folderx-d",
+      "Ready 🙂 :) 🎉 C:x-d folderx-d",
+      "Ready :) :) 🎉 C:\\x-d folder\\x-d",
+    ]),
+  );
+  rerender(show(false));
+  expect(read()).toEqual([
+    "Ready :) :) 🎉 C:\\x-d folder\\x-d",
+    "Ready :) :) 🎉 C:\\x-d folder\\x-d",
+    "Ready :) :) 🎉 C:\\x-d folder\\x-d",
+  ]);
+  expect(row.messageSource).toBe(message);
+});
+
+test("matches punctuation escapes inside emoticons and preserves a quoted escape", async () => {
+  const message = "Ready :\\) x\\-d \\:) \\x-d :\\&#39;( :&\\#39;( :&#39;(";
+  const body = (
+    <PublishedPostBody message={message} locale="en" authorName="Vera" />
+  );
+  const { container, rerender } = render(body);
+  const read = () =>
+    container.querySelector<HTMLParagraphElement>(".published-post p");
+  await waitFor(() =>
+    expect(read()?.textContent).toBe("Ready 🙂 😝 :) x-d :&#39;( :&#39;( 😢"),
+  );
+  const paragraph = read();
+  if (!paragraph) throw Error("Missing post text");
+  const quotes = [...paragraph.querySelectorAll("[data-quote-source]")].map(
+    (literal) => {
+      const range = document.createRange();
+      range.selectNodeContents(literal);
+      return quoteSelection(range, paragraph);
+    },
+  );
+  expect(quotes).toEqual(["> \\:)\n\n", "> \\x-d\n\n"]);
+  rerender(
+    <>
+      {body}
+      {quotes.map((quote) => (
+        <PublishedPostBody
+          key={quote}
+          message={quote}
+          locale="en"
+          authorName="Vera"
+        />
+      ))}
+    </>,
+  );
+  expect(
+    [...container.querySelectorAll("blockquote")].map(
+      (quote) => quote.textContent,
+    ),
+  ).toEqual([":)", "x-d"]);
+
+  rerender(
+    <DisplayPreferences
+      value={{
+        oneClickReactionsEnabled: true,
+        useMilitaryTime: false,
+        renderEmoticons: false,
+      }}
+    >
+      {body}
+    </DisplayPreferences>,
+  );
+  expect(read()?.textContent).toBe("Ready :) x-d :) \\x-d :&#39;( :&#39;( :'(");
+});
+
+test.each([true, false])(
+  "quoting a literal emoticon without its neighbors keeps it literal when conversion is %s",
+  (renderEmoticons) => {
+    const body = (
+      <PublishedPostBody
+        message="word:) word<3 wordx-d"
+        locale="en"
+        authorName="Vera"
+      />
+    );
+    const { container, rerender } = render(body);
+    const line =
+      container.querySelector<HTMLParagraphElement>(".published-post p");
+    const text = line?.firstChild;
+    if (!line || !(text instanceof Text)) throw Error("Missing message text");
+    const aliases = [":)", "<3", "x-d"];
+    const quotes = aliases.map((alias) => {
+      const start = text.data.indexOf(alias);
+      const range = document.createRange();
+      range.setStart(text, start);
+      range.setEnd(text, start + alias.length);
+      return quoteSelection(range, line);
+    });
+    rerender(
+      <DisplayPreferences
+        value={{
+          oneClickReactionsEnabled: true,
+          useMilitaryTime: false,
+          ...(!renderEmoticons && { renderEmoticons: false as const }),
+        }}
+      >
+        {quotes.map((quote) => (
+          <PublishedPostBody
+            key={quote}
+            message={quote}
+            locale="en"
+            authorName="Vera"
+          />
+        ))}
+      </DisplayPreferences>,
+    );
+    expect(
+      [...container.querySelectorAll("blockquote")].map(
+        (quote) => quote.textContent,
+      ),
+    ).toEqual(aliases);
+  },
+);
 
 test("renders named Unicode emoji in a published channel post and thread replies", async () => {
   const row = post(message);
@@ -197,4 +357,41 @@ test("keeps a matched emoji, rich styling and passive link labels in a message s
     ).toEqual(["👋", "wave"]);
   });
   expect(row.querySelector("code mark, mark code")?.textContent).toBe("wave");
+});
+
+test("search marks literal and escaped emoticons precisely", async () => {
+  const row = {
+    id: "post",
+    message: "Example x-d plus path\\x-d or \\\\x-d :tada:",
+    cards: [],
+  };
+  const pattern = () => /d/giu;
+  const show = (textEmoticons: boolean) => (
+    <DisplayPreferences
+      value={{
+        oneClickReactionsEnabled: true,
+        useMilitaryTime: false,
+        ...(!textEmoticons && { renderEmoticons: false as const }),
+      }}
+    >
+      <SearchPostResult
+        row={row}
+        pattern={pattern}
+        language="en"
+        online
+        restored={false}
+        open={vi.fn()}
+      />
+    </DisplayPreferences>
+  );
+  const { container, rerender } = render(show(true));
+  const marks = () =>
+    [...container.querySelectorAll("mark")].map((node) => node.textContent);
+  const excerpt = () =>
+    container.querySelector(".search-result-excerpt")?.textContent;
+  await waitFor(() => expect(marks()).toEqual(["😝", "d", "d", "🎉"]));
+  expect(excerpt()).toBe("Example 😝 plus pathx-d or \\x-d 🎉");
+  rerender(show(false));
+  expect(marks()).toEqual(["d", "d", "d", "🎉"]);
+  expect(excerpt()).toBe("Example x-d plus path\\x-d or \\x-d 🎉");
 });

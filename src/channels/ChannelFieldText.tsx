@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { RenderPostEmoticons } from "./PublishedInlineEmoji.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { publishedPostDocument } from "./published-post-document.ts";
@@ -12,7 +13,12 @@ import "./channel-field-text.css";
 export function useCompactChannelField(source?: string) {
   return useMemo(() => {
     if (!source?.trim()) return undefined;
-    const content = compactPostText(publishedPostDocument({ message: source }));
+    const content = compactPostText(
+      publishedPostDocument({ message: source }),
+      {
+        textEmoticons: false,
+      },
+    );
     return content.text ? content : undefined;
   }, [source]);
 }
@@ -73,12 +79,14 @@ export function ChannelFieldText({
   return (
     <div className="channel-field-text">
       <PublishedMentionChannel channelId={channelId}>
-        <PublishedPostBody
-          message={source}
-          locale={locale}
-          authorName={channel}
-          inlineBlocks={inDialog}
-        />
+        <RenderPostEmoticons value={false}>
+          <PublishedPostBody
+            message={source}
+            locale={locale}
+            authorName={channel}
+            inlineBlocks={inDialog}
+          />
+        </RenderPostEmoticons>
       </PublishedMentionChannel>
     </div>
   );
