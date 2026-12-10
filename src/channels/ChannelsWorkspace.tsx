@@ -217,10 +217,12 @@ import {
 } from "./TeamInviteLinkDialog.tsx";
 import { TeamInvitePeopleDialog } from "./TeamInvitePeopleDialog.tsx";
 import { TeamMembersDialog, teamMembersCopy } from "./TeamMembersDialog.tsx";
+import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { type OpenThreadSession, ThreadPane } from "./ThreadPane.tsx";
 import { teamMemberChecksFor } from "./team-member-checks.ts";
+import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import type { openThreadReplyWindow } from "./thread-reply-window.ts";
@@ -322,6 +324,7 @@ type AccountOverlay =
         | "team-from-menu"
         | "create"
         | "team-members"
+        | "team-profile"
         | "team-invite";
       opener: HTMLButtonElement;
     };
@@ -934,6 +937,8 @@ export function ChannelsWorkspace({
   );
   const canInvite =
     !directoryDenied && permission("team", "invite_user") === "allowed";
+  const canEditTeamProfile =
+    !directoryDenied && permission("team", "manage_team") === "allowed";
   const canAddTeamMember =
     !directoryDenied && permission("team", "add_user_to_team") === "allowed";
   const canInviteByEmail =
@@ -6912,6 +6917,15 @@ export function ChannelsWorkspace({
               }
             />
           )}
+          {canEditTeamProfile && (
+            <SidebarMenuItem
+              icon={<AppearanceMark name="settings" />}
+              label={teamProfileDialogCopy[language].title}
+              onClick={() =>
+                setAccountOverlay({ ...accountOverlay, kind: "team-profile" })
+              }
+            />
+          )}
           {(canInvite || canAddTeamMember || canInviteGuests) && (
             <SidebarMenuItem
               icon="send"
@@ -6986,6 +7000,21 @@ export function ChannelsWorkspace({
           chooseConversation={(room, origin) =>
             chooseKnownConversation(room.id, origin, room, true)
           }
+          sessionIssue={sessionIssue}
+        />
+      )}
+      {accountOverlay?.kind === "team-profile" && (
+        <TeamProfileDialog
+          key={`${connection.rid}:${team.id}`}
+          account={connection}
+          teamId={team.id}
+          menuName={teamName}
+          allowed={canEditTeamProfile}
+          language={language}
+          online={online}
+          opener={accountOverlay.opener}
+          refresh={workspace.teamChoice.refresh}
+          close={() => setAccountOverlay(null)}
           sessionIssue={sessionIssue}
         />
       )}

@@ -93,6 +93,7 @@ export type TeamWorkspace = {
   teamChoice: {
     teams: readonly JoinedTeam[];
     select: (team: JoinedTeam) => Promise<boolean>;
+    refresh: (signal: AbortSignal) => Promise<boolean>;
   };
   messages: MessageNavigation;
   systemPost?: SystemPostRequest;
@@ -983,6 +984,18 @@ function AccountWindow({
                     kind: "workspace",
                     onAccepted: captureTeamChange(team.id),
                   }),
+                refresh: async (signal) => {
+                  const owner = connection.current;
+                  if (!owner || signal.aborted) return false;
+                  const active = () =>
+                    !signal.aborted &&
+                    !exiting.current &&
+                    connection.current === owner;
+                  const published = await owner.refreshJoinedTeams(signal);
+                  return Boolean(
+                    published && active() && (await read(owner, active)),
+                  );
+                },
               },
               messages,
               systemPost,

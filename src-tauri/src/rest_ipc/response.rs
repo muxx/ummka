@@ -250,6 +250,13 @@ mod tests {
                 408,
                 "api.context.request_timeout.app_error",
             ),
+            (
+                reqwest::Method::DELETE,
+                format!("{base}/api/v4/teams/{team}/image"),
+                None,
+                403,
+                "api.context.permissions.app_error",
+            ),
         ] {
             let mut request = reqwest::Request::new(method, reqwest::Url::parse(&url).unwrap());
             if let Some(json) = json {

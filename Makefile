@@ -1,6 +1,6 @@
 export PATH := $(CURDIR)/.check-tools:$(PATH)
 
-.PHONY: check check-scripts check-js build-linux check-linux package-linux-preview package-linux-preview-with-links check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-android-unit check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
+.PHONY: check check-scripts check-js build-linux check-linux package-linux-preview package-linux-preview-with-links package-linux-candidate linux-web-assets check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-android-unit check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
 check: check-js check-macos check-android check-contract check-mattermost
 
 check-js:
@@ -11,13 +11,16 @@ check-js:
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx -t "macOS update menu keeps the workspace draft"
 	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/App.test.tsx src/entry/SignInMethods.test.tsx src/App.routing.test.tsx src/channels/system-post-app.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/mattermost/native-rest.test.ts src/channels/DraftAttachmentList.test.tsx src/channels/PublishedAttachments.test.tsx -t "keeps the address after a failure|cancels a slow saved server|Linux |a desktop banner|cold link switches accounts|a cold link opens a peer already selected|a cold link rechecks the prepared account|a cold link rechecks a failed user read for a manual retry|the desktop Find shortcut|the conversation shortcut leaves Quick Switch|opens a native account by installation|opens and reads a native draft document|a draft Markdown attachment|a bare file ID resolved to Markdown"
 
-build-linux check-linux package-linux-preview package-linux-preview-with-links: override export CARGO_BUILD_TARGET = $(shell rustc --print host-tuple)
+build-linux check-linux package-linux-preview package-linux-preview-with-links package-linux-candidate: override export CARGO_BUILD_TARGET = $(shell rustc --print host-tuple)
 
-build-linux:
+linux-web-assets:
 	TAURI_ENV_PLATFORM=linux npm run build
+
+build-linux: linux-web-assets
 	cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol
 
 check-linux: check-scripts build-linux
+	sh scripts/check-linux-pdf-source.sh
 	TAURI_ENV_PLATFORM=linux npm exec -- vite build scripts/webview-check/linux-brand --config vite.config.ts --base ./ --outDir "$(CURDIR)/.check-tools/linux-brand"
 	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- timeout 45 gjs scripts/webview-check/linux-brand/check.js .check-tools/linux-brand/index.html
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
@@ -32,6 +35,10 @@ package-linux-preview: build-linux
 
 package-linux-preview-with-links: package-linux-preview
 	sh scripts/package-linux-preview.sh --register-links
+
+package-linux-candidate: linux-web-assets
+	cargo build --manifest-path src-tauri/Cargo.toml --release --locked --features tauri/custom-protocol
+	sh scripts/package-linux-preview.sh --release-with-links
 
 check-mattermost: check-mattermost-10.10.1 check-mattermost-12.1.0
 

@@ -57,6 +57,7 @@
     "allow-open-post-edit-files",
     "allow-close-post-edit-files",
     "allow-choose-draft-files",
+    "allow-choose-team-icon",
     "allow-read-draft-files",
     "allow-start-draft-file-upload",
     "allow-remove-draft-file",

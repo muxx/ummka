@@ -18,6 +18,8 @@ pub(crate) mod account_notifications;
 pub mod file_transfer;
 pub mod file_upload;
 pub mod original_cache;
+#[cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))]
+pub(crate) mod team_icon;
 pub(crate) mod video;
 pub(crate) mod viewer_file;
 
@@ -975,7 +977,10 @@ mod tests {
         ))
         .unwrap();
         for route in routes.into_iter().chain(uploads) {
-            let path = route.path.replace("{file_id}", &"f".repeat(26));
+            let path = route
+                .path
+                .replace("{file_id}", &"f".repeat(26))
+                .replace("{team_id}", &"t".repeat(26));
             let url = Url::parse(&format!("{base}{path}")).unwrap();
             let request = Request::new(route.method.parse().unwrap(), url);
             assert_eq!(

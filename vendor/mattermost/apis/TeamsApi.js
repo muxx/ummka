@@ -458,6 +458,37 @@ export class TeamsApi extends runtime.BaseAPI {
         const response = await this.patchTeamRaw(requestParameters, initOverrides);
         return await response.value();
     }
+    async removeTeamIconRequestOpts(requestParameters) {
+        if (requestParameters['teamId'] == null) {
+            throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling removeTeamIcon().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/teams/{team_id}/image`;
+        urlPath = urlPath.replace('{team_id}', encodeURIComponent(String(requestParameters['teamId'])));
+        return {
+            path: urlPath,
+            method: 'DELETE',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async removeTeamIconRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.removeTeamIconRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => StatusOKFromJSON(jsonValue));
+    }
+    async removeTeamIcon(requestParameters, initOverrides) {
+        const response = await this.removeTeamIconRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async removeTeamMemberRequestOpts(requestParameters) {
         if (requestParameters['teamId'] == null) {
             throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling removeTeamMember().');
@@ -491,6 +522,57 @@ export class TeamsApi extends runtime.BaseAPI {
     }
     async removeTeamMember(requestParameters, initOverrides) {
         const response = await this.removeTeamMemberRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async setTeamIconRequestOpts(requestParameters) {
+        if (requestParameters['teamId'] == null) {
+            throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling setTeamIcon().');
+        }
+        if (requestParameters['image'] == null) {
+            throw new runtime.RequiredError('image', 'Required parameter "image" was null or undefined when calling setTeamIcon().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        const consumes = [
+            { contentType: 'multipart/form-data' },
+        ];
+        const canConsumeForm = runtime.canConsumeForm(consumes);
+        let formParams;
+        let useForm = false;
+        useForm = canConsumeForm;
+        if (useForm) {
+            formParams = new FormData();
+        }
+        else {
+            formParams = new URLSearchParams();
+        }
+        if (requestParameters['image'] != null) {
+            formParams.append('image', requestParameters['image']);
+        }
+        let urlPath = `/api/v4/teams/{team_id}/image`;
+        urlPath = urlPath.replace('{team_id}', encodeURIComponent(String(requestParameters['teamId'])));
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+            body: formParams,
+        };
+    }
+    async setTeamIconRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.setTeamIconRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => StatusOKFromJSON(jsonValue));
+    }
+    async setTeamIcon(requestParameters, initOverrides) {
+        const response = await this.setTeamIconRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async updateTeamMemberSchemeRolesRequestOpts(requestParameters) {

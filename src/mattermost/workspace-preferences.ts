@@ -279,6 +279,15 @@ type FileUploadSettings =
 
 export type WorkspacePolicyPlatform = "android" | "desktop";
 
+export function fileSizeLimit(limit: string | undefined) {
+  if (
+    limit !== undefined &&
+    /^(?:0|[1-9][0-9]{0,18})$/.test(limit) &&
+    BigInt(limit) <= 9223372036854775807n
+  )
+    return limit;
+}
+
 function fileUploadSettings(
   {
     EnableFileAttachments: enabled,
@@ -298,13 +307,9 @@ function fileUploadSettings(
       mobileUpload !== "true")
   )
     return { kind: "disabled" };
-  if (
-    enabled === "true" &&
-    limit !== undefined &&
-    /^(?:0|[1-9][0-9]{0,18})$/.test(limit) &&
-    BigInt(limit) <= 9223372036854775807n
-  )
-    return { kind: "enabled", maxFileBytes: limit };
+  const maxFileBytes = fileSizeLimit(limit);
+  if (enabled === "true" && maxFileBytes !== undefined)
+    return { kind: "enabled", maxFileBytes };
 }
 
 export type ServerPolicy = {

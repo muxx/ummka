@@ -94,16 +94,24 @@ impl From<TransportError> for FileUploadError {
 }
 
 #[derive(Deserialize)]
-struct Route<'a> {
-    method: &'a str,
-    path: &'a str,
+pub(super) struct Route<'a> {
+    id: &'a str,
+    pub(super) method: &'a str,
+    pub(super) path: &'a str,
 }
-static ROUTE: LazyLock<[Route<'static>; 1]> = LazyLock::new(|| {
+static ROUTES: LazyLock<Vec<Route<'static>>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/mattermost/native-uploads.json"
     ))
     .expect("verified native upload contract")
 });
+
+pub(super) fn upload_route(id: &str) -> &'static Route<'static> {
+    ROUTES
+        .iter()
+        .find(|route| route.id == id)
+        .expect("verified native upload route")
+}
 
 pub(crate) fn file_name(name: &str) -> bool {
     !name.is_empty()
@@ -115,7 +123,7 @@ pub(crate) fn file_name(name: &str) -> bool {
 
 /// The transport polls this body on demand. Only the current read buffer and a progress snapshot
 /// are retained. The completion signal distinguishes a source failure from a network failure.
-fn stream_file<R: AsyncRead + Send + Unpin + 'static>(
+pub(super) fn stream_file<R: AsyncRead + Send + Unpin + 'static>(
     reader: R,
     length: Option<u64>,
     limit: u64,
@@ -201,7 +209,7 @@ impl RestConnection {
             .text("channel_id", file.channel_id.to_owned())
             .text("client_ids", client_id.clone())
             .part("files", part);
-        let route = &ROUTE[0];
+        let route = upload_route("UploadFile");
         let mut url = self.base.clone();
         url.path_segments_mut()
             .expect("canonical installation")

@@ -128,6 +128,7 @@ import {
 import {
   correctTeamIcon,
   correctTeamIconVersion,
+  correctTeamIconWrite,
 } from "./team-icon-correction.ts";
 import {
   correctTeamMemberAddition,
@@ -538,6 +539,11 @@ export function buildSpecification(
       operation = correctFileUpload(
         originalOperation,
         read("files-12.1.0.yaml"),
+      );
+    else if (id === "SetTeamIcon" || id === "RemoveTeamIcon")
+      operation = correctTeamIconWrite(
+        originalOperation,
+        object(object(read("teams-12.1.0.yaml")[path], path)[method], id),
       );
     else if (nativeFiles.some((file) => file.id === id))
       operation = correctFileContent(

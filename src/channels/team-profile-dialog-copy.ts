@@ -1,0 +1,58 @@
+export const teamProfileDialogCopy = {
+  en: {
+    title: "Team settings",
+    name: "Team name",
+    description: "Description",
+    save: "Save",
+    check: "Check",
+    refresh: "Refresh",
+    retry: "Try again",
+    cancel: "Cancel",
+    close: "Close",
+    reading: "Loading…",
+    saving: "Saving…",
+    checking: "Checking…",
+    offline: "Connect to the internet to change team settings.",
+    unavailable: "Team settings are unavailable.",
+    failed: "Couldn’t read team settings. Try again.",
+    refused: "Mattermost refused the change.",
+    unconfirmed: "Couldn’t confirm the save. Your changes may have been saved.",
+    refreshFailed: "Settings were saved. The team menu could not be refreshed.",
+    checkRefreshFailed: "Couldn’t update the team menu. Try again.",
+    different:
+      "The server returned different values. Your draft is still here.",
+    current: (value: string) =>
+      value ? `The server value is “${value}”.` : "The current value is empty.",
+    nameInvalid: "Enter a team name of up to 64 characters.",
+    descriptionInvalid: "The description is too long.",
+  },
+  ru: {
+    title: "Настройки команды",
+    name: "Название команды",
+    description: "Описание",
+    save: "Сохранить",
+    check: "Проверить",
+    refresh: "Обновить",
+    retry: "Повторить",
+    cancel: "Отмена",
+    close: "Закрыть",
+    reading: "Загрузка…",
+    saving: "Сохраняем…",
+    checking: "Проверяем…",
+    offline: "Подключитесь к сети, чтобы изменить настройки команды.",
+    unavailable: "Настройки команды недоступны.",
+    failed: "Не удалось прочитать настройки команды. Попробуйте ещё раз.",
+    refused: "Mattermost отклонил изменение.",
+    unconfirmed:
+      "Не удалось подтвердить сохранение. Изменения могли сохраниться.",
+    refreshFailed: "Настройки сохранены. Не удалось обновить меню команды.",
+    checkRefreshFailed: "Не удалось обновить меню команды. Попробуйте ещё раз.",
+    different: "Сервер вернул другие значения. Черновик остался в форме.",
+    current: (value: string) =>
+      value
+        ? `Сейчас на сервере «${value}».`
+        : "Сейчас на сервере поле пустое.",
+    nameInvalid: "Введите название команды до 64 символов.",
+    descriptionInvalid: "Описание слишком длинное.",
+  },
+};

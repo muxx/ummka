@@ -8,16 +8,18 @@ npm ci
 
 Run `make check-js` for Biome, Knip, and the platform-independent UI and REST tests. GitHub Actions runs this target on Ubuntu in parallel with the native jobs.
 
+The Linux reader check uses GCC 13.3.0 (Ubuntu 24.04 package `gcc-13`) and downloads the pinned GitHub CLI verifier and PDFium archive into `.check-tools/pdfium`. After the first run, `sh scripts/check-linux-pdf-source.sh` verifies the same archives and opens the fixtures offline. No GitHub login is required.
+
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 
 ```sh
-sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
+sudo apt-get install gcc-13 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
 make check-linux
 ```
 
 Saving a file uses a GTK dialog on Linux, including on KDE. CI exercises the dialog on isolated X11 and Wayland displays. Session restoration uses the desktop Secret Service. CI checks it against a disposable keyring on a private D-Bus. A separate XDG data profile has separate sessions and cached originals.
 
-**Linux preview package.** On Debian or Ubuntu, run `make package-linux-preview` after installing the Linux build dependencies above. The Linux targets use the Rust host triple for both Cargo and Tauri. The package under `artifacts/` contains the checked development binary, embedded web assets and a desktop launcher. For a disposable desktop or CI, `make package-linux-preview-with-links` also registers `ummka://` in the packaged launcher. The ordinary developer package leaves system URL handlers alone. CI installs the package with links on Ubuntu 24.04 amd64 and opens it through the launcher before uploading the artifact for seven days. Password sign-in requires a running, unlocked desktop Secret Service. The preview recommends GNOME Keyring. If your desktop already provides Secret Service, use its existing wallet. On a minimal Debian or Ubuntu installation without a provider, install `gnome-keyring` and unlock the login keyring in your desktop session. The .deb depends on the system CA certificates for HTTPS and the GTK SVG loader for its artwork.
+**Linux preview package.** On Debian or Ubuntu, run `make package-linux-preview` after installing the Linux build dependencies above. The Linux targets use the Rust host triple for both Cargo and Tauri. The package under `artifacts/` contains the checked development binary, embedded web assets and a desktop launcher. For a disposable desktop or CI, `make package-linux-preview-with-links` also registers `ummka://` in the packaged launcher. The ordinary developer package leaves system URL handlers alone. For the optimized preview, run `make package-linux-candidate`. CI builds the executable with Cargo’s release profile, checks that the package contains that executable and installs it with links on Ubuntu 24.04 amd64 and opens it through the launcher before uploading the artifact for seven days. Password sign-in requires a running, unlocked desktop Secret Service. The preview recommends GNOME Keyring. If your desktop already provides Secret Service, use its existing wallet. On a minimal Debian or Ubuntu installation without a provider, install `gnome-keyring` and unlock the login keyring in your desktop session. The .deb depends on the system CA certificates for HTTPS and the GTK SVG loader for its artwork.
 
 Linux CI checks the GTK fields and their keyboard and pointer states against an in-memory test store. It separately installs the .deb without recommended packages on clean Ubuntu with a desktop keyring, signs in to the Mattermost fixture and restarts the application. The same channel must reopen without entering credentials. The password form supports a second factor when the server requests one. The Linux preview labels browser-only providers as unavailable.
 

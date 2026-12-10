@@ -83,6 +83,14 @@
   },
   {
     "file": "teams.yaml",
+    "method": "DELETE",
+    "path": "/api/v4/teams/{team_id}/image",
+    "id": "RemoveTeamIcon",
+    "noQuery": true,
+    "errorBody": "confirmMutationRefusal"
+  },
+  {
+    "file": "teams.yaml",
     "method": "GET",
     "path": "/api/v4/users/{user_id}/teams/members",
     "id": "GetTeamMembersForUser"
