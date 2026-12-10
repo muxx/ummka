@@ -301,7 +301,7 @@ test("a confirmed upload uses its server thumbnail under the published-file rule
   const acquire = vi.fn().mockResolvedValue(address);
   const connection = {
     canReadImagePreviews: true,
-    canReadDraftImages: true,
+    draftImageFormats: pictureFormats,
     canInferPublishedImagePreview: false,
     canReadPdf: true,
     readPostFiles: vi.fn(),

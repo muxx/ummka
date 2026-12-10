@@ -499,6 +499,7 @@ switch (ARGV[1]) {
     gallery(1180, true);
     const previousImages = logLines("draft-images").length;
     const newImages = () => logLines("draft-images").slice(previousImages);
+    GLib.file_set_contents("/gate/local-gallery-open", "");
     GLib.file_set_contents("/gate/local-photo-visible", "");
     waitFor(() => uploads() > previous, "Mattermost accepting the upload");
     // Only the ready tile requests a remote thumbnail. Match the same file on reopening.
@@ -512,10 +513,8 @@ switch (ARGV[1]) {
       uploadedThumbnail,
       "the composer requesting the uploaded file thumbnail",
     );
-    const preview = `/api/v4/files/${uploadedThumbnail()[1]}/preview 200`;
+    const preview = `/api/v4/files/${uploadedThumbnail()[1]}/preview`;
     gallery(400, true);
-    if (newImages().includes(preview))
-      throw new Error("Open gallery switched to the uploaded preview");
     key("Escape");
     waitFor(
       (node) =>
@@ -523,6 +522,12 @@ switch (ARGV[1]) {
         node.get_state_set().contains(Atspi.StateType.FOCUSED),
       "focus on the uploaded file",
     );
+    if (GLib.unlink("/gate/local-gallery-open") !== 0)
+      throw new Error("Cannot release the fixture preview");
+    if (newImages().some((line) => line.startsWith(preview + " ")))
+      throw new Error(
+        "Open gallery requested the server preview before dismissal",
+      );
     const uploadedTile = control(Atspi.Role.PUSH_BUTTON, name);
     waitFor(
       () => hasPhoto(bounds(uploadedTile.get_parent())),
@@ -538,7 +543,10 @@ switch (ARGV[1]) {
     ).savev("/gate/draft-gallery-ready-400.png", "png", [], []);
     key("Return");
     gallery(400, false);
-    waitFor(() => newImages().includes(preview), "the reopened server preview");
+    waitFor(
+      () => newImages().includes(`${preview} 200`),
+      "the reopened server preview",
+    );
     key("Escape");
     control(Atspi.Role.PUSH_BUTTON, `Remove ${name}`).do_action(0);
     break;
