@@ -45,6 +45,7 @@ fn collapsed_thread_page_updates_the_channel_summary_after_reopen() -> Result<()
     Ok(())
 }
 
+#[cfg(test)]
 fn check_thread_summary_order(
     thread_first: bool,
     (initial, channel, latest): (i64, i64, i64),

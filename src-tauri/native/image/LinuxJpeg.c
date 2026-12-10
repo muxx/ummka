@@ -1,9 +1,7 @@
 #include "LinuxImage.h"
 #include <stdio.h>
 #include <jpeglib.h>
-#include <libexif/exif-data.h>
 #include <string.h>
-#include "../pdf/Raster.h"
 
 static void jpeg_failure(j_common_ptr jpeg) {
     (void)jpeg;
@@ -19,17 +17,8 @@ static int orientation(jpeg_saved_marker_ptr marker) {
     for (; marker; marker = marker->next) {
         if (marker->marker != JPEG_APP0 + 1 || marker->data_length < 6 ||
             memcmp(marker->data, "Exif\0\0", 6)) continue;
-        ExifData *exif = exif_data_new_from_data(marker->data, marker->data_length);
-        if (!exif) continue;
-        ExifEntry *entry = exif_content_get_entry(exif->ifd[EXIF_IFD_0], EXIF_TAG_ORIENTATION);
-        unsigned value = entry && entry->format == EXIF_FORMAT_SHORT && entry->components == 1 &&
-                         entry->size == 2 ? exif_get_short(entry->data, exif_data_get_byte_order(exif)) : 0;
-        exif_data_unref(exif);
-        const int flags[] = {0, UMMKA_MIRROR_X, UMMKA_MIRROR_X | UMMKA_MIRROR_Y, UMMKA_MIRROR_Y,
-                             UMMKA_SWAP_AXES, UMMKA_SWAP_AXES | UMMKA_MIRROR_X,
-                             UMMKA_SWAP_AXES | UMMKA_MIRROR_X | UMMKA_MIRROR_Y,
-                             UMMKA_SWAP_AXES | UMMKA_MIRROR_Y};
-        if (value >= 1 && value <= 8) return flags[value - 1];
+        int flags = exif_orientation(marker->data, marker->data_length);
+        if (flags >= 0) return flags;
     }
     return 0;
 }

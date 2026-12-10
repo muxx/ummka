@@ -475,9 +475,13 @@ export async function checkAndroid(
       offlinePdfium,
       /^INSTRUMENTATION_RESULT: pdfium=loaded-offline\r?$/m,
     );
+    assert.match(
+      offlinePdfium,
+      /^INSTRUMENTATION_RESULT: webp=frames-offline\r?$/m,
+    );
     assert.match(offlinePdfium, /^INSTRUMENTATION_CODE: -1\r?$/m);
     console.log(
-      `The installed ${abi} APK loaded PDFium with no active network.`,
+      `The installed ${abi} APK loaded PDFium and read oriented WebP frames with no active network.`,
     );
   } catch (error) {
     if (!(error instanceof NativeInstrumentationError)) {

@@ -182,6 +182,8 @@ androidComponents.onVariants { variant ->
     val webp = tasks.register<CompileCardWebp>("compile${variant.name.replaceFirstChar { it.uppercase() }}CardWebp") {
         source.set(layout.projectDirectory.dir("src/main/webp"))
         dependencies.set(prepareWebp.flatMap { it.sources })
+        frameSource.set(rootProject.layout.projectDirectory.file("../../native/image/WebpFrame.c"))
+        frameHeader.set(rootProject.layout.projectDirectory.file("../../native/image/WebpFrame.h"))
         rasterHeader.set(rootProject.layout.projectDirectory.file("../../native/pdf/Raster.h"))
         ndk.set(androidComponents.sdkComponents.ndkDirectory)
         sdkProperties.set(androidComponents.sdkComponents.ndkDirectory.map { it.file("source.properties") })

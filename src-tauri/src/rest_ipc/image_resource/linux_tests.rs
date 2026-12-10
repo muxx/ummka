@@ -10,15 +10,26 @@ use std::time::Duration;
 #[tokio::test]
 #[ignore = "uses the original image reader installed by the Debian package"]
 async fn installed_selected_draft_revokes_active_frame() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("photo.jpg");
-    std::fs::write(
-        &path,
+    check_revocation(
+        "photo.jpg",
         include_bytes!(
             "../../../../scripts/native-http/fixtures/attachment-images/card-oriented.jpg"
         ),
+        [5, 30, 210, 255],
     )
-    .unwrap();
+    .await;
+    check_revocation(
+        "photo.webp",
+        include_bytes!("../../rest/card_image_sources/raster/fixtures/orientation-6.webp"),
+        [14, 38, 220, 255],
+    )
+    .await;
+}
+
+async fn check_revocation(name: &str, data: &[u8], expected: [u8; 4]) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    std::fs::write(&path, data).unwrap();
     let site = "https://draft.example.test";
     let user = "a".repeat(26);
     let sessions = fixture::using(Arc::new(fixture::TestVault::default()));
@@ -81,7 +92,7 @@ async fn installed_selected_draft_revokes_active_frame() {
         ready = tokio::time::timeout(Duration::from_secs(5), ready.recv()) => ready.unwrap().unwrap(),
     };
     assert_eq!((width, height), (24, 48));
-    assert_eq!(pixel, [5, 30, 210, 255]);
+    assert_eq!(pixel, expected);
     draft_files::remove(view, rid, workspace, &draft, file.id).unwrap();
     assert!(grant.lifetime.is_cancelled());
     let result = tokio::time::timeout(Duration::from_secs(3), read).await;

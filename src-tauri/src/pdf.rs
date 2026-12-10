@@ -1,5 +1,10 @@
 use serde::{Deserialize, Serialize};
 mod raster;
+#[cfg(any(
+    all(test, target_os = "linux"),
+    all(feature = "native-http-check", target_os = "android")
+))]
+pub(crate) mod webp_check;
 pub(crate) use raster::Region;
 mod decoder;
 pub(crate) use decoder::decode_image;
