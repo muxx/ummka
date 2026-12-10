@@ -21,8 +21,9 @@ export async function checkTeamProfile(
   const initial = await teams.getTeam(address);
   assert.equal(initial.id, teamId);
   assert.equal(typeof initial.displayName, "string");
+  const initialDescription = initial.description;
   assert.ok(
-    initial.description?.trim(),
+    typeof initialDescription === "string" && initialDescription.trim(),
     "The fixture needs a nonempty description",
   );
   assert.equal(initial.allowOpenInvite, true);
@@ -86,9 +87,9 @@ export async function checkTeamProfile(
     assert.equal(renamed.raw.status, 200);
     const nameResult = await renamed.value();
     assert.equal(nameResult.displayName, displayName);
-    assert.equal(nameResult.description, initial.description);
+    assert.equal(nameResult.description, initialDescription);
 
-    const savedName = await checkSavedProfile(displayName, initial.description);
+    const savedName = await checkSavedProfile(displayName, initialDescription);
     assert.deepEqual(
       [savedName.name, savedName.type, savedName.allowOpenInvite],
       [initial.name, initial.type, initial.allowOpenInvite],
@@ -142,7 +143,7 @@ export async function checkTeamProfile(
       ...address,
       patchTeamRequest: {
         displayName: initial.displayName,
-        description: initial.description,
+        description: initialDescription,
       },
     });
   }
