@@ -42,7 +42,7 @@ export async function checkChannelMembershipEvents(
     assert.ok(typeof id === "string" && id.length === 26);
     return id;
   }
-  const open = await room("open", "O");
+  const candidateRoom = await room("candidates", "O");
   const privateRoom = await room("private", "P");
   const control = await room("control", "O");
   const config = (user: Member) =>
@@ -52,7 +52,11 @@ export async function checkChannelMembershipEvents(
     });
   const api = (user: Member) => new ChannelsApi(config(user));
   const directory = new UsersApi(config(observer));
-  const candidates = { inTeam: teamId, notInChannel: open, perPage: 1 };
+  const candidates = {
+    inTeam: teamId,
+    notInChannel: candidateRoom,
+    perPage: 1,
+  };
   const firstPage = await directory.getUsers({ ...candidates, page: 0 });
   assert.ok(firstPage[0]?.id);
   const nextPage = await directory.getUsers({
@@ -123,8 +127,8 @@ export async function checkChannelMembershipEvents(
   );
   const query = { kind: "page" as const, page: 0 };
   const membershipCandidates = () =>
-    readChannelMemberCandidates(config(observer), teamId, open, query);
-  const target = { channelId: open, userId: subject.id };
+    readChannelMemberCandidates(config(observer), teamId, candidateRoom, query);
+  const target = { channelId: candidateRoom, userId: subject.id };
   assert.ok(
     (await membershipCandidates()).profiles.some(({ id }) => id === subject.id),
   );
@@ -162,6 +166,9 @@ export async function checkChannelMembershipEvents(
   console.log(
     `Mattermost ${version} verified signed candidate scope and channel member writes.`,
   );
+  // Events from the candidate-directory writes can still be in transit at
+  // socket startup. Observe a fresh channel for the ordered membership checks.
+  const open = await room("open", "O");
   const streams = [subject, observer].map((user) =>
     subscribe(base, user.token, "", 0),
   );

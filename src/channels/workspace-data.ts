@@ -1,9 +1,22 @@
-import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  isHistoryStorageCode,
+  nativeFailureCode,
+  temporaryHistoryFailure,
+} from "../mattermost/history-read-failure.ts";
+
+export {
+  type HistoryPageFailure,
+  historyPageFailure,
+  temporaryHistoryFailure,
+} from "../mattermost/history-read-failure.ts";
+
 import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import {
   eventProfileIds,
   isChannelSystemEvent,
 } from "../mattermost/channel-event-details.ts";
+import { historyPageSize as channelPageSize } from "../mattermost/channel-history-page.ts";
 import { isArchivedPostResponse } from "../mattermost/channel-post-event-history.ts";
 import { directPartnerId } from "../mattermost/channel-profiles.ts";
 import {
@@ -28,41 +41,6 @@ export type WorkspaceRead<T> = {
   value: T | null;
   status: "loading" | "refreshing" | "ready" | "offline" | Failure;
 };
-const localErrors = new Set([
-  "history_storage_unavailable",
-  "credential_storage_unavailable",
-  "invalid_stored_credential",
-  "invalid_directory",
-  "invalid_history_request",
-]);
-
-function nativeFailureCode(error: unknown) {
-  const native = error instanceof FetchError ? error.cause : error;
-  return native instanceof TypeError ? native.cause : native;
-}
-
-export type HistoryPageFailure = "offline" | "server" | "unknown";
-
-export function historyPageFailure(
-  error: unknown,
-  online: boolean | undefined,
-): HistoryPageFailure {
-  if (error instanceof ResponseError && error.response.status >= 500)
-    return "server";
-  const code = nativeFailureCode(error);
-  if (typeof code === "string" && localErrors.has(code)) return "unknown";
-  if (online === false || code === "network") return "offline";
-  return "unknown";
-}
-
-export function temporaryHistoryFailure(error: unknown) {
-  return (
-    historyPageFailure(error, undefined) !== "unknown" ||
-    (error instanceof ResponseError &&
-      [408, 429].includes(error.response.status))
-  );
-}
-
 export function collectionReadFailure(error: unknown) {
   const issue = workspaceFailure(error, "network");
   return issue === "network" && nativeFailureCode(error) !== "network"
@@ -82,7 +60,7 @@ export function workspaceFailure(
   )
     return "forbidden";
   const code = nativeFailureCode(error);
-  if (typeof code === "string" && localErrors.has(code)) return "storage";
+  if (isHistoryStorageCode(code)) return "storage";
   return source;
 }
 
@@ -185,7 +163,8 @@ export function workspaceProfileQuery(
   return { ids: [...ids], usernames: [...usernames] };
 }
 
-export const channelPageSize = 60;
+export { channelPageSize };
+
 type EventCountConnection = Pick<
   Connection,
   "refreshChannelHistory" | "readPostAnchor" | "subscribeToChannelHistory"

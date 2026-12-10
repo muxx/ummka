@@ -36,6 +36,7 @@ export type ThreadWindowQuery = ChannelScope & {
   limit: number;
   position:
     | { kind: "latest" }
+    | { kind: "oldestInLatest" }
     | { kind: "around"; postId: string }
     | { kind: "unread"; lastViewedAt: number }
     | { kind: "before" | "after"; cursor: ThreadCursor };

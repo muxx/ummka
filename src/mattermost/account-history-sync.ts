@@ -1,0 +1,828 @@
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import type { ChannelEventNotice } from "./account-channel-events.ts";
+import {
+  directoryErrorCause,
+  releaseErrorBody,
+} from "./account-directory-error.ts";
+import { accountPostReceipts } from "./channel-event-receipts.ts";
+import { historyPageSize } from "./channel-history-page.ts";
+import type {
+  ChannelRefreshRequest,
+  HistoryPageReceipt,
+} from "./channel-history-refresh.ts";
+import type {
+  applyPostEventHistory,
+  HistoryPostAddress,
+  PostEventWrite,
+} from "./channel-post-event-history.ts";
+import { temporaryHistoryFailure } from "./history-read-failure.ts";
+import { PostObservationSuperseded } from "./message-anchors.ts";
+import {
+  historyRetryAfter,
+  type ThreadHistoryAddress,
+} from "./thread-history-sync.ts";
+
+type Catalog = {
+  collapsed: boolean;
+  channels: Map<string, string>;
+  threads: Map<string, ThreadHistoryAddress>;
+};
+type Work = HistoryPostAddress & { revision: string };
+type Boundary = {
+  updated: number;
+  ids: string[];
+  incomplete?: boolean;
+  threads?: Record<string, number>;
+};
+export type QueuedHistory = {
+  revision: string;
+  deletions: Record<string, PostEventWrite>;
+};
+type Store = {
+  queue(changes: HistoryPostAddress[]): Promise<QueuedHistory>;
+  pending(except: string[]): Promise<Work[]>;
+  finish(row: Work): Promise<unknown>;
+  forget(channelId: string): Promise<unknown>;
+  retain(channels: string[]): Promise<unknown>;
+  checkpoint(channelId: string, collapsed: boolean): Promise<Boundary | null>;
+  advance(
+    channelId: string,
+    collapsed: boolean,
+    expected: Boundary | null,
+    next: Boundary,
+  ): Promise<boolean>;
+  oldestMember(channelId: string, collapsed: boolean): Promise<number | null>;
+  oldestThreadMember(address: ThreadHistoryAddress): Promise<number | null>;
+  members(
+    channelId: string,
+    rootId: string | null,
+    after: string,
+  ): Promise<string[]>;
+};
+type Owner = {
+  catalog(signal: AbortSignal): Promise<Catalog>;
+  confirmAbsent(
+    teamId: string,
+    channelId: string,
+    signal: AbortSignal,
+  ): Promise<boolean>;
+  following(
+    address: ThreadHistoryAddress,
+    signal: AbortSignal,
+  ): Promise<boolean>;
+  page(
+    request: ChannelRefreshRequest,
+    signal: AbortSignal,
+  ): Promise<HistoryPageReceipt & { cutoff?: number }>;
+  post(
+    channelId: string,
+    changes: HistoryPostAddress[],
+    signal: AbortSignal,
+  ): ReturnType<typeof applyPostEventHistory>;
+  tail(channelId: string, collapsed: boolean): Promise<string | undefined>;
+  verifyPost(
+    channelId: string,
+    postId: string,
+    signal: AbortSignal,
+  ): Promise<void>;
+  thread(
+    address: ThreadHistoryAddress,
+    refresh: boolean,
+    verify?: boolean,
+  ): Promise<void>;
+  resumeVisit(address: ThreadHistoryAddress): Promise<void>;
+  cancel(
+    test: (address: ThreadHistoryAddress, fromVisit: boolean) => boolean,
+  ): ThreadHistoryAddress[];
+};
+
+export function accountHistorySync(
+  store: Store,
+  owner: Owner,
+  lifetime: AbortSignal,
+) {
+  const receipts = accountPostReceipts();
+  let registration: Promise<void> = Promise.resolve();
+  let catalog: Catalog | undefined;
+  let catalogRevision = 0;
+  let journalQueued = false;
+  let connection: AbortController | undefined;
+  let running: Promise<void> | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let backoff = 1000;
+  let retryAt = 0;
+  let rateLimited = false;
+  let activeChannel: { id: string; controller: AbortController } | undefined;
+  let journalHead: typeof activeChannel;
+  let queueGeneration: number | undefined;
+  let requested = false;
+  let recover = false;
+  const interruptedVisits = new Map<string, ThreadHistoryAddress>();
+  const refreshRoots = new Set<string>();
+  const verifyRoots = new Set<string>();
+  const activeFills = new Map<string, Promise<void>>();
+  function prepare(
+    address: ThreadHistoryAddress,
+    refresh = true,
+    verify = false,
+  ) {
+    const active = connection;
+    const pending = verify
+      ? owner.thread(address, refresh, true)
+      : owner.thread(address, refresh);
+    if (activeFills.get(address.rootId) === pending) return pending;
+    activeFills.set(address.rootId, pending);
+    void pending
+      .catch((error) => {
+        if (
+          active &&
+          active === connection &&
+          !active.signal.aborted &&
+          catalog?.threads.has(address.rootId)
+        ) {
+          refreshRoots.add(address.rootId);
+          if (verify) verifyRoots.add(address.rootId);
+          later(error);
+        }
+      })
+      .finally(() => {
+        if (activeFills.get(address.rootId) === pending)
+          activeFills.delete(address.rootId);
+      });
+    return pending;
+  }
+  async function saveThreadMark(
+    address: ThreadHistoryAddress,
+    mark: number,
+    signal: AbortSignal,
+  ) {
+    const { channelId, collapsedThreads, rootId } = address;
+    const previous = await store.checkpoint(channelId, collapsedThreads);
+    signal.throwIfAborted();
+    if (!previous || (previous.threads?.[rootId] ?? 0) >= mark) return;
+    // Losing the compare-and-swap only widens the next signed delta.
+    await store.advance(channelId, collapsedThreads, previous, {
+      ...previous,
+      threads: { ...previous.threads, [rootId]: mark },
+    });
+  }
+  async function verifySavedBodies(
+    channelId: string,
+    rootId: string | null,
+    delta: HistoryPageReceipt,
+    signal: AbortSignal,
+    yieldToJournal?: () => Promise<void>,
+  ) {
+    // Replacing a thread window can remove its membership while its body is
+    // still available to a cached permalink. Scan the readable bodies by ID.
+    const confirmed = new Set(delta.changes.map((row) => row.id));
+    let after = "";
+    for (;;) {
+      signal.throwIfAborted();
+      const ids = await store.members(channelId, rootId, after);
+      if (!ids.length) return;
+      for (const id of ids) {
+        signal.throwIfAborted();
+        if (confirmed.has(id)) continue;
+        if (yieldToJournal) await yieldToJournal();
+        signal.throwIfAborted();
+        await owner.verifyPost(channelId, id, signal);
+      }
+      after = ids[ids.length - 1];
+    }
+  }
+  async function refreshChannel(
+    channelId: string,
+    state: Catalog,
+    signal: AbortSignal,
+    yieldToJournal: () => Promise<void>,
+  ) {
+    const collapsedThreads = state.collapsed;
+    const scope = { channelId, collapsedThreads };
+    const readPage = async (query: ChannelRefreshRequest) => {
+      await yieldToJournal();
+      signal.throwIfAborted();
+      return owner.page(query, signal);
+    };
+    let boundary = await store.checkpoint(channelId, collapsedThreads);
+    const checkpoint = async (
+      receipt: HistoryPageReceipt,
+      threads?: Record<string, number>,
+    ) => {
+      const updated = Math.max(receipt.updated, boundary?.updated ?? 0);
+      const ids = new Set(boundary?.updated === updated ? boundary.ids : []);
+      for (const row of receipt.changes)
+        if (row.version === updated) ids.add(row.id);
+      const next: Boundary = { updated, ids: [...ids].sort() };
+      if (threads && Object.keys(threads).length) next.threads = threads;
+      signal.throwIfAborted();
+      if (!(await store.advance(channelId, collapsedThreads, boundary, next)))
+        throw new PostObservationSuperseded();
+      return next;
+    };
+    let cutHead: HistoryPageReceipt | undefined;
+    if (!boundary?.updated) {
+      // Older formats may contain disjoint windows and separately saved point reads.
+      const earliest = await store.oldestMember(channelId, collapsedThreads);
+      const first = await readPage({ ...scope, kind: "latest" });
+      if (first.limited) {
+        signal.throwIfAborted();
+        const open = { ...boundary, updated: 0, ids: [], incomplete: true };
+        if (!(await store.advance(channelId, collapsedThreads, boundary, open)))
+          throw new PostObservationSuperseded();
+        boundary = open;
+        cutHead = first;
+      } else
+        boundary = await checkpoint(
+          {
+            ...first,
+            updated:
+              earliest === null
+                ? first.updated
+                : Math.min(first.updated || earliest, earliest),
+          },
+          boundary?.threads,
+        );
+    }
+    const threadMarks: Record<string, number> = Object.create(null);
+    const fills = new Map<string, Promise<void>>();
+    const ready = new Set<string>();
+    function track(id: string, fill: Promise<void>) {
+      ready.delete(id);
+      fills.set(id, fill);
+      void fill.then(
+        () => {
+          if (fills.get(id) === fill) ready.add(id);
+        },
+        () => {},
+      );
+    }
+    for (const address of state.threads.values()) {
+      if (address.channelId !== channelId) continue;
+      const saved = boundary.threads?.[address.rootId];
+      if (saved !== undefined) threadMarks[address.rootId] = saved;
+      else {
+        const earliest = await store.oldestThreadMember(address);
+        threadMarks[address.rootId] = earliest ?? boundary.updated;
+      }
+      // A signed channel delta also covers replies. Its lower bound comes from
+      // SQLite, so old thread pages can fill independently of channel recovery.
+      signal.throwIfAborted();
+      if (!state.threads.has(address.rootId)) continue;
+      const fill = prepare(
+        address,
+        false,
+        !boundary.updated || saved === undefined,
+      );
+      track(address.rootId, fill);
+    }
+    const mark = boundary.updated;
+    // While the channel head is cut, the signed thread pages are the only
+    // reconciliation evidence. A subsequent reconnect must check them again.
+    if (!mark) {
+      if (cutHead)
+        await verifySavedBodies(
+          channelId,
+          null,
+          cutHead,
+          signal,
+          yieldToJournal,
+        );
+      return;
+    }
+    const tail = await owner.tail(channelId, collapsedThreads);
+    const delta = await readPage({
+      channelId,
+      collapsedThreads: false,
+      skipFetchThreads: true,
+      kind: "since",
+      since: Math.max(
+        1,
+        Object.values(threadMarks).reduce((min, t) => Math.min(min, t), mark) -
+          1,
+      ),
+    });
+    signal.throwIfAborted();
+    const known = new Set(boundary.ids);
+    const fresh = delta.changes.filter(
+      (row) =>
+        row.version > mark ||
+        (row.version === mark && !known.has(row.id)) ||
+        (threadMarks[row.rootId] !== undefined &&
+          threadMarks[row.rootId] < mark &&
+          row.version >= threadMarks[row.rootId]),
+    );
+    const expected = new Set(
+      fresh
+        .filter(
+          (row) =>
+            !row.deleted &&
+            row.createAt >= mark &&
+            (!collapsedThreads || row.id === row.rootId),
+        )
+        .map((row) => row.id),
+    );
+    const keepOpen = async () => {
+      if (boundary?.incomplete || !boundary) return;
+      const open = { ...boundary, incomplete: true };
+      signal.throwIfAborted();
+      if (!(await store.advance(channelId, collapsedThreads, boundary, open)))
+        throw new PostObservationSuperseded();
+      boundary = open;
+    };
+    if (delta.limited) await keepOpen();
+    if (delta.limited || expected.size) {
+      let page = await readPage({ ...scope, kind: "latest" });
+      let previousTime = Infinity;
+      for (;;) {
+        for (const row of page.changes) expected.delete(row.id);
+        if (
+          page.limited ||
+          page.order.length < historyPageSize ||
+          (!expected.size && tail && page.order.includes(tail)) ||
+          page.oldest < mark
+        )
+          break;
+        // A channel cursor excludes all posts created in its millisecond.
+        // Pivot inside the page to include older, already known members.
+        const pivot = [...page.changes]
+          .reverse()
+          .find((row) => row.createAt > page.oldest);
+        if (!pivot || pivot.createAt >= previousTime) break;
+        previousTime = pivot.createAt;
+        page = await readPage({ ...scope, kind: "before", postId: pivot.id });
+      }
+    }
+    if (delta.limited) {
+      await verifySavedBodies(channelId, null, delta, signal, yieldToJournal);
+      for (const address of state.threads.values())
+        if (address.channelId === channelId) prepare(address, false, true);
+      return;
+    }
+    for (const id of new Set(fresh.map((row) => row.rootId))) {
+      const address = state.threads.get(id);
+      if (address) track(id, prepare(address, true));
+    }
+    if (expected.size) {
+      await keepOpen();
+      return;
+    }
+    const nextMarks = { ...boundary.threads };
+    for (const id of ready)
+      nextMarks[id] = Math.max(threadMarks[id], mark, delta.updated);
+    await checkpoint(delta, nextMarks);
+    // A held or failed fill must neither block the channel journal nor certify
+    // that root. A later successful completion can advance just its own mark.
+    for (const [id, fill] of fills) {
+      if (nextMarks[id] === Math.max(threadMarks[id], mark, delta.updated))
+        continue;
+      const address = state.threads.get(id);
+      if (!address) continue;
+      void fill
+        .then(async () => {
+          if (!signal.aborted && catalog?.threads.has(id))
+            await saveThreadMark(
+              address,
+              Math.max(threadMarks[id], mark, delta.updated),
+              signal,
+            );
+        })
+        .catch(() => {});
+    }
+  }
+  async function drain(signal: AbortSignal) {
+    while (requested) {
+      signal.throwIfAborted();
+      requested = false;
+      const checking = recover;
+      recover = false;
+      if (!catalog || checking) {
+        const revision = catalogRevision;
+        const state = await owner.catalog(signal);
+        signal.throwIfAborted();
+        if (revision !== catalogRevision) continue;
+        if (catalog && state.collapsed) {
+          for (const address of catalog.threads.values()) {
+            if (
+              !state.threads.has(address.rootId) &&
+              state.channels.has(address.channelId) &&
+              (await owner.following(address, signal))
+            ) {
+              state.threads.set(address.rootId, address);
+            }
+          }
+        }
+        if (revision !== catalogRevision) continue;
+        await store.retain([...state.channels.keys()]);
+        signal.throwIfAborted();
+        if (revision !== catalogRevision) continue;
+        owner.cancel(
+          (a, fromVisit) =>
+            a.collapsedThreads !== state.collapsed ||
+            (catalog?.channels.has(a.channelId) === true &&
+              !state.channels.has(a.channelId)) ||
+            (!fromVisit &&
+              catalog?.threads.has(a.rootId) === true &&
+              !state.threads.has(a.rootId)),
+        );
+        receipts.retain(state.channels);
+        catalog = state;
+        for (const [rootId, address] of interruptedVisits) {
+          interruptedVisits.delete(rootId);
+          if (
+            address.collapsedThreads === state.collapsed &&
+            state.channels.has(address.channelId)
+          )
+            void owner.resumeVisit(address).catch(() => {});
+        }
+      }
+      const state = catalog;
+      for (const id of [...refreshRoots]) {
+        refreshRoots.delete(id);
+        const address = state.threads.get(id);
+        const verify = verifyRoots.delete(id);
+        if (address) prepare(address, true, verify);
+      }
+      let failure: { cause: unknown } | undefined;
+      const deferredChannels = new Set<string>();
+      async function drainJournal() {
+        journalQueued = false;
+        for (;;) {
+          signal.throwIfAborted();
+          const pending = await store.pending([...deferredChannels]);
+          if (!pending.length) break;
+          const channels = new Map<string, Work[]>();
+          for (const row of pending) {
+            const group = channels.get(row.channelId) ?? [];
+            group.push(row);
+            channels.set(row.channelId, group);
+          }
+          for (const [channelId, rows] of channels) {
+            try {
+              if (state.channels.has(channelId)) {
+                const written = await owner.post(channelId, rows, signal);
+                signal.throwIfAborted();
+                await registration;
+                let head: { collapsed: boolean; cutoff?: number } | undefined;
+                if (
+                  state.channels.has(channelId) &&
+                  rows.some(
+                    (r) =>
+                      r.kind === "created" && (!state.collapsed || !r.rootId),
+                  )
+                ) {
+                  const controller = new AbortController();
+                  journalHead = { id: channelId, controller };
+                  try {
+                    const page = await owner.page(
+                      {
+                        kind: "latest",
+                        channelId,
+                        collapsedThreads: state.collapsed,
+                      },
+                      AbortSignal.any([signal, controller.signal]),
+                    );
+                    if (!controller.signal.aborted)
+                      head = {
+                        collapsed: state.collapsed,
+                        cutoff: page.cutoff,
+                      };
+                  } catch (error) {
+                    signal.throwIfAborted();
+                    if (!controller.signal.aborted) {
+                      // A refusal from the channel head applies to this workspace
+                      // immediately, even while the remaining account sweep is busy.
+                      if (
+                        !(error instanceof ResponseError) ||
+                        ![403, 404].includes(error.response.status)
+                      )
+                        throw error;
+                      await releaseErrorBody(error);
+                      receipts.commit(rows, {
+                        result: { kind: "applied" },
+                        changes: [],
+                        refused: rows.map((r) => r.postId),
+                        channelDenied: true,
+                      });
+                      for (const row of rows) await store.finish(row);
+                      continue;
+                    }
+                  } finally {
+                    journalHead = undefined;
+                  }
+                }
+                receipts.commit(rows, { ...written, head });
+                for (const id of new Set(
+                  rows.map((r) => r.rootId ?? r.postId),
+                )) {
+                  const a = state.threads.get(id);
+                  if (
+                    a &&
+                    !rows.some((r) => r.postId === id && r.kind === "deleted")
+                  )
+                    prepare(a);
+                }
+              } else {
+                await registration;
+                receipts.commit(rows, {
+                  result: { kind: "applied" },
+                  changes: [],
+                  refused: rows.map((r) => r.postId),
+                  channelDenied: true,
+                });
+              }
+              signal.throwIfAborted();
+              for (const row of rows) await store.finish(row);
+            } catch (error) {
+              signal.throwIfAborted();
+              if (
+                error instanceof ResponseError &&
+                error.response.status === 429
+              )
+                throw error;
+              deferredChannels.add(channelId);
+              if (error instanceof ResponseError) void releaseErrorBody(error);
+              failure ??= { cause: error };
+            }
+          }
+        }
+      }
+      await drainJournal();
+      async function yieldToJournal() {
+        if (journalQueued) await drainJournal();
+      }
+      if (checking) {
+        for (const channelId of state.channels.keys()) {
+          const controller = new AbortController();
+          activeChannel = { id: channelId, controller };
+          try {
+            await refreshChannel(
+              channelId,
+              state,
+              AbortSignal.any([signal, controller.signal]),
+              yieldToJournal,
+            );
+          } catch (error) {
+            signal.throwIfAborted();
+            if (controller.signal.aborted) continue;
+            if (error instanceof ResponseError && error.response.status === 429)
+              throw error;
+            if (
+              error instanceof ResponseError &&
+              [403, 404].includes(error.response.status)
+            ) {
+              await releaseErrorBody(error);
+              const team = state.channels.get(channelId);
+              if (
+                team &&
+                (await owner.confirmAbsent(team, channelId, signal))
+              ) {
+                signal.throwIfAborted();
+                state.channels.delete(channelId);
+                for (const [id, a] of state.threads)
+                  if (a.channelId === channelId) state.threads.delete(id);
+                owner.cancel((a) => a.channelId === channelId);
+                await store.forget(channelId);
+                receipts.retain(state.channels);
+              } else {
+                // A refused content read is scoped to this channel. Reconfirm
+                // the catalog on retry without rejecting another channel's work.
+                recover = true;
+                later();
+              }
+              continue;
+            }
+            if (error instanceof ResponseError) void releaseErrorBody(error);
+            failure ??= { cause: error };
+          } finally {
+            activeChannel = undefined;
+          }
+        }
+      }
+      if (failure) throw failure.cause;
+    }
+  }
+  function later(error?: unknown) {
+    if (error instanceof ResponseError) void releaseErrorBody(error);
+    if (!connection || lifetime.aborted) return;
+    const serverWait = historyRetryAfter(error);
+    const wait = Math.max(backoff, serverWait);
+    const deadline = Date.now() + wait;
+    if (retry && (!serverWait || deadline <= retryAt)) return;
+    clearTimeout(retry);
+    rateLimited = serverWait > 0;
+    retryAt = deadline;
+    backoff = Math.min(backoff * 2, 60000);
+    retry = setTimeout(() => {
+      retry = undefined;
+      rateLimited = false;
+      wake();
+    }, wait);
+  }
+  function wake() {
+    requested = true;
+    if (running || !connection || retry) return;
+    const signal = connection.signal;
+    running = drain(signal)
+      .then(
+        () => {
+          if (!retry) backoff = 1000;
+        },
+        (failure) => {
+          if (!signal.aborted) {
+            const e = directoryErrorCause(failure);
+            // The native cursor may already have acknowledged these journal
+            // rows. Its open view keeps the same receipt through a retry.
+            if (
+              !(e instanceof PostObservationSuperseded) &&
+              !(
+                e instanceof ResponseError &&
+                [403, 404].includes(e.response.status)
+              ) &&
+              !temporaryHistoryFailure(e)
+            )
+              receipts.cancel(e);
+            recover = true;
+            later(e);
+          }
+        },
+      )
+      .finally(() => {
+        running = undefined;
+        if (requested && connection && !retry) wake();
+      });
+  }
+  function stopDrain() {
+    if (!rateLimited || lifetime.aborted) {
+      clearTimeout(retry);
+      retry = undefined;
+    }
+    if (lifetime.aborted) receipts.cancel(lifetime.reason);
+    connection?.abort();
+    connection = undefined;
+  }
+  function disconnect() {
+    stopDrain();
+    for (const address of owner.cancel(() => true))
+      interruptedVisits.set(address.rootId, address);
+  }
+  lifetime.addEventListener("abort", disconnect, { once: true });
+  return {
+    async reconcileVisit(address: ThreadHistoryAddress, signal: AbortSignal) {
+      const { channelId, collapsedThreads, rootId } = address;
+      const previous = await store.checkpoint(channelId, collapsedThreads);
+      const since =
+        previous?.threads?.[rootId] ??
+        (await store.oldestThreadMember(address));
+      if (!since) return { verify: false };
+      const delta = await owner.page(
+        {
+          kind: "since",
+          channelId,
+          collapsedThreads: false,
+          skipFetchThreads: true,
+          since: Math.max(1, since - 1),
+        },
+        signal,
+      );
+      signal.throwIfAborted();
+      if (delta.limited) {
+        await verifySavedBodies(channelId, rootId, delta, signal);
+        return { verify: true };
+      }
+      const updated = Math.max(since, delta.updated);
+      return {
+        verify: false,
+        refresh: delta.changes.some(
+          (row) => row.rootId === rootId && row.id !== rootId && !row.deleted,
+        ),
+        afterFill:
+          updated !== previous?.threads?.[rootId]
+            ? () => saveThreadMark(address, updated, signal)
+            : undefined,
+      };
+    },
+    freshQueue(generation: number) {
+      if (queueGeneration === generation || lifetime.aborted) return;
+      queueGeneration = generation;
+      recover = true;
+      wake();
+    },
+    online(ready: boolean) {
+      if (!ready) {
+        disconnect();
+        return;
+      }
+      if (connection || lifetime.aborted) return;
+      connection = new AbortController();
+      recover = true;
+      wake();
+    },
+    async notice(notice: ChannelEventNotice) {
+      if (notice.kind === "posts") {
+        const changes = notice.changes.map(
+          ({ kind, rootId, postId, channelId }) => ({
+            kind,
+            rootId,
+            postId,
+            channelId,
+          }),
+        );
+        const awaiting = receipts.track(notice.changes);
+        const saving = store.queue(changes).then(
+          ({ revision, deletions }) => {
+            for (const receipt of awaiting) receipt.revision = revision;
+            for (const [channelId, commit] of Object.entries(deletions)) {
+              const rows = changes
+                .filter(
+                  (r) => r.channelId === channelId && r.kind === "deleted",
+                )
+                .map((r) => ({ ...r, revision }));
+              receipts.commit(
+                rows,
+                commit.kind === "applied"
+                  ? { result: { kind: "applied" }, changes: commit.changes }
+                  : {
+                      result: { kind: "applied" },
+                      changes: [],
+                      refused: rows.map((r) => r.postId),
+                      channelDenied: true,
+                    },
+              );
+              for (const r of rows)
+                if (r.rootId && catalog?.threads.has(r.rootId))
+                  refreshRoots.add(r.rootId);
+            }
+          },
+          (error) => {
+            receipts.cancel(error);
+            throw error;
+          },
+        );
+        registration = saving.catch(() => {});
+        await saving;
+        journalQueued = true;
+        for (const r of changes)
+          if (r.kind === "deleted" && !r.rootId) {
+            interruptedVisits.delete(r.postId);
+            owner.cancel((a) => a.rootId === r.postId);
+          }
+      } else if (
+        notice.kind === "ownChannelMembership" ||
+        notice.kind === "threadModeChanged" ||
+        notice.kind === "reconcile"
+      ) {
+        const online = Boolean(connection);
+        if (notice.kind === "ownChannelMembership") {
+          stopDrain();
+          if (notice.change === "left") {
+            catalog?.channels.delete(notice.channelId);
+            for (const [id, address] of interruptedVisits)
+              if (address.channelId === notice.channelId)
+                interruptedVisits.delete(id);
+            owner.cancel((a) => a.channelId === notice.channelId);
+            await store.forget(notice.channelId);
+          }
+        } else {
+          disconnect();
+        }
+        recover = true;
+        if (online && !lifetime.aborted) connection = new AbortController();
+      } else if (notice.kind === "channelStateChanged") {
+        catalogRevision++;
+        if (notice.archived) {
+          for (const task of [activeChannel, journalHead])
+            if (task?.id === notice.channelId) task.controller.abort();
+          catalog?.channels.delete(notice.channelId);
+          if (catalog)
+            for (const [id, address] of catalog.threads)
+              if (address.channelId === notice.channelId)
+                catalog.threads.delete(id);
+          owner.cancel(
+            (a, fromVisit) => !fromVisit && a.channelId === notice.channelId,
+          );
+        }
+        recover = true;
+      } else if (notice.kind === "followedThreadsChanged") {
+        if (
+          notice.change === "updated" &&
+          notice.address &&
+          catalog?.threads.get(notice.address.threadId)?.channelId ===
+            notice.address.channelId
+        )
+          refreshRoots.add(notice.address.threadId);
+        else {
+          if (notice.change === "following") catalogRevision++;
+          if (notice.change === "following" && !notice.following) {
+            catalog?.threads.delete(notice.threadId);
+            owner.cancel(
+              (a, fromVisit) => !fromVisit && a.rootId === notice.threadId,
+            );
+          }
+          recover = true;
+        }
+      } else return;
+      wake();
+    },
+  };
+}

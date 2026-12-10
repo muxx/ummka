@@ -696,20 +696,28 @@ export async function checkThreadInboxWindow(url: string) {
   }
 
   async function checkChannelThreadScroll() {
-    const message = (await ui.findByText("Town fixture message")).closest(
-      "article",
-    );
+    const message = (
+      await fixtureStep("channel-scroll-root", () =>
+        ui.findByText("Town fixture message"),
+      )
+    ).closest("article");
     if (!message) throw Error("Missing the channel message");
     openThreadFromMessageMenu(
       within(message).getByRole("button", { name: /^Message actions/ }),
     );
-    const pane = await ui.findByRole("complementary", { name: "Thread" });
+    const pane = await fixtureStep("channel-scroll-pane", () =>
+      ui.findByRole("complementary", { name: "Thread" }),
+    );
     const thread = within(pane);
-    await thread.findByText("Reply visible only inside Town’s thread");
+    await fixtureStep("channel-scroll-reply", () =>
+      thread.findByText("Reply visible only inside Town’s thread"),
+    );
     // Keep the discussion overflowing after WebKit measures its attachments.
     host.style.setProperty("--app-viewport-height", "380px");
     try {
-      await checkThreadScrollViewport(pane, true);
+      await fixtureStep("channel-scroll-wheel", () =>
+        checkThreadScrollViewport(pane, true),
+      );
     } finally {
       host.style.removeProperty("--app-viewport-height");
     }

@@ -92,6 +92,26 @@ export function respondToAccount(
       response.writeHead(200, { "Content-Type": "application/json" }).end("[]");
       return "workspace-command-catalog";
     }
+    if (
+      (path === `users/me/teams/${teamId}/threads` ||
+        (multipleBrowserTeams &&
+          path === `users/me/teams/${secondTeam}/threads`)) &&
+      url.searchParams.get("threadsOnly") === "true"
+    ) {
+      assert.equal(request.method, "GET");
+      assert.equal(request.headers.authorization, `Bearer ${browserToken}`);
+      assert.equal(request.headers.cookie, undefined);
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        per_page: "25",
+        extended: "true",
+        threadsOnly: "true",
+        unread: "false",
+      });
+      response
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ total: 0, threads: [] }));
+      return "history-followed-catalog";
+    }
     const replies: Record<string, unknown> = {
       "config/client": {
         Version: "10.10.1",

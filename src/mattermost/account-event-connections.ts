@@ -357,7 +357,7 @@ function shareAccountEvents(
           view?.[4]?.(value);
         },
         () => view?.[5]?.() ?? null,
-        true,
+        "desktop",
       )
       .catch((error: unknown) => {
         if (!signal.aborted) {

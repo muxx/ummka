@@ -1,0 +1,1394 @@
+import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  accountHistorySync,
+  type QueuedHistory,
+} from "./account-history-sync.ts";
+import type {
+  ChannelRefreshRequest,
+  HistoryPageReceipt,
+} from "./channel-history-refresh.ts";
+import type { HistoryPostAddress } from "./channel-post-event-history.ts";
+
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { resolve, promise };
+}
+
+function fixture(initial: number | null = null) {
+  const lifetime = new AbortController();
+  const channelId = "c".repeat(26),
+    rootId = "r".repeat(26),
+    teamId = "t".repeat(26);
+  const address = { rootId, teamId, channelId, collapsedThreads: true };
+  type Row = HistoryPostAddress & { revision: string };
+  const pending = new Map<string, Row>();
+  let version = 0,
+    mark = initial === null ? null : { updated: initial, ids: [] as string[] };
+  const store = {
+    queue: vi.fn(
+      async (changes: HistoryPostAddress[]): Promise<QueuedHistory> => {
+        version++;
+        for (const r of changes)
+          pending.set(r.postId, { ...r, revision: String(version) });
+        return { revision: String(version), deletions: {} };
+      },
+    ),
+    pending: vi.fn(async (except: string[]) =>
+      [...pending.values()].filter((r) => !except.includes(r.channelId)),
+    ),
+    finish: vi.fn(async (row: Row) => {
+      if (pending.get(row.postId)?.revision === row.revision)
+        pending.delete(row.postId);
+    }),
+    retain: vi.fn(async () => {}),
+    forget: vi.fn(async (channel: string) => {
+      for (const [id, row] of pending)
+        if (row.channelId === channel) pending.delete(id);
+      mark = null;
+    }),
+    checkpoint: vi.fn(async () => mark),
+    advance: vi.fn(
+      async (
+        _c: string,
+        _m: boolean,
+        expected: typeof mark,
+        updated: NonNullable<typeof mark>,
+      ) => {
+        if (expected !== mark) return false;
+        mark = updated;
+        return true;
+      },
+    ),
+    oldestMember: vi.fn(
+      async (_channel: string, _mode: boolean): Promise<number | null> => null,
+    ),
+    oldestThreadMember: vi.fn(
+      async (_address: typeof address): Promise<number | null> =>
+        initial ?? 100,
+    ),
+    members: vi.fn(
+      async (
+        _channel: string,
+        _root: string | null,
+        _after: string,
+      ): Promise<string[]> => [],
+    ),
+  };
+  const owner = {
+    confirmAbsent: vi.fn(
+      async (_team: string, _channel: string, _signal: AbortSignal) => false,
+    ),
+    following: vi.fn(async () => false),
+    catalog: vi.fn(async () => ({
+      collapsed: true,
+      channels: new Map([[channelId, teamId]]),
+      threads: new Map([[rootId, address]]),
+    })),
+    page: vi.fn(
+      async (
+        q: ChannelRefreshRequest,
+        _signal: AbortSignal,
+      ): Promise<HistoryPageReceipt> => ({
+        order: [] as string[],
+        changes: [],
+        oldest: 100,
+        updated: q.kind === "since" ? 0 : 100,
+        limited: false,
+      }),
+    ),
+
+    tail: vi.fn(async (): Promise<string | undefined> => undefined),
+    post: vi.fn(async () => ({
+      result: { kind: "applied" as const },
+      changes: [],
+    })),
+    verifyPost: vi.fn(
+      async (_channelId: string, _postId: string, _signal: AbortSignal) => {},
+    ),
+    thread: vi.fn(async () => {}),
+    resumeVisit: vi.fn(async (_address: typeof address) => {}),
+    cancel: vi.fn(
+      (
+        _matches: (a: typeof address, visit: boolean) => boolean,
+      ): (typeof address)[] => [],
+    ),
+  };
+  const sync = accountHistorySync(store, owner, lifetime.signal);
+  const created = (id: string) => ({
+    channelId,
+    rootId,
+    postId: id.padStart(26, "0"),
+    kind: "created" as const,
+    audience: { mentioned: false, following: true },
+    notification: {},
+  });
+  return {
+    sync,
+    owner,
+    store,
+    address,
+    lifetime,
+    created,
+    channelId,
+    rootId,
+    pending,
+  };
+}
+test("a cold account prepares its followed threads and channel head before the first visit", async () => {
+  const { sync, owner, store, lifetime, address, channelId } = fixture();
+  sync.online(true);
+  await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+  expect(owner.thread).toHaveBeenCalledExactlyOnceWith(address, false, true);
+  expect(owner.page.mock.calls.map(([q]) => q)).toEqual([
+    { channelId, collapsedThreads: true, kind: "latest" },
+    {
+      channelId,
+      collapsedThreads: false,
+      skipFetchThreads: true,
+      kind: "since",
+      since: 99,
+    },
+  ]);
+  lifetime.abort();
+});
+test("disconnected receipts survive until the channel and subscription catalog is confirmed", async () => {
+  const { sync, owner, store, address, created, channelId, lifetime, pending } =
+    fixture(150);
+  const rows = [created("1"), created("2")];
+  await sync.notice({ kind: "posts", changes: rows });
+  expect(store.queue).toHaveBeenCalledOnce();
+  expect(owner.post).not.toHaveBeenCalled();
+  sync.online(true);
+  await vi.waitFor(() => expect(pending.size).toBe(0));
+  expect(owner.post).toHaveBeenCalledOnce();
+  expect(owner.thread.mock.calls).toContainEqual([address, true]);
+  expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual(["since"]);
+  await sync.notice({
+    kind: "followedThreadsChanged",
+    change: "updated",
+    address: { channelId, threadId: address.rootId },
+  });
+  await vi.waitFor(() =>
+    expect(
+      owner.thread.mock.calls.filter((args: unknown[]) => args[1] === true),
+    ).toHaveLength(2),
+  );
+  lifetime.abort();
+});
+
+test("a saturated channel with a whole page at one timestamp retains an open checkpoint", async () => {
+  const { sync, owner, store, channelId, lifetime } = fixture(100);
+  const changes = Array.from({ length: 60 }, (_, n) => {
+    const id = String(n).padStart(26, "0");
+    return { id, rootId: id, version: 120, createAt: 120 };
+  });
+  const page = {
+    order: changes.map((r) => r.id),
+    changes,
+    oldest: 120,
+    updated: 120,
+    limited: false,
+  };
+  owner.page.mockImplementation(async (q) => {
+    if (q.kind === "since") return { ...page, limited: true };
+    if (q.kind === "latest") return page;
+    throw Error("A strict time cursor cannot verify the other posts at 120");
+  });
+  sync.online(true);
+  await vi.waitFor(() => expect(store.pending).toHaveBeenCalledOnce());
+  expect(store.advance).toHaveBeenCalledExactlyOnceWith(
+    channelId,
+    true,
+    { updated: 100, ids: [] },
+    { updated: 100, ids: [], incomplete: true },
+  );
+  sync.online(false);
+  sync.online(true);
+  await vi.waitFor(() => expect(store.pending).toHaveBeenCalledTimes(2));
+  expect(
+    owner.page.mock.calls.filter(([q]) => q.kind === "since").map(([q]) => q),
+  ).toEqual([
+    expect.objectContaining({ since: 99 }),
+    expect.objectContaining({ since: 99 }),
+  ]);
+  expect(store.advance).toHaveBeenCalledOnce();
+  lifetime.abort();
+});
+
+test("the open view receives the signed journal result for its actual event", async () => {
+  const { sync, owner, created, lifetime } = fixture(100);
+  const event = created("3");
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  await sync.notice({ kind: "posts", changes: [event] });
+  const result = readEventReceipt([event], lifetime.signal);
+  expect(result).toBeDefined();
+  sync.online(true);
+  await expect(result).resolves.toMatchObject({ result: { kind: "applied" } });
+  expect(owner.post).toHaveBeenCalledOnce();
+  lifetime.abort();
+});
+
+test.each(["old tail", "head saved before interruption"])(
+  "reconnect joins three pages of 131 missed channel posts with %s",
+  async (saved) => {
+    const { sync, owner, store, lifetime, channelId } = fixture(150);
+    const rows = Array.from({ length: 132 }, (_, i) => {
+      const id = String(i + 1).padStart(26, "0");
+      return { id, rootId: id, version: i + 150, createAt: i + 150 };
+    }).reverse();
+    const old = rows[rows.length - 1];
+    owner.tail.mockResolvedValue(saved === "old tail" ? old.id : rows[0].id);
+    owner.page.mockImplementation(async (q) => {
+      let changes = rows;
+      if (q.kind === "latest") changes = rows.slice(0, 60);
+      if (q.kind === "before") {
+        const cursor = rows.find((row) => row.id === q.postId);
+        if (!cursor) throw Error("Unknown channel cursor");
+        changes = rows
+          .filter((row) => row.createAt < cursor.createAt)
+          .slice(0, 60);
+      }
+      return {
+        order: changes.map((r) => r.id),
+        changes,
+        oldest: changes[changes.length - 1].createAt,
+        updated: changes[0].version,
+        limited: false,
+      };
+    });
+    sync.online(true);
+    await vi.waitFor(() => expect(store.advance).toHaveBeenCalled());
+    expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([
+      "since",
+      "latest",
+      "before",
+      "before",
+    ]);
+    expect(store.advance).toHaveBeenCalledExactlyOnceWith(
+      channelId,
+      true,
+      { updated: 150, ids: [] },
+      { updated: 281, ids: [rows[0].id], threads: { ["r".repeat(26)]: 281 } },
+    );
+    lifetime.abort();
+  },
+);
+
+test("the open channel shares the signed head for the announced root and receives its cutoff", async () => {
+  const { sync, owner, created, lifetime, pending } = fixture(100);
+  const event = { ...created("3"), rootId: null };
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const response = {
+    order: [],
+    changes: [],
+    oldest: 100,
+    updated: 100,
+    limited: true,
+    cutoff: 75,
+  } as HistoryPageReceipt & { cutoff: number };
+  owner.page.mockImplementation(async (q) => {
+    if (q.kind === "latest") {
+      await held;
+      return response;
+    }
+    return { ...response, limited: false };
+  });
+  await sync.notice({ kind: "posts", changes: [event] });
+  const result = readEventReceipt([event], lifetime.signal, true);
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(owner.page).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "latest" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(pending.has(event.postId)).toBe(true);
+  release();
+  await expect(result).resolves.toMatchObject({
+    head: { collapsed: true, cutoff: 75 },
+  });
+  expect(
+    owner.page.mock.calls.filter(([q]) => q.kind === "latest"),
+  ).toHaveLength(1);
+  expect(
+    (await readEventReceipt([event], lifetime.signal, false))?.head,
+  ).toBeUndefined();
+  lifetime.abort();
+});
+
+test("a signed channel refusal reaches the open draft before an unrelated channel finishes", async () => {
+  const { sync, owner, created, channelId, address, lifetime } = fixture(100);
+  const other = "b".repeat(26);
+  owner.catalog.mockResolvedValue({
+    collapsed: true,
+    channels: new Map([
+      [channelId, address.teamId],
+      [other, address.teamId],
+    ]),
+    threads: new Map(),
+  });
+  const hold = pending<void>();
+  const started = pending<void>();
+  owner.page.mockImplementation(async (q) => {
+    if (q.kind === "latest" && q.channelId === channelId)
+      throw new ResponseError(new Response(null, { status: 403 }));
+    if (q.kind === "latest" && q.channelId === other) {
+      started.resolve();
+      await hold.promise;
+    }
+    return {
+      order: [],
+      changes: [],
+      updated: 100,
+      oldest: 100,
+      limited: false,
+    };
+  });
+  const root = { ...created("1"), rootId: null };
+  const peer = { ...created("2"), rootId: null, channelId: other };
+  await sync.notice({ kind: "posts", changes: [root, peer] });
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  sync.online(true);
+  try {
+    await started.promise;
+    await expect(
+      readEventReceipt([root], lifetime.signal, true),
+    ).resolves.toMatchObject({
+      channelDenied: true,
+      refused: [root.postId],
+    });
+  } finally {
+    hold.resolve();
+    lifetime.abort();
+  }
+});
+
+test("62 changes at the same millisecond keep the old mark until every live ID is accounted for", async () => {
+  const { sync, owner, store, lifetime, channelId } = fixture(100);
+  const changes = Array.from({ length: 62 }, (_, index) => {
+    const id = String(index + 1).padStart(26, "0");
+    return { id, rootId: id, version: 120, createAt: 120 };
+  });
+  let removed = false;
+  owner.page.mockImplementation(async (query) => {
+    let rows = changes.slice(0, 60);
+    if (query.kind === "since") {
+      rows = changes.map((row, index) =>
+        removed && index >= 60 ? { ...row, version: 125, deleted: true } : row,
+      );
+    } else if (query.kind !== "latest")
+      throw Error("A strict time cursor cannot cross this page");
+    return {
+      order: rows.map((r) => r.id),
+      changes: rows,
+      oldest: 120,
+      updated: Math.max(...rows.map((r) => r.version)),
+      limited: false,
+    };
+  });
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledOnce());
+  const open = { updated: 100, ids: [], incomplete: true };
+  expect(store.advance).toHaveBeenLastCalledWith(
+    channelId,
+    true,
+    { updated: 100, ids: [] },
+    open,
+  );
+  sync.online(false);
+  removed = true;
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledTimes(2));
+  expect(store.advance).toHaveBeenLastCalledWith(channelId, true, open, {
+    updated: 125,
+    ids: changes.slice(60).map((r) => r.id),
+    threads: { ["r".repeat(26)]: 125 },
+  });
+  lifetime.abort();
+});
+
+test("returning online resumes a partially filled followed thread without a new event", async () => {
+  const { sync, owner, store, lifetime, address } = fixture(100);
+  let stop!: (error: Error) => void;
+  owner.thread.mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        stop = reject;
+      }),
+  );
+  owner.cancel.mockImplementation(() => {
+    stop?.(new DOMException("Offline", "AbortError"));
+    return [];
+  });
+  sync.online(true);
+  await vi.waitFor(() => expect(store.checkpoint).toHaveBeenCalledOnce());
+  sync.online(false);
+  await Promise.resolve();
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(owner.thread.mock.calls).toEqual([
+      [address, false, true],
+      [address, false, true],
+    ]),
+  );
+  lifetime.abort();
+});
+
+test("an unfollow notice removes only the background reason for its root", async () => {
+  const { sync, owner, address, lifetime } = fixture();
+  await sync.notice({
+    kind: "followedThreadsChanged",
+    change: "following",
+    threadId: address.rootId,
+    following: false,
+  });
+  const predicate = owner.cancel.mock.calls[0][0];
+  expect(predicate(address, false)).toBe(true);
+  expect(predicate(address, true)).toBe(false);
+  expect(predicate({ ...address, rootId: "another" }, false)).toBe(false);
+  lifetime.abort();
+});
+
+test("leaving a channel stops its visited threads and preserves a visit elsewhere", async () => {
+  const { sync, owner, store, address, lifetime } = fixture();
+  await sync.notice({
+    kind: "ownChannelMembership",
+    change: "left",
+    channelId: address.channelId,
+  });
+  expect(store.forget).toHaveBeenCalledWith(address.channelId);
+  expect(owner.cancel).toHaveBeenCalledOnce();
+  const predicate = owner.cancel.mock.calls[0][0];
+  expect(predicate(address, true)).toBe(true);
+  expect(predicate({ ...address, channelId: "another" }, true)).toBe(false);
+  lifetime.abort();
+});
+
+test("upgrading a complete older followed thread reconciles its edit before publishing channel and thread marks", async () => {
+  const { sync, owner, store, channelId, address, lifetime } = fixture();
+  store.oldestThreadMember.mockResolvedValue(100);
+  owner.page.mockImplementation(async (q) => {
+    const changes =
+      q.kind === "since"
+        ? [
+            {
+              id: "p".repeat(26),
+              rootId: address.rootId,
+              version: 150,
+              createAt: 70,
+            },
+          ]
+        : [];
+    return {
+      order: changes.map((r) => r.id),
+      changes,
+      oldest: 200,
+      updated: q.kind === "latest" ? 200 : 150,
+      limited: false,
+    };
+  });
+  sync.online(true);
+  await vi.waitFor(async () =>
+    expect(await store.checkpoint()).toMatchObject({
+      threads: { [address.rootId]: 200 },
+    }),
+  );
+  expect(owner.thread).toHaveBeenCalledWith(address, false, true);
+  expect(owner.page).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "since", since: 99 }),
+    expect.any(AbortSignal),
+  );
+  expect(owner.thread).toHaveBeenCalledWith(address, true);
+  expect(store.advance).toHaveBeenLastCalledWith(
+    channelId,
+    true,
+    { updated: 200, ids: [] },
+    { updated: 200, ids: [], threads: { [address.rootId]: 200 } },
+  );
+  lifetime.abort();
+});
+
+test("a first fresh socket after REST preparation reconciles once for its generation", async () => {
+  const { sync, owner, store, lifetime } = fixture(150);
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledTimes(1));
+  sync.freshQueue(2);
+  sync.freshQueue(2);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledTimes(2));
+  expect(
+    owner.page.mock.calls.filter(([q]) => q.kind === "since"),
+  ).toHaveLength(2);
+  lifetime.abort();
+});
+
+test("an event-triggered fill retries only after the server's two-minute delay", async () => {
+  vi.useFakeTimers();
+  const { sync, owner, address, lifetime } = fixture(150);
+  try {
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(0);
+    owner.thread.mockClear();
+    owner.thread.mockRejectedValueOnce(
+      new ResponseError(
+        new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+      ),
+    );
+    await sync.notice({
+      kind: "followedThreadsChanged",
+      change: "updated",
+      address: { channelId: address.channelId, threadId: address.rootId },
+    });
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(owner.thread).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(owner.thread).toHaveBeenCalledTimes(2);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("the foreground receives each post only from its accepted journal revision", async () => {
+  const { created, lifetime } = fixture();
+  const { accountPostReceipts, readEventReceipt } = await import(
+    "./channel-event-receipts.ts"
+  );
+  const journal = accountPostReceipts();
+  const events = ["1", "2", "3"].map(created);
+  for (const receipt of journal.track(events)) receipt.revision = "1";
+  const result = readEventReceipt(events, lifetime.signal);
+  const updated = { ...events[2], kind: "edited" as const };
+  const [newer] = journal.track([updated]);
+  newer.revision = "2";
+  journal.commit(
+    events.map((e) => ({ ...e, revision: "1" })),
+    {
+      result: { kind: "applied" },
+      changes: [],
+      refused: events.map((e) => e.postId),
+    },
+  );
+  journal.commit([{ ...updated, revision: "2" }], {
+    result: { kind: "applied" },
+    changes: [],
+    archived: [updated.postId],
+  });
+  await expect(result).resolves.toMatchObject({
+    refused: events.slice(0, 2).map((e) => e.postId),
+    archived: [updated.postId],
+  });
+  lifetime.abort();
+});
+
+test("a cold restricted channel prepares followed threads and rechecks omitted bodies", async () => {
+  const { sync, owner, store, address, lifetime } = fixture();
+  const omitted = "o".repeat(26);
+  store.members.mockImplementation(async (_channel, _root, after) =>
+    after ? [] : [omitted],
+  );
+  owner.page.mockResolvedValue({
+    order: [address.rootId],
+    changes: [],
+    updated: 200,
+    oldest: 200,
+    limited: true,
+  });
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(owner.thread).toHaveBeenCalledExactlyOnceWith(address, false, true),
+  );
+  expect(store.advance.mock.calls.at(-1)?.[3]).toEqual({
+    updated: 0,
+    incomplete: true,
+    ids: [],
+  });
+  sync.online(false);
+  sync.online(true);
+  await vi.waitFor(() => expect(owner.thread).toHaveBeenCalledTimes(2));
+  expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([
+    "latest",
+    "latest",
+  ]);
+  await vi.waitFor(() => expect(owner.verifyPost.mock.calls).toHaveLength(2));
+  lifetime.abort();
+});
+
+test("the first channel watermark includes edits to pre-upgrade windows", async () => {
+  const { sync, owner, store, lifetime, channelId } = fixture();
+  const id = "o".repeat(26);
+  store.oldestMember.mockResolvedValue(100);
+  const edited = { id, rootId: id, createAt: 100, version: 150 };
+  const head = Array.from({ length: 60 }, (_, i) => {
+    const id = String(i).padStart(26, "0");
+    return { id, rootId: id, createAt: 200 - i, version: 200 - i };
+  });
+  owner.page.mockImplementation(async (q) => {
+    const changes =
+      q.kind === "since"
+        ? [...head, edited]
+        : q.kind === "before"
+          ? [edited]
+          : head;
+    return {
+      order: changes.map((r) => r.id),
+      changes,
+      updated: Math.max(...changes.map((r) => r.version)),
+      oldest: Math.min(...changes.map((r) => r.createAt)),
+      limited: false,
+    };
+  });
+  const catalog = await owner.catalog();
+  catalog.threads.clear();
+  owner.catalog.mockResolvedValue(catalog);
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledTimes(2));
+  expect(owner.page.mock.calls[1][0]).toMatchObject({
+    kind: "since",
+    since: 99,
+  });
+  expect(store.advance.mock.calls[0][3].updated).toBe(100);
+  expect(owner.page.mock.calls.some(([q]) => q.kind === "before")).toBe(true);
+  expect(store.advance.mock.calls[1][3].updated).toBe(200);
+  expect(store.oldestMember).toHaveBeenCalledWith(channelId, true);
+  lifetime.abort();
+});
+
+test("a replacement queue takes the next sweep after a held final SQLite checkpoint", async () => {
+  const { sync, owner, store, lifetime } = fixture(100);
+  const started = pending<void>(),
+    finish = pending<boolean>();
+  store.advance.mockImplementationOnce(async () => {
+    started.resolve();
+    return finish.promise;
+  });
+  sync.online(true);
+  await started.promise;
+  await sync.notice({ kind: "reconcile" });
+  finish.resolve(true);
+  await vi.waitFor(() => expect(owner.catalog).toHaveBeenCalledTimes(2));
+  const signals = vi.mocked(owner.catalog).mock.calls as unknown as [
+    AbortSignal,
+  ][];
+  expect(signals[0][0].aborted).toBe(true);
+  expect(signals[1][0].aborted).toBe(false);
+  lifetime.abort();
+});
+
+test("a replaced queue resumes a visited unfollowed thread only after confirming its channel", async () => {
+  const { sync, owner, store, address, lifetime } = fixture(100);
+  const visit = { ...address, rootId: "v".repeat(26) };
+  const missing = {
+    ...visit,
+    channelId: "x".repeat(26),
+    rootId: "z".repeat(26),
+  };
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalled());
+  owner.cancel.mockReturnValueOnce([visit, missing]);
+  await sync.notice({ kind: "reconcile" });
+  await vi.waitFor(() =>
+    expect(owner.resumeVisit).toHaveBeenCalledExactlyOnceWith(visit),
+  );
+  lifetime.abort();
+});
+
+test("capped recovery rechecks the signed bodies outside the channel head", async () => {
+  const { sync, owner, store, channelId, lifetime } = fixture(100);
+  const id = "o".repeat(26);
+  store.members.mockImplementation(async (_c, _m, after) =>
+    after ? [] : [id],
+  );
+  owner.page.mockImplementation(async (q) => ({
+    changes: [],
+    order: [],
+    oldest: 200,
+    updated: 200,
+    limited: q.kind === "since",
+  }));
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(owner.verifyPost).toHaveBeenCalledWith(
+      channelId,
+      id,
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(store.advance.mock.calls.at(-1)?.[3]).toMatchObject({
+    updated: 100,
+    incomplete: true,
+  });
+  lifetime.abort();
+});
+
+test("a deleted event publishes its local removal while another post waits for REST", async () => {
+  const { sync, owner, store, created, channelId, lifetime } = fixture(100);
+  const begun = pending<void>(),
+    release = pending<void>();
+  owner.post.mockImplementationOnce(async () => {
+    begun.resolve();
+    await release.promise;
+    return { result: { kind: "applied" }, changes: [] };
+  });
+  const first = created("7");
+  await sync.notice({ kind: "posts", changes: [first] });
+  sync.online(true);
+  await begun.promise;
+  const deleted = {
+    channelId,
+    rootId: first.rootId,
+    postId: created("8").postId,
+    kind: "deleted" as const,
+  };
+  const removed = { kind: "remove" as const, id: deleted.postId, channelId };
+  store.queue.mockResolvedValueOnce({
+    revision: "2",
+    deletions: {
+      [channelId]: { kind: "applied", confirmed: [], changes: [removed] },
+    },
+  });
+  await sync.notice({ kind: "posts", changes: [deleted] });
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  await expect(
+    readEventReceipt([deleted], lifetime.signal),
+  ).resolves.toMatchObject({ changes: [removed] });
+  expect(owner.post).toHaveBeenCalledOnce();
+  release.resolve();
+  lifetime.abort();
+});
+
+test("connections to one account share a background slot and another account can proceed", async () => {
+  const { accountBackgroundPages } = await import("./thread-history-sync.ts");
+  const thread = accountBackgroundPages("https://chat.test", "reader");
+  const channel = accountBackgroundPages("https://chat.test", "reader");
+  const peer = accountBackgroundPages("https://chat.test", "other");
+  const started = pending<void>(),
+    release = pending<void>();
+  const signal = new AbortController().signal;
+  const filling = thread(signal, async () => {
+    started.resolve();
+    await release.promise;
+  });
+  await started.promise;
+  const page = vi.fn(async () => 42);
+  const next = channel(signal, page);
+  await expect(peer(signal, async () => 7)).resolves.toBe(7);
+  expect(page).not.toHaveBeenCalled();
+  release.resolve();
+  await filling;
+  await expect(next).resolves.toBe(42);
+});
+
+test("acknowledged journal receipts survive a transient read and receive subsequent notices", async () => {
+  vi.useFakeTimers();
+  const { sync, owner, created, lifetime, store } = fixture(100);
+  try {
+    owner.post.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    );
+    const first = created("1");
+    await sync.notice({ kind: "posts", changes: [first] });
+    const { readEventReceipt } = await import("./channel-event-receipts.ts");
+    const received = readEventReceipt([first], lifetime.signal);
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(owner.post).toHaveBeenCalledOnce();
+    const next = created("2");
+    await sync.notice({ kind: "posts", changes: [next] });
+    const following = readEventReceipt([next], lifetime.signal);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(received).resolves.toMatchObject({
+      result: { kind: "applied" },
+    });
+    await expect(following).resolves.toMatchObject({
+      result: { kind: "applied" },
+    });
+    expect(store.finish).toHaveBeenCalledTimes(2);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("visiting an unfollowed upgraded thread reconciles edits and deletions below the channel mark", async () => {
+  const { sync, owner, store, address, lifetime } = fixture(200);
+  store.oldestThreadMember.mockResolvedValue(100);
+  const old = [
+    { id: "z".repeat(26), rootId: address.rootId, version: 150, createAt: 100 },
+    {
+      id: "x".repeat(26),
+      rootId: address.rootId,
+      version: 151,
+      createAt: 90,
+      deleted: true,
+    },
+  ];
+  owner.page.mockImplementation(async (q) => {
+    if (q.kind !== "since")
+      throw Error("Expected channel delta including deletions");
+    const changes = old.filter((r) => r.version >= q.since);
+    return {
+      changes,
+      order: changes.map((r) => r.id),
+      updated: changes.at(-1)?.version ?? 0,
+      oldest: 90,
+      limited: false,
+    };
+  });
+  const visit = await sync.reconcileVisit(address, lifetime.signal);
+  expect(visit.verify).toBe(false);
+  expect(store.advance).not.toHaveBeenCalled();
+  await visit.afterFill?.();
+  expect(owner.page.mock.calls[0][0]).toMatchObject({
+    kind: "since",
+    since: 99,
+    collapsedThreads: false,
+    skipFetchThreads: true,
+  });
+  expect(store.advance.mock.calls.at(-1)?.[3]).toMatchObject({
+    updated: 200,
+    threads: { [address.rootId]: 151 },
+  });
+  expect((await sync.reconcileVisit(address, lifetime.signal)).verify).toBe(
+    false,
+  );
+  expect(owner.page.mock.calls[1][0]).toMatchObject({
+    kind: "since",
+    since: 150,
+  });
+  expect(store.oldestThreadMember).toHaveBeenCalledOnce();
+  lifetime.abort();
+});
+test("channel repairs do not wait for a held followed-thread backfill", async () => {
+  const { sync, owner, store, lifetime, address } = fixture(200);
+  const held = pending<void>();
+  owner.thread.mockImplementation(() => held.promise);
+  sync.online(true);
+  try {
+    await vi.waitFor(() => expect(store.advance).toHaveBeenCalled());
+    expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual(["since"]);
+    expect(owner.thread).toHaveBeenCalledWith(address, false, true);
+  } finally {
+    held.resolve();
+    lifetime.abort();
+  }
+});
+
+test("a stale joined channel cannot reject a live receipt in another channel", async () => {
+  const { sync, owner, store, address, channelId, created, lifetime } =
+    fixture(200);
+  const peer = "n".repeat(26);
+  owner.catalog.mockResolvedValue({
+    collapsed: true,
+    channels: new Map([
+      [channelId, address.teamId],
+      [peer, address.teamId],
+    ]),
+    threads: new Map(),
+  });
+  const started = pending<void>(),
+    release = pending<void>();
+  owner.confirmAbsent.mockResolvedValue(true);
+  owner.page.mockImplementation(async (q) => {
+    if (q.channelId === channelId) {
+      started.resolve();
+      await release.promise;
+      throw new ResponseError(new Response(null, { status: 403 }));
+    }
+    return {
+      changes: [],
+      order: [],
+      oldest: 200,
+      updated: 200,
+      limited: false,
+    };
+  });
+  sync.online(true);
+  await started.promise;
+  const event = { ...created("7"), channelId: peer };
+  await sync.notice({ kind: "posts", changes: [event] });
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  const receipt = readEventReceipt([event], lifetime.signal);
+  release.resolve();
+  await expect(receipt).resolves.toMatchObject({ result: { kind: "applied" } });
+  expect(store.forget).toHaveBeenCalledExactlyOnceWith(channelId);
+  expect(owner.confirmAbsent).toHaveBeenCalledWith(
+    address.teamId,
+    channelId,
+    expect.any(AbortSignal),
+  );
+  lifetime.abort();
+});
+test("a capped visit checks thread-only bodies omitted by the signed delta", async () => {
+  const { sync, owner, store, address, lifetime } = fixture(200);
+  const saved = "d".repeat(26);
+  store.members.mockImplementation(async (_channel, root, after) =>
+    root === address.rootId && !after ? [saved] : [],
+  );
+  owner.page.mockResolvedValue({
+    changes: [],
+    order: [],
+    oldest: 100,
+    updated: 200,
+    limited: true,
+  });
+  await expect(sync.reconcileVisit(address, lifetime.signal)).resolves.toEqual({
+    verify: true,
+  });
+  expect(owner.verifyPost).toHaveBeenCalledExactlyOnceWith(
+    address.channelId,
+    saved,
+    lifetime.signal,
+  );
+  expect(store.advance).not.toHaveBeenCalled();
+  lifetime.abort();
+});
+
+test.each([
+  [503, 1000],
+  [429, 120000],
+])(
+  "a wrapped catalog %i preserves the waiting journal through its retry deadline",
+  async (status, wait) => {
+    vi.useFakeTimers();
+    const { sync, owner, created, lifetime } = fixture(200);
+    try {
+      const { atDirectoryStep } = await import("./account-directory-error.ts");
+      const { readEventReceipt } = await import("./channel-event-receipts.ts");
+      const held = pending<void>(),
+        started = pending<void>();
+      owner.catalog.mockImplementationOnce(() =>
+        atDirectoryStep("teams", async () => {
+          started.resolve();
+          await held.promise;
+          throw new ResponseError(
+            new Response(null, { status, headers: { "Retry-After": "120" } }),
+          );
+        }),
+      );
+      sync.online(true);
+      await started.promise;
+      const event = created("7");
+      await sync.notice({ kind: "posts", changes: [event] });
+      const receipt = readEventReceipt([event], lifetime.signal);
+      held.resolve();
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(owner.catalog).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(receipt).resolves.toMatchObject({
+        result: { kind: "applied" },
+      });
+      expect(owner.catalog).toHaveBeenCalledTimes(2);
+    } finally {
+      lifetime.abort();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("a rate-limited thread delays a channel page for the same login", async () => {
+  vi.useFakeTimers();
+  try {
+    const { accountBackgroundPages } = await import("./thread-history-sync.ts");
+    const queue = accountBackgroundPages("https://chat.test", "limited");
+    const signal = new AbortController().signal;
+    const limited = new ResponseError(
+      new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+    );
+    await expect(
+      queue(signal, async () => {
+        throw limited;
+      }),
+    ).rejects.toBe(limited);
+    const read = vi.fn(async () => 42);
+    const channel = queue(signal, read);
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(read).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(channel).resolves.toBe(42);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each(["unfollow", "archive"] as const)(
+  "a held catalog cannot restore background eligibility after %s",
+  async (event) => {
+    const { sync, owner, store, address, lifetime } = fixture(100);
+    const stale = await owner.catalog();
+    const fresh = {
+      ...stale,
+      threads: new Map(stale.threads),
+      channels: new Map(stale.channels),
+    };
+    fresh.threads.clear();
+    if (event === "archive") fresh.channels.clear();
+    const held = pending<typeof stale>();
+    owner.catalog
+      .mockClear()
+      .mockImplementationOnce(() => held.promise)
+      .mockResolvedValue(fresh);
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.catalog).toHaveBeenCalledOnce());
+    await sync.notice(
+      event === "archive"
+        ? {
+            kind: "channelStateChanged",
+            archived: true,
+            channelId: address.channelId,
+          }
+        : {
+            kind: "followedThreadsChanged",
+            change: "following",
+            following: false,
+            threadId: address.rootId,
+          },
+    );
+    const predicate = owner.cancel.mock.calls[0][0];
+    expect(predicate(address, false)).toBe(true);
+    expect(predicate(address, true)).toBe(false);
+    held.resolve(stale);
+    await vi.waitFor(() => expect(store.retain).toHaveBeenCalledOnce());
+    expect(owner.catalog).toHaveBeenCalledTimes(2);
+    expect(owner.thread).not.toHaveBeenCalled();
+    lifetime.abort();
+  },
+);
+
+test("archiving a channel retires active subscription work while preserving a visit", async () => {
+  const { sync, owner, address, lifetime } = fixture(100);
+  const fill = pending<void>();
+  owner.thread.mockImplementation(() => fill.promise);
+  sync.online(true);
+  await vi.waitFor(() => expect(owner.thread).toHaveBeenCalledOnce());
+  owner.catalog.mockResolvedValue({
+    collapsed: true,
+    channels: new Map(),
+    threads: new Map(),
+  });
+  await sync.notice({
+    kind: "channelStateChanged",
+    channelId: address.channelId,
+    archived: true,
+  });
+  const [predicate] =
+    owner.cancel.mock.calls[owner.cancel.mock.calls.length - 1];
+  expect(predicate(address, false)).toBe(true);
+  expect(predicate(address, true)).toBe(false);
+  expect(predicate({ ...address, channelId: "another" }, false)).toBe(false);
+  fill.resolve();
+  await vi.waitFor(() => expect(owner.catalog).toHaveBeenCalledTimes(2));
+  expect(owner.thread).toHaveBeenCalledOnce();
+  lifetime.abort();
+});
+
+test("replacing the socket preserves a signed catalog rate limit", async () => {
+  vi.useFakeTimers();
+  const { sync, owner, lifetime } = fixture(100);
+  try {
+    owner.catalog.mockRejectedValueOnce(
+      new ResponseError(
+        new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+      ),
+    );
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await sync.notice({ kind: "reconcile" });
+    await vi.advanceTimersByTimeAsync(118999);
+    expect(owner.catalog).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(owner.catalog).toHaveBeenCalledTimes(2);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("archive interrupts a held channel head before the next page or point verification", async () => {
+  const { sync, owner, store, address, lifetime } = fixture(100);
+  const started = pending<void>(),
+    head = pending<void>();
+  const rows = Array.from({ length: 61 }, (_, i) => {
+    const id = String(i).padStart(26, "0");
+    return { id, rootId: id, createAt: 200 - i, version: 200 - i };
+  });
+  const base = {
+    order: rows.map((r) => r.id),
+    changes: rows,
+    oldest: 140,
+    updated: 200,
+    limited: true,
+  };
+  owner.page.mockImplementation(async (q) => {
+    if (q.kind === "since") return base;
+    started.resolve();
+    await head.promise;
+    return {
+      ...base,
+      order: base.order.slice(0, 60),
+      changes: rows.slice(0, 60),
+      oldest: 141,
+      limited: false,
+    };
+  });
+  sync.online(true);
+  await started.promise;
+  owner.catalog.mockResolvedValue({
+    collapsed: true,
+    channels: new Map(),
+    threads: new Map(),
+  });
+  await sync.notice({
+    kind: "channelStateChanged",
+    channelId: address.channelId,
+    archived: true,
+  });
+  head.resolve();
+  await vi.waitFor(() => expect(owner.catalog).toHaveBeenCalledTimes(2));
+  expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([
+    "since",
+    "latest",
+  ]);
+  expect(store.members).not.toHaveBeenCalled();
+  lifetime.abort();
+});
+
+test("a restart after the channel checkpoint resumes the uncommitted thread tail", async () => {
+  const { sync, owner, store, address, lifetime } = fixture(200);
+  const old = { updated: 200, ids: [], threads: { [address.rootId]: 200 } };
+  await store.advance(address.channelId, true, await store.checkpoint(), old);
+  store.advance.mockClear();
+  const reply = {
+    id: "p".repeat(26),
+    rootId: address.rootId,
+    createAt: 300,
+    version: 300,
+  };
+  owner.page.mockResolvedValue({
+    changes: [reply],
+    order: [reply.id],
+    oldest: 300,
+    updated: 300,
+    limited: false,
+  });
+  const held = pending<void>();
+  owner.thread
+    .mockResolvedValueOnce(undefined)
+    .mockImplementationOnce(() => held.promise);
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledOnce());
+  expect(await store.checkpoint()).toEqual({
+    updated: 300,
+    ids: [reply.id],
+    threads: { [address.rootId]: 200 },
+  });
+  lifetime.abort();
+  held.resolve();
+  const next = new AbortController();
+  const restarted = accountHistorySync(store, owner, next.signal);
+  owner.thread.mockClear();
+  restarted.online(true);
+  await vi.waitFor(() =>
+    expect(owner.thread).toHaveBeenCalledWith(address, true),
+  );
+  await vi.waitFor(async () =>
+    expect(await store.checkpoint()).toMatchObject({
+      threads: { [address.rootId]: 300 },
+    }),
+  );
+  next.abort();
+});
+
+test.each(["post", "head"])(
+  "archiving while the journal %s read is pending retires its head request",
+  async (step) => {
+    const { sync, owner, store, address, created, lifetime } = fixture(200);
+    const event = { ...created("7"), rootId: null };
+    const started = pending<void>(),
+      held = pending<void>();
+    let headSignal: AbortSignal | undefined;
+    if (step === "post")
+      owner.post.mockImplementationOnce(async () => {
+        started.resolve();
+        await held.promise;
+        return { result: { kind: "applied" }, changes: [] };
+      });
+    const page = owner.page.getMockImplementation();
+    if (!page) throw Error("Missing signed page fixture");
+    owner.page.mockImplementation(async (q, signal) => {
+      if (q.kind === "latest") {
+        headSignal = signal;
+        started.resolve();
+        await held.promise;
+        signal.throwIfAborted();
+      }
+      return page(q, signal);
+    });
+    await sync.notice({ kind: "posts", changes: [event] });
+    const { readEventReceipt } = await import("./channel-event-receipts.ts");
+    const receipt = readEventReceipt([event], lifetime.signal, true);
+    sync.online(true);
+    await started.promise;
+    owner.catalog.mockResolvedValue({
+      collapsed: true,
+      channels: new Map(),
+      threads: new Map(),
+    });
+    await sync.notice({
+      kind: "channelStateChanged",
+      channelId: address.channelId,
+      archived: true,
+    });
+    if (step === "head") expect(headSignal?.aborted).toBe(true);
+    held.resolve();
+    expect(await receipt).toMatchObject({ result: { kind: "applied" } });
+    expect((await receipt)?.head).toBeUndefined();
+    await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce());
+    expect(
+      owner.page.mock.calls.filter(([q]) => q.kind === "latest"),
+    ).toHaveLength(step === "head" ? 1 : 0);
+    lifetime.abort();
+  },
+);
+
+test.each([false, true])(
+  "a visit with initial refresh=%s fetches a newly discovered reply and preserves its root mark across restart",
+  async (refresh) => {
+    const { accountThreadHistorySync } = await import(
+      "./thread-history-sync.ts"
+    );
+    const { store, owner, address } = fixture(200);
+    const old = { updated: 200, ids: [], threads: { [address.rootId]: 200 } };
+    await store.advance(address.channelId, true, await store.checkpoint(), old);
+    const reply = {
+      id: "p".repeat(26),
+      rootId: address.rootId,
+      version: 300,
+      createAt: 300,
+    };
+    owner.page.mockResolvedValue({
+      changes: [reply],
+      order: [reply.id],
+      oldest: 300,
+      updated: 300,
+      limited: false,
+    });
+    function start(hold: boolean) {
+      const lifetime = new AbortController();
+      const tail = pending<void>(),
+        started = pending<void>();
+      let history: ReturnType<typeof accountHistorySync>;
+      const worker = accountThreadHistorySync(
+        lifetime.signal,
+        async () => ({
+          kind: "ready",
+          root: {
+            id: address.rootId,
+            createAt: 100,
+          } as import("./local-history.ts").LocalPost,
+          replies: [
+            {
+              id: "old",
+              createAt: 200,
+            } as import("./local-history.ts").LocalPost,
+          ],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        }),
+        async (query, signal) => {
+          expect(query.direction).toBe("down");
+          started.resolve();
+          if (hold) await tail.promise;
+          signal.throwIfAborted();
+          return { kind: "page", next: null };
+        },
+        (a, signal) => history.reconcileVisit(a, signal),
+      );
+      history = accountHistorySync(
+        store,
+        { ...owner, thread: worker.ensure, cancel: worker.cancel },
+        lifetime.signal,
+      );
+      return { worker, history, lifetime, tail, started };
+    }
+    const first = start(true);
+    const visit = first.worker.ensure(address, refresh, false, true);
+    await first.started.promise;
+    first.history.online(true);
+    await vi.waitFor(async () =>
+      expect(await store.checkpoint()).toEqual({
+        updated: 300,
+        ids: [reply.id],
+        threads: { [address.rootId]: 200 },
+      }),
+    );
+    first.lifetime.abort();
+    first.tail.resolve();
+    await expect(visit).rejects.toMatchObject({ name: "AbortError" });
+    const next = start(false);
+    next.history.online(true);
+    await next.started.promise;
+    await vi.waitFor(async () =>
+      expect(await store.checkpoint()).toMatchObject({
+        threads: { [address.rootId]: 300 },
+      }),
+    );
+    next.lifetime.abort();
+  },
+);
+
+test("a live post is projected between two exact reads of an unrelated capped channel", async () => {
+  const { sync, owner, store, channelId, address, created, lifetime } =
+    fixture(200);
+  const peer = "n".repeat(26);
+  owner.catalog.mockResolvedValue({
+    collapsed: true,
+    channels: new Map([
+      [channelId, address.teamId],
+      [peer, address.teamId],
+    ]),
+    threads: new Map(),
+  });
+  owner.page.mockImplementation(async (q) => ({
+    updated: 200,
+    oldest: 200,
+    order: [],
+    changes: [],
+    limited: q.kind === "since" && q.channelId === channelId,
+  }));
+  const ids = ["1".repeat(26), "2".repeat(26)];
+  store.members.mockImplementation(async (c, _root, after) =>
+    c === channelId && !after ? ids : [],
+  );
+  const started = pending<void>(),
+    held = pending<void>();
+  const calls: string[] = [];
+  owner.verifyPost.mockImplementation(async (_channel, id) => {
+    calls.push(id);
+    if (id === ids[0]) {
+      started.resolve();
+      await held.promise;
+    }
+  });
+  owner.post.mockImplementation(async () => {
+    calls.push("live");
+    return { result: { kind: "applied" }, changes: [] };
+  });
+  sync.online(true);
+  await started.promise;
+  await sync.notice({
+    kind: "posts",
+    changes: [{ ...created("7"), channelId: peer }],
+  });
+  held.resolve();
+  await vi.waitFor(() => expect(calls).toEqual([ids[0], "live", ids[1]]));
+  expect(store.finish).toHaveBeenCalledOnce();
+  lifetime.abort();
+});

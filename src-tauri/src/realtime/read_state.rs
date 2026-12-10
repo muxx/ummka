@@ -68,8 +68,55 @@ fn number(value: &Value) -> Result<u64, EventConnectionError> {
     rename_all_fields = "camelCase"
 )]
 pub enum FollowedThreadChange {
-    Updated,
-    Following { thread_id: String, following: bool },
+    Updated {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        address: Option<ThreadAddress>,
+    },
+    Following {
+        thread_id: String,
+        following: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadAddress {
+    thread_id: String,
+    channel_id: String,
+}
+
+fn thread_address(value: Option<&Value>) -> Result<Option<ThreadAddress>, EventConnectionError> {
+    let Some(value) = value else { return Ok(None) };
+    let encoded = value.as_str().ok_or_else(invalid)?;
+    let thread: Value = serde_json::from_str(encoded).map_err(|_| invalid())?;
+    let fields = thread.as_object().ok_or_else(invalid)?;
+    let thread_id = fields
+        .get("id")
+        .map(|v| id(v.as_str().ok_or_else(invalid)?))
+        .transpose()?;
+    let Some(post) = fields.get("post").filter(|p| !p.is_null()) else {
+        return Ok(None);
+    };
+    let post = post.as_object().ok_or_else(invalid)?;
+    let post_id = post
+        .get("id")
+        .map(|v| id(v.as_str().ok_or_else(invalid)?))
+        .transpose()?;
+    let channel_id = post
+        .get("channel_id")
+        .map(|v| id(v.as_str().ok_or_else(invalid)?))
+        .transpose()?;
+    let (Some(thread_id), Some(post_id), Some(channel_id)) = (thread_id, post_id, channel_id)
+    else {
+        return Ok(None);
+    };
+    if thread_id != post_id || post.get("root_id").is_some_and(|r| r.as_str() != Some("")) {
+        return Err(invalid());
+    }
+    Ok(Some(ThreadAddress {
+        thread_id,
+        channel_id,
+    }))
 }
 
 impl ServerEvent {
@@ -85,7 +132,9 @@ impl ServerEvent {
             return Ok(None);
         }
         Ok(Some(if self.name == "thread_updated" {
-            FollowedThreadChange::Updated
+            FollowedThreadChange::Updated {
+                address: thread_address(self.data.get("thread"))?,
+            }
         } else {
             FollowedThreadChange::Following {
                 thread_id: id(self

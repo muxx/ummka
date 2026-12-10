@@ -460,6 +460,40 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
         Ok(())
     })?;
     v3.read(|tx| {
+        let oldest_sql = crate::history::sync::OLDEST_MEMBER;
+        let oldest: Option<i64> =
+            tx.query_row(oldest_sql, params![CHANNEL, false], |r| r.get(0))?;
+        assert_eq!(oldest, Some(1));
+        // Flat-mode members cannot supply the collapsed-mode boundary.
+        // The v2 point body at time 1 remains readable in either mode.
+        assert_eq!(
+            tx.query_row(oldest_sql, params![CHANNEL, true], |r| r
+                .get::<_, Option<i64>>(0))?,
+            Some(1)
+        );
+        let steps = tx
+            .prepare(&format!("EXPLAIN QUERY PLAN {oldest_sql}"))?
+            .query_map(params![CHANNEL, false], |r| r.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(
+            steps.contains("history_window_order")
+                && steps.contains("history_body_time")
+                && !steps.contains("SCAN history_window_post"),
+            "{steps}"
+        );
+        let mut lookup = tx.prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            crate::history::posts::VISIBLE_VERSION_AT_LEAST
+        ))?;
+        let steps = lookup
+            .query_map(params![A, 100], |row| row.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(
+            steps.contains("SEARCH p USING") && !steps.contains("SCAN p"),
+            "{steps}"
+        );
         let mut plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {FIRST_UNREAD}"))?;
         let steps = plan
             .query_map(params![CHANNEL, false, 2048, ALICE], |r| {
@@ -1857,6 +1891,91 @@ fn an_exact_denial_inside_a_signed_page_preserves_the_readable_sequence() -> Res
 }
 
 #[test]
+fn the_signed_body_writer_updates_an_old_window_without_replacing_the_latest_page()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    apply(&mut store, &page(focus(A), &[(A, 10)]))?;
+    apply(&mut store, &page(WindowSource::Latest, &[(B, 200)]))?;
+    let load = store.begin_channel_load(CHANNEL)?;
+    let PostChange::Save(mut edited) = save(A, 10) else {
+        unreachable!()
+    };
+    edited.update_at = 150;
+    edited.message = "edit outside the signed head".into();
+    store.apply_channel_events(load, vec![PostChange::Save(edited)], vec![], &[])?;
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    assert_eq!(
+        store
+            .read_window_around(CHANNEL, false, A, 0, 0)?
+            .unwrap()
+            .posts[0]
+            .message,
+        "edit outside the signed head"
+    );
+    assert_eq!(
+        ids(&store.read_latest_window(CHANNEL, false, 1)?.unwrap()),
+        [B]
+    );
+    Ok(())
+}
+
+#[test]
+fn focused_reply_is_only_a_body_until_a_signed_page_confirms_its_edge() -> Result<(), HistoryError>
+{
+    use crate::history::CachedPostRead;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    apply(&mut store, &page(WindowSource::Latest, &[(A, 100)]))?;
+    let point = |id| {
+        let PostChange::Save(mut reply) = save(id, 110) else {
+            unreachable!()
+        };
+        reply.root_id = Some(A.into());
+        serde_json::from_value(json!({"channelId":CHANNEL,"userId":ALICE,"rootId":A,
+            "createAt":110,"updateAt":110,"focusedReply":reply}))
+        .unwrap()
+    };
+    let ticket = store.begin_post_observation(B.into(), Some(CHANNEL.into()))?;
+    assert!(matches!(
+        store.observe_cached_post(ticket, point(B))?,
+        CachedPostRead::Cached { changed: true, .. }
+    ));
+    let members = |store: &mut AccountHistory| {
+        store.read(|tx| {
+            tx.query_row(
+                "SELECT count(*) FROM thread_window_member WHERE post_id=?1",
+                [B],
+                |r| r.get::<_, i64>(0),
+            )
+        })
+    };
+    assert!(store.read_post(B)?.is_some());
+    assert_eq!(members(&mut store)?, 0);
+    let source = serde_json::from_value(json!({"kind":"thread","rootId":A,
+        "page":{"collapsed":true,"direction":"up","cursor":{"id":B,"createAt":110},"limit":60,"next":null}})).unwrap();
+    let mut adjacent = page(source, &[(A, 100)]);
+    adjacent.order.clear();
+    apply(&mut store, &adjacent)?;
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    assert_eq!(members(&mut store)?, 1);
+    let held = store.begin_post_observation(C.into(), Some(CHANNEL.into()))?;
+    let denied = store.begin_cached_post_observation(C.into())?;
+    store.archive_cached_post(denied)?;
+    assert!(matches!(
+        store.observe_cached_post(held, point(C))?,
+        CachedPostRead::Superseded | CachedPostRead::Unavailable
+    ));
+    assert!(store.read_post(C)?.is_none());
+    Ok(())
+}
+
+#[test]
 fn delayed_signed_point_checks_the_actual_cutoff() -> Result<(), HistoryError> {
     use crate::history::CachedPostRead;
     for (cutoff, expected) in [
@@ -2918,6 +3037,91 @@ mod thread_evidence {
             batch.changes.push(PostChange::Save(post));
         }
         batch
+    }
+
+    #[test]
+    fn a_reopened_unfollowed_thread_supplies_its_own_upgrade_baseline() -> Result<(), HistoryError>
+    {
+        use crate::history::sync::OLDEST_THREAD_MEMBER;
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[(C, 30), (B, 10)]))?;
+        drop(db);
+        AccountHistory::open(dir.path(), &owner)?.read(|tx| {
+            let since: Option<i64> =
+                tx.query_row(OLDEST_THREAD_MEMBER, params![CHANNEL, A, true], |r| {
+                    r.get(0)
+                })?;
+            assert_eq!(since, Some(5));
+            let other: Option<i64> = tx.query_row(
+                OLDEST_THREAD_MEMBER,
+                params![CHANNEL, "zzzzzzzzzzzzzzzzzzzzzzzzzz", true],
+                |r| r.get(0),
+            )?;
+            assert_eq!(other, None);
+            let plan = tx
+                .prepare(&format!("EXPLAIN QUERY PLAN {OLDEST_THREAD_MEMBER}"))?
+                .query_map(params![CHANNEL, A, true], |r| r.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .join(" ");
+            assert!(
+                plan.contains("SEARCH thread_window") && plan.contains("SEARCH history_post"),
+                "{plan}"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn capped_recovery_checks_a_reply_after_its_thread_membership_disappears()
+    -> Result<(), HistoryError> {
+        use crate::history::sync::SAVED_BODIES;
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[(C, 30), (B, 10)]))?;
+        apply(&mut db, &signed_page(&[(C, 30)]))?;
+        assert!(db.read_post(B)?.is_some());
+        db.read(|tx| {
+            assert_eq!(
+                tx.query_row(
+                    "SELECT count(*) FROM thread_window_member WHERE post_id=?1",
+                    [B],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            let ids = tx
+                .prepare(SAVED_BODIES)?
+                .query_map(params![CHANNEL, "", A], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            assert!(ids.iter().any(|id| id == B));
+            let steps = tx
+                .prepare(&format!("EXPLAIN QUERY PLAN {SAVED_BODIES}"))?
+                .query_map(params![CHANNEL, "", A], |r| r.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .join(" ");
+            assert!(
+                steps.contains("history_post_by_channel") && !steps.contains("TEMP B-TREE"),
+                "{steps}"
+            );
+            Ok(())
+        })?;
+        let denial = db.begin_channel_load(CHANNEL)?;
+        db.apply_channel_events(denial, vec![], vec![B.into()], &[])?;
+        drop(db);
+        let mut db = AccountHistory::open(dir.path(), &owner)?;
+        assert!(db.read_post(B)?.is_none());
+        assert!(
+            db.read_post_for_team(B, Some(CHANNEL), Some("dev"))?
+                .is_none()
+        );
+        let reply = read(&mut db, json!({"kind":"around","postId":B}), 10)?;
+        assert!(matches!(reply, Slice::Unavailable { .. }));
+        Ok(())
     }
 
     #[test]

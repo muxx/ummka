@@ -20,6 +20,7 @@ import {
 } from "../webview-check/macos-fullscreen.ts";
 import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
+import { accountHistoryFixture } from "./account-history.ts";
 import {
   type AndroidForeground,
   type AndroidIme,
@@ -263,6 +264,7 @@ export function webviewServers(
   let systemRequestPending = false;
   const collectionWindow = collectionWindowFixture();
   const recipientWindow = recipientWindowFixture();
+  const accountHistory = accountHistoryFixture();
   const inboxWindow = threadInboxWindowFixture(
     () => swipeAndroid !== undefined,
     async () => {
@@ -1217,6 +1219,7 @@ export function webviewServers(
       return;
     }
     if (await eventWindow.handle(req, res, url)) return;
+    if (await accountHistory.handle(req, res, url)) return;
     if (await inboxWindow(req, res, url)) return;
     const rosterChannel = "r".repeat(26);
     const rosterUser = "n".repeat(26);
@@ -2948,7 +2951,10 @@ export function webviewServers(
       { multipleBrowserTeams: true, emptyBrowserTeams },
     );
     if (account) {
-      if (account !== "workspace-command-catalog") {
+      if (
+        account !== "workspace-command-catalog" &&
+        account !== "history-followed-catalog"
+      ) {
         visits.push(
           reconnectingDesignRoles && account === "browser-action-confirmed"
             ? "design-reconnect-profile"
@@ -4571,14 +4577,25 @@ export function webviewServers(
         "system-named-channel",
         "system-reply-destination",
         "system-reply-anchor",
-        "system-neighbors-before",
-        "system-neighbors-after",
         "live-window-thread",
       ])
         assert(
           systemPostReads.has(read),
           "Missing native system-link request " + read,
         );
+      // A prepared channel head already positions the signed reply's parent.
+      // A cold anchor reads both neighboring pages before displaying the reply.
+      const beforeParent = systemPostReads.has("system-neighbors-before");
+      const afterParent = systemPostReads.has("system-neighbors-after");
+      assert.equal(
+        beforeParent,
+        afterParent,
+        "Incomplete signed parent neighborhood",
+      );
+      assert(
+        beforeParent || systemPostReads.has("system-channel-head"),
+        "Missing the signed parent channel history",
+      );
       windowEvents.verify(platform);
       postAcknowledgements.verify();
       storedAcknowledgements.verify();
@@ -5431,6 +5448,54 @@ export function webviewServers(
         expected.push(
           ...Array<string>(thumbs).fill("composer-paste-thumbnail"),
         );
+      }
+      // Each live account may prepare its joined channels while the fixture
+      // switches windows, resumes Android or replaces its socket. Those signed
+      // reads share endpoints with foreground navigation. Keep every expected
+      // foreground read, and check the shape of the additional catalog sweeps.
+      const extraReads = (name: string) =>
+        count(visits, name) - count(expected, name);
+      const accountRoster = [
+        "users/me/teams",
+        "users/me/teams/members",
+        "users/me/preferences",
+      ].map((path) => `browser-entry-${path}`);
+      const checkSweep = (names: string[]) => {
+        const extras = names.map(extraReads);
+        assert(
+          Math.min(...extras) >= 0,
+          `Missing signed catalog request in ${names}`,
+        );
+        assert(
+          Math.max(...extras) - Math.min(...extras) <= 1,
+          `Unpaired signed catalog requests ${names}: ${extras}`,
+        );
+      };
+      const peerChannels = `browser-entry-users/me/teams/${"b".repeat(26)}/channels`;
+      const peerCatalog = [
+        peerChannels,
+        `${peerChannels}/members`,
+        `${peerChannels}/categories`,
+      ];
+      const primaryCatalog = [
+        "live-channels",
+        "live-members",
+        "live-categories",
+      ];
+      for (const group of [accountRoster, peerCatalog, primaryCatalog])
+        checkSweep(group);
+      const sharedReads = [
+        ...accountRoster,
+        ...peerCatalog,
+        ...primaryCatalog,
+        "empty-room-posts",
+        "account-channel-delta",
+        ...["c", "d", "s"].map((id) => `live-posts-${id.repeat(26)}`),
+      ];
+      for (const name of sharedReads) {
+        const extra = extraReads(name);
+        assert(extra >= 0, `Missing required signed request: ${name}`);
+        expected.push(...Array<string>(extra).fill(name));
       }
       assert.deepEqual(visits.sort(), expected.sort());
       console.log(

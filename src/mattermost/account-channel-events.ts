@@ -85,7 +85,11 @@ export type ChannelEventNotice =
       rootId: string | null;
       ageMs: number;
     }
-  | { kind: "followedThreadsChanged"; change: "updated" }
+  | {
+      kind: "followedThreadsChanged";
+      change: "updated";
+      address?: { threadId: string; channelId: string };
+    }
   | {
       kind: "followedThreadsChanged";
       change: "following";
@@ -181,6 +185,7 @@ type Packet =
         | { kind: "policyChanged"; freshQueue?: boolean };
       policyGeneration?: number;
     };
+type HistoryObserver = { online: (ready: boolean) => void; notice: Apply };
 type ActivityMode = "channelVisits" | "workspace";
 
 type Apply = (
@@ -208,6 +213,7 @@ async function observe(
   onReader?: (active: boolean) => void,
   postedAck?: boolean,
   liveActivity?: ActivityMode,
+  history?: HistoryObserver,
 ) {
   if (signal.aborted) return;
   let active = available();
@@ -254,6 +260,7 @@ async function observe(
     const next = available();
     if (active === next || closed) return;
     active = next;
+    history?.online(next);
     activityScope.abort();
     activityScope = new AbortController();
     current?.attempt.abort();
@@ -266,6 +273,7 @@ async function observe(
   }
 
   let applying = Promise.resolve();
+  let projecting = Promise.resolve();
   let observerStart = 0;
   function receive(packet: Packet) {
     if (packet.kind === "cancel") {
@@ -354,11 +362,29 @@ async function observe(
       try {
         if (signal.aborted || attempt.signal.aborted) return;
         await withAbortSignals([signal, attempt.signal], async (delivery) => {
+          await history?.notice(notice, delivery);
+          if (delivery.aborted) return;
           const receiptId =
             notice.kind === "ownPostReminderReceipt"
               ? notice.receiptId
               : undefined;
           if (
+            history &&
+            liveActivity === "workspace" &&
+            notice.kind === "posts"
+          ) {
+            // The journal now owns recovery. Preserve projection order without
+            // holding the native cursor on a foreground REST read.
+            const active = activityScope.signal;
+            projecting = projecting
+              .then(async () => {
+                if (!active.aborted)
+                  await apply({ ...notice, activityDelivered: true }, active);
+              })
+              .catch((error) => {
+                if (!active.aborted) fail(error);
+              });
+          } else if (
             !(
               liveActivity === "workspace" &&
               notice.kind === "followedThreadsChanged"
@@ -408,6 +434,7 @@ async function observe(
     window.addEventListener("offline", availabilityChanged);
     window.addEventListener("online", availabilityChanged);
     availabilityChanged();
+    history?.online(active);
     // The Rust observer starts after this call. Using the sending side of the
     // boundary conservatively includes the initial IPC transit in the age.
     observerStart = performance.now();
@@ -424,6 +451,7 @@ async function observe(
       document.removeEventListener("visibilitychange", availabilityChanged);
     window.removeEventListener("offline", availabilityChanged);
     window.removeEventListener("online", availabilityChanged);
+    history?.online(false);
     await close();
   }
 }
@@ -443,6 +471,7 @@ export function accountChannelEvents(rid: number) {
     onReader?: (active: boolean) => void,
     postedAck?: boolean,
     liveActivity?: ActivityMode,
+    history?: HistoryObserver,
   ): Promise<void> {
     if (signal.aborted) return Promise.resolve();
     const previous = current;
@@ -472,6 +501,7 @@ export function accountChannelEvents(rid: number) {
         onReader,
         postedAck,
         liveActivity,
+        history,
       );
     })().finally(() => {
       if (current?.done === done) current = undefined;

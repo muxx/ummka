@@ -134,7 +134,11 @@ export function threadInboxWindowFixture(
       assert(!isAndroid());
       assert.equal(req.headers.authorization, undefined);
       assert(!visits.includes("mark"));
-      assert(visits.includes("before") && visits.includes("after"));
+      assert(
+        visits.includes("sync-thread-page") ||
+          (visits.includes("before") && visits.includes("after")),
+        "The unread replies must come from a signed thread window",
+      );
       visits.push("hidden");
       res.writeHead(204).end();
     } else if (path === "system/ping" && query.step === "inbox-back") {
@@ -151,8 +155,6 @@ export function threadInboxWindowFixture(
         "unread",
         "destination",
         "anchor",
-        "before",
-        "after",
       ])
         assert.equal(visits.filter((v) => v === key).length, 1, key);
       const restored =
@@ -192,7 +194,7 @@ export function threadInboxWindowFixture(
           visits.filter((v) => v === "totals").length,
           isAndroid() ? 4 : 6,
         );
-        assert.equal(visits.filter((v) => v === "followed").length, 2);
+        assert(visits.filter((v) => v === "followed").length >= 2);
       }
       assert(
         visits.indexOf("unfollow") < visits.indexOf("follow") && following,
@@ -531,6 +533,10 @@ export function threadInboxWindowFixture(
       following = method === "PUT";
       send({ status: "OK" }, following ? "follow" : "unfollow", method);
     } else if (path === `posts/${root}/info`) {
+      if (opening) {
+        opening.arrive();
+        await opening.released;
+      }
       send(
         {
           channel_id: channel,
@@ -546,6 +552,40 @@ export function threadInboxWindowFixture(
       );
     } else if (path === `posts/${root}`) {
       send(original, "anchor");
+    } else if (
+      path === `posts/${root}/thread` &&
+      (query.fromPost || !query.fromCreateAt)
+    ) {
+      const rootPost = { ...original, is_following: following };
+      const all = [old, own, fresh];
+      const up = query.direction === "up";
+      assert.equal(query.perPage, "60");
+      if (query.fromPost)
+        assert.ok(
+          all.some(
+            (row) =>
+              row.id === query.fromPost &&
+              row.create_at === Number(query.fromCreateAt),
+          ),
+        );
+      const candidates = all.filter(
+        (row) =>
+          !query.fromCreateAt ||
+          (up
+            ? row.create_at < Number(query.fromCreateAt)
+            : row.create_at > Number(query.fromCreateAt)),
+      );
+      if (up) candidates.reverse();
+      const page = [rootPost, ...candidates.slice(0, 60)];
+      send(
+        {
+          order: page.map((row) => row.id),
+          posts: Object.fromEntries(page.map((row) => [row.id, row])),
+          first_inaccessible_post_time: 0,
+          has_next: candidates.length > 60,
+        },
+        "sync-thread-page",
+      );
     } else if (path === `posts/${root}/thread`) {
       const up = query.direction === "up";
       assert.deepEqual(query, {
@@ -554,10 +594,6 @@ export function threadInboxWindowFixture(
         perPage: "60",
         collapsedThreads: "true",
       });
-      if (!up && opening) {
-        opening.arrive();
-        await opening.released;
-      }
       const rows = up ? [old] : [own, fresh],
         posts = Object.fromEntries(
           [{ ...original, is_following: following }, ...rows].map((p) => [

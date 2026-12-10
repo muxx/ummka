@@ -33,8 +33,8 @@ export function threadRevisitFixture(
     );
     return { root, replies };
   });
-  let active = false,
-    blocked = false,
+  let phase: "before" | "active" | "finished" = "before";
+  let blocked = false,
     held = 0;
   let release: (() => void) | undefined;
   let barrier = Promise.resolve(),
@@ -48,7 +48,7 @@ export function threadRevisitFixture(
   ) => {
     if (path === "system/ping" && query.step?.startsWith("revisit-")) {
       assert.equal(req.headers.authorization, undefined);
-      if (query.step === "revisit-start") active = true;
+      if (query.step === "revisit-start") phase = "active";
       else if (query.step === "revisit-hold") {
         blocked = true;
         arrival = new Promise<void>((resolve) => {
@@ -63,17 +63,25 @@ export function threadRevisitFixture(
         assert(held > 0, "The warm visit must race a real held HTTP read");
         blocked = false;
         release?.();
-      } else if (query.step === "revisit-end") active = false;
+      } else if (query.step === "revisit-end") phase = "finished";
       else throw Error("Unknown thread revisit step");
       res.writeHead(204).end();
       return true;
     }
-    if (!active) return false;
     const discussion = discussions.find(
       (d) =>
         path.startsWith("posts/" + d.root.id) ||
         path.endsWith("/threads/" + d.root.id),
     );
+    // Already visited roots remain available to the account's signed fill after
+    // the foreground revisit scenario returns to the preceding inbox.
+    if (
+      phase !== "active" &&
+      (phase !== "finished" ||
+        !discussion ||
+        path !== `posts/${discussion.root.id}/thread`)
+    )
+      return false;
     if (!discussion && path !== `users/me/teams/${team}/threads`) return false;
     assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
     assert.equal(req.method, "GET");

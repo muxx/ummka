@@ -143,6 +143,7 @@
     "allow-check-thread-previews",
     "allow-read-channel-window",
     "allow-read-thread-window",
+    "allow-history-sync",
     "allow-begin-cached-post-observation",
     "allow-finish-cached-post-observation",
     "allow-discard-channel-history",

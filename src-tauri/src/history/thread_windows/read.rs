@@ -27,6 +27,7 @@ pub(crate) struct Query {
 )]
 enum Position {
     Latest,
+    OldestInLatest,
     Around { post_id: String },
     Unread { last_viewed_at: i64 },
     Before { cursor: Cursor },
@@ -175,7 +176,7 @@ impl Query {
                     !is_mattermost_id(&cursor.id) || cursor.create_at <= 0
                 }
                 Position::Unread { last_viewed_at } => *last_viewed_at < 0,
-                Position::Latest => false,
+                Position::Latest | Position::OldestInLatest => false,
             }
         {
             return Err(HistoryError::InvalidPost);
@@ -271,7 +272,7 @@ impl Query {
                 .optional()
         };
         let selected = match &self.position {
-            Position::Latest => latest()?,
+            Position::Latest | Position::OldestInLatest => latest()?,
             Position::Around { post_id } if post_id == root => latest()?,
             Position::Around { post_id } => member(post_id)?,
             Position::Before { cursor } | Position::After { cursor } => member(&cursor.id)?,
@@ -320,6 +321,7 @@ impl Query {
                 }
                 cursor.clone()
             }
+            Position::OldestInLatest => Cursor::first(),
             _ => Cursor::last(),
         };
         let limit = usize::from(self.limit);
