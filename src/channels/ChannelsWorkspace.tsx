@@ -6429,6 +6429,7 @@ export function ChannelsWorkspace({
                   <ThreadPane
                     key={JSON.stringify([
                       connection.rid,
+                      selection ? "inbox" : "channel",
                       panePost.channelId,
                       panePost.id,
                       position?.system ? position.request.requestId : null,

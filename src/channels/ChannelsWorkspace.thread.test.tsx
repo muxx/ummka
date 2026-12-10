@@ -21038,6 +21038,48 @@ test("thread navigation keeps the previous conversation until the latest selecti
   ).toHaveLength(2);
 });
 
+test("returning to the same root from its channel consumes the staged Threads window once", async () => {
+  const account = mount(true, true);
+  const post = { ...root, rootId: null, messageSource: null };
+  const saved = (message: string) => ({
+    kind: "ready" as const,
+    root: post,
+    replies: [{ ...reply, messageSource: null, message }],
+    up: { kind: "end" as const },
+    down: { kind: "end" as const },
+  });
+  const slowServer = deferred<never>();
+  account.readPostDestination.mockReturnValue(slowServer.promise);
+  account.readThreadPage.mockReturnValue(slowServer.promise);
+  account.readFollowedThreads.mockResolvedValue({
+    items: [{ ...inboxItem(post), unreadReplies: 0 }],
+    nextBefore: null,
+  });
+  account.readThreadWindow.mockResolvedValue(saved("First saved reply"));
+  const threads = () => screen.getByRole("button", { name: /^Threads/ });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Original question/ }),
+  );
+  await screen.findByText("First saved reply");
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  await screen.findByText("First saved reply");
+  const staged = deferred<ReturnType<typeof saved>>();
+  account.readThreadWindow.mockClear();
+  account.readThreadWindow
+    .mockReturnValueOnce(staged.promise)
+    .mockReturnValue(slowServer.promise);
+  fireEvent.click(threads());
+  expect(screen.getByText("First saved reply")).toBeTruthy();
+  await act(async () => staged.resolve(saved("Updated saved reply")));
+  expect(threads().getAttribute("aria-current")).toBe("page");
+  expect(account.readThreadWindow).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Updated saved reply")).toBeTruthy();
+});
+
 test("returning to Threads presents the destination before recovering a saved root denial", async () => {
   const account = mount(true);
   const post = unreadInbox(account);
