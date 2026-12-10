@@ -105,7 +105,8 @@ export function TeamProfileDialog({
   const [unavailable, setUnavailable] = useState(false);
   const [iconWorking, setIconWorking] = useState(false);
   const locked = !allowed || unavailable;
-  const blocked = locked || !online || working !== null || iconWorking;
+  const profileBlocked = locked || !online || working !== null;
+  const blocked = profileBlocked || iconWorking;
   const status = locked
     ? text.unavailable
     : working
@@ -140,7 +141,7 @@ export function TeamProfileDialog({
     const body = fields.current;
     if (!body || working) return;
     const input =
-      issue && !blocked
+      issue && !profileBlocked
         ? issue.field === "displayName"
           ? titleInput.current
           : descriptionInput.current
@@ -176,7 +177,7 @@ export function TeamProfileDialog({
     resize.observe(body);
     if (target) resize.observe(target);
     return () => resize.disconnect();
-  }, [blocked, issue, status, working]);
+  }, [issue, profileBlocked, status, working]);
 
   function finish() {
     dialog.current?.close();

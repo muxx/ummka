@@ -153,6 +153,53 @@ test.skipIf(!hasDocumentPicker)(
   },
 );
 
+test.skipIf(!hasDocumentPicker)(
+  "keeps the icon result in view if a profile error is still present in a short dialog",
+  async () => {
+    const icon = {
+      lifetime: new AbortController().signal,
+      imageSources: { peek: vi.fn(), acquire: vi.fn() },
+      readTeamIconVersion: vi.fn<WorkspaceConnection["readTeamIconVersion"]>(),
+      chooseTeamIcon: vi
+        .fn<WorkspaceConnection["chooseTeamIcon"]>()
+        .mockResolvedValue({ kind: "unconfirmed" }),
+      removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
+    };
+    const { account, open } = show(icon);
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    const save = await dialog.findByRole("button", { name: "Save" });
+    const description = dialog.getByRole("textbox", { name: "Description" });
+    const fields = description.closest<HTMLElement>(".create-channel-fields");
+    if (!fields) throw new Error("Missing team profile scroll area");
+    fields.getBoundingClientRect = () => new DOMRect(0, 0, 500, 130);
+    description.getBoundingClientRect = () =>
+      new DOMRect(0, 200 - fields.scrollTop, 400, 80);
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    bounds.mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("create-channel-hint")
+        ? new DOMRect(0, 284 - fields.scrollTop, 400, 18)
+        : new DOMRect();
+    });
+    try {
+      fireEvent.change(description, { target: { value: "é".repeat(128) } });
+      fireEvent.click(save);
+      expect(fields.scrollTop).toBeGreaterThan(0);
+      fields.scrollTop = 0;
+      const choose = dialog.getByRole("button", { name: "Choose image" });
+      choose.focus({ preventScroll: true });
+      fireEvent.click(choose);
+      const check = await dialog.findByRole("button", { name: "Check" });
+      expect(document.activeElement).toBe(check);
+      expect(fields.scrollTop).toBe(0);
+      expect(description.getAttribute("aria-invalid")).toBe("true");
+      expect(account.patchTeamProfile).not.toHaveBeenCalled();
+    } finally {
+      bounds.mockRestore();
+    }
+  },
+);
+
 test("a held key cannot repeat a refused icon removal", async () => {
   const image = { url: "blob:team-icon", result: async () => null };
   const icon = {
