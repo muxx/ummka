@@ -252,22 +252,28 @@ test.each(["succeeded", "refused", "rejected"] as const)(
     account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
     const dialog = open();
     const save = await dialog.findByRole("button", { name: "Save" });
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
     const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
       name: "Description",
-    });
-    fireEvent.change(dialog.getByRole("textbox", { name: "Team name" }), {
-      target: { value: "Snow" },
     });
     fireEvent.change(description, { target: { value: "My draft" } });
     fireEvent.click(save);
     fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
     if (firstRefresh !== "succeeded") {
-      await dialog.findByText("Couldn’t update the team menu. Check again.");
+      await dialog.findByText("Couldn’t update the team menu. Try again.");
+      expect(name.value).toBe("Snow");
+      expect(description.value).toBe("My draft");
+      expect(
+        dialog.getByText("The server value is “Updated elsewhere”."),
+      ).toBeTruthy();
       expect(description.readOnly).toBe(true);
-      fireEvent.click(dialog.getByRole("button", { name: "Check" }));
+      fireEvent.click(dialog.getByRole("button", { name: "Refresh" }));
     }
     await dialog.findByText("The server value is “Updated elsewhere”.");
     expect(refresh).toHaveBeenCalledTimes(firstRefresh === "succeeded" ? 1 : 2);
+    expect(account.readTeamProfile).toHaveBeenCalledTimes(2);
     expect(description.value).toBe("My draft");
     fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(document.activeElement).toBe(opener);
@@ -275,7 +281,7 @@ test.each(["succeeded", "refused", "rejected"] as const)(
   },
 );
 
-test("does not resend a confirmed name after a failed catalog refresh and a newer rename", async () => {
+test("saves only the remaining draft after a refresh-only retry", async () => {
   const { account, open, refresh } = show();
   account.readTeamProfile
     .mockResolvedValueOnce(original)
@@ -306,11 +312,12 @@ test("does not resend a confirmed name after a failed catalog refresh and a newe
   fireEvent.change(description, { target: { value: "My draft" } });
   fireEvent.click(save);
   fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
-  await dialog.findByText("Couldn’t update the team menu. Check again.");
-  fireEvent.click(dialog.getByRole("button", { name: "Check" }));
+  await dialog.findByText("Couldn’t update the team menu. Try again.");
+  fireEvent.click(dialog.getByRole("button", { name: "Refresh" }));
   const saveDescription = await dialog.findByRole("button", { name: "Save" });
-  expect(name.value).toBe("Spring");
+  expect(name.value).toBe("Snow");
   expect(description.value).toBe("My draft");
+  expect(account.readTeamProfile).toHaveBeenCalledTimes(2);
   fireEvent.click(saveDescription);
   expect(account.patchTeamProfile).toHaveBeenNthCalledWith(
     2,

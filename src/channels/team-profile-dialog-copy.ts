@@ -18,7 +18,7 @@ export const teamProfileDialogCopy = {
     refused: "Mattermost refused the change.",
     unconfirmed: "Couldn’t confirm the save. Your changes may have been saved.",
     refreshFailed: "Settings were saved. The team menu could not be refreshed.",
-    checkRefreshFailed: "Couldn’t update the team menu. Check again.",
+    checkRefreshFailed: "Couldn’t update the team menu. Try again.",
     different:
       "The server returned different values. Your draft is still here.",
     current: (value: string) =>
@@ -46,7 +46,7 @@ export const teamProfileDialogCopy = {
     unconfirmed:
       "Не удалось подтвердить сохранение. Изменения могли сохраниться.",
     refreshFailed: "Настройки сохранены. Не удалось обновить меню команды.",
-    checkRefreshFailed: "Не удалось обновить меню команды. Проверьте ещё раз.",
+    checkRefreshFailed: "Не удалось обновить меню команды. Попробуйте ещё раз.",
     different: "Сервер вернул другие значения. Черновик остался в форме.",
     current: (value: string) =>
       value

@@ -32,7 +32,7 @@ type Field = keyof Profile;
 type Editor = { initial: Profile; draft: Profile; conflict?: TeamProfilePatch };
 type Pending =
   | { kind: "verify"; patch: TeamProfilePatch }
-  | { kind: "refresh" };
+  | { kind: "refresh"; resumeEditing?: true };
 
 function revealInForm(body: HTMLElement, target: HTMLElement, start = target) {
   const viewport = body.getBoundingClientRect();
@@ -261,10 +261,17 @@ export function TeamProfileDialog({
     if (await refreshMenu(signal)) finish();
   }
 
+  function resumeEditing() {
+    setPending(undefined);
+    setMessage(text.different);
+  }
+
   function verify(check: Pending) {
     return run("checking", async (signal) => {
       if (check.kind === "refresh") {
-        if (await refreshMenu(signal)) finish();
+        if (!(await refreshMenu(signal))) return;
+        if (check.resumeEditing) resumeEditing();
+        else finish();
         return;
       }
       const current = await readProfile(signal);
@@ -279,18 +286,17 @@ export function TeamProfileDialog({
         }
       }
       if (!Object.keys(remaining).length) return publish(signal, current);
-      if (current.displayName !== menuName) {
-        setPending({ kind: "verify", patch: remaining });
-        setMessage(text.checkRefreshFailed);
-        if (!(await refreshMenu(signal))) return;
-      }
       setEditor({
         initial: current,
         draft: { ...current, ...remaining },
         conflict,
       });
-      setPending(undefined);
-      setMessage(text.different);
+      if (current.displayName !== menuName) {
+        setPending({ kind: "refresh", resumeEditing: true });
+        setMessage(text.checkRefreshFailed);
+        if (!(await refreshMenu(signal))) return;
+      }
+      resumeEditing();
     });
   }
 
