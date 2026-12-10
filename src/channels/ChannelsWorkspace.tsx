@@ -4631,6 +4631,7 @@ export function ChannelsWorkspace({
     sessionIssue,
   });
   const ownPublished = useOwnPublishedPost({
+    claimSource: claimVisibleSource,
     route: presentationScope,
     connection,
     userId,

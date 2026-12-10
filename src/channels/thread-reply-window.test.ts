@@ -105,7 +105,7 @@ test.each([false, true])(
       true,
     );
     let checks = 0;
-    const readThreadPage = vi.fn(async () => {
+    const readThreadPage = vi.fn<ThreadAccount["readThreadPage"]>(async () => {
       checks++;
       return checks <= (stallAgain ? 2 : 1)
         ? { ...page([]), stored: seed }
@@ -120,6 +120,10 @@ test.each([false, true])(
     );
     await reader.open();
     expect(checks).toBe(2);
+    expect(readThreadPage.mock.calls.map((call) => call[2])).toEqual([
+      true,
+      true,
+    ]);
     if (stallAgain) {
       expect(reader.getSnapshot().down.status).toBe("error");
       expect(reader.pendingTailCursor()).toBe(prior.id);

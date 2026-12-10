@@ -21039,13 +21039,14 @@ test("thread navigation keeps the previous conversation until the latest selecti
 
 test.each([
   "discussion",
+  "inline edit",
   "search button",
   "search shortcut",
   "channel info",
 ] as const)(
   "a newer %s supersedes a staged return to Threads",
   async (entry) => {
-    const account = mount(true);
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
     const inboxPost = unreadInbox(account);
     fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
     fireEvent.click(
@@ -21066,7 +21067,13 @@ test.each([
       return read(q);
     });
     fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
-    if (entry === "discussion") fireEvent.click(open);
+    if (entry === "inline edit") {
+      const field = screen.getByRole("textbox", { name: /Message.*General/i });
+      field.focus();
+      fireEvent.keyDown(field, { key: "ArrowUp" });
+      const edit = await screen.findByRole("textbox", { name: "Edit message" });
+      fireEvent.change(edit, { target: { value: "Keep my edit" } });
+    } else if (entry === "discussion") fireEvent.click(open);
     else if (entry === "channel info")
       fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
     else if (entry === "search button")
@@ -21090,6 +21097,13 @@ test.each([
           })
         : null;
     await act(async () => held.resolve());
+    if (entry === "inline edit") {
+      const edit = screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Edit message",
+      });
+      expect(edit.value).toBe("Keep my edit");
+      expect(document.activeElement).toBe(edit);
+    }
     if (details) expect(details.isConnected).toBe(true);
     if (entry.startsWith("search")) {
       const query = screen.getByRole("combobox", { name: "Search messages" });

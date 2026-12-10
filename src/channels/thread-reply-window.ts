@@ -829,7 +829,7 @@ export function openThreadReplyWindow(
         signal,
         kind === "initial" && openingAtUnread && retained
           ? "openingUnread"
-          : quietly,
+          : quietly || Boolean(savedEdge?.pendingTail),
       );
       if (signal.aborted) return;
       const visible = await prepareVisiblePage(
