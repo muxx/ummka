@@ -231,18 +231,27 @@ export type ImageSources = Omit<
   "retireEmoji"
 >;
 
-export async function prepareProfileImage(
+export function prepareProfileImage(
   sources: ImageSources,
   identity: { id: string; lastPictureUpdate: number },
+  signal: AbortSignal,
+) {
+  return prepareAccountImage(
+    sources,
+    { kind: "profile", id: identity.id, version: identity.lastPictureUpdate },
+    signal,
+  );
+}
+
+export async function prepareAccountImage(
+  sources: ImageSources,
+  target: Extract<ImageTarget, { kind: "profile" | "team" }>,
   signal: AbortSignal,
 ) {
   const owner = new AbortController();
   const active = AbortSignal.any([owner.signal, signal]);
   try {
-    const source = await sources.acquire(
-      { kind: "profile", id: identity.id, version: identity.lastPictureUpdate },
-      active,
-    );
+    const source = await sources.acquire(target, active);
     active.throwIfAborted();
     const image = new Image();
     image.src = source.url;
@@ -255,7 +264,9 @@ export async function prepareProfileImage(
       if (result && result.status >= 400 && result.status <= 599)
         throw new ResponseError(
           new Response(null, { status: result.status }),
-          "Profile image unavailable",
+          target.kind === "team"
+            ? "Team image unavailable"
+            : "Profile image unavailable",
         );
       throw error;
     }

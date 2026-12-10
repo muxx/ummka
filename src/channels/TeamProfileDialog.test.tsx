@@ -63,7 +63,7 @@ test.skipIf(!hasDocumentPicker)(
       imageSources: { peek: vi.fn(), acquire: vi.fn() },
       readTeamIconVersion: vi
         .fn<WorkspaceConnection["readTeamIconVersion"]>()
-        .mockResolvedValue(1577934245000),
+        .mockResolvedValue(0),
       chooseTeamIcon: vi
         .fn<WorkspaceConnection["chooseTeamIcon"]>()
         .mockResolvedValue({ kind: "unconfirmed" }),
@@ -86,7 +86,7 @@ test.skipIf(!hasDocumentPicker)(
     expect(name.value).toBe("Snow");
     expect(refresh).not.toHaveBeenCalled();
     fireEvent.click(check);
-    await region.findByText("Showing the current team icon.");
+    await region.findByText("This team has no icon.");
     expect(name.value).toBe("Snow");
     expect(icon.chooseTeamIcon).toHaveBeenCalledExactlyOnceWith(
       teamId,
@@ -102,6 +102,68 @@ test.skipIf(!hasDocumentPicker)(
 );
 
 test.skipIf(!hasDocumentPicker)(
+  "keeps Check available until the current icon image loads",
+  async () => {
+    const version = 1577934245000;
+    const decode = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("Image response failed"))
+      .mockResolvedValueOnce(undefined);
+    vi.stubGlobal(
+      "Image",
+      class {
+        decode = decode;
+      },
+    );
+    const image = {
+      url: "blob:team-icon",
+      result: vi.fn().mockResolvedValue(null),
+    };
+    const icon = {
+      lifetime: new AbortController().signal,
+      imageSources: {
+        peek: vi.fn(),
+        acquire: vi.fn().mockResolvedValue(image),
+      },
+      readTeamIconVersion: vi
+        .fn<WorkspaceConnection["readTeamIconVersion"]>()
+        .mockResolvedValue(version),
+      chooseTeamIcon: vi
+        .fn<WorkspaceConnection["chooseTeamIcon"]>()
+        .mockResolvedValue({ kind: "unconfirmed" }),
+      removeTeamIcon: vi.fn<WorkspaceConnection["removeTeamIcon"]>(),
+    };
+    try {
+      const { account, open, refresh } = show(icon);
+      account.readTeamProfile.mockResolvedValue(original);
+      const dialog = open();
+      await dialog.findByRole("button", { name: "Save" });
+      fireEvent.click(dialog.getByRole("button", { name: "Choose image" }));
+      const check = await dialog.findByRole("button", { name: "Check" });
+      fireEvent.click(check);
+      await dialog.findByText(
+        "Couldn’t load the current team icon. Select Check to try again.",
+      );
+      expect(check.getAttribute("aria-disabled")).toBe("false");
+      expect(refresh).not.toHaveBeenCalled();
+
+      fireEvent.click(check);
+      await dialog.findByText("Showing the current team icon.");
+      expect(icon.chooseTeamIcon).toHaveBeenCalledOnce();
+      expect(icon.readTeamIconVersion).toHaveBeenCalledTimes(2);
+      expect(icon.imageSources.acquire).toHaveBeenNthCalledWith(
+        2,
+        { kind: "team", id: teamId, version },
+        expect.any(AbortSignal),
+      );
+      expect(refresh).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+test.skipIf(!hasDocumentPicker)(
   "keeps the active description and restores the pending icon check after closing settings",
   async () => {
     let finishUpload!: (result: { kind: "unconfirmed" }) => void;
@@ -110,7 +172,7 @@ test.skipIf(!hasDocumentPicker)(
       imageSources: { peek: vi.fn(), acquire: vi.fn() },
       readTeamIconVersion: vi
         .fn<WorkspaceConnection["readTeamIconVersion"]>()
-        .mockResolvedValue(1577934245000),
+        .mockResolvedValue(0),
       chooseTeamIcon: vi
         .fn<WorkspaceConnection["chooseTeamIcon"]>()
         .mockReturnValue(
@@ -142,7 +204,7 @@ test.skipIf(!hasDocumentPicker)(
     const check = await reopened.findByRole("button", { name: "Check" });
     expect(refresh).not.toHaveBeenCalled();
     fireEvent.click(check);
-    await reopened.findByText("Showing the current team icon.");
+    await reopened.findByText("This team has no icon.");
     expect(icon.chooseTeamIcon).toHaveBeenCalledOnce();
     expect(icon.readTeamIconVersion).toHaveBeenCalledOnce();
     expect(refresh).toHaveBeenCalledOnce();

@@ -3,6 +3,7 @@ import { hasDocumentPicker } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import { prepareAccountImage } from "../mattermost/account-image-sources.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { teamIconEditorCopy } from "./team-icon-editor-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -65,6 +66,7 @@ export function TeamIconEditor({
   const text = teamIconEditorCopy[language];
   const heading = useId();
   const currentAction = useRef<AbortController | null>(null);
+  const releaseImage = useRef<() => void>(undefined);
   const primary = useRef<HTMLButtonElement>(null);
   const remove = useRef<HTMLButtonElement>(null);
   const [working, setWorking] = useState<Action | "checking">();
@@ -74,22 +76,45 @@ export function TeamIconEditor({
   const [status, setStatus] = useState("");
   const disabled = !online || blocked || working !== undefined;
 
-  useEffect(() => () => currentAction.current?.abort(), []);
+  useEffect(
+    () => () => {
+      currentAction.current?.abort();
+      releaseImage.current?.();
+    },
+    [],
+  );
 
   async function check(verification: Verification, signal: AbortSignal) {
+    setStatus("");
+    let prepared: Awaited<ReturnType<typeof prepareAccountImage>> | undefined;
     try {
       const latest = await account.readTeamIconVersion(teamId, signal);
       signal.throwIfAborted();
-      if (latest === null || !(await refresh(signal))) return;
+      if (latest === null) return;
+      if (latest > 0) {
+        prepared = await prepareAccountImage(
+          account.imageSources,
+          { kind: "team", id: teamId, version: latest },
+          signal,
+        ).catch((error: unknown) => {
+          if (!signal.aborted) setStatus(text.imageUnavailable);
+          throw error;
+        });
+      }
+      if (!(await refresh(signal))) return;
       signal.throwIfAborted();
+      // Keep the decoded URL alive while the editor and menu acquire it.
+      releaseImage.current?.();
+      releaseImage.current = prepared?.release;
+      prepared = undefined;
       rememberVerification(account.lifetime, teamId);
       setPending(undefined);
       setStatus(
-        latest === 0 && verification.action === "removal"
-          ? text.removed
-          : latest > 0 &&
-              verification.applied &&
-              verification.action === "upload"
+        latest === 0
+          ? verification.action === "removal"
+            ? text.removed
+            : text.noIcon
+          : verification.applied && verification.action === "upload"
             ? text.updated
             : text.current,
       );
@@ -98,6 +123,8 @@ export function TeamIconEditor({
       const failure = workspaceFailure(error, "network");
       if (failure === "session" || failure === "unauthorized")
         sessionIssue(failure);
+    } finally {
+      prepared?.release();
     }
   }
 

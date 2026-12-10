@@ -10,6 +10,9 @@ export const teamIconEditorCopy = {
     updated: "Team icon updated.",
     removed: "Team icon removed.",
     current: "Showing the current team icon.",
+    noIcon: "This team has no icon.",
+    imageUnavailable:
+      "Couldn’t load the current team icon. Select Check to try again.",
     unconfirmed: "Couldn’t confirm the change. The team icon may have changed.",
     refreshFailed: "Change saved. Couldn’t refresh the team icon.",
     refused: "Mattermost refused the change.",
@@ -29,6 +32,9 @@ export const teamIconEditorCopy = {
     updated: "Значок команды обновлён.",
     removed: "Значок команды удалён.",
     current: "Показан текущий значок команды.",
+    noIcon: "У команды нет значка.",
+    imageUnavailable:
+      "Не удалось загрузить текущий значок команды. Нажмите «Проверить» ещё раз.",
     unconfirmed: "Не удалось подтвердить изменение. Значок мог измениться.",
     refreshFailed: "Изменение сохранено. Не удалось обновить значок команды.",
     refused: "Mattermost отклонил изменение.",
