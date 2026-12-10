@@ -16,6 +16,7 @@ import {
   invalidateTeamInvitation,
   type TeamInviteVerification,
 } from "../entry/team-settings-verifications.ts";
+import { InvitationLinkBlock } from "./InvitationLinkBlock.tsx";
 import { revealInForm } from "./reveal-in-form.ts";
 import { teamInviteRotationCopy } from "./team-invite-rotation-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -36,6 +37,7 @@ export function TeamInviteRotation({
   blocked,
   accessClosure,
   scrollArea,
+  dialogHeading,
   onObservedLink,
   onWorking,
   sessionIssue,
@@ -49,6 +51,7 @@ export function TeamInviteRotation({
   blocked: boolean;
   accessClosure: boolean;
   scrollArea: RefObject<HTMLDivElement | null>;
+  dialogHeading: RefObject<HTMLHeadingElement | null>;
   onObservedLink: (link: string) => void;
   onWorking: (working: boolean) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -235,9 +238,11 @@ export function TeamInviteRotation({
         </button>
       )}
       {!pending && !accessClosure && url && (
-        <p dir="ltr" className="team-invite-rotation-link">
-          {url}
-        </p>
+        <InvitationLinkBlock
+          url={url}
+          language={language}
+          focusOnRemoval={dialogHeading}
+        />
       )}
       <p ref={feedback} className="team-invite-rotation-status" role="status">
         {!online ? text.offline : accessClosure ? text.checkAccess : message}

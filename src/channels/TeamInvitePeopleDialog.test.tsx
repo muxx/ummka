@@ -1,6 +1,7 @@
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -145,16 +146,44 @@ test("withholds the invitation link from the people picker while checking access
   const url = "https://chat.example.test/invite/before";
   account.readTeamInviteLink.mockResolvedValue(url);
   const dialog = open(teamId, true);
-  await dialog.findByDisplayValue(url);
+  await dialog.findByText(url);
   dialog.setAccessClosure(true);
   await dialog.findByText("Check team access to see the invitation link.");
-  expect(dialog.queryByDisplayValue(url)).toBeNull();
-  expect(
-    dialog
-      .getByRole("button", { name: "Copy link" })
-      .getAttribute("aria-disabled"),
-  ).toBe("true");
+  expect(dialog.queryByText(url)).toBeNull();
+  expect(dialog.queryByRole("button", { name: "Copy link" })).toBeNull();
   expect(account.readTeamInviteLink).toHaveBeenCalledOnce();
+});
+
+test("keeps focus in the picker while the invitation link reconnects", async () => {
+  const { account, open } = show();
+  const url = "https://chat.example.test/invite/reconnected";
+  account.readTeamInviteLink.mockResolvedValue(url);
+  const dialog = open(teamId, true);
+  const heading = dialog.getByRole("heading", { level: 2 });
+  const address = await dialog.findByRole("region", { name: "Invite link" });
+  address.focus();
+  dialog.setOnline(false);
+  expect(dialog.queryByText(url)).toBeNull();
+  expect(document.activeElement).toBe(heading);
+  dialog.setOnline(true);
+  await dialog.findByText(url);
+  expect(document.activeElement).toBe(heading);
+});
+
+test("keeps keyboard focus in the people picker when retrying the invite link", async () => {
+  const { account, open } = show();
+  const url = "https://chat.example.test/invite/retried";
+  account.readTeamInviteLink
+    .mockRejectedValueOnce(new TypeError("Offline fixture"))
+    .mockResolvedValueOnce(url);
+  const dialog = open(teamId, true);
+  const retry = await dialog.findByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  await dialog.findByText(url);
+  expect(document.activeElement).toBe(
+    dialog.getByRole("heading", { name: /^Invite people/ }),
+  );
 });
 
 test("keeps displayed results without restarting the same signed search", async () => {
@@ -694,19 +723,21 @@ test("the picker keeps the signed URL after a clipboard refusal and retry", asyn
     .mockResolvedValue(true);
   try {
     const dialog = open(teamId, true);
-    const address = await dialog.findByRole<HTMLInputElement>("textbox", {
-      name: "Invite link",
-    });
-    expect(address.value).toBe(url);
-    expect(address.readOnly).toBe(true);
+    const address = await dialog.findByText(url);
+    expect(address.tagName).toBe("CODE");
     const copy = dialog.getByRole("button", { name: "Copy link" });
     fireEvent.click(copy);
     const error = await dialog.findByText("Couldn’t copy the link.");
     expect(error.closest('[role="status"]')).not.toBe(address);
-    expect(dialog.getByDisplayValue(url)).toBe(address);
+    expect(dialog.getByText(url)).toBe(address);
     fireEvent.click(copy);
     await dialog.findByText("Link copied");
-    expect(dialog.getByDisplayValue(url)).toBe(address);
+    expect(dialog.getByText(url)).toBe(address);
+    for (const key of ["Enter", " "]) {
+      const repeat = createEvent.keyDown(copy, { key, repeat: true });
+      fireEvent(copy, repeat);
+      expect(repeat.defaultPrevented).toBe(true);
+    }
     expect(writeText.mock.calls).toEqual([[url], [url]]);
   } finally {
     clipboardAllowed.mockRestore();
@@ -729,12 +760,11 @@ test("policy-managed teams keep the permitted invite link available", async () =
   await dialog.findByText("Use Mattermost Web to find people for this team.");
   expect(search.readOnly).toBe(true);
   expect(dialog.queryByRole("checkbox")).toBeNull();
-  expect(dialog.getByDisplayValue(link)).toBeTruthy();
+  expect(dialog.getByText(link)).toBeTruthy();
   expect(
-    dialog
-      .getByRole("button", { name: "Copy link" })
-      .getAttribute("aria-disabled"),
-  ).toBe("false");
+    dialog.getByRole<HTMLButtonElement>("button", { name: "Copy link" })
+      .disabled,
+  ).toBe(false);
   fireEvent.click(dialog.getByRole("button", { name: "Add" }));
   expect(account.addTeamMembers).not.toHaveBeenCalled();
   expect(account.searchTeamMemberCandidates).toHaveBeenCalledOnce();

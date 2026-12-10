@@ -28,6 +28,7 @@ import {
   teamMemberAdditionLimit,
 } from "../mattermost/team-member-addition.ts";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
+import { InvitationLinkBlock } from "./InvitationLinkBlock.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import { SearchMark } from "./SearchMark.tsx";
@@ -1240,49 +1241,29 @@ export function TeamInvitePeopleDialog({
       )}
       {!invitingGuests && showLink && (
         <div className="invite-people-dialog__link">
-          <div>
-            <strong>{linkText.link}</strong>
-            {link.shown.kind === "ready" ? (
-              <input
-                aria-label={linkText.link}
-                className="invite-people-dialog__link-address"
-                dir="ltr"
-                inputMode="none"
-                readOnly
-                spellCheck={false}
-                type="text"
-                value={link.shown.url}
-              />
-            ) : (
-              <p role="status">{linkText[link.shown.kind]}</p>
-            )}
-            <p role="status" aria-atomic="true">
-              {link.feedback && (
-                <span key={link.feedback.sequence}>
-                  {linkText[link.feedback.kind]}
-                </span>
-              )}
-            </p>
-          </div>
-          <button
-            type="button"
-            className="form-action"
-            aria-label={
-              link.shown.kind === "failed" ? linkText.retry : linkText.copyLink
-            }
-            aria-disabled={!link.url && link.shown.kind !== "failed"}
-            onKeyDown={(event) =>
-              guardButtonActivation(
-                event,
-                !link.url && link.shown.kind !== "failed",
-              )
-            }
-            onClick={() =>
-              link.shown.kind === "failed" ? link.retry() : void link.copyLink()
-            }
-          >
-            {link.shown.kind === "failed" ? linkText.retry : linkText.copy}
-          </button>
+          <strong>{linkText.link}</strong>
+          {link.shown.kind === "ready" ? (
+            <InvitationLinkBlock
+              url={link.shown.url}
+              language={language}
+              focusOnRemoval={heading}
+            />
+          ) : (
+            <p role="status">{linkText[link.shown.kind]}</p>
+          )}
+          {link.shown.kind === "failed" && (
+            <button
+              type="button"
+              className="form-action"
+              onKeyDown={guardButtonActivation}
+              onClick={() => {
+                heading.current?.focus({ preventScroll: true });
+                link.retry();
+              }}
+            >
+              {linkText.retry}
+            </button>
+          )}
         </div>
       )}
       <label className="recipient-picker__search" hidden={memberLinkOnly}>

@@ -43,6 +43,6 @@ static inline void require_eof(void) {
     if (ferror(stdin)) _exit(STORAGE);
 }
 
-Image read_png(void);
-Image read_jpeg(void);
+Image read_png(int original);
+Image read_jpeg(int *orientation_flags);
 #endif

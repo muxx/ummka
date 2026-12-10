@@ -7,7 +7,7 @@ use crate::rest::RestConnection;
 use crate::rest::card_image_sources::{CardImageObservation, CardImagePlace, CardImageRole};
 use crate::sessions::AccountSessions;
 use serde::{Deserialize, Serialize};
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 use std::sync::Arc;
 use tauri::http::{Response, StatusCode};
 use tokio_util::sync::CancellationToken;
@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
     deny_unknown_fields
 )]
 pub(crate) enum RasterSource {
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     Draft {
         workspace: u32,
         file: uuid::Uuid,
@@ -41,7 +41,7 @@ pub(crate) enum RasterSource {
     },
 }
 pub(super) enum Raster {
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     Draft(Arc<crate::device_document::SelectedDocument>, bool),
     Attachment(ImageRequest),
     #[cfg(any(target_os = "macos", target_os = "android"))]
@@ -60,7 +60,7 @@ impl RasterSource {
     ) -> Result<(Raster, CancellationToken), ExchangeError> {
         let invalid = ExchangeError::InvalidExchangeState;
         match self {
-            #[cfg(any(target_os = "macos", target_os = "android"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
             Self::Draft {
                 workspace,
                 file,
@@ -186,15 +186,26 @@ impl Raster {
     ) -> Result<(Response<Vec<u8>>, Option<PictureInfo>), StatusCode> {
         use StatusCode as S;
         let (width, height, pixels, info) = match self {
-            #[cfg(any(target_os = "macos", target_os = "android"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
             Self::Draft(source, preview) => {
                 use tauri::Manager;
                 let cache_dir = app
                     .path()
                     .app_cache_dir()
                     .map_err(|_| S::INTERNAL_SERVER_ERROR)?;
+                #[cfg(target_os = "linux")]
+                let render = {
+                    let resources = app
+                        .path()
+                        .resource_dir()
+                        .map_err(|_| S::INTERNAL_SERVER_ERROR)?;
+                    move |file, w, h| crate::pdf::card_image_pixels(&resources, file, w, h)
+                };
+                #[cfg(not(target_os = "linux"))]
+                let render = crate::pdf::card_image_pixels;
                 let frame =
-                    super::draft_image::raster(source, &cache_dir, cancel, *preview).await?;
+                    super::draft_image::raster(source, &cache_dir, cancel, *preview, render)
+                        .await?;
                 (frame.0, frame.1, frame.2, None)
             }
             Self::Attachment(request) => {
@@ -235,7 +246,7 @@ impl Raster {
             .map_err(|_| S::INTERNAL_SERVER_ERROR)??;
         // Ownership may change while the validated pixels are being encoded.
         match self {
-            #[cfg(any(target_os = "macos", target_os = "android"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
             Self::Draft(..) => (),
             Self::Attachment(_) => http
                 .original_cache(sessions)

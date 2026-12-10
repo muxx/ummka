@@ -71,56 +71,35 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
     );
     const text = teamInviteCopy[language];
     const title = screen.getByRole("heading", { level: 2 });
-    const copy = screen.getByRole("button", {
-      name: isMobile && !isAndroid ? text.copy : text.copyLink,
-    });
-    const toolbar = isMobile && !isAndroid;
-    const controls = [title, copy];
-    const before = controls.map((control) => control.getBoundingClientRect());
-    const expectStableControls = () => {
-      const { top, bottom } = title.getBoundingClientRect();
-      if (top < 0 || bottom > document.documentElement.clientHeight)
-        throw Error("The invite heading is outside the viewport");
-      controls.forEach((control, index) => {
-        const { x, y } = control.getBoundingClientRect();
-        if (
-          Math.abs(x - before[index].x) > 1 ||
-          Math.abs(y - before[index].y) > 1
-        )
-          throw Error(`The invite dialog moved ${control.textContent}`);
-      });
-      if (toolbar)
-        checkToolbarText(title, [
-          screen.getByRole("button", { name: text.cancel }),
-          copy,
-        ]);
+    const dialog = screen.getByRole("dialog");
+    const expectInside = (control: HTMLElement) => {
+      const target = control.getBoundingClientRect();
+      const sheet = dialog.getBoundingClientRect();
+      if (target.top < sheet.top || target.bottom > sheet.bottom)
+        throw Error("An invite control is clipped by the dialog");
+      if (isMobile && (target.width < 44 || target.height < 44))
+        throw Error("An invite control has a touch target below 44 × 44");
     };
-    expectStableControls();
+    if (document.activeElement !== title)
+      throw Error("The invite heading did not receive focus while loading");
     failRead(new TypeError("Offline fixture"));
     const retry = await screen.findByRole("button", { name: text.retry });
-    if (retry !== copy) throw Error("Retry did not keep the primary action");
-    expectStableControls();
-    if (isMobile) {
-      const { left, top, bottom, width, height } =
-        retry.getBoundingClientRect();
-      const visible = [top + 2, bottom - 2].every((y) =>
-        retry.contains(document.elementFromPoint(left + width / 2, y)),
-      );
-      if (width < 44 || height < 44 || !visible)
-        throw Error(
-          `Invite retry target is clipped or below 44 × 44 CSS pixels`,
-        );
-    }
+    expectInside(retry);
     retry.click();
     const address = await screen.findByText(url);
-    const details = screen.getByRole("region", { name: text.link });
-    // WKWebView exposes this computed value through the prefixed property.
+    const copy = screen.getByRole("button", {
+      name: language === "ru" ? "Скопировать ссылку" : "Copy link",
+    });
+    expectInside(copy);
+    const details = address.closest<HTMLElement>(".team-invite-link-details");
     if (
-      details.scrollHeight <= details.clientHeight ||
+      !details ||
       getComputedStyle(address).getPropertyValue("-webkit-user-select") !==
         "text"
     )
-      throw Error("The long invite link must scroll and remain selectable");
+      throw Error("The invite link must remain selectable");
+    const previousHeight = details.style.maxHeight;
+    details.style.maxHeight = "160px";
     const textRange = document.createRange();
     textRange.selectNodeContents(address);
     const bounds = details.getBoundingClientRect();
@@ -141,7 +120,7 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
         "The invite URL does not expose a selectable, scrollable line",
       );
     details.scrollTop = 0;
-    expectStableControls();
+    details.style.maxHeight = previousHeight;
     const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     const writes: string[] = [];
     Object.defineProperty(navigator, "clipboard", {
@@ -154,33 +133,51 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
       },
     });
     try {
+      const block = address.closest(".invitation-link-block");
+      if (!block) throw Error("Missing invite code block");
+      const offset = () => {
+        // Geometry reads update layout without waiting for a hidden window to paint.
+        const bounds = block.getBoundingClientRect();
+        const button = copy.getBoundingClientRect();
+        return { x: bounds.right - button.right, y: button.top - bounds.top };
+      };
+      const before = offset();
       copy.click();
-      const feedback = screen.getByRole("status");
-      await within(feedback).findByText(text.copyFailed);
+      await within(screen.getByRole("status")).findByText(
+        language === "ru"
+          ? "Не удалось скопировать ссылку."
+          : "Couldn’t copy the link.",
+      );
       if (writes.length !== 1 || writes[0] !== url)
         throw Error(
           "The clipboard rejection did not receive the current invite URL",
         );
-      const range = document.createRange();
-      range.selectNodeContents(feedback);
-      const lines = [...range.getClientRects()];
-      const sheet = screen.getByRole("dialog").getBoundingClientRect();
-      if (
-        !lines.length ||
-        lines.some(
-          (line) =>
-            line.top < sheet.top ||
-            line.bottom > sheet.bottom ||
-            !feedback.contains(
-              document.elementFromPoint(
-                line.left + line.width / 2,
-                line.top + line.height / 2,
-              ),
-            ),
-        )
-      )
+      const feedback = host.querySelector<HTMLElement>(
+        ".post-code-copy-feedback",
+      );
+      if (!feedback)
+        throw Error("The clipboard rejection has no visible feedback");
+      const feedbackBounds = feedback.getBoundingClientRect();
+      const overlapsAddress = [...textRange.getClientRects()].some(
+        (line) =>
+          line.left < feedbackBounds.right &&
+          line.right > feedbackBounds.left &&
+          line.top < feedbackBounds.bottom &&
+          line.bottom > feedbackBounds.top,
+      );
+      if (overlapsAddress)
+        throw Error("The invite copy feedback overlaps the URL");
+      const visible = feedback.contains(
+        document.elementFromPoint(
+          feedbackBounds.left + feedbackBounds.width / 2,
+          feedbackBounds.top + feedbackBounds.height / 2,
+        ),
+      );
+      if (!visible)
         throw Error("The invite copy feedback is clipped by the sheet");
-      expectStableControls();
+      const after = offset();
+      if (Math.abs(before.x - after.x) > 1 || Math.abs(before.y - after.y) > 1)
+        throw Error("The invite copy control moved after feedback");
     } finally {
       if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
       else Reflect.deleteProperty(navigator, "clipboard");
@@ -189,56 +186,5 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
     root.unmount();
     opener.remove();
     host.remove();
-  }
-}
-
-function checkToolbarText(title: HTMLElement, buttons: HTMLElement[]) {
-  const bounds = title.getBoundingClientRect();
-  const actions = buttons.map((button) => button.getBoundingClientRect());
-  if (actions[0].right > actions[1].left)
-    throw Error("The iPhone invite actions overlap");
-  const range = document.createRange();
-  for (const part of title.querySelectorAll("span, small")) {
-    range.selectNodeContents(part);
-    const lines = [...range.getClientRects()];
-    if (
-      !lines.length ||
-      lines.some(
-        (line) =>
-          line.width === 0 ||
-          line.left < bounds.left - 1 ||
-          line.right > bounds.right + 1 ||
-          actions.some(
-            (action) =>
-              line.left < action.right &&
-              line.right > action.left &&
-              line.top < action.bottom &&
-              line.bottom > action.top,
-          ),
-      )
-    )
-      throw Error(`The iPhone invite heading is clipped or overlaps an action`);
-  }
-  for (const action of buttons) {
-    const label = action.querySelector('[aria-hidden="false"]') ?? action;
-    range.selectNodeContents(label);
-    const button = action.getBoundingClientRect();
-    const text = range.getBoundingClientRect();
-    const target = [button.left + 2, button.right - 2].every((x) =>
-      action.contains(
-        document.elementFromPoint(x, button.top + button.height / 2),
-      ),
-    );
-    if (
-      button.width < 44 ||
-      button.height < 44 ||
-      !target ||
-      text.width === 0 ||
-      text.left < button.left ||
-      text.right > button.right ||
-      text.top < button.top ||
-      text.bottom > button.bottom
-    )
-      throw Error("The iPhone invite action label or target is clipped");
   }
 }

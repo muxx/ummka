@@ -8,4 +8,4 @@ for source in "$native"/*.c; do
 done
 gcc-13 -std=c11 -O2 -Wall -Wextra -Wconversion -Werror \
     "$native/LinuxImage.c" "$native/LinuxPng.c" "$native/LinuxJpeg.c" \
-    -Wl,-z,now,-z,relro -lpng -ljpeg -llcms2 -lseccomp -o "$dest/ummka-image-reader"
+    -Wl,-z,now,-z,relro -lpng -ljpeg -lexif -llcms2 -lseccomp -o "$dest/ummka-image-reader"

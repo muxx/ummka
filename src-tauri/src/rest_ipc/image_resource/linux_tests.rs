@@ -1,0 +1,95 @@
+use super::*;
+use crate::{
+    device_document::SelectedDocument,
+    rest::RestConnection,
+    rest_ipc::{draft_files, draft_image::AFTER_ORIGINAL},
+    sessions::fixture,
+};
+use std::time::Duration;
+
+#[tokio::test]
+#[ignore = "uses the original image reader installed by the Debian package"]
+async fn installed_selected_draft_revokes_active_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.jpg");
+    std::fs::write(
+        &path,
+        include_bytes!(
+            "../../../../scripts/native-http/fixtures/attachment-images/card-oriented.jpg"
+        ),
+    )
+    .unwrap();
+    let site = "https://draft.example.test";
+    let user = "a".repeat(26);
+    let sessions = fixture::using(Arc::new(fixture::TestVault::default()));
+    sessions.activate(site, &user, "draft-login").await.unwrap();
+    let signed = RestConnection::new(site)
+        .unwrap()
+        .for_account(&sessions, &user)
+        .await
+        .unwrap();
+    let app = tauri::test::mock_builder().build(crate::context()).unwrap();
+    let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let view: &Webview<_> = window.as_ref();
+    let rid = view.resources_table().add(Session::new(signed));
+    let workspace = draft_files::open(view, rid).unwrap();
+    let draft = draft_files::DraftAddress::new("c".repeat(26), None).unwrap();
+    let added = draft_files::add(
+        view,
+        rid,
+        workspace,
+        &draft,
+        16 * 1024 * 1024,
+        [SelectedDocument::from_selected_path(path)],
+    )
+    .await
+    .unwrap();
+    let [draft_files::AddResult::Added(file)] = added.as_slice() else {
+        panic!("missing selected photo")
+    };
+    let path = grant_image_source(
+        view.clone(),
+        rid,
+        RequestedImage::Raster(RasterSource::Draft {
+            workspace,
+            file: file.id,
+            preview: false,
+        }),
+    )
+    .unwrap();
+    let (owner, grant) = resolve(view, &path).unwrap();
+    let Content::Raster(raster) = &grant.content else {
+        panic!("missing raster grant")
+    };
+    let request = grant.lifetime.child_token();
+    let (pixels, mut ready) = tokio::sync::mpsc::unbounded_channel();
+    let read = AFTER_ORIGINAL.scope(
+        Arc::new(move |frame| {
+            let (resume, wait) = std::sync::mpsc::channel();
+            pixels
+                .send((frame.width, frame.height, frame.rgba[..4].to_vec(), resume))
+                .unwrap();
+            wait.recv_timeout(Duration::from_secs(10)).unwrap();
+        }),
+        raster.read(app.handle(), &owner.http, &sessions, &request),
+    );
+    tokio::pin!(read);
+    let (width, height, pixel, release) = tokio::select! {
+        result = &mut read => panic!("read completed before the worker returned pixels: {:?}", result.is_ok()),
+        ready = tokio::time::timeout(Duration::from_secs(5), ready.recv()) => ready.unwrap().unwrap(),
+    };
+    assert_eq!((width, height), (24, 48));
+    assert_eq!(pixel, [5, 30, 210, 255]);
+    draft_files::remove(view, rid, workspace, &draft, file.id).unwrap();
+    assert!(grant.lifetime.is_cancelled());
+    let result = tokio::time::timeout(Duration::from_secs(3), read).await;
+    release.send(()).unwrap();
+    assert!(
+        result
+            .expect("the request waited for a revoked frame")
+            .is_err()
+    );
+    assert!(image_source_result(view.clone(), path).is_none());
+}

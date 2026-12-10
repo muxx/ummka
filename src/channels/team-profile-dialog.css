@@ -1,8 +1,5 @@
 .team-profile-dialog:not([data-presentation]) {
-  block-size: min(24rem, 82dvh);
-}
-.team-profile-dialog[data-team-icon]:not([data-presentation]) {
-  block-size: min(30rem, 82dvh);
+  max-height: calc(100dvh - 32px);
 }
 .team-profile-dialog[data-platform="android"][data-presentation="screen"] {
   --window-dialog-safe-bottom: var(
@@ -20,9 +17,10 @@
 }
 .team-profile-dialog > form,
 .team-profile-dialog .create-channel-fields {
-  flex: 1;
+  flex: 1 1 auto;
 }
 .team-profile-dialog .create-channel-fields {
+  gap: 12px;
   grid-auto-rows: max-content;
   align-content: start;
 }
@@ -31,9 +29,19 @@
   margin: 0;
   line-height: 1.4;
 }
-.team-profile-dialog .create-channel-status > .stable-action-label {
-  display: grid;
-  place-items: start stretch;
+.team-profile-dialog
+  :is(
+    .create-channel-status,
+    .team-icon-editor__status,
+    .team-invite-rotation-status,
+    .team-access-settings__status
+  ):empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .team-profile-dialog textarea {
   resize: none;
@@ -99,13 +107,6 @@
 .team-invite-rotation h3 {
   font-size: 0.875rem;
 }
-.team-invite-rotation-link {
-  padding: 8px;
-  border: 1px solid var(--strong-divider);
-  border-radius: 6px;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
 .team-invite-rotation-status {
   min-height: 2.5em;
   color: var(--muted);
@@ -150,7 +151,6 @@
   color: var(--muted);
 }
 .team-access-settings > label > small {
-  min-height: 2.5em;
   font-weight: 400;
   line-height: 1.25;
 }

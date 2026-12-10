@@ -22,10 +22,7 @@ enum {
     CARD_BOUNDS = 7,
     CARD_MAX_BYTES = 16 * 1024 * 1024,
     CARD_SOURCE_PIXELS = 33177600,
-    CARD_OUTPUT_PIXELS = 1048576,
-    MIRROR_X = 1,
-    MIRROR_Y = 2,
-    SWAP_AXES = 4
+    CARD_OUTPUT_PIXELS = 1048576
 };
 
 typedef struct {
@@ -86,35 +83,6 @@ static bool convert_profile(const WebPDemuxer *source, uint8_t *pixels, CardRect
     return ok;
 }
 
-static bool write_pixels(int output, const uint32_t sizes[4], const uint8_t *pixels, int transform) {
-    uint32_t width = sizes[2];
-    uint32_t height = sizes[3];
-    if (!ummka_write_card_header(output, sizes[0], sizes[1], UMMKA_CARD_WEBP, width, height))
-        return false;
-    if (!transform) return ummka_write_raster(output, pixels, (size_t)width * height * 4);
-
-    // Keep the native decoder's straight alpha and avoid a second frame allocation.
-    bool swapped = (transform & SWAP_AXES) != 0;
-    uint32_t source_width = swapped ? height : width;
-    uint8_t chunk[4096];
-    size_t used = 0;
-    for (uint32_t y = 0; y < height; ++y) {
-        uint32_t fy = (transform & MIRROR_Y) ? height - y - 1 : y;
-        for (uint32_t x = 0; x < width; ++x) {
-            uint32_t fx = (transform & MIRROR_X) ? width - x - 1 : x;
-            uint32_t sx = swapped ? fy : fx;
-            uint32_t sy = swapped ? fx : fy;
-            memcpy(chunk + used, pixels + ((size_t)sy * source_width + sx) * 4, 4);
-            used += 4;
-            if (used == sizeof(chunk)) {
-                if (!ummka_write_raster(output, chunk, used)) return false;
-                used = 0;
-            }
-        }
-    }
-    return used == 0 || ummka_write_raster(output, chunk, used);
-}
-
 static int render_image(const WebPDemuxer *source, int32_t max_width, int32_t max_height,
                         int transform, int output) {
     uint32_t source_w = WebPDemuxGetI(source, WEBP_FF_CANVAS_WIDTH);
@@ -128,7 +96,7 @@ static int render_image(const WebPDemuxer *source, int32_t max_width, int32_t ma
     int result = CARD_INVALID;
     uint8_t *pixels = NULL;
     if (frame_inside(&frame, source_w, source_h)) {
-        bool swapped = (transform & SWAP_AXES) != 0;
+        bool swapped = (transform & UMMKA_SWAP_AXES) != 0;
         uint32_t oriented_w = swapped ? source_h : source_w;
         uint32_t oriented_h = swapped ? source_w : source_h;
         double scale = fmin(1, fmin((double)max_width / oriented_w, (double)max_height / oriented_h));
@@ -156,8 +124,8 @@ static int render_image(const WebPDemuxer *source, int32_t max_width, int32_t ma
                 if (!convert_profile(source, first, area, stride)) {
                     result = CARD_INVALID;
                 } else {
-                    uint32_t sizes[4] = {oriented_w, oriented_h, width, height};
-                    if (!write_pixels(output, sizes, pixels, transform)) result = CARD_STORAGE;
+                    if (!ummka_write_card_header(output, oriented_w, oriented_h, UMMKA_CARD_WEBP, width, height) ||
+                        !ummka_write_oriented_rgba(output, width, height, pixels, transform)) result = CARD_STORAGE;
                 }
             }
         }
@@ -169,7 +137,7 @@ static int render_image(const WebPDemuxer *source, int32_t max_width, int32_t ma
 
 static int render(int fd, int32_t max_width, int32_t max_height, int transform, int output) {
     if (max_width <= 0 || max_height <= 0) return CARD_BOUNDS;
-    if (transform < 0 || transform > (MIRROR_X | MIRROR_Y | SWAP_AXES)) return CARD_INVALID;
+    if (transform < 0 || transform > (UMMKA_MIRROR_X | UMMKA_MIRROR_Y | UMMKA_SWAP_AXES)) return CARD_INVALID;
     struct stat file;
     if (fstat(fd, &file) != 0 || !S_ISREG(file.st_mode)) return CARD_STORAGE;
     if (file.st_size > CARD_MAX_BYTES) return CARD_BOUNDS;

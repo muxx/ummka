@@ -12,8 +12,10 @@ pub(crate) use android::{Document, card_image_pixels, image_pixels};
 mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{Document, card_image_pixels, image_pixels};
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+pub(crate) use raster::CardFrame;
 #[cfg(any(target_os = "macos", target_os = "android"))]
-pub(crate) use raster::{CardFrame, CardImageFormat};
+pub(crate) use raster::CardImageFormat;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -46,7 +48,10 @@ pub(crate) struct Page {
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{Document, PageClient, image::image_pixels};
+pub(crate) use linux::{
+    Document, PageClient,
+    image::{card_image_pixels, image_pixels},
+};
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use linux::{ON_READER_SPAWN, PAUSE_RASTER_AFTER_PIXEL};
 #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]

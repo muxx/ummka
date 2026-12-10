@@ -785,12 +785,14 @@ test("reveals the invitation result while keeping Check visible in a short dialo
     inviteRotation: { readTeamInviteLink, regenerateTeamInviteLink },
   });
   account.readTeamProfile.mockResolvedValue(original);
-  const invitation = within(
-    open().getByRole("region", { name: "Invitation link" }),
-  );
+  const region = open().getByRole("region", { name: "Invitation link" });
+  const invitation = within(region);
   await invitation.findByText(before);
   const rotate = invitation.getByRole("button", { name: "Regenerate link" });
-  const feedback = invitation.getByRole("status");
+  const feedback = region.querySelector<HTMLElement>(
+    ':scope > [role="status"]',
+  );
+  if (!feedback) throw new Error("Missing invitation status");
   const fields = rotate.closest<HTMLElement>(".create-channel-fields");
   if (!fields) throw new Error("Missing team profile scroll area");
   fields.getBoundingClientRect = () => new DOMRect(0, 70, 500, 94);
