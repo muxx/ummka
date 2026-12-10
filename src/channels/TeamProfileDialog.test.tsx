@@ -18,7 +18,7 @@ const teamId = "t".repeat(26);
 const original = { displayName: "Winter", description: "Current description" };
 afterEach(cleanup);
 
-function show(icon?: TeamIconEditorAccount) {
+function show(icon?: TeamIconEditorAccount, version?: number) {
   const account = {
     readTeamProfile: vi.fn<WorkspaceConnection["readTeamProfile"]>(),
     patchTeamProfile: vi.fn<WorkspaceConnection["patchTeamProfile"]>(),
@@ -43,7 +43,7 @@ function show(icon?: TeamIconEditorAccount) {
           allowed
           online
           language="en"
-          icon={icon && { account: icon, name: original.displayName }}
+          icon={icon && { account: icon, name: original.displayName, version }}
           opener={opener}
           refresh={refresh}
           close={() => view.unmount()}
@@ -98,6 +98,35 @@ test.skipIf(!hasDocumentPicker)(
     expect(account.patchTeamProfile).not.toHaveBeenCalled();
   },
 );
+
+test("a held key cannot repeat a refused icon removal", async () => {
+  const image = { url: "blob:team-icon", result: async () => null };
+  const icon = {
+    lifetime: new AbortController().signal,
+    imageSources: { peek: () => image, acquire: async () => image },
+    readTeamIconVersion: vi.fn<WorkspaceConnection["readTeamIconVersion"]>(),
+    chooseTeamIcon: vi.fn<WorkspaceConnection["chooseTeamIcon"]>(),
+    removeTeamIcon: vi
+      .fn<WorkspaceConnection["removeTeamIcon"]>()
+      .mockResolvedValue({
+        kind: "refused",
+        refusal: { status: 403, code: "fixture.forbidden", message: "Refused" },
+      }),
+  };
+  const { account, open } = show(icon, 1577934245000);
+  account.readTeamProfile.mockResolvedValue(original);
+  const dialog = open();
+  const remove = await dialog.findByRole<HTMLButtonElement>("button", {
+    name: "Remove icon",
+  });
+  expect(remove.disabled).toBe(false);
+  remove.focus();
+  fireEvent.click(remove);
+  await dialog.findByText("Mattermost refused the change.");
+  expect(fireEvent.keyDown(remove, { key: "Enter", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(remove, { key: " ", repeat: true })).toBe(false);
+  expect(icon.removeTeamIcon).toHaveBeenCalledOnce();
+});
 
 test("checks an uncertain save without repeating it and refreshes the team menu", async () => {
   const { account, open, opener, refresh } = show();

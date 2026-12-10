@@ -163,6 +163,7 @@ export function TeamIconEditor({
           className="form-action"
           type="button"
           disabled={disabled || !version || pending !== undefined}
+          onKeyDown={(event) => guardButtonActivation(event)}
           onClick={() => void write("removal")}
         >
           {text.remove}
