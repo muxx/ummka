@@ -42,11 +42,13 @@ static cmsHPROFILE nclx_profile(heif_color_profile_nclx *tag) {
     return profile;
 }
 
-static cmsHTRANSFORM color_transform(heif_image_handle *handle) {
+static cmsHTRANSFORM color_transform(heif_image_handle *handle, heif_image *decoded) {
     size_t size = heif_image_handle_get_raw_color_profile_size(handle);
     if (!size) {
         heif_color_profile_nclx *tag;
         heif_error result = heif_image_handle_get_nclx_color_profile(handle, &tag);
+        if (result.code == heif_error_Color_profile_does_not_exist)
+            result = heif_image_get_nclx_color_profile(decoded, &tag);
         if (result.code == heif_error_Color_profile_does_not_exist) return NULL;
         check(result);
         cmsHPROFILE profile = nclx_profile(tag);
@@ -58,7 +60,9 @@ static cmsHTRANSFORM color_transform(heif_image_handle *handle) {
     check(heif_image_handle_get_raw_color_profile(handle, profile));
     cmsHPROFILE input = cmsOpenProfileFromMem(profile, (cmsUInt32Number)size);
     free(profile);
-    return to_srgb(input, TYPE_RGBA_8, TYPE_RGBA_8, cmsFLAGS_COPY_ALPHA);
+    if (!input) _exit(INVALID);
+    cmsUInt32Number format = cmsGetColorSpace(input) == cmsSigGrayData ? TYPE_GRAYA_8 : TYPE_RGBA_8;
+    return to_srgb(input, format, TYPE_RGBA_8, cmsFLAGS_COPY_ALPHA);
 }
 
 static Image copy_pixels(heif_image *decoded, cmsHTRANSFORM transform) {
@@ -70,6 +74,8 @@ static Image copy_pixels(heif_image *decoded, cmsHTRANSFORM transform) {
     size_t row_size = (size_t)w * 4;
     if (!plane || stride < row_size) _exit(INVALID);
     Image img = {(unsigned)w, (unsigned)h, allocate(row_size * (size_t)h)};
+    uint8_t *gray = transform && cmsGetTransformInputFormat(transform) == TYPE_GRAYA_8 ?
+        allocate((size_t)w * 2) : NULL;
     int premultiplied = heif_image_is_premultiplied_alpha(decoded);
     for (unsigned y = 0; y < img.height; ++y) {
         uint8_t *row = img.pixels + y * row_size;
@@ -84,8 +90,15 @@ static Image copy_pixels(heif_image *decoded, cmsHTRANSFORM transform) {
                 }
             }
         }
-        if (transform) cmsDoTransform(transform, row, row, img.width);
+        if (gray) {
+            for (unsigned x = 0; x < img.width; ++x) {
+                gray[2 * x] = row[4 * x];
+                gray[2 * x + 1] = row[4 * x + 3];
+            }
+        }
+        if (transform) cmsDoTransform(transform, gray ? gray : row, row, img.width);
     }
+    free(gray);
     return img;
 }
 
@@ -113,7 +126,7 @@ int read_frame(size_t length, unsigned w, unsigned h, int original) {
     heif_image *decoded;
     check(heif_decode_image(handle, &decoded, heif_colorspace_RGB, heif_chroma_interleaved_RGBA, options));
     heif_decoding_options_free(options);
-    cmsHTRANSFORM transform = color_transform(handle);
+    cmsHTRANSFORM transform = color_transform(handle, decoded);
     Image img = copy_pixels(decoded, transform);
     if (transform) cmsDeleteTransform(transform);
     heif_image_release(decoded);

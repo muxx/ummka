@@ -131,8 +131,6 @@ mod tests {
         };
         assert!(r.abs_diff(211) <= 1 && g.abs_diff(87) <= 1 && b.abs_diff(52) <= 1);
         assert_eq!(a, 123);
-        let nclx =
-            card_image_pixels(resources, readonly(fixture!("nclx-p3.heic")), 24, 48).unwrap();
         let sample = |frame: &raster::CardFrame, x: usize, y: usize| {
             let at = (y * frame.width as usize + x) * 4;
             <[u8; 4]>::try_from(&frame.rgba[at..at + 4]).unwrap()
@@ -146,10 +144,21 @@ mod tests {
                 "pixel {pixel:?} differs from {reference:?}"
             );
         };
-        near(sample(&nclx, 6, 12), [0, 31, 219, 255], 1);
-        near(sample(&nclx, 18, 12), [218, 0, 30, 255], 1);
-        near(sample(&nclx, 6, 36), [236, 230, 70, 255], 1);
-        near(sample(&nclx, 18, 36), [0, 183, 0, 255], 1);
+        // A container colr box and HEVC VUI alone describe the same Display P3 photo.
+        for bytes in [
+            fixture!("nclx-p3.heic").as_slice(),
+            fixture!("vui-p3.heic").as_slice(),
+        ] {
+            let nclx = card_image_pixels(resources, readonly(bytes), 24, 48).unwrap();
+            near(sample(&nclx, 6, 12), [0, 31, 219, 255], 1);
+            near(sample(&nclx, 18, 12), [218, 0, 30, 255], 1);
+            near(sample(&nclx, 6, 36), [236, 230, 70, 255], 1);
+            near(sample(&nclx, 18, 36), [0, 183, 0, 255], 1);
+        }
+        let gray =
+            card_image_pixels(resources, readonly(fixture!("gray-linear.heic")), 32, 32).unwrap();
+        near(sample(&gray, 8, 8), [137, 137, 137, 255], 1);
+        near(sample(&gray, 24, 8), [188, 188, 188, 255], 1);
 
         // A camera-sized input and the upstream two-photo collection exercise
         // full-resolution decoding and selection of the primary photo.

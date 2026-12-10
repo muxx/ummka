@@ -12,7 +12,7 @@ The Linux reader check uses GCC 13.3.0 (Ubuntu 24.04 package `gcc-13`) and downl
 
 The Linux attachment image reader decodes PNG with libpng and JPEG with libjpeg, then uses LittleCMS for embedded color profiles. For original JPEGs it reads orientation with libexif. For original WebP files, Android and Linux share the first-frame renderer. Linux links system libwebp and libwebpdemux and converts embedded profiles with LittleCMS. Server thumbnails and previews retain their delivered orientation. It runs once per image under the PDF reader’s syscall filter. The Debian package records the codec library dependencies from the compiled executable. CI checks the installed reader offline with the shared attachment fixtures.
 
-The Linux image reader builds libheif 1.23.7 from the pinned release archive with its built-in FFmpeg decoder. The deb includes the replaceable shared library, upstream license and corresponding source in `/usr/lib/Ummka/image`. Ubuntu supplies libavcodec and libavutil. The reader decodes local HEIC originals on the existing image queue.
+The Linux image reader builds libheif 1.23.7 from the pinned release archive with its built-in FFmpeg decoder. The deb includes the replaceable shared library, upstream license, corresponding source and the color metadata patch in `/usr/lib/Ummka/image`. Ubuntu supplies libavcodec and libavutil. The reader decodes local HEIC originals on the existing image queue. The release manifest supplies the version for the build and the NVD check in `make check-linux`.
 
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 

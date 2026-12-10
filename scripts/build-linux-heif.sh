@@ -1,9 +1,10 @@
 #!/bin/sh
 set -eu
 
-version=1.23.7
+release=vendor/libheif/release.json
+version=$(jq -er .version "$release")
 archive=libheif-$version.tar.gz
-sha=f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475
+sha=$(jq -er .sha256 "$release")
 cache=.check-tools/heif
 build=${1:?build directory}
 dest=${2:?package directory}
@@ -12,6 +13,7 @@ sh scripts/contract/download-verified.sh "$cache/$archive" \
     "https://github.com/strukturag/libheif/releases/download/v$version/$archive" "$sha"
 tar --no-same-owner -xzf "$cache/$archive" -C "$build"
 source_dir="$build/libheif-$version"
+patch -s -d "$source_dir" -p1 < vendor/libheif/rgb-profile.patch
 cmake -S "$source_dir" -B "$build/cmake" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$build/install" -DCMAKE_INSTALL_LIBDIR=lib \
     -DBUILD_TESTING=OFF -DBUILD_DOCUMENTATION=OFF -DWITH_EXAMPLES=OFF -DWITH_GDK_PIXBUF=OFF \
@@ -26,4 +28,4 @@ gcc-13 -std=c11 -O0 -fanalyzer -Wall -Wextra -Wconversion -Werror -I"$build/inst
 "$build/check-codecs"
 cp -L "$build/install/lib/libheif.so.1" "$dest/libheif.so.1"
 mkdir -p "$dest/libheif-source"
-cp "$source_dir/COPYING" "$cache/$archive" "$dest/libheif-source/"
+cp "$source_dir/COPYING" "$cache/$archive" vendor/libheif/rgb-profile.patch "$dest/libheif-source/"

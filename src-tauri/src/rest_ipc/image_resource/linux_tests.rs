@@ -99,11 +99,15 @@ async fn check_revocation(name: &str, data: &[u8], size: (u32, u32), expected: [
         }),
     )
     .unwrap();
+    let preview = crate::rest_ipc::media::open_draft_preview(view.clone(), rid, workspace, file.id)
+        .unwrap()
+        .workspace
+        .expect("the selected photo is still local");
     let preview = grant_image_source(
         view.clone(),
         rid,
         RequestedImage::Raster(RasterSource::Draft {
-            workspace,
+            workspace: preview,
             file: file.id,
             preview: true,
         }),
