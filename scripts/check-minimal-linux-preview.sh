@@ -196,7 +196,8 @@ docker exec --user ubuntu "$desktop" sh -ec '
     export XDG_DATA_HOME="$pdf_profile/data" XDG_CONFIG_HOME="$pdf_profile/config" XDG_CACHE_HOME="$pdf_profile/cache"
     export UMMKA_HEIF_TEST_PHOTO="$pdf_profile/example.heic"
     tar -xOzf /usr/lib/Ummka/image/libheif-source/libheif-*.tar.gz --wildcards "*/examples/example.heic" > "$UMMKA_HEIF_TEST_PHOTO"
-    for photo in "$UMMKA_HEIF_TEST_PHOTO" /tmp/ummka-camera-size.heic; do
+    tar -xOzf /usr/lib/Ummka/image/libheif-source/libheif-*.tar.gz --wildcards "*/tests/data/lightning_mini.heif" > "$pdf_profile/compact.heic"
+    for photo in "$UMMKA_HEIF_TEST_PHOTO" "$pdf_profile/compact.heic" /tmp/ummka-camera-size.heic; do
         /usr/bin/time -f "HEIC ${photo##*/}: %e s, %M KiB peak RSS" \
             /usr/lib/Ummka/image/ummka-heif-reader 128 128 original < "$photo" > /dev/null
     done

@@ -109,8 +109,13 @@ static int still_heif(const uint8_t *bytes, size_t length) {
     size_t header = memcmp(bytes, "\0\0\0\1", 4) == 0 ? 16u : 8u;
     if (length < header + 4) return 0;
     heif_brand2 brand = heif_fourcc_to_brand((const char *)bytes + header);
+    if (brand == heif_brand2_mif1) return 1;
+    if (brand == heif_brand2_mif3) {
+        if (length < header + 8) return 0;
+        brand = heif_fourcc_to_brand((const char *)bytes + header + 4);
+    }
     return brand == heif_brand2_heic || brand == heif_brand2_heix || brand == heif_brand2_heim ||
-           brand == heif_brand2_heis || brand == heif_brand2_mif1;
+           brand == heif_brand2_heis;
 }
 
 int read_frame(size_t length, unsigned w, unsigned h, int original) {
