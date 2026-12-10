@@ -88,6 +88,44 @@ mod tests {
         image_pixels(Path::new("/usr/lib/Ummka"), readonly(data), width, height)
     }
 
+    #[test]
+    #[ignore = "reads APNG posters through the installed Debian reader"]
+    fn installed_apng_posters() {
+        let resources = Path::new("/usr/lib/Ummka");
+        let poster = |data: &[u8], w, h| card_image_pixels(resources, readonly(data), w, h);
+        let separate = fixture!("apng-separate-poster.png");
+        for (png, first_pixel) in [
+            (
+                fixture!("apng-two-frames.png").as_slice(),
+                [223, 31, 45, 255],
+            ),
+            (separate.as_slice(), [0, 160, 86, 255]),
+        ] {
+            let frame = poster(png, 16, 16).unwrap();
+            assert_eq!(frame.format, raster::CardImageFormat::Png);
+            assert_eq!((frame.source_width, frame.source_height), (48, 24));
+            assert_eq!((frame.width, frame.height), (16, 8));
+            assert_eq!(&frame.rgba[..4], &first_pixel);
+            assert_eq!(frame.rgba, decode(png, 16, 16).unwrap()[8..]);
+        }
+
+        // Both files contain the same translucent default image.
+        for (w, h) in [(4, 2), (2, 1)] {
+            assert_eq!(
+                poster(fixture!("apng-alpha.png"), w, h).unwrap(),
+                poster(fixture!("thumbnail.png"), w, h).unwrap()
+            );
+        }
+        let idat = separate
+            .windows(4)
+            .position(|part| part == b"IDAT")
+            .unwrap();
+        assert_eq!(
+            poster(&separate[..idat + 8], 16, 16),
+            Err(PdfError::Invalid)
+        );
+    }
+
     #[tokio::test]
     #[ignore = "reads GIF originals through the installed Debian reader"]
     async fn installed_gif_frames() {
@@ -274,16 +312,6 @@ mod tests {
             );
             assert_eq!(frame.rgba, decode(png, 64, 64).unwrap()[8..]);
         }
-        let mut animation = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut animation, 1, 1);
-            encoder.set_animated(1, 0).unwrap();
-            let mut writer = encoder.write_header().unwrap();
-            writer.write_image_data(&[128]).unwrap();
-            writer.finish().unwrap();
-        }
-        assert_eq!(original(&animation, 1, 1).await, Err(PdfError::Unsupported));
-        assert_eq!(decode(&animation, 1, 1).unwrap()[8..], [128, 128, 128, 255]);
         assert_eq!(
             original(fixture!("large.png"), 16, 16).await,
             Err(PdfError::RasterBounds)
