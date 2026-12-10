@@ -86,12 +86,13 @@ photo_post=$(as_preview post list preview:dev-test-group --number 5 --json | nod
 docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tmp/ummka.deb:ro" \
     -v "$fixture/pages.pdf:/tmp/ummka-fixture-pages.pdf:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
+    -v "$PWD/scripts/native-http/fixtures/attachment-images/camera-size.heic:/tmp/ummka-camera-size.heic:ro" \
     -v "$PWD/scripts/native-http/fixtures/clip.mp4:/tmp/clip.mp4:ro" \
     -v "$PWD/scripts/check-minimal-linux-links.sh:/tmp/check-links.sh:ro" \
     -v "$PWD/scripts/check-linux-entry-form.js:/tmp/check-entry.js:ro" ubuntu:24.04 sleep infinity >/dev/null
 docker exec "$desktop" sh -ec '
     apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb time gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
     update-ca-certificates
 '
 docker exec --user ubuntu "$desktop" sh -ec '
@@ -193,10 +194,19 @@ docker network disconnect "${project}_default" "$desktop"
 docker exec --user ubuntu "$desktop" sh -ec '
     pdf_profile=$(mktemp -d)
     export XDG_DATA_HOME="$pdf_profile/data" XDG_CONFIG_HOME="$pdf_profile/config" XDG_CACHE_HOME="$pdf_profile/cache"
-    for check in pdf::linux::image::tests::installed_apng_posters \
+    export UMMKA_HEIF_TEST_PHOTO="$pdf_profile/example.heic"
+    tar -xOzf /usr/lib/Ummka/image/libheif-source/libheif-*.tar.gz --wildcards "*/examples/example.heic" > "$UMMKA_HEIF_TEST_PHOTO"
+    tar -xOzf /usr/lib/Ummka/image/libheif-source/libheif-*.tar.gz --wildcards "*/tests/data/lightning_mini.heif" > "$pdf_profile/compact.heic"
+    for photo in "$UMMKA_HEIF_TEST_PHOTO" "$pdf_profile/compact.heic" /tmp/ummka-camera-size.heic; do
+        /usr/bin/time -f "HEIC ${photo##*/}: %e s, %M KiB peak RSS" \
+            /usr/lib/Ummka/image/ummka-heif-reader 128 128 original < "$photo" > /dev/null
+    done
+    for check in pdf::linux::image::tests::installed_heic_photos \
+        pdf::linux::image::tests::installed_apng_posters \
         pdf::linux::image::tests::installed_gif_frames \
         pdf::linux::image::tests::installed_webp_frames \
         pdf::linux::image::tests::installed_original_images pdf::linux::image::tests::installed_images \
+        rest_ipc::image_resource::linux_tests::installed_failed_heic_preview_keeps_upload_bytes \
         rest_ipc::image_resource::linux_tests::installed_selected_draft_revokes_active_frame \
         rest_ipc::image_pixels::linux_tests::installed_account_image_lifetime \
         pdf::linux::raster_tests::installed_image_scan pdf::linux::raster_tests::installed_regions \
