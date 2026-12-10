@@ -338,6 +338,11 @@ import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
+import {
+  patchTeamAccess,
+  readTeamAccess,
+  type TeamAccessDraft,
+} from "./team-access.ts";
 import { inviteTeamEmails, inviteTeamGuests } from "./team-email-invite.ts";
 import {
   chooseTeamIcon,
@@ -3524,6 +3529,23 @@ export async function openAccountRestConnection(
     readTeamProfile(teamId: string, signal?: AbortSignal) {
       return runAccountRequest(
         (active) => readTeamProfile(teamsApi, teamId, active),
+        signal,
+      );
+    },
+    readTeamAccess(teamId: string, signal?: AbortSignal) {
+      return runAccountRequest(
+        (active) => readTeamAccess(teamsApi, teamId, active),
+        signal,
+      );
+    },
+    patchTeamAccess(
+      teamId: string,
+      original: TeamAccessDraft,
+      draft: TeamAccessDraft,
+      signal?: AbortSignal,
+    ) {
+      return runAccountRequest(
+        (active) => patchTeamAccess(teamsApi, teamId, original, draft, active),
         signal,
       );
     },
