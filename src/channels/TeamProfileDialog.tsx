@@ -207,7 +207,7 @@ export function TeamProfileDialog({
           active instanceof HTMLButtonElement
             ? active
                 .closest("section")
-                ?.querySelector<HTMLElement>('[role="status"]')
+                ?.querySelector<HTMLElement>(':scope > [role="status"]')
             : null;
         if (
           actionStatus ||
@@ -567,6 +567,7 @@ export function TeamProfileDialog({
               blocked={frozen || iconWorking || accessWorking}
               accessClosure={accessClosure}
               scrollArea={fields}
+              dialogHeading={heading}
               onObservedLink={(link) => {
                 invitation.current = link;
               }}
@@ -607,20 +608,7 @@ export function TeamProfileDialog({
             />
           )}
           <p ref={feedback} role="status" className="create-channel-status">
-            <StableActionLabel
-              labels={[
-                text.offline,
-                text.unavailable,
-                text.failed,
-                text.refused,
-                text.unconfirmed,
-                text.refreshFailed,
-                text.checkRefreshFailed,
-                text.different,
-              ]}
-            >
-              {status}
-            </StableActionLabel>
+            {status}
           </p>
         </div>
         <footer>

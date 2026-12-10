@@ -43,48 +43,21 @@
   flex: 1;
 }
 .invite-people-dialog__link {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
   flex: none;
-  gap: 8px;
-  min-block-size: 58px;
+  gap: 6px;
+  min-width: 0;
   padding-block: 4px;
   margin: 0 16px;
   border-bottom: 1px solid var(--divider);
   font-size: 0.83rem;
 }
-.invite-people-dialog__link > div {
-  flex: 1 1 12em;
-  min-width: 0;
-}
-.invite-people-dialog__link button {
-  flex: none;
-  margin-inline-start: auto;
-}
-.invite-people-dialog__link p {
+.invite-people-dialog__link > p {
   margin: 0;
   color: var(--muted);
 }
-.invite-people-dialog__link-address {
-  display: block;
-  width: 100%;
-  border: 0;
-  border-radius: 2px;
-  padding: 0;
-  color: var(--muted);
-  background: transparent;
-  font: inherit;
-  text-overflow: ellipsis;
-  user-select: text;
-  -webkit-user-select: text;
-}
-.invite-people-dialog__link-address:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.invite-people-dialog__link button {
-  min-inline-size: 96px;
+.invite-people-dialog__link > button {
+  justify-self: start;
 }
 .invite-people-dialog__primary {
   min-inline-size: 112px;

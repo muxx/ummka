@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { readClipboardAllowed } from "../device/clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CopyMark } from "./CopyMark.tsx";
@@ -17,6 +18,7 @@ import {
   type ReaderOrigin,
   type ReaderWindow,
 } from "./PublishedReaderWindow.tsx";
+import { copyToClipboard } from "./post-action-scope.ts";
 import "./published-code-reader.css";
 
 const previewLimit = 4;
@@ -46,6 +48,18 @@ const copy = {
     blocked: "Копирование кода запрещено.",
     clipboardNotice: "Копирование кода запрещено на этом устройстве.",
     lines: { one: "строка", few: "строки", other: "строк" },
+  },
+};
+const linkCopy = {
+  en: {
+    action: "Copy link",
+    success: "Link copied",
+    failure: "Couldn’t copy the link.",
+  },
+  ru: {
+    action: "Скопировать ссылку",
+    success: "Ссылка скопирована.",
+    failure: "Не удалось скопировать ссылку.",
   },
 };
 const plurals = {
@@ -115,12 +129,15 @@ export function CodeCopy({
   source,
   locale,
   permission,
+  kind = "code",
 }: {
   source: string;
   locale: EntryLanguage;
   permission?: ReaderClipboard;
+  kind?: "code" | "link";
 }) {
   const words = copy[locale];
+  const announcementCopy = kind === "link" ? linkCopy[locale] : words;
   const [result, setResult] = useState<{ status: CopyStatus; attempt: number }>(
     {
       status: "ready",
@@ -162,7 +179,11 @@ export function CodeCopy({
           return;
         }
       }
-      await navigator.clipboard.writeText(source);
+      if (kind === "link") {
+        if (!(await copyToClipboard(source, () => owner.isConnected))) return;
+      } else {
+        await navigator.clipboard.writeText(source);
+      }
       if (owner.isConnected)
         setResult({ status: "copied", attempt: currentAttempt });
     } catch {
@@ -175,9 +196,9 @@ export function CodeCopy({
   const label = status === "copied" || status === "failed" ? words[status] : "";
   const announcement =
     status === "copied"
-      ? words.success
+      ? announcementCopy.success
       : status === "failed"
-        ? words.failure
+        ? announcementCopy.failure
         : status === "blocked" && permission?.allowed
           ? words.blocked
           : "";
@@ -193,9 +214,10 @@ export function CodeCopy({
           <button
             className="post-code-copy-button"
             type="button"
-            aria-label={words.action}
+            aria-label={announcementCopy.action}
             aria-disabled={status === "writing" || undefined}
-            data-tooltip={words.action}
+            data-tooltip={announcementCopy.action}
+            onKeyDown={guardButtonActivation}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => void write()}
           >

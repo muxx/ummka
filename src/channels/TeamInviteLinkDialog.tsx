@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef } from "react";
-import { isAndroid, isMobile } from "../build-platform.ts";
+import { isMobile } from "../build-platform.ts";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import {
@@ -8,6 +8,7 @@ import {
   useModalDialog,
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import { InvitationLinkBlock } from "./InvitationLinkBlock.tsx";
 import { PanelState } from "./PanelState.tsx";
 import { teamInviteRotationCopy } from "./team-invite-rotation-copy.ts";
 import { useTeamInviteLink } from "./use-team-invite-link.ts";
@@ -27,10 +28,6 @@ export const teamInviteCopy = {
     retry: "Retry",
     close: "Close",
     cancel: "Cancel",
-    copyLink: "Copy link",
-    copy: "Copy",
-    copied: "Link copied",
-    copyFailed: "Couldn’t copy the link.",
   },
   ru: {
     title: "Пригласить людей",
@@ -44,10 +41,6 @@ export const teamInviteCopy = {
     retry: "Повторить",
     close: "Закрыть",
     cancel: "Отмена",
-    copyLink: "Скопировать ссылку",
-    copy: "Скопировать",
-    copied: "Ссылка скопирована",
-    copyFailed: "Не удалось скопировать ссылку.",
   },
 };
 
@@ -83,8 +76,7 @@ export function TeamInviteLinkDialog({
   const teamLabel = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const action = useRef<HTMLButtonElement>(null);
-  const { shown, url, copyLink, feedback, retry, cancel } = useTeamInviteLink({
+  const { shown, retry, cancel } = useTeamInviteLink({
     account,
     teamId,
     allowed,
@@ -94,10 +86,7 @@ export function TeamInviteLinkDialog({
     unverifiedUrl,
     sessionIssue,
   });
-  const canRetry = shown.kind === "failed";
-  const copyLabel = isMobile && !isAndroid ? text.copy : text.copyLink;
-
-  useModalDialog(dialog, isMobile ? heading : action, { preventScroll: true });
+  useModalDialog(dialog, heading, { preventScroll: true });
   useLayoutEffect(() => {
     const node = dialog.current;
     if (!node || isMobile) return;
@@ -153,58 +142,43 @@ export function TeamInviteLinkDialog({
           </button>
         )
       }
-      action={
-        <button
-          ref={action}
-          type="button"
-          className="form-action team-invite-link-action"
-          data-tone="primary"
-          aria-disabled={!url && !canRetry}
-          onClick={() => {
-            if (canRetry) retry();
-            else void copyLink();
-          }}
-        >
-          <span aria-hidden={canRetry}>{copyLabel}</span>
-          <span aria-hidden={!canRetry}>{text.retry}</span>
-        </button>
-      }
     >
       <div className="team-invite-link-content">
-        <section
-          className="team-invite-link-details"
-          aria-label={text.link}
-          tabIndex={url ? 0 : undefined}
-        >
+        <div className="team-invite-link-details">
           {shown.kind === "ready" ? (
-            <p dir="ltr" className="team-invite-link-address">
-              {shown.url}
-            </p>
-          ) : (
-            <PanelState
-              variant={
-                shown.kind === "loading"
-                  ? "pending"
-                  : shown.kind === "failed"
-                    ? "error"
-                    : "empty"
-              }
-              role="status"
-              message={text[shown.kind]}
-              quiet
+            <InvitationLinkBlock
+              url={shown.url}
+              language={language}
+              focusOnRemoval={heading}
             />
+          ) : (
+            <>
+              <PanelState
+                variant={
+                  shown.kind === "loading"
+                    ? "pending"
+                    : shown.kind === "failed"
+                      ? "error"
+                      : "empty"
+                }
+                role="status"
+                message={text[shown.kind]}
+                quiet
+              />
+              {shown.kind === "failed" && (
+                <button
+                  className="form-action"
+                  type="button"
+                  onClick={() => {
+                    heading.current?.focus({ preventScroll: true });
+                    retry();
+                  }}
+                >
+                  {text.retry}
+                </button>
+              )}
+            </>
           )}
-        </section>
-        <div
-          className="team-invite-link-feedback"
-          data-error={feedback?.kind === "copyFailed" || undefined}
-        >
-          <span aria-hidden="true">{text.copyFailed}</span>
-          <span role="status" aria-atomic="true">
-            {feedback && (
-              <span key={feedback.sequence}>{text[feedback.kind]}</span>
-            )}
-          </span>
         </div>
       </div>
     </PromptDialog>

@@ -91,7 +91,7 @@
   border: 0;
   background: var(--divider);
 }
-.published-post code {
+:is(.published-post, .invitation-link-block) code {
   white-space: break-spaces;
   font:
     calc(var(--published-body-size) * var(--published-code-scale)) / 1.5
@@ -101,7 +101,8 @@
   border-radius: 4px;
   background: var(--surface);
 }
-.published-post pre {
+.published-post pre,
+.invitation-link-block {
   box-sizing: border-box;
   margin-block: 4px;
   max-inline-size: 100%;
@@ -113,13 +114,35 @@
   background: var(--surface);
   font-size: inherit;
 }
-.published-post pre code {
+:is(.published-post, .invitation-link-block) pre code {
   display: block;
   inline-size: max-content;
   padding: 0;
   border: 0;
   white-space: pre;
   overflow-wrap: normal;
+}
+.invitation-link-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(9rem, 46%);
+  align-items: start;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 6px 6px 12px;
+}
+.invitation-link-block > section {
+  min-width: 0;
+  align-self: center;
+}
+.invitation-link-block pre {
+  margin: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.invitation-link-block pre code {
+  inline-size: auto;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
 .published-post pre:focus {
   --focus-offset: -2px;

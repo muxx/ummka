@@ -3985,7 +3985,7 @@ test.each(["cold", "cached"] as const)(
     );
     const dialog = await screen.findByRole("dialog", { name: "Invite people" });
     const picker = within(dialog);
-    expect(await picker.findByDisplayValue(link)).toBeTruthy();
+    expect(await picker.findByText(link)).toBeTruthy();
     expect(picker.queryByRole("tab", { name: "Guests" })).toBeNull();
     expect(picker.queryByRole("searchbox")).toBeNull();
     expect(picker.queryByRole("button", { name: "Add" })).toBeNull();
@@ -4005,7 +4005,7 @@ test.each(["cold", "cached"] as const)(
     expect(
       picker.getByRole("searchbox", { name: "Guest email address" }),
     ).toBeTruthy();
-    expect(picker.queryByDisplayValue(link)).toBeNull();
+    expect(picker.queryByText(link)).toBeNull();
   },
 );
 
