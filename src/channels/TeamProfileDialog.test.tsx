@@ -37,6 +37,7 @@ function show({
     .mockResolvedValue(true);
   const verifications = new Map();
   const invitationVerifications = new Map();
+  const invalidatedLinks = new Map();
   render(<button type="button">Team menu</button>);
   const opener = screen.getByRole<HTMLButtonElement>("button", {
     name: "Team menu",
@@ -66,6 +67,7 @@ function show({
             inviteRotation && {
               account: inviteRotation,
               verifications: invitationVerifications,
+              invalidatedLinks,
             }
           }
           opener={opener}

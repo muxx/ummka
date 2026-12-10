@@ -8,6 +8,7 @@ export type TeamInviteVerification = { previous: string; confirmed: boolean };
 export type TeamSettingsVerifications = {
   icons: Map<string, TeamIconVerification>;
   invitationLinks: Map<string, TeamInviteVerification>;
+  invalidatedInvitationLinks: Map<string, Set<string>>;
 };
 
 export function createTeamSettingsVerifications() {
@@ -23,6 +24,7 @@ export function createTeamSettingsVerifications() {
       const verifications: TeamSettingsVerifications = {
         icons: new Map(),
         invitationLinks: new Map(),
+        invalidatedInvitationLinks: new Map(),
       };
       accounts.set(key, { userId, verifications });
       return verifications;

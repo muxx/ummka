@@ -31,7 +31,7 @@ function show(
   initial: {
     allowed?: boolean;
     online?: boolean;
-    invalidatedUrl?: string;
+    invalidatedUrls?: ReadonlySet<string>;
   } = {},
 ) {
   const read = vi.fn<WorkspaceConnection["readTeamInviteLink"]>();
@@ -90,7 +90,7 @@ afterEach(() => {
 });
 
 test("refuses to copy a signed response containing the invalidated link", async () => {
-  const { open, read, writeText } = show({ invalidatedUrl: url });
+  const { open, read, writeText } = show({ invalidatedUrls: new Set([url]) });
   const replacement = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;
   read.mockResolvedValueOnce(url).mockResolvedValueOnce(replacement);
   const dialog = open();

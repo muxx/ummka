@@ -647,10 +647,8 @@ export function ChannelsWorkspace({
   }, [accountOverlay, directoryOpen, focusDirectory]);
   const directoryTitle = directoryCopy[language].title;
   const teamName = team.displayName || team.name;
-  const invitationVerification = teamVerifications.invitationLinks.get(team.id);
-  const invalidatedInvitationUrl = invitationVerification?.confirmed
-    ? invitationVerification.previous
-    : undefined;
+  const invalidatedInvitationUrls =
+    teamVerifications.invalidatedInvitationLinks.get(team.id);
   useLayoutEffect(() => {
     if (!directoryOpen && restoreDirectoryFocus.current) {
       restoreDirectoryFocus.current = false;
@@ -7025,6 +7023,8 @@ export function ChannelsWorkspace({
               ? {
                   account: connection,
                   verifications: teamVerifications.invitationLinks,
+                  invalidatedLinks:
+                    teamVerifications.invalidatedInvitationLinks,
                 }
               : undefined
           }
@@ -7042,7 +7042,7 @@ export function ChannelsWorkspace({
           language={language}
           allowed={canInvite}
           online={online}
-          invalidatedUrl={invalidatedInvitationUrl}
+          invalidatedUrls={invalidatedInvitationUrls}
           opener={accountOverlay.opener}
           close={() => setAccountOverlay(null)}
           sessionIssue={sessionIssue}
@@ -7059,7 +7059,7 @@ export function ChannelsWorkspace({
           allowed={canAddTeamMember}
           showLink={accountOverlay.showLink}
           linkAllowed={canInvite}
-          invalidatedUrl={invalidatedInvitationUrl}
+          invalidatedUrls={invalidatedInvitationUrls}
           emailAllowed={canInviteByEmail}
           confirmedEmailPolicy={policy.confirmedServerPolicy}
           showMembers={accountOverlay.showMembers}

@@ -83,6 +83,7 @@ export function TeamProfileDialog({
   inviteRotation?: {
     account: TeamInviteRotationAccount;
     verifications: Map<string, TeamInviteVerification>;
+    invalidatedLinks: Map<string, Set<string>>;
   };
   opener: HTMLButtonElement;
   refresh: (

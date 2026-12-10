@@ -201,7 +201,11 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const teamVerifications = { icons: new Map(), invitationLinks: new Map() };
+const teamVerifications = {
+  icons: new Map(),
+  invitationLinks: new Map(),
+  invalidatedInvitationLinks: new Map(),
+};
 
 type DraftFileOwner = Awaited<ReturnType<Connection["openDraftFileWorkspace"]>>;
 

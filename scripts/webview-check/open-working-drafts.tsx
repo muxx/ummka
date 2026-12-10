@@ -58,7 +58,11 @@ function Probe({
   useLayoutEffect(() => report(source), [report, source]);
   return (
     <ChannelsWorkspace
-      teamVerifications={{ icons: new Map(), invitationLinks: new Map() }}
+      teamVerifications={{
+        icons: new Map(),
+        invitationLinks: new Map(),
+        invalidatedInvitationLinks: new Map(),
+      }}
       workspace={workspace}
       language="en"
     />

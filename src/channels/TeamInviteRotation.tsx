@@ -17,6 +17,7 @@ export type TeamInviteRotationAccount = Pick<
 export function TeamInviteRotation({
   account,
   verifications,
+  invalidatedLinks,
   teamId,
   language,
   online,
@@ -26,6 +27,7 @@ export function TeamInviteRotation({
 }: {
   account: TeamInviteRotationAccount;
   verifications: Map<string, TeamInviteVerification>;
+  invalidatedLinks: Map<string, Set<string>>;
   teamId: string;
   language: EntryLanguage;
   online: boolean;
@@ -54,6 +56,12 @@ export function TeamInviteRotation({
   function clearVerification() {
     verifications.delete(teamId);
     setPending(undefined);
+  }
+
+  function invalidate(previous: string) {
+    const addresses = invalidatedLinks.get(teamId);
+    if (addresses) addresses.add(previous);
+    else invalidatedLinks.set(teamId, new Set([previous]));
   }
 
   async function run(
@@ -96,10 +104,12 @@ export function TeamInviteRotation({
       setMessage(text.readFailed);
       return;
     }
-    if (check?.confirmed && next === check.previous) {
+    if (next && invalidatedLinks.get(teamId)?.has(next)) {
+      setUrl(undefined);
       setMessage(text.checkAgain);
       return;
     }
+    if (next && check && next !== check.previous) invalidate(check.previous);
     setUrl(next);
     clearVerification();
     setMessage(
@@ -145,6 +155,7 @@ export function TeamInviteRotation({
         return;
       }
       if (result.kind === "applied") {
+        invalidate(previous);
         const check = { previous, confirmed: true };
         verifications.set(teamId, check);
         setPending(check);

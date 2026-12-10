@@ -1370,6 +1370,76 @@ test("private responses survive a round trip through the team chooser within one
   }
 });
 
+function allowTeamSettings(
+  connection: ReturnType<typeof offlineWorkspace>["connection"],
+  team: ReturnType<typeof offlineWorkspace>["team"],
+) {
+  connection.readJoinedTeams.mockResolvedValue({
+    teams: [{ ...team, roles: "team_user" }],
+    selectedTeam: team.id,
+  });
+  connection.readSavedTeamRoles.mockResolvedValue({
+    systemRoles: "",
+    definitions: [
+      { name: "team_user", permissions: ["manage_team", "invite_user"] },
+    ],
+  });
+  Object.assign(connection, {
+    readTeamProfile: async () => ({
+      displayName: team.displayName,
+      description: "",
+    }),
+  });
+}
+
+test("keeps an invalidated link out of Invite people after replacement readback", async () => {
+  const { team, connection } = offlineWorkspace();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  allowTeamSettings(connection, team);
+  const before = `${origin}/signup_user_complete/?id=${"a".repeat(26)}`;
+  const after = `${origin}/signup_user_complete/?id=${"b".repeat(26)}`;
+  const readTeamInviteLink = vi
+    .fn<WorkspaceConnection["readTeamInviteLink"]>()
+    .mockResolvedValueOnce(before)
+    .mockResolvedValueOnce(after)
+    .mockResolvedValueOnce(before)
+    .mockResolvedValueOnce(after);
+  const regenerateTeamInviteLink = vi
+    .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+    .mockResolvedValue({ kind: "applied" });
+  Object.assign(connection, { readTeamInviteLink, regenerateTeamInviteLink });
+  render(<App language="en" />);
+  const menu = await screen.findByRole("button", {
+    name: `Team menu, ${team.displayName}`,
+  });
+  fireEvent.click(menu);
+  fireEvent.click(await screen.findByRole("button", { name: "Team settings" }));
+  const settings = within(
+    await screen.findByRole("dialog", { name: "Team settings" }),
+  );
+  await settings.findByText(before);
+  fireEvent.click(settings.getByRole("button", { name: "Regenerate link" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+    ).getByRole("button", { name: "Regenerate" }),
+  );
+  await settings.findByText(after);
+  fireEvent.click(settings.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(menu);
+  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
+  const invite = within(
+    await screen.findByRole("dialog", { name: "Invite people" }),
+  );
+  const retry = await invite.findByRole("button", { name: "Retry" });
+  expect(invite.queryByText(before)).toBeNull();
+  expect(invite.queryByRole("button", { name: /^Copy(?: link)?$/ })).toBeNull();
+  fireEvent.click(retry);
+  await invite.findByText(after);
+  expect(regenerateTeamInviteLink).toHaveBeenCalledOnce();
+  expect(readTeamInviteLink).toHaveBeenCalledTimes(4);
+});
+
 test("keeps invitation verification when a system permalink switches servers during the write", async () => {
   const { team, connection } = offlineWorkspace();
   const other = offlineWorkspace();
@@ -1407,16 +1477,7 @@ test("keeps invitation verification when a system permalink switches servers dur
         ReturnType<typeof openAccountRestConnection>
       >,
   );
-  connection.readJoinedTeams.mockResolvedValue({
-    teams: [{ ...team, roles: "team_user" }],
-    selectedTeam: team.id,
-  });
-  connection.readSavedTeamRoles.mockResolvedValue({
-    systemRoles: "",
-    definitions: [
-      { name: "team_user", permissions: ["manage_team", "invite_user"] },
-    ],
-  });
+  allowTeamSettings(connection, team);
   const before = `${origin}/signup_user_complete/?id=${"a".repeat(26)}`;
   const after = `${origin}/signup_user_complete/?id=${"b".repeat(26)}`;
   const readTeamInviteLink = vi
@@ -1435,10 +1496,6 @@ test("keeps invitation verification when a system permalink switches servers dur
   Object.assign(connection, {
     readTeamInviteLink,
     regenerateTeamInviteLink,
-    readTeamProfile: async () => ({
-      displayName: team.displayName,
-      description: "",
-    }),
   });
   let receive!: Parameters<typeof watchSystemChannelsLinks>[0];
   vi.mocked(watchSystemChannelsLinks).mockImplementation(
