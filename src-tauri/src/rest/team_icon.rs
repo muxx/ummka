@@ -385,11 +385,12 @@ mod tests {
                 let mut socket = acceptor.accept(socket).await.unwrap();
                 let mut incomplete = Vec::new();
                 let _ = socket.read_to_end(&mut incomplete).await;
-                if known_length {
-                    let end_of_headers = incomplete
-                        .windows(4)
-                        .position(|bytes| bytes == b"\r\n\r\n")
-                        .unwrap();
+                // A short source can abort before the client flushes HTTP headers.
+                // If it sent a length, the peer must have received fewer bytes.
+                if known_length
+                    && let Some(end_of_headers) =
+                        incomplete.windows(4).position(|bytes| bytes == b"\r\n\r\n")
+                {
                     let headers = String::from_utf8_lossy(&incomplete[..end_of_headers]);
                     let declared = headers
                         .lines()
