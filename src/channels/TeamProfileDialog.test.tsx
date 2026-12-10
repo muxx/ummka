@@ -205,7 +205,7 @@ test.each([" Winter ", "   "])(
   },
 );
 
-test.each([true, false])(
+test.each(["succeeded", "refused", "rejected"] as const)(
   "refreshes the confirmed name while keeping a conflicted description open, first refresh %s",
   async (firstRefresh) => {
     const { account, open, opener, refresh } = show();
@@ -213,7 +213,9 @@ test.each([true, false])(
       displayName: "Snow",
       description: "Updated elsewhere",
     });
-    refresh.mockResolvedValueOnce(firstRefresh);
+    if (firstRefresh === "rejected")
+      refresh.mockRejectedValueOnce(new TypeError("Network error"));
+    else refresh.mockResolvedValueOnce(firstRefresh === "succeeded");
     account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
     const dialog = open();
     const save = await dialog.findByRole("button", { name: "Save" });
@@ -226,13 +228,13 @@ test.each([true, false])(
     fireEvent.change(description, { target: { value: "My draft" } });
     fireEvent.click(save);
     fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
-    if (!firstRefresh) {
+    if (firstRefresh !== "succeeded") {
       await dialog.findByText("Couldn’t update the team menu. Check again.");
       expect(description.readOnly).toBe(true);
       fireEvent.click(dialog.getByRole("button", { name: "Check" }));
     }
     await dialog.findByText("The server value is “Updated elsewhere”.");
-    expect(refresh).toHaveBeenCalledTimes(firstRefresh ? 1 : 2);
+    expect(refresh).toHaveBeenCalledTimes(firstRefresh === "succeeded" ? 1 : 2);
     expect(description.value).toBe("My draft");
     fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(document.activeElement).toBe(opener);

@@ -149,7 +149,7 @@ export function TeamProfileDialog({
       const active = body.ownerDocument.activeElement;
       // When the keyboard opens during an edit, keep the field in view.
       if (
-        !input &&
+        active !== input &&
         active instanceof HTMLElement &&
         body.contains(active) &&
         active.matches("input:not([readonly]), textarea:not([readonly])")
@@ -243,11 +243,12 @@ export function TeamProfileDialog({
     try {
       const refreshed = await refresh(signal);
       signal.throwIfAborted();
-      if (refreshed) finish();
+      return refreshed;
     } catch (error) {
       const failure = workspaceFailure(error, "network");
       if (signal.aborted || failure === "session" || failure === "unauthorized")
         throw error;
+      return false;
     }
   }
 
@@ -255,12 +256,15 @@ export function TeamProfileDialog({
     setEditor({ initial: profile, draft: profile });
     setPending({ kind: "refresh" });
     setMessage(text.refreshFailed);
-    await refreshMenu(signal);
+    if (await refreshMenu(signal)) finish();
   }
 
   function verify(check: Pending) {
     return run("checking", async (signal) => {
-      if (check.kind === "refresh") return refreshMenu(signal);
+      if (check.kind === "refresh") {
+        if (await refreshMenu(signal)) finish();
+        return;
+      }
       const current = await readProfile(signal);
       if (!current) return;
       const conflict: TeamProfilePatch = {};
@@ -279,9 +283,7 @@ export function TeamProfileDialog({
       ) {
         setPending({ kind: "verify", patch: remaining, refreshName: true });
         setMessage(text.checkRefreshFailed);
-        const refreshed = await refresh(signal);
-        signal.throwIfAborted();
-        if (!refreshed) return;
+        if (!(await refreshMenu(signal))) return;
       }
       setEditor({
         initial: current,
