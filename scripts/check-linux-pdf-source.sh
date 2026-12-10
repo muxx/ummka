@@ -17,25 +17,14 @@ mkdir -p "$cache"
 stage=$(mktemp -d "$cache/run.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
-# Keep verified archives for offline checks. Parallel runs publish complete files only.
-fetch() {
-    name=$1
-    digest=$2
-    if [ ! -f "$cache/$name" ]; then
-        curl -fsSL --retry 3 "$3" -o "$stage/$name"
-        printf '%s  %s\n' "$digest" "$stage/$name" | sha256sum --check --status
-        mv -f "$stage/$name" "$cache/$name"
-    fi
-    printf '%s  %s\n' "$digest" "$cache/$name" | sha256sum --check --status
-}
 cli_name=gh_${verifier}_linux_${cli_arch}
-fetch "$cli_name.tar.gz" "$(property "verifier.linux_$cli_arch")" \
-    "https://github.com/cli/cli/releases/download/v$verifier/$cli_name.tar.gz"
+sh scripts/contract/download-verified.sh "$cache/$cli_name.tar.gz" \
+    "https://github.com/cli/cli/releases/download/v$verifier/$cli_name.tar.gz" "$(property "verifier.linux_$cli_arch")"
 tar --no-same-owner -xzf "$cache/$cli_name.tar.gz" -C "$stage" "$cli_name/bin/gh"
 
 engine=pdfium-linux-$arch.tgz
-fetch "$engine" "$(property "linux.$arch.archive")" \
-    "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$version/$engine"
+sh scripts/contract/download-verified.sh "$cache/$engine" \
+    "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$version/$engine" "$(property "linux.$arch.archive")"
 archive=$cache/$engine
 "$stage/$cli_name/bin/gh" attestation verify "$archive" --repo bblanchon/pdfium-binaries \
     --signer-workflow bblanchon/pdfium-binaries/.github/workflows/build-all.yml \
