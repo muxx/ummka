@@ -28,6 +28,10 @@ type Catalog = {
   channels: Map<string, string>;
   threads: Map<string, ThreadHistoryAddress>;
 };
+type MembershipProbe = { signal: AbortSignal; accepted?: string };
+function rateLimitedResponse(error: unknown) {
+  return error instanceof ResponseError && error.response.status === 429;
+}
 type Work = HistoryPostAddress & { revision: string };
 type Boundary = {
   updated: number;
@@ -401,26 +405,37 @@ export function accountHistorySync(
   // Keep one journal reader and recheck each prior membership before serving it.
   async function readCatalogWithJournal(
     signal: AbortSignal,
-    readJournal: (active: AbortSignal) => Promise<void>,
+    previous: Catalog,
+    readJournal: (active: AbortSignal, probe: MembershipProbe) => Promise<void>,
   ) {
     const controller = new AbortController();
     const active = AbortSignal.any([signal, controller.signal]);
     const request = owner.catalog(active);
     const checking = new AbortController();
-    const probe = AbortSignal.any([signal, checking.signal]);
+    const probe: MembershipProbe = {
+      signal: AbortSignal.any([signal, checking.signal]),
+    };
+    const accepted = new AbortController();
+    const reading = AbortSignal.any([signal, accepted.signal]);
     let resume: (() => void) | undefined;
     const notify = () => resume?.();
-    function finish() {
+    function finish(next?: Catalog) {
+      if (
+        !next ||
+        next.collapsed !== previous.collapsed ||
+        (probe.accepted && !next.channels.has(probe.accepted))
+      )
+        accepted.abort();
       checking.abort();
       notify();
     }
-    void request.then(finish, finish);
+    void request.then(finish, () => finish());
     notifyCatalogWait = notify;
     signal.addEventListener("abort", notify, { once: true });
     try {
       while (!checking.signal.aborted) {
         signal.throwIfAborted();
-        if (journalQueued) await readJournal(probe);
+        if (journalQueued) await readJournal(reading, probe);
         signal.throwIfAborted();
         if (!checking.signal.aborted && !journalQueued)
           await new Promise<void>((resolve) => {
@@ -430,7 +445,11 @@ export function accountHistorySync(
       return await request;
     } catch (error) {
       // The completed catalog owns the next pass over any unfinished rows.
-      if (checking.signal.aborted && !signal.aborted && error === probe.reason)
+      if (
+        checking.signal.aborted &&
+        !signal.aborted &&
+        (error === probe.signal.reason || error === reading.reason)
+      )
         return await request;
       throw error;
     } finally {
@@ -450,12 +469,9 @@ export function accountHistorySync(
         owner.isMember(team, channel, signal),
       );
     } catch (error) {
+      if (rateLimitedResponse(error)) throw error;
       signal.throwIfAborted();
-      if (
-        !temporaryHistoryFailure(error) ||
-        (error instanceof ResponseError && error.response.status === 429)
-      )
-        throw error;
+      if (!temporaryHistoryFailure(error)) throw error;
       if (error instanceof ResponseError) void releaseErrorBody(error);
       return false;
     }
@@ -473,8 +489,8 @@ export function accountHistorySync(
         const revision = catalogRevision;
         const previous = catalog;
         const state = previous
-          ? await readCatalogWithJournal(signal, (active) =>
-              drainJournal(previous, active, true),
+          ? await readCatalogWithJournal(signal, previous, (active, probe) =>
+              drainJournal(previous, active, probe),
             )
           : await owner.catalog(signal);
         signal.throwIfAborted();
@@ -524,9 +540,9 @@ export function accountHistorySync(
       async function drainJournal(
         state: Catalog,
         signal: AbortSignal,
-        checkMembership = false,
+        probe?: MembershipProbe,
       ) {
-        const skipped = checkMembership ? awaitingCatalog : deferredChannels;
+        const skipped = probe ? awaitingCatalog : deferredChannels;
         journalQueued = false;
         for (;;) {
           signal.throwIfAborted();
@@ -541,15 +557,23 @@ export function accountHistorySync(
           }
           for (const [channelId, rows] of channels) {
             try {
-              if (checkMembership) {
+              if (probe) {
+                if (probe.signal.aborted) return;
+                probe.accepted = undefined;
                 const team = state.channels.get(channelId);
                 if (
                   !team ||
-                  !(await confirmJournalMembership(team, channelId, signal))
+                  !(await confirmJournalMembership(
+                    team,
+                    channelId,
+                    probe.signal,
+                  ))
                 ) {
                   skipped.add(channelId);
                   continue;
                 }
+                if (probe.signal.aborted) return;
+                probe.accepted = channelId;
                 signal.throwIfAborted();
               }
               if (state.channels.has(channelId)) {
@@ -615,7 +639,7 @@ export function accountHistorySync(
                     a &&
                     !rows.some((r) => r.postId === id && r.kind === "deleted")
                   ) {
-                    if (checkMembership) refreshRoots.add(id);
+                    if (probe) refreshRoots.add(id);
                     else prepare(a);
                   }
                 }
@@ -631,12 +655,10 @@ export function accountHistorySync(
               signal.throwIfAborted();
               for (const row of rows) await store.finish(row);
             } catch (error) {
+              if (rateLimitedResponse(error)) throw error;
               signal.throwIfAborted();
-              if (
-                error instanceof ResponseError &&
-                error.response.status === 429
-              )
-                throw error;
+              if (probe?.signal.aborted && error === probe.signal.reason)
+                return;
               skipped.add(channelId);
               deferredChannels.add(channelId);
               if (error instanceof ResponseError) void releaseErrorBody(error);

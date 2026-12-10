@@ -682,9 +682,13 @@ test.each([true, false])(
   },
 );
 
-test.each([503, 429])(
-  "a warm membership probe returning %i respects the signed catalog and account deadline",
-  async (status) => {
+test.each([
+  [503, false],
+  [429, false],
+  [429, true],
+] as const)(
+  "a warm membership probe returning %i respects the signed catalog and account deadline (same turn=%s)",
+  async (status, sameTurn) => {
     vi.useFakeTimers();
     const { sync, owner, store, created, lifetime } = fixture(200);
     const { readEventReceipt } = await import("./channel-event-receipts.ts");
@@ -699,16 +703,22 @@ test.each([503, 429])(
       });
       sync.freshQueue(2);
       await vi.advanceTimersByTimeAsync(0);
-      owner.isMember.mockRejectedValueOnce(
-        new ResponseError(
-          new Response(null, { status, headers: { "Retry-After": "120" } }),
-        ),
-      );
+      let refuse!: (error: unknown) => void;
+      const membership = new Promise<boolean>((_, reject) => {
+        refuse = reject;
+      });
+      owner.isMember.mockReturnValueOnce(membership);
       const event = created("7");
       await sync.notice({ kind: "posts", changes: [event] });
       const receipt = readEventReceipt([event], lifetime.signal);
       await vi.advanceTimersByTimeAsync(0);
       expect(owner.isMember).toHaveBeenCalledOnce();
+      refuse(
+        new ResponseError(
+          new Response(null, { status, headers: { "Retry-After": "120" } }),
+        ),
+      );
+      if (!sameTurn) await vi.advanceTimersByTimeAsync(0);
       directory.resolve();
       await vi.advanceTimersByTimeAsync(0);
       if (status === 429) {
@@ -724,6 +734,61 @@ test.each([503, 429])(
       directory.resolve();
       lifetime.abort();
       vi.useRealTimers();
+    }
+  },
+);
+
+test.each([true, false])(
+  "a confirmed live head survives catalog completion only while its membership holds (member=%s)",
+  async (member) => {
+    const { sync, owner, created, lifetime, store } = fixture(200);
+    const { readEventReceipt } = await import("./channel-event-receipts.ts");
+    const directory = pending<void>(),
+      head = pending<void>(),
+      started = pending<AbortSignal>();
+    try {
+      sync.online(true);
+      await vi.waitFor(() => expect(store.advance).toHaveBeenCalled());
+      const previous = await owner.catalog.mock.results[0].value;
+      owner.catalog.mockImplementationOnce(async () => {
+        await directory.promise;
+        return {
+          ...previous,
+          channels: member ? previous.channels : new Map(),
+          threads: new Map(),
+        };
+      });
+      sync.freshQueue(2);
+      await vi.waitFor(() => expect(owner.catalog).toHaveBeenCalledTimes(2));
+      const page = owner.page.getMockImplementation();
+      if (!page) throw Error("Missing signed page fixture");
+      owner.page.mockImplementation(async (q, signal) => {
+        if (q.kind === "latest") {
+          started.resolve(signal);
+          await head.promise;
+          signal.throwIfAborted();
+        }
+        return page(q, signal);
+      });
+      const event = { ...created("6"), rootId: null };
+      await sync.notice({ kind: "posts", changes: [event] });
+      const receipt = readEventReceipt([event], lifetime.signal, true);
+      const signal = await started.promise;
+      directory.resolve();
+      await new Promise((done) => setTimeout(done, 0));
+      expect(signal.aborted).toBe(!member);
+      head.resolve();
+      await expect(receipt).resolves.toMatchObject(
+        member ? { head: { collapsed: true } } : { channelDenied: true },
+      );
+      expect(owner.post).toHaveBeenCalledOnce();
+      expect(
+        owner.page.mock.calls.filter(([q]) => q.kind === "latest"),
+      ).toHaveLength(1);
+    } finally {
+      directory.resolve();
+      head.resolve();
+      lifetime.abort();
     }
   },
 );
