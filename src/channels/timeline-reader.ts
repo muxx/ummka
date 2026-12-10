@@ -487,7 +487,6 @@ export function createTimelineReader(
   async function readChanges() {
     if (
       !changed ||
-      (state.status === "superseded" && !!boundary && !state.page) ||
       needsProof ||
       projection ||
       pending ||
@@ -523,11 +522,12 @@ export function createTimelineReader(
     const scope = { channelId, collapsedThreads };
     try {
       let read = before;
+      const awaitingEntry =
+        state.status === "superseded" && !state.page && !!boundary;
       const entry =
-        read !== "latest" &&
         boundary &&
-        !paged &&
-        state.page?.gapsBefore?.length
+        (awaitingEntry ||
+          (read !== "latest" && !paged && state.page?.gapsBefore?.length))
           ? await account.readChannelWindow({
               ...scope,
               kind: "unread",
@@ -536,10 +536,12 @@ export function createTimelineReader(
               older: channelPageSize / 2,
             })
           : null;
+      if (awaitingEntry && (!entry || entry.unreadStartUnverified)) return;
       const keepsPlace =
         entry &&
-        read !== "latest" &&
-        read.some((id) => entry.posts.some((post) => post.id === id));
+        (awaitingEntry ||
+          (read !== "latest" &&
+            read.some((id) => entry.posts.some((post) => post.id === id))));
       let result = keepsPlace
         ? {
             page: await readVisitedSpan(

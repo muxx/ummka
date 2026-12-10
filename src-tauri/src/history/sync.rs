@@ -17,16 +17,17 @@ pub(super) const OLDEST_MEMBER: &str = "SELECT min(t) FROM (
 // Read the oldest visible member of the one window reaching the current
 // channel head. A different saved window cannot prove the gap is filled.
 // 'before' excludes a whole millisecond, so start one timestamp inside it.
-pub(super) const UNREAD_CONTINUATION: &str = "WITH edge AS MATERIALIZED (
-    SELECT w.id AS win, m.created FROM history_window w
-    CROSS JOIN history_window_post m ON m.window_id=w.id
+pub(super) const UNREAD_CONTINUATION: &str = concat!("WITH edge AS MATERIALIZED (
+    SELECT o.id AS win, m.created FROM history_window o
+    LEFT JOIN history_access a ON a.channel_id=o.channel_id AND a.thread_id=''
+    CROSS JOIN history_window_post m ON m.window_id=o.id
     CROSS JOIN history_visible_post p ON p.id=m.post_id
-    WHERE w.channel_id=?1 AND w.collapsed=?2 AND w.recent=1 AND w.older IS NOT ''
+    WHERE o.channel_id=?1 AND o.collapsed=?2 AND o.recent=1 AND (", include_str!("windows/older_hint.sql"), ") IS NOT ''
     ORDER BY m.created,m.tie LIMIT 1
 ) SELECT m.post_id,(SELECT created FROM edge) FROM history_window_post m
     CROSS JOIN history_visible_post p ON p.id=m.post_id
     WHERE m.window_id=(SELECT win FROM edge WHERE created>?3) AND m.created>(SELECT created FROM edge)
-    ORDER BY m.created,m.tie LIMIT 1";
+    ORDER BY m.created,m.tie LIMIT 1");
 
 pub(super) const OLDEST_THREAD_MEMBER: &str =
     "SELECT min(t) FROM (

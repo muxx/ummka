@@ -260,6 +260,45 @@ test("a live channel head prepares its unread span even when the channel was rea
   lifetime.abort();
 });
 
+test("a live head replacing a queued unread window starts from the new continuation", async () => {
+  const { sync, owner, store, channelId, teamId, created, lifetime } =
+    fixture(100);
+  const state = await owner.catalog();
+  const second = "b".repeat(26),
+    third = "z".repeat(26);
+  for (const id of [channelId, second, third]) {
+    state.channels.set(id, teamId);
+    state.visits.set(id, { at: 10, unread: true });
+  }
+  owner.catalog.mockResolvedValue(state);
+  let oldest = 50;
+  let completed = false;
+  store.unreadContinuation.mockImplementation(async (id) =>
+    id === channelId && !completed ? { postId: String(oldest), oldest } : null,
+  );
+  const ordinary = owner.page.getMockImplementation();
+  if (!ordinary) throw Error("Missing fixture page");
+  owner.page.mockImplementation(async (q, signal) => {
+    if (q.channelId === second && oldest === 50) {
+      await sync.notice({
+        kind: "posts",
+        changes: [{ ...created("3"), rootId: null }],
+      });
+      oldest = 200;
+    }
+    if (q.kind === "before" && q.postId === "200") completed = true;
+    return ordinary(q, signal);
+  });
+  sync.online(true);
+  await vi.waitFor(() => expect(completed).toBe(true));
+  expect(
+    owner.page.mock.calls.flatMap(([q]) =>
+      q.kind === "before" ? [q.postId] : [],
+    ),
+  ).toEqual(["50", "200"]);
+  lifetime.abort();
+});
+
 test("unread fills rotate between channels and leave a stationary time cursor for the next sweep", async () => {
   const { sync, owner, store, channelId, teamId, lifetime } = fixture(100);
   const other = "q".repeat(26);

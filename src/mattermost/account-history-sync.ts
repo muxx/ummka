@@ -670,7 +670,12 @@ export function accountHistorySync(
                   const visit = state.visits.get(channelId);
                   if (visit) {
                     visit.unread = true;
-                    if (!work.has(channelId)) work.set(channelId, Infinity);
+                    // A signed head can replace the window that supplied the queued timestamp.
+                    if (
+                      !work.has(channelId) ||
+                      work.get(channelId) !== undefined
+                    )
+                      work.set(channelId, Infinity);
                   }
                 }
                 for (const id of new Set(

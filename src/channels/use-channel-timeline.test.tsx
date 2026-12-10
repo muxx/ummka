@@ -1842,6 +1842,26 @@ test("a superseded unread entry keeps an unrelated saved channel end off screen"
   });
   await waitFor(() => expect(view.result.current.status).toBe("superseded"));
   expect(view.result.current.page).toBeNull();
+  view.result.current.viewport.current = viewport([]);
+  const first = { ...newer, createAt: 200 };
+  let prepared = false;
+  native.readChannelWindow.mockImplementation(async (q) =>
+    q.kind === "unread"
+      ? {
+          ...page(first),
+          ...(!prepared && { unreadStartUnverified: true as const }),
+        }
+      : page(old),
+  );
+  await act(async () => native.notify(channelId));
+  expect(view.result.current.page).toBeNull();
+  prepared = true;
+  await act(async () => native.notify(channelId));
+  await waitFor(() =>
+    expect(view.result.current.initialUnreadId).toBe(first.id),
+  );
+  expect(view.result.current.status).toBe("ready");
+  expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
 });
 
 function visitedWindows(

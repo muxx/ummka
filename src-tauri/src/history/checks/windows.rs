@@ -905,6 +905,7 @@ fn empty_restrictions_survive_reopen_and_only_fresh_signed_history_restores_acce
     let mut view = AccountHistory::open(dir.path(), &owner)?;
     let mut cached = page(WindowSource::Latest, &[(A, 180), (B, 100), (C, 90)]);
     if let PostChange::Save(post) = &mut cached.changes[0] {
+        post.user_id = BOB.into();
         post.root_id = Some(B.into());
     }
     cached.prev_post_id = Some(D.into());
@@ -922,6 +923,9 @@ fn empty_restrictions_survive_reopen_and_only_fresh_signed_history_restores_acce
     let result = view.read_latest_window(CHANNEL, false, 10)?.unwrap();
     assert_eq!(ids(&result), [A]);
     assert_eq!(result.older, WindowEdge::End);
+    let unread = view.read_unread_window(CHANNEL, false, 50, 2, 2)?.unwrap();
+    assert_eq!(ids(&unread), [A]);
+    assert!(!unread.unread_start_unverified);
     assert_eq!(result.first_inaccessible_post_time, 150);
     assert!(view.read_post(B)?.is_none());
     assert!(view.read_window_around(CHANNEL, false, B, 1, 1)?.is_none());
