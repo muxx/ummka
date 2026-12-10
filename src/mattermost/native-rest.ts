@@ -3507,7 +3507,7 @@ export async function openAccountRestConnection(
     },
     regenerateTeamInviteLink(teamId: string, signal?: AbortSignal) {
       return runAccountRequest(
-        (active) => regenerateTeamInviteLink(teamsApi, teamId, active),
+        (active) => regenerateTeamInviteLink(config, teamId, active),
         signal,
       );
     },

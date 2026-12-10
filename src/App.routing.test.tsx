@@ -1370,6 +1370,207 @@ test("private responses survive a round trip through the team chooser within one
   }
 });
 
+function allowTeamSettings(
+  connection: ReturnType<typeof offlineWorkspace>["connection"],
+  team: ReturnType<typeof offlineWorkspace>["team"],
+) {
+  connection.readJoinedTeams.mockResolvedValue({
+    teams: [{ ...team, roles: "team_user" }],
+    selectedTeam: team.id,
+  });
+  connection.readSavedTeamRoles.mockResolvedValue({
+    systemRoles: "",
+    definitions: [
+      { name: "team_user", permissions: ["manage_team", "invite_user"] },
+    ],
+  });
+  Object.assign(connection, {
+    readTeamProfile: async () => ({
+      displayName: team.displayName,
+      description: "",
+    }),
+  });
+}
+
+test("keeps an invalidated link out of Invite people after replacement readback", async () => {
+  const { team, connection } = offlineWorkspace();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  allowTeamSettings(connection, team);
+  const before = `${origin}/signup_user_complete/?id=${"a".repeat(26)}`;
+  const after = `${origin}/signup_user_complete/?id=${"b".repeat(26)}`;
+  const readTeamInviteLink = vi
+    .fn<WorkspaceConnection["readTeamInviteLink"]>()
+    .mockResolvedValueOnce(before)
+    .mockResolvedValueOnce(before)
+    .mockResolvedValueOnce(after);
+  const regenerateTeamInviteLink = vi
+    .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+    .mockResolvedValue({ kind: "applied", url: after });
+  Object.assign(connection, { readTeamInviteLink, regenerateTeamInviteLink });
+  render(<App language="en" />);
+  const menu = await screen.findByRole("button", {
+    name: `Team menu, ${team.displayName}`,
+  });
+  fireEvent.click(menu);
+  fireEvent.click(await screen.findByRole("button", { name: "Team settings" }));
+  const settings = within(
+    await screen.findByRole("dialog", { name: "Team settings" }),
+  );
+  await settings.findByText(before);
+  fireEvent.click(settings.getByRole("button", { name: "Regenerate link" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+    ).getByRole("button", { name: "Regenerate" }),
+  );
+  await settings.findByText(after);
+  expect(readTeamInviteLink).toHaveBeenCalledOnce();
+  fireEvent.click(settings.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(menu);
+  fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
+  const invite = within(
+    await screen.findByRole("dialog", { name: "Invite people" }),
+  );
+  const retry = await invite.findByRole("button", { name: "Retry" });
+  expect(invite.queryByText(before)).toBeNull();
+  expect(invite.queryByRole("button", { name: /^Copy(?: link)?$/ })).toBeNull();
+  fireEvent.click(retry);
+  await invite.findByText(after);
+  expect(regenerateTeamInviteLink).toHaveBeenCalledOnce();
+  expect(readTeamInviteLink).toHaveBeenCalledTimes(3);
+});
+
+test("keeps invitation verification when a system permalink switches servers during the write", async () => {
+  const { team, connection } = offlineWorkspace();
+  const other = offlineWorkspace();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const next = "https://summer.example.test";
+  const otherUser = "z".repeat(26);
+  const installations = [origin, next];
+  let selected = origin;
+  launch.mockImplementation(async () => ({
+    status: "ready",
+    serverUrl: selected,
+    userId: selected === origin ? user : otherUser,
+    installations,
+  }));
+  vi.mocked(readInstallationSelection).mockImplementation(async () => ({
+    installations,
+    selected,
+  }));
+  vi.mocked(selectInstallation).mockImplementation(async (serverUrl) => {
+    selected = serverUrl;
+  });
+  vi.mocked(getCurrentAccountId).mockImplementation(async (serverUrl) =>
+    serverUrl === origin ? user : otherUser,
+  );
+  const summer = { ...other.team, displayName: "Summer HQ" };
+  other.connection.readJoinedTeams.mockResolvedValue({
+    teams: [summer],
+    selectedTeam: summer.id,
+  });
+  vi.mocked(openAccountRestConnection).mockImplementation(
+    async (serverUrl) =>
+      (serverUrl === origin
+        ? connection
+        : other.connection) as unknown as Awaited<
+        ReturnType<typeof openAccountRestConnection>
+      >,
+  );
+  allowTeamSettings(connection, team);
+  const before = `${origin}/signup_user_complete/?id=${"a".repeat(26)}`;
+  const after = `${origin}/signup_user_complete/?id=${"b".repeat(26)}`;
+  const readTeamInviteLink = vi
+    .fn<WorkspaceConnection["readTeamInviteLink"]>()
+    .mockResolvedValueOnce(before)
+    .mockResolvedValue(after);
+  const regenerateTeamInviteLink = vi
+    .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+    .mockImplementation(async (_teamId, signal) => {
+      await new Promise<void>((resolve) =>
+        signal?.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      signal?.throwIfAborted();
+      return { kind: "applied", url: after };
+    });
+  Object.assign(connection, {
+    readTeamInviteLink,
+    regenerateTeamInviteLink,
+  });
+  let receive!: Parameters<typeof watchSystemChannelsLinks>[0];
+  vi.mocked(watchSystemChannelsLinks).mockImplementation(
+    async (navigate, _error, _signal, observers) => {
+      receive = navigate;
+      observers?.onEmpty?.();
+      return { retry: vi.fn(), dismiss: vi.fn() };
+    },
+  );
+  async function settings() {
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: `Team menu, ${team.displayName}`,
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Team settings" }),
+    );
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Team settings" }),
+    );
+    return within(
+      await dialog.findByRole("region", { name: "Invitation link" }),
+    );
+  }
+  async function openServer(serverUrl: string, userId: string) {
+    const postId = "p".repeat(26);
+    await act(async () => {
+      void receive(
+        {
+          id: serverUrl,
+          href: `${serverUrl}/winter/pl/${postId}`,
+          route: {
+            status: "ready",
+            target: { kind: "permalink", serverUrl, team: "winter", postId },
+            userId,
+          },
+        },
+        new AbortController().signal,
+      );
+    });
+  }
+  render(<App language="en" />);
+  const there = await settings();
+  await there.findByText(before);
+  fireEvent.click(there.getByRole("button", { name: "Regenerate link" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+    ).getByRole("button", { name: "Regenerate" }),
+  );
+  expect(regenerateTeamInviteLink).toHaveBeenCalledOnce();
+  expect(there.queryByText(before)).toBeNull();
+
+  await openServer(next, otherUser);
+  await screen.findByRole("button", {
+    name: `Team menu, ${summer.displayName}`,
+  });
+  expect(regenerateTeamInviteLink.mock.calls[0][1]?.aborted).toBe(true);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Don’t open this link" }),
+  );
+  await openServer(origin, user);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Don’t open this link" }),
+  );
+  const back = await settings();
+  expect(readTeamInviteLink).toHaveBeenCalledOnce();
+  expect(back.queryByText(before)).toBeNull();
+  fireEvent.click(back.getByRole("button", { name: "Check" }));
+  await back.findByText(after);
+  expect(readTeamInviteLink).toHaveBeenCalledTimes(2);
+  expect(regenerateTeamInviteLink).toHaveBeenCalledOnce();
+});
+
 test("an unresolved team member removal survives a team switch within the same account", async () => {
   const { team, connection } = offlineWorkspace();
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);

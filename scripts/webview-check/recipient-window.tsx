@@ -44,7 +44,11 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
         >
           {(workspace) => (
             <ChannelsWorkspace
-              iconVerifications={new Map()}
+              teamVerifications={{
+                icons: new Map(),
+                invitationLinks: new Map(),
+                invalidatedInvitationLinks: new Map(),
+              }}
               key={`${workspace.connection.rid}:${workspace.team.id}`}
               workspace={workspace}
               language="en"

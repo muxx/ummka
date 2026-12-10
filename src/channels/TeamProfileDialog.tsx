@@ -16,7 +16,10 @@ import {
   WindowDialog,
 } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import type { TeamIconVerification } from "../entry/team-icon-verifications.ts";
+import type {
+  TeamIconVerification,
+  TeamInviteVerification,
+} from "../entry/team-settings-verifications.ts";
 import type { VerifiedTeamIcon } from "../mattermost/joined-teams.ts";
 import type { TeamProfilePatch } from "../mattermost/team-profile.ts";
 import { revealInForm } from "./reveal-in-form.ts";
@@ -24,6 +27,10 @@ import {
   TeamIconEditor,
   type TeamIconEditorAccount,
 } from "./TeamIconEditor.tsx";
+import {
+  TeamInviteRotation,
+  type TeamInviteRotationAccount,
+} from "./TeamInviteRotation.tsx";
 import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -54,6 +61,7 @@ export function TeamProfileDialog({
   online,
   language,
   icon,
+  inviteRotation,
   opener,
   refresh,
   close,
@@ -71,6 +79,11 @@ export function TeamProfileDialog({
     version?: number;
     revision?: number;
     verifications: Map<string, TeamIconVerification>;
+  };
+  inviteRotation?: {
+    account: TeamInviteRotationAccount;
+    verifications: Map<string, TeamInviteVerification>;
+    invalidatedLinks: Map<string, Set<string>>;
   };
   opener: HTMLButtonElement;
   refresh: (
@@ -101,9 +114,11 @@ export function TeamProfileDialog({
   const [issue, setIssue] = useState<{ field: Field }>();
   const [unavailable, setUnavailable] = useState(false);
   const [iconWorking, setIconWorking] = useState(false);
+  const [rotationWorking, setRotationWorking] = useState(false);
+  const teamActionWorking = iconWorking || rotationWorking;
   const locked = !allowed || unavailable;
   const profileBlocked = locked || !online || working !== null;
-  const blocked = profileBlocked || iconWorking;
+  const blocked = profileBlocked || teamActionWorking;
   const status = locked
     ? text.unavailable
     : working
@@ -216,7 +231,8 @@ export function TeamProfileDialog({
   }
 
   function dismiss() {
-    if (iconWorking || working === "saving" || working === "checking") return;
+    if (teamActionWorking || working === "saving" || working === "checking")
+      return;
     request.current?.abort();
     finish();
   }
@@ -409,7 +425,7 @@ export function TeamProfileDialog({
   const frozen =
     locked || !online || working !== null || Boolean(pending) || !editor;
   const canDismiss =
-    !iconWorking && working !== "saving" && working !== "checking";
+    !teamActionWorking && working !== "saving" && working !== "checking";
   const action = working
     ? text[working]
     : pending?.kind === "refresh"
@@ -470,7 +486,7 @@ export function TeamProfileDialog({
               online={online}
               scrollArea={fields}
               pointerAction={pointerAction}
-              blocked={frozen}
+              blocked={frozen || rotationWorking}
               refresh={refresh}
               onWorking={setIconWorking}
               sessionIssue={sessionIssue}
@@ -482,7 +498,7 @@ export function TeamProfileDialog({
               <input
                 ref={titleInput}
                 value={editor?.draft.displayName ?? ""}
-                readOnly={frozen}
+                readOnly={frozen || rotationWorking}
                 aria-invalid={issue?.field === "displayName" || undefined}
                 aria-describedby={nameHint ? `${id}-name-hint` : undefined}
                 onChange={(event) => change("displayName", event.target.value)}
@@ -504,7 +520,7 @@ export function TeamProfileDialog({
               <textarea
                 ref={descriptionInput}
                 value={editor?.draft.description ?? ""}
-                readOnly={frozen}
+                readOnly={frozen || rotationWorking}
                 aria-invalid={issue?.field === "description" || undefined}
                 aria-describedby={
                   descriptionHint ? `${id}-description-hint` : undefined
@@ -521,6 +537,18 @@ export function TeamProfileDialog({
               </span>
             )}
           </div>
+          {!locked && inviteRotation && (
+            <TeamInviteRotation
+              {...inviteRotation}
+              teamId={teamId}
+              language={language}
+              online={online}
+              blocked={frozen || iconWorking}
+              scrollArea={fields}
+              onWorking={setRotationWorking}
+              sessionIssue={sessionIssue}
+            />
+          )}
           <p ref={feedback} role="status" className="create-channel-status">
             <StableActionLabel
               labels={[

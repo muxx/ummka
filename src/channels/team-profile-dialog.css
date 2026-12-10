@@ -74,3 +74,51 @@
   min-height: 2.5em;
   color: var(--muted);
 }
+.team-invite-rotation {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.team-invite-rotation > :is(h3, p) {
+  margin: 0;
+}
+.team-invite-rotation h3 {
+  font-size: 0.875rem;
+}
+.team-invite-rotation-link {
+  padding: 8px;
+  border: 1px solid var(--strong-divider);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.team-invite-rotation-status {
+  min-height: 2.5em;
+  color: var(--muted);
+}
+.team-invite-rotation__action {
+  justify-self: start;
+}
+.team-profile-dialog[data-platform] .team-invite-rotation__action {
+  justify-self: stretch;
+}
+.team-invite-rotation-confirm {
+  padding: 16px;
+  border: 1px solid var(--strong-divider);
+  border-radius: 12px;
+  background: var(--canvas);
+  color: var(--text);
+}
+.team-invite-rotation-confirm h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.team-invite-rotation-confirm p {
+  margin: 8px 0;
+}
+.team-invite-rotation-confirm .window-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}

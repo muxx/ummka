@@ -55,6 +55,8 @@ export function TeamInviteLinkDialog({
   language,
   allowed,
   online,
+  invalidatedUrls,
+  unverifiedUrl,
   opener,
   close,
   sessionIssue,
@@ -65,6 +67,8 @@ export function TeamInviteLinkDialog({
   language: EntryLanguage;
   allowed: boolean;
   online: boolean;
+  invalidatedUrls?: ReadonlySet<string>;
+  unverifiedUrl?: string;
   opener: HTMLButtonElement;
   close: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -80,6 +84,8 @@ export function TeamInviteLinkDialog({
     teamId,
     allowed,
     online,
+    invalidatedUrls,
+    unverifiedUrl,
     sessionIssue,
   });
   const canRetry = shown.kind === "failed";

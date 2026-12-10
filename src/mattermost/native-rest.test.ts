@@ -6481,6 +6481,7 @@ test("the signed account rotates an invite once and preserves uncertain outcomes
   try {
     await expect(account.regenerateTeamInviteLink(teamId)).resolves.toEqual({
       kind: "applied",
+      url: `https://chat.example.test/install/signup_user_complete/?id=${inviteId}`,
     });
     for (let attempt = 0; attempt < 5; attempt++) {
       await expect(account.regenerateTeamInviteLink(teamId)).resolves.toEqual({
