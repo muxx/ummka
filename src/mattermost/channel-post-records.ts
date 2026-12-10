@@ -13,6 +13,7 @@ import {
   type IntegrationCard,
   receivedIntegrationCards,
 } from "./integration-cards.ts";
+import type { LocalPost } from "./local-history.ts";
 import {
   isChannelsTeamName,
   isMattermostId,
@@ -489,20 +490,55 @@ export function mergePostChannelMentions<T extends ChannelMentionObservation>(
     : { ...row, channelMentions, channelMentionsObservation };
 }
 
+type StoredDiscussion = Pick<
+  LocalPost,
+  "threadSummary" | "threadSummaryObservation" | "hasSavedEventReply"
+>;
+
+// A committed discussion summary is ordered independently of the post body.
+export function withStoredDiscussion<T extends StoredDiscussion>(
+  body: T,
+  row: StoredDiscussion,
+): T {
+  if (
+    body.threadSummaryObservation !== undefined &&
+    (row.threadSummaryObservation === undefined ||
+      BigInt(body.threadSummaryObservation) >
+        BigInt(row.threadSummaryObservation) ||
+      (body.threadSummaryObservation === row.threadSummaryObservation &&
+        !body.threadSummary &&
+        row.threadSummary))
+  )
+    return body;
+  if (
+    body.threadSummaryObservation === row.threadSummaryObservation &&
+    body.threadSummary === row.threadSummary &&
+    body.hasSavedEventReply === row.hasSavedEventReply
+  )
+    return body;
+  return {
+    ...body,
+    threadSummary: row.threadSummary,
+    threadSummaryObservation: row.threadSummaryObservation,
+    hasSavedEventReply: row.hasSavedEventReply,
+  };
+}
+
 /** Merge typed observations under the same version rules as the native history writer. */
 export function mergePostObservation<
-  T extends ChannelMentionObservation & {
-    type?: string;
-    channelEvent?: ChannelEventDetails;
-    fromWebhook?: boolean;
-    displayPriority?: DisplayPriority;
-    aiAttribution?: AiAttribution;
-    cards?: readonly IntegrationCard[];
-    reactions?: readonly Reaction[];
-    acknowledgements?: PostAcknowledgements;
-    reminderTarget?: PostReminderTarget;
-    reminderObservation?: string;
-  },
+  T extends ChannelMentionObservation &
+    StoredDiscussion & {
+      type?: string;
+      channelEvent?: ChannelEventDetails;
+      fromWebhook?: boolean;
+      displayPriority?: DisplayPriority;
+      aiAttribution?: AiAttribution;
+      cards?: readonly IntegrationCard[];
+      reactions?: readonly Reaction[];
+      acknowledgements?: PostAcknowledgements;
+      reminderTarget?: PostReminderTarget;
+      reminderObservation?: string;
+    },
 >(
   previous: T | null | undefined,
   received: T,
@@ -518,10 +554,18 @@ export function mergePostObservation<
   const newer = received.updateAt > previous.updateAt;
   const selected =
     newer || (!older && equal === "refresh") ? received : previous;
+  const summary =
+    previous.threadSummaryObservation !== undefined ||
+    received.threadSummaryObservation !== undefined
+      ? withStoredDiscussion(
+          selected,
+          selected === previous ? received : previous,
+        )
+      : selected;
   const withReminder =
     retainEarlierReminder || (!older && !newer)
-      ? mergePostReminder(selected, previous, received)
-      : selected;
+      ? mergePostReminder(summary, previous, received)
+      : summary;
   if (older) return withReminder;
   const row = mergePostChannelMentions(
     withReminder,

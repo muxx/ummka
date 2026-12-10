@@ -8,7 +8,10 @@ import {
   useState,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { mergePostChannelMentions } from "../mattermost/channel-post-records.ts";
+import {
+  mergePostChannelMentions,
+  withStoredDiscussion,
+} from "../mattermost/channel-post-records.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { mutationFailure } from "../mattermost/mutation-error.ts";
 import {
@@ -62,33 +65,6 @@ function sameThreadSummary(
         previous.every((id, i) => id === next[i]),
     )
   );
-}
-
-// A message action can keep an older body after leaving its channel. Summary
-// observations have their own order, independent of the body’s update time.
-function withStoredDiscussion(body: LocalPost, row: LocalPost) {
-  if (
-    body.threadSummaryObservation !== undefined &&
-    (row.threadSummaryObservation === undefined ||
-      BigInt(body.threadSummaryObservation) >
-        BigInt(row.threadSummaryObservation) ||
-      (body.threadSummaryObservation === row.threadSummaryObservation &&
-        !body.threadSummary &&
-        row.threadSummary))
-  )
-    return body;
-  if (
-    body.threadSummaryObservation === row.threadSummaryObservation &&
-    body.threadSummary === row.threadSummary &&
-    body.hasSavedEventReply === row.hasSavedEventReply
-  )
-    return body;
-  return {
-    ...body,
-    threadSummary: row.threadSummary,
-    threadSummaryObservation: row.threadSummaryObservation,
-    hasSavedEventReply: row.hasSavedEventReply,
-  };
 }
 
 export type PostSurface = "channel" | "thread";

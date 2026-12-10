@@ -15,6 +15,7 @@ import {
   newerStoredReminder,
   type StoredChannelMentions,
   type StoredPostReminder,
+  withStoredDiscussion,
 } from "../mattermost/channel-post-records.ts";
 import type {
   CardRevision,
@@ -1302,15 +1303,22 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       const restored = [];
       let mentionsChanged = false;
+      let root = state.root;
       for (const change of changes) {
         if (
           change.kind !== "save" ||
-          change.cachedProjection ||
           change.channelId !== channelId ||
           change.rootId !== (change.id === rootId ? null : rootId) ||
           deleted.has(change.id)
         )
           continue;
+        if (
+          change.id === rootId &&
+          root &&
+          change.threadSummaryObservation !== undefined
+        )
+          root = withStoredDiscussion(root, change);
+        if (change.cachedProjection) continue;
         mentionsChanged = rememberChannelMentions(change) || mentionsChanged;
         if (change.id === rootId) continue;
         verified.add(change.id);
@@ -1324,8 +1332,8 @@ export function openThreadReplyWindow(
           restored.push(withCommittedChannelMentions(change));
         }
       }
-      if (!restored.length && !mentionsChanged) return;
-      const root = state.root && withCommittedChannelMentions(state.root);
+      if (!restored.length && !mentionsChanged && root === state.root) return;
+      if (root) root = withCommittedChannelMentions(root);
       const replies = state.replies.map(withCommittedChannelMentions);
       if (
         restored.length ||
