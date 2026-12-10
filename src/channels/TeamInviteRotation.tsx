@@ -162,7 +162,7 @@ export function TeamInviteRotation({
   }
 
   const label = pending ? text.check : url ? text.rotate : text.retry;
-  const showAction = url !== null;
+  const showAction = Boolean(pending) || url !== null;
   return (
     <section className="team-invite-rotation" aria-labelledby={heading}>
       <h3 id={heading}>{text.heading}</h3>

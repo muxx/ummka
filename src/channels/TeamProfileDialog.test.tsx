@@ -158,15 +158,29 @@ test.each([false, true])(
   },
 );
 
-test.each(["read failed", "previous link"])(
-  "withholds the previous invitation after a confirmed rotation (%s)",
-  async (outcome) => {
+test.each([
+  { outcome: "read failed", message: "Couldn’t check the invitation link." },
+  {
+    outcome: "previous link",
+    message: "Mattermost returned the previous link. Check the link again.",
+  },
+  {
+    outcome: "read forbidden",
+    message: "You don’t have permission to change this team’s invitation link.",
+  },
+])(
+  "withholds the previous invitation after a confirmed rotation ($outcome)",
+  async ({ outcome, message }) => {
     const before = `https://chat.example.test/signup_user_complete/?id=${"a".repeat(26)}`;
     const after = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;
     const readTeamInviteLink = vi
       .fn<WorkspaceConnection["readTeamInviteLink"]>()
       .mockResolvedValueOnce(before);
-    if (outcome === "read failed") {
+    if (outcome === "read forbidden") {
+      readTeamInviteLink.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    } else if (outcome === "read failed") {
       readTeamInviteLink.mockRejectedValueOnce(new Error("Offline"));
     } else readTeamInviteLink.mockResolvedValueOnce(before);
     readTeamInviteLink.mockResolvedValueOnce(after);
@@ -177,10 +191,15 @@ test.each(["read failed", "previous link"])(
       inviteRotation: { readTeamInviteLink, regenerateTeamInviteLink },
     });
     account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
     const invitation = within(
-      open().getByRole("region", { name: "Invitation link" }),
+      dialog.getByRole("region", { name: "Invitation link" }),
     );
     await invitation.findByText(before);
+    fireEvent.change(name, { target: { value: "Snow" } });
     fireEvent.click(
       invitation.getByRole("button", { name: "Regenerate link" }),
     );
@@ -189,14 +208,11 @@ test.each(["read failed", "previous link"])(
         screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
       ).getByRole("button", { name: "Regenerate" }),
     );
-    await invitation.findByText(
-      outcome === "read failed"
-        ? "Couldn’t check the invitation link."
-        : "Mattermost returned the previous link. Check the link again.",
-    );
+    await invitation.findByText(message);
     expect(invitation.queryByText(before)).toBeNull();
     fireEvent.click(invitation.getByRole("button", { name: "Check" }));
     await invitation.findByText(after);
+    expect(name.value).toBe("Snow");
     expect(regenerateTeamInviteLink).toHaveBeenCalledOnce();
     expect(readTeamInviteLink).toHaveBeenCalledTimes(3);
   },
