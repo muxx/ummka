@@ -27208,3 +27208,37 @@ test.each([
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   },
 );
+
+test("the point check can move an opening unread request before either page returns", async () => {
+  const account = mount(true, true);
+  const post = localRoot();
+  const item = { ...inboxItem(post), lastViewedAt: 190 };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [item],
+    nextBefore: null,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await screen.findByRole("button", { name: /Original question/ });
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  const point =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValue(point.promise);
+  account.readThreadWindow.mockResolvedValue({ kind: "missing" });
+  account.readThreadPage.mockReturnValue(deferred<never>().promise);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const from = (time: number) =>
+    expect(
+      account.readThreadPage.mock.calls.map(([q]) => [
+        q.direction,
+        q.fromCreateAt,
+      ]),
+    ).toContainEqual(["down", time]);
+  await waitFor(() => from(190));
+  await act(async () =>
+    point.resolve({ ...item, following: true, lastViewedAt: 180 }),
+  );
+  await waitFor(() => from(180));
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});

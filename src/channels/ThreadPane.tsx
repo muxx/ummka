@@ -928,8 +928,10 @@ function ThreadContent({
           openingBoundary === undefined
             ? undefined
             : { lastViewedAt: openingBoundary, userId },
-          newOpeningUnread &&
-            !!feedRef.current?.getReadingPlace()?.pendingUnread,
+          {
+            pendingUnread: !!feedRef.current?.getReadingPlace()?.pendingUnread,
+            newUnread: newOpeningUnread,
+          },
         )
         .then(() => {
           if (active) reportOpen();
