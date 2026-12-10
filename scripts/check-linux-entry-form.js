@@ -139,11 +139,36 @@ function readPdf(name, online) {
   );
 }
 
-function availablePdfSave() {
+function saveOriginal(name, destination, action = "Save file…") {
+  availableFileSave(action).do_action(0);
+  control(Atspi.Role.PUSH_BUTTON, "Save");
+  const filename = waitFor(
+    (node) => node.get_editable_text_iface() && hasText(node, name),
+    "the proposed GTK filename",
+  );
+  if (!filename.grab_focus()) throw new Error("Cannot focus the GTK filename");
+  key("ctrl+l");
+  key("ctrl+a");
+  Gio.Subprocess.new(
+    ["xdotool", "type", "--clearmodifiers", destination],
+    Gio.SubprocessFlags.NONE,
+  ).wait_check(null);
+  waitFor(
+    (node) => node.get_editable_text_iface() && hasText(node, destination),
+    "the selected destination",
+  );
+  key("Return");
+  waitFor(
+    () => GLib.file_test(destination, GLib.FileTest.IS_REGULAR),
+    "saved original",
+  );
+}
+
+function availableFileSave(action = "Save file…") {
   return waitFor((node) => {
     if (
       node.get_role() !== Atspi.Role.PUSH_BUTTON ||
-      node.get_name() !== "Save file…"
+      node.get_name() !== action
     )
       return false;
     const state = node.get_state_set();
@@ -152,7 +177,7 @@ function availablePdfSave() {
       state.contains(Atspi.StateType.SENSITIVE) &&
       state.contains(Atspi.StateType.ENABLED)
     );
-  }, "the available PDF save action");
+  }, action);
 }
 
 function pdfZoom(percent) {
@@ -380,6 +405,61 @@ switch (ARGV[1]) {
       throw new Error("Cannot close the second link notice");
     break;
   }
+  case "card-image":
+  case "card-image-thread": {
+    Gdk.init([]);
+    const thread = ARGV[1] === "card-image-thread";
+    const name = thread ? "Reply report" : "Build report";
+    const tile = control(Atspi.Role.PUSH_BUTTON, `Open image: ${name}`);
+    if (!tile.grab_focus()) throw new Error("Cannot focus the card image");
+    key("Return");
+    const dialog = control(Atspi.Role.DIALOG, name);
+    const root = Gdk.get_default_root_window();
+    const photo = control(Atspi.Role.IMAGE, name);
+    waitFor(() => {
+      const r = photo.get_extents(Atspi.CoordType.SCREEN);
+      if (r.width < 2 || r.height < 2) return false;
+      const column = Gdk.pixbuf_get_from_window(
+        root,
+        r.x + Math.floor(r.width / 2),
+        r.y,
+        1,
+        r.height,
+      );
+      if (!column) return false;
+      const pixels = column.get_pixels(),
+        stride = column.get_rowstride();
+      const top = Math.floor(r.height / 4) * stride,
+        bottom = Math.floor((r.height * 3) / 4) * stride;
+      return (
+        pixels[top] > 200 &&
+        pixels[top + 2] < 60 &&
+        pixels[bottom] < 60 &&
+        pixels[bottom + 2] > 195
+      );
+    }, "the red and blue panels of the card image");
+    const r = dialog.get_extents(Atspi.CoordType.SCREEN);
+    Gdk.pixbuf_get_from_window(root, r.x, r.y, r.width, r.height).savev(
+      `/gate/card-view-${thread ? "thread" : "channel"}.png`,
+      "png",
+      [],
+      [],
+    );
+    if (thread)
+      saveOriginal(
+        "image.jpg",
+        "/tmp/saved-card-original.jpg",
+        `Download ${name}`,
+      );
+    key("Escape");
+    waitFor(
+      (node) =>
+        node.get_name() === `Open image: ${name}` &&
+        node.get_state_set().contains(Atspi.StateType.FOCUSED),
+      "focus on the card image",
+    );
+    break;
+  }
   case "photo-gallery":
   case "photo-offline": {
     Gdk.init([]);
@@ -471,34 +551,11 @@ switch (ARGV[1]) {
     key("ctrl+equal");
     pdfZoom(125);
     checkRotatedPage();
-    availablePdfSave().do_action(0);
-    control(Atspi.Role.PUSH_BUTTON, "Save");
-    const filename = waitFor(
-      (node) => node.get_editable_text_iface() && hasText(node, "roadmap.pdf"),
-      "the proposed GTK filename",
-    );
-    const destination = "/tmp/saved-roadmap.pdf";
-    if (!filename.grab_focus())
-      throw new Error("Cannot focus the GTK filename");
-    key("ctrl+l");
-    key("ctrl+a");
-    Gio.Subprocess.new(
-      ["xdotool", "type", "--clearmodifiers", destination],
-      Gio.SubprocessFlags.NONE,
-    ).wait_check(null);
-    waitFor(
-      (node) => node.get_editable_text_iface() && hasText(node, destination),
-      "the selected destination",
-    );
-    key("Return");
-    waitFor(
-      () => GLib.file_test(destination, GLib.FileTest.IS_REGULAR),
-      "saved original",
-    );
-    availablePdfSave().do_action(0);
+    saveOriginal("roadmap.pdf", "/tmp/saved-roadmap.pdf");
+    availableFileSave().do_action(0);
     control(Atspi.Role.PUSH_BUTTON, "Save");
     key("Escape");
-    availablePdfSave();
+    availableFileSave();
     pdfZoom(125);
     closeAttachment("roadmap.pdf");
     readPdf("roadmap.pdf", false);

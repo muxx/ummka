@@ -42,11 +42,11 @@ pub(crate) enum Access {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum ImageError {
     Closed,
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     Cancelled,
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     Superseded,
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     Unavailable,
     Invalid,
     Bounds,

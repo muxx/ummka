@@ -100,8 +100,10 @@ docker exec --user ubuntu "$desktop" sh -ec '
     test "$(wc -c < /tmp/clip.rgb)" -eq "$((15 * 64 * 48 * 3))"
 '
 docker network connect "${project}_default" "$desktop"
+card_post=
+card_reply=
 run_stages() {
-    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_PDF_POST="$pdf_post" -e PREVIEW_PHOTO_POST="$photo_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
+    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_PDF_POST="$pdf_post" -e PREVIEW_CARD_POST="$card_post" -e PREVIEW_CARD_REPLY="$card_reply" -e PREVIEW_PHOTO_POST="$photo_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
     export XDG_RUNTIME_DIR=$(mktemp -d) GTK_MODULES=gail:atk-bridge GDK_BACKEND=x11 LANG=C.UTF-8
     exec xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" dbus-run-session -- sh -es
 ' <<'SESSION'
@@ -130,7 +132,13 @@ for stage in $PREVIEW_STAGES; do
     fi
     echo "Checking installed preview: $stage"
     xdotool getdisplaygeometry
-    if [ "$stage" = photo-gallery ]; then
+    if [ "$stage" = card-image ] || [ "$stage" = card-image-thread ]; then
+        openbox --sm-disable >/tmp/card-wm.log 2>&1 &
+        wm=$!
+        target=$PREVIEW_CARD_POST
+        if [ "$stage" = card-image-thread ]; then target=$PREVIEW_CARD_REPLY; fi
+        /usr/bin/ummka "ummka://lan:8065/preview/pl/$target" &
+    elif [ "$stage" = photo-gallery ]; then
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PHOTO_POST" &
     elif [ "$stage" = pdf-card ]; then
         openbox --sm-disable >/tmp/pdf-wm.log 2>&1 &
@@ -221,3 +229,22 @@ run_stages photo-gallery pdf-card
 docker network disconnect "${project}_default" "$desktop"
 docker network disconnect bridge "$desktop"
 run_stages pdf-offline photo-offline
+
+docker network connect "${project}_default" "$desktop"
+# Exercise the integration’s normal entry point with two real files in this private channel.
+gallery_post=$(as_preview post list preview:dev-test-group --number 12 --json | jq -ce --arg id "$photo_post" '.[] | select(.id == $id)')
+hook=$(mmctl webhook create-incoming --user "$(echo "$gallery_post" | jq -er .user_id)" \
+    --channel "$(echo "$gallery_post" | jq -er .channel_id)" --display-name "Linux card fixture" --lock-to-channel --json | jq -er .id)
+publish_card() {
+    echo "$gallery_post" | jq -c --arg name "$1" --arg root "$2" '{
+        text: $name, root_id: $root, attachments: [{title: $name,
+        image_url: ("https://lan:8065/api/v4/files/" + (.metadata.files[] | select(.name == "panels.jpg") | .id)),
+        thumb_url: ("https://lan:8065/api/v4/files/" + (.metadata.files[] | select(.name == "panorama.png") | .id))}]}' |
+        docker exec -i "$desktop" curl -fsS -H 'Content-Type: application/json' --data-binary @- "https://lan:8065/hooks/$hook" >/dev/null
+    as_preview post list preview:dev-test-group --number 12 --json | jq -er --arg name "$1" --arg root "$2" '.[] | select(.message == $name and (.root_id // "") == $root) | .id'
+}
+card_post=$(publish_card "Build report" "")
+card_reply=$(publish_card "Reply report" "$card_post")
+run_stages card-image card-image-thread
+docker cp "$desktop:/tmp/saved-card-original.jpg" "$fixture/card-original.jpg"
+cmp "$fixture/card-original.jpg" scripts/native-http/fixtures/attachment-images/preview.jpg

@@ -84,19 +84,20 @@ impl From<PdfError> for CardImageRasterError {
 
 impl CardImageObservation {
     /// Produce the bounded first frame from the selected card and occupied place.
-    pub async fn raster(
+    pub(crate) async fn raster(
         &self,
         place: CardImagePlace,
         max_width: i32,
         max_height: i32,
         cancel: &CancellationToken,
+        render: impl FnOnce(File, i32, i32) -> Result<CardFrame, PdfError> + Send + 'static,
     ) -> Result<Option<CardImageRaster>, CardImageRasterError> {
         self.raster_with(
             place,
             (max_width, max_height),
             cancel,
             anonymous_client,
-            pdf::card_image_pixels,
+            render,
         )
         .await
     }

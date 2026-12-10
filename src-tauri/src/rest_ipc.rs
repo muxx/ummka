@@ -1,6 +1,6 @@
 #[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
 pub(crate) mod attachment_check;
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 pub(crate) mod card_image;
 pub(crate) mod command_catalog;
 pub(crate) mod composer_preferences;
