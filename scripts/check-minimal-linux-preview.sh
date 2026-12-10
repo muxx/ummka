@@ -72,7 +72,10 @@ printf '%s' "$password" | as_preview auth login https://lan:8065 --name preview 
 as_preview post create preview:dev-test-group --message "Link arrival text"
 link_post=$(as_preview post list preview:dev-test-group --number 5 --json | node -p "JSON.parse(require('node:fs').readFileSync(0)).find(p => p.message === 'Link arrival text').id")
 
+# Use the same rotated, scanned and text-limit pages as the Android instrumentation.
+node --input-type=module -e 'import { readablePdfFixture } from "./scripts/native-http/pdf.ts"; process.stdout.write(readablePdfFixture())' > "$fixture/pages.pdf"
 docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tmp/ummka.deb:ro" \
+    -v "$fixture/pages.pdf:/tmp/ummka-fixture-pages.pdf:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
     -v "$PWD/scripts/native-http/fixtures/clip.mp4:/tmp/clip.mp4:ro" \
     -v "$PWD/scripts/check-minimal-linux-links.sh:/tmp/check-links.sh:ro" \
@@ -168,7 +171,7 @@ docker network disconnect "${project}_default" "$desktop"
 docker exec --user ubuntu "$desktop" sh -ec '
     pdf_profile=$(mktemp -d)
     export XDG_DATA_HOME="$pdf_profile/data" XDG_CONFIG_HOME="$pdf_profile/config" XDG_CACHE_HOME="$pdf_profile/cache"
-    for check in pdf::linux::tests::installed_document \
+    for check in pdf::linux::tests::installed_document pdf::linux::tests::installed_pages \
         rest_ipc::pdf::lifecycle_tests::installed_reader_exit_releases_the_open_resource \
         rest_ipc::pdf::lifecycle_tests::installed_pending_open_is_cancelled_by_its_caller \
         rest_ipc::pdf::lifecycle_tests::installed_draft_opens_and_revocation_cancels_the_reader \

@@ -12,7 +12,6 @@ static int restrict_reader(void) {
     if (prctl(PR_SET_NO_NEW_PRIVS, 1L, 0L, 0L, 0L) ||
         prctl(PR_SET_DUMPABLE, 0L, 0L, 0L, 0L) ||
         setrlimit(RLIMIT_CORE, &(struct rlimit){0, 0}) ||
-        setrlimit(RLIMIT_CPU, &(struct rlimit){10, 10}) ||
         setrlimit(RLIMIT_AS, &(struct rlimit){512ULL << 20, 512ULL << 20}))
         return -1;
 

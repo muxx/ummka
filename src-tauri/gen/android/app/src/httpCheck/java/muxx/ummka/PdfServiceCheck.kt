@@ -23,7 +23,7 @@ private fun checkRegion(doc: PdfBinding, number: Int, x: Int, y: Int, size: Int)
     check(rgba[0] == (-1).toByte() && rgba[1] == 0.toByte() && rgba[2] == 0.toByte() && rgba[3] == (-1).toByte())
 }
 
-internal fun checkPdfService(context: Context, bytes: ByteArray, wideImage: ByteArray) {
+internal fun checkPdfService(context: Context, bytes: ByteArray, wideImage: ByteArray, unicode: ByteArray, omitted: ByteArray) {
     val original = File.createTempFile("reader-", ".pdf", context.cacheDir)
     val tracked = object : ContextWrapper(context) {
         var bindings = 0
@@ -69,6 +69,27 @@ internal fun checkPdfService(context: Context, bytes: ByteArray, wideImage: Byte
         check(tracked.bindings == 0 && JSONObject(doc.read(1)).getString("error") == "closed")
         val damaged = ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_ONLY).use { reader.open(it.fd) }
         check(JSONObject(damaged.result()).getString("error") == "invalid" && tracked.bindings == 0)
+        original.writeBytes(unicode)
+        val mapped = ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_ONLY).use { reader.open(it.fd) }
+        try {
+            check(JSONObject(mapped.read(1)).getString("text") == "𝄞Я\r\nxЯ𝄞")
+            check(JSONObject(mapped.read(2)).getString("text") == "x".repeat(1023) + "𝄞Я")
+            check(JSONObject(mapped.read(3)).getString("text") == "𝄞".repeat(32768))
+            check(JSONObject(mapped.read(4)).getString("error") == "textLimit")
+        } finally {
+            mapped.close()
+        }
+        original.writeBytes(omitted)
+        val filtered = ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_ONLY).use { reader.open(it.fd) }
+        try {
+            for ((number, units) in listOf(1 to 2049, 2 to 65536)) {
+                check(JSONObject(filtered.read(number)).getString("text") == "x".repeat(units - 2) + "Яx")
+            }
+            check(JSONObject(filtered.read(3)).getString("error") == "textLimit")
+        } finally {
+            filtered.close()
+        }
+        check(tracked.bindings == 0)
     } finally {
         original.delete()
     }

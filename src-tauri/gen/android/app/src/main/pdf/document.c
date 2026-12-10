@@ -6,11 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "PdfiumSource.h"
+#include "PdfiumPage.h"
 #include "Raster.h"
-#include "fpdf_text.h"
-
-enum { TEXT_LIMIT = 65536, TEXT_CHUNK = 1024 };
 
 // Invoked only by the isolated service, which serializes access to PDFium.
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
@@ -51,83 +48,22 @@ JNIEXPORT jlong JNICALL Java_muxx_ummka_IsolatedPdf_open(
     return (jlong)(intptr_t)pdf;
 }
 
-static jstring page_text(JNIEnv *env, FPDF_TEXTPAGE page) {
-    int count = FPDFText_CountChars(page);
-    if (count < 0) {
-        fail(env, "invalid");
-        return NULL;
-    }
-    const jchar empty = 0;
-    if (count == 0) {
-        return (*env)->NewString(env, &empty, 0);
-    }
-    size_t capacity = (size_t)(count > TEXT_LIMIT ? TEXT_LIMIT : count);
-    jchar *output = malloc(capacity * sizeof(*output));
-    if (output == NULL) {
-        fail(env, "storage");
-        return NULL;
-    }
-    size_t used = 0;
-    jchar buffer[TEXT_CHUNK + 1];
-    for (int start = 0; start < count;) {
-        int take = count - start;
-        if (take > TEXT_CHUNK) {
-            take = TEXT_CHUNK;
-        }
-        int written = FPDFText_GetText(page, start, take, buffer);
-        if (written <= 0 || written > take + 1) {
-            free(output);
-            fail(env, "invalid");
-            return NULL;
-        }
-        size_t length = (size_t)(written - 1); // PDFium includes a terminating NUL.
-        if (length > capacity - used) {
-            free(output);
-            fail(env, "textLimit");
-            return NULL;
-        }
-        memcpy(output + used, buffer, length * sizeof(*output));
-        used += length;
-        start += take;
-    }
-    jstring text = (*env)->NewString(env, output, (jsize)used);
-    free(output);
-    return text;
-}
-
 JNIEXPORT jstring JNICALL Java_muxx_ummka_IsolatedPdf_read(
     JNIEnv *env, jclass type, jlong handle, jint number, jfloatArray dimensions, jboolean include_text) {
     (void)type;
-    OpenPdf *pdf = (OpenPdf *)(intptr_t)handle;
-    if (number <= 0 || number > FPDF_GetPageCount(pdf->doc)) {
-        fail(env, "page");
+    UmmkaPdfPage page;
+    const char *error = ummka_pdf_page((OpenPdf *)(intptr_t)handle, number, include_text, &page);
+    if (error) {
+        fail(env, error);
         return NULL;
     }
-    pdf->read_error = 0;
-    FPDF_PAGE page = FPDF_LoadPage(pdf->doc, number - 1);
-    if (page == NULL) {
-        fail(env, pdf->read_error ? "storage" : "invalid");
-        return NULL;
-    }
-    jfloat size[] = {FPDF_GetPageWidthF(page), FPDF_GetPageHeightF(page)};
+    (*env)->SetFloatArrayRegion(env, dimensions, 0, 2, page.size);
     jstring result = NULL;
-    int valid = isfinite(size[0]) && isfinite(size[1]) && size[0] > 0 && size[1] > 0;
-    if (valid && include_text) {
-        FPDF_TEXTPAGE text = FPDFText_LoadPage(page);
-        if (text != NULL) {
-            result = page_text(env, text);
-            FPDFText_ClosePage(text);
-        }
+    if (include_text && !(*env)->ExceptionCheck(env)) {
+        const jchar empty = 0;
+        result = (*env)->NewString(env, page.text ? page.text : &empty, (jsize)page.units);
     }
-    FPDF_ClosePage(page);
-    if ((*env)->ExceptionCheck(env)) {
-        return NULL;
-    }
-    if (pdf->read_error || !valid || (include_text && result == NULL)) {
-        fail(env, pdf->read_error ? "storage" : "invalid");
-        return NULL;
-    }
-    (*env)->SetFloatArrayRegion(env, dimensions, 0, 2, size);
+    free(page.text);
     return result;
 }
 

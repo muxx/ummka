@@ -19,6 +19,7 @@ import org.gradle.work.DisableCachingByDefault
 abstract class CompilePdfReader : DefaultTask() {
     @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val source: RegularFileProperty
     @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val rasterHeader: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val pageHeader: RegularFileProperty
     @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sourceHeader: RegularFileProperty
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val headers: DirectoryProperty
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val libraries: DirectoryProperty

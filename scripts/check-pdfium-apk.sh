@@ -9,7 +9,7 @@ webp=vendor/card-webp-android
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 unzip -Z1 "$apk" > "$stage/entries"
-if grep -Eq '(^|/)(fpdfview|fpdf_text)\.h$' "$stage/entries"; then
+if grep -Eq '(^|/)(fpdfview|fpdf_text|fpdf_searchex)\.h$' "$stage/entries"; then
     echo "PDFium C headers should only be present at build time" >&2
     exit 1
 fi
