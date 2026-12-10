@@ -1,3 +1,5 @@
+import type { RefObject } from "react";
+import { useFocusOnRemoval } from "../controls/use-focus-on-removal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CodeCopy } from "./PublishedCodeReader.tsx";
 import "./published-post.css";
@@ -5,12 +7,19 @@ import "./published-post.css";
 export function InvitationLinkBlock({
   url,
   language,
+  focusOnRemoval,
 }: {
   url: string;
   language: EntryLanguage;
+  focusOnRemoval: RefObject<HTMLElement | null>;
 }) {
+  const linkBlock = useFocusOnRemoval(focusOnRemoval);
   return (
-    <div className="post-code-desktop invitation-link-block">
+    <div
+      key={url}
+      ref={linkBlock}
+      className="post-code-desktop invitation-link-block"
+    >
       <section
         // biome-ignore lint/a11y/noNoninteractiveTabindex: The link is selectable with the keyboard.
         tabIndex={0}
@@ -34,7 +43,7 @@ export function InvitationLinkBlock({
           <code>{url}</code>
         </pre>
       </section>
-      <CodeCopy key={url} source={url} locale={language} kind="link" />
+      <CodeCopy source={url} locale={language} kind="link" />
     </div>
   );
 }

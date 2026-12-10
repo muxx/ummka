@@ -154,6 +154,22 @@ test("withholds the invitation link from the people picker while checking access
   expect(account.readTeamInviteLink).toHaveBeenCalledOnce();
 });
 
+test("keeps focus in the picker while the invitation link reconnects", async () => {
+  const { account, open } = show();
+  const url = "https://chat.example.test/invite/reconnected";
+  account.readTeamInviteLink.mockResolvedValue(url);
+  const dialog = open(teamId, true);
+  const heading = dialog.getByRole("heading", { level: 2 });
+  const address = await dialog.findByRole("region", { name: "Invite link" });
+  address.focus();
+  dialog.setOnline(false);
+  expect(dialog.queryByText(url)).toBeNull();
+  expect(document.activeElement).toBe(heading);
+  dialog.setOnline(true);
+  await dialog.findByText(url);
+  expect(document.activeElement).toBe(heading);
+});
+
 test("keeps keyboard focus in the people picker when retrying the invite link", async () => {
   const { account, open } = show();
   const url = "https://chat.example.test/invite/retried";

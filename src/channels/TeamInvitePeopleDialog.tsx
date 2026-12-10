@@ -1243,7 +1243,11 @@ export function TeamInvitePeopleDialog({
         <div className="invite-people-dialog__link">
           <strong>{linkText.link}</strong>
           {link.shown.kind === "ready" ? (
-            <InvitationLinkBlock url={link.shown.url} language={language} />
+            <InvitationLinkBlock
+              url={link.shown.url}
+              language={language}
+              focusOnRemoval={heading}
+            />
           ) : (
             <p role="status">{linkText[link.shown.kind]}</p>
           )}

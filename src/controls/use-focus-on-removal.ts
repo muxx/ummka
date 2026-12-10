@@ -5,7 +5,7 @@ export function useFocusOnRemoval(target: RefObject<HTMLElement | null>) {
     (control: HTMLElement | null) => {
       if (control)
         return () => {
-          if (document.activeElement === control)
+          if (control.contains(control.ownerDocument.activeElement))
             target.current?.focus({ preventScroll: true });
         };
     },

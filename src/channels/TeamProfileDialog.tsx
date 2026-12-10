@@ -567,6 +567,7 @@ export function TeamProfileDialog({
               blocked={frozen || iconWorking || accessWorking}
               accessClosure={accessClosure}
               scrollArea={fields}
+              dialogHeading={heading}
               onObservedLink={(link) => {
                 invitation.current = link;
               }}

@@ -37,6 +37,7 @@ export function TeamInviteRotation({
   blocked,
   accessClosure,
   scrollArea,
+  dialogHeading,
   onObservedLink,
   onWorking,
   sessionIssue,
@@ -50,6 +51,7 @@ export function TeamInviteRotation({
   blocked: boolean;
   accessClosure: boolean;
   scrollArea: RefObject<HTMLDivElement | null>;
+  dialogHeading: RefObject<HTMLHeadingElement | null>;
   onObservedLink: (link: string) => void;
   onWorking: (working: boolean) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -236,7 +238,11 @@ export function TeamInviteRotation({
         </button>
       )}
       {!pending && !accessClosure && url && (
-        <InvitationLinkBlock url={url} language={language} />
+        <InvitationLinkBlock
+          url={url}
+          language={language}
+          focusOnRemoval={dialogHeading}
+        />
       )}
       <p ref={feedback} className="team-invite-rotation-status" role="status">
         {!online ? text.offline : accessClosure ? text.checkAccess : message}

@@ -146,7 +146,11 @@ export function TeamInviteLinkDialog({
       <div className="team-invite-link-content">
         <div className="team-invite-link-details">
           {shown.kind === "ready" ? (
-            <InvitationLinkBlock url={shown.url} language={language} />
+            <InvitationLinkBlock
+              url={shown.url}
+              language={language}
+              focusOnRemoval={heading}
+            />
           ) : (
             <>
               <PanelState

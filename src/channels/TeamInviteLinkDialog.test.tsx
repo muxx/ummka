@@ -109,6 +109,21 @@ test.each([{ invalidatedUrls: new Set([url]) }, { unverifiedUrl: url }])(
   },
 );
 
+test("keeps focus in the dialog while the invitation link reconnects", async () => {
+  const { open, read, update } = show();
+  read.mockResolvedValue(url);
+  const dialog = open();
+  const heading = dialog.getByRole("heading", { level: 2 });
+  const copy = await dialog.findByRole("button", { name: "Copy link" });
+  copy.focus();
+  update({ online: false });
+  expect(dialog.queryByText(url)).toBeNull();
+  expect(document.activeElement).toBe(heading);
+  update({ online: true });
+  await dialog.findByText(url);
+  expect(document.activeElement).toBe(heading);
+});
+
 test("offers copying once the signed invitation is available", async () => {
   const { read, open, writeText, opener } = show();
   const pending = deferredLink();
