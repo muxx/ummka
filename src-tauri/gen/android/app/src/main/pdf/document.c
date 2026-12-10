@@ -1,28 +1,16 @@
 #define _FILE_OFFSET_BITS 64
 
-#include <errno.h>
-#include <fcntl.h>
 #include <jni.h>
-#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
+#include "PdfiumSource.h"
 #include "Raster.h"
 #include "fpdf_text.h"
-#include "fpdfview.h"
 
 enum { TEXT_LIMIT = 65536, TEXT_CHUNK = 1024 };
-
-typedef struct {
-    int fd;
-    int read_error;
-    FPDF_FILEACCESS source;
-    FPDF_DOCUMENT doc;
-} OpenPdf;
 
 // Invoked only by the isolated service, which serializes access to PDFium.
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
@@ -45,83 +33,19 @@ static void fail(JNIEnv *env, const char *reason) {
     }
 }
 
-static int read_block(void *param, unsigned long offset, unsigned char *output,
-                      unsigned long length) {
-    OpenPdf *pdf = param;
-    if (offset > pdf->source.m_FileLen || length > pdf->source.m_FileLen - offset) {
-        return 0;
-    }
-    while (length > 0) {
-        size_t chunk = length > (unsigned long)SSIZE_MAX ? (size_t)SSIZE_MAX : (size_t)length;
-        ssize_t count = pread(pdf->fd, output, chunk, (off_t)offset);
-        if (count < 0 && errno == EINTR) {
-            continue;
-        }
-        if (count <= 0) {
-            pdf->read_error = 1;
-            return 0;
-        }
-        offset += (unsigned long)count;
-        length -= (unsigned long)count;
-        output += (size_t)count;
-    }
-    return 1;
-}
-
-static void release(OpenPdf *pdf) {
-    if (pdf->doc != NULL) {
-        FPDF_CloseDocument(pdf->doc);
-    }
-    if (pdf->fd >= 0) {
-        close(pdf->fd);
-    }
-    free(pdf);
-}
-
 JNIEXPORT jlong JNICALL Java_muxx_ummka_IsolatedPdf_open(
     JNIEnv *env, jclass type, jint fd, jintArray page_count) {
     (void)type;
-    struct stat info;
-    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
-        fail(env, "storage");
-        return 0;
-    }
-    if (info.st_size <= 0) {
-        fail(env, "invalid");
-        return 0;
-    }
-    if ((uint64_t)info.st_size > (uint64_t)ULONG_MAX) {
-        fail(env, "size");
-        return 0;
-    }
-    OpenPdf *pdf = calloc(1, sizeof(*pdf));
-    if (pdf == NULL) {
-        fail(env, "storage");
-        return 0;
-    }
-    pdf->fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
-    if (pdf->fd < 0) {
-        free(pdf);
-        fail(env, "storage");
-        return 0;
-    }
-    pdf->source = (FPDF_FILEACCESS){(unsigned long)info.st_size, read_block, pdf};
-    pdf->doc = FPDF_LoadCustomDocument(&pdf->source, NULL);
-    if (pdf->doc == NULL) {
-        unsigned long code = FPDF_GetLastError();
-        fail(env, pdf->read_error ? "storage" : code == FPDF_ERR_PASSWORD ? "password" : "invalid");
-        release(pdf);
-        return 0;
-    }
-    jint count = FPDF_GetPageCount(pdf->doc);
-    if (count <= 0) {
-        fail(env, pdf->read_error ? "storage" : "invalid");
-        release(pdf);
+    OpenPdf *pdf;
+    int count;
+    const char *reason = ummka_pdf_open(fd, &pdf, &count);
+    if (reason != NULL) {
+        fail(env, reason);
         return 0;
     }
     (*env)->SetIntArrayRegion(env, page_count, 0, 1, &count);
     if ((*env)->ExceptionCheck(env)) {
-        release(pdf);
+        ummka_pdf_close(pdf);
         return 0;
     }
     return (jlong)(intptr_t)pdf;
@@ -250,5 +174,5 @@ JNIEXPORT void JNICALL Java_muxx_ummka_IsolatedPdf_close(
     JNIEnv *env, jclass type, jlong handle) {
     (void)env;
     (void)type;
-    release((OpenPdf *)(intptr_t)handle);
+    ummka_pdf_close((OpenPdf *)(intptr_t)handle);
 }
