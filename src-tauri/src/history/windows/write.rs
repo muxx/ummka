@@ -7,17 +7,20 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 struct Bounds {
     newest: Option<String>,
     oldest: Option<String>,
+    oldest_at: Option<i64>,
     newer: Option<String>,
     older: Option<String>,
     covered_from: i64,
     recent: bool,
     mode: bool,
+    older_pending: i64,
 }
 
 const BOUNDS: &str = "SELECT
     (SELECT post_id FROM history_window_post WHERE window_id=w.id ORDER BY created DESC,tie DESC LIMIT 1),
     (SELECT post_id FROM history_window_post WHERE window_id=w.id ORDER BY created,tie LIMIT 1),
-    newer,older,covered_from,recent,collapsed FROM history_window w WHERE id=?1";
+    newer,older,covered_from,recent,collapsed,older_pending,
+    (SELECT min(created) FROM history_window_post WHERE window_id=w.id) FROM history_window w WHERE id=?1";
 
 fn bounds(tx: &Transaction<'_>, window: i64) -> rusqlite::Result<Bounds> {
     tx.prepare_cached(BOUNDS)?.query_row([window], |r| {
@@ -29,6 +32,8 @@ fn bounds(tx: &Transaction<'_>, window: i64) -> rusqlite::Result<Bounds> {
             covered_from: r.get(4)?,
             recent: r.get(5)?,
             mode: r.get(6)?,
+            older_pending: r.get(7)?,
+            oldest_at: r.get(8)?,
         })
     })
 }
@@ -125,8 +130,15 @@ fn empty_page(
                 Some(id) => id,
                 None => create(tx, page)?,
             };
-            tx.prepare_cached("UPDATE history_window SET recent=1,newer=?2,older=?3 WHERE id=?1")?
-                .execute(params![window, page.next_post_id, page.prev_post_id])?;
+            tx.prepare_cached(
+                "UPDATE history_window SET recent=1,newer=?2,older=?3,older_pending=?4 WHERE id=?1",
+            )?
+            .execute(params![
+                window,
+                page.next_post_id,
+                page.prev_post_id,
+                page.older_end_unverified
+            ])?;
         }
         WindowSource::Before { post_id } | WindowSource::After { post_id } => {
             if let Some(window) = visible_member(tx, page, post_id)? {
@@ -153,9 +165,15 @@ fn empty_page(
                         page.prev_post_id.as_deref(),
                     )?;
                     tx.prepare_cached(
-                        "UPDATE history_window SET older=coalesce(?2,older) WHERE id=?1",
+                        "UPDATE history_window SET older_pending=CASE
+                            WHEN ?2='' AND ?3 AND older IS NOT '' THEN 1 ELSE older_pending END,
+                            older=coalesce(?2,older) WHERE id=?1",
                     )?
-                    .execute(params![window, page.prev_post_id])?;
+                    .execute(params![
+                        window,
+                        page.prev_post_id,
+                        page.older_end_unverified
+                    ])?;
                 } else {
                     if page.next_post_id.as_deref() == Some("") {
                         if !accept_recent(tx, page, observation)? {
@@ -219,6 +237,12 @@ fn candidates<'a>(
             })?;
         for row in rows {
             let (window, anchor, target_is_older, anchor_stamp) = row?;
+            if page.older_end_unverified
+                && !target_is_older
+                && visible.last().is_some_and(|row| anchor_stamp < row.1)
+            {
+                continue;
+            }
             windows.insert(window);
             if anchor_stamp == stamp {
                 let edge = if target_is_older {
@@ -424,7 +448,11 @@ pub(in crate::history) fn record(
     {
         return Err(HistoryError::InvalidPost);
     }
-    let mut overlaps = candidates(tx, page, &visible, newer, older)?;
+    // A strict-time cursor can skip peers of the last returned post.
+    // Keep the cursor for paging, but join saved windows only through an
+    // observed overlap until this group has been checked.
+    let adjacent_older = older.filter(|_| !page.older_end_unverified);
+    let mut overlaps = candidates(tx, page, &visible, newer, adjacent_older)?;
     let latest = tail && accept_recent(tx, page, observation)?;
     if latest
         && let Some(id) = recent_id(tx, page)?
@@ -464,8 +492,11 @@ pub(in crate::history) fn record(
         .fold(visible[visible.len() - 1].1, i64::min);
     let mut resolve =
         tx.prepare_cached("DELETE FROM history_window_neighbor WHERE window_id=?1 AND post_id=?2")?;
+    let mut oldest_inserted = None;
     for &(id, stamp) in &visible {
-        order::add(tx, window, page.collapsed_threads, id, stamp)?;
+        if order::add(tx, window, page.collapsed_threads, id, stamp)? {
+            oldest_inserted = Some(stamp); // visible is newest first
+        }
         resolve.execute(params![window, id])?;
     }
     for (&stamp, group) in &overlaps.ties {
@@ -475,7 +506,14 @@ pub(in crate::history) fn record(
     let last = visible[visible.len() - 1].0;
     clear_replaced_neighbors(tx, window, &visible, newer, older)?;
     track_hint(tx, window, page.collapsed_threads, first, false, newer)?;
-    track_hint(tx, window, page.collapsed_threads, last, true, older)?;
+    track_hint(
+        tx,
+        window,
+        page.collapsed_threads,
+        last,
+        true,
+        older.map(|id| if page.older_end_unverified { "" } else { id }),
+    )?;
     let full = bounds(tx, window)?;
     let old_top = previous.iter().find(|b| b.newest == full.newest);
     let old_bottom = previous.iter().find(|b| b.oldest == full.oldest);
@@ -485,22 +523,65 @@ pub(in crate::history) fn record(
     let next = if at_top { newer } else { None }
         .map(str::to_owned)
         .or_else(|| old_top.and_then(|b| b.newer.clone()));
-    let prev = if at_bottom { older } else { None }
-        .map(str::to_owned)
-        .or_else(|| old_bottom.and_then(|b| b.older.clone()));
+    // Ties can reorder in a replay. Retain the proof if the same window
+    // still supplies the whole oldest timestamp group with no new members.
+    let mut at_start = previous.iter().filter(|b| b.oldest_at == full.oldest_at);
+    let unchanged_start = at_start
+        .next()
+        .is_some_and(|b| b.older.as_deref() == Some("") && b.older_pending == 0)
+        && at_start.next().is_none()
+        && oldest_inserted != full.oldest_at;
+    let reaches_oldest_group = full.oldest_at == visible.last().map(|row| row.1);
+    let observed_start = reaches_oldest_group && older == Some("") && !page.older_end_unverified;
+    // A nonempty signed cursor points below the whole timestamp group,
+    // including when a replay changes the last member's position.
+    let reported_older = reaches_oldest_group && older.is_some_and(|id| !id.is_empty());
+    let prev = if at_bottom || reported_older {
+        older
+    } else {
+        None
+    }
+    .map(str::to_owned)
+    .or_else(|| {
+        if observed_start || unchanged_start {
+            Some(String::new())
+        } else {
+            old_bottom.and_then(|b| b.older.clone())
+        }
+    });
+    // Only legacy pages lack the original request size. A fresh signed
+    // head can settle that distinction even when all its posts share a time.
+    let older_pending = if prev.as_deref().is_some_and(|cursor| !cursor.is_empty()) {
+        if reported_older {
+            i64::from(page.older_end_unverified)
+        } else {
+            old_bottom.map_or(0, |b| b.older_pending)
+        }
+    } else if prev.is_none() || unchanged_start || observed_start {
+        0
+    } else if !(latest && cursors_current && matches!(page.source, WindowSource::Latest))
+        && previous
+            .iter()
+            .any(|b| b.oldest_at == full.oldest_at && b.older_pending == 2)
+    {
+        2
+    } else {
+        1
+    };
     if latest {
         demote_other_windows(tx, page, window)?;
     }
     let recent = latest || previous.iter().any(|b| b.recent);
     tx.prepare_cached(
-        "UPDATE history_window SET recent=?2,newer=?3,older=?4,covered_from=?5 WHERE id=?1",
+        "UPDATE history_window SET recent=?2,newer=?3,older=?4,covered_from=?5,older_pending=?6 WHERE id=?1",
     )?
     .execute(params![
         window,
         recent,
         outside(tx, window, page.collapsed_threads, next)?,
         outside(tx, window, page.collapsed_threads, prev)?,
-        covered_from
+        covered_from,
+        older_pending
     ])?;
     Ok(status)
 }
@@ -549,7 +630,10 @@ pub(in crate::history) fn forget_posts(
                 remaining.mode,
                 &last,
                 true,
-                remaining.older.as_deref(),
+                remaining
+                    .older
+                    .as_deref()
+                    .filter(|_| remaining.older_pending == 0),
             )?;
         } else {
             if remaining.recent {

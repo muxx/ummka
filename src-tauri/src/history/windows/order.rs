@@ -35,12 +35,13 @@ pub(super) fn add(
     mode: bool,
     id: &str,
     created: i64,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<bool> {
     if member(tx, id, mode)?.is_none() {
         tx.prepare_cached("INSERT INTO history_window_post(post_id,collapsed,window_id,created,tie) VALUES(?1,?2,?3,?4,?5)")?
             .execute(params![id,mode,window,created,next_tie(tx,created)?])?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Evidence is ordered by freshness: the page itself, the resolved cursors, then each

@@ -83,6 +83,7 @@ fn seed_pages(view: &mut AccountHistory, name: &str) -> Result<(), crate::histor
         order: vec![reply.clone(), root],
         changes: serde_json::from_str(RECORDS).expect("valid shared post records"),
         prev_post_id: Some("q".repeat(26)),
+        older_end_unverified: false,
         next_post_id: Some(String::new()),
         first_inaccessible_post_time: Some(70),
     };

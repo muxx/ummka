@@ -13,6 +13,7 @@ interface FocusedRead {
   channelId: string;
   collapsedThreads: boolean;
   focusedPostId: string;
+  olderEndVerified?: boolean;
   skipFetchThreads?: boolean;
   threadCutoff?: number;
   threadRootId?: string;
@@ -96,6 +97,16 @@ export function channelHistoryPage(
   );
 }
 
+// A full timestamp-paged response cannot rule out peers at its oldest timestamp.
+function provesOlderEnd(request: ChannelPageRequest, count: number) {
+  if ("focusedPostId" in request) return request.olderEndVerified === true;
+  if ("userId" in request) return false; // The combined response omits the before-side count.
+  return (
+    count < (request.perPage ?? historyPageSize) &&
+    (!request.before || count > 0)
+  );
+}
+
 export function describeChannelHistoryPage(
   request: ChannelPageRequest,
   page: Omit<PostList, "posts">,
@@ -138,6 +149,9 @@ export function describeChannelHistoryPage(
     order: [...order],
     changes,
     prevPostId,
+    ...((prevPostId === "" ||
+      (prevPostId && (source.kind === "latest" || source.kind === "before"))) &&
+      !provesOlderEnd(request, order.length) && { olderEndUnverified: true }),
     nextPostId,
     firstInaccessiblePostTime,
   };

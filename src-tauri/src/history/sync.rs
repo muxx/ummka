@@ -14,6 +14,22 @@ pub(super) const OLDEST_MEMBER: &str = "SELECT min(t) FROM (
        UNION ALL SELECT min(create_at) FROM history_visible_post WHERE channel_id=?1 AND create_at>0
      )";
 
+// Read the oldest visible member of the one window reaching the current
+// channel head. A different saved window cannot prove the gap is filled.
+// 'before' excludes a whole millisecond, so start one timestamp inside it.
+pub(super) const UNREAD_CONTINUATION: &str = concat!("WITH edge AS MATERIALIZED (
+    SELECT o.id AS win, m.created, o.older_pending FROM history_window o
+    LEFT JOIN history_access a ON a.channel_id=o.channel_id AND a.thread_id=''
+    CROSS JOIN history_window_post m ON m.window_id=o.id
+    CROSS JOIN history_visible_post p ON p.id=m.post_id
+    WHERE o.channel_id=?1 AND o.collapsed=?2 AND o.recent=1 AND o.covered_from NOT BETWEEN 1 AND ?3 AND (", include_str!("windows/older_hint.sql"), ") IS NOT ''
+    ORDER BY m.created,m.tie LIMIT 1
+), continuation AS MATERIALIZED (
+    SELECT (SELECT m.post_id FROM history_window_post m CROSS JOIN history_visible_post p ON p.id=m.post_id
+            WHERE m.window_id=edge.win AND m.created>edge.created ORDER BY m.created,m.tie LIMIT 1) AS pivot,
+           created,win,older_pending FROM edge WHERE created>?3
+) SELECT pivot,created,CAST(win AS TEXT) FROM continuation WHERE pivot IS NOT NULL OR older_pending=2");
+
 pub(super) const OLDEST_THREAD_MEMBER: &str =
     "SELECT min(t) FROM (
        SELECT min(lower_time) AS t FROM thread_window
@@ -85,6 +101,11 @@ pub(crate) enum Operation {
         channel_id: String,
         collapsed: bool,
     },
+    UnreadContinuation {
+        channel_id: String,
+        collapsed: bool,
+        last_viewed_at: i64,
+    },
     OldestThreadMember {
         channel_id: String,
         root_id: String,
@@ -122,6 +143,7 @@ pub(crate) enum Operation {
 pub(crate) enum State {
     Work(Vec<Work>),
     Members(Vec<String>),
+    Continuation(Option<Continuation>),
     Oldest(Option<i64>),
     Checkpoint(Option<Boundary>),
     Changed(bool),
@@ -129,6 +151,14 @@ pub(crate) enum State {
         revision: String,
         deletions: BTreeMap<String, PostEventWrite>,
     },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Continuation {
+    pub(super) post_id: Option<String>,
+    pub(super) oldest: i64,
+    pub(super) window_id: String,
 }
 
 pub(super) const SAVED_BODIES: &str =
@@ -219,6 +249,28 @@ impl Operation {
                     tx.prepare_cached(OLDEST_MEMBER)?
                         .query_row(params![channel_id, collapsed], |r| r.get(0))
                         .map(State::Oldest)
+                })
+            }
+            Self::UnreadContinuation {
+                channel_id,
+                collapsed,
+                last_viewed_at,
+            } => {
+                validate(&channel_id)?;
+                if last_viewed_at < 0 {
+                    return Err(HistoryError::InvalidPost);
+                }
+                history.read(|tx| {
+                    tx.prepare_cached(UNREAD_CONTINUATION)?
+                        .query_row(params![channel_id, collapsed, last_viewed_at], |row| {
+                            Ok(Continuation {
+                                post_id: row.get(0)?,
+                                oldest: row.get(1)?,
+                                window_id: row.get(2)?,
+                            })
+                        })
+                        .optional()
+                        .map(State::Continuation)
                 })
             }
             Self::OldestThreadMember {

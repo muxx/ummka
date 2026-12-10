@@ -1790,6 +1790,43 @@ test("opens at the first stored foreign post and freezes the old visit across me
   expect(view.result.current.initialUnreadId).toBe(root.id);
 });
 
+test.each([false, true])(
+  "a saved channel stays visible until fresh posts commit (new peer: %s)",
+  async (newPeer) => {
+    const native = account();
+    const saved = end({ ...old, createAt: 100 });
+    const first = { ...newer, createAt: 101 };
+    const signed = deferred<{ kind: "applied" }>();
+    let committed = false;
+    native.refreshChannelHistory.mockImplementation(async () => {
+      const result = await signed.promise;
+      committed = true;
+      return result;
+    });
+    native.readChannelWindow.mockImplementation(async (query) => {
+      if (query.kind === "latest") return saved;
+      if (query.kind === "unread")
+        return committed && newPeer ? end(first, ...saved.posts) : null;
+      throw Error("Unexpected read");
+    });
+    const view = open(native, {
+      visit: { userId: "me", lastViewedAt: 100 },
+      online: true,
+    });
+    await waitFor(() =>
+      expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
+    );
+    expect(view.result.current.page?.posts).toEqual(saved.posts);
+    expect(view.result.current.initialUnreadId).toBeNull();
+    await act(async () => signed.resolve({ kind: "applied" }));
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    expect(view.result.current.page?.posts).toEqual(
+      newPeer ? [first, ...saved.posts] : saved.posts,
+    );
+    expect(view.result.current.initialUnreadId).toBe(newPeer ? first.id : null);
+  },
+);
+
 function visitedWindows(
   combined: LocalChannelWindow,
   windows: { latest?: LocalChannelWindow; unread?: LocalChannelWindow | null },
