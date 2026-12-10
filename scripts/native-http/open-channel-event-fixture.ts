@@ -108,6 +108,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
     submitAttempts = 0,
     initialReads = 0;
   let otherChangeReads = 0;
+  const heldHellos = new Set<() => void>();
   let channel = liveChannel;
   let socket: Duplex | undefined;
   let queue = "e".repeat(26);
@@ -359,16 +360,21 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           assert(from > 0);
         } else assert.equal(from, 0);
         assert.equal(frames.length, 0);
-        peerSocket.write(
-          eventTextFrame(
-            JSON.stringify({
-              event: "hello",
-              seq: 0,
-              data: { connection_id: queue },
-              broadcast: {},
-            }),
-          ),
+        const hello = eventTextFrame(
+          JSON.stringify({
+            event: "hello",
+            seq: 0,
+            data: { connection_id: queue },
+            broadcast: {},
+          }),
         );
+        // This scenario measures two distinct sweeps. Deliver the new queue
+        // after REST has reached the last joined channel, in either startup order.
+        if ((scenario === "crt" || scenario === "flat") && !otherChangeReads) {
+          heldHellos.add(() => {
+            if (!peerSocket.destroyed) peerSocket.write(hello);
+          });
+        } else peerSocket.write(hello);
       }
       return true;
     },
@@ -414,6 +420,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         submitAttempts = 0;
         initialReads = 0;
         otherChangeReads = 0;
+        heldHellos.clear();
         lastMode = undefined;
         seq = 0;
         queue = "e".repeat(26);
@@ -1538,7 +1545,11 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         );
       }
       if (path === `channels/${otherChannel}/posts`) {
-        if (url.searchParams.has("since")) otherChangeReads++;
+        if (url.searchParams.has("since")) {
+          otherChangeReads++;
+          for (const sendHello of heldHellos) sendHello();
+          heldHellos.clear();
+        }
         const post = {
           ...row("y".repeat(26), "Independent channel position"),
           channel_id: otherChannel,

@@ -245,3 +245,34 @@ test("the minimized workspace serves the ordinary latest-first reply window", as
   );
   assert.equal(down.next, null);
 });
+
+test("the foreground event fixture separates REST startup from the fresh socket sweep", async (t) => {
+  const fixture = openChannelEventFixture();
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (!(await fixture.handle(req, res, url))) res.writeHead(500).end();
+  });
+  server.on("upgrade", (req, socket) => {
+    if (!fixture.upgrade(req, socket)) socket.destroy();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+  const path = "/team/chat/secondary/api/v4";
+  let socket: Awaited<ReturnType<typeof signedSocket>> | undefined;
+  t.after(() => {
+    socket?.destroy();
+    server.closeAllConnections();
+    server.close();
+  });
+  await fixture.control("event-window-begin");
+  socket = await signedSocket(port, path);
+  const hello = once(socket, "data");
+  const response = await fetch(
+    `http://127.0.0.1:${port}${path}/channels/${"j".repeat(26)}/posts?since=1`,
+    { headers: { Authorization: "Bearer fixture-second-session" } },
+  );
+  assert.equal(response.status, 200);
+  await response.json();
+  assert.match((await hello)[0].toString(), /"event":"hello"/);
+});
