@@ -131,18 +131,45 @@ export function accountThreadHistorySync(
         position: { kind: refresh ? "latest" : "oldestInLatest" },
       });
       signal.throwIfAborted();
+      // A one-row slice at the start of a complete window cannot describe its
+      // far edge. Check that edge before declaring the whole job complete.
+      let down = snapshot.kind === "ready" ? snapshot.down : undefined;
+      if (
+        !refresh &&
+        !job.forward &&
+        !job.refresh &&
+        snapshot.kind === "ready" &&
+        (snapshot.up.kind === "end" || snapshot.up.kind === "restricted") &&
+        down?.kind === "local"
+      ) {
+        const latest = await read({
+          ...address,
+          limit: 1,
+          position: { kind: "latest" },
+        });
+        signal.throwIfAborted();
+        if (latest.kind === "unavailable") {
+          job.afterFill = undefined;
+          return true;
+        }
+        if (latest.kind === "missing") {
+          job.refresh = true;
+          return false;
+        }
+        down = latest.down;
+      }
       if (snapshot.kind === "unavailable") {
         job.afterFill = undefined;
         return true;
       }
       if (snapshot.kind === "missing") {
         query = { ...address, direction: "up" };
-      } else if (snapshot.down.kind === "pendingTail") {
+      } else if (down?.kind === "pendingTail") {
         pendingTail = true;
         query = {
           ...address,
           direction: "down",
-          cursor: snapshot.down.cursor ?? undefined,
+          cursor: down.cursor ?? undefined,
         };
       } else if (refresh) {
         const last = snapshot.replies.at(-1);

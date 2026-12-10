@@ -455,3 +455,37 @@ test.each([true, false])(
     expect(fetch).toHaveBeenCalledTimes(2);
   },
 );
+
+test.each([true, false])(
+  "a local continuation at the oldest saved reply still checks the pending far edge (advances: %s)",
+  async (advances) => {
+    const fetch = vi.fn(async () => ({ kind: "page" as const, next: null }));
+    const worker = accountThreadHistorySync(
+      new AbortController().signal,
+      async ({ position }) => {
+        const latest = position.kind === "latest";
+        return {
+          kind: "ready",
+          root: row(0),
+          replies: [row(latest ? 3 : 1)],
+          up: latest ? { kind: "local", cursor: cursor(3) } : { kind: "end" },
+          down: !latest
+            ? { kind: "local", cursor: cursor(1) }
+            : advances && fetch.mock.calls.length === 2
+              ? { kind: "end" }
+              : { kind: "pendingTail", cursor: cursor(3) },
+        };
+      },
+      fetch,
+    );
+    const completed = worker.ensure(address);
+    if (advances) await completed;
+    else await expect(completed).rejects.toThrow("did not advance");
+    expect(fetch.mock.calls).toEqual(
+      Array(2).fill([
+        expect.objectContaining({ direction: "down", cursor: cursor(3) }),
+        expect.any(AbortSignal),
+      ]),
+    );
+  },
+);
