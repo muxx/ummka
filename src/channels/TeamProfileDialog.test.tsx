@@ -35,22 +35,26 @@ function show(icon?: TeamIconEditorAccount, version?: number) {
     opener,
     refresh,
     open(menuName = original.displayName) {
-      const view = render(
+      const dialog = (online: boolean) => (
         <TeamProfileDialog
           account={account}
           teamId={teamId}
           menuName={menuName}
           allowed
-          online
+          online={online}
           language="en"
           icon={icon && { account: icon, name: original.displayName, version }}
           opener={opener}
           refresh={refresh}
           close={() => view.unmount()}
           sessionIssue={vi.fn()}
-        />,
+        />
       );
-      return within(screen.getByRole("dialog", { name: "Team settings" }));
+      const view = render(dialog(true));
+      return {
+        ...within(screen.getByRole("dialog", { name: "Team settings" })),
+        setOnline: (online: boolean) => view.rerender(dialog(online)),
+      };
     },
   };
 }
@@ -260,7 +264,7 @@ test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
 );
 
 test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
-  "keeps the icon result in view on resize after %s activation with a profile error",
+  "keeps the icon result in view on resize and reconnect after %s activation with a profile error",
   async (input) => {
     const icon = {
       lifetime: new AbortController().signal,
@@ -328,6 +332,14 @@ test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
         new DOMRect(0, 58 - fields.scrollTop, 400, 40);
       viewportHeight = 120;
       notifySize();
+      expect(fields.scrollTop).toBe(0);
+      expect(document.activeElement).toBe(
+        input === "keyboard" ? check : document.body,
+      );
+      dialog.setOnline(false);
+      expect(check.getAttribute("aria-disabled")).toBe("true");
+      dialog.setOnline(true);
+      expect(check.getAttribute("aria-disabled")).toBe("false");
       expect(fields.scrollTop).toBe(0);
       expect(document.activeElement).toBe(
         input === "keyboard" ? check : document.body,

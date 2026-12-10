@@ -146,22 +146,7 @@ export function TeamProfileDialog({
       : status
         ? feedback.current
         : null;
-    const reveal = () => {
-      if (target) revealInForm(body, target, input ?? target);
-    };
-    reveal();
-    let bodyHeight = body.clientHeight;
-    let bodyWidth = body.clientWidth;
-    let targetHeight = target?.clientHeight;
-    const resize = new ResizeObserver(() => {
-      const height = body.clientHeight;
-      const width = body.clientWidth;
-      const feedbackHeight = target?.clientHeight;
-      const resized = height !== bodyHeight || width !== bodyWidth;
-      if (!resized && feedbackHeight === targetHeight) return;
-      bodyHeight = height;
-      bodyWidth = width;
-      targetHeight = feedbackHeight;
+    const reveal = (resized: boolean) => {
       const { activeElement, body: documentBody } = body.ownerDocument;
       const active =
         activeElement === documentBody ? pointerAction.current : activeElement;
@@ -184,7 +169,22 @@ export function TeamProfileDialog({
           return;
         }
       }
-      reveal();
+      if (target) revealInForm(body, target, input ?? target);
+    };
+    reveal(false);
+    let bodyHeight = body.clientHeight;
+    let bodyWidth = body.clientWidth;
+    let targetHeight = target?.clientHeight;
+    const resize = new ResizeObserver(() => {
+      const height = body.clientHeight;
+      const width = body.clientWidth;
+      const feedbackHeight = target?.clientHeight;
+      const resized = height !== bodyHeight || width !== bodyWidth;
+      if (!resized && feedbackHeight === targetHeight) return;
+      bodyHeight = height;
+      bodyWidth = width;
+      targetHeight = feedbackHeight;
+      reveal(resized);
     });
     resize.observe(body);
     if (target) resize.observe(target);
