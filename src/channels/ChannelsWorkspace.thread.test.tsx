@@ -21109,6 +21109,68 @@ test.each([
   },
 );
 
+test.runIf(isAndroid)(
+  "returning to Threads owns the screen before an earlier retained channel save finishes",
+  async () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    const account = mount(true);
+    const post = unreadInbox(account);
+    const window = account.readChannelWindow.getMockImplementation();
+    if (!window) throw Error("Missing channel timeline fixture");
+    account.readChannelWindow.mockImplementation(async (q) =>
+      q.channelId === design
+        ? {
+            posts: [
+              {
+                ...post,
+                rootId: null,
+                messageSource: null,
+                message: "Saved Design row",
+              },
+            ],
+            older: { kind: "end" },
+            newer: { kind: "end" },
+            firstInaccessiblePostTime: 0,
+          }
+        : window(q),
+    );
+    const select = async (label: string | RegExp) => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Open channels" }),
+      );
+      fireEvent.click(await screen.findByRole("button", { name: label }));
+    };
+    await screen.findByText(root.message);
+    await select("Design");
+    await screen.findByText("Saved Design row");
+    await select(/^Threads/);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    await screen.findByText("Unread proof");
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await screen.findByText(root.message);
+    const saved = deferred<boolean>();
+    const gate = deferred<void>();
+    const readThread = account.readThreadWindow.getMockImplementation();
+    if (!readThread) throw Error("Missing saved thread fixture");
+    account.readThreadWindow.mockImplementation(async (q) => {
+      await gate.promise;
+      return readThread(q);
+    });
+    account.selectSidebarChannel.mockClear().mockReturnValueOnce(saved.promise);
+    await select("Design");
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenCalledOnce(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
+    await act(async () => saved.resolve(true));
+    await act(async () => gate.resolve());
+    await screen.findByRole("tab", { name: "Followed threads" });
+    expect(screen.queryByRole("main", { name: "Design" })).toBeNull();
+  },
+);
+
 test("a successful discussion mark preserves the visible error for another row", async () => {
   const account = mount(true, true);
   const a = inboxRow(account);

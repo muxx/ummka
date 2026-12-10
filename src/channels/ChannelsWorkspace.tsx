@@ -2847,6 +2847,7 @@ export function ChannelsWorkspace({
             data-surface={inbox.visible ? "selected-navigation" : undefined}
             aria-current={inbox.visible ? "page" : undefined}
             onClick={() => {
+              claimVisibleSource();
               if (inbox.visible) {
                 setPage("conversation");
                 return;
