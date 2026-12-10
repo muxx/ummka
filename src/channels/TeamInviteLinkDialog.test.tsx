@@ -27,7 +27,13 @@ function deferredLink() {
   return { promise, resolve };
 }
 
-function show(initial: { allowed?: boolean; online?: boolean } = {}) {
+function show(
+  initial: {
+    allowed?: boolean;
+    online?: boolean;
+    invalidatedUrl?: string;
+  } = {},
+) {
   const read = vi.fn<WorkspaceConnection["readTeamInviteLink"]>();
   const writeText = vi
     .fn<(value: string) => Promise<void>>()
@@ -81,6 +87,23 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   Reflect.deleteProperty(navigator, "clipboard");
+});
+
+test("refuses to copy a signed response containing the invalidated link", async () => {
+  const { open, read, writeText } = show({ invalidatedUrl: url });
+  const replacement = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;
+  read.mockResolvedValueOnce(url).mockResolvedValueOnce(replacement);
+  const dialog = open();
+  const retry = await dialog.findByRole("button", { name: "Retry" });
+  expect(dialog.queryByText(url)).toBeNull();
+  expect(dialog.queryByRole("button", { name: /^Copy(?: link)?$/ })).toBeNull();
+  expect(writeText).not.toHaveBeenCalled();
+  fireEvent.click(retry);
+  await dialog.findByText(replacement);
+  fireEvent.click(copyButton(dialog));
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(replacement),
+  );
 });
 
 test("keeps the copy button in place while reading and copies only after activation", async () => {

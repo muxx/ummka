@@ -158,6 +158,50 @@ test.each([false, true])(
   },
 );
 
+test.each(["read failed", "previous link"])(
+  "withholds the previous invitation after a confirmed rotation (%s)",
+  async (outcome) => {
+    const before = `https://chat.example.test/signup_user_complete/?id=${"a".repeat(26)}`;
+    const after = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;
+    const readTeamInviteLink = vi
+      .fn<WorkspaceConnection["readTeamInviteLink"]>()
+      .mockResolvedValueOnce(before);
+    if (outcome === "read failed") {
+      readTeamInviteLink.mockRejectedValueOnce(new Error("Offline"));
+    } else readTeamInviteLink.mockResolvedValueOnce(before);
+    readTeamInviteLink.mockResolvedValueOnce(after);
+    const regenerateTeamInviteLink = vi
+      .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+      .mockResolvedValue({ kind: "applied" });
+    const { account, open } = show({
+      inviteRotation: { readTeamInviteLink, regenerateTeamInviteLink },
+    });
+    account.readTeamProfile.mockResolvedValue(original);
+    const invitation = within(
+      open().getByRole("region", { name: "Invitation link" }),
+    );
+    await invitation.findByText(before);
+    fireEvent.click(
+      invitation.getByRole("button", { name: "Regenerate link" }),
+    );
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+      ).getByRole("button", { name: "Regenerate" }),
+    );
+    await invitation.findByText(
+      outcome === "read failed"
+        ? "Couldn’t check the invitation link."
+        : "Mattermost returned the previous link. Check the link again.",
+    );
+    expect(invitation.queryByText(before)).toBeNull();
+    fireEvent.click(invitation.getByRole("button", { name: "Check" }));
+    await invitation.findByText(after);
+    expect(regenerateTeamInviteLink).toHaveBeenCalledOnce();
+    expect(readTeamInviteLink).toHaveBeenCalledTimes(3);
+  },
+);
+
 test.skipIf(!hasDocumentPicker)(
   "checks an unconfirmed icon upload without deleting the unsaved team name or sending again",
   async () => {

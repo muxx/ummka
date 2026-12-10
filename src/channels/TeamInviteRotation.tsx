@@ -42,13 +42,18 @@ export function TeamInviteRotation({
   const [confirmation, setConfirmation] = useState(false);
   const [pending, setPending] = useState(() => verifications.get(teamId));
   const [message, setMessage] = useState(() =>
-    pending ? (pending.confirmed ? text.checkAgain : text.unknown) : "",
+    pending ? (pending.confirmed ? text.checkReplacement : text.unknown) : "",
   );
   const disabled = !online || blocked || working;
 
   function readRefused() {
     setUrl(null);
     setMessage(text.denied);
+  }
+
+  function clearVerification() {
+    verifications.delete(teamId);
+    setPending(undefined);
   }
 
   async function run(
@@ -86,13 +91,12 @@ export function TeamInviteRotation({
     setMessage(text.reading);
     const next = await account.readTeamInviteLink(teamId, signal);
     signal.throwIfAborted();
-    setUrl(next);
     if (next && check?.confirmed && next === check.previous) {
       setMessage(text.checkAgain);
       return;
     }
-    verifications.delete(teamId);
-    setPending(undefined);
+    setUrl(next);
+    clearVerification();
     setMessage(
       !next
         ? text.empty
@@ -119,22 +123,29 @@ export function TeamInviteRotation({
 
   function rotate(previous: string) {
     return run(async (signal) => {
+      const attempt = { previous, confirmed: false };
+      verifications.set(teamId, attempt);
+      setPending(attempt);
       setMessage(text.rotating);
       const result = await account.regenerateTeamInviteLink(teamId, signal);
       signal.throwIfAborted();
       if (result.kind === "unauthorized") {
+        clearVerification();
         sessionIssue("unauthorized");
         return;
       }
       if (result.kind === "refused") {
+        clearVerification();
         readRefused();
         return;
       }
-      const check = { previous, confirmed: result.kind === "applied" };
-      verifications.set(teamId, check);
-      setPending(check);
-      if (check.confirmed) await read(signal, check);
-      else setMessage(text.unknown);
+      if (result.kind === "applied") {
+        const check = { previous, confirmed: true };
+        verifications.set(teamId, check);
+        setPending(check);
+        setUrl(undefined);
+        await read(signal, check);
+      } else setMessage(text.unknown);
     });
   }
 
