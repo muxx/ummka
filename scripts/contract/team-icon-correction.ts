@@ -69,7 +69,7 @@ export function correctTeamIcon(source: Fields, newer: Fields): Fields {
   };
 }
 
-// Both handlers require an image file and acknowledge writes with StatusOK.
+// Upload requires an image file. Both write handlers return StatusOK.
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/team.go#L1716-L1796
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/team.go#L1977-L2057
 export function correctTeamIconWrite(source: Fields, newer: Fields): Fields {
