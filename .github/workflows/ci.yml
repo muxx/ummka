@@ -77,7 +77,7 @@ jobs:
           workspaces: src-tauri
           cache-bin: false
       - run: npm ci
-      - run: make check-linux package-linux-preview-with-links
+      - run: make check-linux package-linux-candidate
       - name: Install and open the Debian package
         run: |
           sudo apt-get install -y "./artifacts/ummka-linux-preview-$(dpkg --print-architecture).deb"

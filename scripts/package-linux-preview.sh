@@ -13,20 +13,25 @@ for input in public/sounds/notifications/*.mp3; do
     mpg123 -q -w "$sounds/$name.wav" "$input"
 done
 # The URI association belongs to the distribution package and its disposable runner.
+build_profile=debug
 case "${1:-}" in
     '') register_links=false ;;
     --register-links) register_links=true ;;
+    --release-with-links) register_links=true; build_profile=release ;;
     *) exit 2 ;;
 esac
 set --
 if "$register_links"; then
     set -- --config '{"plugins":{"deep-link":{"desktop":{"schemes":["ummka"]}}}}'
 fi
-# The preview has no updater. Keep the executable byte-identical to the tested host.
-npm run tauri -- bundle "$@" --no-binary-patching --debug --bundles deb --target "${CARGO_BUILD_TARGET:?run make package-linux-preview}" --ci
+if [ "$build_profile" = debug ]; then
+    set -- "$@" --debug
+fi
+# Check the installed executable against the exact Cargo build selected above.
+npm run tauri -- bundle "$@" --no-binary-patching --bundles deb --target "${CARGO_BUILD_TARGET:?run make package-linux-preview}" --ci
 version=$(node -p "require('./package.json').version")
 arch=$(dpkg --print-architecture)
-profile="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/debug"
+profile="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/$build_profile"
 package="$profile/bundle/deb/Ummka_${version}_${arch}.deb"
 test "$(dpkg-deb -f "$package" Package)" = ummka
 test "$(dpkg-deb -f "$package" Version)" = "$version"
