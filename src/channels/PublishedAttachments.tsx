@@ -66,7 +66,7 @@ type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
   connection: Pick<
     TeamWorkspace["connection"],
     | "readPostFiles"
-    | "canReadDraftImages"
+    | "draftImageFormats"
     | "canInferPublishedImagePreview"
     | "canReadImagePreviews"
     | "canReadPdf"
@@ -330,7 +330,7 @@ function FileImage({
     window &&
       (workspace === undefined
         ? window.connection.canReadImagePreviews
-        : window.connection.canReadDraftImages)
+        : window.connection.draftImageFormats.length)
       ? window.connection.imageSources
       : undefined,
     source,

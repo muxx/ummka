@@ -1,6 +1,6 @@
-import { targetPlatform } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { pictureFormats } from "../mattermost/picture-formats.ts";
 
 type Observation = NonNullable<LocalPost["attachments"]>;
 export type PublishedFile = NonNullable<Observation["files"]>[number];
@@ -97,21 +97,19 @@ function isGif(file: PublishedFile) {
   );
 }
 
-export function isPicture(file: PublishedFile, local = false) {
+export function isPicture(
+  file: PublishedFile,
+  formats: readonly string[] = pictureFormats,
+) {
   if (file.archived) return false;
+  if (isGif(file)) return formats.includes("gif");
+  if (file.hasPreviewImage === false) return false;
   const type = file.mimeType?.toLowerCase();
   const ext = fileExtension(file);
-  if (isGif(file)) return true;
-  if (file.hasPreviewImage === false) return false;
-  if (
-    /^(png|jpe?g|webp|heic|heif)$/.test(ext ?? "") ||
-    /^image\/(png|jpeg|webp|heic|heif)$/.test(type ?? "")
-  )
-    return true;
-  return (
-    (!local || targetPlatform !== "linux") &&
-    (/^(avif|bmp|tiff?)$/.test(ext ?? "") ||
-      /^image\/(avif|bmp|tiff)$/.test(type ?? ""))
+  const suffix = ext === "jpg" ? "jpeg" : ext === "tif" ? "tiff" : ext;
+  return Boolean(
+    (suffix && formats.includes(suffix)) ||
+      (type?.startsWith("image/") && formats.includes(type.slice(6))),
   );
 }
 
@@ -149,7 +147,7 @@ export function videoMime(file: PublishedFile) {
 type PreviewHost = {
   openMessageVideo?: unknown;
   canReadImagePreviews: boolean;
-  canReadDraftImages: boolean;
+  draftImageFormats: readonly string[];
   canInferPublishedImagePreview: boolean;
   canReadPdf: boolean;
   readMessageDocument?: unknown;
@@ -161,12 +159,12 @@ export function canShowPicture(
   host: Pick<
     PreviewHost,
     | "canReadImagePreviews"
-    | "canReadDraftImages"
+    | "draftImageFormats"
     | "canInferPublishedImagePreview"
   >,
   local = false,
 ) {
-  if (local) return host.canReadDraftImages && isPicture(file, true);
+  if (local) return isPicture(file, host.draftImageFormats);
   if (!host.canReadImagePreviews || file.archived) return false;
   if (videoMime(file) || isReadablePdf(file) || textFormat(file)) return false;
   if (file.hasPreviewImage) return true;
@@ -208,7 +206,7 @@ export function canOpenAttachment(
       filePreview(file, host, local) ||
       (!file.mimeType &&
         !fileExtension(file) &&
-        ((local ? host.canReadDraftImages : host.canReadImagePreviews) ||
+        ((local ? host.draftImageFormats.length : host.canReadImagePreviews) ||
           host.canReadPdf ||
           host.readMessageDocument ||
           host.openMessageVideo)),

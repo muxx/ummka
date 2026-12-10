@@ -44,6 +44,7 @@ import {
 import * as directory from "./navigation-data.ts";
 import * as ownMembership from "./own-channel-membership.ts";
 import * as membership from "./own-membership.ts";
+import { pictureFormats, standardPictureFormats } from "./picture-formats.ts";
 import * as recipient from "./recipient-conversation.ts";
 import { ComposerPreferenceBusyError } from "./saved-composer-preferences.ts";
 import * as searchClock from "./search-timezone.ts";
@@ -2722,8 +2723,12 @@ test("opens a native account by installation and user ID", async () => {
   expect(connection.canReadImagePreviews).toBe(
     supportsMediaActions || process.env.TAURI_ENV_PLATFORM === "linux",
   );
-  expect(connection.canReadDraftImages).toBe(
-    supportsMediaActions || process.env.TAURI_ENV_PLATFORM === "linux",
+  expect(connection.draftImageFormats).toEqual(
+    process.env.TAURI_ENV_PLATFORM === "linux"
+      ? standardPictureFormats
+      : supportsMediaActions
+        ? pictureFormats
+        : [],
   );
   expect(connection.canInferPublishedImagePreview).toBe(supportsMediaActions);
   expect(connection.canReadPdf).toBe(
@@ -2737,7 +2742,6 @@ test("opens a native account by installation and user ID", async () => {
     "applyChannelPostEvents",
     "basePath",
     "canInferPublishedImagePreview",
-    "canReadDraftImages",
     "canReadImagePreviews",
     "canReadPdf",
     "changeChannelMember",
@@ -2762,6 +2766,7 @@ test("opens a native account by installation and user ID", async () => {
     "deleteSyncedDraft",
     "discardChannelHistory",
     "dismissPendingPost",
+    "draftImageFormats",
     "editPublishedPostMessage",
     "executeServerCommand",
     "fetchApi",

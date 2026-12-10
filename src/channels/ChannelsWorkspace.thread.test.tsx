@@ -57,6 +57,7 @@ import * as accountRest from "../mattermost/native-rest.ts";
 import * as navigationData from "../mattermost/navigation-data.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
+import { pictureFormats } from "../mattermost/picture-formats.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/published-post-mutation.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
@@ -434,7 +435,7 @@ function mount(
       .fn<Connection["readPermalinkPost"]>()
       .mockResolvedValue(null),
     canReadImagePreviews: true,
-    canReadDraftImages: true,
+    draftImageFormats: pictureFormats,
     canInferPublishedImagePreview: buildPlatform.targetPlatform !== "linux",
     openCardImageView: vi.fn<Connection["openCardImageView"]>(),
     observeChannelEvents: vi

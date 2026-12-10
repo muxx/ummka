@@ -7,12 +7,15 @@ import {
 } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { expect, test, vi } from "vitest";
-import { targetPlatform } from "../build-platform.ts";
 import type {
   ImageAddress,
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
+import {
+  pictureFormats,
+  standardPictureFormats,
+} from "../mattermost/picture-formats.ts";
 import type { DraftAttachment } from "./composer-attachments.ts";
 import type { DraftFile } from "./composer-file-workspace.ts";
 import "./workspace-dom.test-utils.ts";
@@ -29,11 +32,11 @@ test.each(["avif", "bmp", "tiff"])(
   (extension) => {
     const host = {
       canReadImagePreviews: true,
-      canReadDraftImages: true,
+      draftImageFormats: standardPictureFormats,
       canInferPublishedImagePreview: false,
     };
     const file = { id: "local", name: `photo.${extension}` };
-    expect(canShowPicture(file, host, true)).toBe(targetPlatform !== "linux");
+    expect(canShowPicture(file, host, true)).toBe(false);
     expect(canShowPicture({ ...file, hasPreviewImage: true }, host)).toBe(true);
   },
 );
@@ -166,7 +169,7 @@ test("a draft photo keeps its selected-file image grant when connectivity change
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
     canReadImagePreviews: true,
-    canReadDraftImages: true,
+    draftImageFormats: pictureFormats,
     canInferPublishedImagePreview: false,
     canReadPdf: true,
     openCachedPdf: vi.fn(),
@@ -219,7 +222,7 @@ test("removing the pending draft preview returns Back to the composer", async ()
     readPostFiles: vi.fn(),
     readMessageDocument: vi.fn(),
     canReadImagePreviews: true,
-    canReadDraftImages: true,
+    draftImageFormats: pictureFormats,
     canInferPublishedImagePreview: true,
     canReadPdf: true,
     openCachedPdf: vi.fn(),
@@ -252,7 +255,7 @@ test.each(["selected", "ready"] as const)(
     const acquire = vi.fn();
     const connection = {
       canReadImagePreviews: true,
-      canReadDraftImages: false,
+      draftImageFormats: [],
       canInferPublishedImagePreview: false,
       canReadPdf: true,
       readPostFiles: vi.fn(),
@@ -289,7 +292,7 @@ test("Linux keeps an open HEIC draft local through upload and uses server metada
   };
   const connection = {
     canReadImagePreviews: true,
-    canReadDraftImages: true,
+    draftImageFormats: pictureFormats,
     canInferPublishedImagePreview: false,
     canReadPdf: true,
     openCachedPdf: vi.fn(),
@@ -354,7 +357,7 @@ test("a missing selected PDF asks for a new selection without fetching a server 
   const connection = {
     readPostFiles: vi.fn(),
     canReadImagePreviews: true,
-    canReadDraftImages: true,
+    draftImageFormats: pictureFormats,
     canInferPublishedImagePreview: true,
     canReadPdf: true,
     openCachedPdf: vi.fn().mockRejectedValue(new CachedPdfError("missing")),
@@ -389,7 +392,7 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   const connection = {
     readPostFiles: vi.fn(),
     canReadImagePreviews: false,
-    canReadDraftImages: false,
+    draftImageFormats: [],
     canInferPublishedImagePreview: false,
     canReadPdf: false,
     openCachedPdf: vi.fn(),
@@ -456,7 +459,7 @@ test.each(["notes.md", "archive.zip", "manual.pdf", "photo.png"])(
     const connection = {
       readPostFiles: vi.fn(),
       canReadImagePreviews: false,
-      canReadDraftImages: false,
+      draftImageFormats: [],
       canInferPublishedImagePreview: false,
       canReadPdf: false,
       openCachedPdf: vi.fn(),
@@ -482,7 +485,7 @@ test("resolving an untyped draft as a PDF does not open a missing decoder", asyn
   const file = { id: "f".repeat(26), name: "manual", size: 25 };
   const connection = {
     canReadImagePreviews: false,
-    canReadDraftImages: false,
+    draftImageFormats: [],
     canInferPublishedImagePreview: false,
     canReadPdf: false,
     readPostFiles: vi.fn(),
@@ -516,7 +519,7 @@ function DraftRemovalFixture() {
     {
       connection: {
         canReadImagePreviews: false,
-        canReadDraftImages: false,
+        draftImageFormats: [],
         canInferPublishedImagePreview: false,
         canReadPdf: false,
         readPostFiles: vi.fn(),
@@ -571,7 +574,7 @@ test("a restored draft resolves the signed type of an extensionless document", a
   const connection = {
     readPostFiles: vi.fn(),
     canReadImagePreviews: true,
-    canReadDraftImages: true,
+    draftImageFormats: pictureFormats,
     canInferPublishedImagePreview: true,
     canReadPdf: true,
     openCachedPdf: vi.fn(),
@@ -607,7 +610,7 @@ test("an open restored draft keeps its confirmed document offline and withdraws 
   const connection = {
     readPostFiles: vi.fn(),
     canReadImagePreviews: true,
-    canReadDraftImages: true,
+    draftImageFormats: pictureFormats,
     canInferPublishedImagePreview: true,
     canReadPdf: true,
     openCachedPdf: vi.fn(),
@@ -687,7 +690,7 @@ test("a local draft video keeps the same playback position, speed and grant when
   const connection = {
     readPostFiles: vi.fn(),
     canReadImagePreviews: true,
-    canReadDraftImages: true,
+    draftImageFormats: pictureFormats,
     canInferPublishedImagePreview: true,
     canReadPdf: true,
     observeOriginal: vi.fn(),
