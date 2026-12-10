@@ -87,6 +87,7 @@ function show({
       return {
         ...within(screen.getByRole("dialog", { name: "Team settings" })),
         setOnline: (online: boolean) => view.rerender(dialog(online)),
+        unmount: view.unmount,
       };
     },
   };
@@ -99,9 +100,10 @@ const openAccess = {
   policyEnforced: false,
 };
 
-test.each([false, true])(
-  "checks an uncertain access change and refreshes the link (reopen: %s)",
-  async (reopen) => {
+test.each(["same dialog", "reopened", "reopened during the write"] as const)(
+  "checks an uncertain access change and refreshes the link (%s)",
+  async (scenario) => {
+    const reopen = scenario !== "same dialog";
     const before = "https://chat.example.test/invite/before";
     const after = "https://chat.example.test/invite/after";
     const invite = {
@@ -121,6 +123,17 @@ test.each([false, true])(
         .fn<WorkspaceConnection["patchTeamAccess"]>()
         .mockResolvedValue({ kind: "unconfirmed" }),
     };
+    if (scenario === "reopened during the write") {
+      access.patchTeamAccess.mockImplementationOnce(
+        async (_team, _original, _draft, signal) => {
+          await new Promise<void>((resolve) =>
+            signal?.addEventListener("abort", () => resolve(), { once: true }),
+          );
+          signal?.throwIfAborted();
+          return { kind: "unconfirmed" };
+        },
+      );
+    }
     const { account, open } = show({ inviteRotation: invite, access });
     account.readTeamProfile.mockResolvedValue(original);
     const dialog = open();
@@ -142,14 +155,19 @@ test.each([false, true])(
 
     const save = settings.getByRole("button", { name: "Save access" });
     fireEvent.click(save);
-    const check = await settings.findByRole("button", { name: "Check" });
-    expect(check).toBe(save);
-    expect(document.activeElement).toBe(save);
-    expect(dialog.getByText(before)).toBeTruthy();
+    if (scenario !== "reopened during the write") {
+      const check = await settings.findByRole("button", { name: "Check" });
+      expect(check).toBe(save);
+      expect(document.activeElement).toBe(save);
+      expect(dialog.getByText(before)).toBeTruthy();
+    }
     let verifying = settings;
     let openDialog = dialog;
     if (reopen) {
-      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+      if (scenario === "reopened during the write") {
+        dialog.unmount();
+        expect(access.patchTeamAccess.mock.calls[0][3]?.aborted).toBe(true);
+      } else fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
       openDialog = open();
       await openDialog.findByRole("button", { name: "Save details" });
       verifying = within(

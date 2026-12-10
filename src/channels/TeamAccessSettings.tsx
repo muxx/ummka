@@ -161,6 +161,11 @@ export function TeamAccessSettings({
       return;
     }
     void run("saving", async (signal) => {
+      const verification = {
+        draft,
+        previouslyOpen: editor.original.allowOpenInvite,
+      };
+      verifications.set(teamId, verification);
       const result = await account.patchTeamAccess(
         teamId,
         editor.original,
@@ -168,16 +173,12 @@ export function TeamAccessSettings({
         signal,
       );
       signal.throwIfAborted();
+      if (result.kind !== "unconfirmed") verifications.delete(teamId);
       if (result.kind === "unauthorized") {
         sessionIssue("unauthorized");
       } else if (result.kind === "refused") {
         refuse();
       } else if (result.kind === "unconfirmed") {
-        const verification = {
-          draft,
-          previouslyOpen: editor.original.allowOpenInvite,
-        };
-        verifications.set(teamId, verification);
         setPending(verification);
         setMessage(text.unknown);
       } else {
