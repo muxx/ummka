@@ -20104,8 +20104,9 @@ test.each([
       pane = within(
         await screen.findByRole("complementary", { name: "Thread" }),
       );
-      await pane.findByText("Reply number 61");
-      expect(pane.queryByText("Already read reply")).toBeNull();
+      // The preceding point read updated the loaded row. Reopening uses its
+      // confirmed unread boundary immediately while the next page is held.
+      await pane.findByText("Already read reply");
       expect(account.readThreadPage).not.toHaveBeenCalled();
       await act(async () =>
         nextMark.resolve({
@@ -20146,10 +20147,14 @@ test.each([
       account.readThreadPage.mock.calls
         .filter(([q]) => !q.cursor)
         .map(([q]) => [q.direction, q.fromCreateAt]),
-    ).toEqual([
-      ["up", 201],
-      ["down", 200],
-    ]);
+    ).toEqual(
+      entry === "parked recovery before mark"
+        ? [["down", 200]]
+        : [
+            ["up", 201],
+            ["down", 200],
+          ],
+    );
   },
 );
 

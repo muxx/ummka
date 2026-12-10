@@ -160,15 +160,11 @@ export function useThreadPaneRead(
     void visit.observe(request.signal).then(
       (mark) => {
         if (request.signal.aborted) return;
-        const winner = mark && observe ? observe(mark) : mark;
+        const winner =
+          mark && observe
+            ? observe(mark, Boolean(opening.cached && mark.unreadReplies === 0))
+            : mark;
         setObservation(winner ?? "missing");
-        if (
-          mark &&
-          winner === mark &&
-          opening.cached &&
-          mark.unreadReplies === 0
-        )
-          inbox?.observeRead(mark);
       },
       (error: unknown) => {
         if (request.signal.aborted) return;
@@ -360,7 +356,7 @@ export function useThreadPaneRead(
           inbox.observeMissingMembership(rootId);
           return;
         }
-        const mark = accept(answer);
+        const mark = accept(answer, true);
         if (!mark) return;
         if (
           manual?.status === "unknown" &&
@@ -368,7 +364,6 @@ export function useThreadPaneRead(
         )
           setManual({ status: "checked", mark });
         setCommandMark(mark);
-        if (mark === answer) inbox.observeRead(mark);
       }
     } catch (error) {
       if (!signal.aborted) handleError(error, visit, onRevoked);

@@ -1820,6 +1820,63 @@ test("an unchanged signed row during an opening write keeps the successful read 
   total.resolve({ ...totals, totalUnreadThreads: 3 });
 });
 
+test("refusing the only pending read restores the row on the first Unread visit", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...totals,
+    totalUnreadThreads: 1,
+  });
+  account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.refreshTotals();
+  await view.show("followed");
+  const rollback = view.previewReadRow(a.id, a.lastReplyAt);
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(0);
+  await view.show("unread");
+  rollback?.();
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(1);
+  expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual([a.id]);
+  view.close();
+});
+
+test("a newer point membership publishes to the already loaded Followed row", async () => {
+  const { account, view } = setup();
+  const read = { ...a, lastViewedAt: 50, unreadReplies: 0 };
+  account.readFollowedThreads.mockResolvedValue(page([read, b], true));
+  await view.show("followed");
+  const old = view.beginMembershipRead();
+  const next = { ...read, lastReplyAt: 60, unreadReplies: 1 };
+  view.beginMembershipRead()(next);
+  old(read);
+  expect(view.getSnapshot().page.rows).toEqual([next, b]);
+  expect(view.getSnapshot().page.nextBefore).toBe(b.id);
+  view.close();
+});
+
+test("a queued read keeps its receipt after an earlier list mark and a partial opening receipt", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a]));
+  await view.refreshTotals();
+  await view.show("followed");
+  const first = view.previewReadRow(a.id, 50);
+  const queued = view.previewReadRow(a.id, 60);
+  await view.refreshReadState();
+  account.readFollowedThreads.mockReturnValue(deferred<Page>().promise);
+  account.readFollowedThreadTotals.mockReturnValue(
+    deferred<typeof totals>().promise,
+  );
+  const partial = { ...a, lastViewedAt: 50, lastReplyAt: 60, unreadReplies: 1 };
+  first?.(partial, 50);
+  const sent = view.previewReadRow(a.id, 60);
+  queued?.();
+  sent?.(
+    { ...partial, lastViewedAt: 60, unreadReplies: 0, unreadMentions: 0 },
+    60,
+  );
+  expect(view.getSnapshot().page.rows?.[0].unreadReplies).toBe(0);
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(3);
+  view.close();
+});
+
 test("a retained unread slot uses a newer signed membership from Followed", async () => {
   const { account, view } = setup();
   account.readFollowedThreads

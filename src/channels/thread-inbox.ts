@@ -267,7 +267,9 @@ export function openThreadInbox(
     { request: Promise<void>; cancel: () => void }
   >();
   const listeners = new Set<() => void>();
-  const noUnreads = () => projectedTotals().value?.totalUnreadThreads === 0;
+  const noUnreads = () =>
+    counts.value?.totalUnreadThreads === 0 &&
+    projectedTotals().value?.totalUnreadThreads === 0;
   function projectedTotals(): Counts {
     if (!counts.value) return counts;
     const boundaries = new Map(confirmedCoverage);
@@ -1022,6 +1024,9 @@ export function openThreadInbox(
     }
     if (fullyRead && covered) confirmedCoverage.set(mark.id, mark.lastViewedAt);
     else confirmedCoverage.delete(mark.id);
+    // A later queued write starts from this accepted receipt. Observations
+    // of the preceding write have already been reconciled above.
+    observedDuringPreview.delete(mark.id);
     observeMembership(mark, ++pageReadOrder);
     return afterConfirmation((row, filter) => {
       if (row.id !== mark.id) return row;
@@ -1043,6 +1048,14 @@ export function openThreadInbox(
       }
       return withMembership(row, mark);
     });
+  }
+  function observeRead(mark: Read) {
+    const changed = tabs.some((filter) =>
+      pages[filter].rows?.some(
+        (row) => row.id === mark.id && !sameRead(row, mark),
+      ),
+    );
+    if (changed) void confirmRead(mark);
   }
   function refreshReadState(delivery?: AbortSignal) {
     if (closed || delivery?.aborted) return Promise.resolve();
@@ -1086,7 +1099,17 @@ export function openThreadInbox(
     },
     beginMembershipRead() {
       const order = ++pageReadOrder;
-      return (mark: Read) => observeMembership(mark, order);
+      return (mark: Read, reconcile = false) => {
+        const winner = observeMembership(mark, order);
+        if (winner === mark) {
+          if (reconcile) observeRead(mark);
+          if (previewReads.some(({ id }) => id === mark.id))
+            observedDuringPreview.set(mark.id, mark);
+          updatePageRoots();
+          publish();
+        }
+        return winner;
+      };
     },
     previewReadRow(id: string, through: number, unreadAtVerifiedEnd = false) {
       const membership = currentMembership(id);
@@ -1305,14 +1328,7 @@ export function openThreadInbox(
     refreshTotals,
     refreshReadState,
     confirmRead,
-    observeRead(mark: Read) {
-      const changed = tabs.some((filter) =>
-        pages[filter].rows?.some(
-          (row) => row.id === mark.id && !sameRead(row, mark),
-        ),
-      );
-      if (changed) void confirmRead(mark);
-    },
+    observeRead,
     observeMissingMembership(id: string) {
       if (
         tabs.some((filter) => pages[filter].rows?.some((row) => row.id === id))
