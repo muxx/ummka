@@ -42,7 +42,7 @@
   :is(
     .directory-join-close,
     footer button,
-    input,
+    input:not([type="checkbox"]),
     .team-icon-editor__controls > button
   ) {
   min-inline-size: 44px;
@@ -151,12 +151,13 @@
 }
 .team-access-settings > label > small {
   min-block-size: 2lh;
+  font-weight: 400;
 }
 .team-access-settings input[aria-invalid="true"] {
-  border-color: var(--danger);
+  border-color: var(--error);
 }
 .team-access-settings input[aria-invalid="true"] + small {
-  color: var(--danger);
+  color: var(--error);
 }
 .team-access-settings > label.team-access-settings__checkbox {
   display: flex;
