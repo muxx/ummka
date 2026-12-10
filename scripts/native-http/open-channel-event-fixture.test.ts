@@ -249,8 +249,11 @@ test("the minimized workspace serves the ordinary latest-first reply window", as
 
 test("the foreground event fixture separates REST startup from the fresh socket sweep", async (t) => {
   const fixture = openChannelEventFixture();
+  const writes: Buffer[] = [];
+  let writesAtDelta: number | undefined;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.searchParams.has("since")) writesAtDelta = writes.length;
     if (!(await fixture.handle(req, res, url))) res.writeHead(500).end();
   });
   server.listen(0, "127.0.0.1");
@@ -259,7 +262,6 @@ test("the foreground event fixture separates REST startup from the fresh socket 
   const path = "/team/chat/secondary/api/v4";
   const socket = new PassThrough();
   const req = new IncomingMessage(new Socket());
-  const writes: Buffer[] = [];
   socket.on("data", (chunk: Buffer) => writes.push(chunk));
   t.after(() => {
     socket.destroy();
@@ -282,6 +284,7 @@ test("the foreground event fixture separates REST startup from the fresh socket 
   );
   assert.equal(response.status, 200);
   await response.json();
+  assert.equal(writesAtDelta, 1);
   assert.equal(writes.length, 2);
   assert.match(writes[1].toString(), /"event":"hello"/);
 });

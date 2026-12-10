@@ -682,6 +682,52 @@ test.each([true, false])(
   },
 );
 
+test.each([503, 429])(
+  "a warm membership probe returning %i respects the signed catalog and account deadline",
+  async (status) => {
+    vi.useFakeTimers();
+    const { sync, owner, store, created, lifetime } = fixture(200);
+    const { readEventReceipt } = await import("./channel-event-receipts.ts");
+    const directory = pending<void>();
+    try {
+      sync.online(true);
+      await vi.advanceTimersByTimeAsync(0);
+      const state = await owner.catalog.mock.results[0].value;
+      owner.catalog.mockImplementationOnce(async () => {
+        await directory.promise;
+        return state;
+      });
+      sync.freshQueue(2);
+      await vi.advanceTimersByTimeAsync(0);
+      owner.isMember.mockRejectedValueOnce(
+        new ResponseError(
+          new Response(null, { status, headers: { "Retry-After": "120" } }),
+        ),
+      );
+      const event = created("7");
+      await sync.notice({ kind: "posts", changes: [event] });
+      const receipt = readEventReceipt([event], lifetime.signal);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.isMember).toHaveBeenCalledOnce();
+      directory.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      if (status === 429) {
+        await vi.advanceTimersByTimeAsync(119999);
+        expect(owner.post).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      expect(store.finish).toHaveBeenCalledOnce();
+      await expect(receipt).resolves.toMatchObject({
+        result: { kind: "applied" },
+      });
+    } finally {
+      directory.resolve();
+      lifetime.abort();
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("the foreground receives each post only from its accepted journal revision", async () => {
   const { created, lifetime } = fixture();
   const { accountPostReceipts, readEventReceipt } = await import(

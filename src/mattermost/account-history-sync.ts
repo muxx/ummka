@@ -430,12 +430,34 @@ export function accountHistorySync(
       return await request;
     } catch (error) {
       // The completed catalog owns the next pass over any unfinished rows.
-      if (checking.signal.aborted && !signal.aborted) return await request;
+      if (checking.signal.aborted && !signal.aborted && error === probe.reason)
+        return await request;
       throw error;
     } finally {
       if (!checking.signal.aborted) controller.abort();
       notifyCatalogWait = undefined;
       signal.removeEventListener("abort", notify);
+    }
+  }
+  async function confirmJournalMembership(
+    team: string,
+    channel: string,
+    signal: AbortSignal,
+  ) {
+    try {
+      return await waitForActiveRead(
+        signal,
+        owner.isMember(team, channel, signal),
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      if (
+        !temporaryHistoryFailure(error) ||
+        (error instanceof ResponseError && error.response.status === 429)
+      )
+        throw error;
+      if (error instanceof ResponseError) void releaseErrorBody(error);
+      return false;
     }
   }
   async function drain(signal: AbortSignal) {
@@ -446,6 +468,7 @@ export function accountHistorySync(
       recover = false;
       let failure: { cause: unknown } | undefined;
       const deferredChannels = new Set<string>();
+      const awaitingCatalog = new Set<string>();
       if (!catalog || checking) {
         const revision = catalogRevision;
         const previous = catalog;
@@ -503,7 +526,7 @@ export function accountHistorySync(
         signal: AbortSignal,
         checkMembership = false,
       ) {
-        const skipped = new Set(deferredChannels);
+        const skipped = checkMembership ? awaitingCatalog : deferredChannels;
         journalQueued = false;
         for (;;) {
           signal.throwIfAborted();
@@ -522,10 +545,7 @@ export function accountHistorySync(
                 const team = state.channels.get(channelId);
                 if (
                   !team ||
-                  !(await waitForActiveRead(
-                    signal,
-                    owner.isMember(team, channelId, signal),
-                  ))
+                  !(await confirmJournalMembership(team, channelId, signal))
                 ) {
                   skipped.add(channelId);
                   continue;
