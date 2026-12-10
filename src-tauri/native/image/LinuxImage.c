@@ -91,6 +91,10 @@ int main(int argc, char **argv) {
     } else if (length >= 2 && signature[0] == 0xff && signature[1] == 0xd8) {
         image = read_jpeg(original ? &transform : NULL);
         format = UMMKA_CARD_JPEG;
+    } else if (original && length >= 6 &&
+               (!memcmp(signature, "GIF87a", 6) || !memcmp(signature, "GIF89a", 6))) {
+        image = read_gif();
+        format = UMMKA_CARD_GIF;
     } else return length < 0 ? STORAGE : INVALID;
 
     int swapped = transform & UMMKA_SWAP_AXES;

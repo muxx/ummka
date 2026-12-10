@@ -89,6 +89,55 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "reads GIF originals through the installed Debian reader"]
+    async fn installed_gif_frames() {
+        let resources = Path::new("/usr/lib/Ummka");
+        let original = |data: &[u8], w, h| {
+            let file = readonly(data);
+            crate::pdf::decode_image(tokio_util::sync::CancellationToken::new(), move || {
+                card_image_pixels(resources, file, w, h)
+            })
+        };
+
+        // A failed first frame releases the same queue used for the next original.
+        let offset = fixture!("offset-interlaced.gif");
+        assert_eq!(
+            original(&offset[..offset.len() / 2], 100, 100)
+                .await
+                .unwrap_err(),
+            PdfError::Invalid
+        );
+        for gif in [
+            fixture!("static.gif").as_slice(),
+            fixture!("two-frames.gif"),
+        ] {
+            let frame = original(gif, 16, 16).await.unwrap();
+            assert_eq!(frame.format, raster::CardImageFormat::Gif);
+            assert_eq!((frame.source_width, frame.source_height), (48, 24));
+            assert_eq!((frame.width, frame.height), (16, 8));
+            assert_eq!(&frame.rgba[..4], &[223, 31, 45, 255]);
+            assert_eq!(decode(gif, 16, 16), Err(PdfError::Invalid));
+        }
+
+        // macOS ImageIO returns this local palette over a transparent 24×48 canvas.
+        let frame = original(offset, 100, 100).await.unwrap();
+        assert_eq!((frame.source_width, frame.source_height), (24, 48));
+        assert_eq!((frame.width, frame.height), (24, 48));
+        let stripes = [[223, 31, 45, 255], [9, 65, 220, 255], [0, 160, 86, 255]];
+        for y in 0..48 {
+            for x in 0..24 {
+                let expected = if (7..14).contains(&x) && (4..20).contains(&y) {
+                    stripes[(y - 4) % 3]
+                } else {
+                    [0; 4]
+                };
+                let pos = (24 * y + x) * 4;
+                assert_eq!(&frame.rgba[pos..pos + 4], &expected, "pixel ({x},{y})");
+            }
+        }
+    }
+
+    #[tokio::test]
     #[ignore = "reads WebP originals through the installed Debian reader"]
     async fn installed_webp_frames() {
         let resources = Path::new("/usr/lib/Ummka");

@@ -24,6 +24,14 @@ async fn installed_selected_draft_revokes_active_frame() {
         [14, 38, 220, 255],
     )
     .await;
+    check_revocation(
+        "photo.gif",
+        include_bytes!(
+            "../../../../scripts/native-http/fixtures/attachment-images/offset-interlaced.gif"
+        ),
+        [0; 4],
+    )
+    .await;
 }
 
 async fn check_revocation(name: &str, data: &[u8], expected: [u8; 4]) {
