@@ -91,7 +91,7 @@ patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/boolean-literal.pa
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/query-min-length.patch
 # Enforce the minimum length of selected REST body arrays.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/body-min-items.patch
-# Preserve and enforce a minimum of one field in a selected request model.
+# Preserve and enforce a minimum of one string field in a selected request model.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/nonempty-object.patch
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" generate -g typescript-fetch \
     -i "$work/openapi.json" -o "$work/client" -t "$work/templates" --additional-properties=importFileExtension=.js
@@ -396,13 +396,28 @@ teamChannels[0]?.totalMsgCountRoot satisfies number | undefined;
 teamChannels[0]?.lastRootPostAt satisfies number | undefined;
 const members = await channels.getChannelMembersForUser({ userId: "me", teamId: "team" });
 import type { TeamsApi } from "./compiled/index.js";
-import { UpdateTeamMemberSchemeRolesRequestToJSON } from "./compiled/index.js";
+import { PatchTeamRequestToJSON, PatchTeamRequestToJSONTyped, UpdateTeamMemberSchemeRolesRequestToJSON, instanceOfPatchTeamRequest } from "./compiled/index.js";
 declare const teams: TeamsApi;
 await teams.patchTeam({ teamId: "team", patchTeamRequest: { displayName: "New name" } });
 await teams.patchTeam({ teamId: "team", patchTeamRequest: { description: "" } });
 await teams.patchTeam({ teamId: "team", patchTeamRequest: { displayName: "New name", description: "" } });
 // @ts-expect-error A team profile write needs at least one changed field.
 await teams.patchTeam({ teamId: "team", patchTeamRequest: {} });
+const wireTeamProfile = PatchTeamRequestToJSON({ displayName: "New name", description: "" });
+wireTeamProfile.display_name satisfies string | undefined;
+wireTeamProfile.description satisfies string | undefined;
+// @ts-expect-error The serializer returns the Mattermost key, not the model property.
+wireTeamProfile.displayName;
+// @ts-expect-error The generated operation expects a model value, not serialized wire keys.
+await teams.patchTeam({ teamId: "team", patchTeamRequest: wireTeamProfile });
+PatchTeamRequestToJSONTyped({ description: "" })?.display_name satisfies string | undefined;
+// @ts-expect-error The serializer requires a model value with string fields.
+PatchTeamRequestToJSON({ description: 5 });
+declare const profileCandidate: unknown;
+if (instanceOfPatchTeamRequest(profileCandidate)) {
+    profileCandidate.displayName satisfies string | undefined;
+    profileCandidate.description satisfies string | undefined;
+}
 const teamMember = { teamId: "team", userId: "member" };
 teams.updateTeamMemberSchemeRoles({ ...teamMember, updateTeamMemberSchemeRolesRequest: { schemeAdmin: true, schemeUser: true } });
 teams.updateTeamMemberSchemeRoles({ ...teamMember, updateTeamMemberSchemeRolesRequest: { schemeAdmin: true, schemeUser: true, schemeGuest: false } });

@@ -2988,6 +2988,9 @@ const {
   RoleToJSON,
   PatchUserRequestToJSON,
   PatchUserRequestFromJSON,
+  PatchTeamRequestFromJSON,
+  PatchTeamRequestToJSON,
+  instanceOfPatchTeamRequest,
   PostListFromJSON,
   GetGroupsAssociatedToChannelsByTeam200ResponseFromJSON,
   GetGroupsAssociatedToChannelsByTeam200ResponseToJSON,
@@ -3014,10 +3017,17 @@ test("generated team profile writes require a field before sending", async () =>
       },
     }),
   );
-  for (const patchTeamRequest of [{}, { description: undefined }]) {
+  for (const patchTeamRequest of [
+    {},
+    { description: undefined },
+    { displayName: Symbol("not a string") },
+    { displayName: "New name", description: 5 },
+    { display_name: "Wire name", description: "" },
+  ]) {
+    assert.equal(instanceOfPatchTeamRequest(patchTeamRequest), false);
     await assert.rejects(
       teams.patchTeam({ teamId: "team", patchTeamRequest }),
-      /PatchTeamRequest requires at least one field/,
+      /Invalid PatchTeamRequest/,
     );
   }
   assert.deepEqual(bodies, []);
@@ -3033,6 +3043,27 @@ test("generated team profile writes require a field before sending", async () =>
     { description: "" },
     { display_name: "New name", description: "" },
   ]);
+});
+
+test("generated team profile codecs distinguish model and wire fields", () => {
+  for (const invalid of [
+    null,
+    [],
+    {},
+    { description: 5 },
+    { display_name: "Name", description: null },
+    { displayName: "Unexpected model key", description: "" },
+  ]) {
+    assert.throws(
+      () => PatchTeamRequestFromJSON(invalid),
+      /Invalid PatchTeamRequest/,
+    );
+  }
+  const model = { displayName: "New name", description: "" };
+  const wire = { display_name: "New name", description: "" };
+  assert.equal(instanceOfPatchTeamRequest(model), true);
+  assert.deepEqual(PatchTeamRequestToJSON(model), wire);
+  assert.deepEqual(PatchTeamRequestFromJSON(wire), model);
 });
 
 test("the signed candidate client sends the last profile and offset on the continuation", async () => {
