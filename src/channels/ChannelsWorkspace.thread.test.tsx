@@ -261,7 +261,7 @@ function mount(
     presenceEnabled?: boolean;
     draftRead?: Promise<void>;
     savedReading?: boolean;
-    contents?: Pick<LocalPost, "message" | "attachments">;
+    contents?: Pick<LocalPost, "message" | "attachments" | "cards">;
     threadRootText?: string;
     viewer?: string;
     coordination?: ReturnType<typeof createThreadReadCoordination>;
@@ -430,6 +430,12 @@ function mount(
       ) => ReturnType<Connection["markFollowedThreadRead"]>
     >();
   const connection = {
+    prepareOpeningPosts: vi.fn<Connection["prepareOpeningPosts"]>(
+      async (posts) => posts,
+    ),
+    readPermalinkPost: vi
+      .fn<Connection["readPermalinkPost"]>()
+      .mockResolvedValue(null),
     canDecodeImages: buildPlatform.targetPlatform !== "linux",
     openCardImageView: vi.fn<Connection["openCardImageView"]>(),
     observeChannelEvents: vi
@@ -13153,6 +13159,22 @@ test("the retained channel uses the signed reaction list before its background r
   const account = mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [mine],
+    contents: {
+      message: root.message,
+      cards: [
+        {
+          fields: [],
+          linkPreview: {
+            kind: "permalink",
+            postId: reply.id,
+            channelId: general,
+            channelName: "General",
+            channelType: "O",
+            team: team.id,
+          },
+        },
+      ],
+    },
   });
   account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
   account.readPostReactions.mockResolvedValue([mine]);
@@ -13174,14 +13196,22 @@ test("the retained channel uses the signed reaction list before its background r
   fireEvent.click(screen.getByRole("button", { name: "Design" }));
   await screen.findByRole("main", { name: "Design" });
   await waitFor(() => expect(row.isConnected).toBe(false));
-  await act(async () => {
-    account.deliverReaction(root.id, [peer], "32");
-    account.deliverReaction(root.id, [mine], "31");
+  const prepare = deferred<void>();
+  account.prepareOpeningPosts.mockImplementation(async (posts) => {
+    await prepare.promise;
+    return posts;
   });
-
   const held = deferred<Awaited<ReturnType<Connection["readChannelWindow"]>>>();
   account.readChannelWindow.mockClear().mockReturnValue(held.promise);
   fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await waitFor(() =>
+    expect(account.prepareOpeningPosts).toHaveBeenCalledOnce(),
+  );
+  await act(async () => {
+    account.deliverReaction(root.id, [peer], "32");
+    account.deliverReaction(root.id, [mine], "31");
+    prepare.resolve();
+  });
   const reopened = (await screen.findByText(root.message)).closest("article");
   if (!reopened) throw Error("Missing retained message");
   const current = within(reopened);
@@ -26888,9 +26918,10 @@ test("a later refusal cannot leave a retry button for a deleted live reply", asy
   expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
-test.each([true, false])(
+test.each(["wheel", "keyboard", "none"])(
   "a distant delayed mark keeps the warm tail only after user scrolling (%s)",
-  async (scrolled) => {
+  async (gesture) => {
+    const scrolled = gesture !== "none";
     const account = mount(true);
     const mark =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
@@ -26968,7 +26999,15 @@ test.each([true, false])(
       await pane.findByText(rows[330].message);
       const feed = pane.getByLabelText("Replies");
       if (scrolled) {
-        fireEvent.wheel(feed);
+        if (gesture === "keyboard") {
+          const row = pane
+            .getByText(rows[330].message)
+            .closest<HTMLElement>("[data-post-id]");
+          if (!row) throw Error("Missing focusable reply");
+          row.focus();
+          expect(document.activeElement).toBe(row);
+          fireEvent.keyDown(row, { key: "PageUp" });
+        } else fireEvent.wheel(feed);
         feed.scrollTop = 600;
         fireEvent.scroll(feed);
       }

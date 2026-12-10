@@ -2036,14 +2036,30 @@ export function ChannelsWorkspace({
               )
             )
               return;
-            const posts = await connection.prepareOpeningPosts(
-              window.page.posts,
+            const page = window.page;
+            const prepared = await connection.prepareOpeningPosts(page.posts);
+            if (retainedChannels.get(id) !== window) return;
+            if (window.page === page) {
+              window.page = { ...page, posts: prepared };
+              return;
+            }
+            // Reactions and access changes can update the retained page during
+            // the SQLite read. Project only cards that still belong to its rows.
+            const cards = new Map(
+              page.posts.map((post, index) => [
+                post.cards,
+                prepared[index].cards,
+              ]),
             );
-            if (retainedChannels.get(id) === window)
-              retainedChannels.set(id, {
-                ...window,
-                page: { ...window.page, posts },
-              });
+            window.page = {
+              ...window.page,
+              posts: window.page.posts.map((post) => {
+                const projected = cards.get(post.cards);
+                return projected && projected !== post.cards
+                  ? { ...post, cards: projected }
+                  : post;
+              }),
+            };
           }
         : undefined,
       focusOnCommit: () =>

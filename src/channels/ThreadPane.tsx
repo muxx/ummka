@@ -2116,7 +2116,15 @@ class ThreadFeed extends Component<FeedProps> {
           onWheel={this.markUserScroll}
           onKeyDown={(event) => {
             if (
-              event.target === event.currentTarget &&
+              !event.defaultPrevented &&
+              event.target instanceof Element &&
+              !event.target.closest(
+                "input, textarea, select, [contenteditable]:not([contenteditable=false])",
+              ) &&
+              !(
+                event.key === " " &&
+                event.target.closest("button, summary, [role=button]")
+              ) &&
               [
                 "ArrowUp",
                 "ArrowDown",
