@@ -95,6 +95,7 @@ export function signedSidebarPreferences(
   let oneClickReactionsEnabled = true;
   let showPostPresence = true;
   let clickToReply = true;
+  let renderEmoticons = true;
   for (const row of rows) {
     assertAccountPreference(row, userId);
     const { category, name, value } = row;
@@ -104,6 +105,8 @@ export function signedSidebarPreferences(
       if (name === "availability_status_on_posts")
         showPostPresence = value === "true";
       if (name === "click_to_reply") clickToReply = value === "true";
+      if (name === "render_emoticons_as_emoji")
+        renderEmoticons = value === "true";
       if (name === "name_format") nameFormat = value;
       if (name === "collapsed_reply_threads") threadMode = value;
       if (name === "use_military_time") useMilitaryTime = value === "true";
@@ -160,6 +163,7 @@ export function signedSidebarPreferences(
       ...(!linkPreviews && { linkPreviews }),
       ...(!showPostPresence && { showPostPresence }),
       ...(!clickToReply && { clickToReply }),
+      ...(!renderEmoticons && { renderEmoticons }),
     },
     nameFormat:
       nameFormat === undefined ? null : normalizedNameFormat(nameFormat),

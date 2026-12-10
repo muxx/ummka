@@ -572,6 +572,7 @@ function PreferenceFeedback({
           "quickReactions",
           "linkPreviews",
           "collapsePreviews",
+          "renderEmoticons",
         ]
       : section === "sidebar"
         ? ["limit"]

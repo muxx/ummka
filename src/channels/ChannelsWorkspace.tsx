@@ -7246,6 +7246,7 @@ export function ChannelsWorkspace({
                             {ownNotice}
                           </span>
                         </OwnPublishedPost>
+                        <PublishedTableScreen reader={reader} />
                       </DisplayPreferences>
                     </ComposerEmojiModal>
                   </SearchPostHighlight>
@@ -7254,7 +7255,6 @@ export function ChannelsWorkspace({
                       {fileAnnouncement}
                     </span>
                   )}
-                  <PublishedTableScreen reader={reader} />
                   <PublishedCodeReader reader={reader} />
                 </PublishedReaderWindow>
               </AttachmentWindow>

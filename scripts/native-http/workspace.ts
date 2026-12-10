@@ -42,6 +42,11 @@ export const dockSnapshotVisits = [
 
 const team = "Team0123456789012345678901";
 const town = "c".repeat(26);
+const displaySettingReceipts = new Map([
+  ["availability_status_on_posts", "post-presence-setting-write"],
+  ["click_to_reply", "click-to-reply-setting-write"],
+  ["render_emoticons_as_emoji", "emoticon-display-setting-write"],
+]);
 const townFile = "h".repeat(26);
 const replyFile = "g".repeat(26);
 const replyVideo = "v".repeat(26);
@@ -624,10 +629,8 @@ export async function respondToWorkspace(
       for await (const chunk of req) chunks.push(chunk);
       const rows = JSON.parse(Buffer.concat(chunks).toString());
       const name = rows[0]?.name;
-      if (
-        name === "availability_status_on_posts" ||
-        name === "click_to_reply"
-      ) {
+      const receipt = displaySettingReceipts.get(name);
+      if (receipt) {
         assert.match(rows[0].value, /^(true|false)$/u);
         assert.deepEqual(rows, [
           {
@@ -639,12 +642,7 @@ export async function respondToWorkspace(
         ]);
         visible.display ??= {};
         visible.display[name] = rows[0].value;
-        return json(
-          { status: "OK" },
-          name === "click_to_reply"
-            ? "click-to-reply-setting-write"
-            : "post-presence-setting-write",
-        );
+        return json({ status: "OK" }, receipt);
       }
       const stamp = rows[1]?.value;
       assert.equal(typeof stamp, "string");

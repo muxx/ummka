@@ -12,7 +12,8 @@ export type AccountDisplaySetting =
         | "collapsePreviews"
         | "linkPreviews"
         | "postPresence"
-        | "clickToReply";
+        | "clickToReply"
+        | "renderEmoticons";
       value: boolean;
     }
   | {
@@ -35,6 +36,7 @@ const displayFields = {
   linkPreviews: "linkPreviews",
   postPresence: "showPostPresence",
   clickToReply: "clickToReply",
+  renderEmoticons: "renderEmoticons",
 } as const;
 
 export function matchesAccountDisplaySetting(
@@ -58,7 +60,8 @@ export function matchesAccountDisplaySetting(
     current.display[displayFields[setting.kind]] ??
     (setting.kind === "linkPreviews" ||
       setting.kind === "postPresence" ||
-      setting.kind === "clickToReply");
+      setting.kind === "clickToReply" ||
+      setting.kind === "renderEmoticons");
   return value === setting.value;
 }
 
@@ -87,6 +90,7 @@ const displayKeys = {
   linkPreviews: "link_previews",
   postPresence: "availability_status_on_posts",
   clickToReply: "click_to_reply",
+  renderEmoticons: "render_emoticons_as_emoji",
 } as const;
 
 export async function writeAccountDisplaySetting(

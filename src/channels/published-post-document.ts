@@ -13,12 +13,19 @@ import {
   possibleEmailQuote,
   quotedEmailSpans,
 } from "./mention-email.ts";
+import { textEmoticons } from "./post-emoticons.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 
 type Destination = ReturnType<typeof publishedLinkTarget>;
 export type PublishedInline =
   | { kind: "text" | "code"; text: string }
-  | { kind: "emoji"; name: string; text: string }
+  | {
+      kind: "emoji";
+      name: string;
+      text: string;
+      emoticon?: true;
+      quoteSource?: string;
+    }
   | { kind: "hashtag"; text: string; mail?: string }
   | { kind: "mention"; handle: string; text: string }
   | { kind: "imageDescription"; text: string; target: Destination }
@@ -70,6 +77,7 @@ const authoredPattern = new RegExp(
   `${emojiShortcodePattern.source}|${authoredMention.source}|~(${channelNameCharacter}+)|(${hashtagPattern})`,
   "gu",
 );
+const proseBreak = /(\n|&#(?:0*10|[xX]0*[aA]);|&NewLine;)/u;
 
 const emphasisKinds = {
   strong: "strong",
@@ -158,6 +166,7 @@ function appendAuthoredText(
   continues: (end: number, hashtag?: string) => boolean,
   inQuotedEmail: (start: number) => boolean,
   authoredPrefix: string,
+  appendProse: (from: number, to: number) => void,
   channelMentions?: PostChannelMentions,
   emailSuffix = "",
 ) {
@@ -183,7 +192,7 @@ function appendAuthoredText(
       /^#x[0-9a-f]+;/iu.test(source.slice(index))
     )
       continue;
-    append(source.slice(start, index));
+    appendProse(start, index);
     start = index + text.length;
     const previous = nodes.at(-1);
     const prefix = previous?.kind === "text" ? previous.text : "";
@@ -237,7 +246,7 @@ function appendAuthoredText(
         : { kind: "mention", handle: handle.toLowerCase(), text },
     );
   }
-  append(source.slice(start));
+  appendProse(start, source.length);
   return false;
 }
 
@@ -336,18 +345,109 @@ function channelMentionGrammar(mentions: PostChannelMentions) {
   };
 }
 
+function firstSpanEndingAfter<T extends { end: number }>(
+  spans: readonly T[],
+  offset: number,
+): T | undefined {
+  let low = 0;
+  let high = spans.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (spans[mid].end <= offset) low = mid + 1;
+    else high = mid;
+  }
+  return spans[low];
+}
+
 function quotedEmailAt(inlines: readonly Token[]) {
   if (!inlines.some(({ raw }) => possibleEmailQuote.test(raw))) return;
   const offsets = new Map<MarkedToken, number>();
-  const addresses = quotedEmailSpans(inlineEmailSource(inlines, offsets));
-  let address = addresses.next().value;
+  const addresses = [...quotedEmailSpans(inlineEmailSource(inlines, offsets))];
   return (token: MarkedToken, index: number) => {
     const offset = offsets.get(token);
     if (offset === undefined) return false;
     const start = offset + index;
-    while (address && start >= address.end) address = addresses.next().value;
-    return !!address && start >= address.start;
+    const address = firstSpanEndingAfter(addresses, start);
+    return address !== undefined && start >= address.start;
   };
+}
+
+type TextNode = Extract<PublishedInline, { kind: "text" | "code" }>;
+type Prose = {
+  start: number;
+  end: number;
+  source: string;
+  parts: {
+    start: number;
+    end: number;
+    escaped: boolean;
+    inEmail?: (index: number) => boolean;
+  }[];
+};
+
+function renderProse(
+  node: TextNode,
+  runs: readonly Prose[],
+): PublishedInline[] {
+  const result: PublishedInline[] = [];
+  let end = 0;
+  for (const { start, end: limit, source, parts } of runs) {
+    appendText(result, node.text.slice(end, start));
+    end = limit;
+    const matches = textEmoticons(
+      source,
+      node.text[start - 1] ?? "",
+      node.text[limit] ?? "",
+      (from, to) => {
+        const part = firstSpanEndingAfter(parts, from);
+        if (part?.inEmail?.(from - part.start)) return "literal";
+        const candidate = source.slice(from, to);
+        const entity = candidate.indexOf("&");
+        if (entity !== -1) {
+          const entityPart = firstSpanEndingAfter(parts, from + entity);
+          const entityEnd = from + candidate.indexOf(";", entity);
+          if (!entityPart || entityPart.escaped || entityPart.end <= entityEnd)
+            return "literal";
+        }
+        return part?.escaped ? "escaped" : "convert";
+      },
+    );
+    if (!matches.length) {
+      appendText(result, node.text.slice(start, limit));
+      continue;
+    }
+    // Decode each Markdown text token separately. A backslash-escaped
+    // ampersand in one token cannot start an entity in the next token.
+    let partIndex = 0;
+    const read = (from: number, to: number) => {
+      let text = "";
+      while (from < to) {
+        const part = parts[partIndex];
+        const end = Math.min(part.end, to);
+        const raw = source.slice(from, end);
+        text += part.escaped ? raw : decodeHTMLStrict(raw);
+        if (end === part.end) partIndex++;
+        from = end;
+      }
+      return text;
+    };
+    let offset = 0;
+    for (const match of matches) {
+      appendText(result, read(offset, match.start));
+      const text = read(match.start, match.end);
+      result.push({
+        kind: "emoji",
+        name: match.name,
+        text,
+        emoticon: true,
+        ...(match.escaped && { quoteSource: `\\${text}` }),
+      });
+      offset = match.end;
+    }
+    appendText(result, read(offset, source.length));
+  }
+  appendText(result, node.text.slice(end));
+  return result;
 }
 
 // Marked also types optional extension nodes. Our shared lexer uses only its built-in grammar.
@@ -359,6 +459,45 @@ function inline(
 ): PublishedInline[] {
   const nodes: PublishedInline[] = [];
   const inlines = tokens as MarkedToken[];
+  const prose = new Map<TextNode, Prose[]>();
+
+  function appendProse(source: string, token: MarkedToken, from: number) {
+    const escaped = token.type === "escape";
+    for (const [index, raw] of source.split(proseBreak).entries()) {
+      if (index % 2 === 1) {
+        nodes.push({ kind: "lineBreak" });
+        from += raw.length;
+        continue;
+      }
+      const visible = escaped ? raw : decodeHTMLStrict(raw);
+      if (visible) {
+        const last = nodes.at(-1);
+        const start = last?.kind === "text" ? last.text.length : 0;
+        appendText(nodes, visible);
+        const node = nodes.at(-1) as TextNode;
+        const runs = prose.get(node) ?? [];
+        prose.set(node, runs);
+        let run = runs.at(-1);
+        if (!run || run.end !== start) {
+          run = { start, end: start, source: "", parts: [] };
+          runs.push(run);
+        }
+        const offset = from;
+        run.parts.push({
+          start: run.source.length,
+          end: run.source.length + raw.length,
+          escaped,
+          inEmail: inQuotedEmail
+            ? (index) => inQuotedEmail(token, offset + index)
+            : undefined,
+        });
+        run.source += raw;
+        run.end += visible.length;
+      }
+      from += raw.length;
+    }
+  }
+
   let rawLink = false;
   for (let index = 0; index < inlines.length; index++) {
     const token = inlines[index];
@@ -396,6 +535,7 @@ function inline(
             : previous?.type === "escape"
               ? previous.text
               : "",
+          (from, to) => appendProse(token.raw.slice(from, to), token, from),
           channelMentions,
           email,
         );
@@ -404,7 +544,7 @@ function inline(
       continue;
     }
     if (token.type === "escape") {
-      appendText(nodes, token.text);
+      appendProse(token.text, token, 0);
       continue;
     }
     switch (token.type) {
@@ -460,7 +600,10 @@ function inline(
         appendText(nodes, token.raw);
     }
   }
-  return nodes;
+  return nodes.flatMap((node) => {
+    const runs = node.kind === "text" ? prose.get(node) : undefined;
+    return node.kind === "text" && runs ? renderProse(node, runs) : [node];
+  });
 }
 
 function taskMarker(item: Tokens.ListItem): string | null {

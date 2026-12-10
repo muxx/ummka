@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { RenderPostEmoticons } from "./PublishedInlineEmoji.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 
 function csvDelimiter(text: string) {
@@ -179,12 +180,14 @@ function MarkdownDocument({
           </code>
         </pre>
       )}
-      <PublishedPostBody
-        message={text.slice(yaml?.length ?? 0)}
-        locale={language}
-        authorName=""
-        inlineBlocks
-      />
+      <RenderPostEmoticons value={false}>
+        <PublishedPostBody
+          message={text.slice(yaml?.length ?? 0)}
+          locale={language}
+          authorName=""
+          inlineBlocks
+        />
+      </RenderPostEmoticons>
     </>
   );
 }

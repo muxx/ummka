@@ -715,6 +715,7 @@ fn v87_defaults_existing_avatar_presence_and_protects_the_confirmed_value() {
         link_previews: None,
         show_post_presence: None,
         click_to_reply: None,
+        render_emoticons: None,
         use_military_time: false,
         one_click_reactions_enabled: true,
     });
@@ -759,6 +760,7 @@ fn click_to_reply_uses_the_previous_default_and_preserves_a_confirmed_offline_va
         link_previews: None,
         show_post_presence: Some(false),
         click_to_reply: None,
+        render_emoticons: None,
         use_military_time: false,
         one_click_reactions_enabled: true,
     });
@@ -807,6 +809,7 @@ fn sync_upgrade_preserves_v89_click_preference_through_rollback_and_reopening()
         link_previews: None,
         show_post_presence: Some(false),
         click_to_reply: Some(false),
+        render_emoticons: None,
         use_military_time: false,
         one_click_reactions_enabled: true,
     });
@@ -864,6 +867,46 @@ fn sync_upgrade_preserves_v89_click_preference_through_rollback_and_reopening()
 }
 
 #[test]
+fn v91_preserves_the_emoticon_preference_after_reopening() -> Result<(), HistoryError> {
+    let root = tempdir().unwrap();
+    let v90 = &MIGRATIONS[..90];
+    let mut previous = HistoryDatabase::open_with(root.path(), URL, v90)?;
+    let owner = previous.restore(&account())?;
+    let mut snapshot = preferences();
+    snapshot.display = Some(DisplayPreferences {
+        collapse_previews: None,
+        link_previews: None,
+        show_post_presence: Some(false),
+        click_to_reply: Some(false),
+        render_emoticons: None,
+        use_military_time: false,
+        one_click_reactions_enabled: true,
+    });
+    previous.write(&owner, |tx| snapshot.publish(tx))?;
+    drop(previous);
+
+    let mut account = open(root.path());
+    assert_eq!(
+        account.read_workspace_settings()?.preferences.as_ref(),
+        Some(&snapshot)
+    );
+    snapshot.display.as_mut().unwrap().render_emoticons = Some(false);
+    let load = account.begin_team_directory_load()?;
+    assert!(account.store_team_directory(load, &[team()], Some(&snapshot))?);
+    drop(account);
+
+    assert!(matches!(
+        HistoryDatabase::open_with(root.path(), URL, v90),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    assert_eq!(
+        open(root.path()).read_workspace_settings()?.preferences,
+        Some(snapshot)
+    );
+    Ok(())
+}
+
+#[test]
 fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each_account() {
     let root = tempdir().unwrap();
     let v46 = &MIGRATIONS[..46];
@@ -889,6 +932,7 @@ fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each
         link_previews: None,
         show_post_presence: None,
         click_to_reply: None,
+        render_emoticons: None,
         use_military_time: true,
         one_click_reactions_enabled: false,
     });
@@ -922,6 +966,7 @@ fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each
         link_previews: None,
         show_post_presence: None,
         click_to_reply: None,
+        render_emoticons: None,
         use_military_time: false,
         one_click_reactions_enabled: true,
     });

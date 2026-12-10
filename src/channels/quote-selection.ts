@@ -3,6 +3,7 @@ import {
   fencedMarkdown,
   markdownTable,
 } from "./composer-markdown.ts";
+import { textEmoticons } from "./post-emoticons.ts";
 
 const format = composerMarkdown({
   bulletListMarker: "-",
@@ -18,12 +19,22 @@ const format = composerMarkdown({
 
 // Keep ordinary text literal when its new neighbours could activate inline syntax.
 const escapeText = format.escape.bind(format);
-format.escape = (value) =>
-  escapeText(value)
+format.escape = (value) => {
+  let markdown = "";
+  let offset = 0;
+  for (const { start, end } of textEmoticons(value, "", "", () => "convert")) {
+    const aliasStart = value[start] === "\\" ? start + 1 : start;
+    markdown += escapeText(value.slice(offset, aliasStart));
+    markdown += `&#${value.charCodeAt(aliasStart)};`;
+    markdown += escapeText(value.slice(aliasStart + 1, end));
+    offset = end;
+  }
+  return (markdown + escapeText(value.slice(offset)))
     .replaceAll("@", "&#64;")
     .replace(/:(?=[\p{L}\d_%/+\\-])/gu, "&#58;")
     .replace(/(www\d{0,3})\./giu, "$1&#46;")
     .replace(/\.(?=\p{L}{2,4}\/)/gu, "&#46;");
+};
 
 function preMarkdown(pre: HTMLElement): string {
   if (pre.classList.contains("post-literal")) {

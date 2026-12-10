@@ -102,12 +102,12 @@ export function integrationCardBody(card: CardExcerptSource) {
 
 export function publishedPostPreview(
   post: { message?: string; cards?: readonly CardExcerptSource[] },
-  { boldHeadings = false } = {},
+  options?: Parameters<typeof compactPostText>[1],
 ) {
   if (hasPublishedMessage(post) && post.message.trim()) {
     const blocks = publishedPostDocument(post);
     // A visible structure can take precedence without having a text excerpt.
-    if (blocks.length) return compactPostText(blocks, { boldHeadings });
+    if (blocks.length) return compactPostText(blocks, options);
   }
   const blocks: Document = [];
   for (const card of post.cards ?? []) {
@@ -122,7 +122,7 @@ export function publishedPostPreview(
       if (body.excerpt) blocks.push(...body.blocks);
     }
   }
-  const preview = compactPostText(blocks, { boldHeadings });
+  const preview = compactPostText(blocks, options);
   return preview.text ? preview : undefined;
 }
 

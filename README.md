@@ -30,4 +30,4 @@ Client-side Mattermost plugins are outside the project scope.
 
 [Build from source](docs/build-from-source.md)
 
-For browser sign-in on a self-hosted installation, allow the Ummka callback scheme in Mattermost. [Server setup](docs/server-setup.md)
+For GitLab sign-in on macOS and Android, ask your Mattermost administrator to allow the browser to return to Ummka. The Linux preview supports password sign-in. [Sign-in and server setup](docs/server-setup.md#sign-in-with-gitlab)

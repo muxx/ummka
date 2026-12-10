@@ -11,6 +11,126 @@ const paragraph = (...children: unknown[]) => ({ kind: "paragraph", children });
 const doc = (message: string) => publishedPostDocument({ message });
 afterEach(() => vi.restoreAllMocks());
 
+test("recognizes authored text emoticons separately from emoji shortcodes", () => {
+  expect(doc(`"! :)!" :d x-D &lt;3 :&#39;( :tada:`)).toEqual([
+    paragraph(
+      text('"! '),
+      {
+        kind: "emoji",
+        name: "slightly_smiling_face",
+        text: ":)",
+        emoticon: true,
+      },
+      text('!" '),
+      { kind: "emoji", name: "smile", text: ":d", emoticon: true },
+      { kind: "text", text: " " },
+      {
+        kind: "emoji",
+        name: "stuck_out_tongue_closed_eyes",
+        text: "x-D",
+        emoticon: true,
+      },
+      text(" "),
+      { kind: "emoji", name: "heart", text: "<3", emoticon: true },
+      text(" "),
+      { kind: "emoji", name: "cry", text: ":'(", emoticon: true },
+      text(" "),
+      { kind: "emoji", name: "tada", text: ":tada:" },
+    ),
+  ]);
+});
+
+test("keeps adjacent words, escaped smilies, code and link destinations literal", () => {
+  expect(
+    doc(
+      "x:) :)x \\:) \\x-d `:)` [log](<https://example.test/a/:)>)\n\n```\n:D\n```",
+    ),
+  ).toEqual([
+    paragraph(
+      text("x:) :)x "),
+      {
+        kind: "emoji",
+        name: "slightly_smiling_face",
+        text: ":)",
+        emoticon: true,
+        quoteSource: "\\:)",
+      },
+      text(" "),
+      {
+        kind: "emoji",
+        name: "stuck_out_tongue_closed_eyes",
+        text: "\\x-d",
+        emoticon: true,
+      },
+      text(" "),
+      { kind: "code", text: ":)" },
+      text(" "),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.test/a/:)" },
+        children: [text("log")],
+      },
+    ),
+    { kind: "codeBlock", language: null, text: ":D" },
+  ]);
+});
+
+test("uses visible Markdown boundaries and the WebApp emoticon order", () => {
+  expect(doc("x-d\\_test :D<3 word<3 folder\\x-d<3 :)\\!")).toEqual([
+    paragraph(
+      text("x-d_test "),
+      { kind: "emoji", name: "smile", text: ":D", emoticon: true },
+      { kind: "emoji", name: "heart", text: "<3", emoticon: true },
+      text(" word<3 folder"),
+      {
+        kind: "emoji",
+        name: "stuck_out_tongue_closed_eyes",
+        text: "\\x-d",
+        emoticon: true,
+      },
+      text("<3 "),
+      {
+        kind: "emoji",
+        name: "slightly_smiling_face",
+        text: ":)",
+        emoticon: true,
+      },
+      text("!"),
+    ),
+  ]);
+});
+
+test("encoded line breaks split emoticons like physical breaks", () => {
+  const expected = doc("Ready :)\nDone :D");
+  expect(expected).toEqual([
+    paragraph(
+      text("Ready "),
+      {
+        kind: "emoji",
+        name: "slightly_smiling_face",
+        text: ":)",
+        emoticon: true,
+      },
+      { kind: "lineBreak" },
+      text("Done "),
+      { kind: "emoji", name: "smile", text: ":D", emoticon: true },
+    ),
+  ]);
+  for (const separator of ["&#10;", "&#x0A;", "&NewLine;"])
+    expect(doc(`Ready :)${separator}Done :D`)).toEqual(expected);
+});
+
+test("only recognizes the supported spelling of an entity emoticon", () => {
+  expect(doc("&lT;3 &lT;/3 &lt;3 &lt;/3")).toEqual([
+    paragraph(
+      text("&lT;3 &lT;/3 "),
+      { kind: "emoji", name: "heart", text: "<3", emoticon: true },
+      text(" "),
+      { kind: "emoji", name: "broken_heart", text: "</3", emoticon: true },
+    ),
+  ]);
+});
+
 test("full-width punctuation delimits heading URLs without cutting balanced groups", () => {
   const grouped = "https://example.test/area((甲，乙))";
   const other = "https://example.test/next";

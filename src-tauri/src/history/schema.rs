@@ -1383,6 +1383,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: HISTORY_SYNC_OBJECTS,
     },
+    // Format 91 adds renderEmoticons to the strict workspace settings JSON.
+    Migration {
+        statements: &[],
+        objects: HISTORY_SYNC_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");

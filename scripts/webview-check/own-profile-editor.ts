@@ -417,26 +417,63 @@ async function saveDisplayCheckbox(
   );
 }
 
-export async function setAvatarPresence(host: HTMLElement, checked: boolean) {
+async function setDisplayCheckbox(
+  host: HTMLElement,
+  name: string,
+  checked: boolean,
+) {
   flushSync(() =>
     fireEvent.click(within(host).getByRole("button", { name: "Settings" })),
   );
-  await saveDisplayCheckbox(
-    await displaySettings(host),
-    postPresenceLabel,
+  await saveDisplayCheckbox(await displaySettings(host), name, checked);
+}
+
+export function setAvatarPresence(host: HTMLElement, checked: boolean) {
+  return setDisplayCheckbox(host, postPresenceLabel, checked);
+}
+
+export function setClickToReply(host: HTMLElement, checked: boolean) {
+  return setDisplayCheckbox(
+    host,
+    "Open threads by clicking a message",
     checked,
   );
 }
 
-export async function setClickToReply(host: HTMLElement, checked: boolean) {
-  flushSync(() =>
-    fireEvent.click(within(host).getByRole("button", { name: "Settings" })),
-  );
-  await saveDisplayCheckbox(
-    await displaySettings(host),
-    "Open threads by clicking a message",
-    checked,
-  );
+export async function checkEmoticonDisplay(
+  host: HTMLElement,
+  field: HTMLTextAreaElement,
+) {
+  const editor = field.closest<HTMLElement>(".draft-box");
+  if (!editor) throw Error("Missing message composer");
+  const ui = within(editor);
+  const name = "Render emoticons as emojis";
+  const original = field.value;
+  const draft = "Ready :) `:)` :tada:";
+  flushSync(() => fireEvent.input(field, { target: { value: draft } }));
+
+  async function checkPreview(expected: string) {
+    flushSync(() =>
+      fireEvent.click(ui.getByRole("button", { name: "Preview" })),
+    );
+    const preview = await ui.findByRole("region", { name: "Message preview" });
+    await waitFor(() => {
+      if (preview.textContent !== expected || field.value !== draft)
+        throw Error(
+          "The signed emoticon setting disagrees with the preview or draft text",
+        );
+    });
+    flushSync(() =>
+      fireEvent.click(ui.getByRole("button", { name: "Back to text" })),
+    );
+  }
+
+  await checkPreview("Ready 🙂 :) 🎉");
+  await setDisplayCheckbox(host, name, false);
+  await checkPreview("Ready :) :) 🎉");
+  await setDisplayCheckbox(host, name, true);
+  await checkPreview("Ready 🙂 :) 🎉");
+  flushSync(() => fireEvent.input(field, { target: { value: original } }));
 }
 
 export async function checkPostPresenceSetting(host: HTMLElement) {

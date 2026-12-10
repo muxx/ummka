@@ -21,6 +21,7 @@ export const accountPreferenceNames = {
     linkPreviews: "Предпросмотр ссылок",
     quickReactions: "Недавние реакции при наведении",
     clickToReply: "Открывать тред щелчком по сообщению",
+    renderEmoticons: "Заменять :) на эмодзи",
   },
   en: {
     clock: "Time",
@@ -31,6 +32,7 @@ export const accountPreferenceNames = {
     linkPreviews: "Link previews",
     quickReactions: "Recent reactions on hover",
     clickToReply: "Open threads by clicking a message",
+    renderEmoticons: "Render emoticons as emojis",
   },
 };
 
@@ -106,7 +108,12 @@ export function AccountPreferenceSettings({
     });
   }
   function toggle(
-    kind: "quickReactions" | "linkPreviews" | "postPresence" | "clickToReply",
+    kind:
+      | "quickReactions"
+      | "linkPreviews"
+      | "postPresence"
+      | "clickToReply"
+      | "renderEmoticons",
     title: string,
     checked: boolean,
     help?: string,
@@ -210,9 +217,7 @@ export function AccountPreferenceSettings({
   return (
     <div className="settings-fields">
       {offline}
-      {(desktop || linkPreviewsEnabled) && (
-        <h4>{label("Сообщения", "Messages")}</h4>
-      )}
+      <h4>{label("Сообщения", "Messages")}</h4>
       {desktop &&
         toggle(
           "clickToReply",
@@ -226,6 +231,11 @@ export function AccountPreferenceSettings({
           names.quickReactions,
           display.oneClickReactionsEnabled,
         )}
+      {toggle(
+        "renderEmoticons",
+        names.renderEmoticons,
+        display.renderEmoticons !== false,
+      )}
       {linkPreviewsEnabled &&
         toggle(
           "linkPreviews",
