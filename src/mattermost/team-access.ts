@@ -104,11 +104,14 @@ export async function patchTeamAccess(
     signal.throwIfAborted();
     if (failure.kind !== "refused") return failure;
     const { status, code } = failure.refusal;
+    if (
+      status === 400 &&
+      code === "api.team.update_restricted_domains.mismatch.app_error"
+    )
+      return { kind: "invalid-domains" } as const;
     return status === 403 ||
       (status === 404 && code === "app.team.get.find.app_error") ||
-      (status === 400 &&
-        (code === "app.team.update.find.app_error" ||
-          code === "api.team.update_restricted_domains.mismatch.app_error"))
+      (status === 400 && code === "app.team.update.find.app_error")
       ? failure
       : ({ kind: "unconfirmed" } as const);
   }

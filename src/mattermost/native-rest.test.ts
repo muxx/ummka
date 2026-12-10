@@ -6617,7 +6617,6 @@ test("the signed account writes only changed access fields, including an explici
       [403, "api.context.permissions.app_error"],
       [404, "app.team.get.find.app_error"],
       [400, "app.team.update.find.app_error"],
-      [400, "api.team.update_restricted_domains.mismatch.app_error"],
     ] as const) {
       write.mockRejectedValueOnce(
         new ResponseError(
@@ -6631,6 +6630,20 @@ test("the signed account writes only changed access fields, including an explici
         refusal: { status, code },
       });
     }
+    write.mockRejectedValueOnce(
+      new ResponseError(
+        Response.json(
+          {
+            id: "api.team.update_restricted_domains.mismatch.app_error",
+            status_code: 400,
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    await expect(
+      account.patchTeamAccess(teamId, original, draft),
+    ).resolves.toEqual({ kind: "invalid-domains" });
     write.mockRejectedValueOnce(
       new ResponseError(
         Response.json(
