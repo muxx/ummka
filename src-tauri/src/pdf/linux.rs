@@ -243,19 +243,33 @@ impl Document {
     async fn read_pages(self) -> Result<(Self, i32), PdfError> {
         #[cfg(test)]
         let _ = ON_READER_SPAWN.try_with(|notify| notify(self.pid));
-        let mut control = self.client.control.lock().await;
-        control
+        self.client
+            .control
+            .lock()
+            .await
             .write_u8(b'O')
             .await
             .map_err(|_| PdfError::Storage)?;
-        let reply = control.read_i32().await.map_err(|_| PdfError::Storage)?;
-        drop(control);
-        self.client
-            .budget
-            .complete()
+        self.open_reply().await
+    }
+
+    async fn open_reply(self) -> Result<(Self, i32), PdfError> {
+        let reply = self
+            .client
+            .control
+            .lock()
+            .await
+            .read_i32()
+            .await
             .map_err(|_| PdfError::Storage)?;
         match reply {
-            1.. => Ok((self, reply)),
+            1.. => {
+                self.client
+                    .budget
+                    .complete()
+                    .map_err(|_| PdfError::Storage)?;
+                Ok((self, reply))
+            }
             -1 => Err(PdfError::Invalid),
             -2 => Err(PdfError::Password),
             -3 => Err(PdfError::Size),
@@ -276,6 +290,34 @@ mod tests {
     fn process(document: &Document) -> PathBuf {
         PathBuf::from(format!("/proc/{}", document.pid.as_raw_nonzero()))
     }
+    #[tokio::test]
+    async fn a_reaped_reader_preserves_its_terminal_open_status() {
+        for (byte, expected) in [
+            (255, PdfError::Invalid),
+            (254, PdfError::Password),
+            (253, PdfError::Size),
+        ] {
+            let mut worker = Command::new("/bin/sh");
+            worker.arg("-c").arg(format!(
+                r#"dd bs=1 count=1 <&1 >/dev/null 2>/dev/null; printf '\377\377\377\{byte:03o}'"#
+            ));
+            let reader = Document::spawn(worker, source(b"")).unwrap();
+            reader
+                .client
+                .control
+                .lock()
+                .await
+                .write_u8(b'O')
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(3), reader.exited.cancelled())
+                .await
+                .unwrap();
+            assert!(reader.client.budget.consumed().is_err());
+            assert_eq!(reader.open_reply().await.err(), Some(expected));
+        }
+    }
+
     #[tokio::test]
     async fn losing_the_launch_thread_terminates_its_reader() {
         let runtime = tokio::runtime::Handle::current();
