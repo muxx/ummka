@@ -79,9 +79,14 @@ export function TeamProfileDialog({
   allowed: boolean;
   online: boolean;
   language: EntryLanguage;
-  icon?: { account: TeamIconEditorAccount; name: string; version?: number };
+  icon?: {
+    account: TeamIconEditorAccount;
+    name: string;
+    version?: number;
+    revision?: number;
+  };
   opener: HTMLButtonElement;
-  refresh: (signal: AbortSignal) => Promise<boolean>;
+  refresh: (signal: AbortSignal, iconVersion?: number) => Promise<boolean>;
   close: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {

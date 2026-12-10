@@ -45,6 +45,7 @@ export function TeamIconEditor({
   teamId,
   name,
   version,
+  revision,
   language,
   online,
   blocked,
@@ -56,10 +57,11 @@ export function TeamIconEditor({
   teamId: string;
   name: string;
   version?: number;
+  revision?: number;
   language: EntryLanguage;
   online: boolean;
   blocked: boolean;
-  refresh: (signal: AbortSignal) => Promise<boolean>;
+  refresh: (signal: AbortSignal, iconVersion: number) => Promise<boolean>;
   onWorking: (working: boolean) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -101,7 +103,7 @@ export function TeamIconEditor({
           throw error;
         });
       }
-      if (!(await refresh(signal))) return;
+      if (!(await refresh(signal, latest))) return;
       signal.throwIfAborted();
       // Keep the decoded URL alive while the editor and menu acquire it.
       releaseImage.current?.();
@@ -202,7 +204,13 @@ export function TeamIconEditor({
       <h3 id={heading}>{text.heading}</h3>
       <TeamSidebarIcon
         name={name}
-        source={{ account, id: teamId, lastTeamIconUpdate: version, online }}
+        source={{
+          account,
+          id: teamId,
+          lastTeamIconUpdate: version,
+          online,
+          revision,
+        }}
       />
       <div className="team-icon-editor__controls">
         {(hasDocumentPicker || pending) && (

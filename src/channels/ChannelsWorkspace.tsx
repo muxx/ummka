@@ -2785,6 +2785,7 @@ export function ChannelsWorkspace({
     id: team.id,
     lastTeamIconUpdate: team.lastTeamIconUpdate,
     online,
+    revision: workspace.teamChoice.iconRevision,
   };
   const sidebarContext = settings && {
     connection,
@@ -7009,6 +7010,7 @@ export function ChannelsWorkspace({
             account: connection,
             name: teamName,
             version: team.lastTeamIconUpdate,
+            revision: workspace.teamChoice.iconRevision,
           }}
           opener={accountOverlay.opener}
           refresh={workspace.teamChoice.refresh}

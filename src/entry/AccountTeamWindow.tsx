@@ -98,7 +98,8 @@ export type TeamWorkspace = {
   teamChoice: {
     teams: readonly JoinedTeam[];
     select: (team: JoinedTeam) => Promise<boolean>;
-    refresh: (signal: AbortSignal) => Promise<boolean>;
+    refresh: (signal: AbortSignal, iconVersion?: number) => Promise<boolean>;
+    iconRevision?: number;
   };
   messages: MessageNavigation;
   systemPost?: SystemPostRequest;
@@ -190,6 +191,7 @@ function AccountWindow({
 }: Props & { retry: () => void }) {
   const text = teamText[language];
   const [directory, setDirectory] = useState<JoinedTeams | null>(null);
+  const [iconRevision, setIconRevision] = useState(0);
   const [report, setNotice] = useState<Notice>(null);
   const notice = issueOf(report);
   const directoryCode = typeof report === "object" ? report?.code : undefined;
@@ -326,7 +328,11 @@ function AccountWindow({
     () => !systemPost || opening !== undefined,
   );
   const read = useCallback(
-    async (current: Connection, isCurrent: () => boolean = () => true) => {
+    async (
+      current: Connection,
+      isCurrent: () => boolean = () => true,
+      checkedIcon?: { teamId: string; version: number },
+    ) => {
       const version = ++readVersion.current;
       const active = () =>
         connection.current === current &&
@@ -342,6 +348,17 @@ function AccountWindow({
         return;
       }
       if (!active()) return;
+      if (checkedIcon) {
+        const selected = snapshot?.teams.find(
+          (team) => team.id === snapshot.selectedTeam,
+        );
+        if (
+          selected?.id !== checkedIcon.teamId ||
+          (selected.lastTeamIconUpdate ?? 0) !== checkedIcon.version
+        )
+          return;
+        setIconRevision((revision) => revision + 1);
+      }
       setDirectory(snapshot);
       setNotice((previous) =>
         issueOf(previous) === "storage" ? null : previous,
@@ -1004,7 +1021,8 @@ function AccountWindow({
                       kind: "workspace",
                       onAccepted: captureTeamChange(team.id),
                     }),
-                  refresh: async (signal) => {
+                  iconRevision,
+                  refresh: async (signal, iconVersion) => {
                     const owner = connection.current;
                     if (!owner || signal.aborted) return false;
                     const active = () =>
@@ -1013,7 +1031,15 @@ function AccountWindow({
                       connection.current === owner;
                     const published = await owner.refreshJoinedTeams(signal);
                     return Boolean(
-                      published && active() && (await read(owner, active)),
+                      published &&
+                        active() &&
+                        (await read(
+                          owner,
+                          active,
+                          iconVersion === undefined
+                            ? undefined
+                            : { teamId: selected.id, version: iconVersion },
+                        )),
                     );
                   },
                 },

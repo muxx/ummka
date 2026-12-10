@@ -496,6 +496,32 @@ test("loads only the visible current team image and retires older versions and a
   expect(read.mock.calls[2][1].aborted).toBe(true);
 });
 
+test("restores the same team icon URL after its image is verified", async () => {
+  const address = { url: "blob:team-icon", result: async () => null };
+  const source = {
+    account: {
+      lifetime: new AbortController().signal,
+      imageSources: { peek: () => address, acquire: async () => address },
+    },
+    id: "a".repeat(26),
+    lastTeamIconUpdate: 1,
+    online: true,
+  };
+  const props = frame();
+  const { rerender } = render(<ChannelsFrame {...props} teamIcon={source} />);
+  const team = screen.getByRole("button", { name: "Switch team, Aurora" });
+  const image = team.querySelector("img");
+  if (!image) throw Error("Missing initial team icon request");
+  fireEvent.error(image);
+  expect(team.querySelector("img")).toBeNull();
+  rerender(<ChannelsFrame {...props} teamIcon={{ ...source, revision: 1 }} />);
+  const restored = team.querySelector("img");
+  expect(restored?.src).toBe(address.url);
+  if (!restored) throw Error("Missing retried team icon request");
+  fireEvent.load(restored);
+  expect(restored.style.visibility).toBe("visible");
+});
+
 test("restores the thread opener, or the heading after removal, and keeps the conversation mounted", () => {
   const props = frame();
   const { rerender } = render(<ChannelsFrame {...props} />);
