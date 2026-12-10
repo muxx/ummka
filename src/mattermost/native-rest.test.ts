@@ -2801,6 +2801,7 @@ test("opens a native account by installation and user ID", async () => {
     "patchTeamChannel",
     "patchTeamProfile",
     "prepareDesktopPost",
+    "prepareOpeningPosts",
     "prepareProfileImage",
     "presence",
     "publishFollowedThreads",

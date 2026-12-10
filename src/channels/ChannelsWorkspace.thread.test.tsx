@@ -258,7 +258,7 @@ function mount(
     presenceEnabled?: boolean;
     draftRead?: Promise<void>;
     savedReading?: boolean;
-    contents?: Pick<LocalPost, "message" | "attachments">;
+    contents?: Pick<LocalPost, "message" | "attachments" | "cards">;
     threadRootText?: string;
     viewer?: string;
     coordination?: ReturnType<typeof createThreadReadCoordination>;
@@ -427,6 +427,12 @@ function mount(
       ) => ReturnType<Connection["markFollowedThreadRead"]>
     >();
   const connection = {
+    prepareOpeningPosts: vi.fn<Connection["prepareOpeningPosts"]>(
+      async (posts) => posts,
+    ),
+    readPermalinkPost: vi
+      .fn<Connection["readPermalinkPost"]>()
+      .mockResolvedValue(null),
     canReadImagePreviews: true,
     canReadImageOriginals: buildPlatform.targetPlatform !== "linux",
     openCardImageView: vi.fn<Connection["openCardImageView"]>(),
@@ -13151,6 +13157,22 @@ test("the retained channel uses the signed reaction list before its background r
   const account = mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [mine],
+    contents: {
+      message: root.message,
+      cards: [
+        {
+          fields: [],
+          linkPreview: {
+            kind: "permalink",
+            postId: reply.id,
+            channelId: general,
+            channelName: "General",
+            channelType: "O",
+            team: team.id,
+          },
+        },
+      ],
+    },
   });
   account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
   account.readPostReactions.mockResolvedValue([mine]);
@@ -13172,14 +13194,22 @@ test("the retained channel uses the signed reaction list before its background r
   fireEvent.click(screen.getByRole("button", { name: "Design" }));
   await screen.findByRole("main", { name: "Design" });
   await waitFor(() => expect(row.isConnected).toBe(false));
-  await act(async () => {
-    account.deliverReaction(root.id, [peer], "32");
-    account.deliverReaction(root.id, [mine], "31");
+  const prepare = deferred<void>();
+  account.prepareOpeningPosts.mockImplementation(async (posts) => {
+    await prepare.promise;
+    return posts;
   });
-
   const held = deferred<Awaited<ReturnType<Connection["readChannelWindow"]>>>();
   account.readChannelWindow.mockClear().mockReturnValue(held.promise);
   fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await waitFor(() =>
+    expect(account.prepareOpeningPosts).toHaveBeenCalledOnce(),
+  );
+  await act(async () => {
+    account.deliverReaction(root.id, [peer], "32");
+    account.deliverReaction(root.id, [mine], "31");
+    prepare.resolve();
+  });
   const reopened = (await screen.findByText(root.message)).closest("article");
   if (!reopened) throw Error("Missing retained message");
   const current = within(reopened);
@@ -21204,16 +21234,32 @@ test("opening a followed thread from its channel uses its signed unread boundary
 });
 
 test.each([
-  [false, false],
-  [true, false],
-  [false, true],
-  [true, true],
+  { userScrolled: false, reopen: false },
+  { userScrolled: true, reopen: false },
+  { userScrolled: false, reopen: true },
+  { userScrolled: true, reopen: true },
+  { userScrolled: true, reopen: true, newUnread: true },
+  { userScrolled: true, reopen: true, newUnread: true, scrollOnReturn: true },
 ])(
-  "a warm channel thread positions at a delayed unread mark (scrolled: %s, reopened: %s)",
-  async (userScrolled, reopen) => {
+  "a warm channel thread positions at a delayed unread mark %j",
+  async ({
+    userScrolled,
+    reopen,
+    newUnread = false,
+    scrollOnReturn = false,
+  }) => {
     const account = mount(true);
     const mark =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    if (newUnread)
+      account.readFollowedThreadState.mockResolvedValueOnce({
+        id: root.id,
+        lastViewedAt: reply.createAt,
+        lastReplyAt: reply.createAt,
+        unreadReplies: 0,
+        unreadMentions: 0,
+        following: true,
+      });
     account.readFollowedThreadState.mockReturnValue(mark.promise);
     const local = {
       ...reply,
@@ -21263,7 +21309,7 @@ test.each([
       await pane.findByText(reply.message);
       let feed = pane.getByLabelText("Replies");
       expect(feed.scrollTop).toBe(1200);
-      expect(account.readThreadPage).not.toHaveBeenCalled();
+      if (!newUnread) expect(account.readThreadPage).not.toHaveBeenCalled();
       if (userScrolled) {
         fireEvent.wheel(feed);
         feed.scrollTop = 137;
@@ -21279,6 +21325,11 @@ test.each([
         );
         await pane.findByText(reply.message);
         feed = pane.getByLabelText("Replies");
+        if (scrollOnReturn) {
+          fireEvent.wheel(feed);
+          feed.scrollTop = 73;
+          fireEvent.scroll(feed);
+        }
       }
       await act(async () =>
         mark.resolve({
@@ -21290,7 +21341,9 @@ test.each([
         }),
       );
       await pane.findByRole("separator", { name: "Unread replies" });
-      expect(feed.scrollTop).toBe(userScrolled ? 137 : 260);
+      expect(feed.scrollTop).toBe(
+        scrollOnReturn ? 73 : userScrolled && !newUnread ? 137 : 260,
+      );
     } finally {
       geometry.mockRestore();
       height.mockRestore();
@@ -26863,9 +26916,10 @@ test("a later refusal cannot leave a retry button for a deleted live reply", asy
   expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
-test.each([true, false])(
+test.each(["wheel", "keyboard", "overlay", "overlay before event", "none"])(
   "a distant delayed mark keeps the warm tail only after user scrolling (%s)",
-  async (scrolled) => {
+  async (gesture) => {
+    const scrolled = gesture !== "none";
     const account = mount(true);
     const mark =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
@@ -26896,13 +26950,17 @@ test.each([true, false])(
         down: tail ? { kind: "end" } : { kind: "local", cursor: rows[119] },
       };
     });
-    account.readThreadPage.mockImplementation(async ({ direction }) => ({
-      ...page,
-      root: { ...root, isFollowing: true },
-      replies:
-        direction === "up" ? rows.slice(0, 20).reverse() : rows.slice(20, 80),
-      next: direction === "up" ? null : rows[79],
-    }));
+    const fetching = deferred<void>();
+    account.readThreadPage.mockImplementation(async ({ direction }) => {
+      await fetching.promise;
+      return {
+        ...page,
+        root: { ...root, isFollowing: true },
+        replies:
+          direction === "up" ? rows.slice(0, 20).reverse() : rows.slice(20, 80),
+        next: direction === "up" ? null : rows[79],
+      };
+    });
     const rect = Element.prototype.getBoundingClientRect;
     const geometry = vi
       .spyOn(Element.prototype, "getBoundingClientRect")
@@ -26943,9 +27001,20 @@ test.each([true, false])(
       await pane.findByText(rows[330].message);
       const feed = pane.getByLabelText("Replies");
       if (scrolled) {
-        fireEvent.wheel(feed);
+        if (gesture === "keyboard") {
+          const row = pane
+            .getByText(rows[330].message)
+            .closest<HTMLElement>("[data-post-id]");
+          if (!row) throw Error("Missing focusable reply");
+          row.focus();
+          expect(document.activeElement).toBe(row);
+          fireEvent.keyDown(row, { key: "PageUp" });
+        } else if (gesture.startsWith("overlay")) {
+          Object.defineProperty(feed, "clientWidth", { value: 400 });
+          fireEvent.pointerDown(feed, { clientX: 397 });
+        } else fireEvent.wheel(feed);
         feed.scrollTop = 600;
-        fireEvent.scroll(feed);
+        if (gesture !== "overlay before event") fireEvent.scroll(feed);
       }
       await act(async () =>
         mark.resolve({
@@ -26959,6 +27028,8 @@ test.each([true, false])(
       await waitFor(() =>
         expect(account.readThreadPage).toHaveBeenCalledTimes(2),
       );
+      expect(pane.getByText(rows[330].message)).toBeTruthy();
+      await act(async () => fetching.resolve());
       await pane.findByText(rows[scrolled ? 330 : 20].message);
       expect(pane.queryByText(rows[scrolled ? 20 : 330].message)).toBeNull();
       expect(feed.scrollTop).toBe(scrolled ? 600 : 340);
@@ -27043,4 +27114,194 @@ test("an offline thread can page back after a local continuation trims its older
   await act(async () => edges.get("up")?.());
   await pane.findByText(rows[0].message);
   expect(account.readThreadPage).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["closed", "root"],
+  ["open", "root"],
+  ["closed", "mark"],
+])(
+  "a channel thread opens with the pane %s and a newer %s during the SQLite read",
+  async (paneState, change) => {
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
+    const account = mount(true, true, { second: true });
+    const destination = { ...secondRoot, rootId: null, messageSource: null };
+    const item = { ...inboxItem(destination), lastViewedAt: 190 };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [item],
+      nextBefore: null,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    await screen.findByRole("button", { name: /Another question/ });
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    if (paneState === "open") {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+      const firstPane = within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      );
+      await firstPane.findByText(reply.message);
+    }
+    const held = deferred<{ kind: "missing" }>();
+    const pending = deferred<never>();
+    account.readFollowedThreadState.mockReturnValue(pending.promise);
+    account.readThreadPage.mockClear().mockReturnValue(pending.promise);
+    account.readThreadWindow
+      .mockClear()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue({ kind: "missing" });
+    const row = within(screen.getByRole("main", { name: "General" }))
+      .getByText(secondRoot.message, { selector: "article p" })
+      .closest("article");
+    if (!row) throw Error("Missing destination thread");
+    fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
+    await waitFor(() =>
+      expect(account.readThreadWindow).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rootId: destination.id,
+          position: { kind: "unread", lastViewedAt: 190 },
+        }),
+      ),
+    );
+    const edited = {
+      ...secondRoot,
+      message: "Edited during selection",
+      updateAt: secondRoot.updateAt + 1,
+    };
+    await act(async () => {
+      if (change === "root") {
+        account.notifyChannelHistoryChanged(general, undefined, [
+          channelPostChange(general, edited.id, edited),
+        ]);
+      } else {
+        const model = opened.mock.results.at(-1)?.value;
+        if (!model) throw Error("Missing mounted thread inbox");
+        model.beginMembershipRead()({ ...item, lastViewedAt: 195 });
+      }
+      held.resolve({ kind: "missing" });
+    });
+    const selected = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    if (change === "root") {
+      await selected.findByText(edited.message);
+      expect(selected.queryByText(secondRoot.message)).toBeNull();
+    } else {
+      await selected.findByText(secondRoot.message);
+      expect(account.readThreadWindow).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          position: { kind: "unread", lastViewedAt: 195 },
+        }),
+      );
+    }
+    await waitFor(() =>
+      expect(
+        account.readThreadPage.mock.calls.some(
+          ([query]) =>
+            query.rootId === destination.id &&
+            query.direction === "down" &&
+            query.fromCreateAt === (change === "mark" ? 195 : 190),
+        ),
+      ).toBe(true),
+    );
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  },
+);
+
+test.each([0, 3])(
+  "the point check can move an opening request while pages are held (%i unread at selection)",
+  async (unreadReplies) => {
+    const account = mount(true, true, { second: true });
+    const post = { ...secondRoot, rootId: null, messageSource: null };
+    const item = { ...inboxItem(post), lastViewedAt: 190, unreadReplies };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [item],
+      nextBefore: null,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    await screen.findByRole("button", { name: /Another question/ });
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    await within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    ).findByText(reply.message);
+    const point =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    account.readFollowedThreadState.mockReturnValue(point.promise);
+    account.readThreadWindow.mockResolvedValue({ kind: "missing" });
+    account.readThreadPage
+      .mockClear()
+      .mockReturnValue(deferred<never>().promise);
+    const row = within(screen.getByRole("main", { name: "General" }))
+      .getByText(secondRoot.message, { selector: "article p" })
+      .closest("article");
+    if (!row) throw Error("Missing destination thread");
+    fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
+    const queries = () =>
+      account.readThreadPage.mock.calls.map(([q]) => [
+        q.direction,
+        q.fromCreateAt,
+      ]);
+    await waitFor(() =>
+      expect(queries()).toContainEqual(
+        unreadReplies ? ["down", 190] : ["up", undefined],
+      ),
+    );
+    await act(async () =>
+      point.resolve({
+        ...item,
+        following: true,
+        lastViewedAt: 180,
+        unreadReplies: 3,
+      }),
+    );
+    await waitFor(() => expect(queries()).toContainEqual(["down", 180]));
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  },
+);
+
+test("switching away from an addressed reply keeps it visible until the saved destination opens", async () => {
+  const account = mount(true, true, { second: true });
+  await screen.findByText(root.message);
+  account.setPosition({
+    request: {
+      kind: "focus",
+      requestId: 1,
+      rid: account.rid,
+      teamId: team.id,
+      post: { ...reply, messageSource: null },
+    },
+    membership: "",
+  });
+  const pane = () =>
+    within(screen.getByRole("complementary", { name: "Thread" }));
+  await screen.findByRole("complementary", { name: "Thread" });
+  await pane().findByText(reply.message);
+  const held = deferred<Awaited<ReturnType<Connection["readThreadWindow"]>>>();
+  account.readThreadWindow.mockClear().mockReturnValueOnce(held.promise);
+  const row = within(screen.getByRole("main", { name: "General" }))
+    .getByText(secondRoot.message, { selector: "article p" })
+    .closest("article");
+  if (!row) throw Error("Missing destination thread");
+  fireEvent.click(within(row).getByRole("button", { name: "Open thread" }));
+  await waitFor(() =>
+    expect(account.readThreadWindow).toHaveBeenCalledWith(
+      expect.objectContaining({ rootId: secondRoot.id }),
+    ),
+  );
+  expect(pane().getByText(reply.message)).toBeTruthy();
+  await act(async () =>
+    held.resolve({
+      kind: "ready",
+      root: { ...secondRoot, rootId: null, messageSource: null },
+      replies: [],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+  );
+  await pane().findByText(secondRoot.message);
+  expect(pane().queryByText(reply.message)).toBeNull();
 });

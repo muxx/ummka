@@ -738,6 +738,50 @@ fn record_deletion_revision(
     Ok(observation)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct QuoteReference {
+    post_id: String,
+    channel_id: String,
+    source_team: Option<String>,
+}
+
+fn read_permitted_post(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    member_channel: Option<&str>,
+    source_team: Option<&str>,
+) -> rusqlite::Result<Option<StoredPost>> {
+    if let Some(name) = source_team {
+        let Some(team) = super::departure::joined_permalink_team(tx, member_channel, name)? else {
+            return Ok(None);
+        };
+        if tx
+            .prepare_cached(
+                "SELECT 1 FROM permalink_team_departure WHERE team_id=?1 AND observation >=
+                     coalesce((SELECT confirmed_at FROM history_body_access WHERE post_id=?2),0)",
+            )?
+            .exists(params![team, id])?
+        {
+            return Ok(None);
+        }
+    }
+    if let Some(channel) = member_channel
+        && channel_post_revoked(tx, channel, id, None)?
+    {
+        return Ok(None);
+    }
+    if !super::read_access::visible(tx, id)? {
+        return Ok(None);
+    }
+    tx.prepare_cached(READ)?
+        .query_row([id], StoredPost::from_row)
+        .optional()
+        .map(|row| {
+            row.filter(|post| member_channel.is_none_or(|channel| post.channel_id == channel))
+        })
+}
+
 pub(super) fn channel_post_revoked(
     tx: &Transaction<'_>,
     channel: &str,
@@ -1612,38 +1656,30 @@ impl AccountHistory {
         if !is_mattermost_id(id) {
             return Err(HistoryError::InvalidPost);
         }
+        self.read(|tx| read_permitted_post(tx, id, member_channel, source_team))
+    }
+
+    pub(crate) fn read_saved_quotes(
+        &mut self,
+        references: &[QuoteReference],
+    ) -> Result<Vec<Option<StoredPost>>, HistoryError> {
+        if references.iter().any(|reference| {
+            !is_mattermost_id(&reference.post_id) || !is_mattermost_id(&reference.channel_id)
+        }) {
+            return Err(HistoryError::InvalidPost);
+        }
         self.read(|tx| {
-            if let Some(name) = source_team {
-                let Some(team) = super::departure::joined_permalink_team(tx, member_channel, name)?
-                else {
-                    return Ok(None);
-                };
-                if tx
-                    .prepare_cached(
-                        "SELECT 1 FROM permalink_team_departure WHERE team_id=?1 AND observation >=
-                     coalesce((SELECT confirmed_at FROM history_body_access WHERE post_id=?2),0)",
-                    )?
-                    .exists(params![team, id])?
-                {
-                    return Ok(None);
-                }
-            }
-            if let Some(channel) = member_channel
-                && channel_post_revoked(tx, channel, id, None)?
-            {
-                return Ok(None);
-            }
-            if !super::read_access::visible(tx, id)? {
-                return Ok(None);
-            }
-            tx.prepare_cached(READ)?
-                .query_row([id], StoredPost::from_row)
-                .optional()
-                .map(|row| {
-                    row.filter(|post| {
-                        member_channel.is_none_or(|channel| post.channel_id == channel)
-                    })
+            references
+                .iter()
+                .map(|reference| {
+                    read_permitted_post(
+                        tx,
+                        &reference.post_id,
+                        Some(&reference.channel_id),
+                        reference.source_team.as_deref(),
+                    )
                 })
+                .collect()
         })
     }
 

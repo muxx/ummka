@@ -510,6 +510,14 @@ fn team_departure_revokes_cached_quotes_before_acknowledgement() -> Result<(), H
         view.read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
             .is_some()
     );
+    let references: Vec<crate::history::QuoteReference> = serde_json::from_value(json!([
+        {"channelId": CHANNEL, "postId": ROOT, "sourceTeam": "source"},
+        {"channelId": ROOT, "postId": ROOT, "sourceTeam": "source"}
+    ]))
+    .unwrap();
+    let quotes = view.read_saved_quotes(&references)?;
+    assert_eq!(quotes[0].as_ref().map(|post| post.id.as_str()), Some(ROOT));
+    assert!(quotes[1].is_none());
     view.set_permalink_membership(CHANNEL, false)?;
     // Reopen the quoting conversation first. A signed membership check can
     // reserve this source even if the source team's sidebar wasn't loaded.
@@ -525,6 +533,12 @@ fn team_departure_revokes_cached_quotes_before_acknowledgement() -> Result<(), H
         reopened
             .read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
             .is_none()
+    );
+    assert!(
+        reopened
+            .read_saved_quotes(&references)?
+            .iter()
+            .all(Option::is_none)
     );
     let fresh = reopened.begin_team_directory_load()?;
     assert!(reopened.store_team_directory(fresh, &teams, None)?);

@@ -2342,3 +2342,57 @@ test("returning to reply 211 keeps its window while the unread boundary before r
   expect(view.getUnreadPosition()).toEqual({ kind: "pending" });
   view.close();
 });
+
+test("a superseded opening page cannot put the unread divider back in the old range", async () => {
+  const prior = pendingPage();
+  const first = local("a", 181);
+  const old = local("b", 188);
+  const readThreadPage = vi.fn(async (query: ThreadPageRequest) => {
+    if (query.fromCreateAt === 190 || query.fromCreateAt === 191)
+      return prior.promise;
+    return query.direction === "down" ? page([first]) : page([]);
+  });
+  const reader = openThreadReplyWindow({ readThreadPage }, scope);
+  const mark = { userId: "v".repeat(26), lastViewedAt: 190 };
+  const initial = reader.open(mark);
+  await vi.waitFor(() => expect(readThreadPage).toHaveBeenCalledTimes(2));
+  const next = { ...mark, lastViewedAt: 180 };
+  expect(reader.open(next, { pendingUnread: false })).toBe(initial);
+  expect(readThreadPage).toHaveBeenCalledTimes(2);
+  await reader.open(next, { pendingUnread: true });
+  expect(reader.getUnreadPosition(next)).toEqual({
+    kind: "found",
+    postId: first.id,
+  });
+  prior.resolve(page([old]));
+  await initial;
+  expect(reader.getSnapshot().replies).toEqual([
+    expect.objectContaining({ id: first.id }),
+  ]);
+  reader.close();
+});
+
+test.each([180, 189])(
+  "a confirmed mark at %i reuses the latest page when it covers the first unread",
+  async (lastViewedAt) => {
+    const prior = local("p", 188),
+      tail = local("t", 190),
+      first = local("f", 181);
+    const readThreadPage = vi.fn(async (query: ThreadPageRequest) => {
+      if (query.fromCreateAt === undefined)
+        return page([tail, prior], cursor(prior));
+      return query.direction === "down" ? page([first, prior, tail]) : page([]);
+    });
+    const reader = openThreadReplyWindow({ readThreadPage }, scope);
+    await reader.open();
+    const boundary = { userId: "v".repeat(26), lastViewedAt };
+    await reader.open(boundary, { pendingUnread: true });
+    const covered = lastViewedAt === 189;
+    expect(readThreadPage).toHaveBeenCalledTimes(covered ? 1 : 3);
+    expect(reader.getUnreadPosition(boundary)).toEqual({
+      kind: "found",
+      postId: covered ? tail.id : first.id,
+    });
+    reader.close();
+  },
+);

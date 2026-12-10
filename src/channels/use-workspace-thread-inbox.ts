@@ -7,11 +7,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
+import { mergePostObservation } from "../mattermost/channel-post-records.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import { readEventChannelHistory } from "./open-channel-events.ts";
 import {
   readSavedThread,
+  savedThreadPosition,
   type ThreadOpeningResult,
 } from "./read-saved-thread.ts";
 import {
@@ -584,31 +587,113 @@ export function useWorkspaceThreadInbox(
       return readRoot(request);
     };
     if (!returning && (!selection || selection.id === id)) return open();
-    preparing.current = request;
-    return readSavedThread(
-      connection,
-      {
-        channelId: address.channelId,
-        rootId: id,
-        teamId,
-        collapsedThreads: true,
-      },
-      parked?.place,
-      undefined,
-      row.unreadReplies ? row.lastViewedAt : undefined,
-      request.controller.signal,
-      "prepare",
-    ).then(
-      (result) =>
-        open(
-          result.snapshot.kind === "unavailable" &&
-            result.snapshot.reason !== "deleted"
-            ? undefined
-            : { result },
-        ),
-      (error) => open({ error }),
-    );
+    return prepare(request, parked, open, row);
   }
+  const cancelPreparation = useCallback(() => {
+    preparing.current?.controller.abort();
+    preparing.current = null;
+  }, []);
+  async function prepare(
+    request: Opening,
+    parked: ThreadVisitPlace | undefined,
+    show: (opening?: ThreadOpeningResult) => void | Promise<void>,
+    cached?: ThreadInboxRow,
+  ) {
+    cancelPreparation();
+    preparing.current = request;
+    const { channelId, id: rootId, controller } = request;
+    const { signal } = controller;
+    const touched = new Set<string>();
+    let updatedRoot: LocalPost | undefined;
+    let changed = false;
+    const unsubscribe = connection.subscribeToChannelHistory(
+      channelId,
+      (_source, rows, _order, _dispatch, reaction, access) => {
+        if (access?.length || (!rows && !reaction)) changed = true;
+        if (reaction) touched.add(reaction.postId);
+        for (const row of rows ?? []) {
+          if (row.kind === "save" && row.rootId === rootId) changed = true;
+          if (
+            row.id === rootId &&
+            row.kind === "save" &&
+            !row.rootId &&
+            !row.cachedProjection
+          )
+            updatedRoot = mergePostObservation<LocalPost>(
+              updatedRoot,
+              row,
+              "refresh",
+            );
+          if (row.id === rootId && row.kind === "remove")
+            updatedRoot = undefined;
+          touched.add(row.id);
+        }
+      },
+      undefined,
+      (change) => {
+        if ("postId" in change) {
+          if (change.rootId === rootId) changed = true;
+          touched.add(change.postId);
+        } else changed = true;
+      },
+    );
+    signal.addEventListener("abort", unsubscribe, { once: true });
+    try {
+      let opening: ThreadOpeningResult | undefined;
+      do {
+        changed = false;
+        touched.clear();
+        opening = undefined;
+        const membership = inbox?.currentMembership(rootId);
+        try {
+          const result = await readSavedThread(
+            connection,
+            { channelId, rootId, teamId, collapsedThreads: !!collapsedThreads },
+            parked?.place,
+            undefined,
+            membership ?? cached,
+            signal,
+            "prepare",
+            !!membership,
+          );
+          const current = inbox?.currentMembership(rootId);
+          if (current !== membership) {
+            const position = (mark: typeof membership) =>
+              savedThreadPosition(parked?.place, mark ?? cached, !!mark);
+            const before = position(membership);
+            const after = position(current);
+            changed ||=
+              before.place !== after.place ||
+              before.lastViewedAt !== after.lastViewedAt;
+          }
+          changed ||=
+            touched.has(rootId) ||
+            (result.snapshot.kind === "ready" &&
+              result.snapshot.replies.some((post) => touched.has(post.id)));
+          if (
+            result.snapshot.kind !== "unavailable" ||
+            result.snapshot.reason === "deleted"
+          )
+            opening = {
+              result,
+              ...(current && { confirmedMark: current }),
+              ...(result.snapshot.kind === "missing" &&
+                updatedRoot && { updatedRoot }),
+            };
+        } catch (error) {
+          opening = { error };
+        }
+        if (preparing.current !== request || signal.aborted) return;
+      } while (changed);
+      preparing.current = null;
+      // Install the pane's history listener in the same turn as accepting the snapshot.
+      return flushSync(() => show(opening));
+    } finally {
+      signal.removeEventListener("abort", unsubscribe);
+      unsubscribe();
+    }
+  }
+
   const confirmFollowing = useCallback(
     (id: string, following: boolean) => {
       if (following) void inbox?.confirmFollow();
@@ -673,9 +758,21 @@ export function useWorkspaceThreadInbox(
     state,
     opened: Boolean(inbox && visited.current),
     visible: Boolean(inbox && visible && !paused),
-    cancelPreparation() {
-      preparing.current?.controller.abort();
-      preparing.current = null;
+    cancelPreparation,
+    prepareChannelThread(
+      post: LocalPost,
+      show: (opening?: ThreadOpeningResult) => void,
+    ) {
+      const request = {
+        id: post.id,
+        channelId: post.channelId,
+        controller: new AbortController(),
+      };
+      return prepare(
+        request,
+        windows?.readingPlace(post.channelId, post.id),
+        show,
+      );
     },
     paused: Boolean(inbox && visible && paused),
     selectedId: inbox && !accessDenied && !denied ? selectedRowId : undefined,

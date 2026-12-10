@@ -1,10 +1,15 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type {
+  LocalPost,
   LocalThreadWindow,
   ThreadWindowQuery,
 } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
-import type { ThreadReadingPlace } from "./thread-inbox.ts";
+import {
+  hasNewThreadUnread,
+  type ThreadOpeningMark,
+  type ThreadReadingPlace,
+} from "./thread-inbox.ts";
 import { type ThreadPage, threadHistorySeed } from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -22,17 +27,33 @@ export type ThreadAddress = Pick<
 export type SavedThread = Extract<LocalThreadWindow, { kind: "ready" }>;
 
 export type ThreadOpeningResult =
-  | { result: Awaited<ReturnType<typeof readSavedThread>> }
+  | {
+      result: Awaited<ReturnType<typeof readSavedThread>>;
+      confirmedMark?: ThreadOpeningMark;
+      updatedRoot?: LocalPost;
+    }
   | { error: unknown };
+
+export function savedThreadPosition(
+  place: ThreadReadingPlace | undefined,
+  mark: ThreadOpeningMark | undefined,
+  confirmed: boolean,
+) {
+  return {
+    place: confirmed && hasNewThreadUnread(place, mark) ? undefined : place,
+    lastViewedAt: mark?.unreadReplies ? mark.lastViewedAt : undefined,
+  };
+}
 
 export async function readSavedThread(
   account: Reader,
   address: ThreadAddress,
-  place: ThreadReadingPlace | undefined,
+  retained: ThreadReadingPlace | undefined,
   replyId: string | undefined,
-  lastViewedAt: number | undefined,
+  mark: ThreadOpeningMark | undefined,
   signal: AbortSignal,
   phase: "prepare" | "open" = "open",
+  confirmed = true,
 ) {
   let rechecked = false;
   async function read(
@@ -97,6 +118,11 @@ export async function readSavedThread(
   }
   if (replyId)
     return { snapshot: await read({ kind: "around", postId: replyId }) };
+  const { place, lastViewedAt } = savedThreadPosition(
+    retained,
+    mark,
+    confirmed,
+  );
   if (place?.pendingUnread)
     return {
       snapshot: await read(

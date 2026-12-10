@@ -9,6 +9,7 @@ import {
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
+import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
@@ -953,4 +954,82 @@ test("Back can focus an opener moved one row past the first page without moving 
     view.unmount();
     vi.unstubAllGlobals();
   }
+});
+
+test("a later channel thread choice owns the pane while an earlier local window is held", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reader = vi.fn(async ({ rootId }: { rootId: string }) => {
+    if (rootId === root.id) await held;
+    return {
+      kind: "ready",
+      root: { ...root, id: rootId },
+      replies: [],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    };
+  });
+  const account = {
+    readThreadWindow: reader,
+    subscribeToChannelHistory: () => () => {},
+  } as unknown as WorkspaceConnection;
+  const { result } = renderHook(() =>
+    useWorkspaceThreadInbox(account, team, true, false, ignoreSessionIssue),
+  );
+  const first = vi.fn(),
+    second = vi.fn();
+  const before = result.current.prepareChannelThread(root, first);
+  const next = { ...root, id: "n".repeat(26) };
+  await result.current.prepareChannelThread(next, second);
+  release();
+  await before;
+  expect(first).not.toHaveBeenCalled();
+  expect(second).toHaveBeenCalledExactlyOnceWith({
+    result: {
+      snapshot: expect.objectContaining({ kind: "ready", root: next }),
+    },
+  });
+});
+
+test("a reply removed during window preparation is absent when the channel thread opens", async () => {
+  const history = createChannelHistoryChanges();
+  const reply = { ...root, id: "p".repeat(26), rootId: root.id };
+  const page = {
+    kind: "ready",
+    root,
+    up: { kind: "end" },
+    down: { kind: "end" },
+  } as const;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reader = vi
+    .fn<WorkspaceConnection["readThreadWindow"]>()
+    .mockImplementationOnce(async () => {
+      await held;
+      return { ...page, replies: [reply] };
+    })
+    .mockResolvedValue({ ...page, replies: [] });
+  const account = {
+    readThreadWindow: reader,
+    subscribeToChannelHistory: history.subscribe,
+  } as unknown as WorkspaceConnection;
+  const { result } = renderHook(() =>
+    useWorkspaceThreadInbox(account, team, true, false, ignoreSessionIssue),
+  );
+  const show = vi.fn();
+  const opening = result.current.prepareChannelThread(root, show);
+  history.notify(root.channelId, undefined, [
+    { kind: "remove", id: reply.id, channelId: root.channelId },
+  ]);
+  release();
+  await opening;
+  expect(reader).toHaveBeenCalledTimes(2);
+  expect(show).toHaveBeenCalledExactlyOnceWith({
+    result: { snapshot: { ...page, replies: [] } },
+  });
+  history.close();
 });

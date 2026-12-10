@@ -812,3 +812,106 @@ test.each(["down", "up"] as const)(
     reader.close();
   },
 );
+
+test.each([
+  [
+    "unchanged unread",
+    { unreadReplies: 2, lastReplyAt: 300, lastViewedAt: 100 },
+    "around",
+  ],
+  [
+    "read elsewhere",
+    { unreadReplies: 0, lastReplyAt: 300, lastViewedAt: 300 },
+    "around",
+  ],
+  [
+    "new unread",
+    { unreadReplies: 3, lastReplyAt: 400, lastViewedAt: 100 },
+    "unread",
+  ],
+  [
+    "mark moved back",
+    { unreadReplies: 3, lastReplyAt: 300, lastViewedAt: 50 },
+    "unread",
+  ],
+] as const)("reopens a parked thread with %s", async (_label, mark, kind) => {
+  const account = {
+    readThreadWindow: vi
+      .fn()
+      .mockResolvedValue({ kind: "ready", root, replies: [reply] }),
+    readThreadPage: vi.fn(),
+    readPostAnchor: vi.fn(),
+    readPostDestination: vi.fn(),
+  };
+  const address = {
+    teamId: "t".repeat(26),
+    channelId: root.channelId,
+    rootId: root.id,
+    collapsedThreads: true,
+  };
+  const place = {
+    id: reply.id,
+    top: 123,
+    atEnd: false,
+    markAtLeave: { unreadReplies: 2, lastReplyAt: 300, lastViewedAt: 100 },
+  };
+  const signal = new AbortController().signal;
+  const opened = await readSavedThread(
+    account,
+    address,
+    place,
+    undefined,
+    mark,
+    signal,
+  );
+  expect(account.readThreadWindow.mock.calls[0][0].position).toEqual(
+    kind === "around"
+      ? { kind, postId: reply.id }
+      : { kind, lastViewedAt: mark.lastViewedAt },
+  );
+  expect(Boolean(opened.place)).toBe(kind === "around");
+  await readSavedThread(account, address, place, reply.id, mark, signal);
+  expect(account.readThreadWindow.mock.lastCall?.[0].position).toEqual({
+    kind: "around",
+    postId: reply.id,
+  });
+});
+
+test("a missing confirmed unread boundary opens with the root even when the parked replies are cached", async () => {
+  const account = {
+    readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async ({ position }) =>
+        position.kind === "unread"
+          ? { kind: "missing" }
+          : {
+              kind: "ready",
+              root,
+              replies: [reply],
+              up: { kind: "end" },
+              down: { kind: "end" },
+            },
+    ),
+    readThreadPage: vi.fn(),
+    readPostAnchor: vi.fn(),
+    readPostDestination: vi.fn(),
+  };
+  const place = {
+    id: reply.id,
+    top: 123,
+    atEnd: false,
+    markAtLeave: { unreadReplies: 0, lastViewedAt: 120 },
+  };
+  const result = await readSavedThread(
+    account,
+    { ...scope, teamId: "t".repeat(26) },
+    place,
+    undefined,
+    { unreadReplies: 81, lastViewedAt: 39 },
+    new AbortController().signal,
+    "prepare",
+  );
+  expect(result).toEqual({ snapshot: { kind: "missing" } });
+  expect(account.readThreadWindow.mock.calls.map(([q]) => q.position)).toEqual([
+    { kind: "unread", lastViewedAt: 39 },
+  ]);
+});

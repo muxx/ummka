@@ -50,6 +50,7 @@ pub use pending::{PendingCursor, PendingPost, PendingPostFile, StagePost};
 mod post_acknowledgements;
 mod post_reminders;
 mod posts;
+pub(crate) use posts::QuoteReference;
 mod profiles;
 mod reactions;
 pub(crate) use reactions::{PostReaction, ReactionLoad, ReactionRead, ReactionSnapshot};

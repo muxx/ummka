@@ -10,8 +10,13 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
+import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import {
+  type Permalink,
+  preparePermalinkQuotes,
+} from "../mattermost/saved-permalink-quotes.ts";
 import { MessageLinkPreview, PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
@@ -87,6 +92,7 @@ function renderQuote(
     React.ContextType<typeof PermalinkAccount>
   >["connection"],
   statusProfiles?: ReturnType<typeof createWarmAuthorProfiles>,
+  linkPreview: Permalink = reference,
 ) {
   const open = vi.fn();
   render(
@@ -101,7 +107,7 @@ function renderQuote(
       >
         <ProfileCardSettings value={{ statusProfiles }}>
           <MessageLinkPreview
-            card={{ fields: [], linkPreview: reference }}
+            card={{ fields: [], linkPreview }}
             images={null}
             language="en"
             post={post}
@@ -489,3 +495,148 @@ test("the permalink header and an author's inline link have separate destination
   fireEvent.click(header);
   expect(open.mock.calls[1][0]).toContain(reference.postId);
 });
+
+test.each([false, true])(
+  "a prepared quote on first paint respects a later source departure (%s)",
+  async (revoked) => {
+    const parent = {
+      ...source,
+      id: post.id,
+      cards: [{ fields: [], linkPreview: reference }],
+    };
+    const read = vi.fn().mockResolvedValue([source]);
+    let permitted = true;
+    const [prepared] = await preparePermalinkQuotes(
+      [parent, parent],
+      read,
+      async () => () => undefined,
+      () => ({ guard: () => () => permitted, finish() {} }),
+    );
+    expect(read).toHaveBeenCalledExactlyOnceWith([
+      {
+        channelId: reference.channelId,
+        postId: source.id,
+        sourceTeam: reference.team,
+      },
+    ]);
+    expect(JSON.stringify(prepared)).toEqual(JSON.stringify(parent));
+    permitted = !revoked;
+    const connection = {
+      readPermalinkPost: vi.fn(() => new Promise<LocalPost | null>(() => {})),
+      subscribeToChannelHistory: vi.fn(() => () => {}),
+      readSavedProfiles: vi.fn(),
+      readConversationRecipient: vi.fn(),
+    };
+    const link = prepared.cards?.[0].linkPreview;
+    if (link?.kind !== "permalink") throw Error("Missing prepared reference");
+    renderQuote(connection, undefined, link);
+    const card = screen.queryByText("Private release");
+    expect(Boolean(card)).toBe(!revoked);
+    expect(
+      card?.closest(".message-link-card")?.hasAttribute("data-quote-enter"),
+    ).not.toBe(true);
+    if (!revoked)
+      expect(connection.readPermalinkPost.mock.calls).toHaveLength(1);
+  },
+);
+
+test.each(["elsewhere", "source", "root"])(
+  "a prepared reply quote respects %s changes during profile loading",
+  async (changed) => {
+    const history = createChannelHistoryChanges();
+    const rootId = "r".repeat(26);
+    const target = { ...source, rootId };
+    const [prepared] = await preparePermalinkQuotes(
+      [
+        {
+          ...source,
+          id: post.id,
+          cards: [{ fields: [], linkPreview: reference }],
+        },
+      ],
+      async () => [target],
+      async () => {
+        history.notify(reference.channelId, undefined, []);
+        const id =
+          changed === "elsewhere"
+            ? "x".repeat(26)
+            : changed === "root"
+              ? rootId
+              : source.id;
+        history.notify(reference.channelId, undefined, [
+          { kind: "remove", id, channelId: reference.channelId },
+        ]);
+        return () => undefined;
+      },
+      history.observeQuoteSource,
+    );
+    const ref = prepared.cards?.[0].linkPreview;
+    if (ref?.kind !== "permalink") throw Error("Missing prepared reference");
+    renderQuote(
+      {
+        readPermalinkPost: vi.fn(() => new Promise<LocalPost | null>(() => {})),
+        subscribeToChannelHistory: vi.fn(() => () => {}),
+        readSavedProfiles: vi.fn(),
+        readConversationRecipient: vi.fn(),
+      },
+      undefined,
+      ref,
+    );
+    expect(Boolean(screen.queryByText("Private release"))).toBe(
+      changed === "elsewhere",
+    );
+    history.close();
+  },
+);
+
+test.each(["source", "author"])(
+  "a failed %s read opens the retained message without its previous quote",
+  async (failed) => {
+    const parent = {
+      ...source,
+      id: post.id,
+      cards: [{ fields: [], linkPreview: reference }],
+    };
+    const read = vi.fn().mockResolvedValue([source]);
+    const authors = vi.fn().mockResolvedValue(() => undefined);
+    const observe = () => ({ guard: () => () => true, finish() {} });
+    const retained = await preparePermalinkQuotes(
+      [parent],
+      read,
+      authors,
+      observe,
+    );
+    (failed === "author" ? authors : read).mockRejectedValueOnce(
+      Error("SQLite read failed"),
+    );
+    const [opened] = await preparePermalinkQuotes(
+      retained,
+      read,
+      authors,
+      observe,
+    );
+    expect(opened.message).toBe(parent.message);
+    const ref = opened.cards?.[0].linkPreview;
+    if (ref?.kind !== "permalink") throw Error("Missing permalink");
+    let confirm!: (post: LocalPost) => void;
+    renderQuote(
+      {
+        readPermalinkPost: vi.fn((_channel, _post, remote) =>
+          remote
+            ? new Promise<LocalPost>((resolve) => {
+                confirm = resolve;
+              })
+            : Promise.resolve(null),
+        ),
+        subscribeToChannelHistory: vi.fn(() => () => {}),
+        readSavedProfiles: vi.fn().mockResolvedValue({ profiles: {} }),
+        readConversationRecipient: vi.fn().mockResolvedValue(null),
+      },
+      undefined,
+      ref,
+    );
+    expect(screen.queryByText("Private release")).toBeNull();
+    await act(async () => confirm(source));
+    await screen.findByText("Private release");
+  },
+);

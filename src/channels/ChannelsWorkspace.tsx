@@ -199,6 +199,7 @@ import {
   publishedOriginLink,
 } from "./published-reading-history.ts";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
+import type { ThreadOpeningResult } from "./read-saved-thread.ts";
 import { SearchMark } from "./SearchMark.tsx";
 import {
   SidebarActionIcon,
@@ -838,7 +839,11 @@ export function ChannelsWorkspace({
   const closeRoute = useRef<object>(null);
   const closeFocus = useRef<HTMLButtonElement>(null);
   const selectedChannelId = selected?.id;
-  const [thread, setThread] = useState<LocalPost | null>(null);
+  const [channelThread, setThread] = useState<{
+    post: LocalPost;
+    opening?: ThreadOpeningResult;
+  } | null>(null);
+  const thread = channelThread?.post ?? null;
   const requestedPosition =
     workspace.messages.position?.request.teamId === team.id &&
     workspace.messages.position.request.rid === connection.rid &&
@@ -874,12 +879,6 @@ export function ChannelsWorkspace({
     requestId: number;
     post: LocalPost;
   } | null>(null);
-  const closeThread = useCallback(() => {
-    publishedReading?.interrupt();
-    position?.system?.stop("paused");
-    setThread(null);
-    setClosedRequest(position?.request.requestId ?? null);
-  }, [position, publishedReading]);
   const [choiceFailed, setChoiceFailed] = useState<{
     exclude?: string;
   } | null>(null);
@@ -1291,6 +1290,14 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
   );
+  const { cancelPreparation } = inbox;
+  const closeThread = useCallback(() => {
+    cancelPreparation();
+    publishedReading?.interrupt();
+    position?.system?.stop("paused");
+    setThread(null);
+    setClosedRequest(position?.request.requestId ?? null);
+  }, [position, publishedReading, cancelPreparation]);
   const inboxRoute = useRef<number | undefined>(undefined);
   const inboxMain = useRef<
     Omit<NonNullable<PublishedReadingOrigin["inbox"]>, "list"> | undefined
@@ -2024,6 +2031,43 @@ export function ChannelsWorkspace({
         }
       : undefined;
     chooseChannel(id, restoreRetained, {
+      prepareRetained: retained
+        ? async () => {
+            const window = retainedChannels.get(id);
+            if (
+              !window?.page.posts.some((post) =>
+                post.cards?.some(
+                  (card) => card.linkPreview?.kind === "permalink",
+                ),
+              )
+            )
+              return;
+            const page = window.page;
+            const prepared = await connection.prepareOpeningPosts(page.posts);
+            if (retainedChannels.get(id) !== window) return;
+            if (window.page === page) {
+              window.page = { ...page, posts: prepared };
+              return;
+            }
+            // Reactions and access changes can update the retained page during
+            // the SQLite read. Project only cards that still belong to its rows.
+            const cards = new Map(
+              page.posts.map((post, index) => [
+                post.cards,
+                prepared[index].cards,
+              ]),
+            );
+            window.page = {
+              ...window.page,
+              posts: window.page.posts.map((post) => {
+                const projected = cards.get(post.cards);
+                return projected && projected !== post.cards
+                  ? { ...post, cards: projected }
+                  : post;
+              }),
+            };
+          }
+        : undefined,
       focusOnCommit: () =>
         quick?.focusDestination === true ||
         (quick?.origin != null && document.activeElement === quick.origin),
@@ -2054,10 +2098,12 @@ export function ChannelsWorkspace({
       focusOnCommit = () => true,
       afterSaved,
       leaveSource,
+      prepareRetained,
     }: {
       focusOnCommit?: () => boolean;
       afterSaved?: () => void;
       leaveSource?: () => void;
+      prepareRetained?: () => Promise<void>;
     } = {},
   ) {
     const version = ++choice.current;
@@ -2101,6 +2147,13 @@ export function ChannelsWorkspace({
       let receipt: Awaited<ReturnType<typeof connection.selectSidebarChannel>> =
         null;
       try {
+        await prepareRetained?.();
+        if (
+          active.current !== owner ||
+          version !== choice.current ||
+          lostSource()
+        )
+          return false;
         receipt = await connection.selectSidebarChannel(team.id, id);
       } catch {
         /* The local choice is acknowledged only by SQLite. */
@@ -2217,7 +2270,7 @@ export function ChannelsWorkspace({
     if (signal.aborted || active.current !== owner) return false;
     draftPlace.current = place;
     setDraftSection({ kind: "editor", address, personalChannel, place });
-    if (root) setThread(root);
+    if (root) setThread({ post: root });
     else focusConversation((turn) => turn + 1);
     return true;
   }
@@ -6469,6 +6522,10 @@ export function ChannelsWorkspace({
                     author={author}
                     online={online}
                     sessionIssue={sessionIssue}
+                    localOpening={
+                      selection?.localOpening ??
+                      (panePost === thread ? channelThread?.opening : undefined)
+                    }
                     readingWindow={
                       inbox.windows
                         ? {
@@ -6484,7 +6541,6 @@ export function ChannelsWorkspace({
                     inboxWindow={
                       selection
                         ? {
-                            localOpening: selection.localOpening,
                             confirmedRoot: selection.confirmedRoot,
                             replyCount: selectionRow?.replyCount,
                             opening: selection.opening,
@@ -6799,13 +6855,23 @@ export function ChannelsWorkspace({
               }
               onOpenThread={(post) => {
                 inbox.cancelPreparation();
-                channelLink?.stop("paused");
-                position?.system?.showPendingActions();
-                publishedReading?.interrupt();
-                setClosedRequest(position?.request.requestId ?? null);
-                collections.close(false);
-                setInfoChannel(null);
-                setThread(post);
+                if (activeThread?.id === post.id) return;
+                const show = (opening?: ThreadOpeningResult) => {
+                  channelLink?.stop("paused");
+                  position?.system?.showPendingActions();
+                  publishedReading?.interrupt();
+                  setClosedRequest(position?.request.requestId ?? null);
+                  collections.close(false);
+                  setInfoChannel(null);
+                  setThread({ post, opening });
+                };
+                if (
+                  !post.rootId &&
+                  (activeThread ||
+                    inbox.model?.currentMembership(post.id)?.unreadReplies)
+                ) {
+                  void inbox.prepareChannelThread(post, show);
+                } else show();
               }}
               openThreadPostId={activeThread?.id}
               collapsedThreads={settings.collapsedThreads}

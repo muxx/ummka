@@ -128,6 +128,7 @@
     "allow-apply-channel-membership-change",
     "allow-release-channel-membership-change",
     "allow-read-saved-post",
+    "allow-read-saved-quotes",
     "allow-begin-live-reaction-load",
     "allow-store-live-reactions",
     "allow-prepare-attachment-image",

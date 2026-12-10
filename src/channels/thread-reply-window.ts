@@ -296,6 +296,7 @@ export function openThreadReplyWindow(
   const pendingLocal = new Set<Direction>();
   const lifetime = new AbortController();
   const listeners = new Set<() => void>();
+  let pageReads = new AbortController();
   let opened: Promise<void> | undefined;
   let readReplies = false;
   let readForwardPage = false;
@@ -435,6 +436,7 @@ export function openThreadReplyWindow(
       for (const id of seen) archived.set(id, null);
     } else archived.clear();
     lifetime.abort();
+    pageReads.abort();
     awaitingBody.clear();
     seen.clear();
     verified.clear();
@@ -718,6 +720,7 @@ export function openThreadReplyWindow(
     Record<Direction, { kind: ReadKind; query?: ThreadPageRequest }>
   > = {};
   async function read(
+    signal: AbortSignal,
     direction: Direction,
     kind: ReadKind,
     query?: ThreadPageRequest,
@@ -736,7 +739,6 @@ export function openThreadReplyWindow(
       return true;
     }
     try {
-      const { signal } = lifetime;
       signal.throwIfAborted();
       // Full observations of the same post version are ordered by dispatch, not completion.
       const stamp = ++observation;
@@ -831,7 +833,9 @@ export function openThreadReplyWindow(
       const page = await account.readThreadPage(
         query,
         signal,
-        kind === "initial" && openingAtUnread && retained
+        kind === "initial" &&
+          openingAtUnread &&
+          (retained || state.replies.length)
           ? "openingUnread"
           : quietly || Boolean(savedEdge?.pendingTail),
       );
@@ -913,7 +917,7 @@ export function openThreadReplyWindow(
       ) {
         if (recheckTail) {
           publish({ ...next, down: { status: "loading" } });
-          return read("down", "edge", undefined, false);
+          return read(signal, "down", "edge", undefined, false);
         }
         failedReads.down = { kind: "edge" };
         next.down = {
@@ -924,7 +928,7 @@ export function openThreadReplyWindow(
       }
       finish(direction, next);
     } catch (error) {
-      if (lifetime.signal.aborted) return;
+      if (signal.aborted) return;
       stopOnReadRefusal(error);
       if (lifetime.signal.aborted || discardLocal()) return;
       failedReads[direction] = { kind, query };
@@ -949,8 +953,9 @@ export function openThreadReplyWindow(
     if (state[direction].status !== status) return Promise.resolve();
     const failed = status === "error" ? failedReads[direction] : undefined;
     delete failedReads[direction];
+    const { signal } = pageReads;
     const pending = Promise.resolve().then(() =>
-      read(direction, failed?.kind ?? kind, failed?.query),
+      read(signal, direction, failed?.kind ?? kind, failed?.query),
     );
     requests[direction] = pending;
     if (kind !== "retained")
@@ -1210,6 +1215,39 @@ export function openThreadReplyWindow(
     });
   }
   if (removedRoot) stop("deleted");
+  function getUnreadPosition(boundary = unread) {
+    if (!boundary || lifetime.signal.aborted) return null;
+    // Both a parked slice and a previous opening page can start after the new mark.
+    if (
+      (retained ||
+        opensAtEnd ||
+        (unread && boundary.lastViewedAt < unread.lastViewedAt)) &&
+      state.up.status !== "end" &&
+      !(
+        localEdges.up?.fromCreateAt !== undefined &&
+        localEdges.up.fromCreateAt - 1 <= boundary.lastViewedAt
+      ) &&
+      (!state.replies.length ||
+        state.replies[0].createAt > boundary.lastViewedAt)
+    )
+      return { kind: "pending" as const };
+    const first = state.replies.find(
+      (row) =>
+        row.createAt > boundary.lastViewedAt && row.userId !== boundary.userId,
+    );
+    // Restored replies can be visible beyond the contiguous signed page.
+    if (
+      (hasRestoredBodies || openingAtUnread) &&
+      boundary.lastViewedAt < Number.MAX_SAFE_INTEGER &&
+      (!readForwardPage ||
+        (first && cursors.down && compareReplies(first, cursors.down) > 0))
+    )
+      return { kind: "pending" as const };
+    if (first) return { kind: "found" as const, postId: first.id };
+    return state.down.status === "end"
+      ? { kind: "none" as const }
+      : { kind: "pending" as const };
+  }
   return {
     channelId,
     rootId,
@@ -1432,38 +1470,7 @@ export function openThreadReplyWindow(
         storedReactions.set(root.id, BigInt(projected.reactionObservation));
       if (projected !== previous) publish({ ...state, root: projected });
     },
-    getUnreadPosition(boundary = unread) {
-      if (!boundary || lifetime.signal.aborted) return null;
-      // A parked slice can start after a mark moved back on another device.
-      if (
-        retained &&
-        state.up.status !== "end" &&
-        !(
-          localEdges.up?.fromCreateAt !== undefined &&
-          localEdges.up.fromCreateAt - 1 <= boundary.lastViewedAt
-        ) &&
-        (!state.replies.length ||
-          state.replies[0].createAt > boundary.lastViewedAt)
-      )
-        return { kind: "pending" as const };
-      const first = state.replies.find(
-        (row) =>
-          row.createAt > boundary.lastViewedAt &&
-          row.userId !== boundary.userId,
-      );
-      // Restored replies can be visible beyond the contiguous signed page.
-      if (
-        (hasRestoredBodies || openingAtUnread) &&
-        boundary.lastViewedAt < Number.MAX_SAFE_INTEGER &&
-        (!readForwardPage ||
-          (first && cursors.down && compareReplies(first, cursors.down) > 0))
-      )
-        return { kind: "pending" as const };
-      if (first) return { kind: "found" as const, postId: first.id };
-      return state.down.status === "end"
-        ? { kind: "none" as const }
-        : { kind: "pending" as const };
-    },
+    getUnreadPosition,
     subscribe(listener: () => void) {
       if (!lifetime.signal.aborted || observedUnavailable)
         listeners.add(listener);
@@ -1482,21 +1489,44 @@ export function openThreadReplyWindow(
         if (observeReplyPage === observer) observeReplyPage = undefined;
       };
     },
-    open(boundary?: ReadBoundary) {
+    open(
+      boundary?: ReadBoundary,
+      placement?: { pendingUnread: boolean; newUnread?: boolean },
+    ) {
       if (boundary && !validBoundary(boundary))
         throw new TypeError("Invalid Mattermost thread boundary.");
-      if (
-        !opened &&
+      const replace =
+        opened &&
         boundary &&
+        !focused &&
+        placement?.pendingUnread &&
+        boundary.lastViewedAt !== unread?.lastViewedAt &&
+        getUnreadPosition(boundary)?.kind === "pending";
+      const beforeRetained =
+        boundary &&
+        state.up.status !== "end" &&
+        (!state.replies.length ||
+          state.replies[0].createAt > boundary.lastViewedAt);
+      const startAtUnread =
+        !opened &&
+        !readReplies &&
         (opensAtEnd ||
           (retained &&
             !focused &&
-            state.up.status !== "end" &&
-            (!state.replies.length ||
-              state.replies[0].createAt > boundary.lastViewedAt))) &&
-        !readReplies &&
-        !lifetime.signal.aborted
-      ) {
+            ((placement?.pendingUnread && placement.newUnread) ||
+              beforeRetained)));
+      if (boundary && !lifetime.signal.aborted && (replace || startAtUnread)) {
+        if (replace) {
+          pageReads.abort();
+          pageReads = new AbortController();
+          opened = undefined;
+          for (const side of ["up", "down"] as const) {
+            delete requests[side];
+            delete failedReads[side];
+          }
+          pendingLocal.clear();
+          readReplies = readForwardPage = false;
+        }
         unread = { ...boundary };
         openingAtUnread = true;
         opensAtEnd = false;

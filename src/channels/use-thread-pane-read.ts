@@ -16,15 +16,11 @@ import type {
   ThreadReadWindow,
 } from "../mattermost/thread-read-coordination.ts";
 import type { openThreadFollowControl } from "./thread-follow-control.ts";
-import type {
-  ThreadInboxModel,
-  ThreadInboxRow,
-} from "./use-workspace-thread-inbox.ts";
+import type { ThreadOpeningMark as Mark } from "./thread-inbox.ts";
+import type { ThreadInboxModel } from "./use-workspace-thread-inbox.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
 type Following = ReturnType<typeof openThreadFollowControl>;
-
-type Mark = Pick<ThreadInboxRow, "unreadReplies" | "lastViewedAt">;
 
 export function useThreadActionState(
   reads: AccountThreadReads | undefined,
@@ -420,6 +416,7 @@ export function useThreadPaneRead(
         !visit?.getAutoReview() &&
         !denied,
     ),
+    openingMark: mark ?? undefined,
     readThrough: mark?.lastViewedAt,
     canAutoRead:
       actionState === "ready" &&
