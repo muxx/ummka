@@ -82,6 +82,7 @@ export function TeamIconEditor({
   const primary = useRef<HTMLButtonElement>(null);
   const remove = useRef<HTMLButtonElement>(null);
   const feedback = useRef<HTMLSpanElement>(null);
+  const startedWithoutFocus = useRef(false);
   const [working, setWorking] = useState<Action | "checking">();
   const [pending, setPending] = useState(() =>
     verifications.get(account.lifetime)?.get(teamId),
@@ -109,12 +110,17 @@ export function TeamIconEditor({
     const area = scrollArea.current;
     const hint = feedback.current;
     if (!area || !hint || !message || working) return;
-    const active = area.ownerDocument.activeElement;
+    const { activeElement, body } = area.ownerDocument;
+    const action =
+      startedWithoutFocus.current && activeElement === body
+        ? (primary.current ?? remove.current)
+        : activeElement;
+    startedWithoutFocus.current = false;
     if (
-      active instanceof HTMLButtonElement &&
-      (active === primary.current || active === remove.current)
+      action instanceof HTMLButtonElement &&
+      (action === primary.current || action === remove.current)
     )
-      revealInForm(area, hint, active);
+      revealInForm(area, hint, action);
   }, [message, scrollArea, working]);
 
   async function check(verification: Verification, signal: AbortSignal) {
@@ -167,6 +173,9 @@ export function TeamIconEditor({
   ) {
     if (disabled || currentAction.current) return;
     const focusDocument = (primary.current ?? remove.current)?.ownerDocument;
+    startedWithoutFocus.current = Boolean(
+      focusDocument && focusDocument.activeElement === focusDocument.body,
+    );
     const beganOnAction = Boolean(
       focusDocument?.activeElement &&
         (focusDocument.activeElement === primary.current ||

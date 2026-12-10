@@ -215,9 +215,9 @@ test.skipIf(!hasDocumentPicker)(
   },
 );
 
-test.skipIf(!hasDocumentPicker)(
-  "reveals the warning beside the focused Check in a short dialog",
-  async () => {
+test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
+  "reveals the warning beside Check after %s activation in a short dialog",
+  async (input) => {
     const icon = {
       lifetime: new AbortController().signal,
       imageSources: { peek: vi.fn(), acquire: vi.fn() },
@@ -241,10 +241,14 @@ test.skipIf(!hasDocumentPicker)(
       new DOMRect(0, 110 - fields.scrollTop, 60, 30);
     status.getBoundingClientRect = () =>
       new DOMRect(0, 172 - fields.scrollTop, 400, 19);
-    choose.focus({ preventScroll: true });
+    if (input === "keyboard") choose.focus({ preventScroll: true });
+    else if (document.activeElement instanceof HTMLElement)
+      document.activeElement.blur();
     fireEvent.click(choose);
     const check = await section.findByRole("button", { name: "Check" });
-    expect(document.activeElement).toBe(check);
+    expect(document.activeElement).toBe(
+      input === "keyboard" ? check : document.body,
+    );
     expect(check.getBoundingClientRect().top).toBeGreaterThanOrEqual(70);
     expect(status.getBoundingClientRect().bottom).toBeLessThanOrEqual(156);
   },
