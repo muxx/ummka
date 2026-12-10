@@ -25,7 +25,9 @@ function invalid() {
 }
 
 export async function readClientObject(
-  request: ApiResponse<void> | Promise<ApiResponse<void>>,
+  request:
+    | Pick<ApiResponse<unknown>, "raw">
+    | Promise<Pick<ApiResponse<unknown>, "raw">>,
 ) {
   const { raw } = await request;
   let data: unknown;

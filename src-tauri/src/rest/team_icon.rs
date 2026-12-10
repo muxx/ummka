@@ -89,18 +89,27 @@ impl RestConnection {
             return TeamIconWrite::TooLarge;
         }
         let selected = async {
-            let mut reader = source.open().await.ok()?;
+            let mut reader = source
+                .open()
+                .await
+                .map_err(|_| TeamIconWrite::Unavailable)?;
             let mut header = [0; 8];
-            reader.read_exact(&mut header).await.ok()?;
-            Some((reader, header))
+            match reader.read_exact(&mut header).await {
+                Ok(_) => Ok((reader, header)),
+                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                    Err(TeamIconWrite::UnsupportedImage)
+                }
+                Err(_) => Err(TeamIconWrite::Unavailable),
+            }
         };
-        let Some((reader, header)) = (tokio::select! {
+        let (reader, header) = match tokio::select! {
             biased;
             _ = cancel.cancelled() => return TeamIconWrite::Cancelled,
             _ = self.owner.cancelled() => return TeamIconWrite::Cancelled,
             selected = selected => selected,
-        }) else {
-            return TeamIconWrite::Unavailable;
+        } {
+            Ok(selected) => selected,
+            Err(outcome) => return outcome,
         };
         let Some((mime, name)) = image_format(&header) else {
             return TeamIconWrite::UnsupportedImage;
@@ -205,6 +214,13 @@ impl RestConnection {
                                 "api.team.set_team_icon.check_image_limits.app_error"
                                 | "api.team.set_team_icon.decode.app_error",
                             ) => TeamIconWrite::UnsupportedImage,
+                            Some(
+                                "api.team.set_team_icon.get_team.app_error"
+                                | "api.team.set_team_icon.parse.app_error"
+                                | "api.team.set_team_icon.no_file.app_error"
+                                | "api.team.set_team_icon.array.app_error"
+                                | "api.team.set_team_icon.open.app_error",
+                            ) => TeamIconWrite::Refused,
                             _ => TeamIconWrite::Unconfirmed,
                         }
                     }
@@ -283,12 +299,18 @@ mod tests {
                 br#"{"id":"api.team.set_team_icon.too_large.app_error","status_code":400}"#;
             let dimensions = br#"{"id":"api.team.set_team_icon.check_image_limits.app_error","status_code":400}"#;
             let decode = br#"{"id":"api.team.set_team_icon.decode.app_error","status_code":400}"#;
+            let missing_team =
+                br#"{"id":"api.team.set_team_icon.get_team.app_error","status_code":400}"#;
+            let malformed_form =
+                br#"{"id":"api.team.set_team_icon.parse.app_error","status_code":400}"#;
             let ambiguous = br#"{"id":"api.team.team_icon.update.app_error","status_code":400}"#;
             for (status, receipt) in [
                 ("200 OK", saved.as_slice()),
                 ("400 Bad Request", too_large.as_slice()),
                 ("400 Bad Request", dimensions.as_slice()),
                 ("400 Bad Request", decode.as_slice()),
+                ("400 Bad Request", missing_team.as_slice()),
+                ("400 Bad Request", malformed_form.as_slice()),
                 ("400 Bad Request", ambiguous.as_slice()),
                 ("200 OK", saved.as_slice()),
             ] {
@@ -389,6 +411,24 @@ mod tests {
             )
         };
         let cancel = CancellationToken::new();
+        for bytes in [b"".as_slice(), b"\x89PNG".as_slice()] {
+            let selected = SelectedDocument::from_pasted_image(
+                DocumentInfo {
+                    name: "truncated.png".into(),
+                    size: Some(bytes.len() as u64),
+                    mime_type: None,
+                },
+                bytes.to_vec(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                connection
+                    .upload_team_icon(&team_id, 4096, selected, &cancel)
+                    .await,
+                TeamIconWrite::UnsupportedImage,
+            );
+        }
         let size = image.len() as u64;
         let known = choose(Some(size)).await.unwrap();
         assert_eq!(
@@ -412,6 +452,8 @@ mod tests {
         for expected in [
             TeamIconWrite::UnsupportedImage,
             TeamIconWrite::UnsupportedImage,
+            TeamIconWrite::Refused,
+            TeamIconWrite::Refused,
             TeamIconWrite::Unconfirmed,
         ] {
             assert_eq!(

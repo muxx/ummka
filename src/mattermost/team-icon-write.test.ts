@@ -36,12 +36,18 @@ test("distinguishes a removed icon from an archived team and an invalid version"
     .mockResolvedValueOnce(Response.json({ ...team, delete_at: 1 }))
     .mockResolvedValueOnce(
       Response.json({ ...team, last_team_icon_update: "unexpected" }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ ...team, last_team_icon_update: null }),
     );
   await expect(readTeamIconVersion(teams, teamId, signal)).resolves.toBe(0);
   await expect(readTeamIconVersion(teams, teamId, signal)).resolves.toBe(
     1577934245000,
   );
   await expect(readTeamIconVersion(teams, teamId, signal)).resolves.toBeNull();
+  await expect(readTeamIconVersion(teams, teamId, signal)).rejects.toThrow(
+    TypeError,
+  );
   await expect(readTeamIconVersion(teams, teamId, signal)).rejects.toThrow(
     TypeError,
   );

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ResponseError, type TeamsApi } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "./account-directory-error.ts";
+import { readClientObject } from "./installation-profile.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
 
@@ -80,16 +81,19 @@ export async function readTeamIconVersion(
       await reply.raw.body?.cancel();
       throw new TypeError("Mattermost did not confirm the requested team.");
     }
-    const team = await reply.value();
+    const {
+      id,
+      delete_at: deleted,
+      last_team_icon_update: version = 0,
+    } = await readClientObject(reply);
     signal.throwIfAborted();
-    const version = team?.lastTeamIconUpdate ?? 0;
     if (
-      team?.id !== teamId ||
-      !isMattermostTime(team.deleteAt, 0) ||
+      id !== teamId ||
+      !isMattermostTime(deleted, 0) ||
       !isMattermostTime(version, 0)
     )
       throw new TypeError("Unexpected Mattermost team icon version.");
-    return team.deleteAt > 0 ? null : version;
+    return deleted > 0 ? null : version;
   } catch (error) {
     if (error instanceof ResponseError && error !== signal.reason)
       await releaseErrorBody(error);
