@@ -8,6 +8,12 @@ static void png_failure(png_structp png, png_const_charp message) {
     _exit(INVALID);
 }
 
+static void image_warning(png_structp png, png_const_charp message) {
+    // PNG §11.2.3 permits padding after the zlib stream inside the final IDAT.
+    // libpng 1.6 exposes warning text, with distinct diagnostics for excess rows and bad CRCs.
+    if (strcmp(message, "IDAT: Extra compressed data") != 0) png_failure(png, message);
+}
+
 // A PNG can describe its source color space with an ICC profile, an sRGB tag,
 // or a transfer function and primaries. Untagged server images use sRGB.
 static cmsHPROFILE png_profile(png_structp png, png_infop info, int gray) {
@@ -74,8 +80,8 @@ Image read_png(void) {
 
     // Header metadata may carry advisory profile warnings. IDAT integrity warnings
     // must reject the entire frame, even when the expected rows have been produced.
-    png_set_benign_errors(png, 0);
-    png_set_error_fn(png, NULL, png_failure, png_failure);
+    png_set_benign_errors(png, 1);
+    png_set_error_fn(png, NULL, png_failure, image_warning);
     if (depth == 16 && !keep_16) png_set_scale_16(png);
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     if (keep_16) png_set_swap(png); // LittleCMS reads host-endian 16-bit samples.
@@ -99,6 +105,7 @@ Image read_png(void) {
         for (unsigned y = 0; y < height; y++)
             png_read_row(png, pixels + (size_t)y * stride, NULL);
     png_read_end(png, NULL);
+    require_eof();
     if (transform) {
         unsigned char *converted = allocate(output_stride);
         for (unsigned y = 0; y < height; y++) {

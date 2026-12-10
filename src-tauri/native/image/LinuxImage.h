@@ -2,6 +2,7 @@
 #define UMMKA_LINUX_IMAGE_H
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <unistd.h>
 #include <lcms2.h>
 
@@ -35,6 +36,11 @@ static inline cmsHTRANSFORM to_srgb(cmsHPROFILE source,
     cmsCloseProfile(source);
     cmsCloseProfile(target);
     return transform;
+}
+
+static inline void require_eof(void) {
+    if (fgetc(stdin) != EOF) _exit(INVALID);
+    if (ferror(stdin)) _exit(STORAGE);
 }
 
 Image read_png(void);

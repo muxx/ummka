@@ -53,6 +53,9 @@ Image read_jpeg(void) {
         }
     }
     jpeg_finish_decompress(&jpeg);
+    // The stdio source may already have read past the JPEG end marker.
+    if (jpeg.src->bytes_in_buffer != 0) _exit(INVALID);
+    require_eof();
     jpeg_destroy_decompress(&jpeg);
     if (transform) cmsDeleteTransform(transform);
     free(row);

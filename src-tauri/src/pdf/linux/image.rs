@@ -115,6 +115,10 @@ mod tests {
             [5, 5, 5, 255, 6, 6, 6, 128, 6, 6, 6, 1, 10, 10, 10, 64]
         );
         assert_eq!(rgba(fixture!("p3-chrm.png"), 1, 1, [1, 1]), p3);
+        assert_eq!(
+            rgba(fixture!("padded-gray.png"), 1, 1, [1, 1]),
+            [188, 188, 188, 128]
+        );
         let jpeg_p3 = rgba(fixture!("p3.jpg"), 1, 1, [1, 1]);
         for (a, b) in jpeg_p3.iter().zip([215, 93, 52]) {
             assert!(a.abs_diff(b) <= 3);
@@ -127,6 +131,10 @@ mod tests {
             decode(fixture!("large.png"), 16, 16),
             Err(PdfError::RasterBounds)
         );
+        for valid in [png.as_slice(), jpeg.as_slice()] {
+            let trailing = [valid, &[0]].concat();
+            assert_eq!(decode(&trailing, 128, 128), Err(PdfError::Invalid));
+        }
         for broken in [
             &png[..png.len() / 2],
             &png[..png.len() - 6],
