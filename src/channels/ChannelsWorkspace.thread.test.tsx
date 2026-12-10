@@ -3950,6 +3950,9 @@ test.each([
   "public search",
   "search after joined denial",
   "reconnect after joined denial",
+  "joined read started before search denial",
+  "search denied after joined read",
+  "search started before joined denial",
 ] as const)(
   "the guest chooser applies a denial for a joined public channel from %s",
   async (deniedBy) => {
@@ -4008,7 +4011,10 @@ test.each([
     openChannels();
     await waitFor(() => expect(policies).toHaveBeenCalledTimes(reads + 1));
     const restoredBySearch = deniedBy === "search after joined denial";
-    if (deniedBy === "public search" || restoredBySearch) {
+    if (
+      deniedBy !== "joined policies" &&
+      deniedBy !== "reconnect after joined denial"
+    ) {
       const governedDesign = {
         id: design,
         kind: "O" as const,
@@ -4018,7 +4024,11 @@ test.each([
         deleteAt: 0,
         membershipGoverned: true,
       };
-      account.searchGuestInviteChannels.mockResolvedValueOnce([governedDesign]);
+      const eligibleDesign = { ...governedDesign, membershipGoverned: false };
+      const searchResult = deferred<(typeof governedDesign)[]>();
+      account.searchGuestInviteChannels.mockReturnValueOnce(
+        searchResult.promise,
+      );
       const search = picker.getByRole("searchbox", { name: "Find a channel" });
       fireEvent.change(search, { target: { value: "Design" } });
       await waitFor(() =>
@@ -4030,10 +4040,21 @@ test.each([
           expect.any(AbortSignal),
         ),
       );
-      if (restoredBySearch) await act(async () => pending.resolve(governed));
-      else {
-        await act(async () => pending.reject(new Error("network")));
-        await picker.findByText("Couldn’t load channels.");
+      if (deniedBy === "search denied after joined read") {
+        await act(async () => pending.resolve(eligible));
+        await act(async () => searchResult.resolve([governedDesign]));
+      } else if (deniedBy === "search started before joined denial") {
+        await act(async () => pending.resolve(governed));
+        await act(async () => searchResult.resolve([eligibleDesign]));
+      } else {
+        await act(async () => searchResult.resolve([governedDesign]));
+        if (restoredBySearch) await act(async () => pending.resolve(governed));
+        else if (deniedBy === "joined read started before search denial")
+          await act(async () => pending.resolve(eligible));
+        else {
+          await act(async () => pending.reject(new Error("network")));
+          await picker.findByText("Couldn’t load channels.");
+        }
       }
       fireEvent.change(search, { target: { value: "" } });
       expect(picker.queryByRole("checkbox", { name: "Design" })).toBeNull();
@@ -4041,9 +4062,7 @@ test.each([
         picker.getByRole<HTMLInputElement>("checkbox", { name: "General" })
           .checked,
       ).toBe(true);
-      account.searchGuestInviteChannels.mockResolvedValueOnce([
-        { ...governedDesign, membershipGoverned: false },
-      ]);
+      account.searchGuestInviteChannels.mockResolvedValueOnce([eligibleDesign]);
       fireEvent.change(search, { target: { value: "design" } });
       const restored = await picker.findByRole<HTMLInputElement>("checkbox", {
         name: "Design",
@@ -4052,7 +4071,10 @@ test.each([
       if (restoredBySearch) {
         fireEvent.click(restored);
         fireEvent.change(search, { target: { value: "" } });
-        expect(restored.checked).toBe(true);
+        expect(
+          picker.getByRole<HTMLInputElement>("checkbox", { name: "Design" })
+            .checked,
+        ).toBe(true);
       }
     } else {
       fireEvent.click(picker.getByRole("button", { name: "Back" }));
@@ -4067,10 +4089,14 @@ test.each([
       expect(invite.getAttribute("aria-disabled")).toBe("true");
       const reconnected = deniedBy === "reconnect after joined denial";
       if (reconnected) {
-        policies.mockResolvedValue(eligible);
+        const recovery = deferred<typeof eligible>();
+        policies
+          .mockReturnValueOnce(recovery.promise)
+          .mockResolvedValue(eligible);
         await act(async () => account.setOnline(false));
         await act(async () => account.setOnline(true));
         await waitFor(() => expect(policies).toHaveBeenCalledTimes(reads + 2));
+        await act(async () => recovery.resolve(eligible));
         await picker.findByText(
           "A selected channel is no longer available. Review your selection.",
         );

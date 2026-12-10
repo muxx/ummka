@@ -20,7 +20,9 @@ type PublicChannel = Awaited<
   ReturnType<Account["searchGuestInviteChannels"]>
 >[number];
 type Search = ReturnType<
-  typeof openDirectorySearch<PublicChannel & { searchRevision: number }>
+  typeof openDirectorySearch<
+    PublicChannel & { searchRevision: number; observedAt: number }
+  >
 >;
 const emptySearch = () => null;
 const noSearch = () => () => {};
@@ -44,18 +46,24 @@ export function useGuestInviteChannelCatalog({
   const cachedPolicies = useMemo(() => {
     let value: {
       byId: ReadonlyMap<string, boolean>;
-      revision: number;
+      startedAt: number;
+      observedAt: number;
     } | null = null;
     return {
       read: async () => value,
       async refresh(signal: AbortSignal) {
+        const startedAt = ++channelRevision.current;
         try {
           const next = await account.readGuestInviteChannelPolicies(
             teamId,
             signal,
           );
           signal.throwIfAborted();
-          value = { byId: next, revision: ++channelRevision.current };
+          value = {
+            byId: next,
+            startedAt,
+            observedAt: channelRevision.current,
+          };
         } catch (reason) {
           if (
             !signal.aborted &&
@@ -81,14 +89,19 @@ export function useGuestInviteChannelCatalog({
     const search = openDirectorySearch(
       {
         async searchChannelDirectory(id, query, signal) {
-          // A response from a search already in flight cannot undo a later denial.
+          // A request already in flight cannot undo a later denial.
           const searchRevision = ++channelRevision.current;
           const channels = await account.searchGuestInviteChannels(
             id,
             query,
             signal,
           );
-          return channels.map((channel) => ({ ...channel, searchRevision }));
+          const observedAt = channelRevision.current;
+          return channels.map((channel) => ({
+            ...channel,
+            searchRevision,
+            observedAt,
+          }));
         },
       },
       teamId,
