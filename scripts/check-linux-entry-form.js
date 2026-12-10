@@ -385,17 +385,15 @@ switch (ARGV[1]) {
     const name = "card-oriented.jpg";
     const command = (...args) =>
       Gio.Subprocess.new(args, Gio.SubprocessFlags.NONE).wait_check(null);
-    const successfulRequests = (log) => {
+    function logLines(log) {
       const file = Gio.File.new_for_path(`/gate/${log}.log`);
-      if (!file.query_exists(null)) return 0;
+      if (!file.query_exists(null)) return [];
       const [, body] = file.load_contents(null);
-      return new TextDecoder()
-        .decode(body)
-        .split("\n")
-        .filter((line) => /^2\d\d$/.test(line)).length;
-    };
-    const previous = successfulRequests("uploads");
-    const previews = successfulRequests("draft-previews");
+      return new TextDecoder().decode(body).split("\n").filter(Boolean);
+    }
+    const uploads = () =>
+      logLines("uploads").filter((line) => /^2\d\d$/.test(line)).length;
+    const previous = uploads();
     const clip = control(Atspi.Role.PUSH_BUTTON, "Attach a file");
     if (!clip.grab_focus()) throw new Error("Cannot focus the paperclip");
     key("Return");
@@ -499,13 +497,24 @@ switch (ARGV[1]) {
       );
     }
     gallery(1180, true);
+    const previousImages = logLines("draft-images").length;
+    const newImages = () => logLines("draft-images").slice(previousImages);
     GLib.file_set_contents("/gate/local-photo-visible", "");
+    waitFor(() => uploads() > previous, "Mattermost accepting the upload");
+    // Only the ready tile requests a remote thumbnail. Match the same file on reopening.
+    const uploadedThumbnail = () =>
+      newImages()
+        .map((line) =>
+          /^\/api\/v4\/files\/([a-z0-9]{26})\/thumbnail 200$/.exec(line),
+        )
+        .find(Boolean);
     waitFor(
-      () => successfulRequests("uploads") > previous,
-      "Mattermost accepting the upload",
+      uploadedThumbnail,
+      "the composer requesting the uploaded file thumbnail",
     );
+    const preview = `/api/v4/files/${uploadedThumbnail()[1]}/preview 200`;
     gallery(400, true);
-    if (successfulRequests("draft-previews") !== previews)
+    if (newImages().includes(preview))
       throw new Error("Open gallery switched to the uploaded preview");
     key("Escape");
     waitFor(
@@ -529,10 +538,7 @@ switch (ARGV[1]) {
     ).savev("/gate/draft-gallery-ready-400.png", "png", [], []);
     key("Return");
     gallery(400, false);
-    waitFor(
-      () => successfulRequests("draft-previews") > previews,
-      "the reopened server preview",
-    );
+    waitFor(() => newImages().includes(preview), "the reopened server preview");
     key("Escape");
     control(Atspi.Role.PUSH_BUTTON, `Remove ${name}`).do_action(0);
     break;
