@@ -1891,6 +1891,25 @@ test.each(["committed", "offline"] as const)(
   },
 );
 
+test.each([50, 180])(
+  "an empty unread range opens from SQLite only when the saved head covers sidebar activity at %i",
+  async (lastPostAt) => {
+    const native = account();
+    const saved = end({ ...old, createAt: 50 });
+    native.readChannelWindow.mockResolvedValue(saved);
+    const signed = deferred<{ kind: "applied" }>();
+    native.refreshChannelHistory.mockImplementation(() => signed.promise);
+    const visit = { userId: "me", lastViewedAt: 100, lastPostAt };
+    const view = open(native, { visit, online: true });
+    await waitFor(() =>
+      expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
+    );
+    expect(view.result.current.page).toEqual(lastPostAt === 50 ? saved : null);
+    await act(async () => signed.resolve({ kind: "applied" }));
+    await waitFor(() => expect(view.result.current.page).toEqual(saved));
+  },
+);
+
 function visitedWindows(
   combined: LocalChannelWindow,
   windows: { latest?: LocalChannelWindow; unread?: LocalChannelWindow | null },

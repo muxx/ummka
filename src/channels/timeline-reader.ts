@@ -86,7 +86,11 @@ export function confirmHistoryBodies(
   }
   return cutoff;
 }
-export type ChannelVisitBoundary = { userId: string; lastViewedAt: number };
+export type ChannelVisitBoundary = {
+  userId: string;
+  lastViewedAt: number;
+  lastPostAt?: number | null;
+};
 export function firstChannelUnread(
   page: LocalChannelWindow | null,
   boundary?: ChannelVisitBoundary | null,
@@ -1010,6 +1014,7 @@ export function createTimelineReader(
       } else {
         const size = { newer: channelPageSize / 2, older: channelPageSize / 2 };
         let waitingForUnread = false;
+        let savedLanding = false;
         await observeWorkspaceRead({
           online,
           signal,
@@ -1026,6 +1031,16 @@ export function createTimelineReader(
             const previous = state.page ?? undefined;
             waitingForUnread =
               !!boundary && (!unread || !!unread.unreadStartUnverified);
+            // A sidebar head at or before the visit cannot identify a newer unread post.
+            // If newer activity is possible, wait for the signed entry before showing an empty range.
+            savedLanding =
+              !!unread &&
+              !!boundary &&
+              !waitingForUnread &&
+              (!!firstChannelUnread(unread, boundary) ||
+                (boundary.lastPostAt != null &&
+                  boundary.lastPostAt <= boundary.lastViewedAt &&
+                  (unread.posts[0]?.createAt ?? 0) >= boundary.lastPostAt));
             if (unread)
               return readVisitedSpan(account, scope, unread, previous, signal);
             const latest = await readCommittedTimeline(
@@ -1051,7 +1066,7 @@ export function createTimelineReader(
               boundary &&
               status === "refreshing" &&
               !state.page &&
-              (waitingForUnread || !firstChannelUnread(value, boundary))
+              !savedLanding
             )
               value = null;
             if (

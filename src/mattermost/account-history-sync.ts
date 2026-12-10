@@ -509,9 +509,9 @@ export function accountHistorySync(
       return false;
     }
   }
+  // A catalog sweep refreshes heads; a signed live head only needs its unread continuation.
+  const work = new Map<string, number | undefined>();
   async function drain(signal: AbortSignal) {
-    // A catalog sweep refreshes heads; a signed live head only needs its unread continuation.
-    const work = new Map<string, number | undefined>();
     while (requested) {
       signal.throwIfAborted();
       requested = false;
@@ -705,31 +705,38 @@ export function accountHistorySync(
         }
       }
       const heads = new Set(checking ? state.channels.keys() : []);
-      for (const id of heads)
-        if (!work.has(id))
-          work.set(id, state.visits.get(id)?.unread ? Infinity : undefined);
+      for (const id of heads) {
+        const fill = work.get(id) !== undefined || state.visits.get(id)?.unread;
+        work.set(id, fill ? Infinity : undefined);
+      }
       await drainJournal(state, signal);
       async function yieldToJournal() {
         if (journalQueued) await drainJournal(state, signal);
       }
-      for (const [channelId, previousOldest] of work) {
-        work.delete(channelId);
+      for (const channelId of work.keys()) {
         await yieldToJournal();
         signal.throwIfAborted();
-        if (!state.channels.has(channelId)) continue;
+        if (!state.channels.has(channelId)) {
+          work.delete(channelId);
+          continue;
+        }
         const controller = new AbortController();
         activeChannel = { id: channelId, controller };
         try {
           const active = AbortSignal.any([signal, controller.signal]);
           if (heads.delete(channelId))
             await refreshChannel(channelId, state, active, yieldToJournal);
-          if (previousOldest === undefined) continue;
-          const next = await extendUnreadWindow(
-            channelId,
-            state,
-            previousOldest,
-            active,
-          );
+          const previousOldest = work.get(channelId);
+          const next =
+            previousOldest === undefined
+              ? undefined
+              : await extendUnreadWindow(
+                  channelId,
+                  state,
+                  previousOldest,
+                  active,
+                );
+          work.delete(channelId);
           if (next !== undefined) work.set(channelId, next);
         } catch (error) {
           signal.throwIfAborted();
@@ -745,6 +752,7 @@ export function accountHistorySync(
             if (team && (await owner.confirmAbsent(team, channelId, signal))) {
               signal.throwIfAborted();
               state.channels.delete(channelId);
+              work.delete(channelId);
               for (const [id, a] of state.threads)
                 if (a.channelId === channelId) state.threads.delete(id);
               owner.cancel((a) => a.channelId === channelId);

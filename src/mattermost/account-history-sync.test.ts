@@ -296,6 +296,42 @@ test("a signed live head keeps its unread fill through an older catalog response
   lifetime.abort();
 });
 
+test("a rate-limited live unread fill survives retry with stale read counters", async () => {
+  const { sync, owner, store, channelId, created, lifetime } = fixture(100);
+  const state = await owner.catalog();
+  state.visits.set(channelId, { at: 10, unread: false });
+  owner.catalog.mockResolvedValue(state);
+  const ordinary = owner.page.getMockImplementation();
+  if (!ordinary) throw Error("Missing fixture page");
+  let pages = 0;
+  store.unreadContinuation.mockImplementation(async () =>
+    pages < 2 ? { postId: "p".repeat(26), oldest: 100 } : null,
+  );
+  owner.page.mockImplementation(async (q, signal) => {
+    if (q.kind === "before" && ++pages === 1)
+      throw new ResponseError(
+        new Response(null, { status: 429, headers: { "Retry-After": "1" } }),
+      );
+    return ordinary(q, signal);
+  });
+  vi.useFakeTimers();
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.page).toHaveBeenCalled());
+    await sync.notice({
+      kind: "posts",
+      changes: [{ ...created("3"), rootId: null }],
+    });
+    await vi.waitFor(() => expect(pages).toBe(1));
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(pages).toBe(2));
+    expect(store.finish).toHaveBeenCalledOnce();
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
 test("a live head replacing a queued unread window starts from the new continuation", async () => {
   const { sync, owner, store, channelId, teamId, created, lifetime } =
     fixture(100);

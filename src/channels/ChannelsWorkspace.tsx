@@ -1438,7 +1438,15 @@ export function ChannelsWorkspace({
     sessionIssue,
     (!readingInbox ? position?.request : undefined) ?? restoration?.request,
     chosen ? channelHistoryAccess.get(chosen) : undefined,
-    previousVisit == null ? undefined : { userId, lastViewedAt: previousVisit },
+    previousVisit == null
+      ? undefined
+      : {
+          userId,
+          lastViewedAt: previousVisit,
+          lastPostAt: settings?.collapsedThreads
+            ? channel?.lastRootPostAt
+            : channel?.lastPostAt,
+        },
     channelVisible && !directoryDenied,
   );
   useLayoutEffect(() => {
