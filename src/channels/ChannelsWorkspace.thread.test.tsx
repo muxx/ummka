@@ -3982,6 +3982,8 @@ test.each([
   "removed",
   "reselected",
   "restored",
+  "focused",
+  "focus-moved",
 ] as const)(
   "the guest chooser keeps eligible selections after public search (%s)",
   async (publicResult) => {
@@ -4054,6 +4056,7 @@ test.each([
     );
     await picker.findByText("No matching channels.");
     fireEvent.click(picker.getByRole("button", { name: "Back" }));
+    await Promise.resolve();
     const address = picker.getByRole("searchbox", {
       name: "Guest email address",
     });
@@ -4127,12 +4130,41 @@ test.each([
         selected.focus();
         fireEvent.click(selected);
         expect(picker.queryByRole("checkbox", { name: "Support" })).toBeNull();
-        expect(document.activeElement).toBe(
-          picker.getByRole("heading", { name: "Channels for the guest" }),
+        await waitFor(() =>
+          expect(document.activeElement).toBe(
+            picker.getByRole("heading", { name: "Channels for the guest" }),
+          ),
+        );
+      }
+      const recheckInChooser =
+        publicResult === "focused" || publicResult === "focus-moved";
+      if (recheckInChooser) {
+        const selected = picker.getByRole("checkbox", { name: "Support" });
+        selected.focus();
+        expect(document.activeElement).toBe(selected);
+        const search = picker.getByRole("searchbox", {
+          name: "Find a channel",
+        });
+        if (publicResult === "focus-moved") {
+          search.focus();
+          expect(document.activeElement).toBe(search);
+        }
+        await act(async () => eligibility.resolve(false));
+        expect(picker.queryByRole("checkbox", { name: "Support" })).toBeNull();
+        await waitFor(() =>
+          expect(document.activeElement).toBe(
+            publicResult === "focused"
+              ? picker.getByRole("heading", { name: "Channels for the guest" })
+              : search,
+          ),
         );
       }
       fireEvent.click(picker.getByRole("button", { name: "Back" }));
-      if (publicResult !== "removed" && publicResult !== "restored") {
+      if (
+        publicResult !== "removed" &&
+        publicResult !== "restored" &&
+        !recheckInChooser
+      ) {
         expect(invite.getAttribute("aria-disabled")).toBe("true");
         fireEvent.click(invite);
         expect(account.inviteTeamGuests).not.toHaveBeenCalled();
@@ -4170,7 +4202,13 @@ test.each([
     await waitFor(() =>
       expect(account.inviteTeamGuests).toHaveBeenCalledExactlyOnceWith(
         team.id,
-        ["unavailable", "reselected", "removed"].includes(publicResult)
+        [
+          "unavailable",
+          "reselected",
+          "removed",
+          "focused",
+          "focus-moved",
+        ].includes(publicResult)
           ? [design]
           : [design, support],
         ["guest@example.test"],

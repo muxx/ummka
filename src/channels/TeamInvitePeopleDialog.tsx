@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
+import { useFocusOnRemoval } from "../controls/use-focus-on-removal.ts";
 import {
   DialogCloseButton,
   useDialogViewport,
@@ -181,6 +182,7 @@ export function TeamInvitePeopleDialog({
   const heading = useRef<HTMLHeadingElement>(null);
   const editChannels = useRef<HTMLButtonElement>(null);
   const channelsHeading = useRef<HTMLHeadingElement>(null);
+  const focusChooserOnRemoval = useFocusOnRemoval(channelsHeading);
   const tabs = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<"members" | "guests">(
     showMembers ? "members" : "guests",
@@ -697,17 +699,11 @@ export function TeamInvitePeopleDialog({
     return (
       <label key={channelId} className="recipient-picker__row">
         <input
+          ref={focusChooserOnRemoval}
           type="checkbox"
           checked={pickedGuestChannels.has(channelId)}
           onChange={(event) => {
             const checked = event.currentTarget.checked;
-            if (
-              !checked &&
-              source === "public" &&
-              event.currentTarget === document.activeElement &&
-              !publicMatches.some(({ id }) => id === channelId)
-            )
-              channelsHeading.current?.focus({ preventScroll: true });
             if (
               checked &&
               publicChannelChecks.get(channelId)?.status === "lost"
