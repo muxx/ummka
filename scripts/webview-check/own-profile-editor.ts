@@ -678,23 +678,22 @@ export async function checkAccountNotifications(
     if (section) click(section);
     return panel;
   };
+  const readySound = (panel: ReturnType<typeof within>, name: string) =>
+    waitFor(() => {
+      const button = panel.getByRole<HTMLButtonElement>("button", { name });
+      if (button.disabled || button.getAttribute("aria-disabled") === "true")
+        throw Error(`The notification form has not confirmed ${name}`);
+      return button;
+    });
   await checkCompactSettings(host, gear);
   await nativeInput(port, "account-notifications-start");
   const panel = await open();
-  click(await panel.findByRole("button", { name: "Sound Bing" }));
+  click(await readySound(panel, "Sound Bing"));
   click(await within(document.body).findByRole("option", { name: "Ripple" }));
   await panel.findByText("Saved “Sound”.");
   click(panel.getByRole("button", { name: "Close" }));
   const reopened = await open();
-  await waitFor(() => {
-    const sound = reopened.getByRole<HTMLButtonElement>("button", {
-      name: "Sound Ripple",
-    });
-    if (sound.disabled || sound.getAttribute("aria-disabled") === "true")
-      throw Error(
-        "The reopened notification form has not confirmed the saved sound",
-      );
-  });
+  await readySound(reopened, "Sound Ripple");
   click(reopened.getByRole("button", { name: "Close" }));
   if (document.activeElement !== gear || draft.value !== original)
     throw Error("Notification settings changed the draft or lost gear focus");
