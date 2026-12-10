@@ -44,6 +44,7 @@ export type ThreadWindowQuery = ChannelScope & {
 export type ThreadWindowEdge =
   | { kind: "end" | "restricted" }
   | { kind: "remote" | "local"; cursor: ThreadCursor }
+  | { kind: "pendingTail"; cursor: ThreadCursor | null }
   | { kind: "time"; fromCreateAt: number };
 export type LocalThreadWindow =
   | { kind: "missing" }
@@ -64,6 +65,7 @@ type Edge = { kind: "end" | "unknown" } | { kind: "more"; postId: string };
 export type LocalPost = Omit<Saved, "kind"> & {
   hasSavedEventReply?: true;
   channelMentionsObservation?: string;
+  threadSummaryObservation?: string;
   reactionObservation?: string;
   reminderObservation?: string;
   reminderUpdateAt?: number;

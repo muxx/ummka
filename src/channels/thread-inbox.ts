@@ -16,6 +16,22 @@ import type {
 import type { RemovedThreadRoot } from "./thread-reply-window.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
+type ReadPreview = { id: string; through: number; verifiedEnd?: true };
+
+export function hasThreadReadPreview(
+  previews: readonly ReadPreview[],
+  rootId: string,
+  lastReplyAt: number,
+) {
+  return previews.some(
+    (preview) =>
+      preview.id === rootId &&
+      (lastReplyAt > 0
+        ? preview.through >= lastReplyAt
+        : preview.verifiedEnd === true),
+  );
+}
+
 type Account = ReturnType<typeof accountFollowedThreads>;
 type PageRead = Account["readFollowedThreads"];
 type Reader = Pick<Account, "readFollowedThreadTotals"> & {
@@ -89,6 +105,23 @@ function sameRead(a: Read, b: Read) {
   );
 }
 
+function withMembership(row: Row, mark: Read | undefined): Row {
+  if (
+    !mark ||
+    mark === row ||
+    (sameRead(row, mark) &&
+      (mark.lastReplyAt === undefined || row.lastReplyAt === mark.lastReplyAt))
+  )
+    return row;
+  return {
+    ...row,
+    lastReplyAt: mark.lastReplyAt ?? row.lastReplyAt,
+    lastViewedAt: mark.lastViewedAt,
+    unreadReplies: mark.unreadReplies,
+    unreadMentions: mark.unreadMentions,
+  };
+}
+
 function withKnownFileNames(post: Root, prior?: Root | null): Root {
   const files = post.attachments;
   if (
@@ -156,7 +189,11 @@ export function openThreadInbox(
   let showing = false;
   let selectedId: string | null = null;
   let retainedRead: { id: string; mark?: Read } | null = null;
-  let previewReads: readonly { id: string; through: number }[] = [];
+  let previewReads: readonly ReadPreview[] = [];
+  // Absolute team counts also include threads outside the loaded list.
+  const pendingCoverage = new Set<{ id: string; through: number }>();
+  const confirmedCoverage = new Map<string, number>();
+  let totalsNeedRecheck = false;
   const observedDuringPreview = new Map<string, Read>();
   let previewUnread: ReadonlySet<string> = new Set();
   let counts: Counts = { status: "idle", value: null };
@@ -182,6 +219,37 @@ export function openThreadInbox(
     unread: new Map<string, number>(),
   };
   let pageReadOrder = 0;
+  let totalsOrder = 0;
+  const memberships = new Map<
+    string,
+    { order: number; mark: Read; initiallyUnread: boolean }
+  >();
+
+  function observeMembership(mark: Read, order: number) {
+    const prior = memberships.get(mark.id);
+    if (closed) return;
+    if (prior && order < prior.order) return prior.mark;
+    const covered = confirmedCoverage.get(mark.id);
+    if (
+      covered !== undefined &&
+      mark.unreadReplies > 0 &&
+      (mark.lastViewedAt < covered || (mark.lastReplyAt ?? 0) > covered)
+    )
+      confirmedCoverage.delete(mark.id);
+    memberships.set(mark.id, {
+      order,
+      mark,
+      initiallyUnread:
+        prior && prior.order > totalsOrder
+          ? prior.initiallyUnread
+          : mark.unreadReplies > 0,
+    });
+    return mark;
+  }
+  function currentMembership(id: string) {
+    const saved = memberships.get(id);
+    return saved && saved.order >= totalsOrder ? saved.mark : undefined;
+  }
   const deniedRoots = new Set<string>();
   const removedRoots = new Map<
     string,
@@ -206,7 +274,62 @@ export function openThreadInbox(
     { request: Promise<void>; cancel: () => void }
   >();
   const listeners = new Set<() => void>();
-  const noUnreads = () => counts.value?.totalUnreadThreads === 0;
+  const noUnreads = () =>
+    counts.value?.totalUnreadThreads === 0 &&
+    projectedTotals().value?.totalUnreadThreads === 0;
+  function projectedTotals(): Counts {
+    if (!counts.value) return counts;
+    const boundaries = new Map(confirmedCoverage);
+    for (const { id, through } of pendingCoverage)
+      boundaries.set(id, Math.max(through, boundaries.get(id) ?? -1));
+    let read = 0;
+    for (const [id, covered] of boundaries) {
+      const membership = memberships.get(id);
+      const signed = currentMembership(id);
+      const newer =
+        (signed &&
+          signed.unreadReplies > 0 &&
+          (signed.lastReplyAt ?? 0) > covered) ||
+        tabs.some((filter) =>
+          pages[filter].rows?.some(
+            (row) =>
+              row.id === id &&
+              row.unreadReplies > 0 &&
+              row.lastReplyAt > covered,
+          ),
+        );
+      if (
+        !newer &&
+        (!membership ||
+          membership.order <= totalsOrder ||
+          membership.initiallyUnread)
+      )
+        read++;
+    }
+    let visibleUnread = 0;
+    let gainedUnread = 0;
+    // A team total may already include our write. Distinct signed unread
+    // memberships still contribute even when the previous baseline was zero.
+    for (const [id, { order, mark, initiallyUnread }] of memberships) {
+      if (order <= totalsOrder || mark.unreadReplies === 0) continue;
+      const covered = boundaries.get(id);
+      if (covered === undefined || (mark.lastReplyAt ?? 0) > covered) {
+        visibleUnread++;
+        if (!initiallyUnread) gainedUnread++;
+      }
+    }
+    if (!boundaries.size && !gainedUnread) return counts;
+    return {
+      ...counts,
+      value: {
+        ...counts.value,
+        totalUnreadThreads: Math.max(
+          visibleUnread,
+          counts.value.totalUnreadThreads + gainedUnread - read,
+        ),
+      },
+    };
+  }
   const snapshot = () => ({
     tab,
     awaitingEarlier: requestedEarlier.has(tab),
@@ -220,7 +343,7 @@ export function openThreadInbox(
             status: "ready" as const,
           }
         : pages[tab],
-    totals: counts,
+    totals: projectedTotals(),
     closed,
   });
   let current = snapshot();
@@ -237,6 +360,10 @@ export function openThreadInbox(
       delete positions[filter];
     }
     counts = { status, value: null };
+    pendingCoverage.clear();
+    confirmedCoverage.clear();
+    memberships.clear();
+    totalsNeedRecheck = false;
     refreshNeeded.clear();
     requestedEarlier.clear();
     retainedRead = null;
@@ -264,9 +391,21 @@ export function openThreadInbox(
         continue;
       }
       const root = roots.get(row.id);
-      if (!root || root.post === row.post) continue;
+      const retained =
+        filter === "unread" && retainedRead?.id === row.id
+          ? retainedRead.mark
+          : undefined;
+      const signed = withMembership(
+        row,
+        memberships.get(row.id)?.mark ?? retained,
+      );
+      const next =
+        root && root.post !== signed.post
+          ? { ...signed, post: root.post }
+          : signed;
+      if (next === row) continue;
       if (current === rows) current = rows.slice();
-      current[index] = { ...row, post: root.post };
+      current[index] = next;
     }
     const missing = [...removedRoots.values()].flatMap((removed) => {
       const index = removed?.positions[filter];
@@ -545,6 +684,8 @@ export function openThreadInbox(
     if (selectedId) referenced.add(selectedId);
     for (const filter of tabs)
       for (const { id } of pages[filter].rows ?? []) referenced.add(id);
+    for (const id of memberships.keys())
+      if (!referenced.has(id)) memberships.delete(id);
     for (const id of roots.keys()) {
       if (referenced.has(id)) continue;
       roots.delete(id);
@@ -634,9 +775,19 @@ export function openThreadInbox(
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
       return () => {
+        // An absolute total fetched during a write may already include that read.
+        // Reconcile it after the pending receipts settle.
+        if (pendingCoverage.size) {
+          totalsNeedRecheck = true;
+          counts = { ...counts, status: counts.value ? "ready" : "loading" };
+          return;
+        }
+        totalsNeedRecheck = false;
         const gainedUnread =
           counts.value?.totalUnreadThreads === 0 &&
           value.totalUnreadThreads > 0;
+        confirmedCoverage.clear();
+        totalsOrder = ++pageReadOrder;
         counts = { status: "ready", value };
         const unread = pages.unread;
         if (
@@ -716,6 +867,7 @@ export function openThreadInbox(
               // Subscribe before the account FIFO releases the checked preview page.
               for (const row of rows) {
                 observed.set(row.id, row);
+                observeMembership(row, order);
                 acceptPreview(row, order, refreshing);
               }
               syncHistorySubscriptions();
@@ -743,11 +895,14 @@ export function openThreadInbox(
         return () => {
           const previous = pages[filter].rows ?? [];
           const ids = new Set(previous.map((row) => row.id));
-          for (const { id } of previewReads) {
-            const row = observed.get(id);
-            if (row) observedDuringPreview.set(id, row);
-          }
-          const items = [...observed.values()];
+          // A point read can settle between receiving the page and publishing
+          // its rows. Pagination above always uses the original server page.
+          const items = Array.from(observed.values(), (row) =>
+            withMembership(row, memberships.get(row.id)?.mark),
+          );
+          for (const row of items)
+            if (previewReads.some(({ id }) => id === row.id))
+              observedDuringPreview.set(row.id, row);
           const rows = before
             ? previous.concat(items.filter((row) => !ids.has(row.id)))
             : items;
@@ -767,7 +922,7 @@ export function openThreadInbox(
                   index,
                   0,
                   retainedRead?.mark
-                    ? { ...selected, ...retainedRead.mark }
+                    ? withMembership(selected, retainedRead.mark)
                     : selected,
                 );
                 retainedRead ??= { id };
@@ -835,7 +990,12 @@ export function openThreadInbox(
     publish();
     return showing ? show(tab) : refreshTotals();
   }
-  function confirmRead(mark: Read, verifiedThrough?: number) {
+  function confirmRead(
+    mark: Read,
+    verifiedThrough?: number,
+    owner?: ReadPreview | null,
+    atDispatch?: Read,
+  ) {
     const lastReply = Math.max(
       ...tabs.map(
         (filter) =>
@@ -846,13 +1006,43 @@ export function openThreadInbox(
     const fullyRead =
       mark.unreadReplies === 0 && mark.lastViewedAt >= lastReply;
     const concurrent = observedDuringPreview.get(mark.id);
+    const signed = memberships.get(mark.id)?.mark;
+    const bothRead =
+      fullyRead &&
+      concurrent?.unreadReplies === 0 &&
+      concurrent.lastViewedAt >=
+        Math.max(lastReply, concurrent.lastReplyAt ?? 0);
     // A remote manual unread can move the mark backwards without a new reply.
     if (
       verifiedThrough !== undefined &&
-      concurrent &&
-      !sameRead(concurrent, mark)
+      ((concurrent &&
+        !bothRead &&
+        !sameRead(concurrent, mark) &&
+        (!atDispatch || !sameRead(concurrent, atDispatch))) ||
+        (signed?.lastReplyAt !== undefined &&
+          signed.lastReplyAt > verifiedThrough &&
+          signed.lastReplyAt > (mark.lastReplyAt ?? mark.lastViewedAt)))
     )
       return refreshReadState();
+    if (bothRead && concurrent.lastViewedAt > mark.lastViewedAt)
+      mark = concurrent;
+    let covered = confirmedCoverage.has(mark.id);
+    for (const entry of pendingCoverage) {
+      if (
+        entry.id !== mark.id ||
+        (owner !== undefined && owner !== entry) ||
+        (fullyRead && entry.through > mark.lastViewedAt)
+      )
+        continue;
+      covered = true;
+      pendingCoverage.delete(entry);
+    }
+    if (fullyRead && covered) confirmedCoverage.set(mark.id, mark.lastViewedAt);
+    else confirmedCoverage.delete(mark.id);
+    // A later queued write starts from this accepted receipt. Observations
+    // of the preceding write have already been reconciled above.
+    observedDuringPreview.delete(mark.id);
+    observeMembership(mark, ++pageReadOrder);
     return afterConfirmation((row, filter) => {
       if (row.id !== mark.id) return row;
       if (
@@ -871,8 +1061,16 @@ export function openThreadInbox(
           retainedRead = { id: mark.id, mark };
         } else if (retainedRead?.id === mark.id) retainedRead = null;
       }
-      return { ...row, ...mark };
+      return withMembership(row, mark);
     });
+  }
+  function observeRead(mark: Read) {
+    const changed = tabs.some((filter) =>
+      pages[filter].rows?.some(
+        (row) => row.id === mark.id && !sameRead(row, mark),
+      ),
+    );
+    if (changed) void confirmRead(mark);
   }
   function refreshReadState(delivery?: AbortSignal) {
     if (closed || delivery?.aborted) return Promise.resolve();
@@ -908,22 +1106,70 @@ export function openThreadInbox(
     );
   }
   return {
-    previewReadRow(id: string, through: number) {
-      if (closed) return;
-      const preview = { id, through };
+    latestMembership: (id: string) => memberships.get(id)?.mark,
+    currentMembership,
+    hasCurrentMembership(row: Row) {
+      const current = currentMembership(row.id);
+      return Boolean(current && sameRead(current, row));
+    },
+    beginMembershipRead() {
+      const order = ++pageReadOrder;
+      return (mark: Read, reconcile = false) => {
+        const winner = observeMembership(mark, order);
+        if (winner === mark) {
+          if (reconcile) observeRead(mark);
+          if (previewReads.some(({ id }) => id === mark.id))
+            observedDuringPreview.set(mark.id, mark);
+          updatePageRoots();
+          publish();
+        }
+        return winner;
+      };
+    },
+    previewReadRow(id: string, through: number, unreadAtVerifiedEnd = false) {
+      const membership = currentMembership(id);
+      if (closed || !membership) return;
+      const row =
+        pages[tab].rows?.find((row) => row.id === id) ??
+        pages[tab === "unread" ? "followed" : "unread"].rows?.find(
+          (row) => row.id === id,
+        );
+      // A point read can already know about a reply beyond both the open
+      // window and the listed row. Only a covering preview can clear its dot.
+      if ((membership.lastReplyAt ?? 0) > through) return;
+      const preview: ReadPreview = {
+        id,
+        through,
+        ...(unreadAtVerifiedEnd && { verifiedEnd: true }),
+      };
+      if (
+        membership.unreadReplies > 0 &&
+        (row ? row.lastReplyAt <= through : unreadAtVerifiedEnd)
+      )
+        pendingCoverage.add(preview);
       previewReads = [...previewReads, preview];
       publish();
-      return () => {
+      return (mark?: Read, verifiedThrough?: number) => {
         if (!previewReads.includes(preview)) return;
+        if (mark) void confirmRead(mark, verifiedThrough, preview, membership);
         previewReads = previewReads.filter(
           (candidate) => candidate !== preview,
         );
+        pendingCoverage.delete(preview);
         if (!previewReads.some((entry) => entry.id === id)) {
           observedDuringPreview.delete(id);
           if (retainedRead?.id === id && !retainedRead.mark)
             clearRetainedRead();
         }
-        if (!closed) publish();
+        if (!closed) {
+          publish();
+          if (
+            totalsNeedRecheck &&
+            !pending.has("totals") &&
+            !pendingCoverage.size
+          )
+            void refreshTotals();
+        }
       };
     },
     previewUnreadRow(id: string) {
@@ -948,7 +1194,9 @@ export function openThreadInbox(
           if (
             !closed &&
             !signal.aborted &&
-            (pending.has("totals") || (showing && pending.has(tab)))
+            (pending.has("totals") ||
+              (totalsNeedRecheck && pendingCoverage.size > 0) ||
+              (showing && pending.has(tab)))
           )
             return;
           listeners.delete(afterPublish);
@@ -957,6 +1205,7 @@ export function openThreadInbox(
             !closed &&
               !signal.aborted &&
               counts.status === "ready" &&
+              !totalsNeedRecheck &&
               (!showing || current.page.status === "ready"),
           );
         }
@@ -1094,14 +1343,7 @@ export function openThreadInbox(
     refreshTotals,
     refreshReadState,
     confirmRead,
-    observeRead(mark: Read) {
-      const changed = tabs.some((filter) =>
-        pages[filter].rows?.some(
-          (row) => row.id === mark.id && !sameRead(row, mark),
-        ),
-      );
-      if (changed) void confirmRead(mark);
-    },
+    observeRead,
     observeMissingMembership(id: string) {
       if (
         tabs.some((filter) => pages[filter].rows?.some((row) => row.id === id))

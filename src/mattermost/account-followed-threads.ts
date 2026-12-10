@@ -52,12 +52,14 @@ function threadReadState(row: UserThread) {
     !row ||
     !isMattermostId(row.id) ||
     !isMattermostTime(row.lastViewedAt, 0) ||
+    (row.lastReplyAt !== undefined && !isMattermostTime(row.lastReplyAt, 0)) ||
     !isMattermostTime(row.unreadReplies, 0) ||
     !isMattermostTime(row.unreadMentions, 0)
   )
     throw new TypeError("Invalid Mattermost thread read state.");
   return {
     id: row.id,
+    ...(row.lastReplyAt !== undefined && { lastReplyAt: row.lastReplyAt }),
     lastViewedAt: row.lastViewedAt,
     unreadReplies: row.unreadReplies,
     unreadMentions: row.unreadMentions,
@@ -246,10 +248,18 @@ export function accountFollowedThreads(
       readAt?: number | (() => number | undefined),
       signal?: AbortSignal,
       onNativeSend?: () => void,
+      checkBeforeRead?: (
+        signal: AbortSignal,
+      ) => Promise<ReturnType<typeof threadReadState> | undefined>,
     ) {
       return write(
         threadId,
         async (options) => {
+          if (checkBeforeRead && options.signal) {
+            const observed = await checkBeforeRead(options.signal);
+            options.signal.throwIfAborted();
+            if (observed) return observed;
+          }
           const timestamp =
             (typeof readAt === "function" ? readAt() : readAt) ?? Date.now();
           if (!isMattermostId(threadId) || !isMattermostTime(timestamp, 1))

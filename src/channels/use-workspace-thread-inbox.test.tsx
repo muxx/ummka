@@ -185,8 +185,110 @@ test.each(["request", "list"])(
   },
 );
 
+test.each(["root", "channel"] as const)(
+  "revoking the %s retires a staged selection and permits a later reopening",
+  async (denied) => {
+    const b = {
+      ...row,
+      id: "b".repeat(26),
+      post: { ...root, id: "b".repeat(26), channelId: "d".repeat(26) },
+    };
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const account = {
+      publishFollowedThreads,
+      readFollowedThreads: async () => ({ items: [row, b], nextBefore: null }),
+      readFollowedThreadTotals: async () => ({
+        total: 2,
+        totalUnreadThreads: 2,
+        totalUnreadMentions: 0,
+        totalUnreadUrgentMentions: 0,
+      }),
+      subscribeToChannelHistory: () => () => {},
+      async readThreadWindow() {
+        await held;
+        return {
+          kind: "ready",
+          root: b.post,
+          replies: [],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      },
+    } as unknown as WorkspaceConnection;
+    const inspect = vi
+      .mocked(inspectPostTarget)
+      .mockImplementationOnce(async () => ({
+        kind: "ready",
+        teamId: team,
+        channelId: root.channelId,
+        postId: root.id,
+        rootId: null,
+        post: root,
+      }));
+    const issue = vi.fn();
+    const { result } = renderHook(() =>
+      useWorkspaceThreadInbox(account, team, true, true, issue),
+    );
+    act(() => result.current.show());
+    await waitFor(() =>
+      expect(result.current.state?.page.status).toBe("ready"),
+    );
+    await act(async () => {
+      await result.current.choose(row);
+    });
+    const present = vi.fn();
+    act(() => {
+      void result.current.choose(b, undefined, present);
+    });
+    act(() => {
+      if (denied === "root") result.current.model?.revokeRoot(b.id);
+      else result.current.invalidateChannel(b.post.channelId);
+    });
+    await act(async () => release());
+    expect(result.current.selection?.id).toBe(root.id);
+    expect(present).not.toHaveBeenCalled();
+    expect(
+      inspect.mock.calls.filter(([, a]) => a.kind === "post" && a.id === b.id),
+    ).toHaveLength(0);
+    await act(async () => {
+      await result.current.model?.refreshReadState();
+    });
+    expect(result.current.model?.isRootUnavailable(b.id)).toBe(false);
+    inspect.mockResolvedValueOnce({
+      kind: "ready",
+      teamId: team,
+      channelId: b.post.channelId,
+      postId: b.id,
+      rootId: null,
+      post: b.post,
+    });
+    await act(async () => {
+      await result.current.choose(b, undefined, present);
+    });
+    expect(result.current.selection?.id).toBe(b.id);
+    expect(present).toHaveBeenCalledOnce();
+  },
+);
+
 test("returning to the section reopens the selected reading and retires it on refusal", async () => {
+  let releaseWindow!: () => void;
+  const held = new Promise<void>((resolve) => {
+    releaseWindow = resolve;
+  });
   const account = {
+    async readThreadWindow() {
+      await held;
+      return {
+        kind: "ready",
+        root,
+        replies: [],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      };
+    },
     publishFollowedThreads,
     readFollowedThreads: async () => ({ items: [row], nextBefore: null }),
     readFollowedThreadTotals: async () => ({
@@ -239,7 +341,12 @@ test("returning to the section reopens the selected reading and retires it on re
   act(() => result.current.close());
   expect(old?.aborted).toBe(true);
   expect(result.current.selection).toBeNull();
-  act(() => expect(result.current.show()).toBe(true));
+  const present = vi.fn();
+  act(() => expect(result.current.show(present)).toBe(true));
+  expect(result.current.visible).toBe(false);
+  expect(present).not.toHaveBeenCalled();
+  await act(async () => releaseWindow());
+  expect(present).toHaveBeenCalledOnce();
   expect(result.current.selectedId).toBe(root.id);
   expect(result.current.selection?.parked).toMatchObject({
     place,

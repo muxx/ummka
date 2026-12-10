@@ -430,3 +430,62 @@ test("a second tail refresh during the SQLite read can revisit the same signed c
     ["down", cursor(100)],
   ]);
 });
+
+test.each([true, false])(
+  "a pending tail gets one fresh check after a stale shared page (advances: %s)",
+  async (advances) => {
+    const fetch = vi.fn(async () => ({ kind: "page" as const, next: null }));
+    const worker = accountThreadHistorySync(
+      new AbortController().signal,
+      async () => ({
+        kind: "ready",
+        root: row(0),
+        replies: [],
+        up: { kind: "end" },
+        down:
+          advances && fetch.mock.calls.length === 2
+            ? { kind: "end" }
+            : { kind: "pendingTail", cursor: null },
+      }),
+      fetch,
+    );
+    const completed = worker.ensure(address);
+    if (advances) await completed;
+    else await expect(completed).rejects.toThrow("did not advance");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  },
+);
+
+test.each([true, false])(
+  "a local continuation at the oldest saved reply still checks the pending far edge (advances: %s)",
+  async (advances) => {
+    const fetch = vi.fn(async () => ({ kind: "page" as const, next: null }));
+    const worker = accountThreadHistorySync(
+      new AbortController().signal,
+      async ({ position }) => {
+        const latest = position.kind === "latest";
+        return {
+          kind: "ready",
+          root: row(0),
+          replies: [row(latest ? 3 : 1)],
+          up: latest ? { kind: "local", cursor: cursor(3) } : { kind: "end" },
+          down: !latest
+            ? { kind: "local", cursor: cursor(1) }
+            : advances && fetch.mock.calls.length === 2
+              ? { kind: "end" }
+              : { kind: "pendingTail", cursor: cursor(3) },
+        };
+      },
+      fetch,
+    );
+    const completed = worker.ensure(address);
+    if (advances) await completed;
+    else await expect(completed).rejects.toThrow("did not advance");
+    expect(fetch.mock.calls).toEqual(
+      Array(2).fill([
+        expect.objectContaining({ direction: "down", cursor: cursor(3) }),
+        expect.any(AbortSignal),
+      ]),
+    );
+  },
+);

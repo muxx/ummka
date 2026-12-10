@@ -725,9 +725,22 @@ export function accountHistorySync(
           }
         }
       }
-      const heads = new Set(checking ? state.channels.keys() : []);
+      // Preserve catalog order within each group. Live receipts are drained
+      // before both, and unread continuations still rotate one page at a time.
+      const heads = new Set(
+        checking
+          ? [...state.channels.keys()].sort(
+              (a, b) =>
+                Number(Boolean(state.visits.get(b)?.unread)) -
+                Number(Boolean(state.visits.get(a)?.unread)),
+            )
+          : [],
+      );
       for (const id of heads) {
         const fill = work.get(id) !== undefined || state.visits.get(id)?.unread;
+        // Reinsert every head in current catalog priority. A retained fill
+        // still needs its page even if another device has since read the room.
+        work.delete(id);
         work.set(id, fill ? null : undefined);
       }
       await drainJournal(state, signal);

@@ -50,6 +50,7 @@ export async function checkAccountThreadReadState(
   assert.deepEqual(state, {
     id: subject.scope.threadId,
     lastViewedAt: first.createAt,
+    lastReplyAt: latest.createAt,
     unreadReplies: 1,
     unreadMentions: 2,
   });

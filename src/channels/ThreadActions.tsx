@@ -5,6 +5,7 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { guardButtonActivation } from "../controls/button-activation.ts";
@@ -26,12 +27,14 @@ import {
   SidebarActionMenu,
   SidebarMenuItem,
 } from "./SidebarActionMenu.tsx";
+import { hasThreadReadPreview } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import { useThreadActionState } from "./use-thread-pane-read.ts";
 import type { ThreadInboxModel } from "./use-workspace-thread-inbox.ts";
 import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 import { workspaceFailure } from "./workspace-data.ts";
 
+const noSubscription = () => () => {};
 const inaccessiblePage = Symbol("Inaccessible thread page");
 
 export type ThreadReadCommands = {
@@ -87,7 +90,20 @@ export function ThreadActions({
     root.rootId === null &&
     canUsePublishedPostActions(root, scope.userId);
   const [menu, setMenu] = useState(false);
-  const markAction = model ? action : undefined;
+  const previewRead = useSyncExternalStore(
+    model?.subscribe ?? noSubscription,
+    () => {
+      const snapshot = model?.getSnapshot();
+      if (!snapshot?.previewReads.length || action !== "read") return false;
+      const listed = snapshot.page.rows?.find((row) => row.id === rootId);
+      return hasThreadReadPreview(
+        snapshot.previewReads,
+        rootId,
+        Math.max(lastReplyAt ?? 0, listed?.lastReplyAt ?? 0),
+      );
+    },
+  );
+  const markAction = previewRead ? "unread" : model ? action : undefined;
   const [working, setWorking] = useState(false);
   const state = useThreadActionState(reads, rootId);
   const needsCheck = state === "check";

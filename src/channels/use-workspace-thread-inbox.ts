@@ -11,6 +11,10 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import { readEventChannelHistory } from "./open-channel-events.ts";
 import {
+  readSavedThread,
+  type ThreadOpeningResult,
+} from "./read-saved-thread.ts";
+import {
   openThreadInbox,
   type ThreadInboxPlace,
   type ThreadVisitPlace,
@@ -29,6 +33,7 @@ type Selection = {
   post?: LocalPost | null;
   opening?: boolean;
   localReady?: boolean;
+  localOpening?: ThreadOpeningResult;
   confirmedRoot?: LocalPost;
   parked?: ThreadVisitPlace;
   refreshing?: boolean;
@@ -88,6 +93,15 @@ export function useWorkspaceThreadInbox(
   const reopeningRow = useRef<ThreadInboxRow>(null);
   const [slowRoot, setSlowRoot] = useState<string>();
   const opening = useRef<Opening>(null);
+  const preparing = useRef<Opening>(null);
+  const cancelOpening = useCallback((id?: string) => {
+    for (const owner of [preparing, opening]) {
+      if (owner.current && (id === undefined || owner.current.id === id)) {
+        owner.current.controller.abort();
+        owner.current = null;
+      }
+    }
+  }, []);
   const parkCurrent = useRef<{ id: string; capture: () => void }>(null);
   const registerWindow = useCallback((id: string, capture: () => void) => {
     const registration = { id, capture };
@@ -131,14 +145,19 @@ export function useWorkspaceThreadInbox(
       teamId,
       connection.subscribeToChannelHistory,
     );
+    const stop = next.subscribe(() => {
+      const request = preparing.current;
+      if (request && next.isRootUnavailable(request.id))
+        cancelOpening(request.id);
+    });
     setScope({ connection, teamId, collapsedThreads, model: next });
     return () => {
-      opening.current?.controller.abort();
-      opening.current = null;
+      stop();
+      cancelOpening();
       parkCurrent.current = null;
       next.close();
     };
-  }, [connection, teamId, collapsedThreads]);
+  }, [connection, teamId, collapsedThreads, cancelOpening]);
   const windows =
     scope?.connection === connection &&
     scope.teamId === teamId &&
@@ -157,16 +176,16 @@ export function useWorkspaceThreadInbox(
     inbox?.isRootUnavailable(selection.id);
   const reopeningId = reopeningRow.current?.id;
   const reopeningDenied = reopeningId && inbox?.isRootUnavailable(reopeningId);
-  const discardSelection = useCallback((id?: string) => {
-    if (id === undefined || reopeningRow.current?.id === id)
-      reopeningRow.current = null;
-    if (opening.current && (id === undefined || opening.current.id === id)) {
-      opening.current.controller.abort();
-      opening.current = null;
-    }
-    if (id === undefined || parkCurrent.current?.id === id)
-      parkCurrent.current = null;
-  }, []);
+  const discardSelection = useCallback(
+    (id?: string) => {
+      if (id === undefined || reopeningRow.current?.id === id)
+        reopeningRow.current = null;
+      cancelOpening(id);
+      if (id === undefined || parkCurrent.current?.id === id)
+        parkCurrent.current = null;
+    },
+    [cancelOpening],
+  );
   const hideRoot = useCallback(
     (id: string, issue: Denial) => {
       discardSelection(id);
@@ -198,11 +217,15 @@ export function useWorkspaceThreadInbox(
   const selectionId = selection?.id;
   const invalidateChannel = useCallback(
     (channelId: string) => {
+      if (preparing.current?.channelId === channelId)
+        discardSelection(preparing.current.id);
+      if (opening.current?.channelId === channelId)
+        discardSelection(opening.current.id);
       windows?.revokeChannel(channelId);
       if (selectionId && selectionChannel === channelId)
         hideRoot(selectionId, "forbidden");
     },
-    [windows, selectionId, selectionChannel, hideRoot],
+    [windows, selectionId, selectionChannel, hideRoot, discardSelection],
   );
   useLayoutEffect(() => {
     if (reopeningDenied && reopeningRow.current?.id === reopeningId)
@@ -277,10 +300,9 @@ export function useWorkspaceThreadInbox(
   const leaveThread = useCallback(() => {
     parkCurrent.current?.capture();
     parkCurrent.current = null;
-    opening.current?.controller.abort();
-    opening.current = null;
+    cancelOpening();
     setSelection(null);
-  }, []);
+  }, [cancelOpening]);
   const closeThread = useCallback(() => {
     // Revealing the list preserves the return that is seeking its anchor.
     reopeningRow.current = null;
@@ -303,8 +325,7 @@ export function useWorkspaceThreadInbox(
     setListReturn(undefined);
     parkCurrent.current?.capture();
     parkCurrent.current = null;
-    opening.current?.controller.abort();
-    opening.current = null;
+    cancelOpening();
     setPaused(true);
   }
   function resume(post: LocalPost, place: ThreadInboxPlace) {
@@ -312,8 +333,7 @@ export function useWorkspaceThreadInbox(
     if (selection?.id !== post.id) {
       parkCurrent.current?.capture();
       parkCurrent.current = null;
-      opening.current?.controller.abort();
-      opening.current = null;
+      cancelOpening();
     }
     setListReturn({ place, viewportApplied: false });
     if (
@@ -356,23 +376,28 @@ export function useWorkspaceThreadInbox(
     if (state.tab !== place.tab) finishListReturn(place);
     else if (needsReturnPage) void inbox.loadMore();
   }, [inbox, place, state, needsReturnPage, finishListReturn]);
-  function show() {
+  function show(onPresent?: () => void) {
     if (!inbox || (visible && !paused)) return false;
     if (paused) {
       closeThread();
       inbox.hide();
       setPaused(false);
     }
-    setVisible(true);
+    const present = () => {
+      onPresent?.();
+      setVisible(true);
+    };
     const { page, tab } = inbox.getSnapshot();
     const previous = reopeningRow.current;
-    reopeningRow.current = null;
     const row =
       previous && !inbox.isRootUnavailable(previous.id)
         ? (page.rows?.find(({ id }) => id === previous.id) ?? previous)
         : null;
-    if (row?.post) void choose(row);
-    else inbox.select(null);
+    if (row?.post) void choose(row, undefined, present, true);
+    else {
+      present();
+      inbox.select(null);
+    }
     if (visited.current) void inbox.refreshTotals();
     void inbox.show(tab);
     visited.current = true;
@@ -438,22 +463,36 @@ export function useWorkspaceThreadInbox(
     },
     [inbox, teamId, connection, hideRoot, discardSelection, sessionIssue],
   );
-  function choose(row: ThreadInboxRow, offset?: number, onOpen?: () => void) {
+  function choose(
+    row: ThreadInboxRow,
+    offset?: number,
+    onOpen?: () => void,
+    returning = false,
+  ) {
     if (!inbox) return;
     const removedRoot = row.removedRoot && inbox.removedRoot(row.id);
     const address = removedRoot ?? row.post;
     if (!address || (!removedRoot && inbox.isRootUnavailable(row.id))) return;
+    if (preparing.current?.id === row.id) return;
+    preparing.current?.controller.abort();
+    preparing.current = null;
     if (
       selection?.id === row.id &&
       !selection.issue &&
       (selection.row || selection.confirmedRoot)
     )
       return;
-    onOpen?.();
-    parkCurrent.current?.capture();
-    parkCurrent.current = null;
-    opening.current?.controller.abort();
-    setListReturn(undefined);
+    const present = () => {
+      preparing.current = null;
+      opening.current?.controller.abort();
+      opening.current = request;
+      onOpen?.();
+      reopeningRow.current = null;
+      parkCurrent.current?.capture();
+      parkCurrent.current = null;
+      setListReturn(undefined);
+      inbox.select(row.id);
+    };
     const { id, post } = row;
     const selectionOffset = selection?.id !== id ? offset : undefined;
     const request = {
@@ -461,9 +500,8 @@ export function useWorkspaceThreadInbox(
       channelId: address.channelId,
       controller: new AbortController(),
     };
-    opening.current = request;
-    inbox.select(id);
     if (removedRoot) {
+      present();
       setSelection({ id, row, opening: true, issue: null, selectionOffset });
       if (!connected.current) {
         opening.current = null;
@@ -524,18 +562,52 @@ export function useWorkspaceThreadInbox(
         });
       return;
     }
-    setSelection({
-      id,
-      row,
-      post,
-      opening: true,
-      issue: null,
-      selectionOffset,
-      parked:
-        inbox.readingPlace(address.channelId, id) ??
-        (selection?.id === id ? selection.parked : undefined),
-    });
-    return readRoot(request);
+    if (returning && parkCurrent.current?.id === id)
+      parkCurrent.current.capture();
+    const parked =
+      inbox.readingPlace(address.channelId, id) ??
+      (selection?.id === id ? selection.parked : undefined);
+    const open = (localOpening?: ThreadOpeningResult) => {
+      if (request.controller.signal.aborted || inbox.isRootUnavailable(id))
+        return;
+      present();
+      setSelection({
+        id,
+        row,
+        post,
+        opening: true,
+        issue: null,
+        selectionOffset,
+        parked,
+        localOpening,
+      });
+      return readRoot(request);
+    };
+    if (!returning && (!selection || selection.id === id)) return open();
+    preparing.current = request;
+    return readSavedThread(
+      connection,
+      {
+        channelId: address.channelId,
+        rootId: id,
+        teamId,
+        collapsedThreads: true,
+      },
+      parked?.place,
+      undefined,
+      row.unreadReplies ? row.lastViewedAt : undefined,
+      request.controller.signal,
+      "prepare",
+    ).then(
+      (result) =>
+        open(
+          result.snapshot.kind === "unavailable" &&
+            result.snapshot.reason !== "deleted"
+            ? undefined
+            : { result },
+        ),
+      (error) => open({ error }),
+    );
   }
   const confirmFollowing = useCallback(
     (id: string, following: boolean) => {
@@ -565,10 +637,13 @@ export function useWorkspaceThreadInbox(
   }, [refreshing]);
   const localRead = useCallback((id: string, ready: boolean) => {
     setSelection((prior) =>
-      prior?.id === id && prior.post && prior.localReady !== ready
+      prior?.id === id &&
+      prior.post &&
+      (prior.localReady !== ready || prior.localOpening)
         ? {
             ...prior,
             localReady: ready,
+            localOpening: undefined,
             post: !ready && prior.issue ? null : prior.post,
           }
         : prior,
@@ -598,6 +673,10 @@ export function useWorkspaceThreadInbox(
     state,
     opened: Boolean(inbox && visited.current),
     visible: Boolean(inbox && visible && !paused),
+    cancelPreparation() {
+      preparing.current?.controller.abort();
+      preparing.current = null;
+    },
     paused: Boolean(inbox && visible && paused),
     selectedId: inbox && !accessDenied && !denied ? selectedRowId : undefined,
     returnPlace: listReturn?.place,

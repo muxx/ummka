@@ -27,7 +27,7 @@ import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { ThreadActions, type ThreadReadCommands } from "./ThreadActions.tsx";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
-import type { ThreadInboxPlace } from "./thread-inbox.ts";
+import { hasThreadReadPreview, type ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import { playThreadSelectionMotion } from "./thread-selection-motion.ts";
 import type {
@@ -728,9 +728,10 @@ export function ThreadInboxPane({
         {!!rows.length && (
           <ul className="inbox-rows">
             {rows.map((row, index) => {
-              const preview = state.previewReads.some(
-                (reading) =>
-                  reading.id === row.id && row.lastReplyAt <= reading.through,
+              const preview = hasThreadReadPreview(
+                state.previewReads,
+                row.id,
+                row.lastReplyAt,
               );
               const unreadReplies = preview ? 0 : row.unreadReplies;
               const unreadMentions = preview ? 0 : row.unreadMentions;
