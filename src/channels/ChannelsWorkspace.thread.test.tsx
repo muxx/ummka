@@ -15992,6 +15992,44 @@ test.each([true, false])(
   },
 );
 
+test("an open thread root action uses the committed summary when only its reply reader publishes", async () => {
+  const opening = vi.spyOn(threadReplies, "openThreadReplyWindow");
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    directoryPermissions: ["delete_others_posts"],
+  });
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: { ...page.root, userId: foreign },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(reply.message);
+  const reader = opening.mock.results.at(-1)?.value;
+  const prior = reader?.getSnapshot().root;
+  if (!reader || !prior) throw Error("Missing open reply reader");
+  const updated = {
+    ...prior,
+    threadSummaryObservation: "2",
+    threadSummary: {
+      replyCount: 3,
+      lastReplyAt: 500,
+      participantIds: [foreign],
+    },
+  };
+  await invokeOwnAction(root.message, "Delete", pane);
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Delete message?" }),
+  );
+  act(() => reader.confirmRoot(updated));
+  expect(reader.getSnapshot().root?.threadSummary?.replyCount).toBe(3);
+  await dialog.findByText(/3 replies in the thread will be deleted/);
+});
+
 test("returning to a moderated channel root uses its latest committed summary at the same post version", async () => {
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
   const account = mount(true, true, {

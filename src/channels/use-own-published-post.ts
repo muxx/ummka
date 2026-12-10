@@ -34,6 +34,7 @@ import {
   publishedPostActions,
   samePostContent,
 } from "./own-post-presentation.ts";
+import type { OpenThreadSession } from "./ThreadPane.tsx";
 import type { ComposerMentionSource } from "./use-composer-mention-choices.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -162,7 +163,8 @@ type Settings = {
   mentions?: (channelId: string) => ComposerMentionSource | undefined;
   sessionIssue: (issue: "session" | "unauthorized") => void;
   onDeleteRoot: (post: LocalPost) => void;
-  sourceRoot: (id: string, surface: PostSurface) => LocalPost | undefined;
+  channelRoot: (id: string) => LocalPost | undefined;
+  threadReader: () => OpenThreadSession["reader"] | undefined;
   visiblePost: (id: string) => PostOpening | undefined;
   composerField: (surface: PostSurface) => HTMLTextAreaElement | null;
   notify: (notice: "edited" | "removed" | "wait") => void;
@@ -1038,10 +1040,13 @@ export function useOwnPublishedPost(settings: Settings) {
   const presented = form?.route === route ? form : null;
   // A commit may precede the first action, while the timeline still presents
   // an older window. Reconcile the open action as soon as its source rereads.
-  const sourceRoot =
-    presented?.post.rootId === null
-      ? settings.sourceRoot(presented.post.id, presented.surface)
+  const rootAction = presented?.post.rootId === null ? presented : null;
+  const channelRoot =
+    rootAction?.surface === "channel"
+      ? settings.channelRoot(rootAction.post.id)
       : undefined;
+  const threadReader =
+    rootAction?.surface === "thread" ? settings.threadReader() : undefined;
   const observeSourceRoot = useEffectEvent((row: LocalPost) => {
     const live = foreground.current;
     if (live?.post.id !== row.id || row.threadSummaryObservation === undefined)
@@ -1052,8 +1057,16 @@ export function useOwnPublishedPost(settings: Settings) {
     if (post !== known) present(post.id, { kind: "post", post });
   });
   useLayoutEffect(() => {
-    if (sourceRoot) observeSourceRoot(sourceRoot);
-  }, [sourceRoot]);
+    if (channelRoot) observeSourceRoot(channelRoot);
+    if (!threadReader) return;
+    const reconcile = () => {
+      const row = threadReader.getSnapshot().root;
+      if (row) observeSourceRoot(row);
+    };
+    const stop = threadReader.subscribe(reconcile);
+    reconcile();
+    return stop;
+  }, [channelRoot, threadReader]);
   const editPost =
     presented &&
     (presented.kind === "edit" || presented.fromEdit) &&
