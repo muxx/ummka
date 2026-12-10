@@ -32,6 +32,7 @@ export async function readSavedThread(
   replyId: string | undefined,
   lastViewedAt: number | undefined,
   signal: AbortSignal,
+  phase: "prepare" | "open" = "open",
 ) {
   let rechecked = false;
   async function read(
@@ -46,6 +47,7 @@ export async function readSavedThread(
       result.kind !== "unavailable" ||
       result.reason === "deleted" ||
       (savedPlace && result.reason === "reply") ||
+      phase === "prepare" ||
       rechecked ||
       navigator.onLine === false
     )

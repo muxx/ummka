@@ -21037,6 +21037,38 @@ test("thread navigation keeps the previous conversation until the latest selecti
   ).toHaveLength(2);
 });
 
+test("returning to Threads presents the destination before recovering a saved root denial", async () => {
+  const account = mount(true);
+  const post = unreadInbox(account);
+  const threads = () => screen.getByRole("button", { name: /^Threads/ });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  await screen.findByText("Unread proof");
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await screen.findByRole("main", { name: "General" });
+  account.readThreadWindow.mockResolvedValue({
+    kind: "unavailable",
+    reason: "root",
+  });
+  const held = deferred<Awaited<ReturnType<Connection["readPostAnchor"]>>>();
+  account.readPostAnchor.mockClear();
+  account.readPostAnchor.mockReturnValue(held.promise);
+  fireEvent.click(threads());
+  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalled());
+  expect(threads().getAttribute("aria-current")).toBe("page");
+  expect(screen.queryByText("Unread proof")).toBeNull();
+  expect(screen.queryByRole("main", { name: "General" })).toBeNull();
+  await act(async () =>
+    held.resolve({
+      postId: post.id,
+      channelId: post.channelId,
+      post: null,
+    }),
+  );
+});
+
 test.each([
   "discussion",
   "inline edit",

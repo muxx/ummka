@@ -145,8 +145,14 @@ export function useWorkspaceThreadInbox(
       teamId,
       connection.subscribeToChannelHistory,
     );
+    const stop = next.subscribe(() => {
+      const request = preparing.current;
+      if (request && next.isRootUnavailable(request.id))
+        cancelOpening(request.id);
+    });
     setScope({ connection, teamId, collapsedThreads, model: next });
     return () => {
+      stop();
       cancelOpening();
       parkCurrent.current = null;
       next.close();
@@ -591,8 +597,15 @@ export function useWorkspaceThreadInbox(
       undefined,
       row.unreadReplies ? row.lastViewedAt : undefined,
       request.controller.signal,
+      "prepare",
     ).then(
-      (result) => open({ result }),
+      (result) =>
+        open(
+          result.snapshot.kind === "unavailable" &&
+            result.snapshot.reason !== "deleted"
+            ? undefined
+            : { result },
+        ),
       (error) => open({ error }),
     );
   }
