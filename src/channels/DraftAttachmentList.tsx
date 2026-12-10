@@ -177,10 +177,15 @@ function AttachmentTile({
   const pane = useContext(AttachmentWindow);
   const local = selected?.workspace !== undefined && upload?.kind !== "ready";
   const canOpen =
-    pane?.canOpenFile(descriptor) &&
+    pane?.canOpenFile(descriptor, local) &&
     (!local || !!pane.connection.openDraftPreview);
   const imagePreview =
-    image && imageAccount && (!pane || pane.connection.canDecodeImages);
+    image &&
+    imageAccount &&
+    (!pane ||
+      (local
+        ? pane.connection.canReadImageOriginals
+        : pane.connection.canReadImagePreviews));
   const content = (
     <>
       {imagePreview ? (

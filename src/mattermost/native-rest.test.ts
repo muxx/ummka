@@ -2719,7 +2719,10 @@ test("opens a native account by installation and user ID", async () => {
   const supportsMediaActions = ["darwin", "android"].includes(
     process.env.TAURI_ENV_PLATFORM ?? "",
   );
-  expect(connection.canDecodeImages).toBe(supportsMediaActions);
+  expect(connection.canReadImagePreviews).toBe(
+    supportsMediaActions || process.env.TAURI_ENV_PLATFORM === "linux",
+  );
+  expect(connection.canReadImageOriginals).toBe(supportsMediaActions);
   expect(connection.canReadPdf).toBe(
     supportsMediaActions || process.env.TAURI_ENV_PLATFORM === "linux",
   );
@@ -2730,7 +2733,8 @@ test("opens a native account by installation and user ID", async () => {
     "addTeamMembers",
     "applyChannelPostEvents",
     "basePath",
-    "canDecodeImages",
+    "canReadImageOriginals",
+    "canReadImagePreviews",
     "canReadPdf",
     "changeChannelMember",
     "changeOwnMembership",

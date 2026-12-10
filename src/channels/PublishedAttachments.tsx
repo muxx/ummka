@@ -46,11 +46,11 @@ import {
   attachmentName,
   attachmentSize,
   canOpenAttachment,
+  canShowPicture,
   cardFiles,
   filePreview,
   hasDetails,
   hiddenFiles,
-  isPicture,
   isReadablePdf,
   type PublishedFile,
   videoMime,
@@ -65,7 +65,10 @@ import "./pdf-reader.css";
 type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
   connection: Pick<
     TeamWorkspace["connection"],
-    "readPostFiles" | "canDecodeImages" | "canReadPdf"
+    | "readPostFiles"
+    | "canReadImageOriginals"
+    | "canReadImagePreviews"
+    | "canReadPdf"
   > &
     ReaderConnection &
     Partial<
@@ -163,8 +166,8 @@ export function useAttachmentWindow(
       previous: view?.previous,
       removeRow,
       finishStep,
-      canOpenFile(file: PublishedFile) {
-        return canOpenAttachment(file, connection);
+      canOpenFile(file: PublishedFile, local = false) {
+        return canOpenAttachment(file, connection, local);
       },
       stepTo(from: Selection, button: HTMLButtonElement, fileId: string) {
         setView((current) =>
@@ -323,7 +326,10 @@ function FileImage({
     [request, retry, workspace, file.id],
   );
   const { target, address, unavailable } = useImageAddress(
-    window?.connection.canDecodeImages
+    window &&
+      (workspace === undefined
+        ? window.connection.canReadImagePreviews
+        : window.connection.canReadImageOriginals)
       ? window.connection.imageSources
       : undefined,
     source,
@@ -521,7 +527,7 @@ export function AttachmentPreview({
     !online &&
     !known &&
     state.kind === "ready" &&
-    filePreview(state.file, window.connection)
+    filePreview(state.file, window.connection, workspace !== undefined)
   ) {
     setCachedDescriptor(state);
     setState({ kind: "loading" });
@@ -595,7 +601,9 @@ export function AttachmentPreview({
         ? "idle"
         : "ready"
       : state.kind;
-  const kind = displayed && filePreview(displayed, window.connection);
+  const kind =
+    displayed &&
+    filePreview(displayed, window.connection, workspace !== undefined);
   const pdf = kind === "pdf";
   const picture = kind === "picture";
   const video = kind === "video" && displayed && videoMime(displayed);
@@ -1167,9 +1175,9 @@ export function PublishedAttachments({
       </p>
     );
   if (!files.length || !window) return null;
-  const pictures = window.connection.canDecodeImages
-    ? files.filter(isPicture)
-    : [];
+  const pictures = files.filter((item) =>
+    canShowPicture(item, window.connection),
+  );
   const onlyPictures = pictures.length === files.length;
   const gallery = onlyPictures && files.length > 1;
   const visible = gallery ? files.slice(0, 4) : files;
@@ -1340,6 +1348,9 @@ function AttachmentButton({
   const name = attachmentName(item, index + 1, language);
   const [missing, setMissing] = useState<ReaderConnection>();
   const pane = useContext(AttachmentWindow);
+  const thumbnail = compact
+    ? Boolean(pane && canShowPicture(item, pane.connection))
+    : !item.archived && item.hasPreviewImage;
   const pdf = pane?.connection.canReadPdf && isReadablePdf(item);
   useEffect(() => {
     if (!offlineOwner || !pdf) return;
@@ -1363,10 +1374,7 @@ function AttachmentButton({
       className="post-file"
       data-tooltip={compact ? name : undefined}
       data-tooltip-overflow={compact ? ".post-file-name" : undefined}
-      data-thumbnail={
-        (compact ? isPicture(item) : !item.archived && item.hasPreviewImage) ||
-        undefined
-      }
+      data-thumbnail={thumbnail || undefined}
       data-file-id={item.id}
       data-navigation-file={addressed || undefined}
       data-unnamed={!hasDetails(item) || undefined}
@@ -1381,7 +1389,7 @@ function AttachmentButton({
         .join(", ")}
       onClick={(event) => (download ? download() : open(event.currentTarget))}
     >
-      {(compact ? isPicture(item) : !item.archived && item.hasPreviewImage) && (
+      {thumbnail && (
         <FileImage
           file={item}
           variant="thumbnail"
@@ -1389,7 +1397,7 @@ function AttachmentButton({
           compact={compact}
         />
       )}
-      {(!compact || !isPicture(item)) && (
+      {(!compact || !thumbnail) && (
         <svg
           aria-hidden="true"
           width="20"
