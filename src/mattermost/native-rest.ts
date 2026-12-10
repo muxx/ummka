@@ -2207,6 +2207,7 @@ export async function openAccountRestConnection(
         if (page.kind === "page") {
           changes = [page.root, ...page.replies].map((post) =>
             channelPostChange(channelId, post.id, post, {
+              collapsedThreads: query.collapsedThreads,
               reactionCoverage: "complete",
               acknowledgementCoverage: "complete",
               reminderCoverage: "complete",

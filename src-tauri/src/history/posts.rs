@@ -1873,7 +1873,7 @@ fn write_page(
         tx,
         load,
         accepted.iter().copied(),
-        page.is_some_and(|p| p.collapsed_threads),
+        page.is_some_and(ChannelHistoryPage::includes_thread_summaries),
         None,
     )?;
     if let Some(page) = page {
@@ -2051,7 +2051,7 @@ fn write_changes<'a>(
     tx: &Transaction<'_>,
     load: &ChannelPostLoad,
     changes: impl IntoIterator<Item = &'a PostChange>,
-    collapsed: bool,
+    full_thread_summaries: bool,
     signed_root: Option<&str>,
 ) -> Result<(HashSet<String>, Option<CommittedReactions>), HistoryError> {
     let channel = load.channel_id.as_str();
@@ -2092,7 +2092,7 @@ fn write_changes<'a>(
                 }
                 if let Some(summary) = &p.thread_summary {
                     if p.root_id.is_some()
-                        || (!collapsed
+                        || (!full_thread_summaries
                             && (!p.post_type.starts_with("system_")
                                 || p.post_type == "system_auto_responder"
                                 || summary.last_reply_at != 0
@@ -2252,7 +2252,13 @@ fn write_changes<'a>(
                 store_reminder()?;
                 attachments::store(tx, p, load.observed_attachments)?;
                 if let Some(summary) = &p.thread_summary {
-                    summary.store(tx, &p.id, p.update_at, load.observed_summary, !collapsed)?;
+                    summary.store(
+                        tx,
+                        &p.id,
+                        p.update_at,
+                        load.observed_summary,
+                        !full_thread_summaries,
+                    )?;
                 }
             }
             PostChange::Remove { .. } => removals.push(id),

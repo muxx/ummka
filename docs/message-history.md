@@ -29,6 +29,8 @@ Selecting a row in **Threads** starts a local thread read and a server check of 
 
 Opening a link to a reply in a joined channel saves the signed reply body. The next thread page can include that reply at its edge even when Mattermost excludes the request cursor from the response. Only the signed page establishes the local window.
 
+In collapsed mode the thread root carries the total reply count, last reply time and participants for the discussion, even on a partial page. The channel and thread page writers store that summary on the same root in the page transaction. Channel reads can therefore show the new count without requesting the channel again. Concurrent summaries of the same root version follow dispatch order.
+
 A refusal for one reply ends paging at that reply. The pane keeps the permitted side of the window and the draft. An empty forward page refreshes the latest saved window even if its former cursor has since been deleted.
 
 The native thread query accepts 1–120 replies. It selects a window, pages its member index in `(create_at, post_id)` order, and hydrates the selected IDs in one SQLite snapshot. A local continuation can be read from disk. A server cursor or timestamp marks where another REST request is needed. A response about one interval gives no evidence about messages across a gap. [Thread query](../src-tauri/src/history/thread_windows/read.rs) · [TypeScript contract](../src/mattermost/local-history.ts)

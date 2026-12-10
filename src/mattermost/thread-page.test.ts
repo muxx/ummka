@@ -264,6 +264,9 @@ test.each(["applied", "cancelled", "superseded"] as const)(
         [rootId]: {
           ...root,
           ...baseRow,
+          replyCount: 7,
+          lastReplyAt: 1002,
+          participants: [{ id: reactor }],
           metadata: {
             reactions: [reaction],
             priority: { requestedAck: true },
@@ -369,7 +372,15 @@ test.each(["applied", "cancelled", "superseded"] as const)(
             },
           },
           changes: [
-            expect.objectContaining({ id: rootId, reactions: [reaction] }),
+            expect.objectContaining({
+              id: rootId,
+              reactions: [reaction],
+              threadSummary: {
+                replyCount: 7,
+                lastReplyAt: 1002,
+                participantIds: [reactor],
+              },
+            }),
             expect.objectContaining({ id: idA }),
             expect.objectContaining({ id: idB, reactions: [] }),
           ],

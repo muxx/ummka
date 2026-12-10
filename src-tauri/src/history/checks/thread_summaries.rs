@@ -36,6 +36,46 @@ fn root_page(version: i64, reply_count: i64) -> crate::history::ChannelHistoryPa
 }
 
 #[test]
+fn collapsed_thread_page_updates_the_channel_summary_after_reopen() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let old = root_page(30, 5);
+    apply(&mut store, &old)?;
+    let delayed = store.begin_channel_load(CHANNEL)?;
+    let mut thread = root_page(30, 7);
+    thread.order.clear();
+    thread.collapsed_threads = false;
+    thread.source = WindowSource::Thread {
+        root_id: ROOT.into(),
+        page: Some(
+            serde_json::from_value(serde_json::json!({
+                "collapsed": true, "direction": "up", "limit": 1,
+                "next": {"id": OTHER, "createAt": 4}
+            }))
+            .unwrap(),
+        ),
+    };
+    let mut response = page(WindowSource::Latest, &[(OTHER, 4)]);
+    let PostChange::Save(reply) = &mut response.changes[0] else {
+        unreachable!()
+    };
+    reply.root_id = Some(ROOT.into());
+    thread.changes.extend(response.changes);
+    apply(&mut store, &thread)?;
+    store.apply_channel_window(delayed, &old)?;
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let saved = store.read_latest_window(CHANNEL, true, 10)?.unwrap();
+    assert_eq!(saved.posts.len(), 1);
+    assert_eq!(
+        saved.posts[0].thread_summary.as_ref().unwrap().reply_count,
+        7
+    );
+    Ok(())
+}
+
+#[test]
 fn signed_event_counts_survive_paging_and_do_not_replace_a_newer_observation()
 -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().unwrap();
