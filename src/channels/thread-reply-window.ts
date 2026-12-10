@@ -1482,13 +1482,14 @@ export function openThreadReplyWindow(
         if (observeReplyPage === observer) observeReplyPage = undefined;
       };
     },
-    open(boundary?: ReadBoundary) {
+    open(boundary?: ReadBoundary, seekUnread = false) {
       if (boundary && !validBoundary(boundary))
         throw new TypeError("Invalid Mattermost thread boundary.");
       if (
         !opened &&
         boundary &&
         (opensAtEnd ||
+          (seekUnread && retained && !focused) ||
           (retained &&
             !focused &&
             state.up.status !== "end" &&

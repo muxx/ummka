@@ -55,7 +55,32 @@ export type ThreadInboxPlace = {
   restoreRowLimit: number;
   position: { top: number; id?: string; offset: number };
 };
+export type ThreadOpeningMark = Pick<
+  Read,
+  "unreadReplies" | "lastViewedAt" | "lastReplyAt"
+>;
+
+export function hasNewThreadUnread(
+  place: ThreadReadingPlace | undefined,
+  next: ThreadOpeningMark | undefined,
+) {
+  if (!place || !next?.unreadReplies) return false;
+  const previous = place.markAtLeave;
+  const tail = Math.max(previous?.lastReplyAt ?? 0, place.latestReplyAt ?? 0);
+  if (tail && next.lastReplyAt !== undefined && next.lastReplyAt > tail)
+    return true;
+  return (
+    !!previous &&
+    (previous.unreadReplies === 0 ||
+      next.lastViewedAt < previous.lastViewedAt ||
+      (next.lastViewedAt === previous.lastViewedAt &&
+        next.unreadReplies > previous.unreadReplies))
+  );
+}
+
 export type ThreadReadingPlace = {
+  markAtLeave?: ThreadOpeningMark;
+  latestReplyAt?: number;
   pendingUnread?: boolean;
   top: number;
   id?: string;

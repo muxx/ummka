@@ -21206,16 +21206,32 @@ test("opening a followed thread from its channel uses its signed unread boundary
 });
 
 test.each([
-  [false, false],
-  [true, false],
-  [false, true],
-  [true, true],
+  { userScrolled: false, reopen: false },
+  { userScrolled: true, reopen: false },
+  { userScrolled: false, reopen: true },
+  { userScrolled: true, reopen: true },
+  { userScrolled: true, reopen: true, newUnread: true },
+  { userScrolled: true, reopen: true, newUnread: true, scrollOnReturn: true },
 ])(
-  "a warm channel thread positions at a delayed unread mark (scrolled: %s, reopened: %s)",
-  async (userScrolled, reopen) => {
+  "a warm channel thread positions at a delayed unread mark %j",
+  async ({
+    userScrolled,
+    reopen,
+    newUnread = false,
+    scrollOnReturn = false,
+  }) => {
     const account = mount(true);
     const mark =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    if (newUnread)
+      account.readFollowedThreadState.mockResolvedValueOnce({
+        id: root.id,
+        lastViewedAt: reply.createAt,
+        lastReplyAt: reply.createAt,
+        unreadReplies: 0,
+        unreadMentions: 0,
+        following: true,
+      });
     account.readFollowedThreadState.mockReturnValue(mark.promise);
     const local = {
       ...reply,
@@ -21265,7 +21281,7 @@ test.each([
       await pane.findByText(reply.message);
       let feed = pane.getByLabelText("Replies");
       expect(feed.scrollTop).toBe(1200);
-      expect(account.readThreadPage).not.toHaveBeenCalled();
+      if (!newUnread) expect(account.readThreadPage).not.toHaveBeenCalled();
       if (userScrolled) {
         fireEvent.wheel(feed);
         feed.scrollTop = 137;
@@ -21281,6 +21297,11 @@ test.each([
         );
         await pane.findByText(reply.message);
         feed = pane.getByLabelText("Replies");
+        if (scrollOnReturn) {
+          fireEvent.wheel(feed);
+          feed.scrollTop = 73;
+          fireEvent.scroll(feed);
+        }
       }
       await act(async () =>
         mark.resolve({
@@ -21292,7 +21313,9 @@ test.each([
         }),
       );
       await pane.findByRole("separator", { name: "Unread replies" });
-      expect(feed.scrollTop).toBe(userScrolled ? 137 : 260);
+      expect(feed.scrollTop).toBe(
+        scrollOnReturn ? 73 : userScrolled && !newUnread ? 137 : 260,
+      );
     } finally {
       geometry.mockRestore();
       height.mockRestore();

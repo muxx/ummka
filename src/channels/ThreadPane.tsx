@@ -66,7 +66,11 @@ import {
   useTimelinePostFormat,
 } from "./TimelinePost.tsx";
 import { openThreadFollowControl } from "./thread-follow-control.ts";
-import type { ThreadReadingPlace, ThreadVisitPlace } from "./thread-inbox.ts";
+import {
+  hasNewThreadUnread,
+  type ThreadReadingPlace,
+  type ThreadVisitPlace,
+} from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import {
   compareReplies,
@@ -289,9 +293,8 @@ export function ThreadPane(props: Props) {
   const initialPosition = useRef({
     post,
     localOpening: props.inboxWindow?.localOpening,
-    lastViewedAt: props.reading?.initial?.unreadReplies
-      ? props.reading.initial.lastViewedAt
-      : undefined,
+    mark: read.openingMark ?? props.reading?.initial,
+    confirmed: !!read.openingMark,
   });
   const publishLocalRead = useEffectEvent((ready: boolean) =>
     props.onLocalRead?.(ready),
@@ -305,6 +308,9 @@ export function ThreadPane(props: Props) {
       props.sessionIssue(issue);
     setOpeningFailure(issue === "storage" ? "storage" : "forbidden");
   });
+  const markAtLeave = useEffectEvent(
+    () => props.reading?.inbox?.latestMembership(rootId) ?? read.openingMark,
+  );
   const deleted = !!removedRoot;
   useLayoutEffect(() => {
     const controller = new AbortController();
@@ -328,7 +334,9 @@ export function ThreadPane(props: Props) {
       publishLocalRead(snapshot.kind === "ready");
       setOpening({
         post: initial.post,
-        lastViewedAt: initial.lastViewedAt,
+        lastViewedAt: initial.mark?.unreadReplies
+          ? initial.mark.lastViewedAt
+          : undefined,
         ...(snapshot.kind === "ready" && {
           snapshot,
           retained: place && previous ? { ...previous, place } : undefined,
@@ -345,8 +353,10 @@ export function ThreadPane(props: Props) {
         { channelId: initial.post.channelId, teamId, rootId, collapsedThreads },
         previous?.place,
         initial.post.rootId ? initial.post.id : undefined,
-        initial.lastViewedAt,
+        initial.mark,
         controller.signal,
+        "open",
+        initial.confirmed,
       ).then(opened, (error) => {
         if (!controller.signal.aborted) openingError(error);
       });
@@ -471,6 +481,11 @@ export function ThreadPane(props: Props) {
           rootCreatedAt: current.root.createAt,
           place: {
             ...place,
+            markAtLeave: markAtLeave(),
+            latestReplyAt:
+              current.down.status === "end"
+                ? current.replies.at(-1)?.createAt
+                : undefined,
             focus: focus.current,
             composerHeight: composer.current?.getBoundingClientRect().height,
           },
@@ -575,6 +590,11 @@ export function ThreadPane(props: Props) {
             : props.inboxWindow
         }
         waitingForMark={observeBeforeOpen && read.pending}
+        newOpeningUnread={
+          observeBeforeOpen &&
+          !read.manual &&
+          hasNewThreadUnread(session.retained?.place, read.openingMark)
+        }
         openingBoundary={observeBeforeOpen ? read.lastViewedAt : undefined}
         retryObservation={read.retryObservation}
         commandAction={read.action}
@@ -622,6 +642,7 @@ function ThreadContent({
   checkView,
   waitingForMark,
   openingBoundary,
+  newOpeningUnread,
   retryObservation,
   lastViewedAt,
   readThrough,
@@ -638,6 +659,7 @@ function ThreadContent({
 }: Props & {
   waitingForMark: boolean;
   openingBoundary?: number;
+  newOpeningUnread: boolean;
   retryObservation?: () => void;
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
@@ -884,6 +906,8 @@ function ThreadContent({
           openingBoundary === undefined
             ? undefined
             : { lastViewedAt: openingBoundary, userId },
+          newOpeningUnread &&
+            !!feedRef.current?.getReadingPlace()?.pendingUnread,
         )
         .then(() => {
           if (active) reportOpen();
@@ -892,7 +916,16 @@ function ThreadContent({
     return () => {
       active = false;
     };
-  }, [online, reader, confirmedRoot, mayOpen, openingBoundary, userId]);
+  }, [
+    online,
+    reader,
+    confirmedRoot,
+    mayOpen,
+    openingBoundary,
+    userId,
+    newOpeningUnread,
+    feedRef,
+  ]);
   const published = "deleted" in post ? undefined : post;
   const candidate = state.root ?? (post.rootId ? savedRoot : published);
   const rootCreatedAt = "deleted" in post ? post.createAt : candidate?.createAt;
@@ -1216,6 +1249,7 @@ function ThreadContent({
             reader.opensAtEnd &&
             (reader.hasStoredWindow || reader.hasReadPage())
           }
+          newOpeningUnread={newOpeningUnread}
           waitingForMark={waitingForMark}
           openingAtUnread={openingBoundary !== undefined}
           liveUnread={liveUnread}
@@ -1549,6 +1583,7 @@ type FeedProps = {
   arrivalRequest?: number;
   firstUnread?: string;
   placeOpeningAtEnd: boolean;
+  newOpeningUnread: boolean;
   waitingForMark: boolean;
   openingAtUnread: boolean;
   liveUnread?: LiveUnread;
@@ -1674,7 +1709,6 @@ class ThreadFeed extends Component<FeedProps> {
       this.watchContent(pane);
     }
     if (pane && this.props.retainedPlace) {
-      this.positionOpeningReply = false;
       const place = this.props.retainedPlace;
       this.restorePlace(
         pane,
@@ -1683,6 +1717,7 @@ class ThreadFeed extends Component<FeedProps> {
           this.props.state.down.status === "end" &&
           isReadingVisible(pane),
       );
+      this.placeUnread();
     } else {
       this.centerOpeningReply(true);
       this.placeOpeningEnd();
@@ -1730,7 +1765,12 @@ class ThreadFeed extends Component<FeedProps> {
 
   private placeOpeningEnd() {
     const pane = this.pane.current;
-    if (!pane || !this.positionOpeningReply || !this.props.placeOpeningAtEnd)
+    if (
+      !pane ||
+      !this.positionOpeningReply ||
+      this.props.retainedPlace ||
+      !this.props.placeOpeningAtEnd
+    )
       return;
     this.positionOpeningReply = this.props.waitingForMark;
     pane.scrollTop = pane.scrollHeight;
@@ -1742,6 +1782,7 @@ class ThreadFeed extends Component<FeedProps> {
       !pane ||
       !this.positionOpeningReply ||
       this.placedUnread ||
+      (this.props.retainedPlace && !this.props.newOpeningUnread) ||
       !this.props.firstUnread ||
       this.props.focusedId
     )
@@ -1907,6 +1948,7 @@ class ThreadFeed extends Component<FeedProps> {
     if (
       this.positionOpeningReply &&
       !this.placedUnread &&
+      (!this.props.retainedPlace || this.props.newOpeningUnread) &&
       (this.props.waitingForMark || this.props.openingAtUnread)
     )
       parked.pendingUnread = true;
@@ -2061,9 +2103,32 @@ class ThreadFeed extends Component<FeedProps> {
       <div className="timeline-frame" ref={this.frame}>
         <section
           ref={this.pane}
-          onPointerDown={this.markUserScroll}
+          onPointerDown={(event) => {
+            const pane = event.currentTarget;
+            if (
+              event.target === pane &&
+              event.clientX >=
+                pane.getBoundingClientRect().left + pane.clientWidth
+            )
+              this.markUserScroll();
+          }}
+          onTouchMove={this.markUserScroll}
           onWheel={this.markUserScroll}
-          onKeyDown={this.markUserScroll}
+          onKeyDown={(event) => {
+            if (
+              event.target === event.currentTarget &&
+              [
+                "ArrowUp",
+                "ArrowDown",
+                "PageUp",
+                "PageDown",
+                "Home",
+                "End",
+                " ",
+              ].includes(event.key)
+            )
+              this.markUserScroll();
+          }}
           onScroll={() => {
             const pane = this.pane.current;
             if (!pane) return;

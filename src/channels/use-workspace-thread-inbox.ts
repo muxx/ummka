@@ -595,9 +595,10 @@ export function useWorkspaceThreadInbox(
       },
       parked?.place,
       undefined,
-      row.unreadReplies ? row.lastViewedAt : undefined,
+      inbox.currentMembership(id) ?? row,
       request.controller.signal,
       "prepare",
+      !!inbox.currentMembership(id),
     ).then(
       (result) =>
         open(
