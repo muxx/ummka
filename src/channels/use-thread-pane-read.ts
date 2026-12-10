@@ -258,9 +258,8 @@ export function useThreadPaneRead(
       );
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         setCommandMark(outcome.mark);
-        const verified = reply ? through : undefined;
-        if (finishPreview) finishPreview(outcome.mark, verified);
-        else void inbox.confirmRead(outcome.mark, verified, null);
+        if (finishPreview) finishPreview(outcome.mark, through);
+        else void inbox.confirmRead(outcome.mark, through, null);
         return outcome.mark;
       }
       if (outcome.kind === "unknown") {

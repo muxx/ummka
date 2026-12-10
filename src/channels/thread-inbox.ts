@@ -203,11 +203,22 @@ export function openThreadInbox(
   };
   let pageReadOrder = 0;
   let totalsOrder = 0;
-  const memberships = new Map<string, { order: number; mark: Read }>();
+  const memberships = new Map<
+    string,
+    { order: number; mark: Read; initiallyUnread: boolean }
+  >();
 
   function observeMembership(mark: Read, order: number) {
-    if (!closed && order >= (memberships.get(mark.id)?.order ?? 0))
-      memberships.set(mark.id, { order, mark });
+    const prior = memberships.get(mark.id);
+    if (closed || (prior && order < prior.order)) return;
+    memberships.set(mark.id, {
+      order,
+      mark,
+      initiallyUnread:
+        prior && prior.order > totalsOrder
+          ? prior.initiallyUnread
+          : mark.unreadReplies > 0,
+    });
   }
   function currentMembership(id: string) {
     const saved = memberships.get(id);
@@ -246,22 +257,39 @@ export function openThreadInbox(
       boundaries.set(id, Math.max(through, boundaries.get(id) ?? -1));
     let read = 0;
     for (const [id, covered] of boundaries) {
-      const newer = tabs.some((filter) =>
-        pages[filter].rows?.some(
-          (row) =>
-            row.id === id && row.unreadReplies > 0 && row.lastReplyAt > covered,
-        ),
-      );
-      if (!newer) read++;
+      const membership = memberships.get(id);
+      const signed = currentMembership(id);
+      const newer =
+        (signed &&
+          signed.unreadReplies > 0 &&
+          (signed.lastReplyAt ?? 0) > covered) ||
+        tabs.some((filter) =>
+          pages[filter].rows?.some(
+            (row) =>
+              row.id === id &&
+              row.unreadReplies > 0 &&
+              row.lastReplyAt > covered,
+          ),
+        );
+      if (
+        !newer &&
+        (!membership ||
+          membership.order <= totalsOrder ||
+          membership.initiallyUnread)
+      )
+        read++;
     }
     let visibleUnread = 0;
+    let gainedUnread = 0;
     // A team total may already include our write. Distinct signed unread
     // memberships still contribute even when the previous baseline was zero.
-    for (const [id, { order, mark }] of memberships) {
+    for (const [id, { order, mark, initiallyUnread }] of memberships) {
       if (order <= totalsOrder || mark.unreadReplies === 0) continue;
       const covered = boundaries.get(id);
-      if (covered === undefined || (mark.lastReplyAt ?? 0) > covered)
+      if (covered === undefined || (mark.lastReplyAt ?? 0) > covered) {
         visibleUnread++;
+        if (!initiallyUnread) gainedUnread++;
+      }
     }
     return {
       ...counts,
@@ -269,7 +297,7 @@ export function openThreadInbox(
         ...counts.value,
         totalUnreadThreads: Math.max(
           visibleUnread,
-          counts.value.totalUnreadThreads - read,
+          counts.value.totalUnreadThreads + gainedUnread - read,
         ),
       },
     };
@@ -934,11 +962,14 @@ export function openThreadInbox(
     const fullyRead =
       mark.unreadReplies === 0 && mark.lastViewedAt >= lastReply;
     const concurrent = observedDuringPreview.get(mark.id);
+    const signed = memberships.get(mark.id)?.mark;
     // A remote manual unread can move the mark backwards without a new reply.
     if (
       verifiedThrough !== undefined &&
-      concurrent &&
-      !sameRead(concurrent, mark)
+      ((concurrent && !sameRead(concurrent, mark)) ||
+        (signed?.lastReplyAt !== undefined &&
+          signed.lastReplyAt > verifiedThrough &&
+          signed.lastReplyAt > (mark.lastReplyAt ?? mark.lastViewedAt)))
     )
       return refreshReadState();
     let covered = confirmedCoverage.has(mark.id);

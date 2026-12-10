@@ -1721,6 +1721,60 @@ test.each([true, false])(
   },
 );
 
+test("a signed read-to-unread transition adds to the team total including off-page threads", async () => {
+  const { account, view } = setup();
+  await view.refreshTotals();
+  account.readFollowedThreads.mockResolvedValue(
+    page([a, { ...b, unreadReplies: 0 }]),
+  );
+  await view.show("followed");
+  const release = view.previewReadRow(a.id, a.lastReplyAt);
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(3);
+  const signed = deferred<typeof totals>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(signed.promise);
+  account.readFollowedThreads.mockResolvedValue(page([a, b]));
+  const refresh = view.refreshReadState();
+  await vi.waitFor(() =>
+    expect(view.getSnapshot().page.rows?.[1].unreadReplies).toBe(
+      b.unreadReplies,
+    ),
+  );
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(4);
+  signed.resolve(totals);
+  await refresh;
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(4);
+  release?.();
+  view.close();
+});
+
+test("a partial opening receipt preserves the signed reply beyond the next queued preview", async () => {
+  const { account, view } = setup();
+  const original = { ...a, lastReplyAt: 50 };
+  await view.refreshTotals();
+  account.readFollowedThreads.mockResolvedValue(page([original]));
+  await view.show("followed");
+  const older = view.previewReadRow(a.id, 50);
+  const newer = view.previewReadRow(a.id, 55);
+  const signed = deferred<typeof totals>();
+  account.readFollowedThreadTotals.mockReturnValue(signed.promise);
+  const advanced = { ...original, lastReplyAt: 60, lastViewedAt: 50 };
+  account.readFollowedThreads.mockResolvedValue(page([advanced]));
+  void view.refreshReadState();
+  await vi.waitFor(() =>
+    expect(view.getSnapshot().page.rows?.[0].lastReplyAt).toBe(60),
+  );
+  const held = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(held.promise);
+  older?.({ ...advanced, lastReplyAt: 55 }, 50);
+  expect(view.currentMembership(a.id)?.lastReplyAt).toBe(60);
+  expect(view.getSnapshot().page.rows?.[0].lastReplyAt).toBe(60);
+  expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(4);
+  newer?.();
+  held.resolve(page([advanced]));
+  signed.resolve(totals);
+  view.close();
+});
+
 test("a team refresh crossing a pending read waits for reconciliation without subtracting twice", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockResolvedValue(page([a, b]));

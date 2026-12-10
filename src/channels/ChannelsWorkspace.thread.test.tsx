@@ -20610,6 +20610,48 @@ test.each(["history", "write queue", "unseen reply"] as const)(
   },
 );
 
+test("a delayed opening receipt leaves the newer signed unread dot in the followed list", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const opened = vi.spyOn(threadInbox, "openThreadInbox");
+  const account = mount(true);
+  const post = unreadInbox(account);
+  const original = inboxItem(post);
+  const receipt =
+    deferred<Awaited<ReturnType<Connection["markFollowedThreadRead"]>>>();
+  account.markFollowedThreadRead.mockReturnValue(receipt.promise);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const row = await screen.findByRole("button", { name: /Review this build/ });
+  fireEvent.click(row);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  expect(row.querySelector(".inbox-unread-dot")).toBeNull();
+  const model = opened.mock.results.at(-1)?.value;
+  if (!model) throw Error("Missing mounted thread inbox");
+  const advanced = { ...original, lastReplyAt: 300, unreadReplies: 2 };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [advanced],
+    nextBefore: null,
+  });
+  await act(async () => model.refreshReadState());
+  expect(row.querySelector(".inbox-unread-dot")).toBeTruthy();
+  const held =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+  account.readFollowedThreads.mockReturnValue(held.promise);
+  await act(async () =>
+    receipt.resolve({
+      id: post.id,
+      lastViewedAt: 202,
+      lastReplyAt: 202,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    }),
+  );
+  expect(model.getSnapshot().page.rows?.[0]?.lastReplyAt).toBe(300);
+  expect(row.querySelector(".inbox-unread-dot")).toBeTruthy();
+  await act(async () => held.resolve({ items: [advanced], nextBefore: null }));
+});
+
 test("retrying a failed opening page confirms the visible thread once", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = mount(true);
