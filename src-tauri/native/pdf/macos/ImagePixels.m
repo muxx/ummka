@@ -1,7 +1,9 @@
 #import "ImagePixels.h"
 #import "../Raster.h"
 #import <ImageIO/ImageIO.h>
+#import <errno.h>
 #import <sys/stat.h>
+#import <unistd.h>
 
 static UmmkaPdfStatus draw_pixels(CGImageRef image, size_t w, size_t h,
                                   uint32_t source_w, uint32_t source_h, UmmkaCardImageFormat format,
@@ -74,6 +76,55 @@ static UmmkaPdfStatus read_image(CGImageSourceRef source, int32_t max_w, int32_t
     return status;
 }
 
+// ImageIO indexes animation frames, which can exclude the PNG default image.
+static BOOL has_animation(CGImageSourceRef source) {
+    CFStringRef type = CGImageSourceGetType(source);
+    if (!type || !CFEqual(type, CFSTR("public.png"))) return NO;
+    NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyProperties(source, NULL));
+    NSDictionary *png = properties[(__bridge NSString *)kCGImagePropertyPNGDictionary];
+    return png[(__bridge NSString *)kCGImagePropertyAPNGLoopCount] != nil;
+}
+
+static UmmkaPdfStatus read_png_cover(int fd, size_t length, int32_t max_w, int32_t max_h,
+                                     CFDictionaryRef options, int output) {
+    NSMutableData *data = [NSMutableData dataWithLength:length];
+    if (!data) return UmmkaPdfStorage;
+    uint8_t *bytes = data.mutableBytes;
+    for (size_t read = 0; read < length;) {
+        ssize_t n = pread(fd, bytes + read, length - read, (off_t)read);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return UmmkaPdfStorage;
+        if (n == 0) return UmmkaPdfInvalid;
+        read += (size_t)n;
+    }
+    if (length < 8 || memcmp(bytes, "\x89PNG\r\n\x1a\n", 8)) return UmmkaPdfInvalid;
+    size_t kept = 8;
+    for (size_t offset = 8; length - offset >= 12;) {
+        uint32_t size;
+        memcpy(&size, bytes + offset, sizeof(size));
+        size_t payload = CFSwapInt32BigToHost(size);
+        if (payload > length - offset - 12) return UmmkaPdfInvalid;
+        size_t chunk = payload + 12;
+        const uint8_t *type = bytes + offset + 4;
+        BOOL end = !memcmp(type, "IEND", 4);
+        if (memcmp(type, "acTL", 4) && memcmp(type, "fcTL", 4) && memcmp(type, "fdAT", 4)) {
+            if (kept != offset) memmove(bytes + kept, bytes + offset, chunk);
+            kept += chunk;
+        }
+        if (end) {
+            if (payload) return UmmkaPdfInvalid;
+            data.length = kept;
+            CGImageSourceRef cover = CGImageSourceCreateWithData((__bridge CFDataRef)data, options);
+            if (!cover) return UmmkaPdfInvalid;
+            UmmkaPdfStatus status = read_image(cover, max_w, max_h, YES, output);
+            CFRelease(cover);
+            return status;
+        }
+        offset += chunk;
+    }
+    return UmmkaPdfInvalid;
+}
+
 UmmkaPdfStatus ummka_image_pixels(NSFileHandle *file, int32_t max_width, int32_t max_height,
                                  BOOL card, int output) {
     struct stat info;
@@ -81,10 +132,13 @@ UmmkaPdfStatus ummka_image_pixels(NSFileHandle *file, int32_t max_width, int32_t
     if (card && info.st_size > 16 * 1024 * 1024) return UmmkaPdfRasterBounds;
     NSString *fdPath = [NSString stringWithFormat:@"/dev/fd/%d", file.fileDescriptor];
     NSURL *url = [NSURL fileURLWithPath:fdPath];
-    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url,
-        (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceShouldCache: @NO});
+    NSDictionary *options = @{(__bridge NSString *)kCGImageSourceShouldCache: @NO};
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, (__bridge CFDictionaryRef)options);
     if (!source) return UmmkaPdfInvalid;
-    UmmkaPdfStatus status = read_image(source, max_width, max_height, card, output);
+    UmmkaPdfStatus status = card && has_animation(source)
+        ? read_png_cover(file.fileDescriptor, (size_t)info.st_size, max_width, max_height,
+                         (__bridge CFDictionaryRef)options, output)
+        : read_image(source, max_width, max_height, card, output);
     CFRelease(source);
     return status;
 }
