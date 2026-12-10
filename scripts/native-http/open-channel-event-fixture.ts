@@ -98,7 +98,9 @@ function row(
     metadata,
   };
 }
-export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
+export function openChannelEventFixture(
+  getAndroidForeground?: () => AndroidForeground | undefined,
+) {
   const rows = new Map<string, ReturnType<typeof row>>();
   const removedAt = new Map<string, number>();
   let active = false,
@@ -379,6 +381,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       return true;
     },
     async control(step: string | null, detail?: string | null) {
+      const foregroundAndroid = getAndroidForeground?.();
       if (!step?.startsWith("event-window-")) return false;
       const op = step.slice("event-window-".length);
       if (op === "typing" || scenario === "typing") typingStep = op;

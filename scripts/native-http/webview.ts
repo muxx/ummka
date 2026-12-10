@@ -988,10 +988,7 @@ export function webviewServers(
   }
   let pendingJoinRequest = false;
   let foregroundAndroid: AndroidForeground | undefined;
-  const eventWindow = openChannelEventFixture(async (visible) => {
-    assert(foregroundAndroid, "Missing Android Activity driver");
-    await foregroundAndroid(visible);
-  });
+  const eventWindow = openChannelEventFixture(() => foregroundAndroid);
   const originalRestartRequests: string[] = [];
   const originalRestartFile =
     "/original-restart/api/v4/files/CacheRestart01234567890123";
