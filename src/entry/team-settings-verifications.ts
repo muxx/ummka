@@ -10,6 +10,7 @@ export type TeamAccessVerification = {
   original: TeamAccessDraft;
   draft: TeamAccessDraft;
   previousInvitations: readonly string[];
+  observedInvitations: Set<string>;
 };
 export type TeamSettingsVerifications = {
   icons: Map<string, TeamIconVerification>;

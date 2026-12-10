@@ -7041,7 +7041,12 @@ export function ChannelsWorkspace({
           }
           access={
             canInvite
-              ? { account: connection, verifications: teamVerifications.access }
+              ? {
+                  account: connection,
+                  verifications: teamVerifications.access,
+                  invalidatedLinks:
+                    teamVerifications.invalidatedInvitationLinks,
+                }
               : undefined
           }
           opener={accountOverlay.opener}

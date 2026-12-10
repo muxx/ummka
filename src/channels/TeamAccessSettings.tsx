@@ -61,7 +61,10 @@ export function TeamAccessSettings({
   scrollArea: RefObject<HTMLDivElement | null>;
   onWorking: (working: boolean) => void;
   observedInvitation: () => string | undefined;
-  linkChanged: (previous: readonly string[]) => void;
+  linkChanged: (
+    verification: TeamAccessVerification,
+    replacement?: string,
+  ) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const text = teamAccessSettingsCopy[language];
@@ -160,7 +163,8 @@ export function TeamAccessSettings({
           setMessage(text.checkAgain);
           return;
         }
-        if (!current.allowOpenInvite) linkChanged(pending.previousInvitations);
+        if (!current.allowOpenInvite)
+          linkChanged(pending, current.invitationUrl);
       }
       const { original, draft } = pending;
       const changedOpen = original.allowOpenInvite !== draft.allowOpenInvite;
@@ -238,6 +242,7 @@ export function TeamAccessSettings({
               (link) => link !== undefined,
             )
           : [],
+        observedInvitations: new Set(),
       };
       verifications.set(teamId, verification);
       const result = await account.patchTeamAccess(
@@ -260,11 +265,11 @@ export function TeamAccessSettings({
         setPending(verification);
         setMessage(text.unknown);
       } else {
-        if (closesMembership) linkChanged(verification.previousInvitations);
         const invitationUrl =
           result.kind === "applied"
             ? result.invitationUrl
             : editor.original.invitationUrl;
+        if (closesMembership) linkChanged(verification, invitationUrl);
         setEditor({
           original: { ...editor.original, ...draft, invitationUrl },
           draft,

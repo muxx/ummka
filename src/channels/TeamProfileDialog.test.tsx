@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -76,7 +77,11 @@ function show({
             }
           }
           access={
-            access && { account: access, verifications: accessVerifications }
+            access && {
+              account: access,
+              verifications: accessVerifications,
+              invalidatedLinks,
+            }
           }
           opener={opener}
           refresh={refresh}
@@ -246,46 +251,98 @@ test("reports an unconfirmed closure when a new team policy keeps membership ope
   expect(access.patchTeamAccess).toHaveBeenCalledOnce();
 });
 
-test("invalidates the link from the access snapshot while the separate invitation read is pending", async () => {
-  const before = "https://chat.example.test/invite/before";
-  const after = "https://chat.example.test/invite/after";
-  const invite = {
-    readTeamInviteLink: vi
+test.each([
+  "unanswered",
+  "older link",
+  "replacement link",
+  "older link then reopened",
+] as const)(
+  "uses the access receipt to invalidate previous invitations when the independent read is %s",
+  async (initial) => {
+    const before = "https://chat.example.test/invite/before";
+    const later = "https://chat.example.test/invite/later";
+    const after = "https://chat.example.test/invite/after";
+    const reopen = initial === "older link then reopened";
+    const observedOlder = initial === "older link" || reopen;
+    const stale = observedOlder ? later : before;
+    let resolveLink!: (link: string) => void;
+    const initialRead = new Promise<string>((resolve) => {
+      resolveLink = resolve;
+    });
+    type AccessReceipt = Awaited<
+      ReturnType<WorkspaceConnection["patchTeamAccess"]>
+    >;
+    let resolveWrite!: (receipt: AccessReceipt) => void;
+    const write = new Promise<AccessReceipt>((resolve) => {
+      resolveWrite = resolve;
+    });
+    const links = vi
       .fn<WorkspaceConnection["readTeamInviteLink"]>()
-      .mockImplementationOnce(() => new Promise(() => {}))
-      .mockResolvedValueOnce(before)
-      .mockResolvedValue(after),
-    regenerateTeamInviteLink:
-      vi.fn<WorkspaceConnection["regenerateTeamInviteLink"]>(),
-  };
-  const access = {
-    readTeamAccess: vi
-      .fn<WorkspaceConnection["readTeamAccess"]>()
-      .mockResolvedValue({ ...openAccess, invitationUrl: before }),
-    patchTeamAccess: vi
-      .fn<WorkspaceConnection["patchTeamAccess"]>()
-      .mockResolvedValue({ kind: "applied", invitationUrl: after }),
-  };
-  const { account, open, invalidatedLinks } = show({
-    inviteRotation: invite,
-    access,
-  });
-  account.readTeamProfile.mockResolvedValue(original);
-  const dialog = open();
-  const settings = within(dialog.getByRole("region", { name: "Team access" }));
-  fireEvent.click(
-    await settings.findByRole("checkbox", { name: "Allow open membership" }),
-  );
-  expect(invite.readTeamInviteLink).toHaveBeenCalledOnce();
-  fireEvent.click(settings.getByRole("button", { name: "Save access" }));
-  await settings.findByText("Access saved.");
-  await dialog.findByText(/Mattermost returned the previous link/);
-  expect(dialog.queryByText(before)).toBeNull();
-  expect(invalidatedLinks.get(teamId)).toEqual(new Set([before]));
-  fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
-  await dialog.findByText(after);
-  expect(access.patchTeamAccess).toHaveBeenCalledOnce();
-});
+      .mockReturnValueOnce(initialRead);
+    if (reopen) links.mockResolvedValueOnce(before);
+    const invite = {
+      readTeamInviteLink: links
+        .mockResolvedValueOnce(stale)
+        .mockResolvedValue(after),
+      regenerateTeamInviteLink:
+        vi.fn<WorkspaceConnection["regenerateTeamInviteLink"]>(),
+    };
+    const access = {
+      readTeamAccess: vi
+        .fn<WorkspaceConnection["readTeamAccess"]>()
+        .mockResolvedValueOnce({ ...openAccess, invitationUrl: before })
+        .mockResolvedValue({
+          ...openAccess,
+          allowOpenInvite: false,
+          invitationUrl: after,
+        }),
+      patchTeamAccess: vi
+        .fn<WorkspaceConnection["patchTeamAccess"]>()
+        .mockReturnValueOnce(write),
+    };
+    const { account, open, invalidatedLinks } = show({
+      inviteRotation: invite,
+      access,
+    });
+    account.readTeamProfile.mockResolvedValue(original);
+    const dialog = open();
+    const settings = within(
+      dialog.getByRole("region", { name: "Team access" }),
+    );
+    fireEvent.click(
+      await settings.findByRole("checkbox", { name: "Allow open membership" }),
+    );
+    expect(invite.readTeamInviteLink).toHaveBeenCalledOnce();
+    fireEvent.click(settings.getByRole("button", { name: "Save access" }));
+    if (initial !== "unanswered") {
+      const observed = observedOlder ? later : after;
+      await act(async () => resolveLink(observed));
+      expect(dialog.queryByText(observed)).toBeNull();
+    }
+    resolveWrite(
+      reopen
+        ? { kind: "unconfirmed" }
+        : { kind: "applied", invitationUrl: after },
+    );
+    let settled = dialog;
+    if (reopen) {
+      await settings.findByRole("button", { name: "Check" });
+      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+      settled = open();
+      const checking = within(
+        settled.getByRole("region", { name: "Team access" }),
+      );
+      fireEvent.click(await checking.findByRole("button", { name: "Check" }));
+    }
+    await settled.findByText("Access saved.");
+    await settled.findByText(/Mattermost returned the previous link/);
+    expect(settled.queryByText(stale)).toBeNull();
+    expect(invalidatedLinks.get(teamId)).toEqual(new Set([before, stale]));
+    fireEvent.click(settled.getByRole("button", { name: "Retry" }));
+    await settled.findByText(after);
+    expect(access.patchTeamAccess).toHaveBeenCalledOnce();
+  },
+);
 
 test("reveals the focused Check action and feedback after Enter in a short form", async () => {
   const access = {
