@@ -5,12 +5,12 @@ use super::{
 };
 use crate::history::{
     AccountHistory, HistoryDatabase, HistoryError, PageWrite, PostChange, WindowSource,
-    posts::READ,
-    schema::MIGRATIONS,
-    thread_summary::{LAST_OBSERVATION, ThreadSummary},
+    posts::READ, schema::MIGRATIONS, thread_summary::ThreadSummary,
 };
 use rusqlite::params;
 use std::path::Path;
+
+const LAST_OBSERVATION: &str = "SELECT COALESCE(MAX(observation),0) FROM history_thread_summary";
 
 const URL: &str = "https://history.example.test/summary";
 const ROOT: &str = "rrrrrrrrrrrrrrrrrrrrrrrrrr";
@@ -37,13 +37,25 @@ fn root_page(version: i64, reply_count: i64) -> crate::history::ChannelHistoryPa
 
 #[test]
 fn collapsed_thread_page_updates_the_channel_summary_after_reopen() -> Result<(), HistoryError> {
+    for thread_first in [true, false] {
+        for counts in [(5, 6, 7), (7, 6, 7), (8, 7, 6)] {
+            check_thread_summary_order(thread_first, counts)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_thread_summary_order(
+    thread_first: bool,
+    (initial, channel, latest): (i64, i64, i64),
+) -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().unwrap();
     let owner = account(URL, ALICE);
     let mut store = AccountHistory::open(dir.path(), &owner)?;
-    let old = root_page(30, 5);
-    apply(&mut store, &old)?;
-    let delayed = store.begin_channel_load(CHANNEL)?;
-    let mut thread = root_page(30, 7);
+    apply(&mut store, &root_page(30, initial))?;
+    let channel_load = store.begin_channel_load(CHANNEL)?;
+    let thread_load = store.begin_channel_load(CHANNEL)?;
+    let mut thread = root_page(30, latest);
     thread.order.clear();
     thread.collapsed_threads = false;
     thread.source = WindowSource::Thread {
@@ -62,15 +74,78 @@ fn collapsed_thread_page_updates_the_channel_summary_after_reopen() -> Result<()
     };
     reply.root_id = Some(ROOT.into());
     thread.changes.extend(response.changes);
-    apply(&mut store, &thread)?;
-    store.apply_channel_window(delayed, &old)?;
+    let channel_page = root_page(30, channel);
+    if thread_first {
+        store.apply_channel_window(thread_load, &thread)?;
+        store.apply_channel_window(channel_load, &channel_page)?;
+    } else {
+        store.apply_channel_window(channel_load, &channel_page)?;
+        store.apply_channel_window(thread_load, &thread)?;
+    }
     drop(store);
     let mut store = AccountHistory::open(dir.path(), &owner)?;
     let saved = store.read_latest_window(CHANNEL, true, 10)?.unwrap();
     assert_eq!(saved.posts.len(), 1);
     assert_eq!(
         saved.posts[0].thread_summary.as_ref().unwrap().reply_count,
-        7
+        latest
+    );
+    Ok(())
+}
+
+#[test]
+fn populated_summary_survives_dispatch_migration_and_older_client() -> Result<(), HistoryError> {
+    use crate::history::schema::Migration;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let prior = &MIGRATIONS[..94];
+    let mut old = HistoryDatabase::open_with(dir.path(), URL, prior)?;
+    let handle = old.restore(&owner)?;
+    old.write(&handle, |tx| {
+        tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned) VALUES(?1,?2,?3,1,1,0,'','prior','',0)",params![ROOT,CHANNEL,ALICE])?;
+        tx.execute("INSERT INTO history_thread_summary(post_id,root_version,reply_count,last_reply_at,participant_ids) VALUES(?1,1,5,10,?2)",params![ROOT,serde_json::json!([ALICE]).to_string()])
+    })?;
+    drop(old);
+    let mut broken = prior
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    broken.push(Migration {
+        statements: MIGRATIONS[94].statements,
+        objects: prior[93].objects,
+    });
+    assert!(HistoryDatabase::open_with(dir.path(), URL, &broken).is_err());
+    drop(HistoryDatabase::open_with(dir.path(), URL, prior)?);
+    let mut fresh = AccountHistory::open(dir.path(), &owner)?;
+    let summary = fresh.read_post(ROOT)?.unwrap().thread_summary.unwrap();
+    assert_eq!(summary.reply_count, 5);
+    assert_eq!(summary.last_reply_at, 10);
+    assert_eq!(summary.participant_ids, Some(vec![ALICE.to_string()]));
+    assert_eq!(
+        fresh.read(|tx| tx.query_row(
+            "SELECT dispatch FROM history_thread_summary WHERE post_id=?1",
+            [ROOT],
+            |r| r.get::<_, i64>(0)
+        ))?,
+        0
+    );
+    apply(&mut fresh, &root_page(1, 6))?;
+    drop(fresh);
+    assert_eq!(
+        HistoryDatabase::open_with(dir.path(), URL, prior).err(),
+        Some(HistoryError::UnsupportedSchema)
+    );
+    assert_eq!(
+        AccountHistory::open(dir.path(), &owner)?
+            .read_post(ROOT)?
+            .unwrap()
+            .thread_summary
+            .unwrap()
+            .reply_count,
+        6
     );
     Ok(())
 }

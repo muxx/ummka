@@ -11,9 +11,6 @@ pub struct ThreadSummary {
     pub participant_ids: Option<Vec<String>>,
 }
 
-pub(super) const LAST_OBSERVATION: &str =
-    "SELECT COALESCE(MAX(observation),0) FROM history_thread_summary";
-
 impl ThreadSummary {
     pub(super) fn validate(&self) -> Result<(), HistoryError> {
         if self.reply_count < 0
@@ -71,7 +68,7 @@ impl ThreadSummary {
         tx: &Transaction<'_>,
         post_id: &str,
         root_version: i64,
-        observed: i64,
+        dispatch: i64,
         count_only: bool,
     ) -> Result<bool, HistoryError> {
         let participants = self
@@ -80,29 +77,39 @@ impl ThreadSummary {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|_| HistoryError::InvalidPost)?;
-        // At equal server milliseconds only a request started after the stored change can replace it.
+        let values = params![
+            post_id,
+            root_version,
+            self.reply_count,
+            self.last_reply_at,
+            participants,
+            dispatch,
+            count_only
+        ];
+        // Even an identical payload confirms the root at this dispatch. Keep its
+        // change observation stable while preventing older responses from undoing it.
+        let unchanged = tx.prepare_cached(
+            "UPDATE history_thread_summary SET dispatch=?6
+             WHERE post_id=?1 AND root_version=?2 AND dispatch<?6 AND reply_count=?3
+               AND (?7 OR (last_reply_at=?4 AND participant_ids IS ?5))
+               AND EXISTS(SELECT 1 FROM history_post WHERE id=?1 AND root_id IS NULL AND update_at<=?2
+                 AND (NOT ?7 OR (type GLOB 'system_*' AND type<>'system_auto_responder')))"
+        )?.execute(values)?;
+        if unchanged != 0 {
+            return Ok(false);
+        }
         let written = tx
             .prepare_cached(
                 "INSERT OR REPLACE INTO history_thread_summary
-                (post_id, root_version, reply_count, last_reply_at, participant_ids)
-             SELECT ?1, ?2, ?3, ?4, ?5 FROM history_post
+                (post_id, root_version, reply_count, last_reply_at, participant_ids, dispatch)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6 FROM history_post
              WHERE id=?1 AND root_id IS NULL AND update_at<=?2
                AND (NOT ?7 OR (type GLOB 'system_*' AND type<>'system_auto_responder'))
                AND NOT EXISTS (
-                SELECT 1 FROM history_thread_summary WHERE post_id=?1 AND
-                (root_version>?2 OR (root_version=?2 AND (observation>?6 OR
-                 (reply_count=?3 AND (?7 OR (last_reply_at=?4 AND participant_ids IS ?5))))))
-             )",
+                 SELECT 1 FROM history_thread_summary WHERE post_id=?1
+                 AND (root_version>?2 OR (root_version=?2 AND dispatch>=?6)))",
             )?
-            .execute(params![
-                post_id,
-                root_version,
-                self.reply_count,
-                self.last_reply_at,
-                participants,
-                observed,
-                count_only
-            ])?;
+            .execute(values)?;
         Ok(written != 0)
     }
 }

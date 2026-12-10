@@ -3,7 +3,7 @@ use super::cards::{self, CardSnapshot, IntegrationCard};
 use super::post_acknowledgements::{self, PostAcknowledgements};
 use super::post_reminders::{self, PostReminderTarget, StoredPostReminder};
 use super::reactions::{self, PostReaction, ReactionSnapshot};
-use super::thread_summary::{LAST_OBSERVATION, ThreadSummary};
+use super::thread_summary::ThreadSummary;
 use super::{
     AccountHistory, ChannelHistoryPage, HistoryError, HistoryOwner, WindowSource, windows,
 };
@@ -355,7 +355,6 @@ pub struct ChannelPostLoad {
     owner: HistoryOwner,
     channel_id: String,
     revision: i64,
-    observed_summary: i64,
     observed_attachments: i64,
     observation_order: i64,
 }
@@ -393,7 +392,6 @@ pub(crate) struct CachedPostObservation {
     post_id: String,
     channel_revision: Option<(KnownPostChannel, i64)>,
     focused_load: Option<ChannelPostLoad>,
-    observed_summary: i64,
     observation_order: i64,
 }
 
@@ -797,7 +795,6 @@ impl ChannelPostLoad {
             owner,
             revision: deletion_revision(tx, &channel_id)?,
             channel_id,
-            observed_summary: tx.query_row(LAST_OBSERVATION, [], |row| row.get(0))?,
             observed_attachments: tx
                 .query_row(attachments::LAST_OBSERVATION, [], |row| row.get(0))?,
             observation_order: reserve_observation(tx)?,
@@ -1199,19 +1196,15 @@ impl AccountHistory {
             let focused_load = focused_channel
                 .map(|id| ChannelPostLoad::begin(tx, owner.clone(), id))
                 .transpose()?;
-            let (observed_summary, observation_order) = match &focused_load {
-                Some(load) => (load.observed_summary, load.observation_order),
-                None => (
-                    tx.query_row(LAST_OBSERVATION, [], |row| row.get(0))?,
-                    reserve_observation(tx)?,
-                ),
+            let observation_order = match &focused_load {
+                Some(load) => load.observation_order,
+                None => reserve_observation(tx)?,
             };
             Ok(CachedPostObservation {
                 owner,
                 post_id,
                 channel_revision,
                 focused_load,
-                observed_summary,
                 observation_order,
             })
         })
@@ -1477,7 +1470,7 @@ impl AccountHistory {
                         tx,
                         &ticket.post_id,
                         observation.update_at,
-                        ticket.observed_summary,
+                        ticket.observation_order,
                         true,
                     )?
                 } else {
@@ -2256,7 +2249,7 @@ fn write_changes<'a>(
                         tx,
                         &p.id,
                         p.update_at,
-                        load.observed_summary,
+                        load.observation_order,
                         !full_thread_summaries,
                     )?;
                 }

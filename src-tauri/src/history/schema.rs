@@ -205,7 +205,10 @@ macro_rules! card_objects {
     (@channel $channel:expr; $owner:expr $(, $windows:expr)?; $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         card_objects!(@channel $channel, CHANNEL_MEMBERSHIP_CHANGE; $owner $(, $windows)?; $pending; $posts; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
     };
-    (@channel $channel:expr, $membership:expr; $owner:expr $(, $windows:expr)?; $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
+    (@channel $channel:expr, $membership:expr; $($rest:tt)*) => {
+        card_objects!(@channel $channel, $membership, THREAD_SUMMARY; $($rest)*)
+    };
+    (@channel $channel:expr, $membership:expr, $summary:expr; $owner:expr $(, $windows:expr)?; $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
             @owner $owner $(, $windows)?; $pending; $profiles; $sidebar_team; $posts, DELETIONS_V31;
             $joined_teams,
@@ -213,7 +216,7 @@ macro_rules! card_objects {
             $drafts,
             TEAM_SEARCH,
             TEAM_SEARCH_ORDER,
-            THREAD_SUMMARY,
+            $summary,
             POST_ATTACHMENT,
             $membership,
             DEPARTED_BY_TEAM,
@@ -240,9 +243,9 @@ macro_rules! reaction_event_objects {
     (@owner $owner:expr $(, $windows:expr)?; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         reaction_event_objects!(@channel SIDEBAR_CHANNEL_V19; $owner $(, $windows)?; $profiles; $posts; $drafts, $pending, $files, $order; $($extra),*)
     };
-    (@channel $channel:expr $(, $membership:expr)?; $owner:expr $(, $windows:expr)?; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
+    (@channel $channel:expr $(, $membership:expr $(, $summary:expr)?)?; $owner:expr $(, $windows:expr)?; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         card_objects!(
-            @channel $channel $(, $membership)?; $owner $(, $windows)?; $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
+            @channel $channel $(, $membership $(, $summary)?)?; $owner $(, $windows)?; $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
             $drafts,
             $files,
             $order,
@@ -1406,6 +1409,12 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: WINDOW_PROOF_OBJECTS,
     },
+    Migration {
+        statements: &[
+            "ALTER TABLE history_thread_summary ADD COLUMN dispatch INTEGER NOT NULL DEFAULT 0 CHECK (dispatch >= 0)",
+        ],
+        objects: SUMMARY_DISPATCH_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
@@ -1552,8 +1561,8 @@ const HISTORY_SYNC_WORK: &str = include_str!("migrations/0090_history_sync_work.
 const HISTORY_SYNC_CHECKPOINT: &str = include_str!("migrations/0090_history_sync_checkpoint.sql");
 const ACCOUNT_DISPLAY_LANGUAGE: &str = include_str!("migrations/0092_display_language.sql");
 macro_rules! history_sync_objects {
-    ($window:expr $(, $extra:expr)*) => { &reaction_event_objects!(
-    @channel SIDEBAR_CHANNEL_V79, MEMBERSHIP_WITH_DEPARTED_TEAM; OWNER_V64, $window; CHANNEL_PROFILE_V64; POSTS_V85; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    ($window:expr $(=> $summary:expr)? $(, $extra:expr)*) => { &reaction_event_objects!(
+    @channel SIDEBAR_CHANNEL_V79, MEMBERSHIP_WITH_DEPARTED_TEAM $(, $summary)?; OWNER_V64, $window; CHANNEL_PROFILE_V64; POSTS_V85; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
     SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
     COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, BODY_ACCESS_V86, POINT_TARGET_ROOT, POST_PROOF_LOOKUP, VERSIONED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER, SIGNED_CUTOFF, RECENT_OBSERVATION, CHANNEL_READ_STATE, PERMALINK_RESTRICTIONS, PERMALINK_TEAM_DEPARTURE, CHANNEL_TEAM_OBSERVATION, SERVER_MEMBERSHIP_REVISION, THREAD_WINDOW, THREAD_MEMBER, THREAD_INVALIDATION, POST_DELETION, THREAD_LOWER, THREAD_UPPER, THREAD_MEMBER_ORDER, THREAD_MEMBER_POST, CONFIRMED_THREAD_ORDER, ROSTER_OBSERVATION, DESTINATION_PROOF, HISTORY_SYNC_WORK, HISTORY_SYNC_CHECKPOINT, HISTORY_BODY_TIME $(, $extra)*
     ) };
@@ -1563,6 +1572,9 @@ const ACCOUNT_DISPLAY_LANGUAGE_OBJECTS: &[&str] =
     history_sync_objects!(WINDOWS_V75, ACCOUNT_DISPLAY_LANGUAGE);
 const WINDOWS_V93: &str = include_str!("migrations/0093_windows_schema.sql");
 const WINDOW_PROOF_OBJECTS: &[&str] = history_sync_objects!(WINDOWS_V93, ACCOUNT_DISPLAY_LANGUAGE);
+
+const SUMMARY_DISPATCH_OBJECTS: &[&str] =
+    history_sync_objects!(WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE);
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =
@@ -1625,6 +1637,7 @@ const POSTS_V31: &str = include_str!("migrations/0031_posts_schema.sql");
 const DELETIONS_V31: &str = include_str!("migrations/0031_channel_deletions_schema.sql");
 const POST_OBSERVATION: &str = include_str!("migrations/0030_post_observation.sql");
 
+const THREAD_SUMMARY_V95: &str = include_str!("migrations/0095_thread_summary_schema.sql");
 const THREAD_SUMMARY: &str = include_str!("migrations/0024_thread_summary.sql");
 
 const CHANNEL_MEMBERSHIP_CHANGE: &str =
