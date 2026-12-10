@@ -160,6 +160,22 @@ mod tests {
         near(sample(&gray, 8, 8), [137, 137, 137, 255], 1);
         near(sample(&gray, 24, 8), [188, 188, 188, 255], 1);
 
+        let limited =
+            card_image_pixels(resources, readonly(fixture!("gray-limited.heic")), 32, 32).unwrap();
+        // ImageIO renders this monochrome HEIC at its coded levels, including the limited-range tag.
+        near(sample(&limited, 8, 8), [64, 64, 64, 255], 1);
+        near(sample(&limited, 24, 8), [128, 128, 128, 255], 1);
+
+        // Both valid file type box headers occupy 36 bytes, preserving media offsets.
+        let mut extended = fixture!("card-oriented.heic").to_vec();
+        extended[..36].copy_from_slice(b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x24heic\0\0\0\0mif1miafheic");
+        let portrait = card_image_pixels(resources, readonly(&extended), 6, 12).unwrap();
+        assert_eq!(
+            (portrait.width, portrait.height),
+            (frame.width, frame.height)
+        );
+        assert_eq!(portrait.rgba, frame.rgba);
+
         // A camera-sized input and the upstream two-photo collection exercise
         // full-resolution decoding and selection of the primary photo.
         let high =

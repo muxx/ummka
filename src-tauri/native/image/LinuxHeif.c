@@ -102,13 +102,23 @@ static Image copy_pixels(heif_image *decoded, cmsHTRANSFORM transform) {
     return img;
 }
 
+// The four-byte major brand follows the standard or extended ISO box header.
+// libheif validates the complete box and its size when opening the context.
+static int still_heif(const uint8_t *bytes, size_t length) {
+    if (length < 12 || memcmp(bytes + 4, "ftyp", 4)) return 0;
+    size_t header = memcmp(bytes, "\0\0\0\1", 4) == 0 ? 16u : 8u;
+    if (length < header + 4) return 0;
+    heif_brand2 brand = heif_fourcc_to_brand((const char *)bytes + header);
+    return brand == heif_brand2_heic || brand == heif_brand2_heix || brand == heif_brand2_heim ||
+           brand == heif_brand2_heis || brand == heif_brand2_mif1;
+}
+
 int read_frame(size_t length, unsigned w, unsigned h, int original) {
     if (!original) return UNSUPPORTED;
     uint8_t *bytes = allocate(length);
     if (fread(bytes, 1, length, stdin) != length) _exit(ferror(stdin) ? STORAGE : INVALID);
     require_eof();
-    const char *mime = heif_get_file_mime_type(bytes, (int)length);
-    if (strcmp(mime, "image/heic") && strcmp(mime, "image/heif")) _exit(UNSUPPORTED);
+    if (!still_heif(bytes, length)) _exit(UNSUPPORTED);
 
     check(heif_init(NULL));
     heif_context *context = heif_context_alloc();
