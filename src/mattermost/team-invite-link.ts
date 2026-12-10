@@ -7,6 +7,12 @@ import { releaseErrorBody } from "./account-directory-error.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
 
+function teamInviteUrl(config: Configuration, inviteId: string) {
+  const link = new URL(`${config.basePath}/signup_user_complete/`);
+  link.searchParams.set("id", inviteId);
+  return link.href;
+}
+
 export async function readTeamInviteLink(
   config: Configuration,
   teamId: string,
@@ -35,9 +41,7 @@ export async function readTeamInviteLink(
       return null;
     if (!isMattermostId(inviteId))
       throw new TypeError("Invalid Mattermost team invite code.");
-    const link = new URL(`${config.basePath}/signup_user_complete/`);
-    link.searchParams.set("id", inviteId);
-    return link.href;
+    return teamInviteUrl(config, inviteId);
   } catch (error) {
     if (error instanceof ResponseError && error !== signal.reason)
       await releaseErrorBody(error);
@@ -47,7 +51,7 @@ export async function readTeamInviteLink(
 }
 
 export async function regenerateTeamInviteLink(
-  teams: TeamsApi,
+  config: Configuration,
   teamId: string,
   signal: AbortSignal,
 ) {
@@ -55,7 +59,10 @@ export async function regenerateTeamInviteLink(
   if (!isMattermostId(teamId))
     throw new TypeError("Invalid Mattermost team ID.");
   try {
-    const reply = await teams.regenerateTeamInviteIdRaw({ teamId }, { signal });
+    const reply = await new TeamsApi(config).regenerateTeamInviteIdRaw(
+      { teamId },
+      { signal },
+    );
     if (reply.raw.status !== 200) {
       await reply.raw.body?.cancel();
       return { kind: "unconfirmed" } as const;
@@ -63,7 +70,10 @@ export async function regenerateTeamInviteLink(
     const team = await reply.value();
     signal.throwIfAborted();
     return team?.id === teamId && isMattermostId(team.inviteId)
-      ? ({ kind: "applied" } as const)
+      ? ({
+          kind: "applied",
+          url: teamInviteUrl(config, team.inviteId),
+        } as const)
       : ({ kind: "unconfirmed" } as const);
   } catch (error) {
     signal.throwIfAborted();

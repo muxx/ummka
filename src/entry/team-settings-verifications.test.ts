@@ -6,7 +6,7 @@ test("keeps Team settings verifications with a single saved account session", ()
   const server = "https://example.test";
   const account = verifications.bind(server, "admin");
   account.icons.set("team", { action: "upload", applied: false });
-  account.invitationLinks.set("team", { previous: "link", confirmed: false });
+  account.invitationLinks.set("team", { previous: "link" });
   account.invalidatedInvitationLinks.set("team", new Set(["link"]));
 
   expect(verifications.bind(`${server}/`, "admin")).toBe(account);

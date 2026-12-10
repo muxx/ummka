@@ -4,7 +4,7 @@ export type TeamIconVerification = {
   action: "upload" | "removal";
   applied: boolean;
 };
-export type TeamInviteVerification = { previous: string; confirmed: boolean };
+export type TeamInviteVerification = { previous: string };
 export type TeamSettingsVerifications = {
   icons: Map<string, TeamIconVerification>;
   invitationLinks: Map<string, TeamInviteVerification>;

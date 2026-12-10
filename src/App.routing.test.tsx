@@ -1401,12 +1401,11 @@ test("keeps an invalidated link out of Invite people after replacement readback"
   const readTeamInviteLink = vi
     .fn<WorkspaceConnection["readTeamInviteLink"]>()
     .mockResolvedValueOnce(before)
-    .mockResolvedValueOnce(after)
     .mockResolvedValueOnce(before)
     .mockResolvedValueOnce(after);
   const regenerateTeamInviteLink = vi
     .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
-    .mockResolvedValue({ kind: "applied" });
+    .mockResolvedValue({ kind: "applied", url: after });
   Object.assign(connection, { readTeamInviteLink, regenerateTeamInviteLink });
   render(<App language="en" />);
   const menu = await screen.findByRole("button", {
@@ -1425,6 +1424,7 @@ test("keeps an invalidated link out of Invite people after replacement readback"
     ).getByRole("button", { name: "Regenerate" }),
   );
   await settings.findByText(after);
+  expect(readTeamInviteLink).toHaveBeenCalledOnce();
   fireEvent.click(settings.getByRole("button", { name: "Cancel" }));
   fireEvent.click(menu);
   fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
@@ -1437,7 +1437,7 @@ test("keeps an invalidated link out of Invite people after replacement readback"
   fireEvent.click(retry);
   await invite.findByText(after);
   expect(regenerateTeamInviteLink).toHaveBeenCalledOnce();
-  expect(readTeamInviteLink).toHaveBeenCalledTimes(4);
+  expect(readTeamInviteLink).toHaveBeenCalledTimes(3);
 });
 
 test("keeps invitation verification when a system permalink switches servers during the write", async () => {
@@ -1491,7 +1491,7 @@ test("keeps invitation verification when a system permalink switches servers dur
         signal?.addEventListener("abort", () => resolve(), { once: true }),
       );
       signal?.throwIfAborted();
-      return { kind: "applied" };
+      return { kind: "applied", url: after };
     });
   Object.assign(connection, {
     readTeamInviteLink,

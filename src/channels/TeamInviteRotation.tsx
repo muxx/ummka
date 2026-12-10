@@ -43,9 +43,7 @@ export function TeamInviteRotation({
   const [working, setWorking] = useState(false);
   const [confirmation, setConfirmation] = useState(false);
   const [pending, setPending] = useState(() => verifications.get(teamId));
-  const [message, setMessage] = useState(() =>
-    pending ? (pending.confirmed ? text.checkReplacement : text.unknown) : "",
-  );
+  const [message, setMessage] = useState(() => (pending ? text.unknown : ""));
   const disabled = !online || blocked || working;
 
   function readRefused() {
@@ -97,6 +95,7 @@ export function TeamInviteRotation({
 
   async function read(signal: AbortSignal, check?: TeamInviteVerification) {
     setMessage(text.reading);
+    if (check) setUrl(undefined);
     const next = await account.readTeamInviteLink(teamId, signal);
     signal.throwIfAborted();
     if (check && !next) {
@@ -138,7 +137,7 @@ export function TeamInviteRotation({
 
   function rotate(previous: string) {
     return run(async (signal) => {
-      const attempt = { previous, confirmed: false };
+      const attempt = { previous };
       verifications.set(teamId, attempt);
       setPending(attempt);
       setMessage(text.rotating);
@@ -155,12 +154,10 @@ export function TeamInviteRotation({
         return;
       }
       if (result.kind === "applied") {
-        invalidate(previous);
-        const check = { previous, confirmed: true };
-        verifications.set(teamId, check);
-        setPending(check);
-        setUrl(undefined);
-        await read(signal, check);
+        if (result.url !== previous) invalidate(previous);
+        setUrl(result.url);
+        clearVerification();
+        setMessage(result.url === previous ? text.same : text.changed);
       } else setMessage(text.unknown);
     });
   }

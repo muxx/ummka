@@ -167,15 +167,11 @@ test.each([
     message: "Couldn’t check the invitation link.",
   },
   {
-    outcome: "previous link",
-    message: "Mattermost returned the previous link. Check the link again.",
-  },
-  {
     outcome: "read forbidden",
     message: "You don’t have permission to change this team’s invitation link.",
   },
 ])(
-  "withholds the previous invitation after a confirmed rotation ($outcome)",
+  "keeps Check after an uncertain rotation and an unsuccessful read ($outcome)",
   async ({ outcome, message }) => {
     const before = `https://chat.example.test/signup_user_complete/?id=${"a".repeat(26)}`;
     const after = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;
@@ -188,13 +184,11 @@ test.each([
       );
     } else if (outcome === "read failed") {
       readTeamInviteLink.mockRejectedValueOnce(new Error("Offline"));
-    } else if (outcome === "no visible code") {
-      readTeamInviteLink.mockResolvedValueOnce(null);
-    } else readTeamInviteLink.mockResolvedValueOnce(before);
+    } else readTeamInviteLink.mockResolvedValueOnce(null);
     readTeamInviteLink.mockResolvedValueOnce(after);
     const regenerateTeamInviteLink = vi
       .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
-      .mockResolvedValue({ kind: "applied" });
+      .mockResolvedValue({ kind: "unconfirmed" });
     const { account, open } = show({
       inviteRotation: { readTeamInviteLink, regenerateTeamInviteLink },
     });
@@ -216,6 +210,11 @@ test.each([
         screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
       ).getByRole("button", { name: "Regenerate" }),
     );
+    await invitation.findByText(
+      "No reply. Check whether the invitation link changed.",
+    );
+    const check = invitation.getByRole("button", { name: "Check" });
+    fireEvent.click(check);
     await invitation.findByText(message);
     expect(invitation.queryByText(before)).toBeNull();
     fireEvent.click(invitation.getByRole("button", { name: "Check" }));
@@ -225,6 +224,38 @@ test.each([
     expect(readTeamInviteLink).toHaveBeenCalledTimes(3);
   },
 );
+
+test("displays the confirmed invitation without reading a lagging replica", async () => {
+  const before = `https://chat.example.test/signup_user_complete/?id=${"a".repeat(26)}`;
+  const stale = `https://chat.example.test/signup_user_complete/?id=${"b".repeat(26)}`;
+  const after = `https://chat.example.test/signup_user_complete/?id=${"c".repeat(26)}`;
+  const readTeamInviteLink = vi
+    .fn<WorkspaceConnection["readTeamInviteLink"]>()
+    .mockResolvedValueOnce(before)
+    .mockResolvedValue(stale);
+  const regenerateTeamInviteLink = vi
+    .fn<WorkspaceConnection["regenerateTeamInviteLink"]>()
+    .mockResolvedValue({ kind: "applied", url: after });
+  const { account, open } = show({
+    inviteRotation: { readTeamInviteLink, regenerateTeamInviteLink },
+  });
+  account.readTeamProfile.mockResolvedValue(original);
+  const invitation = within(
+    open().getByRole("region", { name: "Invitation link" }),
+  );
+  await invitation.findByText(before);
+  fireEvent.click(invitation.getByRole("button", { name: "Regenerate link" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Regenerate the invitation link?" }),
+    ).getByRole("button", { name: "Regenerate" }),
+  );
+  await invitation.findByText(after);
+  expect(invitation.queryByText(stale)).toBeNull();
+  expect(invitation.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(readTeamInviteLink).toHaveBeenCalledOnce();
+  expect(regenerateTeamInviteLink).toHaveBeenCalledOnce();
+});
 
 test.skipIf(!hasDocumentPicker)(
   "checks an unconfirmed icon upload without deleting the unsaved team name or sending again",
