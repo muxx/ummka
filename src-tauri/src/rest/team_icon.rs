@@ -385,11 +385,11 @@ mod tests {
                 let mut socket = acceptor.accept(socket).await.unwrap();
                 let mut incomplete = Vec::new();
                 let _ = socket.read_to_end(&mut incomplete).await;
-                if known_length {
-                    let end_of_headers = incomplete
-                        .windows(4)
-                        .position(|bytes| bytes == b"\r\n\r\n")
-                        .unwrap();
+                // Aborting a request body can also close TLS before HTTP headers are flushed.
+                if known_length
+                    && let Some(end_of_headers) =
+                        incomplete.windows(4).position(|bytes| bytes == b"\r\n\r\n")
+                {
                     let headers = String::from_utf8_lossy(&incomplete[..end_of_headers]);
                     let declared = headers
                         .lines()
