@@ -140,7 +140,24 @@ export function TeamProfileDialog({
     if (!target) return;
     const reveal = () => revealInForm(body, target, input ?? target);
     reveal();
-    const resize = new ResizeObserver(reveal);
+    let bodyHeight = body.clientHeight;
+    const resize = new ResizeObserver(() => {
+      const height = body.clientHeight;
+      const resized = height !== bodyHeight;
+      bodyHeight = height;
+      const active = body.ownerDocument.activeElement;
+      // When the keyboard opens during an edit, keep the field in view.
+      if (
+        !input &&
+        active instanceof HTMLElement &&
+        body.contains(active) &&
+        active.matches("input:not([readonly]), textarea:not([readonly])")
+      ) {
+        if (resized) revealInForm(body, active);
+        return;
+      }
+      reveal();
+    });
     resize.observe(body);
     resize.observe(target);
     return () => resize.disconnect();
