@@ -38,15 +38,18 @@ export type StoredChannelMentions = {
 
 export type ChannelMentionSnapshots = Record<string, StoredChannelMentions>;
 
-export type SummaryOverrides = Record<
+export type ThreadSummarySnapshots = Record<
   string,
-  NonNullable<ReturnType<typeof threadSummary>> | null
+  {
+    threadSummary: NonNullable<ReturnType<typeof threadSummary>>;
+    threadSummaryObservation: string;
+  } | null
 >;
 
 export function attachCommittedPostFields(
   change: ChannelPostChange,
   mentions?: ChannelMentionSnapshots,
-  summaries?: SummaryOverrides,
+  summaries?: ThreadSummarySnapshots,
 ): ChannelPostChange {
   if (change.kind !== "save") return change;
   const mention = mentions?.[change.id];
@@ -55,7 +58,9 @@ export function attachCommittedPostFields(
   return {
     ...change,
     ...mention,
-    ...(summary !== undefined && { threadSummary: summary ?? undefined }),
+    ...(summary === null
+      ? { threadSummary: undefined, threadSummaryObservation: undefined }
+      : summary),
   };
 }
 
@@ -373,6 +378,7 @@ export type ChannelPostChange =
   | Extract<ReceivedPostChange, { kind: "remove" }>
   | (Extract<ReceivedPostChange, { kind: "save" }> & {
       cachedProjection?: true;
+      threadSummaryObservation?: string;
       channelMentionsObservation?: string;
       reminderObservation?: string;
       reminderUpdateAt?: number;

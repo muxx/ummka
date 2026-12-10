@@ -79,9 +79,10 @@ fn check_thread_summary_order(
         store.apply_channel_window(thread_load, &thread)?;
         let receipt = store.commit_channel_window(channel_load, &channel_page)?;
         assert_eq!(
-            receipt.summary_overrides[ROOT]
+            receipt.thread_summary_snapshots[ROOT]
                 .as_ref()
                 .unwrap()
+                .thread_summary
                 .reply_count,
             latest
         );
@@ -128,7 +129,13 @@ fn same_count_point_allows_only_the_newest_full_metadata() -> Result<(), History
     store.commit_channel_window(current, &full(7, 13))?;
     for (ticket, page) in [(older, full(7, 12)), (stale_count, full(6, 11))] {
         let receipt = store.commit_channel_window(ticket, &page)?;
-        let summary = receipt.summary_overrides[ROOT].as_ref().unwrap();
+        let snapshot = receipt.thread_summary_snapshots[ROOT].as_ref().unwrap();
+        let saved = store.read_post(ROOT)?.unwrap();
+        assert_eq!(
+            saved.thread_summary_observation.as_ref(),
+            Some(&snapshot.thread_summary_observation)
+        );
+        let summary = &snapshot.thread_summary;
         assert_eq!((summary.reply_count, summary.last_reply_at), (7, 13));
     }
     Ok(())

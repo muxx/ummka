@@ -172,7 +172,7 @@ import {
   type PostAcknowledgements,
   type StoredChannelMentions,
   type StoredPostReminder,
-  type SummaryOverrides,
+  type ThreadSummarySnapshots,
 } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
@@ -1309,7 +1309,7 @@ export async function openAccountRestConnection(
             reactionUpdates?: ChannelReactionUpdates;
             withheld?: string[];
             channelMentionSnapshots?: ChannelMentionSnapshots;
-            summaryOverrides?: SummaryOverrides;
+            threadSummarySnapshots?: ThreadSummarySnapshots;
           }
       >("store_channel_history_page", {
         rid,
@@ -1322,7 +1322,7 @@ export async function openAccountRestConnection(
         reactionUpdates?: ChannelReactionUpdates;
         withheld?: string[];
         channelMentionSnapshots?: ChannelMentionSnapshots;
-        summaryOverrides?: SummaryOverrides;
+        threadSummarySnapshots?: ThreadSummarySnapshots;
       };
     },
     cancel: async (load: number) => {
@@ -2320,7 +2320,7 @@ export async function openAccountRestConnection(
             attachCommittedPostFields(
               post,
               stored.channelMentionSnapshots,
-              stored.summaryOverrides,
+              stored.threadSummarySnapshots,
             ),
           );
         const superseded =

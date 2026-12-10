@@ -67,6 +67,14 @@ function sameThreadSummary(
 // observations have their own order, independent of the body’s update time.
 function withStoredDiscussion(body: LocalPost, row: LocalPost) {
   if (
+    body.threadSummary &&
+    row.threadSummary &&
+    BigInt(body.threadSummaryObservation ?? 0) >
+      BigInt(row.threadSummaryObservation ?? 0)
+  )
+    return body;
+  if (
+    body.threadSummaryObservation === row.threadSummaryObservation &&
     body.threadSummary === row.threadSummary &&
     body.hasSavedEventReply === row.hasSavedEventReply
   )
@@ -74,6 +82,7 @@ function withStoredDiscussion(body: LocalPost, row: LocalPost) {
   return {
     ...body,
     threadSummary: row.threadSummary,
+    threadSummaryObservation: row.threadSummaryObservation,
     hasSavedEventReply: row.hasSavedEventReply,
   };
 }
@@ -307,10 +316,9 @@ export function useOwnPublishedPost(settings: Settings) {
   function presentSignedPost(original: LocalPost, post: LocalPost) {
     const known = availablePost(original);
     if (!known || post.updateAt < known.updateAt) return known;
-    const latest = {
-      ...post,
-      threadSummary: post.threadSummary ?? known.threadSummary,
-    };
+    const latest = post.threadSummary
+      ? post
+      : withStoredDiscussion(post, known);
     present(post.id, { kind: "post", post: latest });
     return latest;
   }
@@ -889,7 +897,7 @@ export function useOwnPublishedPost(settings: Settings) {
       const { kind: _kind, ...saved } = change;
       const post =
         !saved.threadSummary && prior.threadSummary
-          ? { ...saved, threadSummary: prior.threadSummary }
+          ? withStoredDiscussion(saved, prior)
           : saved;
       if (observedPost?.kind === "unavailable") {
         // A signed read begun after our denial is evidence that this post is readable again.

@@ -9,7 +9,7 @@ import {
   attachCommittedPostFields,
   type ChannelMentionSnapshots,
   type ChannelPostChange,
-  type SummaryOverrides,
+  type ThreadSummarySnapshots,
 } from "./channel-post-records.ts";
 import {
   assembleFocusedHistory,
@@ -90,7 +90,7 @@ interface ChannelHistoryWriter {
       reactionUpdates?: ChannelReactionUpdates;
       withheld?: string[];
       channelMentionSnapshots?: ChannelMentionSnapshots;
-      summaryOverrides?: SummaryOverrides;
+      threadSummarySnapshots?: ThreadSummarySnapshots;
     }
   >;
   cancel(load: number): Promise<void>;
@@ -247,7 +247,7 @@ export async function refreshChannelHistory(
       confirmed,
       withheld,
       channelMentionSnapshots,
-      summaryOverrides,
+      threadSummarySnapshots,
       reactionUpdates,
       ...result
     } = await writer.store(load, page);
@@ -258,7 +258,7 @@ export async function refreshChannelHistory(
         attachCommittedPostFields(
           change,
           channelMentionSnapshots,
-          summaryOverrides,
+          threadSummarySnapshots,
         ),
       );
     if (onReceipt && result.kind === "applied") {

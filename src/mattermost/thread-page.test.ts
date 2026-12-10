@@ -297,8 +297,15 @@ test.each(["applied", "cancelled", "superseded"] as const)(
         return {
           kind: "thread",
           confirmed: [rootId, idA, idB],
-          summaryOverrides: {
-            [rootId]: { replyCount: 8, lastReplyAt: 1003, participantIds: [] },
+          threadSummarySnapshots: {
+            [rootId]: {
+              threadSummary: {
+                replyCount: 8,
+                lastReplyAt: 1003,
+                participantIds: [],
+              },
+              threadSummaryObservation: "17",
+            },
           },
           reactionUpdates,
           cards: [null, null, null],
@@ -350,6 +357,7 @@ test.each(["applied", "cancelled", "superseded"] as const)(
       ).toContainEqual(
         expect.objectContaining({
           id: rootId,
+          threadSummaryObservation: "17",
           threadSummary: {
             replyCount: 8,
             lastReplyAt: 1003,
