@@ -22459,6 +22459,28 @@ test("the neighboring channel shows its first unread count while newer post batc
   }
 });
 
+test.runIf(isAndroid)(
+  "a member count update preserves the transition into channel info",
+  async () => {
+    const motion = compactScreenMotion();
+    const cancel = vi.fn();
+    motion.mockImplementation(() => cancel);
+    const account = mount(true);
+    const count = deferred<number>();
+    account.readChannelMemberCount.mockReturnValue(count.promise);
+    const info = await screen.findByRole("button", { name: "Channel info" });
+    fireEvent.click(info);
+    const pane = await screen.findByRole("complementary", {
+      name: "About this channel",
+    });
+    expect(motion).toHaveBeenLastCalledWith(pane, "forward");
+    cancel.mockClear();
+    await act(async () => count.resolve(23));
+    expect(account.readChannelMemberCount).toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+  },
+);
+
 test("a compact thread covers its channel timeline for live sidebar marks", async () => {
   vi.stubGlobal("innerWidth", 390);
   vi.stubGlobal("innerHeight", 844);

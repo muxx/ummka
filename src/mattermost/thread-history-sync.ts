@@ -27,6 +27,7 @@ type Job = {
   forward?: Cursor;
   olderTurn?: boolean;
   previous?: string;
+  repeatedPendingTail?: boolean;
   verify?: boolean;
   older?: Cursor;
   retryAt: number;
@@ -111,6 +112,7 @@ export function accountThreadHistorySync(
       return false;
     }
     let query: ThreadPageRequest;
+    let pendingTail = false;
     const verifying = job.verify;
     if (verifying) {
       query = { ...address, direction: "up", cursor: job.older };
@@ -136,6 +138,7 @@ export function accountThreadHistorySync(
       if (snapshot.kind === "missing") {
         query = { ...address, direction: "up" };
       } else if (snapshot.down.kind === "pendingTail") {
+        pendingTail = true;
         query = {
           ...address,
           direction: "down",
@@ -178,8 +181,11 @@ export function accountThreadHistorySync(
       query.cursor,
       query.fromCreateAt,
     ]);
-    if (token === job.previous)
+    const repeated = token === job.previous;
+    // The first shared page may predate the reply that reopened the tail.
+    if (repeated && (!pendingTail || job.repeatedPendingTail))
       throw Error("Thread synchronization did not advance.");
+    job.repeatedPendingTail = repeated;
     job.previous = token;
     const page = await fetch(query, signal);
     signal.throwIfAborted();

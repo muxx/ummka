@@ -4,6 +4,7 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -315,6 +316,7 @@ export function ChannelsFrame({
         ? openThread
         : channelId;
   const backDestinationId = conversationBack?.destinationId;
+  const sourceRouteChanged = useEffectEvent(() => onSourceRouteChange?.());
   const priorRoute = useRef({
     page: visiblePage,
     contentPage,
@@ -334,7 +336,7 @@ export function ChannelsFrame({
       addressRequestId !== old.addressRequestId;
     const paneChanged = old.page !== visiblePage || old.id !== routeId;
     // A route chosen in the still-interactive source supersedes any deferred destination.
-    if (paneChanged || enteringAddress) onSourceRouteChange?.();
+    if (paneChanged || enteringAddress) sourceRouteChanged();
     if (routePending) return;
     priorRoute.current = {
       page: visiblePage,
@@ -416,7 +418,6 @@ export function ChannelsFrame({
     returningToPanel,
     channelSwitchRequest,
     routePending,
-    onSourceRouteChange,
     addressRequestId,
     addressFromDialog,
     returningToAddress,
