@@ -182,7 +182,6 @@ type WindowState = ReturnType<Reader["getSnapshot"]>;
 type Direction = "up" | "down";
 type SelectionMotion = Direction | "neutral";
 type InboxWindow = {
-  localOpening?: ThreadOpeningResult;
   confirmedRoot?: LocalPost;
   replyCount?: number;
   opening?: boolean;
@@ -196,6 +195,7 @@ type ReadingWindow = {
   register: (id: string, capture: () => void) => () => void;
 };
 type Props = {
+  localOpening?: ThreadOpeningResult;
   connection: WorkspaceConnection;
   userId: string;
   post: LocalPost | RemovedThreadRoot;
@@ -292,7 +292,7 @@ export function ThreadPane(props: Props) {
   const [readAttempt, setReadAttempt] = useState(0);
   const initialPosition = useRef({
     post,
-    localOpening: props.inboxWindow?.localOpening,
+    localOpening: props.localOpening,
     mark: read.openingMark ?? props.reading?.initial,
     confirmed: !!read.openingMark,
   });

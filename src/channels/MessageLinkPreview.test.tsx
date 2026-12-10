@@ -12,6 +12,10 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import {
+  type Permalink,
+  preparePermalinkQuotes,
+} from "../mattermost/saved-permalink-quotes.ts";
 import { MessageLinkPreview, PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
@@ -87,6 +91,7 @@ function renderQuote(
     React.ContextType<typeof PermalinkAccount>
   >["connection"],
   statusProfiles?: ReturnType<typeof createWarmAuthorProfiles>,
+  linkPreview: Permalink = reference,
 ) {
   const open = vi.fn();
   render(
@@ -101,7 +106,7 @@ function renderQuote(
       >
         <ProfileCardSettings value={{ statusProfiles }}>
           <MessageLinkPreview
-            card={{ fields: [], linkPreview: reference }}
+            card={{ fields: [], linkPreview }}
             images={null}
             language="en"
             post={post}
@@ -489,3 +494,47 @@ test("the permalink header and an author's inline link have separate destination
   fireEvent.click(header);
   expect(open.mock.calls[1][0]).toContain(reference.postId);
 });
+
+test.each([false, true])(
+  "a prepared quote on first paint respects a later source departure (%s)",
+  async (revoked) => {
+    const parent = {
+      ...source,
+      id: post.id,
+      cards: [{ fields: [], linkPreview: reference }],
+    };
+    const read = vi.fn().mockResolvedValue([source]);
+    let permitted = true;
+    const [prepared] = await preparePermalinkQuotes(
+      [parent, parent],
+      read,
+      async () => () => undefined,
+      () => () => permitted,
+    );
+    expect(read).toHaveBeenCalledExactlyOnceWith([
+      {
+        channelId: reference.channelId,
+        postId: source.id,
+        sourceTeam: reference.team,
+      },
+    ]);
+    expect(JSON.stringify(prepared)).toEqual(JSON.stringify(parent));
+    permitted = !revoked;
+    const connection = {
+      readPermalinkPost: vi.fn(() => new Promise<LocalPost | null>(() => {})),
+      subscribeToChannelHistory: vi.fn(() => () => {}),
+      readSavedProfiles: vi.fn(),
+      readConversationRecipient: vi.fn(),
+    };
+    const link = prepared.cards?.[0].linkPreview;
+    if (link?.kind !== "permalink") throw Error("Missing prepared reference");
+    renderQuote(connection, undefined, link);
+    const card = screen.queryByText("Private release");
+    expect(Boolean(card)).toBe(!revoked);
+    expect(
+      card?.closest(".message-link-card")?.hasAttribute("data-quote-enter"),
+    ).not.toBe(true);
+    if (!revoked)
+      expect(connection.readPermalinkPost.mock.calls).toHaveLength(1);
+  },
+);

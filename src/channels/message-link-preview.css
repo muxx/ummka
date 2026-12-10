@@ -101,3 +101,21 @@
 .message-quote > a:focus-visible time {
   text-decoration: underline;
 }
+
+.pending-message-quote {
+  display: block;
+  height: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .message-quote[data-quote-enter] {
+    animation: message-quote-appear 120ms ease-out;
+  }
+}
+@keyframes message-quote-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

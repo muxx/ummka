@@ -42,3 +42,20 @@ test("a failed local write releases the account queue", async () => {
   first.close();
   second.close();
 });
+
+test("opening quotes follow the source channel across windows of the same account", () => {
+  const opening = createChannelHistoryChanges("account");
+  const source = createChannelHistoryChanges("account");
+  const allowed = opening.observeQuoteSource("releases");
+  source.notifyAccess("elsewhere", undefined, { kind: "body", postId: "post" });
+  expect(allowed()).toBe(true);
+  source.sourceChanged("releases", { kind: "left" });
+  expect(allowed()).toBe(false);
+  const rechecked = opening.observeQuoteSource("releases");
+  source.reconcileSources({ kind: "roster", teams: new Set() });
+  expect(rechecked()).toBe(false);
+  const offline = opening.observeQuoteSource("direct");
+  opening.close();
+  expect(offline()).toBe(false);
+  source.close();
+});

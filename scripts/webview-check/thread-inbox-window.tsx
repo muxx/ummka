@@ -18,6 +18,7 @@ import {
   openAccountRestConnection,
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
+import { quoteForOpening } from "../../src/mattermost/saved-permalink-quotes.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
 import { checkArchiveChannelWindow } from "./archive-channel-window.ts";
 import {
@@ -563,6 +564,32 @@ export async function checkThreadInboxWindow(url: string) {
       )
         throw Error(
           "The new account connection could not read the committed thread tail",
+        );
+      const [linked] = await account.prepareOpeningPosts([
+        {
+          ...local.root,
+          cards: [
+            {
+              fields: [],
+              linkPreview: {
+                kind: "permalink",
+                team: "browser",
+                channelName: "Design",
+                channelType: "O",
+                channelId: local.root.channelId,
+                postId: local.replies[0].id,
+              },
+            },
+          ],
+        },
+      ]);
+      const reference = linked.cards?.[0].linkPreview;
+      if (
+        reference?.kind !== "permalink" ||
+        quoteForOpening(reference)?.post.message !== local.replies[0].message
+      )
+        throw Error(
+          "The native opening projection lost an accessible saved quote.",
         );
       await waitFor(async () => {
         const draft = await account.readDraft({

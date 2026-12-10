@@ -36,6 +36,7 @@ type AccountKey = string | symbol;
 type Audience = {
   channels: Map<string, Map<Listener, Subscription>>;
   handles: number;
+  quoteSources: Map<string, symbol>;
 };
 const audiences = new Map<string, Audience>();
 const publications = new Map<AccountKey, Promise<void>>();
@@ -46,6 +47,7 @@ export function createChannelHistoryChanges(account?: string) {
   const audience = (account && audiences.get(account)) || {
     channels: new Map<string, Map<Listener, Subscription>>(),
     handles: 0,
+    quoteSources: new Map<string, symbol>(),
   };
   audience.handles++;
   if (account) audiences.set(account, audience);
@@ -57,6 +59,11 @@ export function createChannelHistoryChanges(account?: string) {
       listener(...args);
   }
   return {
+    observeQuoteSource(channelId: string) {
+      const token = audience.quoteSources.get(channelId) ?? Symbol();
+      audience.quoteSources.set(channelId, token);
+      return () => !closed && audience.quoteSources.get(channelId) === token;
+    },
     async publishAfterCommit<T>(operation: () => Promise<T>) {
       const committed = (publications.get(key) ?? Promise.resolve()).then(
         operation,
@@ -94,10 +101,12 @@ export function createChannelHistoryChanges(account?: string) {
       return unsubscribe;
     },
     sourceChanged(channelId: string, change: SourceChange) {
+      audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])
         listener.sourceChanged?.(change);
     },
     reconcileSources(change: SourceChange = { kind: "reconcile" }) {
+      audience.quoteSources.clear();
       for (const listeners of channels.values())
         for (const listener of listeners.values())
           listener.sourceChanged?.(change);
@@ -134,6 +143,7 @@ export function createChannelHistoryChanges(account?: string) {
       signedReadStartedAt?: number,
       access?: readonly LiveHistoryAccess[],
     ) {
+      audience.quoteSources.delete(channelId);
       const observed: Parameters<Listener> = [source, posts, forwardOrder];
       if (signedReadStartedAt !== undefined) observed.push(signedReadStartedAt);
       if (access?.length) observed[5] = access;
@@ -144,6 +154,7 @@ export function createChannelHistoryChanges(account?: string) {
       source: AbortSignal | undefined,
       access: LiveHistoryAccess,
     ) {
+      audience.quoteSources.delete(channelId);
       emit(channelId, [
         source,
         undefined,

@@ -622,6 +622,7 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 "read_saved_post",
                 json!({"rid":0,"channelId":"x","postId":"y"}),
             ),
+            ("read_saved_quotes", json!({"rid":0,"references":[]})),
             ("check_thread_previews", json!({"rid":0,"previews":[]})),
             (
                 "history_sync",

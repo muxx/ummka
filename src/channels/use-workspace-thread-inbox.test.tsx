@@ -954,3 +954,40 @@ test("Back can focus an opener moved one row past the first page without moving 
     vi.unstubAllGlobals();
   }
 });
+
+test("a later channel thread choice owns the pane while an earlier local window is held", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reader = vi.fn(async ({ rootId }: { rootId: string }) => {
+    if (rootId === root.id) await held;
+    return {
+      kind: "ready",
+      root: { ...root, id: rootId },
+      replies: [],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    };
+  });
+  const account = {
+    readThreadWindow: reader,
+    subscribeToChannelHistory: () => () => {},
+  } as unknown as WorkspaceConnection;
+  const { result } = renderHook(() =>
+    useWorkspaceThreadInbox(account, team, true, false, ignoreSessionIssue),
+  );
+  const first = vi.fn(),
+    second = vi.fn();
+  const before = result.current.prepareChannelThread(root, first);
+  const next = { ...root, id: "n".repeat(26) };
+  await result.current.prepareChannelThread(next, second);
+  release();
+  await before;
+  expect(first).not.toHaveBeenCalled();
+  expect(second).toHaveBeenCalledExactlyOnceWith({
+    result: {
+      snapshot: expect.objectContaining({ kind: "ready", root: next }),
+    },
+  });
+});

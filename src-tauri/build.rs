@@ -249,6 +249,7 @@ fn main() {
         "apply_channel_membership_change",
         "release_channel_membership_change",
         "read_saved_post",
+        "read_saved_quotes",
         "begin_live_reaction_load",
         "store_live_reactions",
         "prepare_attachment_image",

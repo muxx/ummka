@@ -1,4 +1,10 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import { releaseErrorBody } from "../mattermost/account-directory-error.ts";
@@ -11,6 +17,7 @@ import type {
   LinkPreview,
 } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { quoteForOpening } from "../mattermost/saved-permalink-quotes.ts";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
@@ -53,6 +60,14 @@ export const PermalinkAccount = createContext<{
   timeZone?: string;
 } | null>(null);
 type Reference = Extract<LinkPreview, { kind: "permalink" }>;
+function openingQuote(reference: Reference, format: NameFormat | undefined) {
+  const saved = format !== undefined && quoteForOpening(reference);
+  if (!saved) return undefined;
+  return {
+    ...saved,
+    author: saved.profile ? teammateName(saved.profile, format) : "",
+  };
+}
 function Permalink({
   reference,
   language,
@@ -64,21 +79,30 @@ function Permalink({
   const { statusProfiles } = useContext(ProfileCardSettings);
   const account = useContext(PermalinkAccount),
     navigation = useContext(PublishedLinkNavigation);
-  const [quoted, setQuoted] = useState<{
-    post: LocalPost;
-    author: string;
-    profile?: ProfileAvatarIdentity;
-  }>();
+  const initialReference = useRef(reference);
+  const [quoted, setQuoted] = useState<
+    | {
+        post: LocalPost;
+        author: string;
+        profile?: ProfileAvatarIdentity;
+      }
+    | undefined
+  >(() => openingQuote(reference, account?.nameFormat));
+  const placeholder = useRef<HTMLSpanElement>(null);
+  const reveal = useRef(false);
   const { channelId, postId, channelType, team } = reference;
-  useEffect(() => {
-    setQuoted(undefined);
+  useLayoutEffect(() => {
+    const seed =
+      initialReference.current &&
+      openingQuote(initialReference.current, account?.nameFormat);
+    setQuoted(seed);
     if (!account) return;
     const { connection, online, nameFormat } = account;
     const owner = new AbortController();
     let revision = 0;
     let teamVisible = true;
     let signedRead: number | undefined;
-    let sourceRoot: string | null | undefined;
+    let sourceRoot: string | null | undefined = seed?.post.rootId;
     function getPost(remote: boolean) {
       return connection.readPermalinkPost(
         channelId,
@@ -103,6 +127,13 @@ function Permalink({
       const saved = await connection.readSavedProfiles(query);
       if (!current()) return;
       const author = saved.profiles[post.userId];
+      const marker = placeholder.current;
+      if (marker) {
+        const pane = marker.closest(".thread-feed, .timeline-scroll");
+        const bounds = pane?.getBoundingClientRect();
+        const top = marker.getBoundingClientRect().top;
+        reveal.current = !!bounds && top >= bounds.top && top < bounds.bottom;
+      }
       setQuoted({
         post,
         profile: author,
@@ -135,7 +166,7 @@ function Permalink({
       let confirmed = false;
       try {
         const result = getPost(remote);
-        if (warm && remote) {
+        if (warm && remote && !seed) {
           void getPost(false)
             .then((post) => project(post, false, () => current() && !confirmed))
             .catch(() => {});
@@ -215,13 +246,21 @@ function Permalink({
         }
       },
     );
-    void read(online, true);
+    if (online || !seed) void read(online, true);
     return () => {
       unsubscribe();
       owner.abort();
     };
   }, [account, channelId, postId, channelType, team, statusProfiles]);
-  if (!quoted || !navigation) return null;
+  if (!navigation) return null;
+  if (!quoted)
+    return (
+      <span
+        ref={placeholder}
+        className="pending-message-quote"
+        aria-hidden="true"
+      />
+    );
   const excerpt =
     quoted.post.cards?.length && !publishedPostDocument(quoted.post).length
       ? publishedPostPreview(quoted.post)
@@ -237,7 +276,10 @@ function Permalink({
     "/pl/" +
     reference.postId;
   return (
-    <div className="message-link-card message-quote">
+    <div
+      className="message-link-card message-quote"
+      data-quote-enter={reveal.current || undefined}
+    >
       <PublishedPostLink
         target={publishedLinkTarget(href)}
         label={quoted.author || href}
@@ -306,7 +348,13 @@ export function MessageLinkPreview({
   if (embed.kind === "permalink")
     return (
       <Permalink
-        key={JSON.stringify([prefs.scope, embed.channelId, embed.postId])}
+        key={JSON.stringify([
+          prefs.scope,
+          embed.team,
+          embed.channelType,
+          embed.channelId,
+          embed.postId,
+        ])}
         reference={embed}
         language={language}
       />

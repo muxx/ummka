@@ -11,7 +11,9 @@ export function captureCardFragment(
   const cards = row.querySelector(
     ":scope > .timeline-post-body > .published-post-cards",
   );
-  const firstCard = cards?.querySelector("[data-published-card]");
+  const firstCard = cards?.querySelector(
+    "[data-published-card], .message-link-card",
+  );
   if (!cards || !firstCard) return;
   const bounds = pane.getBoundingClientRect();
   const top = bounds.top + entranceY,
@@ -31,7 +33,7 @@ export function captureCardFragment(
       parts.push({ node, offset: bounds.top - top });
   };
   for (const child of cards.querySelectorAll(
-    ":scope > [data-published-card-origin] > *",
+    ":scope > [data-published-card-origin] > *, :scope > .message-link-card",
   )) {
     if (child.hasAttribute("data-published-card")) {
       const bounds = child.getBoundingClientRect();
@@ -56,6 +58,8 @@ export function captureCardFragment(
         if (adjacent > thumbnail)
           parts.splice(adjacent, 0, ...parts.splice(thumbnail, 1));
       }
+    } else if (child.matches(".message-link-card")) {
+      for (const part of child.children) includeVisible(part);
     } else includeVisible(child);
   }
   // Attachments, reactions and any other sections following the cards

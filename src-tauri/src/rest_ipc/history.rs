@@ -625,6 +625,19 @@ pub(crate) async fn check_thread_previews<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn read_saved_quotes<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    references: Vec<crate::history::QuoteReference>,
+) -> Result<Vec<Option<StoredPost>>, ExchangeError> {
+    super::session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            view.read_saved_quotes(&references)
+        })
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn read_saved_post<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,

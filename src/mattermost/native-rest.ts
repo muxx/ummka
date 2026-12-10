@@ -316,6 +316,7 @@ import {
   projectComposerPreferences,
   type SavedComposerPreferences,
 } from "./saved-composer-preferences.ts";
+import { preparePermalinkQuotes } from "./saved-permalink-quotes.ts";
 import {
   createSavedPostState,
   projectSavedPostMembership,
@@ -2410,6 +2411,33 @@ export async function openAccountRestConnection(
         };
       });
     }, signal);
+  }
+  function prepareOpeningPosts(rows: LocalPost[], signal?: AbortSignal) {
+    return withAccountLifetime(
+      (active) =>
+        preparePermalinkQuotes(
+          rows,
+          (references) =>
+            readWhileOpen(
+              () =>
+                invoke<(LocalPost | null)[]>("read_saved_quotes", {
+                  rid,
+                  references,
+                }),
+              active,
+            ),
+          async (ids) => {
+            const { profiles } = await readSavedProfiles(
+              { ids, usernames: [] },
+              active,
+            );
+            const store = accountProfilesFor(accountLifetime.signal);
+            return (id) => (store.isDenied(id) ? undefined : profiles[id]);
+          },
+          historyChanges.observeQuoteSource,
+        ),
+      signal,
+    );
   }
   function readStoredThreadWindow(query: ThreadWindowQuery) {
     return readWhileOpen(() =>
@@ -4640,13 +4668,25 @@ export async function openAccountRestConnection(
         invoke<LocalPost | null>("read_saved_post", { rid, channelId, postId }),
       );
     },
-    readThreadWindow: readStoredThreadWindow,
-    readChannelWindow(query: ChannelWindowQuery) {
-      return readWhileOpen(() =>
+    prepareOpeningPosts,
+    async readThreadWindow(query: ThreadWindowQuery) {
+      const window = await readStoredThreadWindow(query);
+      if (window.kind !== "ready") return window;
+      const [root, ...replies] = await prepareOpeningPosts([
+        window.root,
+        ...window.replies,
+      ]);
+      return { ...window, root, replies };
+    },
+    async readChannelWindow(query: ChannelWindowQuery) {
+      const window = await readWhileOpen(() =>
         invoke<LocalChannelWindow | null>("read_channel_window", {
           rid,
           query,
         }),
+      );
+      return (
+        window && { ...window, posts: await prepareOpeningPosts(window.posts) }
       );
     },
     async signOut() {

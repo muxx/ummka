@@ -584,32 +584,46 @@ export function useWorkspaceThreadInbox(
       return readRoot(request);
     };
     if (!returning && (!selection || selection.id === id)) return open();
-    preparing.current = request;
-    return readSavedThread(
-      connection,
-      {
-        channelId: address.channelId,
-        rootId: id,
-        teamId,
-        collapsedThreads: true,
-      },
-      parked?.place,
-      undefined,
-      inbox.currentMembership(id) ?? row,
-      request.controller.signal,
-      "prepare",
-      !!inbox.currentMembership(id),
-    ).then(
-      (result) =>
-        open(
-          result.snapshot.kind === "unavailable" &&
-            result.snapshot.reason !== "deleted"
-            ? undefined
-            : { result },
-        ),
-      (error) => open({ error }),
-    );
+    return prepare(request, parked, open, row);
   }
+  const cancelPreparation = useCallback(() => {
+    preparing.current?.controller.abort();
+    preparing.current = null;
+  }, []);
+  async function prepare(
+    request: Opening,
+    parked: ThreadVisitPlace | undefined,
+    show: (opening?: ThreadOpeningResult) => void | Promise<void>,
+    cached?: ThreadInboxRow,
+  ) {
+    cancelPreparation();
+    preparing.current = request;
+    const { channelId, id: rootId, controller } = request;
+    let opening: ThreadOpeningResult | undefined;
+    try {
+      const result = await readSavedThread(
+        connection,
+        { channelId, rootId, teamId, collapsedThreads: !!collapsedThreads },
+        parked?.place,
+        undefined,
+        inbox?.currentMembership(rootId) ?? cached,
+        controller.signal,
+        "prepare",
+        !!inbox?.currentMembership(rootId),
+      );
+      if (
+        result.snapshot.kind !== "unavailable" ||
+        result.snapshot.reason === "deleted"
+      )
+        opening = { result };
+    } catch (error) {
+      opening = { error };
+    }
+    if (preparing.current !== request || controller.signal.aborted) return;
+    preparing.current = null;
+    return show(opening);
+  }
+
   const confirmFollowing = useCallback(
     (id: string, following: boolean) => {
       if (following) void inbox?.confirmFollow();
@@ -674,9 +688,21 @@ export function useWorkspaceThreadInbox(
     state,
     opened: Boolean(inbox && visited.current),
     visible: Boolean(inbox && visible && !paused),
-    cancelPreparation() {
-      preparing.current?.controller.abort();
-      preparing.current = null;
+    cancelPreparation,
+    prepareChannelThread(
+      post: LocalPost,
+      show: (opening?: ThreadOpeningResult) => void,
+    ) {
+      const request = {
+        id: post.id,
+        channelId: post.channelId,
+        controller: new AbortController(),
+      };
+      return prepare(
+        request,
+        windows?.readingPlace(post.channelId, post.id),
+        show,
+      );
     },
     paused: Boolean(inbox && visible && paused),
     selectedId: inbox && !accessDenied && !denied ? selectedRowId : undefined,
