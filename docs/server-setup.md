@@ -2,9 +2,15 @@
 
 For standard HTTPS links that open Ummka directly, see [App Links](app-links.md).
 
-On macOS and Android, Ummka opens GitLab and other configured SSO providers in the system browser. After sign-in, Mattermost returns the session to `io.github.muxx.ummka.auth://callback`. An administrator must allow the ummka scheme on each Mattermost installation where people use browser sign-in. The Linux preview supports password sign-in on servers that enable it.
+## Sign in with GitLab
 
-## Allow the return to ummka
+First, open your Mattermost server in a browser and try **Sign in with GitLab**. If it works, your server already trusts GitLab. On macOS and Android, ask your Mattermost administrator to allow the return to Ummka as described below. The current Linux preview supports password sign-in when the server allows it. Linux users on SSO-only servers can access their workspace in the browser.
+
+If GitLab sign-in has not been set up, an administrator registers **Mattermost** as an OAuth application in **GitLab** and enters the application's ID and secret in the Mattermost GitLab authentication settings. On Mattermost 10.10.1, **Enable OAuth 2.0 Service Provider** can stay off for GitLab sign-in. GitLab acts as the provider. [Mattermost's GitLab setup guide](https://docs.mattermost.com/deployment/sso-gitlab)
+
+## Allow the return to Ummka on macOS and Android
+
+After browser sign-in, Mattermost uses `io.github.muxx.ummka.auth://callback` to return to the app. A Mattermost administrator makes this change once per server.
 
 1. Open the active server configuration with `mmctl config edit`, or edit `config.json` if that file is the configuration source for your deployment.
 2. In `NativeAppSettings.AppCustomURLSchemes`, append `io.github.muxx.ummka.auth://`. Keep every existing entry. With the Mattermost 10.10.1 defaults the array becomes:
@@ -20,9 +26,15 @@ If your deployment manages this setting through the environment, update `MM_NATI
 MM_NATIVEAPPSETTINGS_APPCUSTOMURLSCHEMES: "mmauth:// mmauthbeta:// io.github.muxx.ummka.auth://"
 ```
 
-## Recognize this error
+### Recognize this error
 
 A Mattermost page saying **Invalid custom url scheme has been provided** means the server rejected the return address before opening the SSO provider. In the 10.10.1 System Console the similarly named **Custom URL Schemes** field controls clickable schemes in messages. Browser sign-in uses the separate native-app setting above. [Native defaults](https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/config.go#L306-L308) · [SSO handler](https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/web/oauth.go#L465-L478) · [System Console setting](https://github.com/mattermost/mattermost/blob/v10.10.1/webapp/channels/src/components/admin_console/admin_definition.tsx#L3165-L3172) · [Environment parsing](https://github.com/mattermost/mattermost/blob/v10.10.1/server/config/environment.go#L73-L80)
+
+## Linux browser sign-in prototype
+
+These settings apply only to the Linux prototype. In the prototype tested on Mattermost Entry 12.1.0, **Mattermost** also acts as an OAuth provider for **Ummka**. After GitLab signs the user in, the browser returns a one-time code to Ummka on a local port.
+
+For that prototype, the administrator enabled **Enable OAuth 2.0 Service Provider** and **Enable Dynamic Client Registration** under **System Console > Integrations > Integration Management**. The **DCR Redirect URI Allowlist** included `http://127.0.0.1:*/auth/callback`. The wildcard lets Ummka choose a free port on the user's computer. [Mattermost's OAuth client registration guide](https://docs.mattermost.com/developers/integrate/apps/authentication/oauth2)
 
 ## Open links in Ummka
 
