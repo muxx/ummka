@@ -15863,6 +15863,38 @@ test.each([false, true])(
   },
 );
 
+test("the channel updates its reply button while an inline edit keeps the unsaved body", async () => {
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  await invokeOwnAction(root.message, "Edit");
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  fireEvent.change(field, { target: { value: "Keep this unsaved edit" } });
+  const change = {
+    ...localRoot(),
+    kind: "save" as const,
+    threadSummary: {
+      replyCount: 2,
+      lastReplyAt: 400,
+      participantIds: [foreign],
+    },
+  };
+  act(() =>
+    account.notifyChannelHistoryChanged(general, new AbortController().signal, [
+      change,
+    ]),
+  );
+  const button = await screen.findByRole("button", {
+    name: /Open thread, 2 replies/,
+  });
+  expect(button.querySelector("time")?.dateTime).toBe(
+    new Date(400).toISOString(),
+  );
+  expect(screen.getByRole("textbox", { name: "Edit message" })).toBe(field);
+  expect(field.value).toBe("Keep this unsaved edit");
+  expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
+});
+
 test("the mounted channel retains committed participant and last reply changes while a delete dialog is open", async () => {
   const account = mount(true, true, {
     rootAuthor: foreign,

@@ -311,7 +311,7 @@ export function TimelinePost({
   const reactionScope = useContext(PublishedReactions);
   const ownText = ownPublishedPostCopy[locale];
   const surface = inThread ? "thread" : "channel";
-  const { post, reading, edit } = timelinePostPresentation(
+  const { post, discussion, reading, edit } = timelinePostPresentation(
     stored,
     own,
     surface,
@@ -402,8 +402,8 @@ export function TimelinePost({
     post.outgoing.state.kind !== "delivered";
   const priority = post.outgoing ? undefined : post.displayPriority;
   const summary =
-    !post.outgoing && !post.rootId && (collapsedThreads || system)
-      ? post.threadSummary
+    discussion && !discussion.rootId && (collapsedThreads || system)
+      ? discussion.threadSummary
       : undefined;
   const eventPost =
     system &&
@@ -423,8 +423,7 @@ export function TimelinePost({
     </PostTimestamp>
   );
   const showCount = Boolean(summary && summary.replyCount > 0);
-  const knownDiscussion =
-    system && !post.outgoing && !summary && post.hasSavedEventReply;
+  const knownDiscussion = system && !summary && discussion?.hasSavedEventReply;
   const showDiscussion = showCount || knownDiscussion;
   const open =
     !post.outgoing &&

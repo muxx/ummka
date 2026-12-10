@@ -1115,14 +1115,19 @@ export function timelinePostPresentation(
     (form.kind === "edit" || form.fromEdit)
       ? form
       : null;
-  const post: TimelineMessage =
-    edit?.post ??
-    (!stored.outgoing &&
+  const current: TimelineMessage =
+    !stored.outgoing &&
     reading?.kind === "post" &&
     reading.post.updateAt >= stored.updateAt
       ? mergePostChannelMentions(reading.post, reading.post, stored, false)
-      : stored);
-  return { post, reading, edit };
+      : stored;
+  const post: TimelineMessage = edit?.post ?? current;
+  return {
+    post,
+    discussion: current.outgoing ? undefined : current,
+    reading,
+    edit,
+  };
 }
 
 export function retainPostRows(
