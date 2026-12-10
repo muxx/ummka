@@ -153,6 +153,7 @@ import { checkTeamIcon } from "./team-icon.ts";
 import { checkTeamInviteLink } from "./team-invite-link.ts";
 import { checkTeamMemberAddition } from "./team-member-addition.ts";
 import { checkTeamMemberRoles } from "./team-member-roles.ts";
+import { checkTeamProfile } from "./team-profile.ts";
 import { checkThreadFollow } from "./thread-follow.ts";
 import { checkThreadList } from "./thread-list.ts";
 import { checkThreadObservation } from "./thread-observation.ts";
@@ -2322,6 +2323,45 @@ await checkTeamInviteLink(
   new Configuration({ basePath: base, accessToken: readerToken }),
   new Configuration({ basePath: base, accessToken: observerToken }),
   rolesFixtureTeam.id,
+  token,
+  version,
+);
+const profileFixtureTeam = await (
+  await create(
+    "teams",
+    {
+      name: "team-profile-contract",
+      display_name: "Team profile contract",
+      description: "Team resources and contacts",
+      type: "I",
+      allow_open_invite: true,
+    },
+    token,
+  )
+).json();
+assert.ok(profileFixtureTeam.id);
+await create(
+  `teams/${profileFixtureTeam.id}/members`,
+  { team_id: profileFixtureTeam.id, user_id: reader.id },
+  token,
+);
+const foreignProfileTeam = await (
+  await create(
+    "teams",
+    {
+      name: "other-team-profile-contract",
+      display_name: "Other team profile contract",
+      type: "I",
+    },
+    token,
+  )
+).json();
+assert.ok(foreignProfileTeam.id);
+await checkTeamProfile(
+  session,
+  new Configuration({ basePath: base, accessToken: readerToken }),
+  profileFixtureTeam.id,
+  foreignProfileTeam.id,
   token,
   version,
 );

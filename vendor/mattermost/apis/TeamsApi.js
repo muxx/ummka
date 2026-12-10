@@ -3,6 +3,7 @@ import { AddTeamMemberRequestToJSON, } from '../models/AddTeamMemberRequest.js';
 import { EmailInviteWithErrorFromJSON, } from '../models/EmailInviteWithError.js';
 import { InviteGuestsToTeamRequestToJSON, } from '../models/InviteGuestsToTeamRequest.js';
 import { InviteUsersToTeamRequestToJSON, } from '../models/InviteUsersToTeamRequest.js';
+import { PatchTeamRequestToJSON, } from '../models/PatchTeamRequest.js';
 import { StatusOKFromJSON, } from '../models/StatusOK.js';
 import { TeamFromJSON, } from '../models/Team.js';
 import { TeamMemberFromJSON, } from '../models/TeamMember.js';
@@ -419,6 +420,42 @@ export class TeamsApi extends runtime.BaseAPI {
     }
     async inviteUsersToTeam(requestParameters, initOverrides) {
         const response = await this.inviteUsersToTeamRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async patchTeamRequestOpts(requestParameters) {
+        if (requestParameters['teamId'] == null) {
+            throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling patchTeam().');
+        }
+        if (requestParameters['patchTeamRequest'] == null) {
+            throw new runtime.RequiredError('patchTeamRequest', 'Required parameter "patchTeamRequest" was null or undefined when calling patchTeam().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/teams/{team_id}/patch`;
+        urlPath = urlPath.replace('{team_id}', encodeURIComponent(String(requestParameters['teamId'])));
+        return {
+            path: urlPath,
+            method: 'PUT',
+            headers: headerParameters,
+            query: queryParameters,
+            body: PatchTeamRequestToJSON(requestParameters['patchTeamRequest']),
+        };
+    }
+    async patchTeamRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.patchTeamRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => TeamFromJSON(jsonValue));
+    }
+    async patchTeam(requestParameters, initOverrides) {
+        const response = await this.patchTeamRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async removeTeamMemberRequestOpts(requestParameters) {

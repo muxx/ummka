@@ -135,6 +135,7 @@ import {
   correctTeamMemberRequest,
   correctTeamMemberSchemeRolesRequest,
 } from "./team-member-correction.ts";
+import { correctTeamProfile } from "./team-profile-correction.ts";
 import {
   correctThreadListModel,
   correctThreadListQuery,
@@ -1535,6 +1536,33 @@ test("the guest invitation contract describes the request, receipt, and refusals
   );
 });
 
+test("the team profile request limits writes to the display name and description", () => {
+  const operation = at(contract, [
+    "paths",
+    "/api/v4/teams/{team_id}/patch",
+    "put",
+  ]);
+  const schema = at(operation, [
+    "requestBody",
+    "content",
+    "application/json",
+    "schema",
+  ]);
+  assert.equal(at(schema, ["additionalProperties"]), false);
+  assert.equal(at(schema, ["minProperties"]), 1);
+  assert.deepEqual(
+    Object.keys(object(at(schema, ["properties"]), "team profile")).sort(),
+    ["description", "display_name"],
+  );
+  assert.equal(at(schema, ["properties", "display_name", "maxLength"]), 64);
+  assert.deepEqual(at(operation, ["responses", "404"]), {
+    $ref: "#/components/responses/NotFound",
+  });
+  assert.deepEqual(at(operation, ["responses", "500"]), {
+    $ref: "#/components/responses/InternalServerError",
+  });
+});
+
 test("retains the catalog operations, security and transitive models", () => {
   for (const { file, path, method } of catalog) {
     const key = [path, method.toLowerCase()];
@@ -1629,6 +1657,8 @@ test("retains the catalog operations, security and transitive models", () => {
         source,
         object(at(read("status-12.1.0.yaml"), key), path),
       );
+    if (source.operationId === "PatchTeam")
+      expected = correctTeamProfile(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddTeamMember")
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "InviteUsersToTeam")
@@ -2958,6 +2988,10 @@ const {
   RoleToJSON,
   PatchUserRequestToJSON,
   PatchUserRequestFromJSON,
+  PatchTeamRequestFromJSON,
+  PatchTeamRequestToJSON,
+  PatchTeamRequestToJSONTyped,
+  instanceOfPatchTeamRequest,
   PostListFromJSON,
   GetGroupsAssociatedToChannelsByTeam200ResponseFromJSON,
   GetGroupsAssociatedToChannelsByTeam200ResponseToJSON,
@@ -2973,6 +3007,134 @@ const {
   TeamMemberToJSON,
   UsersApi,
 } = await import(pathToFileURL(resolve(work, "compiled/index.js")).href);
+test("generated team profile writes require a field before sending", async () => {
+  const bodies: unknown[] = [];
+  const teams = new TeamsApi(
+    new Configuration({
+      basePath: "https://example.test/mattermost",
+      fetchApi: async (_url: string, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ id: "team" });
+      },
+    }),
+  );
+  for (const patchTeamRequest of [
+    {},
+    { description: undefined },
+    { displayName: Symbol("not a string") },
+    { displayName: "New name", description: 5 },
+    { display_name: "Wire name", description: "" },
+  ]) {
+    assert.equal(instanceOfPatchTeamRequest(patchTeamRequest), false);
+    await assert.rejects(
+      teams.patchTeam({ teamId: "team", patchTeamRequest }),
+      /Invalid PatchTeamRequest/,
+    );
+  }
+  assert.deepEqual(bodies, []);
+  for (const patchTeamRequest of [
+    { displayName: "New name" },
+    { description: "" },
+    { displayName: "New name", description: "" },
+  ]) {
+    await teams.patchTeam({ teamId: "team", patchTeamRequest });
+  }
+  assert.deepEqual(bodies, [
+    { display_name: "New name" },
+    { description: "" },
+    { display_name: "New name", description: "" },
+  ]);
+});
+
+test("generated team profile writes send the values read for validation", async () => {
+  const bodies: unknown[] = [];
+  const teams = new TeamsApi(
+    new Configuration({
+      basePath: "https://example.test/mattermost",
+      fetchApi: async (_url: string, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ id: "team" });
+      },
+    }),
+  );
+  for (const fields of [{}, { description: "" }]) {
+    let reads = 0;
+    const patchTeamRequest = {
+      ...fields,
+      get displayName() {
+        return ++reads === 1 ? "New name" : undefined;
+      },
+    };
+    await teams.patchTeam({ teamId: "team", patchTeamRequest });
+    assert.equal(reads, 1);
+  }
+  assert.deepEqual(bodies, [
+    { display_name: "New name" },
+    { display_name: "New name", description: "" },
+  ]);
+});
+
+test("generated team profile writes reject a body missing at serialization", async () => {
+  const request: {
+    teamId: string;
+    patchTeamRequest?: { displayName: string };
+  } = {
+    teamId: "team",
+    patchTeamRequest: { displayName: "New name" },
+  };
+  let dispatches = 0;
+  const teams = new TeamsApi(
+    new Configuration({
+      basePath: "https://example.test/mattermost",
+      accessToken: async () => {
+        delete request.patchTeamRequest;
+        return "test-token";
+      },
+      fetchApi: async () => {
+        dispatches += 1;
+        return Response.json({ id: "team" });
+      },
+    }),
+  );
+  const missingBody = /Invalid PatchTeamRequest model/;
+  await assert.rejects(teams.patchTeam(request), missingBody);
+
+  let reads = 0;
+  await assert.rejects(
+    teams.patchTeam({
+      teamId: "team",
+      get patchTeamRequest() {
+        return ++reads === 1 ? { description: "" } : undefined;
+      },
+    }),
+    missingBody,
+  );
+  assert.equal(dispatches, 0);
+  assert.throws(() => PatchTeamRequestToJSONTyped(undefined), missingBody);
+  assert.throws(() => PatchTeamRequestToJSONTyped(null), missingBody);
+});
+
+test("generated team profile codecs distinguish model and wire fields", () => {
+  for (const invalid of [
+    null,
+    [],
+    {},
+    { description: 5 },
+    { display_name: "Name", description: null },
+    { displayName: "Unexpected model key", description: "" },
+  ]) {
+    assert.throws(
+      () => PatchTeamRequestFromJSON(invalid),
+      /Invalid PatchTeamRequest/,
+    );
+  }
+  const model = { displayName: "New name", description: "" };
+  const wire = { display_name: "New name", description: "" };
+  assert.equal(instanceOfPatchTeamRequest(model), true);
+  assert.deepEqual(PatchTeamRequestToJSON(model), wire);
+  assert.deepEqual(PatchTeamRequestFromJSON(wire), model);
+});
+
 test("the signed candidate client sends the last profile and offset on the continuation", async () => {
   const first = "a".repeat(26);
   const second = "b".repeat(26);
