@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { TeamProfileDialog } from "./TeamProfileDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./workspace-dom.test-utils.ts";
@@ -235,4 +236,56 @@ test("suppresses a held Enter in the name field after a refused save", async () 
   expect(fireEvent.keyDown(name, { key: "Enter", repeat: true })).toBe(false);
   expect(fireEvent.keyDown(name, { key: " ", repeat: true })).toBe(true);
   expect(account.patchTeamProfile).toHaveBeenCalledOnce();
+});
+
+test.each([null, 403, 404])(
+  "clears the previous team profile after a check loses read access (%s)",
+  async (status) => {
+    const { account, open, refresh } = show();
+    account.readTeamProfile
+      .mockResolvedValueOnce(original)
+      .mockImplementationOnce(async () => {
+        if (status === null) return null;
+        throw new ResponseError(new Response(null, { status }));
+      });
+    account.patchTeamProfile.mockResolvedValueOnce({ kind: "unconfirmed" });
+    const dialog = open();
+    const save = await dialog.findByRole("button", { name: "Save" });
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Description",
+    });
+    fireEvent.change(name, { target: { value: "Snow" } });
+    fireEvent.click(save);
+    fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+    await dialog.findByText("Team settings are unavailable.");
+    expect(name.value).toBe("");
+    expect(description.value).toBe("");
+    expect(name.readOnly).toBe(true);
+    expect(dialog.queryByRole("button", { name: "Check" })).toBeNull();
+    expect(account.patchTeamProfile).toHaveBeenCalledOnce();
+    expect(refresh).not.toHaveBeenCalled();
+  },
+);
+
+test("keeps the readable profile after a write permission refusal", async () => {
+  const { account, open } = show();
+  account.readTeamProfile.mockResolvedValueOnce(original);
+  account.patchTeamProfile.mockResolvedValueOnce({
+    kind: "refused",
+    refusal: { status: 403, code: "fixture.forbidden", message: "Refused" },
+  });
+  const dialog = open();
+  const save = await dialog.findByRole("button", { name: "Save" });
+  fireEvent.change(dialog.getByRole("textbox", { name: "Team name" }), {
+    target: { value: "Snow" },
+  });
+  fireEvent.click(save);
+  await dialog.findByText("Team settings are unavailable.");
+  expect(
+    dialog.getByRole<HTMLTextAreaElement>("textbox", { name: "Description" })
+      .value,
+  ).toBe(original.description);
 });

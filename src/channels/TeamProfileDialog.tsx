@@ -120,14 +120,31 @@ export function TeamProfileDialog({
     }
   }
 
+  async function readProfile(signal: AbortSignal) {
+    const current = await account
+      .readTeamProfile(teamId, signal)
+      .catch((error: unknown) => {
+        if (
+          signal.aborted ||
+          workspaceFailure(error, "network") !== "forbidden"
+        )
+          throw error;
+        return null;
+      });
+    signal.throwIfAborted();
+    if (!current) {
+      setEditor(null);
+      setPending(undefined);
+      setIssue(undefined);
+      setUnavailable(true);
+    }
+    return current;
+  }
+
   function read() {
     return run("reading", async (signal) => {
-      const current = await account.readTeamProfile(teamId, signal);
-      signal.throwIfAborted();
-      if (!current) {
-        setUnavailable(true);
-        return;
-      }
+      const current = await readProfile(signal);
+      if (!current) return;
       setEditor({ initial: current, draft: current });
       setMessage("");
     });
@@ -160,12 +177,8 @@ export function TeamProfileDialog({
   function verify(check: Pending) {
     return run("checking", async (signal) => {
       if (check.kind === "verify") {
-        const current = await account.readTeamProfile(teamId, signal);
-        signal.throwIfAborted();
-        if (!current) {
-          setUnavailable(true);
-          return;
-        }
+        const current = await readProfile(signal);
+        if (!current) return;
         const conflict: TeamProfilePatch = {};
         const remaining: TeamProfilePatch = {};
         for (const field of ["displayName", "description"] as const) {
@@ -359,11 +372,11 @@ export function TeamProfileDialog({
               </span>
             )}
           </div>
-        </div>
-        <footer>
           <p role="status" className="create-channel-status">
             {status}
           </p>
+        </div>
+        <footer>
           <button type="button" disabled={!canDismiss} onClick={dismiss}>
             {text.cancel}
           </button>
