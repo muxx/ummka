@@ -80,10 +80,18 @@
  {{#discriminator}}
      if (!ignoreDiscriminator) {
  {{#discriminator.mappedModels}}
-@@ -173,6 +200,13 @@
+@@ -168,11 +195,20 @@
+     return {{classname}}ToJSONTyped(json, false){{#vendorExtensions.x-typescript-fetch-wire-type}}!{{/vendorExtensions.x-typescript-fetch-wire-type}};
+ }
+
+-export function {{classname}}ToJSONTyped(value?: {{#hasReadOnly}}Omit<{{classname}}, {{#readOnlyVars}}'{{name}}'{{^-last}}|{{/-last}}{{/readOnlyVars}}>{{/hasReadOnly}}{{^hasReadOnly}}{{classname}}{{/hasReadOnly}} | null, ignoreDiscriminator: boolean = false): {{#vendorExtensions.x-typescript-fetch-wire-type}}{{{vendorExtensions.x-typescript-fetch-wire-type}}} | null | undefined{{/vendorExtensions.x-typescript-fetch-wire-type}}{{^vendorExtensions.x-typescript-fetch-wire-type}}any{{/vendorExtensions.x-typescript-fetch-wire-type}} {
++export function {{classname}}ToJSONTyped({{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}value: {{classname}}{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}{{^vendorExtensions.x-typescript-fetch-nonempty-string-object}}value?: {{#hasReadOnly}}Omit<{{classname}}, {{#readOnlyVars}}'{{name}}'{{^-last}}|{{/-last}}{{/readOnlyVars}}>{{/hasReadOnly}}{{^hasReadOnly}}{{classname}}{{/hasReadOnly}} | null{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}, ignoreDiscriminator: boolean = false): {{#vendorExtensions.x-typescript-fetch-wire-type}}{{{vendorExtensions.x-typescript-fetch-wire-type}}}{{^vendorExtensions.x-typescript-fetch-nonempty-string-object}} | null | undefined{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}{{/vendorExtensions.x-typescript-fetch-wire-type}}{{^vendorExtensions.x-typescript-fetch-wire-type}}any{{/vendorExtensions.x-typescript-fetch-wire-type}} {
+     {{#hasVars}}
++    {{^vendorExtensions.x-typescript-fetch-nonempty-string-object}}
      if (value == null) {
          return value;
      }
++    {{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}
 +    {{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}
 +    const snapshot = snapshot{{classname}}(value);
 +    if (snapshot === null) {

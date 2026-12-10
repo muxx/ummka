@@ -410,7 +410,9 @@ wireTeamProfile.description satisfies string | undefined;
 wireTeamProfile.displayName;
 // @ts-expect-error The generated operation expects a model value, not serialized wire keys.
 await teams.patchTeam({ teamId: "team", patchTeamRequest: wireTeamProfile });
-PatchTeamRequestToJSONTyped({ description: "" })?.display_name satisfies string | undefined;
+PatchTeamRequestToJSONTyped({ description: "" }).display_name satisfies string | undefined;
+// @ts-expect-error The required request serializer rejects an absent body.
+PatchTeamRequestToJSONTyped(undefined);
 // @ts-expect-error The serializer requires a model value with string fields.
 PatchTeamRequestToJSON({ description: 5 });
 declare const profileCandidate: unknown;

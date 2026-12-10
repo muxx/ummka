@@ -12,8 +12,8 @@ export declare function PatchTeamRequestToJSON(json: PatchTeamRequest): {
     display_name: string | undefined;
     description: string | undefined;
 };
-export declare function PatchTeamRequestToJSONTyped(value?: PatchTeamRequest | null, ignoreDiscriminator?: boolean): {
+export declare function PatchTeamRequestToJSONTyped(value: PatchTeamRequest, ignoreDiscriminator?: boolean): {
     display_name: string | undefined;
     description: string | undefined;
-} | null | undefined;
+};
 export {};

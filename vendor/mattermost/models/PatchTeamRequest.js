@@ -41,9 +41,6 @@ export function PatchTeamRequestToJSON(json) {
     return PatchTeamRequestToJSONTyped(json, false);
 }
 export function PatchTeamRequestToJSONTyped(value, ignoreDiscriminator = false) {
-    if (value == null) {
-        return value;
-    }
     const snapshot = snapshotPatchTeamRequest(value);
     if (snapshot === null) {
         throw new TypeError('Invalid PatchTeamRequest model');

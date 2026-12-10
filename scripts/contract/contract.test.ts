@@ -2990,6 +2990,7 @@ const {
   PatchUserRequestFromJSON,
   PatchTeamRequestFromJSON,
   PatchTeamRequestToJSON,
+  PatchTeamRequestToJSONTyped,
   instanceOfPatchTeamRequest,
   PostListFromJSON,
   GetGroupsAssociatedToChannelsByTeam200ResponseFromJSON,
@@ -3071,6 +3072,46 @@ test("generated team profile writes send the values read for validation", async 
     { display_name: "New name" },
     { display_name: "New name", description: "" },
   ]);
+});
+
+test("generated team profile writes reject a body missing at serialization", async () => {
+  const request: {
+    teamId: string;
+    patchTeamRequest?: { displayName: string };
+  } = {
+    teamId: "team",
+    patchTeamRequest: { displayName: "New name" },
+  };
+  let dispatches = 0;
+  const teams = new TeamsApi(
+    new Configuration({
+      basePath: "https://example.test/mattermost",
+      accessToken: async () => {
+        delete request.patchTeamRequest;
+        return "test-token";
+      },
+      fetchApi: async () => {
+        dispatches += 1;
+        return Response.json({ id: "team" });
+      },
+    }),
+  );
+  const missingBody = /Invalid PatchTeamRequest model/;
+  await assert.rejects(teams.patchTeam(request), missingBody);
+
+  let reads = 0;
+  await assert.rejects(
+    teams.patchTeam({
+      teamId: "team",
+      get patchTeamRequest() {
+        return ++reads === 1 ? { description: "" } : undefined;
+      },
+    }),
+    missingBody,
+  );
+  assert.equal(dispatches, 0);
+  assert.throws(() => PatchTeamRequestToJSONTyped(undefined), missingBody);
+  assert.throws(() => PatchTeamRequestToJSONTyped(null), missingBody);
 });
 
 test("generated team profile codecs distinguish model and wire fields", () => {
