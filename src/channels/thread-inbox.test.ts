@@ -1704,11 +1704,17 @@ test.each([true, false])(
     account.readFollowedThreads.mockResolvedValue(
       page(includesPending ? [a, b] : [b]),
     );
-    account.readFollowedThreadTotals.mockResolvedValue({
-      ...totals,
-      totalUnreadThreads: includesPending ? 2 : 1,
-    });
-    await view.refreshReadState();
+    const signed = deferred<typeof totals>();
+    account.readFollowedThreadTotals.mockReturnValueOnce(signed.promise);
+    const refresh = view.refreshReadState();
+    await vi.waitFor(() =>
+      expect(view.getSnapshot().page.rows?.some((row) => row.id === b.id)).toBe(
+        true,
+      ),
+    );
+    expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(1);
+    signed.resolve({ ...totals, totalUnreadThreads: includesPending ? 2 : 1 });
+    await refresh;
     expect(view.getSnapshot().totals.value?.totalUnreadThreads).toBe(1);
     release?.();
     view.close();

@@ -25203,90 +25203,96 @@ test.each([
   expect(menu.queryByRole("button", { name: "Reply" })).toBeNull();
 });
 
-test("a partial opening receipt keeps the optimistic total for a queued live reply", async () => {
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const opened = vi.spyOn(threadInbox, "openThreadInbox");
-  const { account, openThread, deliver } = liveWorkspace();
-  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
-  const first = { ...reply, userId: foreign };
-  const arrival = {
-    ...first,
-    id: liveReply.postId,
-    createAt: Date.now() + 5000,
-    message: "Reply before the first receipt",
-  };
-  const mark = {
-    id: root.id,
-    lastViewedAt: first.createAt - 1,
-    unreadReplies: 1,
-    unreadMentions: 0,
-  };
-  account.readFollowedThreadState.mockResolvedValue({
-    ...mark,
-    following: true,
-  });
-  const initial = deferred<typeof mark>();
-  const subsequent = deferred<typeof mark>();
-  account.markFollowedThreadRead
-    .mockImplementationOnce((_team, _root, _at, _signal, sent) => {
-      sent?.();
-      return initial.promise;
-    })
-    .mockImplementation((_team, _root, _at, _signal, sent) => {
-      sent?.();
-      return subsequent.promise;
-    });
-  account.readThreadPage.mockResolvedValue({
-    ...page,
-    root: { ...root, isFollowing: true },
-    replies: [first],
-  });
-  await screen.findByText(root.message);
-  const model = opened.mock.results.at(-1)?.value;
-  if (!model) throw Error("Missing mounted thread inbox");
-  account.readFollowedThreadTotals.mockResolvedValue({
-    total: 2,
-    totalUnreadThreads: 2,
-    totalUnreadMentions: 0,
-    totalUnreadUrgentMentions: 0,
-  });
-  await act(async () => model.refreshTotals());
-  const pane = within(await openThread());
-  await waitFor(() =>
-    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
-  );
-  expect(model.getSnapshot().totals.value?.totalUnreadThreads).toBe(1);
-  account.readThreadPage.mockResolvedValue({
-    ...page,
-    root: { ...root, isFollowing: true },
-    replies: [first, arrival],
-  });
-  await deliver(liveReply);
-  await pane.findByText(arrival.message);
-  await waitFor(() =>
-    expect(model.getSnapshot().previewReads).toContainEqual(
-      expect.objectContaining({
-        id: root.id,
-        through: arrival.createAt,
-      }),
-    ),
-  );
-  await act(async () =>
-    initial.resolve({ ...mark, lastViewedAt: first.createAt + 1 }),
-  );
-  await waitFor(() =>
-    expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
-  );
-  expect(model.getSnapshot().previewReads).toHaveLength(1);
-  expect(model.getSnapshot().totals.value?.totalUnreadThreads).toBe(1);
-  await act(async () =>
-    subsequent.resolve({
+test.each([true, false])(
+  "a partial opening receipt keeps the optimistic total for a queued live reply (entry owned a preview: %s)",
+  async (initiallyCovered) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
+    const { account, openThread, deliver } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const first = { ...reply, userId: foreign };
+    const arrival = {
+      ...first,
+      id: liveReply.postId,
+      createAt: Date.now() + 5000,
+      message: "Reply before the first receipt",
+    };
+    const mark = {
+      id: root.id,
+      lastViewedAt: first.createAt - 1,
+      unreadReplies: 1,
+      unreadMentions: 0,
+    };
+    account.readFollowedThreadState.mockResolvedValue({
       ...mark,
-      lastViewedAt: arrival.createAt + 1,
-      unreadReplies: 0,
-    }),
-  );
-});
+      lastReplyAt: initiallyCovered ? first.createAt : arrival.createAt,
+      following: true,
+    });
+    const initial = deferred<typeof mark>();
+    const subsequent = deferred<typeof mark>();
+    account.markFollowedThreadRead
+      .mockImplementationOnce((_team, _root, _at, _signal, sent) => {
+        sent?.();
+        return initial.promise;
+      })
+      .mockImplementation((_team, _root, _at, _signal, sent) => {
+        sent?.();
+        return subsequent.promise;
+      });
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: [first],
+    });
+    await screen.findByText(root.message);
+    const model = opened.mock.results.at(-1)?.value;
+    if (!model) throw Error("Missing mounted thread inbox");
+    account.readFollowedThreadTotals.mockResolvedValue({
+      total: 2,
+      totalUnreadThreads: 2,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    });
+    await act(async () => model.refreshTotals());
+    const pane = within(await openThread());
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    expect(model.getSnapshot().totals.value?.totalUnreadThreads).toBe(
+      initiallyCovered ? 1 : 2,
+    );
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: [first, arrival],
+    });
+    await deliver(liveReply);
+    await pane.findByText(arrival.message);
+    await waitFor(() =>
+      expect(model.getSnapshot().previewReads).toContainEqual(
+        expect.objectContaining({
+          id: root.id,
+          through: arrival.createAt,
+        }),
+      ),
+    );
+    await act(async () =>
+      initial.resolve({ ...mark, lastViewedAt: first.createAt + 1 }),
+    );
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+    );
+    expect(model.getSnapshot().previewReads).toHaveLength(1);
+    expect(model.getSnapshot().totals.value?.totalUnreadThreads).toBe(1);
+    await act(async () =>
+      subsequent.resolve({
+        ...mark,
+        lastViewedAt: arrival.createAt + 1,
+        unreadReplies: 0,
+      }),
+    );
+  },
+);
 
 test.each(["focused", "background"] as const)(
   "a %s open thread confirms another author's live reply without reopening",

@@ -255,15 +255,13 @@ export function openThreadInbox(
       if (!newer) read++;
     }
     let visibleUnread = 0;
-    if (totalsNeedRecheck) {
-      // A team total may already include our write. Distinct signed unread
-      // memberships still contribute even when the previous baseline was zero.
-      for (const [id, { order, mark }] of memberships) {
-        if (order <= totalsOrder || mark.unreadReplies === 0) continue;
-        const covered = boundaries.get(id);
-        if (covered === undefined || (mark.lastReplyAt ?? 0) > covered)
-          visibleUnread++;
-      }
+    // A team total may already include our write. Distinct signed unread
+    // memberships still contribute even when the previous baseline was zero.
+    for (const [id, { order, mark }] of memberships) {
+      if (order <= totalsOrder || mark.unreadReplies === 0) continue;
+      const covered = boundaries.get(id);
+      if (covered === undefined || (mark.lastReplyAt ?? 0) > covered)
+        visibleUnread++;
     }
     return {
       ...counts,
@@ -921,7 +919,11 @@ export function openThreadInbox(
     publish();
     return showing ? show(tab) : refreshTotals();
   }
-  function confirmRead(mark: Read, verifiedThrough?: number, owner?: object) {
+  function confirmRead(
+    mark: Read,
+    verifiedThrough?: number,
+    owner?: ReadPreview | null,
+  ) {
     const lastReply = Math.max(
       ...tabs.map(
         (filter) =>

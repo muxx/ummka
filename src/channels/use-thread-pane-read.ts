@@ -260,7 +260,7 @@ export function useThreadPaneRead(
         setCommandMark(outcome.mark);
         const verified = reply ? through : undefined;
         if (finishPreview) finishPreview(outcome.mark, verified);
-        else void inbox.confirmRead(outcome.mark, verified);
+        else void inbox.confirmRead(outcome.mark, verified, null);
         return outcome.mark;
       }
       if (outcome.kind === "unknown") {

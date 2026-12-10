@@ -129,6 +129,7 @@ export async function checkThreadObservation(
     assert.equal(await following(), true);
     assert.deepEqual(await account.readFollowedThreadState(target), {
       ...expected,
+      lastReplyAt: reply.createAt,
       following: true,
     });
     const compact = await threads.getUserThread({ ...scope, extended: false });
