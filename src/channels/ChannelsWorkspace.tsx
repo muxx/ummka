@@ -1559,7 +1559,10 @@ export function ChannelsWorkspace({
         );
       },
       release: browser.releaseSearch,
-      cancelOpening: browser.cancelOpening,
+      cancelOpening: () => {
+        inbox.cancelPreparation();
+        browser.cancelOpening();
+      },
       stop: (session) => {
         if (
           browser.source?.model === session ||

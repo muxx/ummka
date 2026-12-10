@@ -21026,38 +21026,63 @@ test("thread navigation keeps the previous conversation until the latest selecti
   ).toHaveLength(2);
 });
 
-test("opening a channel discussion supersedes a staged return to Threads", async () => {
-  const account = mount(true);
-  const inboxPost = unreadInbox(account);
-  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Review this build/ }),
-  );
-  await within(
-    await screen.findByRole("complementary", { name: "Thread" }),
-  ).findByText("Unread proof");
-  fireEvent.click(screen.getByRole("button", { name: "General" }));
-  const open = await screen.findByRole("button", {
-    name: /Open thread, 1 reply/,
-  });
-  const read = account.readThreadWindow.getMockImplementation();
-  if (!read) throw Error("Missing fixture window");
-  const held = deferred<void>();
-  account.readThreadWindow.mockImplementation(async (q) => {
-    if (q.rootId === inboxPost.id) await held.promise;
-    return read(q);
-  });
-  fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
-  fireEvent.click(open);
-  await act(async () => held.resolve());
-  expect(screen.getByRole("main", { name: "General" })).toBeTruthy();
-  expect(
-    screen
-      .getByRole("button", { name: /^Threads/ })
-      .hasAttribute("aria-current"),
-  ).toBe(false);
-  expect(screen.getByRole("complementary", { name: "Thread" })).toBeTruthy();
-});
+test.each(["discussion", "search button", "search shortcut"] as const)(
+  "a newer %s supersedes a staged return to Threads",
+  async (entry) => {
+    const account = mount(true);
+    const inboxPost = unreadInbox(account);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    await within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    ).findByText("Unread proof");
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    const open = await screen.findByRole("button", {
+      name: /Open thread, 1 reply/,
+    });
+    const read = account.readThreadWindow.getMockImplementation();
+    if (!read) throw Error("Missing fixture window");
+    const held = deferred<void>();
+    account.readThreadWindow.mockImplementation(async (q) => {
+      if (q.rootId === inboxPost.id) await held.promise;
+      return read(q);
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
+    if (entry === "discussion") fireEvent.click(open);
+    else if (entry === "search button")
+      fireEvent.click(
+        screen.getByRole("button", { name: "Search in this conversation" }),
+      );
+    else
+      fireEvent.keyDown(document, {
+        code: "KeyF",
+        key: "F",
+        shiftKey: true,
+        metaKey: usesMacOSOverlay,
+        ctrlKey: !usesMacOSOverlay,
+      });
+    if (entry !== "discussion")
+      await screen.findByRole("combobox", { name: "Search messages" });
+    await act(async () => held.resolve());
+    if (entry !== "discussion") {
+      const query = screen.getByRole("combobox", { name: "Search messages" });
+      expect(document.activeElement).toBe(query);
+      fireEvent.keyDown(query, { key: "Escape" });
+    }
+    expect(screen.getByRole("main", { name: "General" })).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: /^Threads/ })
+        .hasAttribute("aria-current"),
+    ).toBe(false);
+    if (entry === "discussion")
+      expect(
+        screen.getByRole("complementary", { name: "Thread" }),
+      ).toBeTruthy();
+  },
+);
 
 test("a successful discussion mark preserves the visible error for another row", async () => {
   const account = mount(true, true);

@@ -738,9 +738,9 @@ export function accountHistorySync(
       );
       for (const id of heads) {
         const fill = work.get(id) !== undefined || state.visits.get(id)?.unread;
-        // An existing maintenance key keeps its old Map position after set.
-        // Move it behind the unread heads, including on a rate-limited retry.
-        if (!fill) work.delete(id);
+        // Reinsert every head in current catalog priority. A retained fill
+        // still needs its page even if another device has since read the room.
+        work.delete(id);
         work.set(id, fill ? null : undefined);
       }
       await drainJournal(state, signal);
