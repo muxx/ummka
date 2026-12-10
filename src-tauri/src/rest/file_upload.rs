@@ -39,8 +39,24 @@ pub enum UploadProgress {
     Processing(u64),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all(serialize = "camelCase", deserialize = "snake_case"))]
+pub struct UploadImageInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mime_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    has_preview_image: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archived: Option<bool>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UploadedFile {
+    pub image: UploadImageInfo,
     pub id: String,
     pub name: String,
     pub size: u64,
@@ -303,14 +319,20 @@ fn parse_receipt(
     }
     let id = file.get("id")?.as_str()?;
     let name = file.get("name")?.as_str()?;
+    let image = UploadImageInfo::deserialize(file).ok()?;
     if !is_mattermost_id(id)
         || !file_name(name)
         || token.appears_in(id.as_bytes())
         || token.appears_in(name.as_bytes())
+        || image
+            .mime_type
+            .as_ref()
+            .is_some_and(|mime| token.appears_in(mime.as_bytes()))
     {
         return None;
     }
     Some(UploadedFile {
+        image,
         id: id.to_owned(),
         name: name.to_owned(),
         size: file.get("size")?.as_u64()?,

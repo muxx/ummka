@@ -276,6 +276,86 @@ test.each(["selected", "ready"] as const)(
   },
 );
 
+test("a confirmed upload uses its server thumbnail under the published-file rules", async () => {
+  const local: DraftFile = {
+    id: "local-key",
+    workspace: 9,
+    document: { name: "photo", mimeType: null, size: "20" },
+    upload: { kind: "processing", bytesRead: "20" },
+  };
+  const id = "f".repeat(26);
+  const remote = {
+    kind: "ready" as const,
+    id,
+    name: "photo",
+    size: "20",
+    mimeType: "image/jpeg",
+    width: 24,
+    height: 48,
+    hasPreviewImage: true,
+  };
+  const address = {
+    url: "ummka-image://localhost/server",
+    result: async () => null,
+  };
+  const acquire = vi.fn().mockResolvedValue(address);
+  const connection = {
+    canReadImagePreviews: true,
+    canReadDraftImages: true,
+    canInferPublishedImagePreview: false,
+    canReadPdf: true,
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    openDraftPreview: vi.fn(),
+    imageSources: { acquire, peek: () => address },
+    lifetime: new AbortController().signal,
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={local} />,
+  );
+  const tile = within(view.container)
+    .getByRole("button", { name: "photo" })
+    .closest("li");
+  expect(tile?.hasAttribute("data-thumbnail")).toBe(false);
+  view.rerender(
+    <DraftPreviewFixture
+      connection={connection}
+      file={{ ...local, upload: remote }}
+    />,
+  );
+  expect(tile?.hasAttribute("data-thumbnail")).toBe(true);
+  await waitFor(() =>
+    expect(acquire).toHaveBeenCalledWith(
+      {
+        kind: "attachment",
+        request: {
+          fileId: id,
+          variant: "thumbnail",
+          access: "obtain",
+          maxWidth: 128,
+          maxHeight: 128,
+        },
+      },
+      expect.any(AbortSignal),
+    ),
+  );
+  for (const change of [
+    { hasPreviewImage: false },
+    { archived: true },
+    { mimeType: "image/gif", hasPreviewImage: undefined },
+  ]) {
+    view.rerender(
+      <DraftPreviewFixture
+        connection={connection}
+        file={{ ...local, upload: { ...remote, ...change } }}
+      />,
+    );
+    expect(tile?.hasAttribute("data-thumbnail")).toBe(false);
+  }
+  expect(connection.openDraftPreview).not.toHaveBeenCalled();
+});
+
 test("Linux keeps an open HEIC draft local through upload and uses server metadata on reopening", async () => {
   const name = "camera.heic";
   const file: DraftFile = {

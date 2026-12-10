@@ -172,10 +172,15 @@ function AttachmentTile({
         label.uploading +
         " · 100 %"
       : undefined;
+  const ready = upload?.kind === "ready" ? upload : undefined;
   const descriptor = {
-    id: file.id,
+    id: ready?.id ?? file.id,
     name,
-    mimeType: selected?.document.mimeType ?? undefined,
+    mimeType: ready?.mimeType ?? selected?.document.mimeType ?? undefined,
+    width: ready?.width,
+    height: ready?.height,
+    hasPreviewImage: ready?.hasPreviewImage,
+    archived: ready?.archived,
   };
   const pane = useContext(AttachmentWindow);
   const local = selected?.workspace !== undefined && upload?.kind !== "ready";

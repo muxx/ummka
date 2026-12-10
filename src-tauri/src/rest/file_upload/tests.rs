@@ -66,12 +66,26 @@ fn receipt_belongs_to_one_attempt_channel_and_unattached_owner() {
         (accepted.id, accepted.size, accepted.name),
         (id, 1985, "план.pdf".into())
     );
+    assert_eq!(accepted.image, UploadImageInfo::default());
+    let mut photo = valid.clone();
+    let info = &mut photo["file_infos"][0];
+    info["mime_type"] = json!("image/jpeg");
+    info["width"] = json!(24);
+    info["height"] = json!(48);
+    info["has_preview_image"] = json!(true);
+    assert_eq!(
+        serde_json::to_value(parse(&photo).unwrap().image).unwrap(),
+        json!({
+            "mimeType":"image/jpeg","width":24,"height":48,"hasPreviewImage":true
+        })
+    );
     for (field, bad) in [
         ("id", json!("short")),
         ("size", json!(-1)),
         ("size", json!("2")),
         ("post_id", json!("attached")),
         ("name", json!("fixture-secret.pdf")),
+        ("mime_type", json!("image/fixture-secret")),
         ("name", json!("../dir/file")),
         ("user_id", json!("bookmark")),
         ("channel_id", json!("elsewhere")),

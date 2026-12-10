@@ -514,6 +514,19 @@ switch (ARGV[1]) {
         node.get_state_set().contains(Atspi.StateType.FOCUSED),
       "focus on the uploaded file",
     );
+    const uploadedTile = control(Atspi.Role.PUSH_BUTTON, name);
+    waitFor(
+      () => hasPhoto(bounds(uploadedTile.get_parent())),
+      "the uploaded server thumbnail",
+    );
+    const tile = bounds(uploadedTile.get_parent());
+    Gdk.pixbuf_get_from_window(
+      root,
+      tile.x,
+      tile.y,
+      tile.width,
+      tile.height,
+    ).savev("/gate/draft-gallery-ready-400.png", "png", [], []);
     key("Return");
     gallery(400, false);
     waitFor(

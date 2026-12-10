@@ -19,6 +19,7 @@ trap 'exit 1' HUP INT TERM
 # The probe has an internal network. Include the lockfile-installed, platform-neutral
 # dependencies imported by the published-post and outgoing mention parsers.
 COPYFILE_DISABLE=1 tar -cf "$sources" package.json src vendor scripts/contract/compatibility/*.ts \
+    scripts/native-http/fixtures/attachment-images/card-oriented.jpg scripts/native-http/fixtures/attachment-images/static.gif \
     node_modules/marked node_modules/entities
 compose up -d --wait --wait-timeout 180 database images gitlab smtp mattermost
 # An inert custom role lets the probe verify that changing scheme roles keeps explicit roles.
