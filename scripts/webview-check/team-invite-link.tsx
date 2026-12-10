@@ -133,12 +133,10 @@ async function checkTeamInviteLinkLayout(language: EntryLanguage = "en") {
       },
     });
     try {
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      });
       const block = address.closest(".invitation-link-block");
       if (!block) throw Error("Missing invite code block");
       const offset = () => {
+        // Geometry reads update layout without waiting for a hidden window to paint.
         const bounds = block.getBoundingClientRect();
         const button = copy.getBoundingClientRect();
         return { x: bounds.right - button.right, y: button.top - bounds.top };

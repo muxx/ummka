@@ -263,10 +263,7 @@ async function checkResources() {
     );
     await androidFixtureStep("destination-consent", checkDestinationConsent);
     await androidFixtureStep("attachment-width", checkAttachmentWidth);
-    await androidFixtureStep(
-      "team-invite-link-layout",
-      checkTeamInviteLinkLayouts,
-    );
+    await fixtureStep("team-invite-link-layout", checkTeamInviteLinkLayouts);
     await androidFixtureStep("clipboard-policy", () =>
       checkClipboardPolicy(ports[1]),
     );
