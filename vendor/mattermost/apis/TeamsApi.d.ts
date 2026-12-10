@@ -56,6 +56,9 @@ export interface PatchTeamOperationRequest {
     teamId: string;
     patchTeamRequest: PatchTeamRequest;
 }
+export interface RegenerateTeamInviteIdRequest {
+    teamId: string;
+}
 export interface RemoveTeamIconRequest {
     teamId: string;
 }
@@ -109,6 +112,9 @@ export declare class TeamsApi extends runtime.BaseAPI {
     patchTeamRequestOpts(requestParameters: PatchTeamOperationRequest): Promise<runtime.RequestOpts>;
     patchTeamRaw(requestParameters: PatchTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Team>>;
     patchTeam(requestParameters: PatchTeamOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Team>;
+    regenerateTeamInviteIdRequestOpts(requestParameters: RegenerateTeamInviteIdRequest): Promise<runtime.RequestOpts>;
+    regenerateTeamInviteIdRaw(requestParameters: RegenerateTeamInviteIdRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Team>>;
+    regenerateTeamInviteId(requestParameters: RegenerateTeamInviteIdRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Team>;
     removeTeamIconRequestOpts(requestParameters: RemoveTeamIconRequest): Promise<runtime.RequestOpts>;
     removeTeamIconRaw(requestParameters: RemoveTeamIconRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     removeTeamIcon(requestParameters: RemoveTeamIconRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;

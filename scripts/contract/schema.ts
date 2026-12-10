@@ -130,6 +130,7 @@ import {
   correctTeamIconVersion,
   correctTeamIconWrite,
 } from "./team-icon-correction.ts";
+import { correctTeamInviteRotation } from "./team-invite-rotation-correction.ts";
 import {
   correctTeamMemberAddition,
   correctTeamMemberBatch,
@@ -683,6 +684,11 @@ export function buildSpecification(
       );
     else if (id === "PatchTeam")
       paths[path][method] = correctTeamProfile(
+        operation,
+        read("teams-12.1.0.yaml"),
+      );
+    else if (id === "RegenerateTeamInviteId")
+      paths[path][method] = correctTeamInviteRotation(
         operation,
         read("teams-12.1.0.yaml"),
       );

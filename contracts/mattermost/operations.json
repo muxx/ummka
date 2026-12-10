@@ -71,6 +71,14 @@
   },
   {
     "file": "teams.yaml",
+    "method": "POST",
+    "path": "/api/v4/teams/{team_id}/regenerate_invite_id",
+    "id": "RegenerateTeamInviteId",
+    "noQuery": true,
+    "errorBody": "confirmMutationRefusal"
+  },
+  {
+    "file": "teams.yaml",
     "method": "GET",
     "path": "/api/v4/users/{user_id}/teams",
     "id": "GetTeamsForUser"
