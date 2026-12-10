@@ -87,13 +87,11 @@ function page(
 test("the first pending reply in a previously empty thread reaches the signed page API", async () => {
   const first = local("p", 130);
   const api = {
-    getPostThread: vi
-      .fn()
-      .mockResolvedValue({
-        order: [rootId, first.id],
-        posts: { [rootId]: root, [first.id]: wire(first) },
-        hasNext: false,
-      }),
+    getPostThread: vi.fn().mockResolvedValue({
+      order: [rootId, first.id],
+      posts: { [rootId]: root, [first.id]: wire(first) },
+      hasNext: false,
+    }),
   };
   const saved = { ...root, rootId: null, messageSource: null };
   const seed = threadHistorySeed(
