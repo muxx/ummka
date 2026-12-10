@@ -10,14 +10,21 @@ static int read_bytes(GifFileType *gif, GifByteType *bytes, int count) {
     return (int)read;
 }
 
-static void gif_error(int error) {
+static _Noreturn void gif_error(int error) {
     _exit(error == D_GIF_ERR_NOT_ENOUGH_MEM ? STORAGE : INVALID);
 }
 
-static void read_extension(GifFileType *gif, int *transparent, cmsHTRANSFORM *transform) {
+// EOF before the poster is complete is invalid. After it, EOF ends metadata discovery.
+static bool have_data(GifFileType *gif, int status) {
+    if (status != GIF_ERROR) return true;
+    if (gif->Error != D_GIF_ERR_NOT_ENOUGH_MEM && feof(stdin)) return false;
+    gif_error(gif->Error);
+}
+
+static bool read_extension(GifFileType *gif, int *transparent, cmsHTRANSFORM *transform) {
     int kind;
     GifByteType *block;
-    if (DGifGetExtension(gif, &kind, &block) == GIF_ERROR) gif_error(gif->Error);
+    if (!have_data(gif, DGifGetExtension(gif, &kind, &block))) return false;
     char *bytes = NULL;
     size_t size = 0;
     FILE *profile = NULL;
@@ -26,16 +33,19 @@ static void read_extension(GifFileType *gif, int *transparent, cmsHTRANSFORM *tr
         if (*transform) _exit(INVALID);
         profile = open_memstream(&bytes, &size);
         if (!profile) _exit(STORAGE);
-    } else if (kind == GRAPHICS_EXT_FUNC_CODE) {
+    } else if (transparent && kind == GRAPHICS_EXT_FUNC_CODE) {
         GraphicsControlBlock control;
         if (!block || DGifExtensionToGCB(block[0], block + 1, &control) == GIF_ERROR) _exit(INVALID);
         *transparent = control.TransparentColor;
-    } else if (kind == PLAINTEXT_EXT_FUNC_CODE) {
+    } else if (transparent && kind == PLAINTEXT_EXT_FUNC_CODE) {
         // A plain-text graphic consumes its own graphics control extension.
         *transparent = NO_TRANSPARENT_COLOR;
     }
     while (block) {
-        if (DGifGetExtensionNext(gif, &block) == GIF_ERROR) gif_error(gif->Error);
+        if (!have_data(gif, DGifGetExtensionNext(gif, &block))) {
+            if (profile) _exit(INVALID);
+            return false;
+        }
         if (profile && block && fwrite(block + 1, 1, block[0], profile) != block[0]) _exit(STORAGE);
     }
     if (profile) {
@@ -44,20 +54,28 @@ static void read_extension(GifFileType *gif, int *transparent, cmsHTRANSFORM *tr
         *transform = to_srgb(cmsOpenProfileFromMem(bytes, (cmsUInt32Number)size), TYPE_RGB_8, TYPE_RGB_8, 0);
         free(bytes);
     }
+    return true;
 }
 
 static bool next_frame(GifFileType *gif, int *transparent, cmsHTRANSFORM *transform) {
     for (;;) {
         GifRecordType record;
-        if (DGifGetRecordType(gif, &record) == GIF_ERROR) gif_error(gif->Error);
+        if (!have_data(gif, DGifGetRecordType(gif, &record))) return false;
         if (record == TERMINATE_RECORD_TYPE) return false;
-        if (record == IMAGE_DESC_RECORD_TYPE) {
-            if (DGifGetImageHeader(gif) == GIF_ERROR) gif_error(gif->Error);
-            return true;
-        }
+        if (record == IMAGE_DESC_RECORD_TYPE) return have_data(gif, DGifGetImageHeader(gif));
         if (record != EXTENSION_RECORD_TYPE) _exit(INVALID);
-        read_extension(gif, transparent, transform);
+        if (!read_extension(gif, transparent, transform)) return false;
     }
+}
+
+static bool skip_image_data(GifFileType *gif) {
+    int code_size;
+    GifByteType *block;
+    if (!have_data(gif, DGifGetCode(gif, &code_size, &block))) return false;
+    while (block) {
+        if (!have_data(gif, DGifGetCodeNext(gif, &block))) return false;
+    }
+    return true;
 }
 
 Image read_gif(void) {
@@ -89,14 +107,8 @@ Image read_gif(void) {
     }
 
     // The global ICC extension can follow image data. Skip later compressed frames.
-    int later_transparency = NO_TRANSPARENT_COLOR;
-    while (next_frame(gif, &later_transparency, &transform)) {
-        int code_size;
-        GifByteType *block;
-        if (DGifGetCode(gif, &code_size, &block) == GIF_ERROR) gif_error(gif->Error);
-        while (block) {
-            if (DGifGetCodeNext(gif, &block) == GIF_ERROR) gif_error(gif->Error);
-        }
+    while (next_frame(gif, NULL, &transform)) {
+        if (!skip_image_data(gif)) break;
     }
     if (DGifCloseFile(gif, &error) == GIF_ERROR) gif_error(error);
     if (transform) {

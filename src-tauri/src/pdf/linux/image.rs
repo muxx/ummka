@@ -119,6 +119,13 @@ mod tests {
             assert_eq!(decode(gif, 16, 16), Err(PdfError::Invalid));
         }
 
+        // A complete first frame remains usable if the second frame has only partly arrived.
+        let animation = fixture!("two-frames.gif");
+        let truncated = original(&animation[..animation.len() - 20], 48, 24)
+            .await
+            .unwrap();
+        assert_eq!(truncated, original(animation, 48, 24).await.unwrap());
+
         // A P3 profile stored after the second frame still describes the poster palette.
         let profiled = original(fixture!("p3-animation.gif"), 48, 24)
             .await
