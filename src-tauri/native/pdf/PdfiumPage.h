@@ -4,6 +4,7 @@
 #include <math.h>
 #include <string.h>
 #include "PdfiumSource.h"
+#include "fpdf_searchex.h"
 #include "fpdf_text.h"
 
 enum { TEXT_LIMIT = 65536, TEXT_CHUNK = 1024 };
@@ -24,6 +25,10 @@ static inline const char *ummka_pdf_text(FPDF_TEXTPAGE text, UmmkaPdfPage *resul
 
     unsigned short buffer[TEXT_CHUNK + 1];
     for (int start = 0; start < count;) {
+        // GetText advances an omitted start without shrinking its requested
+        // count. Start on a mapped character so adjacent ranges never overlap.
+        while (start < count && FPDFText_GetTextIndexFromCharIndex(text, start) < 0) ++start;
+        if (start == count) break;
         int take = count - start;
         if (take > TEXT_CHUNK) take = TEXT_CHUNK;
         int written = FPDFText_GetText(text, start, take, buffer);

@@ -23,7 +23,7 @@ private fun checkRegion(doc: PdfBinding, number: Int, x: Int, y: Int, size: Int)
     check(rgba[0] == (-1).toByte() && rgba[1] == 0.toByte() && rgba[2] == 0.toByte() && rgba[3] == (-1).toByte())
 }
 
-internal fun checkPdfService(context: Context, bytes: ByteArray, wideImage: ByteArray, unicode: ByteArray) {
+internal fun checkPdfService(context: Context, bytes: ByteArray, wideImage: ByteArray, unicode: ByteArray, omitted: ByteArray) {
     val original = File.createTempFile("reader-", ".pdf", context.cacheDir)
     val tracked = object : ContextWrapper(context) {
         var bindings = 0
@@ -78,6 +78,16 @@ internal fun checkPdfService(context: Context, bytes: ByteArray, wideImage: Byte
             check(JSONObject(mapped.read(4)).getString("error") == "textLimit")
         } finally {
             mapped.close()
+        }
+        original.writeBytes(omitted)
+        val filtered = ParcelFileDescriptor.open(original, ParcelFileDescriptor.MODE_READ_ONLY).use { reader.open(it.fd) }
+        try {
+            for ((number, units) in listOf(1 to 2049, 2 to 65536)) {
+                check(JSONObject(filtered.read(number)).getString("text") == "x".repeat(units - 2) + "Яx")
+            }
+            check(JSONObject(filtered.read(3)).getString("error") == "textLimit")
+        } finally {
+            filtered.close()
         }
         check(tracked.bindings == 0)
     } finally {

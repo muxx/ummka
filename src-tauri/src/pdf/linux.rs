@@ -102,9 +102,11 @@ async fn page_reply(
         let units = bytes
             .chunks_exact(2)
             .map(|p| u16::from_be_bytes([p[0], p[1]]));
-        char::decode_utf16(units)
-            .collect::<Result<String, _>>()
-            .map_err(|_| io::ErrorKind::InvalidData)?
+        let Ok(content) = char::decode_utf16(units).collect::<Result<String, _>>() else {
+            // The complete frame was consumed. Other pages can still be read.
+            return Ok(Err(PdfError::Invalid));
+        };
+        content
     } else {
         String::new()
     };
@@ -221,6 +223,32 @@ mod tests {
     fn process(document: &Document) -> PathBuf {
         PathBuf::from(format!("/proc/{}", document.pid.as_raw_nonzero()))
     }
+    #[tokio::test]
+    async fn invalid_page_text_preserves_the_next_request() {
+        let (socket, mut worker) = tokio::net::UnixStream::pair().unwrap();
+        let client = PageClient {
+            control: Arc::new(Mutex::new(socket)),
+            stop: CancellationToken::new(),
+        };
+        let replies = async {
+            for (command, number) in [(b'T', 1), (b'S', 2)] {
+                assert_eq!(worker.read_u8().await.unwrap(), command);
+                assert_eq!(worker.read_i32().await.unwrap(), number);
+                worker.write_i32(0).await.unwrap();
+                worker.write_f32(200.0).await.unwrap();
+                worker.write_f32(300.0).await.unwrap();
+                if command == b'T' {
+                    worker.write_u32(1).await.unwrap();
+                    worker.write_u16(0xd800).await.unwrap();
+                }
+            }
+        };
+        tokio::join!(replies, async {
+            assert_eq!(client.clone().read(1).await.unwrap_err(), PdfError::Invalid);
+            assert_eq!(client.size(2).await.unwrap().width, 200.0);
+        });
+    }
+
     #[tokio::test]
     async fn oversized_or_abandoned_reply_retires_the_socket() {
         for oversized in [true, false] {
@@ -423,6 +451,22 @@ mod tests {
         assert_eq!(client.clone().size(0).await.unwrap_err(), PdfError::Page);
         assert_eq!(client.clone().read(6).await.unwrap_err(), PdfError::Page);
         interrupted_read(reader, false).await;
+        // A nonprinting glyph begins the second extraction block on every page.
+        let omitted = include_bytes!("../../../scripts/native-http/fixtures/omitted-text.pdf");
+        let (reader, _) = Document::open(source(omitted), resources, &lifetime)
+            .await
+            .unwrap();
+        for (page, units) in [(1, 2049), (2, 65_536)] {
+            assert_eq!(
+                reader.client.clone().read(page).await.unwrap().text,
+                format!("{}Яx", "x".repeat(units - 2))
+            );
+        }
+        assert_eq!(
+            reader.client.clone().read(3).await.unwrap_err(),
+            PdfError::TextLimit
+        );
+        drop(reader);
         let (reader, _) = Document::open(source(valid), resources, &lifetime)
             .await
             .unwrap();
