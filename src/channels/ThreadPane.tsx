@@ -611,6 +611,7 @@ export function ThreadPane(props: Props) {
               }
             : props.inboxWindow
         }
+        checkingOpeningMark={observeBeforeOpen && read.pending}
         waitingForMark={observeBeforeOpen && read.pending && !navigationMark}
         newOpeningUnread={
           observeBeforeOpen &&
@@ -662,6 +663,7 @@ function ThreadContent({
   confirmView,
   readVisit,
   checkView,
+  checkingOpeningMark,
   waitingForMark,
   openingBoundary,
   newOpeningUnread,
@@ -679,6 +681,7 @@ function ThreadContent({
   focusRef,
   composerRef,
 }: Props & {
+  checkingOpeningMark: boolean;
   waitingForMark: boolean;
   openingBoundary?: number;
   newOpeningUnread: boolean;
@@ -1274,7 +1277,7 @@ function ThreadContent({
             (reader.hasStoredWindow || reader.hasReadPage())
           }
           newOpeningUnread={newOpeningUnread}
-          waitingForMark={waitingForMark}
+          waitingForMark={checkingOpeningMark}
           openingAtUnread={openingBoundary !== undefined}
           liveUnread={liveUnread}
           retainedPlace={

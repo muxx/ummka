@@ -2371,3 +2371,28 @@ test("a superseded opening page cannot put the unread divider back in the old ra
   ]);
   reader.close();
 });
+
+test.each([180, 189])(
+  "a confirmed mark at %i reuses the latest page when it covers the first unread",
+  async (lastViewedAt) => {
+    const prior = local("p", 188),
+      tail = local("t", 190),
+      first = local("f", 181);
+    const readThreadPage = vi.fn(async (query: ThreadPageRequest) => {
+      if (query.fromCreateAt === undefined)
+        return page([tail, prior], cursor(prior));
+      return query.direction === "down" ? page([first, prior, tail]) : page([]);
+    });
+    const reader = openThreadReplyWindow({ readThreadPage }, scope);
+    await reader.open();
+    const boundary = { userId: "v".repeat(26), lastViewedAt };
+    await reader.open(boundary, { pendingUnread: true });
+    const covered = lastViewedAt === 189;
+    expect(readThreadPage).toHaveBeenCalledTimes(covered ? 1 : 3);
+    expect(reader.getUnreadPosition(boundary)).toEqual({
+      kind: "found",
+      postId: covered ? tail.id : first.id,
+    });
+    reader.close();
+  },
+);

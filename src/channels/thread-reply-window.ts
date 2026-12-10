@@ -1219,7 +1219,9 @@ export function openThreadReplyWindow(
     if (!boundary || lifetime.signal.aborted) return null;
     // Both a parked slice and a previous opening page can start after the new mark.
     if (
-      (retained || (unread && boundary.lastViewedAt < unread.lastViewedAt)) &&
+      (retained ||
+        opensAtEnd ||
+        (unread && boundary.lastViewedAt < unread.lastViewedAt)) &&
       state.up.status !== "end" &&
       !(
         localEdges.up?.fromCreateAt !== undefined &&
@@ -1496,10 +1498,9 @@ export function openThreadReplyWindow(
       const replace =
         opened &&
         boundary &&
-        unread &&
         !focused &&
         placement?.pendingUnread &&
-        boundary.lastViewedAt !== unread.lastViewedAt &&
+        boundary.lastViewedAt !== unread?.lastViewedAt &&
         getUnreadPosition(boundary)?.kind === "pending";
       const beforeRetained =
         boundary &&
