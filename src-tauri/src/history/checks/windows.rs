@@ -885,6 +885,7 @@ fn legacy_empty_channel_cursor_is_rechecked_without_losing_saved_rows() -> Resul
     Ok(())
 }
 
+#[cfg(test)]
 fn unread_pivot(db: &mut AccountHistory, at: i64) -> Result<Option<String>, HistoryError> {
     use rusqlite::OptionalExtension;
     db.read(|tx| {

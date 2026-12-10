@@ -458,6 +458,37 @@ export class TeamsApi extends runtime.BaseAPI {
         const response = await this.patchTeamRaw(requestParameters, initOverrides);
         return await response.value();
     }
+    async regenerateTeamInviteIdRequestOpts(requestParameters) {
+        if (requestParameters['teamId'] == null) {
+            throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling regenerateTeamInviteId().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/teams/{team_id}/regenerate_invite_id`;
+        urlPath = urlPath.replace('{team_id}', encodeURIComponent(String(requestParameters['teamId'])));
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async regenerateTeamInviteIdRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.regenerateTeamInviteIdRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => TeamFromJSON(jsonValue));
+    }
+    async regenerateTeamInviteId(requestParameters, initOverrides) {
+        const response = await this.regenerateTeamInviteIdRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async removeTeamIconRequestOpts(requestParameters) {
         if (requestParameters['teamId'] == null) {
             throw new runtime.RequiredError('teamId', 'Required parameter "teamId" was null or undefined when calling removeTeamIcon().');
