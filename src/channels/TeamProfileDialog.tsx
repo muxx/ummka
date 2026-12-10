@@ -95,7 +95,7 @@ export function TeamProfileDialog({
   const status = locked
     ? text.unavailable
     : working
-      ? text[working]
+      ? ""
       : !online
         ? text.offline
         : message;
@@ -104,7 +104,11 @@ export function TeamProfileDialog({
   useDialogViewport(dialog);
   const hasEditor = editor !== null;
   useLayoutEffect(() => {
-    if (hasEditor && !isMobile)
+    if (
+      hasEditor &&
+      !isMobile &&
+      heading.current?.ownerDocument.activeElement === heading.current
+    )
       titleInput.current?.focus({ preventScroll: true });
   }, [hasEditor]);
   useLayoutEffect(() => {
@@ -217,9 +221,7 @@ export function TeamProfileDialog({
     };
   }, []);
 
-  async function publish(signal: AbortSignal) {
-    setPending({ kind: "refresh" });
-    setMessage(text.refreshFailed);
+  async function refreshMenu(signal: AbortSignal) {
     try {
       const refreshed = await refresh(signal);
       signal.throwIfAborted();
@@ -231,42 +233,45 @@ export function TeamProfileDialog({
     }
   }
 
+  async function publish(signal: AbortSignal, profile: Profile) {
+    setEditor({ initial: profile, draft: profile });
+    setPending({ kind: "refresh" });
+    setMessage(text.refreshFailed);
+    await refreshMenu(signal);
+  }
+
   function verify(check: Pending) {
     return run("checking", async (signal) => {
-      if (check.kind === "verify") {
-        const current = await readProfile(signal);
-        if (!current) return;
-        const conflict: TeamProfilePatch = {};
-        const remaining: TeamProfilePatch = {};
-        for (const field of ["displayName", "description"] as const) {
-          const value = check.patch[field];
-          if (value !== undefined && value !== current[field]) {
-            conflict[field] = current[field];
-            remaining[field] = value;
-          }
-        }
-        if (Object.keys(remaining).length) {
-          if (
-            check.refreshName ||
-            check.patch.displayName === current.displayName
-          ) {
-            setPending({ kind: "verify", patch: remaining, refreshName: true });
-            setMessage(text.checkRefreshFailed);
-            const refreshed = await refresh(signal);
-            signal.throwIfAborted();
-            if (!refreshed) return;
-          }
-          setEditor({
-            initial: current,
-            draft: { ...current, ...remaining },
-            conflict,
-          });
-          setPending(undefined);
-          setMessage(text.different);
-          return;
+      if (check.kind === "refresh") return refreshMenu(signal);
+      const current = await readProfile(signal);
+      if (!current) return;
+      const conflict: TeamProfilePatch = {};
+      const remaining: TeamProfilePatch = {};
+      for (const field of ["displayName", "description"] as const) {
+        const value = check.patch[field];
+        if (value !== undefined && value !== current[field]) {
+          conflict[field] = current[field];
+          remaining[field] = value;
         }
       }
-      await publish(signal);
+      if (!Object.keys(remaining).length) return publish(signal, current);
+      if (
+        check.refreshName ||
+        check.patch.displayName === current.displayName
+      ) {
+        setPending({ kind: "verify", patch: remaining, refreshName: true });
+        setMessage(text.checkRefreshFailed);
+        const refreshed = await refresh(signal);
+        signal.throwIfAborted();
+        if (!refreshed) return;
+      }
+      setEditor({
+        initial: current,
+        draft: { ...current, ...remaining },
+        conflict,
+      });
+      setPending(undefined);
+      setMessage(text.different);
     });
   }
 
@@ -298,7 +303,7 @@ export function TeamProfileDialog({
     return run("saving", async (signal) => {
       const result = await account.patchTeamProfile(teamId, patch, signal);
       signal.throwIfAborted();
-      if (result.kind === "applied") await publish(signal);
+      if (result.kind === "applied") await publish(signal, result.profile);
       else if (result.kind === "unconfirmed") {
         setPending({ kind: "verify", patch });
         setEditor({
@@ -327,8 +332,9 @@ export function TeamProfileDialog({
 
   const frozen = blocked || Boolean(pending) || !editor;
   const canDismiss = working !== "saving" && working !== "checking";
-  const action =
-    pending?.kind === "refresh"
+  const action = working
+    ? text[working]
+    : pending?.kind === "refresh"
       ? text.refresh
       : pending
         ? text.check
@@ -423,9 +429,6 @@ export function TeamProfileDialog({
           <p ref={feedback} role="status" className="create-channel-status">
             <StableActionLabel
               labels={[
-                text.reading,
-                text.saving,
-                text.checking,
                 text.offline,
                 text.unavailable,
                 text.failed,
@@ -452,7 +455,15 @@ export function TeamProfileDialog({
             type="submit"
           >
             <StableActionLabel
-              labels={[text.save, text.check, text.refresh, text.retry]}
+              labels={[
+                text.save,
+                text.check,
+                text.refresh,
+                text.retry,
+                text.reading,
+                text.saving,
+                text.checking,
+              ]}
             >
               {action}
             </StableActionLabel>

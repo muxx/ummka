@@ -84,6 +84,76 @@ test("checks an uncertain save without repeating it and refreshes the team menu"
   expect(document.activeElement).toBe(opener);
 });
 
+test("keeps the selected control focused when the team profile loads", async () => {
+  const { account, open } = show();
+  let resolveProfile!: (profile: typeof original) => void;
+  account.readTeamProfile.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveProfile = resolve;
+    }),
+  );
+  const dialog = open();
+  const loading = dialog.getByRole("button", { name: "Loading…" });
+  expect(loading.getAttribute("aria-disabled")).toBe("true");
+  const description = dialog.getByRole("textbox", { name: "Description" });
+  description.focus();
+  resolveProfile(original);
+  await dialog.findByRole("button", { name: "Save" });
+  expect(document.activeElement).toBe(description);
+});
+
+test.each(["save", "check"])(
+  "shows the confirmed profile and retries only the menu refresh after %s",
+  async (confirmation) => {
+    const { account, open, refresh } = show();
+    const draft = "New description";
+    const confirmed = {
+      displayName: "Spring",
+      description: confirmation === "save" ? "Sanitized description" : draft,
+    };
+    account.readTeamProfile
+      .mockResolvedValueOnce(original)
+      .mockResolvedValueOnce(confirmed);
+    account.patchTeamProfile.mockResolvedValueOnce(
+      confirmation === "save"
+        ? { kind: "applied", profile: confirmed }
+        : { kind: "unconfirmed" },
+    );
+    refresh.mockResolvedValueOnce(false);
+
+    const dialog = open();
+    const save = await dialog.findByRole("button", { name: "Save" });
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Team name",
+    });
+    const description = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Description",
+    });
+    fireEvent.change(description, { target: { value: draft } });
+    fireEvent.click(save);
+    if (confirmation === "check")
+      fireEvent.click(await dialog.findByRole("button", { name: "Check" }));
+    await dialog.findByText(
+      "Settings were saved. The team menu could not be refreshed.",
+    );
+    expect(name.value).toBe(confirmed.displayName);
+    expect(description.value).toBe(confirmed.description);
+    expect(name.readOnly && description.readOnly).toBe(true);
+
+    fireEvent.click(dialog.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(account.readTeamProfile).toHaveBeenCalledTimes(
+      confirmation === "save" ? 1 : 2,
+    );
+    expect(account.patchTeamProfile).toHaveBeenCalledExactlyOnceWith(
+      teamId,
+      { description: draft },
+      expect.any(AbortSignal),
+    );
+  },
+);
+
 test("keeps the edited field when the server reports other values", async () => {
   const { account, open, refresh } = show();
   account.readTeamProfile
