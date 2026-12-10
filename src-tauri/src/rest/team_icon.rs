@@ -258,7 +258,7 @@ mod tests {
             .unwrap();
         let ca = reqwest::Certificate::from_der(cert).unwrap();
         let connection = RestConnection::with_client(&base, || {
-            NativeHttp::from_builder(reqwest::Client::builder().no_proxy().tls_certs_only([ca]))
+            NativeHttp::with_policy(move |builder| builder.no_proxy().tls_certs_only([ca.clone()]))
         })
         .unwrap()
         .for_account(&accounts, &signed_user)
