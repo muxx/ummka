@@ -1,4 +1,5 @@
 import type { Preference } from "../../vendor/mattermost/index.js";
+import { type EntryLanguage, isEntryLanguage } from "../entry/language.ts";
 import { DirectoryValueError } from "./account-directory-error.ts";
 import { locksTeammateName, normalizedNameFormat } from "./channel-profiles.ts";
 import {
@@ -17,6 +18,7 @@ type LicenseSettings = {
 
 type Settings = {
   Version?: unknown;
+  AvailableLocales?: string;
   EnableLinkPreviews?: string;
   EnableEmojiPicker?: string;
   SendPushNotifications?: string;
@@ -308,6 +310,7 @@ function fileUploadSettings(
 }
 
 export type ServerPolicy = {
+  availableDisplayLanguages?: EntryLanguage[];
   linkPreviewsEnabled?: boolean;
   emojiPickerEnabled?: boolean;
   notificationDelivery?: { push?: boolean; email?: boolean };
@@ -394,6 +397,10 @@ export function workspaceServerPolicy(
         ? editLimit
         : undefined;
   return {
+    ...(config.AvailableLocales && {
+      availableDisplayLanguages:
+        config.AvailableLocales.split(",").filter(isEntryLanguage),
+    }),
     ...(emojiPickerEnabled !== undefined && { emojiPickerEnabled }),
     ...(linkPreviewsEnabled !== undefined && { linkPreviewsEnabled }),
     ...((push !== undefined || email !== undefined) && {

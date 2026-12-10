@@ -20,6 +20,7 @@ fn open(path: &Path) -> AccountHistory {
 }
 fn policy() -> ServerPolicy {
     ServerPolicy {
+        available_display_languages: None,
         scheduled_posts_enabled: false,
         recurring_scheduled_posts_enabled: false,
         user_statuses_enabled: true,
@@ -886,16 +887,19 @@ fn v92_caches_the_confirmed_account_language_and_rejects_stale_profiles() -> Res
         current.store_account_display_language("invalid locale", 12),
         Err(HistoryError::InvalidDirectory)
     );
+    let mut restricted = policy();
+    restricted.available_display_languages = Some(vec![DisplayLanguage::En]);
+    let load = current.begin_server_policy_load()?;
+    assert!(current.store_server_policy(load, &restricted)?);
     drop(current);
     let mut reopened = open(root.path());
     assert_eq!(
         reopened.read_account_display_language()?.as_deref(),
         Some("en")
     );
-    assert_eq!(
-        reopened.read_workspace_settings()?.preferences,
-        Some(original)
-    );
+    let stored = reopened.read_workspace_settings()?;
+    assert_eq!(stored.preferences, Some(original));
+    assert_eq!(stored.server, Some(restricted));
     assert!(matches!(
         HistoryDatabase::open_with(root.path(), URL, old),
         Err(HistoryError::UnsupportedSchema)

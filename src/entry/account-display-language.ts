@@ -5,10 +5,17 @@ import {
   useRef,
   useState,
 } from "react";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { type EntryLanguage, isEntryLanguage } from "./language.ts";
 
-type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+type Connection = Pick<
+  Awaited<ReturnType<typeof openAccountRestConnection>>,
+  | "lifetime"
+  | "readCachedAccountDisplayLanguage"
+  | "refreshAccountDisplayLanguage"
+  | "updateAccountDisplayLanguage"
+>;
 type Owner = {
   connection: Connection;
   signal: AbortSignal;
@@ -17,6 +24,7 @@ type Owner = {
 };
 type DisplayLanguage = {
   locale: string | null;
+  availableLanguages?: readonly EntryLanguage[] | null;
   changing: boolean;
   change: (locale: EntryLanguage) => Promise<boolean>;
 };
@@ -28,6 +36,7 @@ export const AccountDisplayLanguage = createContext<DisplayLanguage | null>(
 export function useAccountDisplayLanguage(
   connection: Connection | null,
   online: boolean,
+  availableLanguages?: readonly EntryLanguage[] | null,
   onApply?: (locale: EntryLanguage | undefined) => void,
 ): DisplayLanguage {
   const owner = useRef<Owner | null>(null);
@@ -38,7 +47,12 @@ export function useAccountDisplayLanguage(
   const [changing, setChanging] = useState(false);
   const locale = observed?.connection === connection ? observed.locale : null;
   const effective =
-    locale === null ? undefined : isEntryLanguage(locale) ? locale : "en";
+    locale === null
+      ? undefined
+      : isEntryLanguage(locale) &&
+          (!availableLanguages || availableLanguages.includes(locale))
+        ? locale
+        : "en";
   useLayoutEffect(() => onApply?.(effective), [effective, onApply]);
   useLayoutEffect(() => () => onApply?.(undefined), [onApply]);
 
@@ -79,10 +93,11 @@ export function useAccountDisplayLanguage(
           revision,
         );
       } catch {}
+      if (current.signal.aborted) return;
+      window.addEventListener("focus", refresh);
       await refresh();
     }
     void start();
-    window.addEventListener("focus", refresh);
     return () => {
       lifetime.abort();
       window.removeEventListener("focus", refresh);
@@ -96,19 +111,28 @@ export function useAccountDisplayLanguage(
       !current ||
       current.connection !== connection ||
       !online ||
-      current.writing
+      current.writing ||
+      availableLanguages === null ||
+      (availableLanguages && !availableLanguages.includes(locale))
     )
       return false;
     current.writing = true;
     current.revision++;
     setChanging(true);
     try {
-      const confirmed = await current.connection.updateAccountDisplayLanguage(
-        locale,
-        current.signal,
-      );
+      const confirmed = await current.connection
+        .updateAccountDisplayLanguage(locale, current.signal)
+        .catch((error: unknown) => {
+          current.signal.throwIfAborted();
+          if (error instanceof ResponseError && error.response.status < 500)
+            throw error;
+          return current.connection.refreshAccountDisplayLanguage(
+            current.signal,
+          );
+        });
       if (current.signal.aborted || owner.current !== current) return false;
-      setObserved({ connection: current.connection, locale: confirmed });
+      if (confirmed !== null)
+        setObserved({ connection: current.connection, locale: confirmed });
       return confirmed === locale;
     } catch {
       return false;
@@ -118,5 +142,5 @@ export function useAccountDisplayLanguage(
     }
   }
 
-  return { locale, changing, change };
+  return { locale, availableLanguages, changing, change };
 }

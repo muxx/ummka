@@ -1,0 +1,66 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { useAccountDisplayLanguage } from "./account-display-language.ts";
+import { entryLanguage } from "./language.ts";
+
+test("detects a device language before mounting on an older WebView", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Object, "hasOwn");
+  let detected: string[];
+  try {
+    Object.defineProperty(Object, "hasOwn", { value: undefined });
+    detected = [entryLanguage(["en-US"]), entryLanguage(["ru-RU"])];
+  } finally {
+    if (descriptor) Object.defineProperty(Object, "hasOwn", descriptor);
+    else Reflect.deleteProperty(Object, "hasOwn");
+  }
+  expect(detected).toEqual(["en", "ru"]);
+});
+
+test("keeps the initial confirmed language when focus and a failed refresh arrive early", async () => {
+  let resolveCache!: (language: string) => void;
+  const cache = new Promise<string>((resolve) => {
+    resolveCache = resolve;
+  });
+  const connection = {
+    lifetime: new AbortController().signal,
+    readCachedAccountDisplayLanguage: vi.fn(() => cache),
+    refreshAccountDisplayLanguage: vi.fn().mockRejectedValue(Error("Offline")),
+    updateAccountDisplayLanguage: vi.fn(),
+  };
+  const apply = vi.fn();
+  const { result } = renderHook(() =>
+    useAccountDisplayLanguage(connection, true, undefined, apply),
+  );
+
+  window.dispatchEvent(new Event("focus"));
+  expect(connection.refreshAccountDisplayLanguage).not.toHaveBeenCalled();
+  await act(async () => resolveCache("ru"));
+  expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledOnce();
+  expect(result.current.locale).toBe("ru");
+  expect(apply).toHaveBeenLastCalledWith("ru");
+});
+
+test("reads back an applied language when the write reply was lost", async () => {
+  let server = "en";
+  const connection = {
+    lifetime: new AbortController().signal,
+    readCachedAccountDisplayLanguage: vi.fn(async () => server),
+    refreshAccountDisplayLanguage: vi.fn(async () => server),
+    updateAccountDisplayLanguage: vi.fn(async (language: string) => {
+      server = language;
+      throw Error("Response lost");
+    }),
+  };
+  const apply = vi.fn();
+  const { result } = renderHook(() =>
+    useAccountDisplayLanguage(connection, true, undefined, apply),
+  );
+  await waitFor(() => expect(result.current.locale).toBe("en"));
+  await act(async () => {
+    await expect(result.current.change("ru")).resolves.toBe(true);
+  });
+  expect(connection.updateAccountDisplayLanguage).toHaveBeenCalledOnce();
+  expect(connection.refreshAccountDisplayLanguage).toHaveBeenCalledTimes(2);
+  expect(result.current.locale).toBe("ru");
+  expect(apply).toHaveBeenLastCalledWith("ru");
+});

@@ -240,14 +240,15 @@ function AccountWindow({
   const exiting = useRef<"working" | "cleanup" | null>(null);
   const [cleanup, setCleanup] = useState<SessionCleanup | null>(null);
   const online = useDeviceOnline();
-  const displayLanguage = useAccountDisplayLanguage(
-    directory ? connection.current : null,
-    online,
-    onDisplayLanguageChanged,
-  );
   const policy = useAccountPolicy(
     directory ? connection.current : null,
     online,
+  );
+  const displayLanguage = useAccountDisplayLanguage(
+    directory ? connection.current : null,
+    online,
+    policy.server.value ? policy.server.value.availableDisplayLanguages : null,
+    onDisplayLanguageChanged,
   );
   const invalidation = useRef<
     ((issue: "session" | "unauthorized") => void) | null

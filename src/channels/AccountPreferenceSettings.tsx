@@ -337,34 +337,67 @@ function AccountLanguageSelect({
   saved: (key: string, title: string) => void;
   failed: (key: string, title: string) => void;
 }) {
-  const { locale, change, changing } = preference;
+  const { locale, availableLanguages, change, changing } = preference;
   const title = accountPreferenceNames[language].accountLocale;
+  const ru = language === "ru";
+  const options = [
+    { value: "ru" as const, label: "Русский" },
+    { value: "en" as const, label: "English" },
+  ].filter(
+    ({ value }) => !availableLanguages || availableLanguages.includes(value),
+  );
+  const current = locale ?? language;
+  const unavailable = !options.some(({ value }) => value === current);
   const unsupported = locale !== null && !isEntryLanguage(locale);
+  const serverRestricted = locale !== null && unavailable && !unsupported;
+  const unavailableLabel = unsupported
+    ? " (not supported)"
+    : serverRestricted
+      ? " (unavailable on this server)"
+      : "";
+  const hint = [];
+  if (unsupported)
+    hint.push(
+      "Ummka is using English for the interface and dates because this account language isn’t supported.",
+    );
+  if (serverRestricted)
+    hint.push(
+      "Ummka is using English for the interface and dates because this account language isn’t available on this server.",
+    );
+  if (options.length === 0)
+    hint.push(
+      ru
+        ? "На этом сервере нет языков, которые поддерживает Умка."
+        : "No languages supported by Ummka are available on this server.",
+    );
   return (
     <WindowSelect
       label={title}
-      value={locale ?? language}
+      value={current}
       options={[
-        ...(unsupported
+        ...(unavailable
           ? [
               {
-                value: locale,
-                label: `${accountLanguageName(locale)} (not supported)`,
-                disabledReason: "Current Mattermost account language",
+                value: current,
+                label: accountLanguageName(current) + unavailableLabel,
+                disabledReason:
+                  locale === null
+                    ? ru
+                      ? "Текущий язык интерфейса"
+                      : "Current interface language"
+                    : "Current Mattermost account language",
               },
             ]
           : []),
-        { value: "ru", label: "Русский" },
-        { value: "en", label: "English" },
+        ...options,
       ]}
-      hint={
-        unsupported
-          ? "Ummka is using English for the interface and dates because this account language isn’t supported."
-          : language === "ru"
-            ? "Интерфейс и даты"
-            : "Interface and dates"
+      hint={hint.join(" ") || (ru ? "Интерфейс и даты" : "Interface and dates")}
+      disabled={
+        !online ||
+        changing ||
+        availableLanguages === null ||
+        options.length === 0
       }
-      disabled={!online || changing}
       describedBy={offlineId}
       commitUnchanged={locale === null}
       onChange={(value) => {

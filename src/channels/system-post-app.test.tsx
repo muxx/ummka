@@ -40,6 +40,7 @@ import { createDirectoryReadQueue } from "../mattermost/sidebar-read-queue";
 import {
   type SidebarPreferences,
   sidebarPreferences,
+  workspaceServerPolicy,
 } from "../mattermost/workspace-preferences.ts";
 import {
   design,
@@ -5135,18 +5136,17 @@ test("the unsupported account display language uses English until the user expli
   async function select(current: string, value: string) {
     const trigger = settingsDialog.getByRole("button", {
       name: current,
-      exact: true,
     });
     fireEvent.click(trigger);
     const list = within(
       await screen.findByRole("listbox", { name: "Language" }),
     );
-    fireEvent.click(list.getByRole("option", { name: value, exact: true }));
+    fireEvent.click(list.getByRole("option", { name: value }));
   }
   await select(unsupported, "English");
   await settingsDialog.findByText("Couldn’t save “Language”.");
   expect(
-    settingsDialog.getByRole("button", { name: unsupported, exact: true }),
+    settingsDialog.getByRole("button", { name: unsupported }),
   ).toBeTruthy();
   expect(locale).toBe("es");
   await select(unsupported, "English");
@@ -5162,13 +5162,70 @@ test("the unsupported account display language uses English until the user expli
       name: /^(Настройки|Отображение)$/u,
     }),
   );
-  expect(
-    russian.getByRole("button", { name: "Язык Русский", exact: true }),
-  ).toBeTruthy();
+  expect(russian.getByRole("button", { name: "Язык Русский" })).toBeTruthy();
   fireEvent.click(russian.getByRole("button", { name: "Закрыть" }));
   expect(field.isConnected).toBe(true);
   expect(field.value).toBe(draft);
 });
+
+test.each(["en", "es"])(
+  "limits the display language to the server list %s",
+  async (available) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account, view } = publishedConversation("Release ready");
+    const settings = await account.readWorkspaceSettings();
+    account.readWorkspaceSettings.mockResolvedValue({
+      ...settings,
+      server: workspaceServerPolicy({ AvailableLocales: available }, {}),
+    });
+    account.refreshAccountDisplayLanguage.mockResolvedValue("ru");
+    const write = vi.fn(async () => "en");
+    Object.assign(account, { updateAccountDisplayLanguage: write });
+    view.rerender(<App language="ru" />);
+    await openSyntheticDesign();
+    await waitFor(() => expect(document.documentElement.lang).toBe("en"));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Display" }) ??
+        dialog.getByRole("button", { name: "Display" }),
+    );
+    const restricted = "Русский (unavailable on this server)";
+    const trigger = dialog.getByRole("button", {
+      name: `Language ${restricted}`,
+    });
+    expect(
+      dialog.getByText(/account language isn’t available on this server/u),
+    ).toBeTruthy();
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    if (available === "es") {
+      expect(trigger.getAttribute("aria-disabled")).toBe("true");
+      expect(dialog.getByText(/No languages supported by Ummka/u)).toBeTruthy();
+      expect(screen.queryByRole("listbox", { name: "Language" })).toBeNull();
+      return;
+    }
+    const list = within(
+      await screen.findByRole("listbox", { name: "Language" }),
+    );
+    expect(
+      list
+        .getByRole("option", { name: /^Русский/u })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    expect(list.getAllByRole("option")).toHaveLength(2);
+    fireEvent.click(list.getByRole("option", { name: "English" }));
+    await dialog.findByRole("button", { name: "Language English" });
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      "en",
+      expect.any(AbortSignal),
+    );
+  },
+);
 
 test("the account emoticon checkbox changes rendered posts while preserving the draft source", async () => {
   vi.stubGlobal("matchMedia", (query: string) =>

@@ -90,21 +90,21 @@ export async function checkBrowserAccountLanguage(
     const list = within(
       await within(document.body).findByRole("listbox", { name: label }),
     );
-    click(list.getByRole("option", { name: to, exact: true }));
+    click(list.getByRole("option", { name: to }));
   };
   await settings.findByText(/using English for the interface and dates/u);
   await choose("Language", "Language Español (not supported)", "English");
   await settings.findByText("Saved “Language”.");
   await choose("Language", "Language English", "Русский");
   await ui.findByRole("dialog", { name: /^(Настройки|Отображение)$/u });
-  if (document.documentElement.lang !== "ru")
+  if (document.documentElement.getAttribute("lang") !== "ru")
     throw Error("The confirmed Russian locale did not reach the interface");
   await choose("Язык", "Язык Русский", "English");
   await ui.findByRole("dialog", { name: /^(Settings|Display)$/u });
   await settings.findByRole("button", { name: "Language English" });
   click(settings.getByRole("button", { name: "Close" }));
   if (
-    document.documentElement.lang !== "en" ||
+    document.documentElement.getAttribute("lang") !== "en" ||
     draft.value !== before ||
     !draft.isConnected
   )

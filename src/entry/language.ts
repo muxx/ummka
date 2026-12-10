@@ -123,12 +123,12 @@ export const entryText = {
 export type EntryLanguage = keyof typeof entryText;
 
 export function isEntryLanguage(value: string): value is EntryLanguage {
-  return Object.hasOwn(entryText, value);
+  return value === "en" || value === "ru";
 }
 
 export function accountLanguageName(locale: string) {
   try {
-    const [tag] = Intl.getCanonicalLocales(locale.replaceAll("_", "-"));
+    const [tag] = Intl.getCanonicalLocales(locale.replace(/_/gu, "-"));
     const name = new Intl.DisplayNames([tag], {
       type: "language",
       fallback: "none",

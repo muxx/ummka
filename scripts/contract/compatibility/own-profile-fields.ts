@@ -72,6 +72,10 @@ export async function checkOwnProfileFields(
 ) {
   const user = new UsersApi(config);
   const read = () => user.getUser({ userId: "me" });
+  assert.deepEqual(
+    (await loadWorkspaceConfiguration(config)).server.availableDisplayLanguages,
+    ["en"],
+  );
   const original = await read();
   assert.equal(original.id, id);
   await checkOwnership(config, original, version, false);

@@ -121,8 +121,17 @@ fn deserialize_present_bool<'de, D: Deserializer<'de>>(
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum DisplayLanguage {
+    En,
+    Ru,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServerPolicy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    available_display_languages: Option<Vec<DisplayLanguage>>,
     #[serde(default)]
     scheduled_posts_enabled: bool,
     #[serde(default)]
