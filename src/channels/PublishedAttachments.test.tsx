@@ -2016,42 +2016,45 @@ test.each(["tile", "reader", "both"])(
   },
 );
 
-test("a server preview opens for HEIC while a GIF without a preview offers its original", async () => {
-  const save = vi.fn().mockResolvedValue(undefined);
-  setup(
-    [
-      message({
-        files: [
-          { id: a, name: "photo.heic", hasPreviewImage: true },
-          { id: b, name: "animation.gif", hasPreviewImage: false },
-        ],
-      }),
-    ],
-    "en",
-    true,
-    {
-      canReadImagePreviews: true,
-      canReadImageOriginals: false,
-      canReadPdf: true,
-      observeOriginal: vi.fn(),
-      openCachedPdf: vi.fn(),
-      saveMessageFile: save,
-    },
-  );
-  const gif = screen
-    .getAllByRole("button", { name: "Download animation.gif" })
-    .find((button) => button.dataset.fileId === b);
-  if (!gif) throw Error("Missing file tile");
-  expect(gif.querySelector(".file-image-thumbnail")).toBeNull();
-  fireEvent.click(gif);
-  await waitFor(() => expect(save).toHaveBeenCalledOnce());
-  fireEvent.click(
-    screen.getByRole("button", { name: "Open attachment photo.heic" }),
-  );
-  expect(
-    await screen.findByRole("dialog", { name: "photo.heic" }),
-  ).toBeTruthy();
-});
+test.each([{}, { hasPreviewImage: false }])(
+  "a server preview opens for HEIC while a GIF with %j offers its original",
+  async (preview) => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    setup(
+      [
+        message({
+          files: [
+            { id: a, name: "photo.heic", hasPreviewImage: true },
+            { id: b, name: "animation.gif", ...preview },
+          ],
+        }),
+      ],
+      "en",
+      true,
+      {
+        canReadImagePreviews: true,
+        canReadImageOriginals: false,
+        canReadPdf: true,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+        saveMessageFile: save,
+      },
+    );
+    const gif = screen
+      .getAllByRole("button", { name: "Download animation.gif" })
+      .find((button) => button.dataset.fileId === b);
+    if (!gif) throw Error("Missing file tile");
+    expect(gif.querySelector(".file-image-thumbnail")).toBeNull();
+    fireEvent.click(gif);
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open attachment photo.heic" }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "photo.heic" }),
+    ).toBeTruthy();
+  },
+);
 
 test("one photo reserves its scaled dimensions before pixel data arrives", () => {
   setup([
