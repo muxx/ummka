@@ -105,6 +105,7 @@ export function accountHistorySync(
   let registration: Promise<void> = Promise.resolve();
   let catalog: Catalog | undefined;
   let catalogRevision = 0;
+  let journalQueued = false;
   let connection: AbortController | undefined;
   let running: Promise<void> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -112,6 +113,7 @@ export function accountHistorySync(
   let retryAt = 0;
   let rateLimited = false;
   let activeChannel: { id: string; controller: AbortController } | undefined;
+  let journalHead: typeof activeChannel;
   let queueGeneration: number | undefined;
   let requested = false;
   let recover = false;
@@ -169,6 +171,7 @@ export function accountHistorySync(
     rootId: string | null,
     delta: HistoryPageReceipt,
     signal: AbortSignal,
+    yieldToJournal?: () => Promise<void>,
   ) {
     // Replacing a thread window can remove its membership while its body is
     // still available to a cached permalink. Scan the readable bodies by ID.
@@ -180,7 +183,10 @@ export function accountHistorySync(
       if (!ids.length) return;
       for (const id of ids) {
         signal.throwIfAborted();
-        if (!confirmed.has(id)) await owner.verifyPost(channelId, id, signal);
+        if (confirmed.has(id)) continue;
+        if (yieldToJournal) await yieldToJournal();
+        signal.throwIfAborted();
+        await owner.verifyPost(channelId, id, signal);
       }
       after = ids[ids.length - 1];
     }
@@ -189,10 +195,12 @@ export function accountHistorySync(
     channelId: string,
     state: Catalog,
     signal: AbortSignal,
+    yieldToJournal: () => Promise<void>,
   ) {
     const collapsedThreads = state.collapsed;
     const scope = { channelId, collapsedThreads };
-    const readPage = (query: ChannelRefreshRequest) => {
+    const readPage = async (query: ChannelRefreshRequest) => {
+      await yieldToJournal();
       signal.throwIfAborted();
       return owner.page(query, signal);
     };
@@ -272,7 +280,14 @@ export function accountHistorySync(
     // While the channel head is cut, the signed thread pages are the only
     // reconciliation evidence. A subsequent reconnect must check them again.
     if (!mark) {
-      if (cutHead) await verifySavedBodies(channelId, null, cutHead, signal);
+      if (cutHead)
+        await verifySavedBodies(
+          channelId,
+          null,
+          cutHead,
+          signal,
+          yieldToJournal,
+        );
       return;
     }
     const tail = await owner.tail(channelId, collapsedThreads);
@@ -339,7 +354,7 @@ export function accountHistorySync(
       }
     }
     if (delta.limited) {
-      await verifySavedBodies(channelId, null, delta, signal);
+      await verifySavedBodies(channelId, null, delta, signal, yieldToJournal);
       for (const address of state.threads.values())
         if (address.channelId === channelId) prepare(address, false, true);
       return;
@@ -430,96 +445,111 @@ export function accountHistorySync(
       }
       let failure: { cause: unknown } | undefined;
       const deferredChannels = new Set<string>();
-      for (;;) {
-        signal.throwIfAborted();
-        const pending = await store.pending([...deferredChannels]);
-        if (!pending.length) break;
-        const channels = new Map<string, Work[]>();
-        for (const row of pending) {
-          const group = channels.get(row.channelId) ?? [];
-          group.push(row);
-          channels.set(row.channelId, group);
-        }
-        for (const [channelId, rows] of channels) {
-          try {
-            if (state.channels.has(channelId)) {
-              const written = await owner.post(channelId, rows, signal);
-              signal.throwIfAborted();
-              await registration;
-              let head: { collapsed: boolean; cutoff?: number } | undefined;
-              if (
-                state.channels.has(channelId) &&
-                rows.some(
-                  (r) =>
-                    r.kind === "created" && (!state.collapsed || !r.rootId),
-                )
-              ) {
-                const controller = new AbortController();
-                activeChannel = { id: channelId, controller };
-                try {
-                  const page = await owner.page(
-                    {
-                      kind: "latest",
-                      channelId,
-                      collapsedThreads: state.collapsed,
-                    },
-                    AbortSignal.any([signal, controller.signal]),
-                  );
-                  if (!controller.signal.aborted)
-                    head = { collapsed: state.collapsed, cutoff: page.cutoff };
-                } catch (error) {
-                  signal.throwIfAborted();
-                  if (!controller.signal.aborted) {
-                    // A refusal from the channel head applies to this workspace
-                    // immediately, even while the remaining account sweep is busy.
-                    if (
-                      !(error instanceof ResponseError) ||
-                      ![403, 404].includes(error.response.status)
-                    )
-                      throw error;
-                    await releaseErrorBody(error);
-                    receipts.commit(rows, {
-                      result: { kind: "applied" },
-                      changes: [],
-                      refused: rows.map((r) => r.postId),
-                      channelDenied: true,
-                    });
-                    for (const row of rows) await store.finish(row);
-                    continue;
-                  }
-                } finally {
-                  activeChannel = undefined;
-                }
-              }
-              receipts.commit(rows, { ...written, head });
-              for (const id of new Set(rows.map((r) => r.rootId ?? r.postId))) {
-                const a = state.threads.get(id);
+      async function drainJournal() {
+        journalQueued = false;
+        for (;;) {
+          signal.throwIfAborted();
+          const pending = await store.pending([...deferredChannels]);
+          if (!pending.length) break;
+          const channels = new Map<string, Work[]>();
+          for (const row of pending) {
+            const group = channels.get(row.channelId) ?? [];
+            group.push(row);
+            channels.set(row.channelId, group);
+          }
+          for (const [channelId, rows] of channels) {
+            try {
+              if (state.channels.has(channelId)) {
+                const written = await owner.post(channelId, rows, signal);
+                signal.throwIfAborted();
+                await registration;
+                let head: { collapsed: boolean; cutoff?: number } | undefined;
                 if (
-                  a &&
-                  !rows.some((r) => r.postId === id && r.kind === "deleted")
-                )
-                  prepare(a);
+                  state.channels.has(channelId) &&
+                  rows.some(
+                    (r) =>
+                      r.kind === "created" && (!state.collapsed || !r.rootId),
+                  )
+                ) {
+                  const controller = new AbortController();
+                  journalHead = { id: channelId, controller };
+                  try {
+                    const page = await owner.page(
+                      {
+                        kind: "latest",
+                        channelId,
+                        collapsedThreads: state.collapsed,
+                      },
+                      AbortSignal.any([signal, controller.signal]),
+                    );
+                    if (!controller.signal.aborted)
+                      head = {
+                        collapsed: state.collapsed,
+                        cutoff: page.cutoff,
+                      };
+                  } catch (error) {
+                    signal.throwIfAborted();
+                    if (!controller.signal.aborted) {
+                      // A refusal from the channel head applies to this workspace
+                      // immediately, even while the remaining account sweep is busy.
+                      if (
+                        !(error instanceof ResponseError) ||
+                        ![403, 404].includes(error.response.status)
+                      )
+                        throw error;
+                      await releaseErrorBody(error);
+                      receipts.commit(rows, {
+                        result: { kind: "applied" },
+                        changes: [],
+                        refused: rows.map((r) => r.postId),
+                        channelDenied: true,
+                      });
+                      for (const row of rows) await store.finish(row);
+                      continue;
+                    }
+                  } finally {
+                    journalHead = undefined;
+                  }
+                }
+                receipts.commit(rows, { ...written, head });
+                for (const id of new Set(
+                  rows.map((r) => r.rootId ?? r.postId),
+                )) {
+                  const a = state.threads.get(id);
+                  if (
+                    a &&
+                    !rows.some((r) => r.postId === id && r.kind === "deleted")
+                  )
+                    prepare(a);
+                }
+              } else {
+                await registration;
+                receipts.commit(rows, {
+                  result: { kind: "applied" },
+                  changes: [],
+                  refused: rows.map((r) => r.postId),
+                  channelDenied: true,
+                });
               }
-            } else {
-              await registration;
-              receipts.commit(rows, {
-                result: { kind: "applied" },
-                changes: [],
-                refused: rows.map((r) => r.postId),
-                channelDenied: true,
-              });
+              signal.throwIfAborted();
+              for (const row of rows) await store.finish(row);
+            } catch (error) {
+              signal.throwIfAborted();
+              if (
+                error instanceof ResponseError &&
+                error.response.status === 429
+              )
+                throw error;
+              deferredChannels.add(channelId);
+              if (error instanceof ResponseError) void releaseErrorBody(error);
+              failure ??= { cause: error };
             }
-            signal.throwIfAborted();
-            for (const row of rows) await store.finish(row);
-          } catch (error) {
-            signal.throwIfAborted();
-            if (error instanceof ResponseError && error.response.status === 429)
-              throw error;
-            deferredChannels.add(channelId);
-            if (error instanceof ResponseError) void releaseErrorBody(error);
-            failure ??= { cause: error };
           }
         }
+      }
+      await drainJournal();
+      async function yieldToJournal() {
+        if (journalQueued) await drainJournal();
       }
       if (checking) {
         for (const channelId of state.channels.keys()) {
@@ -530,6 +560,7 @@ export function accountHistorySync(
               channelId,
               state,
               AbortSignal.any([signal, controller.signal]),
+              yieldToJournal,
             );
           } catch (error) {
             signal.throwIfAborted();
@@ -662,6 +693,9 @@ export function accountHistorySync(
       const updated = Math.max(since, delta.updated);
       return {
         verify: false,
+        refresh: delta.changes.some(
+          (row) => row.rootId === rootId && row.id !== rootId && !row.deleted,
+        ),
         afterFill:
           updated !== previous?.threads?.[rootId]
             ? () => saveThreadMark(address, updated, signal)
@@ -727,6 +761,7 @@ export function accountHistorySync(
         );
         registration = saving.catch(() => {});
         await saving;
+        journalQueued = true;
         for (const r of changes)
           if (r.kind === "deleted" && !r.rootId) {
             interruptedVisits.delete(r.postId);
@@ -756,8 +791,8 @@ export function accountHistorySync(
       } else if (notice.kind === "channelStateChanged") {
         catalogRevision++;
         if (notice.archived) {
-          if (activeChannel?.id === notice.channelId)
-            activeChannel.controller.abort();
+          for (const task of [activeChannel, journalHead])
+            if (task?.id === notice.channelId) task.controller.abort();
           catalog?.channels.delete(notice.channelId);
           if (catalog)
             for (const [id, address] of catalog.threads)

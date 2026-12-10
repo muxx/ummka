@@ -14,6 +14,7 @@ type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
 type Page = { kind: "inaccessible" } | { kind: "page"; next: Cursor | null };
 export type VisitReconciliation = {
   verify: boolean;
+  refresh?: boolean;
   afterFill?: () => Promise<void>;
 };
 type Job = {
@@ -98,10 +99,14 @@ export function accountThreadHistorySync(
     const { address, signal: controller } = job;
     const signal = controller.signal;
     if (job.checkVisit && reconcileVisit) {
-      const { verify, afterFill } = await reconcileVisit(address, signal);
+      const { verify, refresh, afterFill } = await reconcileVisit(
+        address,
+        signal,
+      );
       signal.throwIfAborted();
       job.checkVisit = false;
       job.afterFill = afterFill;
+      if (refresh) job.refresh = true;
       job.verify ||= verify;
       return false;
     }

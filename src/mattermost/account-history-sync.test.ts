@@ -106,7 +106,9 @@ function fixture(initial: number | null = null) {
       result: { kind: "applied" as const },
       changes: [],
     })),
-    verifyPost: vi.fn(async () => {}),
+    verifyPost: vi.fn(
+      async (_channelId: string, _postId: string, _signal: AbortSignal) => {},
+    ),
     thread: vi.fn(async () => {}),
     resumeVisit: vi.fn(async (_address: typeof address) => {}),
     cancel: vi.fn(
@@ -1256,83 +1258,137 @@ test.each(["post", "head"])(
   },
 );
 
-test("an explicit visit and a sweep sharing a held tail leave the old root mark for restart", async () => {
-  const { accountThreadHistorySync } = await import("./thread-history-sync.ts");
-  const { store, owner, address } = fixture(200);
-  const old = { updated: 200, ids: [], threads: { [address.rootId]: 200 } };
-  await store.advance(address.channelId, true, await store.checkpoint(), old);
-  const reply = {
-    id: "p".repeat(26),
-    rootId: address.rootId,
-    version: 300,
-    createAt: 300,
-  };
-  owner.page.mockResolvedValue({
-    changes: [reply],
-    order: [reply.id],
-    oldest: 300,
-    updated: 300,
-    limited: false,
-  });
-  function start(hold: boolean) {
-    const lifetime = new AbortController();
-    const tail = pending<void>(),
-      started = pending<void>();
-    let history: ReturnType<typeof accountHistorySync>;
-    const worker = accountThreadHistorySync(
-      lifetime.signal,
-      async () => ({
-        kind: "ready",
-        root: {
-          id: address.rootId,
-          createAt: 100,
-        } as import("./local-history.ts").LocalPost,
-        replies: [
-          {
-            id: "old",
-            createAt: 200,
-          } as import("./local-history.ts").LocalPost,
-        ],
-        up: { kind: "end" },
-        down: { kind: "end" },
-      }),
-      async (query, signal) => {
-        expect(query.direction).toBe("down");
-        started.resolve();
-        if (hold) await tail.promise;
-        signal.throwIfAborted();
-        return { kind: "page", next: null };
-      },
-      (a, signal) => history.reconcileVisit(a, signal),
+test.each([false, true])(
+  "a visit with initial refresh=%s fetches a newly discovered reply and preserves its root mark across restart",
+  async (refresh) => {
+    const { accountThreadHistorySync } = await import(
+      "./thread-history-sync.ts"
     );
-    history = accountHistorySync(
-      store,
-      { ...owner, thread: worker.ensure, cancel: worker.cancel },
-      lifetime.signal,
-    );
-    return { worker, history, lifetime, tail, started };
-  }
-  const first = start(true);
-  const visit = first.worker.ensure(address, true, false, true);
-  await first.started.promise;
-  first.history.online(true);
-  await vi.waitFor(async () =>
-    expect(await store.checkpoint()).toEqual({
+    const { store, owner, address } = fixture(200);
+    const old = { updated: 200, ids: [], threads: { [address.rootId]: 200 } };
+    await store.advance(address.channelId, true, await store.checkpoint(), old);
+    const reply = {
+      id: "p".repeat(26),
+      rootId: address.rootId,
+      version: 300,
+      createAt: 300,
+    };
+    owner.page.mockResolvedValue({
+      changes: [reply],
+      order: [reply.id],
+      oldest: 300,
       updated: 300,
-      ids: [reply.id],
-      threads: { [address.rootId]: 200 },
-    }),
+      limited: false,
+    });
+    function start(hold: boolean) {
+      const lifetime = new AbortController();
+      const tail = pending<void>(),
+        started = pending<void>();
+      let history: ReturnType<typeof accountHistorySync>;
+      const worker = accountThreadHistorySync(
+        lifetime.signal,
+        async () => ({
+          kind: "ready",
+          root: {
+            id: address.rootId,
+            createAt: 100,
+          } as import("./local-history.ts").LocalPost,
+          replies: [
+            {
+              id: "old",
+              createAt: 200,
+            } as import("./local-history.ts").LocalPost,
+          ],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        }),
+        async (query, signal) => {
+          expect(query.direction).toBe("down");
+          started.resolve();
+          if (hold) await tail.promise;
+          signal.throwIfAborted();
+          return { kind: "page", next: null };
+        },
+        (a, signal) => history.reconcileVisit(a, signal),
+      );
+      history = accountHistorySync(
+        store,
+        { ...owner, thread: worker.ensure, cancel: worker.cancel },
+        lifetime.signal,
+      );
+      return { worker, history, lifetime, tail, started };
+    }
+    const first = start(true);
+    const visit = first.worker.ensure(address, refresh, false, true);
+    await first.started.promise;
+    first.history.online(true);
+    await vi.waitFor(async () =>
+      expect(await store.checkpoint()).toEqual({
+        updated: 300,
+        ids: [reply.id],
+        threads: { [address.rootId]: 200 },
+      }),
+    );
+    first.lifetime.abort();
+    first.tail.resolve();
+    await expect(visit).rejects.toMatchObject({ name: "AbortError" });
+    const next = start(false);
+    next.history.online(true);
+    await next.started.promise;
+    await vi.waitFor(async () =>
+      expect(await store.checkpoint()).toMatchObject({
+        threads: { [address.rootId]: 300 },
+      }),
+    );
+    next.lifetime.abort();
+  },
+);
+
+test("a live post is projected between two exact reads of an unrelated capped channel", async () => {
+  const { sync, owner, store, channelId, address, created, lifetime } =
+    fixture(200);
+  const peer = "n".repeat(26);
+  owner.catalog.mockResolvedValue({
+    collapsed: true,
+    channels: new Map([
+      [channelId, address.teamId],
+      [peer, address.teamId],
+    ]),
+    threads: new Map(),
+  });
+  owner.page.mockImplementation(async (q) => ({
+    updated: 200,
+    oldest: 200,
+    order: [],
+    changes: [],
+    limited: q.kind === "since" && q.channelId === channelId,
+  }));
+  const ids = ["1".repeat(26), "2".repeat(26)];
+  store.members.mockImplementation(async (c, _root, after) =>
+    c === channelId && !after ? ids : [],
   );
-  first.lifetime.abort();
-  first.tail.resolve();
-  await expect(visit).rejects.toMatchObject({ name: "AbortError" });
-  const next = start(false);
-  next.history.online(true);
-  await next.started.promise;
-  await vi.waitFor(async () =>
-    expect(await store.checkpoint()).toMatchObject({
-      threads: { [address.rootId]: 300 },
-    }),
-  );
-  next.lifetime.abort();
+  const started = pending<void>(),
+    held = pending<void>();
+  const calls: string[] = [];
+  owner.verifyPost.mockImplementation(async (_channel, id) => {
+    calls.push(id);
+    if (id === ids[0]) {
+      started.resolve();
+      await held.promise;
+    }
+  });
+  owner.post.mockImplementation(async () => {
+    calls.push("live");
+    return { result: { kind: "applied" }, changes: [] };
+  });
+  sync.online(true);
+  await started.promise;
+  await sync.notice({
+    kind: "posts",
+    changes: [{ ...created("7"), channelId: peer }],
+  });
+  held.resolve();
+  await vi.waitFor(() => expect(calls).toEqual([ids[0], "live", ids[1]]));
+  expect(store.finish).toHaveBeenCalledOnce();
+  lifetime.abort();
 });
