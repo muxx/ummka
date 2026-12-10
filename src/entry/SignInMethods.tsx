@@ -119,7 +119,14 @@ export function SignInMethods({
   const labels = sessionText[language];
   const address = new URL(profile.serverUrl);
   const name = profile.siteName.trim() || address.host;
+  const browserAvailable = targetPlatform !== "linux";
+  const browserOnlyUnavailable =
+    !browserAvailable &&
+    profile.ssoProviders.length > 0 &&
+    !profile.passwordIdentifiers.length &&
+    !profile.guestMagicLink;
   const gitlabOnly =
+    browserAvailable &&
     profile.ssoProviders.length === 1 &&
     profile.ssoProviders[0] === "gitlab" &&
     !profile.passwordIdentifiers.length &&
@@ -577,7 +584,11 @@ export function SignInMethods({
               <h1 className="entry-link-title" ref={heading} tabIndex={-1}>
                 {text.linkTitle}
               </h1>
-              <p className="entry-lead entry-link-lead">{text.linkLead}</p>
+              <p className="entry-lead entry-link-lead">
+                {browserOnlyUnavailable
+                  ? `${text.linkRequiresSignIn} ${text.linuxBrowserOnly}`
+                  : text.linkLead}
+              </p>
             </>
           ) : (
             <>
@@ -592,7 +603,11 @@ export function SignInMethods({
                 {restored ? text.restoreSignIn : text.methods}
               </h1>
               <p className="entry-lead entry-ordinary-lead">
-                {restored ? text.restoreSignInLead : text.methodsLead}
+                {browserOnlyUnavailable
+                  ? text.linuxBrowserOnly
+                  : restored
+                    ? text.restoreSignInLead
+                    : text.methodsLead}
               </p>
             </>
           )}
@@ -615,6 +630,14 @@ export function SignInMethods({
                       aria-describedby={`${providerDescription}password`}
                       onClick={() => void start("password")}
                     >
+                      <svg
+                        className="entry-method-key"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <path d="M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0z" />
+                        <path d="M15 9h.01" />
+                      </svg>
                       <span className="entry-link-method">
                         <strong>{loginLabel}</strong>
                         <small id={`${providerDescription}password`}>
@@ -634,44 +657,51 @@ export function SignInMethods({
               )}
               {profile.ssoProviders.map((provider) => (
                 <li key={provider}>
-                  <button
-                    className={
-                      gitlabOnly
-                        ? "entry-primary entry-link-primary"
-                        : "entry-link-provider"
-                    }
-                    type="button"
-                    data-provider={provider}
-                    aria-label={
-                      gitlabOnly ? undefined : providerNames[provider]
-                    }
-                    aria-describedby={
-                      gitlabOnly
-                        ? providerDescription
-                        : providerDescription + provider
-                    }
-                    onClick={() => void start(provider)}
-                  >
-                    {provider === "gitlab" && (
-                      <svg
-                        className="entry-gitlab-mark"
-                        viewBox="0 0 24 24"
-                        aria-hidden="true"
-                      >
-                        <path d="M21 14l-9 7l-9-7l3-11l3 7h6l3-7z" />
-                      </svg>
-                    )}
-                    {gitlabOnly ? (
-                      text.gitlabSignIn
-                    ) : (
-                      <span className="entry-link-method">
-                        <strong>{providerNames[provider]}</strong>
-                        <small id={providerDescription + provider}>
-                          {text.browserMethod}
-                        </small>
-                      </span>
-                    )}
-                  </button>
+                  {!browserAvailable ? (
+                    <span className="entry-link-method entry-ordinary-unavailable">
+                      <strong>{providerNames[provider]}</strong>
+                      <small>{text.linuxBrowserMethod}</small>
+                    </span>
+                  ) : (
+                    <button
+                      className={
+                        gitlabOnly
+                          ? "entry-primary entry-link-primary"
+                          : "entry-link-provider"
+                      }
+                      type="button"
+                      data-provider={provider}
+                      aria-label={
+                        gitlabOnly ? undefined : providerNames[provider]
+                      }
+                      aria-describedby={
+                        gitlabOnly
+                          ? providerDescription
+                          : providerDescription + provider
+                      }
+                      onClick={() => void start(provider)}
+                    >
+                      {provider === "gitlab" && (
+                        <svg
+                          className="entry-gitlab-mark"
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                        >
+                          <path d="M21 14l-9 7l-9-7l3-11l3 7h6l3-7z" />
+                        </svg>
+                      )}
+                      {gitlabOnly ? (
+                        text.gitlabSignIn
+                      ) : (
+                        <span className="entry-link-method">
+                          <strong>{providerNames[provider]}</strong>
+                          <small id={providerDescription + provider}>
+                            {text.browserMethod}
+                          </small>
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </li>
               ))}
               {profile.guestMagicLink && (

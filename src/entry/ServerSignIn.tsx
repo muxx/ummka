@@ -1,4 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform";
 import { useWorkspaceBack } from "../channels/use-workspace-back";
@@ -29,23 +35,23 @@ type Issue =
   | "network"
   | "storage"
   | "keyring";
+type Methods = {
+  name: "profile";
+  profile: Profile;
+  enteredAddress?: string;
+  picker?: Picker;
+  returnFromPicker?: boolean;
+};
 type Picker = {
   name: "servers";
-  profile: Profile;
-  installations: readonly string[];
+  previous: Methods;
   choose: (serverUrl: string) => Promise<void>;
   focusAdd?: boolean;
 };
 type Step =
   | { name: "address"; issue?: Issue; picker?: Picker }
   | { name: "checking"; restoring: boolean; picker?: Picker }
-  | {
-      name: "profile";
-      profile: Profile;
-      restored: boolean;
-      picker?: Picker;
-      returnFromPicker?: boolean;
-    }
+  | Methods
   | Picker;
 
 export function ServerSignIn({
@@ -53,6 +59,7 @@ export function ServerSignIn({
   savedServer,
   link,
   linkResult,
+  noticeForServer,
   installations,
   selectSaved,
   connect,
@@ -61,8 +68,9 @@ export function ServerSignIn({
 }: {
   language: EntryLanguage;
   savedServer?: string;
-  link?: SignInLink;
+  link?: SignInLink & { target: { serverUrl: string } };
   linkResult?: EntryLinkResult;
+  noticeForServer?: (visibleServer?: string) => ReactNode;
   installations?: readonly string[];
   selectSaved?: (serverUrl: string) => Promise<void>;
   connect: (serverUrl: string, signal: AbortSignal) => Promise<void>;
@@ -76,6 +84,11 @@ export function ServerSignIn({
   const installing = useInstallingUpdate();
   const text = entryText[language];
   const [address, setAddress] = useState(savedServer ?? "");
+  const [connectedInstallations, setConnectedInstallations] =
+    useState<readonly string[]>();
+  const savedInstallations = link
+    ? installations
+    : (connectedInstallations ?? installations);
   const [step, setStep] = useState<Step>(
     savedServer ? { name: "checking", restoring: true } : { name: "address" },
   );
@@ -135,15 +148,20 @@ export function ServerSignIn({
             onAccountChanged();
             return;
           }
+          setConnectedInstallations(context.installations);
           if (picker) {
             picker = {
               ...picker,
-              profile,
-              installations: context.installations,
+              previous: { name: "profile", profile },
             };
           }
         }
-        setStep({ name: "profile", profile, restored: !explicit, picker });
+        setStep({
+          name: "profile",
+          profile,
+          enteredAddress: explicit ? input : undefined,
+          picker,
+        });
       } catch (error) {
         if (request.signal.aborted) return;
         const issue = readingDevice
@@ -247,55 +265,60 @@ export function ServerSignIn({
         ? { label: text.backToServers, activate: backToServers }
         : undefined;
   useWorkspaceBack(false, back?.activate ?? null);
-  if (step.name === "servers") {
+  const visibleServer =
+    step.name === "servers"
+      ? step.previous.profile.serverUrl
+      : step.name === "profile"
+        ? step.profile.serverUrl
+        : savedServer;
+  const formLink = visibleServer === link?.target.serverUrl ? link : undefined;
+  function withNotice(form: ReactNode) {
     return (
+      <>
+        {form}
+        {!formLink && !linkResult && noticeForServer?.(visibleServer)}
+      </>
+    );
+  }
+  if (step.name === "servers") {
+    return withNotice(
       <SavedServerPicker
         language={language}
-        currentUrl={step.profile.serverUrl}
-        currentName={step.profile.siteName}
-        installations={step.installations}
-        linkedUrl={link ? savedServer : undefined}
+        currentUrl={step.previous.profile.serverUrl}
+        currentName={step.previous.profile.siteName}
+        installations={savedInstallations ?? []}
+        linkedUrl={link?.target.serverUrl}
         focusAdd={step.focusAdd === true}
         onChoose={step.choose}
-        onClose={() =>
-          setStep({
-            name: "profile",
-            profile: step.profile,
-            restored: true,
-            picker: step,
-            returnFromPicker: true,
-          })
-        }
+        onClose={() => setStep({ ...step.previous, returnFromPicker: true })}
         onAdd={() => {
           setAddress("");
           returnToField.current = true;
           setStep({ name: "address", picker: step });
         }}
-      />
+      />,
     );
   }
   if (step.name === "profile") {
-    const profileLink =
-      step.profile.serverUrl === savedServer ? link : undefined;
-    const savedInstallations = step.picker?.installations ?? installations;
-    return (
+    const enteredAddress = step.enteredAddress;
+    const restored = enteredAddress === undefined;
+    return withNotice(
       <SignInMethods
         key={step.profile.serverUrl}
         profile={step.profile}
         language={language}
-        link={profileLink}
+        link={formLink}
         linkResult={linkResult}
-        restored={step.restored}
+        restored={restored}
         returnFromPicker={step.returnFromPicker}
         onOtherServer={
           selectSaved &&
           savedInstallations &&
-          (profileLink ? savedInstallations.length > 1 : step.restored)
+          (formLink ? savedInstallations.length > 1 : restored)
             ? () =>
                 setStep({
                   name: "servers",
-                  profile: step.profile,
-                  installations: savedInstallations,
+                  previous: step,
                   choose: selectSaved,
                 })
             : undefined
@@ -305,14 +328,15 @@ export function ServerSignIn({
           onAccountChanged(signedIn);
         }}
         onBack={
-          step.restored
+          restored
             ? undefined
             : () => {
                 returnToField.current = true;
+                setAddress(enteredAddress);
                 setStep({ name: "address", picker: step.picker });
               }
         }
-      />
+      />,
     );
   }
   const busy = step.name === "checking";
@@ -323,7 +347,7 @@ export function ServerSignIn({
     issue !== "missing" &&
     issue !== "storage" &&
     issue !== "keyring";
-  return (
+  return withNotice(
     <EntryWindow
       notice={
         linkResult && (
@@ -401,15 +425,15 @@ export function ServerSignIn({
           {busy ? text.busy : text.go}
         </button>
       </form>
-      {link && !picker && (
+      {formLink && !picker && (
         <button
           className="entry-secondary entry-decline-link"
           type="button"
-          onClick={link.dismiss}
+          onClick={formLink.dismiss}
         >
           {text.declineLink}
         </button>
       )}
-    </EntryWindow>
+    </EntryWindow>,
   );
 }

@@ -112,6 +112,19 @@ switch (ARGV[1]) {
     break;
   case "sign-in": {
     enter(Atspi.Role.ENTRY, "Server address", "https://lan:8065");
+    control(Atspi.Role.PUSH_BUTTON, "Email or username");
+    Gio.Subprocess.new(
+      [
+        "gio",
+        "open",
+        `ummka://lan:8065/preview/pl/${GLib.getenv("PREVIEW_LINK_POST")}`,
+      ],
+      Gio.SubprocessFlags.NONE,
+    ).wait_check(null);
+    control(Atspi.Role.HEADING, "Sign in to open the message");
+    if (!control(Atspi.Role.PUSH_BUTTON, "Don’t open this link").do_action(0))
+      throw new Error("Cannot dismiss the incoming link");
+    control(Atspi.Role.HEADING, "How would you like to sign in?");
     const method = control(Atspi.Role.PUSH_BUTTON, "Email or username");
     if (!method.do_action(0)) throw new Error("Cannot open the password form");
     enter(Atspi.Role.TEXT, "Email or username", "preview");

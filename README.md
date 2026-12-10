@@ -13,7 +13,7 @@ Currently **in alpha**.
 
 ## Features
 
-- macOS and Android. iOS, Windows, and Linux are planned.
+- macOS and Android alpha releases. Linux is available as a Debian preview. iOS and Windows are planned.
 - Extremely fast
 - A clean, modern, native interface
 - Open Mattermost links directly in the app

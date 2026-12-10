@@ -244,6 +244,19 @@ test("settled membership requests and guest channel reads release their abort li
   const guestSearch = vi
     .spyOn(ChannelsApi.prototype, "searchChannels")
     .mockResolvedValue([]);
+  const guestEligibility = vi
+    .spyOn(ChannelsApi.prototype, "getChannelRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => ({
+        id: channelId,
+        teamId,
+        name: "general",
+        displayName: "General",
+        type: "O",
+        deleteAt: 0,
+      }),
+    });
   ipc.mockResolvedValueOnce(9);
   const account = await openAccountRestConnection(
     "https://chat.example.test/team",
@@ -268,6 +281,13 @@ test("settled membership requests and guest channel reads release their abort li
       await expect(
         account.searchGuestInviteChannels(teamId, "General", caller.signal),
       ).resolves.toEqual([]);
+      await expect(
+        account.readGuestInvitePublicChannelEligibility(
+          teamId,
+          channelId,
+          caller.signal,
+        ),
+      ).resolves.toBe(true);
     }
     expect(accountAdd.mock.calls.length).toBeGreaterThan(0);
     expect(accountRemove.mock.calls).toEqual(accountAdd.mock.calls);
@@ -282,6 +302,14 @@ test("settled membership requests and guest channel reads release their abort li
     await expect(
       account.searchGuestInviteChannels(teamId, "General", caller.signal),
     ).rejects.toBe("caller closed");
+    await expect(
+      account.readGuestInvitePublicChannelEligibility(
+        teamId,
+        channelId,
+        caller.signal,
+      ),
+    ).rejects.toBe("caller closed");
+    expect(guestEligibility).toHaveBeenCalledTimes(4);
     expect(guestPolicies).toHaveBeenCalledTimes(4);
     expect(guestSearch).toHaveBeenCalledTimes(4);
     expect(lookup).toHaveBeenCalledTimes(4);
@@ -291,6 +319,7 @@ test("settled membership requests and guest channel reads release their abort li
     removeMember.mockRestore();
     guestPolicies.mockRestore();
     guestSearch.mockRestore();
+    guestEligibility.mockRestore();
     if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
     else Reflect.deleteProperty(AbortSignal, "any");
     ipc.mockResolvedValueOnce(undefined);
@@ -298,7 +327,7 @@ test("settled membership requests and guest channel reads release their abort li
   }
 });
 
-test.each(["policies", "search"] as const)(
+test.each(["policies", "search", "eligibility"] as const)(
   "releases the native guest channel %s response after a refusal",
   async (kind) => {
     const teamId = "t".repeat(26);
@@ -323,11 +352,21 @@ test.each(["policies", "search"] as const)(
     );
     try {
       const { signal } = new AbortController();
-      const read =
-        kind === "policies"
-          ? account.readGuestInviteChannelPolicies(teamId, signal)
-          : account.searchGuestInviteChannels(teamId, "General", signal);
-      await expect(read).rejects.toMatchObject({ response: { status: 403 } });
+      if (kind === "eligibility") {
+        await expect(
+          account.readGuestInvitePublicChannelEligibility(
+            teamId,
+            "c".repeat(26),
+            signal,
+          ),
+        ).resolves.toBe(false);
+      } else {
+        const read =
+          kind === "policies"
+            ? account.readGuestInviteChannelPolicies(teamId, signal)
+            : account.searchGuestInviteChannels(teamId, "General", signal);
+        await expect(read).rejects.toMatchObject({ response: { status: 403 } });
+      }
       expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
         connection: 9,
         exchange: 27,
@@ -2784,6 +2823,7 @@ test("opens a native account by installation and user ID", async () => {
     "readFollowedThreads",
     "readGroupLinkDestination",
     "readGuestInviteChannelPolicies",
+    "readGuestInvitePublicChannelEligibility",
     "readJoinedTeams",
     "readKnownConversationVisibility",
     "readLatestChannelPostId",

@@ -4,6 +4,7 @@ import { openDirectorySearch } from "../../../src/channels/open-directory-search
 import {
   readChannelDirectoryPage,
   readGuestInviteChannelPolicies,
+  readGuestInvitePublicChannelEligibility,
   searchChannelDirectory,
   searchGuestInviteChannels,
 } from "../../../src/mattermost/channel-directory-page.ts";
@@ -114,6 +115,29 @@ export async function checkTeamChannelSearch(
   console.log(
     `Mattermost ${version} verified signed guest channel policy and public search projections.`,
   );
+  assert.equal(
+    await readGuestInvitePublicChannelEligibility(
+      api,
+      home,
+      open,
+      guestReadSignal,
+    ),
+    true,
+  );
+  for (const id of [own, other, inaccessible]) {
+    assert.equal(
+      await readGuestInvitePublicChannelEligibility(
+        api,
+        home,
+        id,
+        guestReadSignal,
+      ),
+      false,
+    );
+  }
+  console.log(
+    `Mattermost ${version} verified the signed point read for an unjoined public channel and refused private, foreign, and inaccessible channels.`,
+  );
   // The search modifier lists joined conversations. The directory also offers
   // public channels the reader could join.
   const searchChannels = (teamId: string, name: string) =>
@@ -198,6 +222,15 @@ export async function checkTeamChannelSearch(
   });
   assert.equal(deletion.status, 200);
   await deletion.body?.cancel();
+  assert.equal(
+    await readGuestInvitePublicChannelEligibility(
+      api,
+      home,
+      archived,
+      guestReadSignal,
+    ),
+    false,
+  );
   async function checkArchive(included: boolean) {
     const items = await searchChannelDirectory(
       api,
