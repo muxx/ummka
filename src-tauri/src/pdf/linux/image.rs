@@ -2,29 +2,59 @@ use super::super::{PdfError, raster};
 use std::{
     fs::File,
     path::Path,
-    process::{Command, Stdio},
+    process::{ChildStdout, Command, Stdio},
 };
 
-// Runs on the shared image queue's blocking thread, which retains the decode permit
-// until wait() reaps this one-shot child, even if the caller has already cancelled.
 pub(crate) fn image_pixels(
     resources: &Path,
     file: File,
     width: i32,
     height: i32,
 ) -> Result<Vec<u8>, PdfError> {
+    run(resources, file, width, height, false, raster::read_image)
+}
+
+pub(crate) fn card_image_pixels(
+    resources: &Path,
+    file: File,
+    width: i32,
+    height: i32,
+) -> Result<raster::CardFrame, PdfError> {
+    run(
+        resources,
+        file,
+        width,
+        height,
+        true,
+        raster::read_card_image,
+    )
+}
+
+// Runs on the shared image queue's blocking thread, which retains the decode permit
+// until wait() reaps this one-shot child, even if the caller has already cancelled.
+fn run<T>(
+    resources: &Path,
+    file: File,
+    width: i32,
+    height: i32,
+    original: bool,
+    read: impl FnOnce(&mut ChildStdout, i32, i32) -> Result<T, PdfError>,
+) -> Result<T, PdfError> {
     let mut command = Command::new(resources.join("image/ummka-image-reader"));
     super::terminate_with_parent(&mut command);
+    command.args([width.to_string(), height.to_string()]);
+    if original {
+        command.arg("original");
+    }
     let mut child = command
         .env_clear()
         .current_dir("/")
-        .args([width.to_string(), height.to_string()])
         .stdin(file)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| PdfError::Storage)?;
-    let bytes = raster::read_image(&mut child.stdout.take().unwrap(), width, height);
+    let bytes = read(&mut child.stdout.take().unwrap(), width, height);
     match child.wait().map_err(|_| PdfError::Storage)?.code() {
         Some(0) => bytes,
         Some(1) => Err(PdfError::Invalid),
@@ -48,12 +78,131 @@ mod tests {
         };
     }
 
-    fn decode(data: &[u8], width: i32, height: i32) -> Result<Vec<u8>, PdfError> {
+    fn readonly(data: &[u8]) -> File {
         let mut source = tempfile::NamedTempFile::new().unwrap();
         source.write_all(data).unwrap();
-        let file = File::open(source.path()).unwrap();
-        drop(source); // The only remaining reference is the read-only descriptor.
-        image_pixels(Path::new("/usr/lib/Ummka"), file, width, height)
+        File::open(source.path()).unwrap()
+    }
+
+    fn decode(data: &[u8], width: i32, height: i32) -> Result<Vec<u8>, PdfError> {
+        image_pixels(Path::new("/usr/lib/Ummka"), readonly(data), width, height)
+    }
+
+    #[tokio::test]
+    #[ignore = "reads the decoder installed by the Debian package"]
+    async fn installed_original_images() {
+        use raster::CardImageFormat::{Jpeg, Png};
+        use tokio_util::sync::CancellationToken;
+
+        let resources = Path::new("/usr/lib/Ummka");
+        let original = |data: &[u8], w, h| {
+            let file = readonly(data);
+            crate::pdf::decode_image(CancellationToken::new(), move || {
+                card_image_pixels(resources, file, w, h)
+            })
+        };
+        let mut jpeg = fixture!("card-oriented.jpg").to_vec();
+        // This fixture has a single big-endian SHORT in its Exif directory.
+        let tag = [1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6];
+        let field = jpeg
+            .windows(tag.len())
+            .position(|entry| entry == tag)
+            .unwrap()
+            + tag.len()
+            - 1;
+        let red = [199, 20, 41];
+        let green = [20, 180, 6];
+        let blue = [5, 30, 210];
+        let yellow = [235, 230, 100];
+        for (index, corners) in [
+            [red, green, blue, yellow],
+            [green, red, yellow, blue],
+            [yellow, blue, green, red],
+            [blue, yellow, red, green],
+            [red, blue, green, yellow],
+            [blue, red, yellow, green],
+            [yellow, green, blue, red],
+            [green, yellow, red, blue],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            jpeg[field] = index as u8 + 1;
+            let frame = original(&jpeg, 10, 12).await.unwrap();
+            let swapped = index >= 4;
+            assert_eq!(frame.format, Jpeg);
+            assert_eq!(
+                (frame.source_width, frame.source_height),
+                if swapped { (24, 48) } else { (48, 24) }
+            );
+            assert_eq!(
+                (frame.width, frame.height),
+                if swapped { (6, 12) } else { (10, 5) }
+            );
+            let w = frame.width as usize;
+            let area = w * frame.height as usize;
+            for (offset, rgb) in [0, w - 1, area - w, area - 1].into_iter().zip(corners) {
+                let pixel = &frame.rgba[4 * offset..4 * offset + 4];
+                assert!(
+                    pixel.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 4),
+                    "orientation {}: {pixel:?}",
+                    index + 1
+                );
+                assert_eq!(pixel[3], 255);
+            }
+        }
+        let preview = decode(&jpeg, 10, 12).unwrap();
+        assert_eq!(preview[..8], [10, 0, 0, 0, 5, 0, 0, 0]);
+        assert!(
+            preview[8..]
+                .iter()
+                .zip(red)
+                .all(|(a, b)| a.abs_diff(b) <= 4)
+        );
+
+        for png in [
+            fixture!("thumbnail.png").as_slice(),
+            fixture!("p3.png"),
+            fixture!("srgb.png"),
+        ] {
+            let frame = original(png, 64, 64).await.unwrap();
+            assert_eq!(frame.format, Png);
+            assert_eq!(
+                (frame.width, frame.height),
+                (frame.source_width, frame.source_height)
+            );
+            assert_eq!(frame.rgba, decode(png, 64, 64).unwrap()[8..]);
+        }
+        let mut animation = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut animation, 1, 1);
+            encoder.set_animated(1, 0).unwrap();
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[128]).unwrap();
+            writer.finish().unwrap();
+        }
+        assert_eq!(original(&animation, 1, 1).await, Err(PdfError::Unsupported));
+        assert_eq!(decode(&animation, 1, 1).unwrap()[8..], [128, 128, 128, 255]);
+        assert_eq!(
+            original(fixture!("large.png"), 16, 16).await,
+            Err(PdfError::RasterBounds)
+        );
+        let oversized = tempfile::NamedTempFile::new().unwrap();
+        oversized.as_file().set_len(16 * 1024 * 1024 + 1).unwrap();
+        assert_eq!(
+            card_image_pixels(resources, File::open(oversized.path()).unwrap(), 1, 1),
+            Err(PdfError::RasterBounds)
+        );
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        let file = readonly(&jpeg);
+        assert_eq!(
+            crate::pdf::decode_image(cancelled, move || card_image_pixels(
+                resources, file, 10, 12
+            ))
+            .await,
+            Err(PdfError::Closed)
+        );
     }
 
     #[test]

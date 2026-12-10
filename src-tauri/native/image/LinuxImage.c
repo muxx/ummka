@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "LinuxImage.h"
+#include "../pdf/Raster.h"
 #include "../pdf/LinuxReaderSandbox.h"
 #include <endian.h>
 #include <limits.h>
@@ -16,14 +17,10 @@ static unsigned dimension(const char *arg) {
 }
 
 // Average in premultiplied alpha so transparent source colors cannot bleed into a thumbnail.
-static void fit(const Image *image, unsigned width, unsigned height) {
-    uint32_t header[] = {htole32(width), htole32(height)};
-    if (fwrite(header, sizeof(header), 1, stdout) != 1) _exit(STORAGE);
-    if (width == image->width && height == image->height) {
-        if (fwrite(image->pixels, (size_t)width * height * 4, 1, stdout) != 1) _exit(STORAGE);
-        return;
-    }
-    unsigned char *row = allocate((size_t)width * 4);
+static void fit(Image *image, unsigned width, unsigned height) {
+    if (width == image->width && height == image->height) return;
+    // Each destination pixel precedes or overlaps its source rectangle.
+    unsigned char *out = image->pixels;
     for (unsigned y = 0; y < height; y++) {
         unsigned top = (unsigned)((uint64_t)y * image->height / height);
         unsigned bottom = (unsigned)((uint64_t)(y + 1) * image->height / height);
@@ -40,12 +37,11 @@ static void fit(const Image *image, unsigned width, unsigned height) {
                 }
             }
             for (unsigned c = 0; c < 3; c++)
-                row[4*x+c] = sums[3] ? (unsigned char)((sums[c] + sums[3]/2) / sums[3]) : 0;
-            row[4*x+3] = (unsigned char)((sums[3] + count/2) / count);
+                out[c] = sums[3] ? (unsigned char)((sums[c] + sums[3]/2) / sums[3]) : 0;
+            out[3] = (unsigned char)((sums[3] + count/2) / count);
+            out += 4;
         }
-        if (fwrite(row, (size_t)width * 4, 1, stdout) != 1) _exit(STORAGE);
     }
-    free(row);
 }
 
 // Largest whole-pixel axis satisfying the box, source aspect ratio and output area.
@@ -66,12 +62,14 @@ static unsigned fitted_axis(unsigned axis, unsigned other, unsigned bound, unsig
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3 || close_range(2, UINT_MAX, 0) != 0) return STORAGE;
+    int original = argc == 4 && !strcmp(argv[3], "original");
+    if ((!original && argc != 3) || close_range(2, UINT_MAX, 0) != 0) return STORAGE;
     unsigned w = dimension(argv[1]), h = dimension(argv[2]);
     int flags = fcntl(STDIN_FILENO, F_GETFL);
     struct stat status;
     if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY || fstat(STDIN_FILENO, &status) ||
         !S_ISREG(status.st_mode) || lseek(STDIN_FILENO, 0, SEEK_SET) < 0) return STORAGE;
+    if (original && status.st_size > 16 * 1024 * 1024) return BOUNDS;
     alarm(15);
     if (setrlimit(RLIMIT_CPU, &(struct rlimit){10, 10}) || restrict_reader()) return STORAGE;
     int probe = open(argv[0], O_RDONLY | O_CLOEXEC);
@@ -83,11 +81,26 @@ int main(int argc, char **argv) {
     unsigned char signature[8];
     ssize_t length = pread(STDIN_FILENO, signature, sizeof(signature), 0);
     Image image;
-    if (length == 8 && !memcmp(signature, "\x89PNG\r\n\x1a\n", 8)) image = read_png();
-    else if (length >= 2 && signature[0] == 0xff && signature[1] == 0xd8) image = read_jpeg();
-    else return length < 0 ? STORAGE : INVALID;
-    fit(&image, fitted_axis(image.width, image.height, w, h),
-                fitted_axis(image.height, image.width, h, w));
+    UmmkaCardImageFormat format;
+    int transform = 0;
+    if (length == 8 && !memcmp(signature, "\x89PNG\r\n\x1a\n", 8)) {
+        image = read_png(original);
+        format = UMMKA_CARD_PNG;
+    } else if (length >= 2 && signature[0] == 0xff && signature[1] == 0xd8) {
+        image = read_jpeg(original ? &transform : NULL);
+        format = UMMKA_CARD_JPEG;
+    } else return length < 0 ? STORAGE : INVALID;
+
+    int swapped = transform & UMMKA_SWAP_AXES;
+    unsigned source_w = swapped ? image.height : image.width;
+    unsigned source_h = swapped ? image.width : image.height;
+    unsigned width = fitted_axis(source_w, source_h, w, h);
+    unsigned height = fitted_axis(source_h, source_w, h, w);
+    fit(&image, swapped ? height : width, swapped ? width : height);
+    uint32_t header[] = {htole32(width), htole32(height)};
+    int ok = original ? ummka_write_card_header(STDOUT_FILENO, source_w, source_h, format, width, height)
+                      : ummka_write_raster(STDOUT_FILENO, (uint8_t *)header, sizeof(header));
+    ok = ok && ummka_write_oriented_rgba(STDOUT_FILENO, width, height, image.pixels, transform);
     free(image.pixels);
-    return fflush(stdout) == 0 ? 0 : STORAGE;
+    return ok ? 0 : STORAGE;
 }

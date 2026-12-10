@@ -7,7 +7,7 @@ pub(crate) mod composer_preferences;
 pub(crate) mod delivery;
 pub(crate) mod directory;
 pub mod draft_files;
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 mod draft_image;
 pub(crate) mod drafts;
 pub(crate) mod events;

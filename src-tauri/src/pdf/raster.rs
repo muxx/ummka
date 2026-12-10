@@ -93,7 +93,7 @@ pub(super) fn read_image(
     read_exact_body(reader, image, 8)
 }
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CardImageFormat {
@@ -107,7 +107,7 @@ pub(crate) enum CardImageFormat {
     Tiff = 8,
 }
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 impl TryFrom<i32> for CardImageFormat {
     type Error = PdfError;
 
@@ -126,7 +126,7 @@ impl TryFrom<i32> for CardImageFormat {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CardFrame {
     pub(crate) source_width: u32,
@@ -144,30 +144,39 @@ pub(super) fn receive_card_image(
     render: impl FnOnce(std::os::fd::BorrowedFd<'_>) -> Result<(), PdfError>,
 ) -> Result<CardFrame, PdfError> {
     transfer(render, move |reader| {
-        let mut header = [0; 20];
-        reader
-            .read_exact(&mut header)
-            .map_err(|_| PdfError::Storage)?;
-        let [source_width, source_height, format, width, height] = std::array::from_fn(|index| {
-            let start = index * 4;
-            i32::from_le_bytes(header[start..start + 4].try_into().unwrap())
-        });
-        let pixels = i64::from(width) * i64::from(height);
-        if !(1..=max_width.min(source_width)).contains(&width)
-            || !(1..=max_height.min(source_height)).contains(&height)
-            || pixels > 1_048_576
-            || i64::from(source_width) * i64::from(source_height) > 33_177_600
-        {
-            return Err(PdfError::RasterBounds);
-        }
-        Ok(CardFrame {
-            source_width: source_width as u32,
-            source_height: source_height as u32,
-            format: CardImageFormat::try_from(format)?,
-            width: width as u32,
-            height: height as u32,
-            rgba: read_exact_body(reader, vec![0; 4 * pixels as usize], 0)?,
-        })
+        read_card_image(reader, max_width, max_height)
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+pub(super) fn read_card_image(
+    reader: &mut impl Read,
+    max_width: i32,
+    max_height: i32,
+) -> Result<CardFrame, PdfError> {
+    let mut header = [0; 20];
+    reader
+        .read_exact(&mut header)
+        .map_err(|_| PdfError::Storage)?;
+    let [source_width, source_height, format, width, height] = std::array::from_fn(|index| {
+        let start = index * 4;
+        i32::from_le_bytes(header[start..start + 4].try_into().unwrap())
+    });
+    let pixels = i64::from(width) * i64::from(height);
+    if !(1..=max_width.min(source_width)).contains(&width)
+        || !(1..=max_height.min(source_height)).contains(&height)
+        || pixels > 1_048_576
+        || i64::from(source_width) * i64::from(source_height) > 33_177_600
+    {
+        return Err(PdfError::RasterBounds);
+    }
+    Ok(CardFrame {
+        source_width: source_width as u32,
+        source_height: source_height as u32,
+        format: CardImageFormat::try_from(format)?,
+        width: width as u32,
+        height: height as u32,
+        rgba: read_exact_body(reader, vec![0; 4 * pixels as usize], 0)?,
     })
 }
 

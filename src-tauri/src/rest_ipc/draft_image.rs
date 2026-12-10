@@ -13,14 +13,15 @@ pub(super) async fn raster(
     cache_dir: &Path,
     cancel: &CancellationToken,
     preview: bool,
+    render: impl FnOnce(std::fs::File, i32, i32) -> Result<pdf::CardFrame, pdf::PdfError>
+    + Send
+    + 'static,
 ) -> Result<(u32, u32, Vec<u8>), S> {
     let reader = seekable(source, cache_dir, MAX_BYTES).await?;
     let limit = if preview { 1536 } else { THUMBNAIL };
-    let frame = pdf::decode_image(cancel.clone(), move || {
-        pdf::card_image_pixels(reader, limit, limit)
-    })
-    .await
-    .map_err(|_| S::UNPROCESSABLE_ENTITY)?;
+    let frame = pdf::decode_image(cancel.clone(), move || render(reader, limit, limit))
+        .await
+        .map_err(|_| S::UNPROCESSABLE_ENTITY)?;
     Ok((frame.width, frame.height, frame.rgba))
 }
 
@@ -40,7 +41,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            raster(&doc, dir.path(), &CancellationToken::new(), false).await,
+            raster(
+                &doc,
+                dir.path(),
+                &CancellationToken::new(),
+                false,
+                pdf::card_image_pixels
+            )
+            .await,
             Err(S::PAYLOAD_TOO_LARGE)
         );
         assert_eq!(doc.open().await.unwrap().length, Some(MAX_BYTES + 1));
