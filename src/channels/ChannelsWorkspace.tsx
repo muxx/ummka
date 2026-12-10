@@ -6861,11 +6861,16 @@ export function ChannelsWorkspace({
                 setClosedRequest(position?.request.requestId ?? null);
                 collections.close(false);
                 setInfoChannel(null);
-                if (thread && thread.id !== post.id && !post.rootId) {
+                if (thread?.id === post.id) return;
+                if (
+                  !post.rootId &&
+                  (thread ||
+                    inbox.model?.currentMembership(post.id)?.unreadReplies)
+                ) {
                   void inbox.prepareChannelThread(post, (opening) =>
                     setThread({ post, opening }),
                   );
-                } else if (thread?.id !== post.id) setThread({ post });
+                } else setThread({ post });
               }}
               openThreadPostId={activeThread?.id}
               collapsedThreads={settings.collapsedThreads}
