@@ -101,6 +101,10 @@ enum Scenario {
     SelectedAfterReply,
     #[cfg(target_os = "linux")]
     BusyClose,
+    #[cfg(target_os = "linux")]
+    RasterClose,
+    #[cfg(target_os = "linux")]
+    RasterLogout,
 }
 
 fn check_open_cancellation(scenario: Scenario) {
@@ -153,6 +157,50 @@ fn check_open_cancellation(scenario: Scenario) {
                 view.path().resource_dir().unwrap(),
                 std::path::Path::new("/usr/lib/Ummka")
             );
+            if matches!(scenario, Scenario::RasterClose | Scenario::RasterLogout) {
+                let ready = open_cached_pdf(view.clone(), rid, id, None, Some(operation))
+                    .await
+                    .unwrap();
+                let doc = session(view, rid)
+                    .unwrap()
+                    .open_resources()
+                    .unwrap()
+                    .get::<OpenDocument>(ready.document)
+                    .unwrap();
+                let exited = doc.native.lock().unwrap().as_ref().unwrap().exited.clone();
+                let region = Region {
+                    page_width: 6400,
+                    x: 0,
+                    y: 0,
+                    width: 1024,
+                    height: 1024,
+                };
+                let (notify, mut received) = tokio::sync::mpsc::unbounded_channel();
+                let tile = crate::pdf::PAUSE_RASTER_AFTER_PIXEL.scope(
+                    notify,
+                    render_cached_pdf_region(view.clone(), rid, ready.document, 1, region),
+                );
+                tokio::pin!(tile);
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    tokio::select! {
+                        _ = &mut tile => panic!("tile returned before closing the viewer"),
+                        pixel = received.recv() => assert_eq!(pixel.unwrap(), [255; 4]),
+                    }
+                    if scenario == Scenario::RasterLogout {
+                        super::super::close_rest_connection(view.clone(), rid).unwrap();
+                    } else {
+                        close_cached_pdf(view.clone(), rid, ready.document)
+                            .await
+                            .unwrap();
+                    }
+                    assert!(matches!(tile.await, Err(PdfError::Closed)));
+                    exited.cancelled().await;
+                })
+                .await
+                .unwrap();
+                assert_eq!(account.is_cancelled(), scenario == Scenario::RasterLogout);
+                return;
+            }
             if scenario == Scenario::BusyClose {
                 let mut documents = Vec::new();
                 for _ in 0..2 {
@@ -358,60 +406,12 @@ async fn installed_reader_exit_releases_the_open_resource() {
     assert!(!account.is_cancelled());
 }
 
-#[tokio::test]
+#[test]
 #[cfg(target_os = "linux")]
 #[ignore = "uses the installed Debian reader"]
-async fn installed_close_and_logout_interrupt_raster_delivery() {
-    use rustix::process::{Signal, WaitOptions, kill_process, waitpid};
-
-    for logout in [false, true] {
-        let account = CancellationToken::new();
-        let lifetime = account.child_token();
-        let (reader, pages) = Document::open(
-            std::fs::File::open("/tmp/ummka-fixture-pages.pdf").unwrap(),
-            std::path::Path::new("/usr/lib/Ummka"),
-            &lifetime,
-        )
-        .await
-        .unwrap();
-        let pid = reader.pid;
-        let exited = reader.exited.clone();
-        let client = reader.client.clone();
-        let doc = OpenDocument::new(reader, pages, lifetime);
-
-        kill_process(pid, Signal::STOP).unwrap();
-        assert!(
-            waitpid(Some(pid), WaitOptions::UNTRACED)
-                .unwrap()
-                .unwrap()
-                .1
-                .stopped()
-        );
-        let tile = client.render(
-            2,
-            Region {
-                page_width: 600,
-                x: 0,
-                y: 0,
-                width: 600,
-                height: 900,
-            },
-        );
-        tokio::pin!(tile);
-        tokio::select! { biased; _ = &mut tile => panic!("stopped reader replied"), _ = std::future::ready(()) => {} }
-        if logout {
-            account.cancel();
-        } else {
-            drop(doc);
-        }
-        tokio::time::timeout(Duration::from_secs(3), async {
-            assert!(tile.await.is_err());
-            exited.cancelled().await;
-        })
-        .await
-        .unwrap();
-        assert_eq!(account.is_cancelled(), logout);
-    }
+fn installed_close_and_logout_interrupt_raster_delivery() {
+    check_open_cancellation(Scenario::RasterClose);
+    check_open_cancellation(Scenario::RasterLogout);
 }
 
 #[cfg(target_os = "linux")]

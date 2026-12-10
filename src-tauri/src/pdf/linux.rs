@@ -23,6 +23,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 #[cfg(test)]
 tokio::task_local! {
+    pub(crate) static PAUSE_RASTER_AFTER_PIXEL: tokio::sync::mpsc::UnboundedSender<[u8; 4]>;
     pub(crate) static ON_READER_SPAWN: Box<dyn Fn(rustix::process::Pid) + Send + Sync>;
 }
 
@@ -66,6 +67,14 @@ impl PageClient {
             ],
             async move |socket| {
                 let mut rgba = vec![0; length];
+                #[cfg(test)]
+                if let Ok(notify) = PAUSE_RASTER_AFTER_PIXEL.try_with(Clone::clone) {
+                    let mut pixel = [0; 4];
+                    socket.read_exact(&mut pixel).await?;
+                    notify.send(pixel).unwrap();
+                    // The command remains inside the real socket transfer until closed.
+                    std::future::pending::<()>().await;
+                }
                 socket.read_exact(&mut rgba).await?;
                 Ok(Ok(rgba))
             },

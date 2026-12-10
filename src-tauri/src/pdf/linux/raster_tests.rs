@@ -79,6 +79,35 @@ async fn installed_regions() {
 }
 
 #[tokio::test]
+#[ignore = "uses the installed Debian reader"]
+async fn installed_image_scan() {
+    use std::io::Write;
+    let mut source = tempfile::NamedTempFile::new().unwrap();
+    source
+        .write_all(include_bytes!(
+            "../../../../scripts/native-http/fixtures/grayscale-scan.pdf"
+        ))
+        .unwrap();
+    let (doc, _) = Document::open(
+        File::open(source.path()).unwrap(),
+        Path::new("/usr/lib/Ummka"),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let client = doc.client;
+    assert!(client.clone().read(1).await.unwrap().text.is_empty());
+    let tile = client
+        .render(1, region(200, 50, 75, 100, 150))
+        .await
+        .unwrap();
+    for (x, y, gray) in [(0, 0, 40), (99, 0, 90), (0, 149, 160), (99, 149, 220)] {
+        let start = 4 * (y * 100 + x);
+        assert_eq!(tile[start..start + 4], [gray, gray, gray, 255]);
+    }
+}
+
+#[tokio::test]
 async fn incomplete_raster_never_returns_pixels() {
     for abandon in [false, true] {
         let (socket, mut worker) = tokio::net::UnixStream::pair().unwrap();
