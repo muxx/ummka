@@ -217,6 +217,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::draft_files::bridge::close_post_edit_files,
             #[cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))]
             rest_ipc::draft_files::bridge::selection::choose_draft_files,
+            #[cfg(any(target_os = "macos", target_os = "android", target_os = "linux"))]
+            rest_ipc::choose_team_icon,
             #[cfg(target_os="macos")]
             rest_ipc::draft_files::bridge::selection::paste_draft_image,
             rest_ipc::draft_files::bridge::read_draft_files,

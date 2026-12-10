@@ -94,20 +94,24 @@ impl From<TransportError> for FileUploadError {
 }
 
 #[derive(Deserialize)]
-struct Route<'a> {
+pub(super) struct Route<'a> {
     id: &'a str,
-    method: &'a str,
-    path: &'a str,
+    pub(super) method: &'a str,
+    pub(super) path: &'a str,
 }
-static ROUTE: LazyLock<Route<'static>> = LazyLock::new(|| {
-    serde_json::from_str::<Vec<Route<'static>>>(include_str!(
+static ROUTES: LazyLock<Vec<Route<'static>>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
         "../../../contracts/mattermost/native-uploads.json"
     ))
     .expect("verified native upload contract")
-    .into_iter()
-    .find(|route| route.id == "UploadFile")
-    .expect("verified attachment upload route")
 });
+
+pub(super) fn upload_route(id: &str) -> &'static Route<'static> {
+    ROUTES
+        .iter()
+        .find(|route| route.id == id)
+        .expect("verified native upload route")
+}
 
 pub(crate) fn file_name(name: &str) -> bool {
     !name.is_empty()
@@ -119,7 +123,7 @@ pub(crate) fn file_name(name: &str) -> bool {
 
 /// The transport polls this body on demand. Only the current read buffer and a progress snapshot
 /// are retained. The completion signal distinguishes a source failure from a network failure.
-fn stream_file<R: AsyncRead + Send + Unpin + 'static>(
+pub(super) fn stream_file<R: AsyncRead + Send + Unpin + 'static>(
     reader: R,
     length: Option<u64>,
     limit: u64,
@@ -205,18 +209,19 @@ impl RestConnection {
             .text("channel_id", file.channel_id.to_owned())
             .text("client_ids", client_id.clone())
             .part("files", part);
+        let route = upload_route("UploadFile");
         let mut url = self.base.clone();
         url.path_segments_mut()
             .expect("canonical installation")
             .pop_if_empty()
-            .extend(ROUTE.path.trim_start_matches('/').split('/'));
+            .extend(route.path.trim_start_matches('/').split('/'));
         if file.purpose == UploadPurpose::Bookmark {
             url.query_pairs_mut().append_pair("bookmark", "true");
         }
         let mut request = self
             .http
             .prepare(Request::new(
-                ROUTE.method.parse().expect("verified upload method"),
+                route.method.parse().expect("verified upload method"),
                 url,
             ))
             .multipart(form)

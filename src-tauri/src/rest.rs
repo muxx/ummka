@@ -18,6 +18,8 @@ pub(crate) mod account_notifications;
 pub mod file_transfer;
 pub mod file_upload;
 pub mod original_cache;
+#[cfg(any(target_os = "android", target_os = "macos", target_os = "linux"))]
+pub(crate) mod team_icon;
 pub(crate) mod video;
 pub(crate) mod viewer_file;
 
