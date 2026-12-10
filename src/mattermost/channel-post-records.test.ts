@@ -13,6 +13,36 @@ import { parseChannelsLink } from "./channels-link.ts";
 import { assembleFocusedHistory } from "./focused-history.ts";
 import type { LocalPost } from "./local-history.ts";
 
+it.each(["keep", "refresh"] as const)(
+  "keeps the body and committed root summary independently ordered (%s)",
+  (equal) => {
+    const prior = {
+      message: "earlier body",
+      updateAt: 10,
+      threadSummaryObservation: "8",
+      threadSummary: { replyCount: 3, lastReplyAt: 500, participantIds: null },
+    };
+    const edited = {
+      ...prior,
+      message: "edited",
+      updateAt: 20,
+      threadSummaryObservation: "7",
+      threadSummary: { ...prior.threadSummary, replyCount: 1 },
+    };
+    for (const [first, second] of [
+      [prior, edited],
+      [edited, prior],
+    ]) {
+      expect(mergePostObservation(first, second, equal)).toMatchObject({
+        message: "edited",
+        updateAt: 20,
+        threadSummaryObservation: "8",
+        threadSummary: prior.threadSummary,
+      });
+    }
+  },
+);
+
 const channel = "c".repeat(26);
 const root = "r".repeat(26);
 const reply = "p".repeat(26);

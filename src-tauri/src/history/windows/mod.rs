@@ -77,6 +77,15 @@ impl ChannelHistoryPage {
         }
     }
 
+    pub(super) fn includes_thread_summaries(&self) -> bool {
+        match &self.source {
+            WindowSource::Thread { page, .. } => {
+                page.as_ref().is_some_and(|bounds| bounds.collapsed)
+            }
+            _ => self.collapsed_threads,
+        }
+    }
+
     pub(super) fn validate(&self, channel: &str) -> Result<(), HistoryError> {
         if self.channel_id != channel
             || self

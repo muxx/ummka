@@ -4669,6 +4669,8 @@ export function ChannelsWorkspace({
     sessionIssue,
     composerField: (surface) =>
       surface === "thread" ? replyField.current : draftField.current,
+    channelRoot: (id) => timeline.page?.posts.find((post) => post.id === id),
+    threadReader: () => eventThread.current?.reader,
     visiblePost(id) {
       const frame = host.current;
       const selector = `article[data-post-id="${CSS.escape(id)}"]`;
