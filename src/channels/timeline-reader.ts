@@ -86,11 +86,7 @@ export function confirmHistoryBodies(
   }
   return cutoff;
 }
-export type ChannelVisitBoundary = {
-  userId: string;
-  lastViewedAt: number;
-  lastPostAt?: number | null;
-};
+export type ChannelVisitBoundary = { userId: string; lastViewedAt: number };
 export function firstChannelUnread(
   page: LocalChannelWindow | null,
   boundary?: ChannelVisitBoundary | null,
@@ -105,20 +101,6 @@ export function firstChannelUnread(
       return post.id;
   }
   return null;
-}
-
-function preparedUnreadLanding(
-  page: LocalChannelWindow | null | undefined,
-  boundary?: ChannelVisitBoundary | null,
-) {
-  if (!page || !boundary || page.unreadStartUnverified) return false;
-  if (firstChannelUnread(page, boundary)) return true;
-  // A verified range can contain only our own posts after the visit.
-  return (
-    page.newer.kind === "end" &&
-    boundary.lastPostAt != null &&
-    (page.posts[0]?.createAt ?? 0) >= boundary.lastPostAt
-  );
 }
 
 export type TimelineAccount = Pick<
@@ -539,13 +521,12 @@ export function createTimelineReader(
       isTimelineAtEnd(pane);
     const scope = { channelId, collapsedThreads };
     try {
-      let reading = before;
-      const awaitingEntry =
-        state.status === "superseded" && !state.page && !!boundary;
+      let read = before;
       const entry =
+        read !== "latest" &&
         boundary &&
-        (awaitingEntry ||
-          (reading !== "latest" && !paged && state.page?.gapsBefore?.length))
+        !paged &&
+        state.page?.gapsBefore?.length
           ? await account.readChannelWindow({
               ...scope,
               kind: "unread",
@@ -554,23 +535,10 @@ export function createTimelineReader(
               older: channelPageSize / 2,
             })
           : null;
-      if (awaitingEntry && !preparedUnreadLanding(entry, boundary)) {
-        // A newer catalog can outlive its last unread post. An accepted
-        // server read settles that conflict when the local range is empty.
-        if (
-          entry &&
-          !entry.unreadStartUnverified &&
-          !operation.signal.aborted &&
-          !changed
-        )
-          await read();
-        return;
-      }
       const keepsPlace =
         entry &&
-        (awaitingEntry ||
-          (reading !== "latest" &&
-            reading.some((id) => entry.posts.some((post) => post.id === id))));
+        read !== "latest" &&
+        read.some((id) => entry.posts.some((post) => post.id === id));
       let result = keepsPlace
         ? {
             page: await readVisitedSpan(
@@ -585,7 +553,7 @@ export function createTimelineReader(
         : await readCommittedTimeline(
             account,
             scope,
-            reading,
+            read,
             operation.signal,
             state.page ?? undefined,
           );
@@ -602,11 +570,11 @@ export function createTimelineReader(
       ) {
         // A minimized reader keeps its visible anchors while they exist. If
         // they all disappear at the end, the same saved latest window remains usable.
-        reading = "latest";
+        read = "latest";
         result = await readCommittedTimeline(
           account,
           scope,
-          reading,
+          read,
           operation.signal,
           state.page ?? undefined,
         );
@@ -615,7 +583,7 @@ export function createTimelineReader(
       if (
         !pane?.clientHeight ||
         !sameReading(before, position(pane, "commit")) ||
-        (reading !== before && !isTimelineAtEnd(pane))
+        (read !== before && !isTimelineAtEnd(pane))
       ) {
         changed = true;
         return;
@@ -627,7 +595,7 @@ export function createTimelineReader(
         const { page } = result;
         paged ||=
           !keepsPlace &&
-          (reading !== "latest" || Boolean(page?.gapsBefore?.length));
+          (read !== "latest" || Boolean(page?.gapsBefore?.length));
         publish({
           ...state,
           page,
@@ -1038,7 +1006,6 @@ export function createTimelineReader(
         }
       } else {
         const size = { newer: channelPageSize / 2, older: channelPageSize / 2 };
-        let savedLanding = false;
         await observeWorkspaceRead({
           online,
           signal,
@@ -1053,7 +1020,6 @@ export function createTimelineReader(
               }));
             signal.throwIfAborted();
             const previous = state.page ?? undefined;
-            savedLanding = preparedUnreadLanding(unread, boundary);
             if (unread)
               return readVisitedSpan(account, scope, unread, previous, signal);
             const latest = await readCommittedTimeline(
@@ -1065,72 +1031,14 @@ export function createTimelineReader(
             );
             return latest.page;
           },
-          refresh: async (signal) => {
-            if (!boundary)
-              return account.refreshChannelHistory(
-                { ...scope, kind: "latest", perPage: channelPageSize },
-                signal,
-              );
-            let result = await account.refreshChannelHistory(
-              { ...scope, kind: "unread", ...size, visit: boundary },
+          refresh: (signal) =>
+            account.refreshChannelHistory(
+              boundary
+                ? { ...scope, kind: "unread", ...size }
+                : { ...scope, kind: "latest", perPage: channelPageSize },
               signal,
-            );
-            let lastTime = -1;
-            while (
-              !state.page &&
-              result.kind === "applied" &&
-              result.continueAfter !== undefined
-            ) {
-              signal.throwIfAborted();
-              const entry = await account.readChannelWindow({
-                ...scope,
-                kind: "unread",
-                ...size,
-                lastViewedAt: boundary.lastViewedAt,
-              });
-              signal.throwIfAborted();
-              if (
-                entry &&
-                !entry.unreadStartUnverified &&
-                firstChannelUnread(entry, boundary)
-              )
-                break;
-              const pivot = result.continueAfter;
-              if (!pivot || pivot.createAt <= lastTime)
-                return { kind: "superseded" } as const;
-              lastTime = pivot.createAt;
-              result = await account.refreshChannelHistory(
-                {
-                  ...scope,
-                  kind: "after",
-                  postId: pivot.postId,
-                  perPage: channelPageSize,
-                  visit: boundary,
-                },
-                signal,
-              );
-            }
-            return result;
-          },
+            ),
           publish: ({ value, status }, confirmation) => {
-            // An online unread visit has one landing. Keep the saved page for
-            // offline/error reads, without painting a provisional channel end.
-            if (
-              boundary &&
-              status === "refreshing" &&
-              !state.page &&
-              !savedLanding
-            )
-              value = null;
-            if (
-              boundary &&
-              !savedLanding &&
-              confirmation?.kind === "superseded" &&
-              !state.page
-            ) {
-              clearPage("superseded", confirmedCutoff);
-              return;
-            }
             if (confirmation?.kind === "inaccessible") {
               confirmedCutoff = Math.max(
                 confirmedCutoff,
@@ -1299,7 +1207,6 @@ export function createTimelineReader(
       if (
         first ||
         pending ||
-        (!next && !state.page && state.status === "superseded") ||
         state.notice === "offline" ||
         state.status === "offline"
       )

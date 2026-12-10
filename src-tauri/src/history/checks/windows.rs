@@ -497,18 +497,6 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
                 && !steps.contains("SCAN history_window_post"),
             "{steps}"
         );
-        let mut query = tx.prepare(&format!(
-            "EXPLAIN QUERY PLAN {}",
-            crate::history::windows::read::UNREAD_START_KNOWN
-        ))?;
-        let steps = query
-            .query_map(params![1, 2048], |row| row.get::<_, String>(3))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-            .join(" ");
-        assert!(
-            steps.contains("history_window_order") && !steps.contains("SCAN history_window_post"),
-            "{steps}"
-        );
         let mut lookup = tx.prepare(&format!(
             "EXPLAIN QUERY PLAN {}",
             crate::history::posts::VISIBLE_VERSION_AT_LEAST
@@ -701,10 +689,9 @@ fn unread_by_view_time(root: &Path) -> Result<(), HistoryError> {
     assert_eq!(slice.newer, WindowEdge::More(A.into()));
     assert!(view.read_unread_window(CHANNEL, true, 0, 4, 4)?.is_none());
     assert!(view.read_unread_window(F, false, 0, 4, 4)?.is_none());
-    let prepared = view.read_unread_window(CHANNEL, false, 210, 4, 4)?.unwrap();
-    assert_eq!(
-        prepared,
-        view.read_latest_window(CHANNEL, false, 9)?.unwrap()
+    assert!(
+        view.read_unread_window(CHANNEL, false, 210, 4, 4)?
+            .is_none()
     );
     let disconnected = view.read_unread_window(CHANNEL, false, 180, 4, 4)?.unwrap();
     assert_eq!(ids(&disconnected), [ROOT, A, B, C, D]);
@@ -802,7 +789,6 @@ fn deleted_boundary_keeps_the_prepared_unread_range() -> Result<(), HistoryError
     let mut db = AccountHistory::open(dir.path(), &owner)?;
     let unread = db.read_unread_window(CHANNEL, false, 90, 3, 3)?.unwrap();
     assert_eq!(ids(&unread), [A, B]);
-    assert!(!unread.unread_start_unverified);
     db.read(|tx| {
         assert!(
             tx.query_row(
@@ -815,8 +801,7 @@ fn deleted_boundary_keeps_the_prepared_unread_range() -> Result<(), HistoryError
         );
         Ok(())
     })?;
-    let empty = db.read_unread_window(CHANNEL, false, 200, 3, 3)?.unwrap();
-    assert_eq!(ids(&empty), [A, B]);
+    assert!(db.read_unread_window(CHANNEL, false, 200, 3, 3)?.is_none());
     Ok(())
 }
 
@@ -936,7 +921,6 @@ fn full_head_at_channel_start_needs_one_overlap_only_for_an_uncovered_visit()
     }
     apply(&mut db, &head)?;
     let unread = db.read_unread_window(CHANNEL, false, 90, 4, 4)?.unwrap();
-    assert!(unread.unread_start_unverified);
     assert_eq!(unread.older, WindowEdge::Unknown);
     assert_eq!(unread_pivot(&mut db, 100)?, None);
     let pivot = unread_pivot(&mut db, 90)?.unwrap();
@@ -960,7 +944,6 @@ fn full_head_at_channel_start_needs_one_overlap_only_for_an_uncovered_visit()
     let mut db = AccountHistory::open(dir.path(), &owner)?;
     assert_eq!(unread_pivot(&mut db, 90)?, None);
     let unread = db.read_unread_window(CHANNEL, false, 90, 70, 70)?.unwrap();
-    assert!(!unread.unread_start_unverified);
     assert_eq!(unread.posts.len(), 61);
     assert_eq!(unread.older, WindowEdge::End);
     Ok(())
@@ -1027,7 +1010,6 @@ fn a_full_single_timestamp_head_survives_reopen_without_an_invented_start()
     let mut db = AccountHistory::open(dir.path(), &owner)?;
     assert_eq!(unread_pivot(&mut db, 100)?, None);
     let unread = db.read_unread_window(CHANNEL, false, 100, 65, 65)?.unwrap();
-    assert!(unread.unread_start_unverified);
     assert_eq!(unread.older, WindowEdge::Unknown);
     assert_eq!(unread.posts.len(), 60);
     Ok(())
@@ -1061,11 +1043,6 @@ fn all_unread_pages_join_the_channel_head_before_the_first_visit() -> Result<(),
             Ok(())
         };
     store_page(&mut view, WindowSource::Latest, 0)?;
-    assert!(
-        view.read_unread_window(CHANNEL, false, 10, 5, 5)?
-            .unwrap()
-            .unread_start_unverified
-    );
     for _ in 0..3 {
         let pivot: String = view.read(|tx| {
             tx.query_row(
@@ -1092,7 +1069,6 @@ fn all_unread_pages_join_the_channel_head_before_the_first_visit() -> Result<(),
     let saved = view
         .read_unread_window(CHANNEL, false, 10, 198, 0)?
         .unwrap();
-    assert!(!saved.unread_start_unverified);
     assert_eq!(
         ids(&saved),
         rows[..199].iter().map(|row| row.0).collect::<Vec<_>>()
@@ -1117,7 +1093,6 @@ fn joined_visit_blocks(root: &Path) -> Result<(), HistoryError> {
     let saved = view.read_unread_window(CHANNEL, false, 105, 2, 2)?.unwrap();
     assert_eq!(ids(&saved), [C, A]);
     assert_eq!(saved.gaps_before, [C]);
-    assert!(saved.unread_start_unverified);
     let mut bridge = page(WindowSource::Unread, &[(C, 140), (B, 120), (A, 100)]);
     for change in &mut bridge.changes[..2] {
         let PostChange::Save(post) = change else {
@@ -1130,7 +1105,6 @@ fn joined_visit_blocks(root: &Path) -> Result<(), HistoryError> {
     let mut view = AccountHistory::open(root, &identity)?;
     let joined = view.read_unread_window(CHANNEL, false, 105, 2, 2)?.unwrap();
     assert_eq!(ids(&joined), [C, B, A]);
-    assert!(!joined.unread_start_unverified);
     assert!(joined.gaps_before.is_empty());
     assert_eq!(
         ids(&view.read_unread_window(CHANNEL, false, 105, 0, 0)?.unwrap()),
@@ -1175,7 +1149,6 @@ fn empty_restrictions_survive_reopen_and_only_fresh_signed_history_restores_acce
     let mut view = AccountHistory::open(dir.path(), &owner)?;
     let mut cached = page(WindowSource::Latest, &[(A, 180), (B, 100), (C, 90)]);
     if let PostChange::Save(post) = &mut cached.changes[0] {
-        post.user_id = BOB.into();
         post.root_id = Some(B.into());
     }
     cached.prev_post_id = Some(D.into());
@@ -1193,9 +1166,6 @@ fn empty_restrictions_survive_reopen_and_only_fresh_signed_history_restores_acce
     let result = view.read_latest_window(CHANNEL, false, 10)?.unwrap();
     assert_eq!(ids(&result), [A]);
     assert_eq!(result.older, WindowEdge::End);
-    let unread = view.read_unread_window(CHANNEL, false, 50, 2, 2)?.unwrap();
-    assert_eq!(ids(&unread), [A]);
-    assert!(!unread.unread_start_unverified);
     assert_eq!(result.first_inaccessible_post_time, 150);
     assert!(view.read_post(B)?.is_none());
     assert!(view.read_window_around(CHANNEL, false, B, 1, 1)?.is_none());

@@ -1790,13 +1790,12 @@ test("opens at the first stored foreign post and freezes the old visit across me
   expect(view.result.current.initialUnreadId).toBe(root.id);
 });
 
-test.each(["miss", "disconnected"] as const)(
-  "online unread entry with a %s only paints the confirmed destination",
-  async (cached) => {
+test.each([false, true])(
+  "a saved channel stays visible until fresh posts commit (new peer: %s)",
+  async (newPeer) => {
     const native = account();
-    const saved = page({ ...old, createAt: 50 });
-    const first = { ...newer, createAt: 200 };
-    const entry = page(first, ...saved.posts);
+    const saved = end({ ...old, createAt: 100 });
+    const first = { ...newer, createAt: 101 };
     const signed = deferred<{ kind: "applied" }>();
     let committed = false;
     native.refreshChannelHistory.mockImplementation(async () => {
@@ -1807,11 +1806,7 @@ test.each(["miss", "disconnected"] as const)(
     native.readChannelWindow.mockImplementation(async (query) => {
       if (query.kind === "latest") return saved;
       if (query.kind === "unread")
-        return committed
-          ? entry
-          : cached === "miss"
-            ? null
-            : { ...page(first), unreadStartUnverified: true };
+        return committed && newPeer ? end(first, ...saved.posts) : null;
       throw Error("Unexpected read");
     });
     const view = open(native, {
@@ -1821,198 +1816,16 @@ test.each(["miss", "disconnected"] as const)(
     await waitFor(() =>
       expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
     );
-    expect(view.result.current.page).toBeNull();
-    await act(async () => signed.resolve({ kind: "applied" }));
-    await waitFor(() =>
-      expect(view.result.current.initialUnreadId).toBe(first.id),
-    );
-    expect(view.result.current.page?.posts).toEqual(entry.posts);
-  },
-);
-
-test.each(["cold", "joined"] as const)(
-  "an applied %s opening page of own posts waits for the first peer",
-  async (cached) => {
-    const native = account();
-    const own = Array.from({ length: 31 }, (_, i) => ({
-      ...root,
-      userId: "me",
-      id: String(131 - i).padStart(26, "0"),
-      createAt: 131 - i,
-    }));
-    const prefix = page(...own, { ...old, createAt: 50 });
-    const first = { ...newer, createAt: 200 };
-    const signed = deferred<{ kind: "applied" }>();
-    let complete = false;
-    native.readChannelWindow.mockImplementation(async (q) =>
-      complete
-        ? end(first, ...own)
-        : q.kind === "latest" || cached === "joined"
-          ? prefix
-          : null,
-    );
-    native.refreshChannelHistory.mockImplementation(async (q) => {
-      if (q.kind === "unread")
-        return {
-          kind: "applied",
-          continueAfter: { postId: own[1].id, createAt: 130 },
-        };
-      if (q.kind !== "after" || q.postId !== own[1].id)
-        throw Error("Unexpected page");
-      const result = await signed.promise;
-      complete = true;
-      return result;
-    });
-    const visit = { userId: "me", lastViewedAt: 100, lastPostAt: 200 };
-    const view = open(native, { visit, online: true });
-    await waitFor(() =>
-      expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2),
-    );
-    expect(view.result.current.page).toBeNull();
-    await act(async () => signed.resolve({ kind: "applied" }));
-    await waitFor(() =>
-      expect(view.result.current.initialUnreadId).toBe(first.id),
-    );
-    expect(view.result.current.page?.posts[0]).toEqual(first);
-  },
-);
-
-test("a signed first peer opens immediately when the cold window lacks older proof", async () => {
-  const native = account();
-  const first = { ...newer, createAt: 101 };
-  const signed = deferred<{ kind: "applied" }>();
-  const entry = { ...page(first), unreadStartUnverified: true as const };
-  native.readChannelWindow.mockResolvedValue(entry);
-  native.refreshChannelHistory.mockImplementation(async (q) => {
-    if (q.kind !== "unread") throw Error("First peer was already signed");
-    return signed.promise;
-  });
-  const view = open(native, {
-    visit: { userId: "me", lastViewedAt: 100 },
-    online: true,
-  });
-  await waitFor(() =>
-    expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
-  );
-  expect(view.result.current.page).toBeNull();
-  await act(async () => signed.resolve({ kind: "applied" }));
-  await waitFor(() =>
-    expect(view.result.current.initialUnreadId).toBe(first.id),
-  );
-  expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
-});
-
-test("a superseded unread entry keeps an unrelated saved channel end off screen", async () => {
-  const native = account();
-  native.readChannelWindow.mockImplementation(async (q) =>
-    q.kind === "latest" ? page(old) : null,
-  );
-  native.refreshChannelHistory.mockResolvedValue({ kind: "superseded" });
-  const view = open(native, {
-    visit: { userId: "me", lastViewedAt: 100 },
-    online: true,
-  });
-  await waitFor(() => expect(view.result.current.status).toBe("superseded"));
-  expect(view.result.current.page).toBeNull();
-  view.result.current.viewport.current = viewport([]);
-  const first = { ...newer, createAt: 200 };
-  let prepared = false;
-  native.readChannelWindow.mockImplementation(async (q) =>
-    q.kind === "unread"
-      ? {
-          ...page(first),
-          ...(!prepared && { unreadStartUnverified: true as const }),
-        }
-      : page(old),
-  );
-  await act(async () => native.notify(channelId));
-  expect(view.result.current.page).toBeNull();
-  prepared = true;
-  await act(async () => native.notify(channelId));
-  await waitFor(() =>
-    expect(view.result.current.initialUnreadId).toBe(first.id),
-  );
-  expect(view.result.current.status).toBe("ready");
-  expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
-});
-
-test.each(["committed", "offline"] as const)(
-  "a superseded visit shows saved history when the last unread is gone (%s)",
-  async (change) => {
-    const native = account();
-    const saved = end({ ...old, createAt: 50 });
-    let confirmed = false;
-    native.readChannelWindow.mockImplementation(async (q) =>
-      q.kind === "latest" || (q.kind === "unread" && confirmed) ? saved : null,
-    );
-    native.refreshChannelHistory.mockResolvedValue({ kind: "superseded" });
-    const visit = { userId: "me", lastViewedAt: 100, lastPostAt: 50 };
-    const view = open(native, { visit, online: true });
-    await waitFor(() => expect(view.result.current.status).toBe("superseded"));
-    view.result.current.viewport.current = viewport([]);
-    if (change === "offline") view.rerender({ visit, online: false });
-    else {
-      confirmed = true;
-      await act(async () => native.notify(channelId));
-    }
-    await waitFor(() =>
-      expect(view.result.current.page?.posts).toEqual(saved.posts),
-    );
+    expect(view.result.current.page?.posts).toEqual(saved.posts);
     expect(view.result.current.initialUnreadId).toBeNull();
-    expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
-  },
-);
-
-test.each([
-  [50, 50],
-  [50, 180],
-  [180, 180],
-  [180, 200],
-])(
-  "a signed head at %i opens an empty unread range only if it covers activity at %i",
-  async (headAt, lastPostAt) => {
-    const native = account();
-    const saved = end(
-      { ...newer, userId: "me", createAt: headAt },
-      { ...old, createAt: 40 },
-    );
-    native.readChannelWindow.mockResolvedValue(saved);
-    const signed = deferred<{ kind: "applied" }>();
-    native.refreshChannelHistory.mockImplementation(() => signed.promise);
-    const visit = { userId: "me", lastViewedAt: 100, lastPostAt };
-    const view = open(native, { visit, online: true });
-    await waitFor(() =>
-      expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
-    );
-    expect(view.result.current.page).toEqual(
-      headAt >= lastPostAt ? saved : null,
-    );
     await act(async () => signed.resolve({ kind: "applied" }));
-    await waitFor(() => expect(view.result.current.page).toEqual(saved));
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    expect(view.result.current.page?.posts).toEqual(
+      newPeer ? [first, ...saved.posts] : saved.posts,
+    );
+    expect(view.result.current.initialUnreadId).toBe(newPeer ? first.id : null);
   },
 );
-
-test("an unchanged saved head cannot answer newer sidebar activity after supersession", async () => {
-  const native = account();
-  const saved = end({ ...old, createAt: 50 });
-  native.readChannelWindow.mockResolvedValue(saved);
-  const retry = deferred<{ kind: "applied" }>();
-  native.refreshChannelHistory
-    .mockResolvedValueOnce({ kind: "superseded" })
-    .mockImplementation(() => retry.promise);
-  const visit = { userId: "me", lastViewedAt: 100, lastPostAt: 180 };
-  const view = open(native, { visit, online: true });
-  await waitFor(() => expect(view.result.current.status).toBe("superseded"));
-  expect(view.result.current.page).toBeNull();
-  view.result.current.viewport.current = viewport([]);
-  act(() => native.notify(channelId));
-  await waitFor(() =>
-    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2),
-  );
-  expect(view.result.current.page).toBeNull();
-  await act(async () => retry.resolve({ kind: "applied" }));
-  await waitFor(() => expect(view.result.current.page).toEqual(saved));
-});
 
 function visitedWindows(
   combined: LocalChannelWindow,
