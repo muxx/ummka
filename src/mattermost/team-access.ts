@@ -69,12 +69,14 @@ export async function patchTeamAccess(
     typeof original.allowedDomains !== "string"
   )
     throw new TypeError("Invalid Mattermost team access changes.");
-  const changes = {
-    ...(allowedDomains !== original.allowedDomains && { allowedDomains }),
-    // Sending an unchanged false regenerates the invite code on Mattermost.
-    ...(allowOpenInvite !== original.allowOpenInvite && { allowOpenInvite }),
-  };
-  if (!Object.keys(changes).length) return { kind: "unchanged" } as const;
+  const openInviteChanged = allowOpenInvite !== original.allowOpenInvite;
+  const domainsChanged = allowedDomains !== original.allowedDomains;
+  if (!openInviteChanged && !domainsChanged)
+    return { kind: "unchanged" } as const;
+  // Sending an unchanged false regenerates the invite code on Mattermost.
+  const changes = openInviteChanged
+    ? { allowOpenInvite, ...(domainsChanged && { allowedDomains }) }
+    : { allowedDomains };
   try {
     const result = await teams.patchTeamRaw(
       { teamId, patchTeamRequest: changes },
