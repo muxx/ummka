@@ -9,6 +9,10 @@ import type {
   HistoryPageReceipt,
 } from "./channel-history-refresh.ts";
 import type { HistoryPostAddress } from "./channel-post-event-history.ts";
+import {
+  bindAccountDirectoryReads,
+  sidebarReadsFor,
+} from "./sidebar-read-queue.ts";
 
 function pending<T>() {
   let resolve!: (value: T) => void;
@@ -79,6 +83,9 @@ function fixture(initial: number | null = null) {
     ),
   };
   const owner = {
+    isMember: vi.fn(
+      async (_team: string, _channel: string, _signal: AbortSignal) => true,
+    ),
     confirmAbsent: vi.fn(
       async (_team: string, _channel: string, _signal: AbortSignal) => false,
     ),
@@ -102,7 +109,7 @@ function fixture(initial: number | null = null) {
     ),
 
     tail: vi.fn(async (): Promise<string | undefined> => undefined),
-    post: vi.fn(async () => ({
+    post: vi.fn(async (_channelId: string) => ({
       result: { kind: "applied" as const },
       changes: [],
     })),
@@ -553,6 +560,76 @@ test("an event-triggered fill retries only after the server's two-minute delay",
   } finally {
     lifetime.abort();
     vi.useRealTimers();
+  }
+});
+
+test("a fresh queue delivers a confirmed channel's live receipt while another team's directory is held", async () => {
+  const {
+    sync,
+    owner,
+    store,
+    created,
+    channelId,
+    address: { teamId },
+    lifetime,
+  } = fixture(200);
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  const other = "o".repeat(26),
+    visibleTeam = "b".repeat(26);
+  const view = new AbortController();
+  for (const handle of [view, lifetime])
+    bindAccountDirectoryReads("https://chat.test", "viewer", handle.signal);
+  const state = {
+    collapsed: true,
+    channels: new Map([
+      [channelId, teamId],
+      [other, visibleTeam],
+    ]),
+    threads: new Map(),
+  };
+  owner.catalog.mockResolvedValue(state);
+  const held = pending<void>();
+  const started = pending<void>();
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.page).toHaveBeenCalled());
+    const visible = sidebarReadsFor(view.signal, visibleTeam).action(
+      view.signal,
+      () => held.promise,
+    );
+    owner.catalog.mockImplementationOnce(async () => {
+      started.resolve();
+      await sidebarReadsFor(lifetime.signal, visibleTeam).background(
+        lifetime.signal,
+        async () => {},
+      );
+      return { ...state, channels: new Map([[channelId, teamId]]) };
+    });
+    sync.freshQueue(2);
+    await started.promise;
+    owner.isMember.mockImplementation(async (_team, id) => id === channelId);
+    const allowed = created("1");
+    const uncertain = { ...created("2"), channelId: other };
+    await sync.notice({ kind: "posts", changes: [uncertain, allowed] });
+    await expect(
+      readEventReceipt([allowed], lifetime.signal),
+    ).resolves.toMatchObject({ result: { kind: "applied" } });
+    expect(owner.isMember).toHaveBeenCalledWith(
+      teamId,
+      channelId,
+      expect.any(AbortSignal),
+    );
+    expect(owner.post.mock.calls.map(([id]) => id)).toEqual([channelId]);
+    expect(store.finish).toHaveBeenCalledTimes(1);
+    held.resolve();
+    await visible;
+    await expect(
+      readEventReceipt([uncertain], lifetime.signal),
+    ).resolves.toMatchObject({ channelDenied: true });
+  } finally {
+    held.resolve();
+    view.abort();
+    lifetime.abort();
   }
 });
 

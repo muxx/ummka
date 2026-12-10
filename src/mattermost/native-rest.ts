@@ -4570,6 +4570,9 @@ export async function openAccountRestConnection(
         }
         return { collapsed, channels, threads };
       },
+      isMember: async (teamId, channelId, signal) =>
+        (await api.readOwnChannelMembership(teamId, channelId, signal)) ===
+        "member",
       confirmAbsent: (teamId, channelId, signal) =>
         api.reconcileChannelMembership(teamId, channelId, "absent", signal),
       async following(address, signal) {

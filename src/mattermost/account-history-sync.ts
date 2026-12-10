@@ -61,6 +61,11 @@ type Store = {
 };
 type Owner = {
   catalog(signal: AbortSignal): Promise<Catalog>;
+  isMember(
+    teamId: string,
+    channelId: string,
+    signal: AbortSignal,
+  ): Promise<boolean>;
   confirmAbsent(
     teamId: string,
     channelId: string,
@@ -106,6 +111,7 @@ export function accountHistorySync(
   let catalog: Catalog | undefined;
   let catalogRevision = 0;
   let journalQueued = false;
+  let notifyCatalogWait: (() => void) | undefined;
   let connection: AbortController | undefined;
   let running: Promise<void> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -390,15 +396,68 @@ export function accountHistorySync(
         .catch(() => {});
     }
   }
+  // The directory can be waiting for a visible sidebar on a different team.
+  // Keep one journal reader and recheck each prior membership before serving it.
+  async function readCatalogWithJournal(
+    signal: AbortSignal,
+    readJournal: (
+      active: AbortSignal,
+      catalogReady: () => boolean,
+    ) => Promise<void>,
+  ) {
+    const controller = new AbortController();
+    const active = AbortSignal.any([signal, controller.signal]);
+    const request = owner.catalog(active);
+    let settled = false;
+    let resume: (() => void) | undefined;
+    const notify = () => resume?.();
+    function finish() {
+      settled = true;
+      notify();
+    }
+    void request.then(finish, (error) => {
+      controller.abort(error);
+      finish();
+    });
+    notifyCatalogWait = notify;
+    signal.addEventListener("abort", notify, { once: true });
+    try {
+      while (!settled) {
+        active.throwIfAborted();
+        if (journalQueued) await readJournal(active, () => settled);
+        active.throwIfAborted();
+        if (!settled && !journalQueued)
+          await new Promise<void>((resolve) => {
+            resume = resolve;
+          });
+      }
+      return await request;
+    } catch (error) {
+      // Preserve the signed catalog error if it cancelled a membership check.
+      if (settled && controller.signal.aborted) return await request;
+      throw error;
+    } finally {
+      if (!settled) controller.abort();
+      notifyCatalogWait = undefined;
+      signal.removeEventListener("abort", notify);
+    }
+  }
   async function drain(signal: AbortSignal) {
     while (requested) {
       signal.throwIfAborted();
       requested = false;
       const checking = recover;
       recover = false;
+      let failure: { cause: unknown } | undefined;
+      const deferredChannels = new Set<string>();
       if (!catalog || checking) {
         const revision = catalogRevision;
-        const state = await owner.catalog(signal);
+        const previous = catalog;
+        const state = previous
+          ? await readCatalogWithJournal(signal, (active, catalogReady) =>
+              drainJournal(previous, active, catalogReady),
+            )
+          : await owner.catalog(signal);
         signal.throwIfAborted();
         if (revision !== catalogRevision) continue;
         if (catalog && state.collapsed) {
@@ -443,13 +502,17 @@ export function accountHistorySync(
         const verify = verifyRoots.delete(id);
         if (address) prepare(address, true, verify);
       }
-      let failure: { cause: unknown } | undefined;
-      const deferredChannels = new Set<string>();
-      async function drainJournal() {
+      async function drainJournal(
+        state: Catalog,
+        signal: AbortSignal,
+        catalogReady?: () => boolean,
+      ) {
+        const skipped = new Set(deferredChannels);
         journalQueued = false;
         for (;;) {
           signal.throwIfAborted();
-          const pending = await store.pending([...deferredChannels]);
+          if (catalogReady?.()) return;
+          const pending = await store.pending([...skipped]);
           if (!pending.length) break;
           const channels = new Map<string, Work[]>();
           for (const row of pending) {
@@ -459,10 +522,20 @@ export function accountHistorySync(
           }
           for (const [channelId, rows] of channels) {
             try {
+              if (catalogReady) {
+                if (catalogReady()) return;
+                const team = state.channels.get(channelId);
+                if (!team || !(await owner.isMember(team, channelId, signal))) {
+                  skipped.add(channelId);
+                  continue;
+                }
+                signal.throwIfAborted();
+              }
               if (state.channels.has(channelId)) {
                 const written = await owner.post(channelId, rows, signal);
                 signal.throwIfAborted();
                 await registration;
+                signal.throwIfAborted();
                 let head: { collapsed: boolean; cutoff?: number } | undefined;
                 if (
                   state.channels.has(channelId) &&
@@ -519,8 +592,10 @@ export function accountHistorySync(
                   if (
                     a &&
                     !rows.some((r) => r.postId === id && r.kind === "deleted")
-                  )
-                    prepare(a);
+                  ) {
+                    if (catalogReady) refreshRoots.add(id);
+                    else prepare(a);
+                  }
                 }
               } else {
                 await registration;
@@ -540,6 +615,7 @@ export function accountHistorySync(
                 error.response.status === 429
               )
                 throw error;
+              skipped.add(channelId);
               deferredChannels.add(channelId);
               if (error instanceof ResponseError) void releaseErrorBody(error);
               failure ??= { cause: error };
@@ -547,9 +623,9 @@ export function accountHistorySync(
           }
         }
       }
-      await drainJournal();
+      await drainJournal(state, signal);
       async function yieldToJournal() {
-        if (journalQueued) await drainJournal();
+        if (journalQueued) await drainJournal(state, signal);
       }
       if (checking) {
         for (const channelId of state.channels.keys()) {
@@ -762,6 +838,7 @@ export function accountHistorySync(
         registration = saving.catch(() => {});
         await saving;
         journalQueued = true;
+        notifyCatalogWait?.();
         for (const r of changes)
           if (r.kind === "deleted" && !r.rootId) {
             interruptedVisits.delete(r.postId);
