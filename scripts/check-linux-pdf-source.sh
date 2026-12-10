@@ -36,7 +36,8 @@ if [ "$("$compiler" -dumpfullversion)" != "13.3.0" ]; then
     exit 1
 fi
 "$compiler" -std=c11 -Wall -Wextra -Wconversion -Werror -I "$stage/include" -I src-tauri/native/pdf \
-    scripts/check-linux-pdf-source.c -L "$stage/lib" -lpdfium -o "$stage/check"
+    scripts/check-linux-pdf-source.c -Wl,--wrap=FPDF_LoadCustomDocument,--wrap=FPDF_CloseDocument \
+    -L "$stage/lib" -lpdfium -o "$stage/check"
 fixtures=scripts/native-http/fixtures
 : > "$stage/empty.pdf"
 printf 'This fixture is not a PDF.\n' > "$stage/invalid.pdf"

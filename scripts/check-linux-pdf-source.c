@@ -6,6 +6,23 @@
 
 #include "PdfiumSource.h"
 
+// Linker wrappers observe ownership while the real library opens and closes each file.
+static FPDF_DOCUMENT active_document;
+FPDF_DOCUMENT __real_FPDF_LoadCustomDocument(FPDF_FILEACCESS *source, FPDF_BYTESTRING password);
+void __real_FPDF_CloseDocument(FPDF_DOCUMENT document);
+
+FPDF_DOCUMENT __wrap_FPDF_LoadCustomDocument(FPDF_FILEACCESS *source, FPDF_BYTESTRING password) {
+    assert(!active_document);
+    active_document = __real_FPDF_LoadCustomDocument(source, password);
+    return active_document;
+}
+
+void __wrap_FPDF_CloseDocument(FPDF_DOCUMENT document) {
+    assert(document && document == active_document);
+    __real_FPDF_CloseDocument(document);
+    active_document = NULL;
+}
+
 static void check_failure(int fd, const char *reason) {
     OpenPdf *document = NULL;
     int count = 0;
@@ -14,7 +31,7 @@ static void check_failure(int fd, const char *reason) {
     assert(next_fd >= 0 && close(next_fd) == 0);
     const char *result = ummka_pdf_open(fd, &document, &count);
     assert(result && strcmp(result, reason) == 0);
-    assert(document == NULL && count == 0);
+    assert(document == NULL && count == 0 && !active_document);
     assert(fcntl(fd, F_GETFD) >= 0);
     assert(fcntl(next_fd, F_GETFD) < 0 && errno == EBADF);
 }
@@ -27,7 +44,7 @@ int main(int argc, char **argv) {
     OpenPdf *document = NULL;
     int count = 0;
     assert(ummka_pdf_open(3, &document, &count) == NULL);
-    assert(count == 4 && document != NULL);
+    assert(count == 4 && document != NULL && document->doc == active_document);
     assert(close(3) == 0);
     FPDF_PAGE page = FPDF_LoadPage(document->doc, 0);
     assert(page != NULL);
@@ -35,6 +52,7 @@ int main(int argc, char **argv) {
     FPDF_ClosePage(page);
     int owned_fd = document->fd;
     ummka_pdf_close(document);
+    assert(!active_document);
     assert(fcntl(owned_fd, F_GETFD) < 0 && errno == EBADF);
 
     check_failure(4, "password");
@@ -45,7 +63,7 @@ int main(int argc, char **argv) {
     // Distinguish an opened empty page tree from an unparseable file.
     FPDF_DOCUMENT empty = FPDF_LoadDocument(argv[1], NULL);
     assert(empty && FPDF_GetPageCount(empty) == 0);
-    FPDF_CloseDocument(empty);
+    __real_FPDF_CloseDocument(empty);
     int empty_fd = open(argv[1], O_RDONLY | O_CLOEXEC);
     assert(empty_fd >= 0);
     check_failure(empty_fd, "invalid");
