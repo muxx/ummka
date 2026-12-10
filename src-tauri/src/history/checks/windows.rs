@@ -929,6 +929,36 @@ fn full_head_at_channel_start_needs_one_overlap_only_for_an_uncovered_visit()
 }
 
 #[test]
+fn reordered_replay_preserves_only_an_unchanged_oldest_group() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut db = AccountHistory::open(dir.path(), &owner)?;
+    let mut head = page(WindowSource::Latest, &[(D, 101), (C, 100), (A, 100)]);
+    head.prev_post_id = Some(String::new());
+    head.older_end_unverified = true;
+    apply(&mut db, &head)?;
+    let mut overlap = page(
+        WindowSource::Before { post_id: D.into() },
+        &[(A, 100), (B, 100), (C, 100)],
+    );
+    overlap.prev_post_id = Some(String::new());
+    apply(&mut db, &overlap)?;
+    assert_eq!(unread_pivot(&mut db, 90)?, None);
+    apply(&mut db, &head)?;
+    assert_eq!(unread_pivot(&mut db, 90)?, None);
+    assert_eq!(
+        db.read_latest_window(CHANNEL, false, 10)?.unwrap().older,
+        WindowEdge::End
+    );
+    let mut changed = page(WindowSource::Latest, &[(D, 101), (E, 100), (A, 100)]);
+    changed.prev_post_id = Some(String::new());
+    changed.older_end_unverified = true;
+    apply(&mut db, &changed)?;
+    assert_eq!(unread_pivot(&mut db, 90)?.as_deref(), Some(D));
+    Ok(())
+}
+
+#[test]
 fn a_full_single_timestamp_head_survives_reopen_without_an_invented_start()
 -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;

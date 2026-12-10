@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 struct Bounds {
     newest: Option<String>,
     oldest: Option<String>,
+    oldest_at: Option<i64>,
     newer: Option<String>,
     older: Option<String>,
     covered_from: i64,
@@ -18,7 +19,8 @@ struct Bounds {
 const BOUNDS: &str = "SELECT
     (SELECT post_id FROM history_window_post WHERE window_id=w.id ORDER BY created DESC,tie DESC LIMIT 1),
     (SELECT post_id FROM history_window_post WHERE window_id=w.id ORDER BY created,tie LIMIT 1),
-    newer,older,covered_from,recent,collapsed,older_pending FROM history_window w WHERE id=?1";
+    newer,older,covered_from,recent,collapsed,older_pending,
+    (SELECT min(created) FROM history_window_post WHERE window_id=w.id) FROM history_window w WHERE id=?1";
 
 fn bounds(tx: &Transaction<'_>, window: i64) -> rusqlite::Result<Bounds> {
     tx.prepare_cached(BOUNDS)?.query_row([window], |r| {
@@ -31,6 +33,7 @@ fn bounds(tx: &Transaction<'_>, window: i64) -> rusqlite::Result<Bounds> {
             recent: r.get(5)?,
             mode: r.get(6)?,
             older_pending: r.get(7)?,
+            oldest_at: r.get(8)?,
         })
     })
 }
@@ -479,8 +482,11 @@ pub(in crate::history) fn record(
         .fold(visible[visible.len() - 1].1, i64::min);
     let mut resolve =
         tx.prepare_cached("DELETE FROM history_window_neighbor WHERE window_id=?1 AND post_id=?2")?;
+    let mut oldest_inserted = None;
     for &(id, stamp) in &visible {
-        order::add(tx, window, page.collapsed_threads, id, stamp)?;
+        if order::add(tx, window, page.collapsed_threads, id, stamp)? {
+            oldest_inserted = Some(stamp); // visible is newest first
+        }
         resolve.execute(params![window, id])?;
     }
     for (&stamp, group) in &overlaps.ties {
@@ -500,15 +506,27 @@ pub(in crate::history) fn record(
     let next = if at_top { newer } else { None }
         .map(str::to_owned)
         .or_else(|| old_top.and_then(|b| b.newer.clone()));
+    // Ties can reorder in a replay. Retain the proof if the same window
+    // still supplies the whole oldest timestamp group with no new members.
+    let mut at_start = previous.iter().filter(|b| b.oldest_at == full.oldest_at);
+    let unchanged_start = at_start
+        .next()
+        .is_some_and(|b| b.older.as_deref() == Some("") && !b.older_pending)
+        && at_start.next().is_none()
+        && oldest_inserted != full.oldest_at;
+    let observed_start = older == Some("")
+        && !page.older_end_unverified
+        && full.oldest_at == visible.last().map(|row| row.1);
     let prev = if at_bottom { older } else { None }
         .map(str::to_owned)
-        .or_else(|| old_bottom.and_then(|b| b.older.clone()));
-    // A window with a verified start keeps it when the same head is replayed.
-    // Only evidence from a page reaching the actual lower edge can close it.
-    let old_start_proven =
-        old_bottom.is_some_and(|b| b.older.as_deref() == Some("") && !b.older_pending);
-    let page_proves_start = at_bottom && older == Some("") && !page.older_end_unverified;
-    let older_pending = prev.as_deref() == Some("") && !old_start_proven && !page_proves_start;
+        .or_else(|| {
+            if observed_start || unchanged_start {
+                Some(String::new())
+            } else {
+                old_bottom.and_then(|b| b.older.clone())
+            }
+        });
+    let older_pending = prev.as_deref() == Some("") && !unchanged_start && !observed_start;
     if latest {
         demote_other_windows(tx, page, window)?;
     }

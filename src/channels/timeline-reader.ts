@@ -113,11 +113,9 @@ function preparedUnreadLanding(
 ) {
   if (!page || !boundary || page.unreadStartUnverified) return false;
   if (firstChannelUnread(page, boundary)) return true;
-  // An empty range is usable if the saved head reaches the sidebar snapshot
-  // and the sidebar has no evidence of activity after the captured visit.
+  // A verified range can contain only our own posts after the visit.
   return (
     boundary.lastPostAt != null &&
-    boundary.lastPostAt <= boundary.lastViewedAt &&
     (page.posts[0]?.createAt ?? 0) >= boundary.lastPostAt
   );
 }

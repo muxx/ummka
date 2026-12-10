@@ -1891,11 +1891,19 @@ test.each(["committed", "offline"] as const)(
   },
 );
 
-test.each([50, 180])(
-  "an empty unread range opens from SQLite only when the saved head covers sidebar activity at %i",
-  async (lastPostAt) => {
+test.each([
+  [50, 50],
+  [50, 180],
+  [180, 180],
+  [180, 200],
+])(
+  "a signed head at %i opens an empty unread range only if it covers activity at %i",
+  async (headAt, lastPostAt) => {
     const native = account();
-    const saved = end({ ...old, createAt: 50 });
+    const saved = end(
+      { ...newer, userId: "me", createAt: headAt },
+      { ...old, createAt: 40 },
+    );
     native.readChannelWindow.mockResolvedValue(saved);
     const signed = deferred<{ kind: "applied" }>();
     native.refreshChannelHistory.mockImplementation(() => signed.promise);
@@ -1904,7 +1912,9 @@ test.each([50, 180])(
     await waitFor(() =>
       expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
     );
-    expect(view.result.current.page).toEqual(lastPostAt === 50 ? saved : null);
+    expect(view.result.current.page).toEqual(
+      headAt >= lastPostAt ? saved : null,
+    );
     await act(async () => signed.resolve({ kind: "applied" }));
     await waitFor(() => expect(view.result.current.page).toEqual(saved));
   },
