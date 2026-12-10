@@ -92,6 +92,13 @@ export function TeamProfileDialog({
   const [unavailable, setUnavailable] = useState(false);
   const locked = !allowed || unavailable;
   const blocked = locked || !online || working !== null;
+  const status = locked
+    ? text.unavailable
+    : working
+      ? text[working]
+      : !online
+        ? text.offline
+        : message;
 
   useModalDialog(dialog, heading, { preventScroll: true });
   useDialogViewport(dialog);
@@ -104,26 +111,36 @@ export function TeamProfileDialog({
     if (pending) submitButton.current?.focus({ preventScroll: true });
   }, [pending]);
   useLayoutEffect(() => {
-    if (!issue || !fields.current) return;
+    if (!issue) return;
     const input =
       issue.field === "displayName"
         ? titleInput.current
         : descriptionInput.current;
-    if (!input) return;
-    input.focus({ preventScroll: true });
-    const hintId = input.getAttribute("aria-describedby");
-    const hint = hintId && input.ownerDocument.getElementById(hintId);
-    if (hint) revealInForm(fields.current, hint, input);
+    input?.focus({ preventScroll: true });
   }, [issue]);
   useLayoutEffect(() => {
-    if (
-      !working &&
-      (message || unavailable) &&
-      fields.current &&
-      feedback.current
-    )
-      revealInForm(fields.current, feedback.current);
-  }, [message, unavailable, working]);
+    const body = fields.current;
+    if (!body || working) return;
+    const input =
+      issue && !blocked
+        ? issue.field === "displayName"
+          ? titleInput.current
+          : descriptionInput.current
+        : null;
+    const hintId = input?.getAttribute("aria-describedby");
+    const target = hintId
+      ? body.ownerDocument.getElementById(hintId)
+      : status
+        ? feedback.current
+        : null;
+    if (!target) return;
+    const reveal = () => revealInForm(body, target, input ?? target);
+    reveal();
+    const resize = new ResizeObserver(reveal);
+    resize.observe(body);
+    resize.observe(target);
+    return () => resize.disconnect();
+  }, [blocked, issue, status, working]);
 
   function finish() {
     dialog.current?.close();
@@ -310,13 +327,6 @@ export function TeamProfileDialog({
 
   const frozen = blocked || Boolean(pending) || !editor;
   const canDismiss = working !== "saving" && working !== "checking";
-  const status = locked
-    ? text.unavailable
-    : working
-      ? text[working]
-      : !online
-        ? text.offline
-        : message;
   const action =
     pending?.kind === "refresh"
       ? text.refresh
