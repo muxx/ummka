@@ -116,6 +116,10 @@ export async function checkTeamInviteLink(
       confirmed.inviteId && confirmed.inviteId !== before.inviteId,
       "The signed write did not regenerate the invite code",
     );
+    assert.ok(
+      updated.inviteId === confirmed.inviteId,
+      "The rotation response did not contain the new invite code",
+    );
   } finally {
     await setPermissions(permissions);
   }

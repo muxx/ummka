@@ -130,6 +130,7 @@ import {
   correctTeamIconVersion,
   correctTeamIconWrite,
 } from "./team-icon-correction.ts";
+import { correctTeamInviteRotation } from "./team-invite-rotation-correction.ts";
 import {
   correctTeamMemberAddition,
   correctTeamMemberBatch,
@@ -1660,6 +1661,8 @@ test("retains the catalog operations, security and transitive models", () => {
       );
     if (source.operationId === "PatchTeam")
       expected = correctTeamProfile(source, read("teams-12.1.0.yaml"));
+    if (source.operationId === "RegenerateTeamInviteId")
+      expected = correctTeamInviteRotation(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddTeamMember")
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "InviteUsersToTeam")
@@ -3368,6 +3371,9 @@ test("regenerates the invite code with an exact bodyless signed team request", a
   const received: Request[] = [];
   const basePath = "https://fixture.invalid/mattermost/install";
   const operation = at(contract, ["paths", path, "post"]);
+  const description = at(operation, ["description"]);
+  assert.ok(typeof description === "string");
+  assert.match(description, /`manage_team` and `invite_user`/u);
   for (const source of ["teams.yaml", "teams-12.1.0.yaml"]) {
     const upstream = at(read(source), [path, "post"]);
     assert.deepEqual(
