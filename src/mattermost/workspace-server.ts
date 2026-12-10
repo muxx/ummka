@@ -10,6 +10,7 @@ import { readDirectory } from "./navigation-data.ts";
 import { ownProfilePolicy } from "./own-profile-editability.ts";
 import {
   channelNotificationLimit,
+  fileSizeLimit,
   type WorkspacePolicyPlatform,
   workspaceServerPolicy,
 } from "./workspace-preferences.ts";
@@ -150,11 +151,10 @@ export function loadWorkspaceConfiguration(
         };
       }),
     ]);
+    const teamIconMaxBytes = fileSizeLimit(settings.policy.MaxFileSize);
     return {
       server: workspaceServerPolicy(settings.policy, license, platform),
-      ...(settings.policy.MaxFileSize !== undefined && {
-        teamIconMaxBytes: settings.policy.MaxFileSize,
-      }),
+      ...(teamIconMaxBytes !== undefined && { teamIconMaxBytes }),
       ...((settings.allowPostUsernameOverride || settings.siteName) && {
         desktopPresentation: {
           allowPostUsernameOverride: settings.allowPostUsernameOverride,

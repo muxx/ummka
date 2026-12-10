@@ -4,10 +4,22 @@ use super::{
     is_mattermost_id,
 };
 use crate::{app_error, device_document::SelectedDocument, native_http::limited_body};
-use reqwest::{Request, StatusCode, header::CONTENT_LENGTH, multipart};
+use futures_util::TryStreamExt;
+use reqwest::{
+    Body, Request, StatusCode,
+    header::{CONTENT_LENGTH, CONTENT_TYPE},
+    multipart,
+};
 use serde::{Deserialize, Serialize};
-use std::{io::Cursor, sync::Arc};
-use tokio::{io::AsyncReadExt, sync::watch};
+use std::{
+    future::ready,
+    io::{self, Cursor},
+    sync::Arc,
+};
+use tokio::{
+    io::AsyncReadExt,
+    sync::{oneshot, watch},
+};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -35,6 +47,28 @@ fn image_format(header: &[u8; 8]) -> Option<(&'static str, &'static str)> {
         [b'B', b'M', ..] => Some(("image/bmp", "team-icon.bmp")),
         _ => None,
     }
+}
+
+fn bounded_multipart(form: multipart::Form, limit: u64) -> (String, Body, oneshot::Receiver<()>) {
+    let content_type = format!("multipart/form-data; boundary={}", form.boundary());
+    let (exceeded, result) = oneshot::channel();
+    let mut exceeded = Some(exceeded);
+    let mut total = 0_u64;
+    let stream = form
+        .into_stream()
+        .map_err(io::Error::other)
+        .and_then(move |chunk| {
+            total = total.saturating_add(chunk.len() as u64);
+            ready(if total > limit {
+                if let Some(exceeded) = exceeded.take() {
+                    let _ = exceeded.send(());
+                }
+                Err(io::ErrorKind::FileTooLarge.into())
+            } else {
+                Ok(chunk)
+            })
+        });
+    (content_type, Body::wrap_stream(stream), result)
 }
 
 impl RestConnection {
@@ -107,18 +141,25 @@ impl RestConnection {
                         }
                     }),
             );
-        let Ok(mut request) = self
-            .http
-            .prepare(Request::new(
-                route
-                    .method
-                    .parse()
-                    .expect("verified team icon upload method"),
-                url,
-            ))
-            .multipart(multipart::Form::new().part("image", part))
-            .build()
-        else {
+        let builder = self.http.prepare(Request::new(
+            route
+                .method
+                .parse()
+                .expect("verified team icon upload method"),
+            url,
+        ));
+        let form = multipart::Form::new().part("image", part);
+        let (builder, mut framing_limit) = match length {
+            Some(_) => (builder.multipart(form), None),
+            None => {
+                let (content_type, body, exceeded) = bounded_multipart(form, max_bytes);
+                (
+                    builder.header(CONTENT_TYPE, content_type).body(body),
+                    Some(exceeded),
+                )
+            }
+        };
+        let Ok(mut request) = builder.build() else {
             return TeamIconWrite::Unavailable;
         };
         if request
@@ -137,6 +178,9 @@ impl RestConnection {
                 token.authorize(&mut request);
                 let response = self.http.send(request).await;
                 stop.cancel();
+                if framing_limit.as_mut().is_some_and(|limit| limit.try_recv().is_ok()) {
+                    return Ok(TeamIconWrite::TooLarge);
+                }
                 let completed = match consumed.try_recv() {
                     Ok(Err(SourceError::TooLarge)) => return Ok(TeamIconWrite::TooLarge),
                     Ok(Ok(())) => true,
@@ -155,10 +199,13 @@ impl RestConnection {
                             true,
                             |bytes| token.appears_in(bytes),
                         ).await;
-                        if error.id.as_deref() == Some("api.team.set_team_icon.too_large.app_error") {
-                            TeamIconWrite::TooLarge
-                        } else {
-                            TeamIconWrite::Unconfirmed
+                        match error.id.as_deref() {
+                            Some("api.team.set_team_icon.too_large.app_error") => TeamIconWrite::TooLarge,
+                            Some(
+                                "api.team.set_team_icon.check_image_limits.app_error"
+                                | "api.team.set_team_icon.decode.app_error",
+                            ) => TeamIconWrite::UnsupportedImage,
+                            _ => TeamIconWrite::Unconfirmed,
                         }
                     }
                     StatusCode::OK if completed => {
@@ -234,9 +281,16 @@ mod tests {
             let saved = br#"{"status":"OK"}"#;
             let too_large =
                 br#"{"id":"api.team.set_team_icon.too_large.app_error","status_code":400}"#;
+            let dimensions = br#"{"id":"api.team.set_team_icon.check_image_limits.app_error","status_code":400}"#;
+            let decode = br#"{"id":"api.team.set_team_icon.decode.app_error","status_code":400}"#;
+            let ambiguous = br#"{"id":"api.team.team_icon.update.app_error","status_code":400}"#;
             for (status, receipt) in [
                 ("200 OK", saved.as_slice()),
                 ("400 Bad Request", too_large.as_slice()),
+                ("400 Bad Request", dimensions.as_slice()),
+                ("400 Bad Request", decode.as_slice()),
+                ("400 Bad Request", ambiguous.as_slice()),
+                ("200 OK", saved.as_slice()),
             ] {
                 let (socket, _) = listener.accept().await.unwrap();
                 let mut socket = acceptor.accept(socket).await.unwrap();
@@ -244,7 +298,8 @@ mod tests {
                 let mut line = String::new();
                 reader.read_line(&mut line).await.unwrap();
                 assert_eq!(line, format!("POST {address} HTTP/1.1\r\n"));
-                let mut length = 0;
+                let mut length = None;
+                let mut chunked = false;
                 let mut signed = false;
                 loop {
                     line.clear();
@@ -254,15 +309,37 @@ mod tests {
                     }
                     let (header, value) = line.trim_end().split_once(": ").unwrap();
                     if header.eq_ignore_ascii_case("content-length") {
-                        length = value.parse::<usize>().unwrap();
+                        length = Some(value.parse::<usize>().unwrap());
+                    }
+                    if header.eq_ignore_ascii_case("transfer-encoding") {
+                        chunked = value == "chunked";
                     }
                     if header.eq_ignore_ascii_case("authorization") {
                         signed = value == "Bearer team-icon-fixture-session";
                     }
                 }
                 assert!(signed);
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).await.unwrap();
+                let mut body = Vec::new();
+                if let Some(length) = length {
+                    body.resize(length, 0);
+                    reader.read_exact(&mut body).await.unwrap();
+                } else {
+                    assert!(chunked);
+                    loop {
+                        line.clear();
+                        assert!(reader.read_line(&mut line).await.unwrap() > 0);
+                        let length = usize::from_str_radix(line.trim_end(), 16).unwrap();
+                        let start = body.len();
+                        body.resize(start + length, 0);
+                        reader.read_exact(&mut body[start..]).await.unwrap();
+                        let mut end = [0; 2];
+                        reader.read_exact(&mut end).await.unwrap();
+                        assert_eq!(&end, b"\r\n");
+                        if length == 0 {
+                            break;
+                        }
+                    }
+                }
                 assert!(body.windows(image.len()).any(|part| part == image));
                 let form = String::from_utf8_lossy(&body).to_ascii_lowercase();
                 assert!(form.contains("name=\"image\"; filename=\"team-icon.png\""));
@@ -280,10 +357,12 @@ mod tests {
                     .unwrap();
                 socket.write_all(receipt).await.unwrap();
             }
-            let (socket, _) = listener.accept().await.unwrap();
-            let mut socket = acceptor.accept(socket).await.unwrap();
-            let mut incomplete = Vec::new();
-            let _ = socket.read_to_end(&mut incomplete).await;
+            for _ in 0..2 {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut socket = acceptor.accept(socket).await.unwrap();
+                let mut incomplete = Vec::new();
+                let _ = socket.read_to_end(&mut incomplete).await;
+            }
         });
         let accounts = using(Arc::new(TestVault::default()));
         let signed_user = "a".repeat(26);
@@ -326,16 +405,38 @@ mod tests {
         );
         assert_eq!(
             connection
-                .upload_team_icon(&team_id, 4096, known, &cancel)
+                .upload_team_icon(&team_id, 4096, known.clone(), &cancel)
                 .await,
             TeamIconWrite::TooLarge,
         );
+        for expected in [
+            TeamIconWrite::UnsupportedImage,
+            TeamIconWrite::UnsupportedImage,
+            TeamIconWrite::Unconfirmed,
+        ] {
+            assert_eq!(
+                connection
+                    .upload_team_icon(&team_id, 4096, known.clone(), &cancel)
+                    .await,
+                expected,
+            );
+        }
+        let unknown = choose(None).await.unwrap();
         assert_eq!(
             connection
-                .upload_team_icon(&team_id, size - 1, choose(None).await.unwrap(), &cancel)
+                .upload_team_icon(&team_id, 4096, unknown.clone(), &cancel)
                 .await,
-            TeamIconWrite::TooLarge,
+            TeamIconWrite::Applied,
         );
+        for limit in [size - 1, size] {
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                connection.upload_team_icon(&team_id, limit, unknown.clone(), &cancel),
+            )
+            .await
+            .unwrap();
+            assert_eq!(result, TeamIconWrite::TooLarge);
+        }
         tokio::time::timeout(std::time::Duration::from_secs(3), fixture)
             .await
             .unwrap()

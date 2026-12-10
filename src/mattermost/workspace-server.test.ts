@@ -251,8 +251,10 @@ test("publishes a zero limit, distinguishes disabled uploads and isolates invali
     "9223372036854775808",
   ]) {
     settings = { ...settings, MaxFileSize: bad };
-    const policy = await loadWorkspaceServerPolicy(config);
+    const { server: policy, teamIconMaxBytes } =
+      await loadWorkspaceConfiguration(config);
     expect(policy.fileUpload).toBeUndefined();
+    expect(teamIconMaxBytes).toBeUndefined();
     expect(policy.collapsedThreads).toBe("always_on");
     expect(policy.search?.files).toBe(false);
   }
