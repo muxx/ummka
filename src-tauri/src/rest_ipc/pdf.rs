@@ -56,6 +56,21 @@ impl Drop for OpenDocument {
     }
 }
 
+async fn release_native(native: Arc<Mutex<Option<Document>>>) -> Result<(), PdfError> {
+    let release = move || {
+        native.lock().unwrap().take();
+    };
+    // Linux drops a socket and signals the async child supervisor. XPC and
+    // Binder close synchronously and may wait for a native decoder.
+    #[cfg(target_os = "linux")]
+    release();
+    #[cfg(not(target_os = "linux"))]
+    tauri::async_runtime::spawn_blocking(release)
+        .await
+        .map_err(|_| PdfError::Closed)?;
+    Ok(())
+}
+
 impl OpenDocument {
     fn new(document: Document, pages: i32, lifetime: CancellationToken) -> Self {
         #[cfg(target_os = "linux")]
@@ -71,10 +86,7 @@ impl OpenDocument {
             }
             #[cfg(not(target_os = "linux"))]
             end.cancelled().await;
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                retained.lock().unwrap().take();
-            })
-            .await;
+            let _ = release_native(retained).await;
         });
         Self {
             pages,
@@ -314,11 +326,7 @@ pub(crate) async fn close_cached_pdf<R: Runtime>(
         doc
     };
     doc.lifetime.cancel();
-    tauri::async_runtime::spawn_blocking(move || {
-        doc.native.lock().unwrap().take();
-    })
-    .await
-    .map_err(|_| PdfError::Closed)
+    release_native(doc.native.clone()).await
 }
 
 #[cfg(all(test, target_os = "macos"))]

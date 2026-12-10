@@ -61,6 +61,35 @@ fn installed_draft_revocation_interrupts_final_history_check() {
     check_open_cancellation(Scenario::SelectedAfterReply);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "uses the installed reader and an isolated Tauri runtime"]
+fn installed_close_reaps_while_blocking_io_is_busy() {
+    // Tauri's process-wide runtime can only be installed once.
+    const PRIVATE: &str = "UMMKA_PDF_SINGLE_BLOCKING_SLOT_TEST";
+    if std::env::var_os(PRIVATE).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "rest_ipc::pdf::lifecycle_tests::installed_close_reaps_while_blocking_io_is_busy",
+                "--exact",
+                "--ignored",
+            ])
+            .env(PRIVATE, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    tauri::async_runtime::set(runtime.handle().clone());
+    check_open_cancellation(Scenario::BusyClose);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scenario {
     History,
@@ -70,6 +99,8 @@ enum Scenario {
     Selected,
     #[cfg(target_os = "linux")]
     SelectedAfterReply,
+    #[cfg(target_os = "linux")]
+    BusyClose,
 }
 
 fn check_open_cancellation(scenario: Scenario) {
@@ -122,6 +153,53 @@ fn check_open_cancellation(scenario: Scenario) {
                 view.path().resource_dir().unwrap(),
                 std::path::Path::new("/usr/lib/Ummka")
             );
+            if scenario == Scenario::BusyClose {
+                let mut documents = Vec::new();
+                for _ in 0..2 {
+                    let result =
+                        open_cached_pdf(view.clone(), rid, id.clone(), None, Some(operation))
+                            .await
+                            .unwrap();
+                    let resource = session(view, rid)
+                        .unwrap()
+                        .open_resources()
+                        .unwrap()
+                        .get::<OpenDocument>(result.document)
+                        .unwrap();
+                    let exited = resource
+                        .native
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .unwrap()
+                        .exited
+                        .clone();
+                    documents.push((result.document, resource.lifetime.clone(), exited));
+                }
+                let (started, occupied) = tokio::sync::oneshot::channel();
+                let (release, gate) = std::sync::mpsc::channel();
+                let slot = tauri::async_runtime::spawn_blocking(move || {
+                    started.send(()).unwrap();
+                    let _ = gate.recv_timeout(Duration::from_secs(8));
+                });
+                occupied.await.unwrap();
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    documents[1].1.cancel();
+                    close_cached_pdf(view.clone(), rid, documents[0].0)
+                        .await
+                        .unwrap();
+                    for (_, _, exited) in &documents {
+                        exited.cancelled().await;
+                    }
+                })
+                .await
+                .expect("both readers must be reaped before releasing the blocking slot");
+                release.send(()).unwrap();
+                slot.await.unwrap();
+                close();
+                assert!(!account.is_cancelled());
+                return;
+            }
             if matches!(scenario, Scenario::Selected | Scenario::SelectedAfterReply) {
                 use crate::{
                     device_document::SelectedDocument,
