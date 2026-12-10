@@ -29,6 +29,7 @@ pub(crate) fn image_pixels(
         Some(0) => bytes,
         Some(1) => Err(PdfError::Invalid),
         Some(2) => Err(PdfError::RasterBounds),
+        Some(4) => Err(PdfError::Unsupported),
         _ => Err(PdfError::Storage),
     }
 }
@@ -123,6 +124,18 @@ mod tests {
             rgba(fixture!("padded-gray.png"), 1, 1, [1, 1]),
             [188, 188, 188, 128]
         );
+        assert_eq!(rgba(fixture!("p3-cicp.png"), 1, 1, [1, 1]), p3);
+        // Unsupported HDR without another understood description must not look like sRGB.
+        let mut hdr = Vec::new();
+        {
+            let mut writer = png::Encoder::new(&mut hdr, 1, 1).write_header().unwrap();
+            writer
+                .write_chunk(png::chunk::ChunkType(*b"cICP"), &[9, 16, 0, 1])
+                .unwrap();
+            writer.write_image_data(&[128]).unwrap();
+            writer.finish().unwrap();
+        }
+        assert_eq!(decode(&hdr, 1, 1), Err(PdfError::Unsupported));
         let jpeg_p3 = rgba(fixture!("p3.jpg"), 1, 1, [1, 1]);
         for (a, b) in jpeg_p3.iter().zip([215, 93, 52]) {
             assert!(a.abs_diff(b) <= 3);

@@ -18,30 +18,24 @@ static void image_warning(png_structp png, png_const_charp message) {
     png_failure(png, message);
 }
 
-// A PNG can describe its source color space with an ICC profile, an sRGB tag,
-// or a transfer function and primaries. Untagged server images use sRGB.
-static cmsHPROFILE png_profile(png_structp png, png_infop info, int gray) {
-    png_charp name;
-    int compression;
-    png_bytep bytes;
-    png_uint_32 size;
-    if (png_get_iCCP(png, info, &name, &compression, &bytes, &size)) {
-        cmsHPROFILE profile = cmsOpenProfileFromMem(bytes, size);
-        if (!profile) _exit(INVALID);
-        return profile;
+// Ubuntu 24.04's libpng exposes cICP through its ordinary unknown-chunk API.
+static const unsigned char *cicp_tag(png_structp png, png_infop info) {
+    png_unknown_chunkp chunks;
+    int count = png_get_unknown_chunks(png, info, &chunks);
+    const unsigned char *tag = NULL;
+    for (int i = 0; i < count; i++) {
+        if (memcmp(chunks[i].name, "cICP", 4) != 0) continue;
+        if (tag || chunks[i].size != 4 || chunks[i].location != PNG_HAVE_IHDR)
+            _exit(INVALID);
+        tag = chunks[i].data;
+        if (tag[2] != 0 || tag[3] > 1) _exit(INVALID);
     }
-    if (png_get_valid(png, info, PNG_INFO_sRGB)) return NULL;
-    double gamma;
-    cmsCIExyY white = {0.3127, 0.3290, 1};
-    cmsCIExyYTRIPLE primaries = {{0.64, 0.33, 1}, {0.30, 0.60, 1}, {0.15, 0.06, 1}};
-    int has_gamma = png_get_gAMA(png, info, &gamma) != 0;
-    int has_primaries = png_get_cHRM(png, info, &white.x, &white.y,
-                                     &primaries.Red.x, &primaries.Red.y,
-                                     &primaries.Green.x, &primaries.Green.y,
-                                     &primaries.Blue.x, &primaries.Blue.y) != 0;
-    if (!has_gamma && !has_primaries) return NULL;
+    return tag;
+}
+
+static cmsHPROFILE make_profile(int gray, cmsCIExyY white, cmsCIExyYTRIPLE primaries, double gamma) {
     cmsToneCurve *curve;
-    if (has_gamma) {
+    if (gamma != 0.0) {
         if (gamma <= 0) _exit(INVALID);
         curve = cmsBuildGamma(NULL, 1.0 / gamma);
     } else {
@@ -59,6 +53,42 @@ static cmsHPROFILE png_profile(png_structp png, png_infop info, int gray) {
     return profile;
 }
 
+// Select the highest-priority color description the worker can interpret.
+static cmsHPROFILE png_profile(png_structp png, png_infop info, int gray) {
+    cmsCIExyY white = {0.3127, 0.3290, 1};
+    cmsCIExyYTRIPLE primaries = {{0.64, 0.33, 1}, {0.30, 0.60, 1}, {0.15, 0.06, 1}};
+    const unsigned char *tag = cicp_tag(png, info);
+    if (tag && tag[3] == 1 && (tag[1] == 13 || tag[1] == 8) &&
+        (tag[0] == 1 || tag[0] == 12)) {
+        // Full-range BT.709 or Display P3 primaries, with an sRGB or linear curve.
+        if (tag[0] == 1 && tag[1] == 13) return NULL;
+        if (tag[0] == 12)
+            primaries = (cmsCIExyYTRIPLE){{0.68, 0.32, 1}, {0.265, 0.69, 1}, {0.15, 0.06, 1}};
+        return make_profile(gray, white, primaries, tag[1] == 8 ? 1.0 : 0.0);
+    }
+    png_charp name;
+    int compression;
+    png_bytep bytes;
+    png_uint_32 size;
+    if (png_get_iCCP(png, info, &name, &compression, &bytes, &size)) {
+        cmsHPROFILE profile = cmsOpenProfileFromMem(bytes, size);
+        if (!profile) _exit(INVALID);
+        return profile;
+    }
+    if (png_get_valid(png, info, PNG_INFO_sRGB)) return NULL;
+    double gamma = 0.0;
+    int has_gamma = png_get_gAMA(png, info, &gamma) != 0;
+    int has_primaries = png_get_cHRM(png, info, &white.x, &white.y,
+                                     &primaries.Red.x, &primaries.Red.y,
+                                     &primaries.Green.x, &primaries.Green.y,
+                                     &primaries.Blue.x, &primaries.Blue.y) != 0;
+    if (!has_gamma && !has_primaries) {
+        if (tag) _exit(UNSUPPORTED);
+        return NULL;
+    }
+    return make_profile(gray, white, primaries, has_gamma ? gamma : 0.0);
+}
+
 Image read_png(void) {
     png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, png_failure, image_warning);
     if (!png) _exit(STORAGE);
@@ -68,6 +98,7 @@ Image read_png(void) {
     png_set_benign_errors(png, 1);
     png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
     png_set_user_limits(png, PNG_UINT_31_MAX, PNG_UINT_31_MAX);
+    png_set_keep_unknown_chunks(png, PNG_HANDLE_CHUNK_ALWAYS, (png_const_bytep)"cICP", 1);
     png_read_info(png, info);
     unsigned width = png_get_image_width(png, info), height = png_get_image_height(png, info);
     check_dimensions(width, height);
@@ -107,6 +138,7 @@ Image read_png(void) {
             png_read_row(png, pixels + (size_t)y * stride, NULL);
     // Supplying the info struct also validates chunk types and ordering after IDAT.
     png_read_end(png, info);
+    (void)cicp_tag(png, info); // Reject duplicate or late color descriptions.
     require_eof();
     if (transform) {
         unsigned char *converted = allocate(output_stride);

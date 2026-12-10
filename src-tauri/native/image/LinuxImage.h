@@ -7,7 +7,7 @@
 #include <lcms2.h>
 
 // One request per process. No bytes are published before the decoder validates the end.
-enum { INVALID = 1, BOUNDS = 2, STORAGE = 3 };
+enum { INVALID = 1, BOUNDS = 2, STORAGE = 3, UNSUPPORTED = 4 };
 enum { INPUT_PIXELS = 33177600, OUTPUT_PIXELS = 1048576 };
 
 typedef struct {
