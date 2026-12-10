@@ -192,8 +192,9 @@ impl RestConnection {
                 }
                 let completed = match consumed.try_recv() {
                     Ok(Err(SourceError::TooLarge)) => return Ok(TeamIconWrite::TooLarge),
+                    Ok(Err(_)) => return Ok(TeamIconWrite::Unavailable),
                     Ok(Ok(())) => true,
-                    _ => false,
+                    Err(_) => false,
                 };
                 let Ok(mut response) = response else {
                     return Ok(TeamIconWrite::Unconfirmed);
@@ -379,11 +380,27 @@ mod tests {
                     .unwrap();
                 socket.write_all(receipt).await.unwrap();
             }
-            for _ in 0..2 {
+            for known_length in [false, false, true] {
                 let (socket, _) = listener.accept().await.unwrap();
                 let mut socket = acceptor.accept(socket).await.unwrap();
                 let mut incomplete = Vec::new();
                 let _ = socket.read_to_end(&mut incomplete).await;
+                if known_length {
+                    let end_of_headers = incomplete
+                        .windows(4)
+                        .position(|bytes| bytes == b"\r\n\r\n")
+                        .unwrap();
+                    let headers = String::from_utf8_lossy(&incomplete[..end_of_headers]);
+                    let declared = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(": ")?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.parse::<usize>().unwrap())
+                        })
+                        .unwrap();
+                    assert!(incomplete.len() - end_of_headers - 4 < declared);
+                }
             }
         });
         let accounts = using(Arc::new(TestVault::default()));
@@ -479,6 +496,13 @@ mod tests {
             .unwrap();
             assert_eq!(result, TeamIconWrite::TooLarge);
         }
+        let prematurely_ended = choose(Some(size + 10)).await.unwrap();
+        assert_eq!(
+            connection
+                .upload_team_icon(&team_id, 4096, prematurely_ended, &cancel)
+                .await,
+            TeamIconWrite::Unavailable,
+        );
         tokio::time::timeout(std::time::Duration::from_secs(3), fixture)
             .await
             .unwrap()
