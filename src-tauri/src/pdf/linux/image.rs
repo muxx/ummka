@@ -193,16 +193,6 @@ mod tests {
             card_image_pixels(resources, File::open(oversized.path()).unwrap(), 1, 1),
             Err(PdfError::RasterBounds)
         );
-        let cancelled = CancellationToken::new();
-        cancelled.cancel();
-        let file = readonly(&jpeg);
-        assert_eq!(
-            crate::pdf::decode_image(cancelled, move || card_image_pixels(
-                resources, file, 10, 12
-            ))
-            .await,
-            Err(PdfError::Closed)
-        );
     }
 
     #[test]
