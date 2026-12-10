@@ -2,7 +2,7 @@ function snapshotPatchTeamRequest(value) {
     if (value === null || typeof value !== 'object' || Array.isArray(value))
         return null;
     const fields = { 'displayName': 'string', 'description': 'string', 'allowOpenInvite': 'boolean', 'allowedDomains': 'string', };
-    if (Object.keys(value).some(field => !Object.hasOwn(fields, field)))
+    if (Object.keys(value).some(field => !Object.prototype.hasOwnProperty.call(fields, field)))
         return null;
     const record = value;
     const snapshot = { 'displayName': record['displayName'], 'description': record['description'], 'allowOpenInvite': record['allowOpenInvite'], 'allowedDomains': record['allowedDomains'], };

@@ -21,6 +21,7 @@ export async function checkTeamInviteLink(
   adminToken: string,
   version: string,
 ) {
+  const teams = new TeamsApi(admin);
   const memberTeams = new TeamsApi(member);
   const headers = {
     Authorization: `Bearer ${adminToken}`,
@@ -32,7 +33,7 @@ export async function checkTeamInviteLink(
   const team = (await raw.json()) as { id: string; invite_id?: string };
   assert.equal(team.id, teamId);
   assert.ok(team.invite_id, "The administrator has no team invite code");
-  const signed = await new TeamsApi(admin).getTeam({ teamId });
+  const signed = await teams.getTeam({ teamId });
   assert.equal(signed.id, teamId);
   assert.ok(
     signed.inviteId === team.invite_id,
@@ -105,6 +106,10 @@ export async function checkTeamInviteLink(
         `A member with only ${grant} could regenerate the invite code`,
       );
     }
+    await teams.patchTeam({
+      teamId,
+      patchTeamRequest: { allowedDomains: "example.test" },
+    });
     await setPermissions([...ordinary, "manage_team"]);
     for (const patchTeamRequest of [
       { allowOpenInvite: false },
@@ -118,6 +123,7 @@ export async function checkTeamInviteLink(
     }
     await setPermissions([...ordinary, "manage_team", "invite_user"]);
     const before = await memberTeams.getTeam({ teamId });
+    assert.equal(before.allowedDomains, "example.test");
     assert.ok(
       before.inviteId === team.invite_id,
       "A refused write changed the invite code",
@@ -129,6 +135,10 @@ export async function checkTeamInviteLink(
     assert.equal(savedAccess.id, teamId);
     assert.equal(savedAccess.allowOpenInvite, false);
     assert.equal(savedAccess.allowedDomains ?? "", "");
+    assert.equal(
+      (await memberTeams.getTeam({ teamId })).allowedDomains ?? "",
+      "",
+    );
     assert.ok(
       savedAccess.inviteId && savedAccess.inviteId !== before.inviteId,
       "Saving both fields with the required permissions did not rotate the code",
@@ -149,7 +159,6 @@ export async function checkTeamInviteLink(
     await setPermissions(permissions);
   }
 
-  const teams = new TeamsApi(admin);
   const current = await teams.getTeam({ teamId });
   assert.equal(current.allowOpenInvite, false);
   async function patchAccess(fields: PatchTeamRequest) {

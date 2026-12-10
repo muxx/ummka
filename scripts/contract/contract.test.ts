@@ -3062,6 +3062,18 @@ test("generated team profile writes require a field before sending", async () =>
     { display_name: "New name", description: "" },
     { allow_open_invite: false },
   ]);
+  const hasOwn = Object.getOwnPropertyDescriptor(Object, "hasOwn");
+  assert.ok(hasOwn);
+  try {
+    Reflect.deleteProperty(Object, "hasOwn");
+    await teams.patchTeam({
+      teamId: "team",
+      patchTeamRequest: { displayName: "Older WebView" },
+    });
+  } finally {
+    Object.defineProperty(Object, "hasOwn", hasOwn);
+  }
+  assert.deepEqual(bodies.at(-1), { display_name: "Older WebView" });
 });
 
 test("generated team profile writes send the values read for validation", async () => {

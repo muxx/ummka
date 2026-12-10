@@ -34,7 +34,7 @@
 +function snapshot{{classname}}(value: unknown): {{classname}} | null {
 +    if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
 +    const fields: Record<string, string> = { {{#vars}}'{{name}}': '{{#isString}}string{{/isString}}{{#isBoolean}}boolean{{/isBoolean}}', {{/vars}} };
-+    if (Object.keys(value).some(field => !Object.hasOwn(fields, field))) return null;
++    if (Object.keys(value).some(field => !Object.prototype.hasOwnProperty.call(fields, field))) return null;
 +    const record = value as Record<string, unknown>;
 +    const snapshot = { {{#vars}}'{{name}}': record['{{name}}'], {{/vars}} };
 +    const values = Object.entries(snapshot);
