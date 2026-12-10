@@ -585,12 +585,14 @@ export function TeamProfileDialog({
               onWorking={setAccessWorking}
               observedInvitation={() => invitation.current}
               linkChanged={(previous) => {
-                if (previous && inviteRotation)
-                  invalidateTeamInvitation(
-                    inviteRotation.invalidatedLinks,
-                    teamId,
-                    previous,
-                  );
+                if (inviteRotation) {
+                  for (const link of previous)
+                    invalidateTeamInvitation(
+                      inviteRotation.invalidatedLinks,
+                      teamId,
+                      link,
+                    );
+                }
                 setLinkRevision((revision) => revision + 1);
               }}
               sessionIssue={sessionIssue}

@@ -9,7 +9,7 @@ export type TeamInviteVerification = { previous: string };
 export type TeamAccessVerification = {
   original: TeamAccessDraft;
   draft: TeamAccessDraft;
-  previousInvitation?: string;
+  previousInvitations: readonly string[];
 };
 export type TeamSettingsVerifications = {
   icons: Map<string, TeamIconVerification>;

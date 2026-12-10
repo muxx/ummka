@@ -61,7 +61,7 @@ export function TeamAccessSettings({
   scrollArea: RefObject<HTMLDivElement | null>;
   onWorking: (working: boolean) => void;
   observedInvitation: () => string | undefined;
-  linkChanged: (previous?: string) => void;
+  linkChanged: (previous: readonly string[]) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const text = teamAccessSettingsCopy[language];
@@ -70,6 +70,7 @@ export function TeamAccessSettings({
   const primary = useRef<HTMLButtonElement>(null);
   const domainInput = useRef<HTMLInputElement>(null);
   const domainHint = useRef<HTMLElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
   const [editor, setEditor] = useState<Editor>();
   const [pending, setPending] = useState(() => verifications.get(teamId));
   const [working, setWorking] = useState<"reading" | "saving">();
@@ -159,7 +160,7 @@ export function TeamAccessSettings({
           setMessage(text.checkAgain);
           return;
         }
-        if (!current.allowOpenInvite) linkChanged(pending.previousInvitation);
+        if (!current.allowOpenInvite) linkChanged(pending.previousInvitations);
       }
       const { original, draft } = pending;
       const changedOpen = original.allowOpenInvite !== draft.allowOpenInvite;
@@ -198,11 +199,22 @@ export function TeamAccessSettings({
   }, []);
   useLayoutEffect(() => {
     const body = scrollArea.current;
+    if (working || !body) return;
     const field = domainInput.current;
     const hint = domainHint.current;
-    if (domainIssue && !working && body && field && hint)
+    const action = primary.current;
+    const feedback = status.current;
+    if (domainIssue && field && hint) {
       revealInForm(body, hint, field);
-  }, [domainIssue, scrollArea, working]);
+    } else if (
+      message &&
+      action === body.ownerDocument.activeElement &&
+      action &&
+      feedback
+    ) {
+      revealInForm(body, action, feedback);
+    }
+  }, [domainIssue, message, scrollArea, working]);
 
   function activate() {
     if (disabled) return;
@@ -221,7 +233,11 @@ export function TeamAccessSettings({
       const verification: TeamAccessVerification = {
         original: editor.original,
         draft,
-        previousInvitation: closesMembership ? observedInvitation() : undefined,
+        previousInvitations: closesMembership
+          ? [editor.original.invitationUrl, observedInvitation()].filter(
+              (link) => link !== undefined,
+            )
+          : [],
       };
       verifications.set(teamId, verification);
       const result = await account.patchTeamAccess(
@@ -244,8 +260,15 @@ export function TeamAccessSettings({
         setPending(verification);
         setMessage(text.unknown);
       } else {
-        if (closesMembership) linkChanged(verification.previousInvitation);
-        setEditor({ original: { ...editor.original, ...draft }, draft });
+        if (closesMembership) linkChanged(verification.previousInvitations);
+        const invitationUrl =
+          result.kind === "applied"
+            ? result.invitationUrl
+            : editor.original.invitationUrl;
+        setEditor({
+          original: { ...editor.original, ...draft, invitationUrl },
+          draft,
+        });
         setMessage(text.saved);
       }
     });
@@ -330,7 +353,7 @@ export function TeamAccessSettings({
             </label>
           </>
         ))}
-      <p className="team-access-settings__status" role="status">
+      <p ref={status} className="team-access-settings__status" role="status">
         {unavailable
           ? text.denied
           : !online

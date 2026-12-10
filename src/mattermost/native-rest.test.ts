@@ -6538,6 +6538,8 @@ test("the signed account writes only changed access fields, including an explici
     "u".repeat(26),
   );
   const original = { allowOpenInvite: false, allowedDomains: "example.test" };
+  const inviteId = "i".repeat(26);
+  const invitationUrl = `https://chat.example.test/install/signup_user_complete/?id=${inviteId}`;
   const rawTeam = {
     id: teamId,
     delete_at: 0,
@@ -6549,9 +6551,12 @@ test("the signed account writes only changed access fields, including an explici
     new JSONApiResponse(Response.json(raw), TeamFromJSON);
   const read = vi
     .spyOn(TeamsApi.prototype, "getTeamRaw")
-    .mockResolvedValueOnce(reply(rawTeam))
+    .mockResolvedValueOnce(reply({ ...rawTeam, invite_id: inviteId }))
     .mockResolvedValueOnce(reply({ ...rawTeam, policy_enforced: true }))
     .mockResolvedValueOnce(reply({ ...rawTeam, group_constrained: null }))
+    .mockResolvedValueOnce(
+      reply({ ...rawTeam, group_constrained: false, invite_id: inviteId }),
+    )
     .mockResolvedValueOnce(reply({ ...rawTeam, allowed_domains: null }))
     .mockResolvedValueOnce(reply({ ...rawTeam, allowed_domains: undefined }))
     .mockResolvedValueOnce(reply({ ...rawTeam, policy_enforced: null }));
@@ -6571,6 +6576,12 @@ test("the signed account writes only changed access fields, including an explici
       ...original,
       groupConstrained: false,
       policyEnforced: false,
+    });
+    await expect(account.readTeamAccess(teamId)).resolves.toEqual({
+      ...original,
+      groupConstrained: false,
+      policyEnforced: false,
+      invitationUrl,
     });
     for (let attempt = 0; attempt < 3; attempt++) {
       await expect(account.readTeamAccess(teamId)).rejects.toThrow(TypeError);
@@ -6596,11 +6607,13 @@ test("the signed account writes only changed access fields, including an explici
       ...rawTeam,
       allow_open_invite: false,
       allowed_domains: "",
+      group_constrained: false,
+      invite_id: inviteId,
     };
     write.mockResolvedValueOnce(reply(receipt));
     await expect(
       account.patchTeamAccess(teamId, open, cleared),
-    ).resolves.toEqual({ kind: "applied" });
+    ).resolves.toEqual({ kind: "applied", invitationUrl });
     expect(write.mock.calls.map(([request]) => request)).toEqual([
       { teamId, patchTeamRequest: { allowedDomains: "" } },
       { teamId, patchTeamRequest: { allowOpenInvite: true } },
@@ -6670,7 +6683,7 @@ test("the signed account writes only changed access fields, including an explici
     ).resolves.toEqual({
       kind: "unconfirmed",
     });
-    expect(read).toHaveBeenCalledTimes(6);
+    expect(read).toHaveBeenCalledTimes(7);
     for (const [request, options] of read.mock.calls) {
       expect(request).toEqual({ teamId });
       expect(options).toEqual({ signal: expect.any(AbortSignal) });
