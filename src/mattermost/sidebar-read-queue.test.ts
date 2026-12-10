@@ -30,7 +30,7 @@ test("the history observer cannot supersede a workspace sidebar read through ano
   const started = new Promise<void>((resolve) => {
     entered = resolve;
   });
-  const screen = workspace.passive(visible.signal, async () => {
+  const screen = workspace.action(visible.signal, async () => {
     calls.push("workspace begin");
     entered();
     await held;

@@ -899,7 +899,7 @@ export function ChannelsWorkspace({
   }, [workingDrafts]);
   const refresh = useCallback(
     (owner: AbortSignal) =>
-      orderSidebarRead.passive(owner, async (signal) => {
+      orderSidebarRead.action(owner, async (signal) => {
         signal.throwIfAborted();
         const attempt = beginSidebarRead();
         const stored = await connection.refreshTeamSidebar(team.id, signal);
