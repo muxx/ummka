@@ -3926,6 +3926,7 @@ export function webviewServers(
           writes: 0,
         };
       } else {
+        assert(visits.includes("live-account-language-read"));
         assert.equal(liveVisibility.accountLanguage?.locale, "en");
         assert.equal(liveVisibility.accountLanguage?.writes, 3);
         delete liveVisibility.accountLanguage;

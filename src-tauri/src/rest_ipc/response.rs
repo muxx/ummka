@@ -257,6 +257,13 @@ mod tests {
                 403,
                 "api.context.permissions.app_error",
             ),
+            (
+                reqwest::Method::POST,
+                format!("{base}/api/v4/teams/{team}/regenerate_invite_id"),
+                None,
+                403,
+                "api.context.permissions.app_error",
+            ),
         ] {
             let mut request = reqwest::Request::new(method, reqwest::Url::parse(&url).unwrap());
             if let Some(json) = json {

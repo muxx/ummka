@@ -20,6 +20,7 @@ import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
 import {
   checkAccountNotifications,
+  checkBrowserAccountLanguage,
   checkCustomStatusEditor,
   checkEmoticonDisplay,
   checkOwnProfileEditor,
@@ -1137,6 +1138,9 @@ export async function checkDesktopBack(port: string, server: string) {
     fireEvent.input(channel, {
       target: { value: "Unsent desktop channel draft" },
     }),
+  );
+  await fixtureStep("browser-account-display-language", () =>
+    checkBrowserAccountLanguage(host, channel, port),
   );
   await fixtureStep("channel-favorite", () =>
     checkChannelFavorite(host, channel, false),

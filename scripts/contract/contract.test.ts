@@ -130,6 +130,7 @@ import {
   correctTeamIconVersion,
   correctTeamIconWrite,
 } from "./team-icon-correction.ts";
+import { correctTeamInviteRotation } from "./team-invite-rotation-correction.ts";
 import {
   correctTeamMemberAddition,
   correctTeamMemberBatch,
@@ -1660,6 +1661,8 @@ test("retains the catalog operations, security and transitive models", () => {
       );
     if (source.operationId === "PatchTeam")
       expected = correctTeamProfile(source, read("teams-12.1.0.yaml"));
+    if (source.operationId === "RegenerateTeamInviteId")
+      expected = correctTeamInviteRotation(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "AddTeamMember")
       expected = correctTeamMemberRequest(source, read("teams-12.1.0.yaml"));
     if (source.operationId === "InviteUsersToTeam")
@@ -3362,6 +3365,52 @@ test("generated posts preserve true, explicit false and omission independently o
   }
 });
 
+test("regenerates the invite code with an exact bodyless signed team request", async () => {
+  const path = "/api/v4/teams/{team_id}/regenerate_invite_id";
+  const teamId = "t".repeat(26);
+  const received: Request[] = [];
+  const basePath = "https://fixture.invalid/mattermost/install";
+  const operation = at(contract, ["paths", path, "post"]);
+  const description = at(operation, ["description"]);
+  assert.ok(typeof description === "string");
+  assert.match(description, /`manage_team` and `invite_user`/u);
+  for (const source of ["teams.yaml", "teams-12.1.0.yaml"]) {
+    const upstream = at(read(source), [path, "post"]);
+    assert.deepEqual(
+      at(operation, ["parameters"]),
+      at(upstream, ["parameters"]),
+    );
+    assert.deepEqual(
+      at(operation, ["responses", "200"]),
+      at(upstream, ["responses", "200"]),
+    );
+  }
+  const client = new TeamsApi(
+    new Configuration({
+      basePath,
+      accessToken: "invite-fixture",
+      fetchApi: async (url: string, init: RequestInit) => {
+        received.push(new Request(url, init));
+        return Response.json({ id: teamId, invite_id: "i".repeat(26) });
+      },
+    }),
+  );
+  const team = await client.regenerateTeamInviteId({ teamId });
+  assert.equal(team.id, teamId);
+  assert.equal(team.inviteId, "i".repeat(26));
+  assert.equal(received.length, 1);
+  assert.equal(received[0].method, "POST");
+  assert.equal(
+    received[0].url,
+    `${basePath}${path.replace("{team_id}", teamId)}`,
+  );
+  assert.equal(
+    received[0].headers.get("Authorization"),
+    "Bearer invite-fixture",
+  );
+  assert.equal(received[0].body, null);
+});
+
 test("pins both source versions before correcting team icon metadata and binary content", () => {
   const path = "/api/v4/teams/{team_id}/image";
   const source = object(at(read("teams.yaml"), [path, "get"]), path);
@@ -4820,6 +4869,11 @@ test("scopes special error handling to team settings, invitations, membership, o
     marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
     [
       ["PUT", "/api/v4/teams/{team_id}/patch", "confirmMutationRefusal"],
+      [
+        "POST",
+        "/api/v4/teams/{team_id}/regenerate_invite_id",
+        "confirmMutationRefusal",
+      ],
       ["DELETE", "/api/v4/teams/{team_id}/image", "confirmMutationRefusal"],
       [
         "POST",
