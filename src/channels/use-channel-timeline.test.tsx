@@ -1874,7 +1874,7 @@ test.each(["committed", "offline"] as const)(
       q.kind === "latest" || (q.kind === "unread" && confirmed) ? saved : null,
     );
     native.refreshChannelHistory.mockResolvedValue({ kind: "superseded" });
-    const visit = { userId: "me", lastViewedAt: 100 };
+    const visit = { userId: "me", lastViewedAt: 100, lastPostAt: 50 };
     const view = open(native, { visit, online: true });
     await waitFor(() => expect(view.result.current.status).toBe("superseded"));
     view.result.current.viewport.current = viewport([]);
@@ -1909,6 +1909,28 @@ test.each([50, 180])(
     await waitFor(() => expect(view.result.current.page).toEqual(saved));
   },
 );
+
+test("an unchanged saved head cannot answer newer sidebar activity after supersession", async () => {
+  const native = account();
+  const saved = end({ ...old, createAt: 50 });
+  native.readChannelWindow.mockResolvedValue(saved);
+  const retry = deferred<{ kind: "applied" }>();
+  native.refreshChannelHistory
+    .mockResolvedValueOnce({ kind: "superseded" })
+    .mockImplementation(() => retry.promise);
+  const visit = { userId: "me", lastViewedAt: 100, lastPostAt: 180 };
+  const view = open(native, { visit, online: true });
+  await waitFor(() => expect(view.result.current.status).toBe("superseded"));
+  expect(view.result.current.page).toBeNull();
+  view.result.current.viewport.current = viewport([]);
+  act(() => native.notify(channelId));
+  await waitFor(() =>
+    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2),
+  );
+  expect(view.result.current.page).toBeNull();
+  await act(async () => retry.resolve({ kind: "applied" }));
+  await waitFor(() => expect(view.result.current.page).toEqual(saved));
+});
 
 function visitedWindows(
   combined: LocalChannelWindow,
