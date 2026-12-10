@@ -8,6 +8,8 @@ npm ci
 
 Run `make check-js` for Biome, Knip, and the platform-independent UI and REST tests. GitHub Actions runs this target on Ubuntu in parallel with the native jobs.
 
+The Linux reader check uses a C compiler and downloads the pinned GitHub CLI verifier and PDFium archive into `.check-tools/pdfium`. After the first run, `sh scripts/check-linux-pdf-source.sh` verifies the same archives and opens the fixtures offline. No GitHub login is required.
+
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 
 ```sh
@@ -16,8 +18,6 @@ make check-linux
 ```
 
 Saving a file uses a GTK dialog on Linux, including on KDE. CI exercises the dialog on isolated X11 and Wayland displays. Session restoration uses the desktop Secret Service. CI checks it against a disposable keyring on a private D-Bus. A separate XDG data profile has separate sessions and cached originals.
-
-The Linux reader check uses a C compiler and downloads the pinned GitHub CLI verifier and PDFium archive into `.check-tools/pdfium`. After the first run, `sh scripts/check-linux-pdf-source.sh` verifies the same archives and opens the fixtures offline. No GitHub login is required.
 
 **Linux preview package.** On Debian or Ubuntu, run `make package-linux-preview` after installing the Linux build dependencies above. The Linux targets use the Rust host triple for both Cargo and Tauri. The package under `artifacts/` contains the checked development binary, embedded web assets and a desktop launcher. For a disposable desktop or CI, `make package-linux-preview-with-links` also registers `ummka://` in the packaged launcher. The ordinary developer package leaves system URL handlers alone. CI installs the package with links on Ubuntu 24.04 amd64 and opens it through the launcher before uploading the artifact for seven days. Password sign-in requires a running, unlocked desktop Secret Service. The preview recommends GNOME Keyring. If your desktop already provides Secret Service, use its existing wallet. On a minimal Debian or Ubuntu installation without a provider, install `gnome-keyring` and unlock the login keyring in your desktop session. The .deb depends on the system CA certificates for HTTPS and the GTK SVG loader for its artwork.
 
