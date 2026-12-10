@@ -115,6 +115,7 @@ function preparedUnreadLanding(
   if (firstChannelUnread(page, boundary)) return true;
   // A verified range can contain only our own posts after the visit.
   return (
+    page.newer.kind === "end" &&
     boundary.lastPostAt != null &&
     (page.posts[0]?.createAt ?? 0) >= boundary.lastPostAt
   );
@@ -1064,13 +1065,41 @@ export function createTimelineReader(
             );
             return latest.page;
           },
-          refresh: (signal) =>
-            account.refreshChannelHistory(
-              boundary
-                ? { ...scope, kind: "unread", ...size }
-                : { ...scope, kind: "latest", perPage: channelPageSize },
+          refresh: async (signal) => {
+            if (!boundary)
+              return account.refreshChannelHistory(
+                { ...scope, kind: "latest", perPage: channelPageSize },
+                signal,
+              );
+            let result = await account.refreshChannelHistory(
+              { ...scope, kind: "unread", ...size },
               signal,
-            ),
+            );
+            let lastTime = -1;
+            while (
+              !state.page &&
+              result.kind === "applied" &&
+              result.continueAfter
+            ) {
+              signal.throwIfAborted();
+              const entry = await account.readChannelWindow({
+                ...scope,
+                kind: "unread",
+                ...size,
+                lastViewedAt: boundary.lastViewedAt,
+              });
+              signal.throwIfAborted();
+              if (preparedUnreadLanding(entry, boundary)) break;
+              const { postId, createAt } = result.continueAfter;
+              if (createAt <= lastTime) return { kind: "superseded" } as const;
+              lastTime = createAt;
+              result = await account.refreshChannelHistory(
+                { ...scope, kind: "after", postId, perPage: channelPageSize },
+                signal,
+              );
+            }
+            return result;
+          },
           publish: ({ value, status }, confirmation) => {
             // An online unread visit has one landing. Keep the saved page for
             // offline/error reads, without painting a provisional channel end.

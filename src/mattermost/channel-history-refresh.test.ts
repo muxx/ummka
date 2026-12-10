@@ -366,7 +366,11 @@ test.each(
         undefined,
         observe,
       ),
-    ).resolves.toEqual({ kind: "applied" });
+    ).resolves.toEqual({
+      kind: "applied",
+      ...(kind === "after" &&
+        newer && { continueAfter: { postId: newest, createAt: 20 } }),
+    });
     expect(writer.store).toHaveBeenCalledOnce();
     expect(observe).toHaveBeenCalledExactlyOnceWith(
       expect.arrayContaining([
@@ -636,7 +640,12 @@ test("signed unread context keeps both edges and sends only observed tail order"
     newer: 1,
     older: 3,
   } as const;
-  await refreshChannelHistory(api, writer, unread, undefined, committed);
+  await expect(
+    refreshChannelHistory(api, writer, unread, undefined, committed),
+  ).resolves.toEqual({
+    kind: "applied",
+    continueAfter: { postId: id, createAt: 10 },
+  });
   expect(writer.store).toHaveBeenCalledWith(
     17,
     expect.objectContaining({

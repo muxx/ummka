@@ -1830,6 +1830,53 @@ test.each(["miss", "disconnected"] as const)(
   },
 );
 
+test.each(["cold", "joined"] as const)(
+  "an applied %s opening page of own posts waits for the first peer",
+  async (cached) => {
+    const native = account();
+    const own = Array.from({ length: 31 }, (_, i) => ({
+      ...root,
+      userId: "me",
+      id: String(131 - i).padStart(26, "0"),
+      createAt: 131 - i,
+    }));
+    const prefix = page(...own, { ...old, createAt: 50 });
+    const first = { ...newer, createAt: 200 };
+    const signed = deferred<{ kind: "applied" }>();
+    let complete = false;
+    native.readChannelWindow.mockImplementation(async (q) =>
+      complete
+        ? end(first, ...own)
+        : q.kind === "latest" || cached === "joined"
+          ? prefix
+          : null,
+    );
+    native.refreshChannelHistory.mockImplementation(async (q) => {
+      if (q.kind === "unread")
+        return {
+          kind: "applied",
+          continueAfter: { postId: own[0].id, createAt: 131 },
+        };
+      if (q.kind !== "after" || q.postId !== own[0].id)
+        throw Error("Unexpected page");
+      const result = await signed.promise;
+      complete = true;
+      return result;
+    });
+    const visit = { userId: "me", lastViewedAt: 100, lastPostAt: 200 };
+    const view = open(native, { visit, online: true });
+    await waitFor(() =>
+      expect(native.refreshChannelHistory).toHaveBeenCalledTimes(2),
+    );
+    expect(view.result.current.page).toBeNull();
+    await act(async () => signed.resolve({ kind: "applied" }));
+    await waitFor(() =>
+      expect(view.result.current.initialUnreadId).toBe(first.id),
+    );
+    expect(view.result.current.page?.posts[0]).toEqual(first);
+  },
+);
+
 test("a superseded unread entry keeps an unrelated saved channel end off screen", async () => {
   const native = account();
   native.readChannelWindow.mockImplementation(async (q) =>

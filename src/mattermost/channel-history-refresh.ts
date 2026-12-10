@@ -32,7 +32,11 @@ export type ChannelRefreshRequest = {
 );
 
 export type ChannelRefreshResult =
-  | { kind: "applied"; firstInaccessiblePostTime?: number }
+  | {
+      kind: "applied";
+      firstInaccessiblePostTime?: number;
+      continueAfter?: { postId: string; createAt: number };
+    }
   | { kind: "superseded"; retainedOrder?: string[] }
   | {
       kind: "inaccessible";
@@ -339,10 +343,23 @@ export async function refreshChannelHistory(
     ) {
       return { ...result, channelCutoff: page.firstInaccessiblePostTime ?? 0 };
     }
-    // An entirely inaccessible recent page can leave a populated window in SQLite.
-    return result.kind === "applied" && page.firstInaccessiblePostTime
-      ? { ...result, firstInaccessiblePostTime: page.firstInaccessiblePostTime }
-      : result;
+    if (result.kind !== "applied") return result;
+    // The server cursor names the next post. An after request starts at
+    // the newest post of the signed page, even on a previously cold channel.
+    const tip =
+      (request.kind === "unread" || request.kind === "after") &&
+      page.nextPostId &&
+      changes.find((row) => row.id === page.order[0]);
+    return {
+      ...result,
+      ...(page.firstInaccessiblePostTime && {
+        firstInaccessiblePostTime: page.firstInaccessiblePostTime,
+      }),
+      ...(tip &&
+        tip.kind === "save" && {
+          continueAfter: { postId: tip.id, createAt: tip.createAt },
+        }),
+    };
   });
 }
 
