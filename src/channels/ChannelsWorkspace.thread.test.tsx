@@ -26952,13 +26952,17 @@ test.each(["wheel", "keyboard", "overlay", "overlay before event", "none"])(
         down: tail ? { kind: "end" } : { kind: "local", cursor: rows[119] },
       };
     });
-    account.readThreadPage.mockImplementation(async ({ direction }) => ({
-      ...page,
-      root: { ...root, isFollowing: true },
-      replies:
-        direction === "up" ? rows.slice(0, 20).reverse() : rows.slice(20, 80),
-      next: direction === "up" ? null : rows[79],
-    }));
+    const fetching = deferred<void>();
+    account.readThreadPage.mockImplementation(async ({ direction }) => {
+      await fetching.promise;
+      return {
+        ...page,
+        root: { ...root, isFollowing: true },
+        replies:
+          direction === "up" ? rows.slice(0, 20).reverse() : rows.slice(20, 80),
+        next: direction === "up" ? null : rows[79],
+      };
+    });
     const rect = Element.prototype.getBoundingClientRect;
     const geometry = vi
       .spyOn(Element.prototype, "getBoundingClientRect")
@@ -27026,6 +27030,8 @@ test.each(["wheel", "keyboard", "overlay", "overlay before event", "none"])(
       await waitFor(() =>
         expect(account.readThreadPage).toHaveBeenCalledTimes(2),
       );
+      expect(pane.getByText(rows[330].message)).toBeTruthy();
+      await act(async () => fetching.resolve());
       await pane.findByText(rows[scrolled ? 330 : 20].message);
       expect(pane.queryByText(rows[scrolled ? 20 : 330].message)).toBeNull();
       expect(feed.scrollTop).toBe(scrolled ? 600 : 340);

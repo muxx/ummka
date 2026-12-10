@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import { readEventChannelHistory } from "./open-channel-events.ts";
@@ -599,29 +600,67 @@ export function useWorkspaceThreadInbox(
     cancelPreparation();
     preparing.current = request;
     const { channelId, id: rootId, controller } = request;
-    let opening: ThreadOpeningResult | undefined;
+    const { signal } = controller;
+    const touched = new Set<string>();
+    let changed = false;
+    const unsubscribe = connection.subscribeToChannelHistory(
+      channelId,
+      (_source, rows, _order, _dispatch, reaction, access) => {
+        if (access?.length || (!rows && !reaction)) changed = true;
+        if (reaction) touched.add(reaction.postId);
+        for (const row of rows ?? []) {
+          if (row.kind === "save" && row.rootId === rootId) changed = true;
+          touched.add(row.id);
+        }
+      },
+      undefined,
+      (change) => {
+        if ("postId" in change) {
+          if (change.rootId === rootId) changed = true;
+          touched.add(change.postId);
+        } else changed = true;
+      },
+    );
+    signal.addEventListener("abort", unsubscribe, { once: true });
     try {
-      const result = await readSavedThread(
-        connection,
-        { channelId, rootId, teamId, collapsedThreads: !!collapsedThreads },
-        parked?.place,
-        undefined,
-        inbox?.currentMembership(rootId) ?? cached,
-        controller.signal,
-        "prepare",
-        !!inbox?.currentMembership(rootId),
-      );
-      if (
-        result.snapshot.kind !== "unavailable" ||
-        result.snapshot.reason === "deleted"
-      )
-        opening = { result };
-    } catch (error) {
-      opening = { error };
+      let opening: ThreadOpeningResult | undefined;
+      do {
+        changed = false;
+        touched.clear();
+        opening = undefined;
+        try {
+          const membership = inbox?.currentMembership(rootId);
+          const result = await readSavedThread(
+            connection,
+            { channelId, rootId, teamId, collapsedThreads: !!collapsedThreads },
+            parked?.place,
+            undefined,
+            membership ?? cached,
+            signal,
+            "prepare",
+            !!membership,
+          );
+          changed ||=
+            touched.has(rootId) ||
+            (result.snapshot.kind === "ready" &&
+              result.snapshot.replies.some((post) => touched.has(post.id)));
+          if (
+            result.snapshot.kind !== "unavailable" ||
+            result.snapshot.reason === "deleted"
+          )
+            opening = { result };
+        } catch (error) {
+          opening = { error };
+        }
+        if (preparing.current !== request || signal.aborted) return;
+      } while (changed);
+      preparing.current = null;
+      // Install the pane's history listener in the same turn as accepting the snapshot.
+      return flushSync(() => show(opening));
+    } finally {
+      signal.removeEventListener("abort", unsubscribe);
+      unsubscribe();
     }
-    if (preparing.current !== request || controller.signal.aborted) return;
-    preparing.current = null;
-    return show(opening);
   }
 
   const confirmFollowing = useCallback(

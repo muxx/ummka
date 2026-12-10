@@ -9,6 +9,7 @@ import {
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
+import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
@@ -990,4 +991,45 @@ test("a later channel thread choice owns the pane while an earlier local window 
       snapshot: expect.objectContaining({ kind: "ready", root: next }),
     },
   });
+});
+
+test("a reply removed during window preparation is absent when the channel thread opens", async () => {
+  const history = createChannelHistoryChanges();
+  const reply = { ...root, id: "p".repeat(26), rootId: root.id };
+  const page = {
+    kind: "ready",
+    root,
+    up: { kind: "end" },
+    down: { kind: "end" },
+  } as const;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reader = vi
+    .fn<WorkspaceConnection["readThreadWindow"]>()
+    .mockImplementationOnce(async () => {
+      await held;
+      return { ...page, replies: [reply] };
+    })
+    .mockResolvedValue({ ...page, replies: [] });
+  const account = {
+    readThreadWindow: reader,
+    subscribeToChannelHistory: history.subscribe,
+  } as unknown as WorkspaceConnection;
+  const { result } = renderHook(() =>
+    useWorkspaceThreadInbox(account, team, true, false, ignoreSessionIssue),
+  );
+  const show = vi.fn();
+  const opening = result.current.prepareChannelThread(root, show);
+  history.notify(root.channelId, undefined, [
+    { kind: "remove", id: reply.id, channelId: root.channelId },
+  ]);
+  release();
+  await opening;
+  expect(reader).toHaveBeenCalledTimes(2);
+  expect(show).toHaveBeenCalledExactlyOnceWith({
+    result: { snapshot: { ...page, replies: [] } },
+  });
+  history.close();
 });
