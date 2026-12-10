@@ -678,7 +678,7 @@ export async function checkAccountNotifications(
     if (section) click(section);
     return panel;
   };
-  const readySound = (panel: ReturnType<typeof within>, name: string) =>
+  const readySound = (panel: typeof ui, name: string) =>
     waitFor(() => {
       const button = panel.getByRole<HTMLButtonElement>("button", { name });
       if (button.disabled || button.getAttribute("aria-disabled") === "true")
