@@ -34,11 +34,12 @@ async fn pick(parent: &gtk::Window, name: Option<String>, cancel: &CancellationT
         () = cancel.cancelled() => false,
         response = dialog.run_future() => response == gtk::ResponseType::Accept,
     };
-    let path = dialog.filename();
-    destroy_dialog(&dialog);
     if !accepted {
+        destroy_dialog(&dialog);
         return Ok(None);
     }
+    let path = dialog.filename();
+    destroy_dialog(&dialog);
     let path = path.ok_or(ExportError::Destination)?;
     let target = tauri::async_runtime::spawn_blocking(move || PickedFile::selected(path))
         .await

@@ -108,7 +108,8 @@ function setup(
     "readPostFiles"
   > = {
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
   },
   resultFile?: string,
@@ -151,7 +152,10 @@ function setup(
       rows: LocalPost[],
       connected = online,
       scope = "first",
-      newReader?: ReaderConnection & { canDecodeAttachments: boolean },
+      newReader?: ReaderConnection & {
+        canDecodeImages: boolean;
+        canReadPdf: boolean;
+      },
     ) =>
       result.rerender(
         <Timeline
@@ -399,7 +403,8 @@ function readerFixture(present: () => Promise<boolean>) {
   const observations = createOriginalObservations(present, acquire);
   const connection = {
     observeOriginal: observations.observe,
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi
       .fn<ReaderConnection["openCachedPdf"]>()
       .mockResolvedValue(doc),
@@ -603,7 +608,8 @@ test("a remounted timeline photo waits for its own URL after the old row release
     const view = setup([message(attachment)], "en", true, {
       lifetime: new AbortController().signal,
       observeOriginal: vi.fn(),
-      canDecodeAttachments: true,
+      canDecodeImages: true,
+      canReadPdf: true,
       openCachedPdf: vi.fn(),
       imageSources: {
         peek: () => cached,
@@ -670,7 +676,8 @@ test.each([true, false])(
         imageSources: sources,
         lifetime: new AbortController().signal,
         observeOriginal: vi.fn(),
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         openCachedPdf: vi.fn(),
       },
     );
@@ -769,7 +776,8 @@ test("removing the pending neighbor keeps the visible file open until its own ro
     readPostFiles: vi.fn(),
     readMessageDocument: async () => "# Notes",
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
   };
   const pending = vi.fn((_signal: AbortSignal) => new Promise<never>(() => {}));
@@ -821,7 +829,8 @@ test("opening an offline image in channel Files reads the cached preview", async
         lifetime: new AbortController().signal,
         readPostFiles: vi.fn(),
         observeOriginal: vi.fn(),
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         openCachedPdf: vi.fn(),
         imageSources,
       }}
@@ -866,7 +875,8 @@ test("a file list stays usable until both the signed read and document contents 
       read={read}
       connection={{
         readPostFiles: vi.fn(),
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         openCachedPdf: vi.fn(),
         observeOriginal: vi.fn(),
         readMessageDocument,
@@ -904,7 +914,8 @@ test("a failed document read offers retry at the file and only opens after the r
       read={async () => ({ file, postId: b })}
       connection={{
         readPostFiles: vi.fn(),
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         openCachedPdf: vi.fn(),
         observeOriginal: vi.fn(),
         readMessageDocument,
@@ -1058,7 +1069,8 @@ test("an open Files preview stays cache-only on reconnect until its access is co
     lifetime: new AbortController().signal,
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
     imageSources: {
       peek: vi.fn(() => address),
@@ -1119,7 +1131,8 @@ test("a Files gallery opened online rechecks its signed descriptor after disconn
     lifetime: new AbortController().signal,
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
     imageSources: {
       peek: vi.fn((source) =>
@@ -1186,7 +1199,8 @@ test("Channel Files keeps an open signed document with a source post absent from
     readMessageDocument,
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
   };
   const fixture = (online: boolean) => (
@@ -1235,7 +1249,8 @@ test("Channel Files checks the signed descriptor before reusing a locally author
     readMessageDocument,
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
   };
   const fixture = (online: boolean) => (
@@ -1275,7 +1290,8 @@ test("retrying a failed signed read keeps the same gallery open", async () => {
   const connection = {
     lifetime: new AbortController().signal,
     readPostFiles: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     imageSources: { peek: () => image, acquire: async () => image },
@@ -1327,7 +1343,8 @@ test.each([true, false])(
         imageSources,
         lifetime: new AbortController().signal,
         observeOriginal: vi.fn(),
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         openCachedPdf: vi.fn(),
       },
     );
@@ -1423,7 +1440,8 @@ test("reconnect keeps the offline image until the authorized exact preview arriv
     lifetime: new AbortController().signal,
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
     imageSources,
   };
@@ -1600,7 +1618,8 @@ test("channel Files keeps confirmed rows and a cached preview through reconnect"
     lifetime: new AbortController().signal,
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
     imageSources,
   };
@@ -1683,7 +1702,8 @@ test("revoking download permission aborts the picker and a later grant waits for
   const connection = {
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
     saveMessageFile: save,
   };
@@ -1722,7 +1742,8 @@ test("retrying a failed save returns keyboard focus to the file while the picker
         readPostFiles: vi.fn(),
         saveMessageFile: save,
         observeOriginal: vi.fn(),
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         openCachedPdf: vi.fn(),
       }}
     />,
@@ -1753,7 +1774,8 @@ test("reports disabled downloads inline for an ordinary file", async () => {
       saveMessageFile: save,
       observeOriginal: vi.fn(),
       openCachedPdf: vi.fn(),
-      canDecodeAttachments: true,
+      canDecodeImages: true,
+      canReadPdf: true,
     },
     undefined,
     false,
@@ -1787,7 +1809,8 @@ test("a plain file tile and its download button both save exactly one original",
   setup([post], "en", true, {
     saveMessageFile: save,
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
   });
   const actions = screen.getAllByRole("button", {
@@ -1850,7 +1873,8 @@ test("resolving a bare attachment ID offers download and closing the viewer canc
     const post = message({ fileIds: [a] });
     const fixture = setup([post], "en", true, {
       observeOriginal: vi.fn(),
-      canDecodeAttachments: true,
+      canDecodeImages: true,
+      canReadPdf: true,
       openCachedPdf: vi.fn(),
       saveMessageFile: save,
     });
@@ -1871,13 +1895,50 @@ test("resolving a bare attachment ID offers download and closing the viewer canc
   }
 });
 
+test.skipIf(import.meta.env.UMMKA_PLATFORM !== "linux")(
+  "Linux opens a PDF resolved from a bare file ID and uses Ctrl for zoom",
+  async () => {
+    const post = message({ fileIds: [a] });
+    const reader = readerFixture(async () => true);
+    Object.assign(reader.doc, pdfViewportFixture());
+    const fixture = setup([post], "en", true, {
+      ...reader.connection,
+      canDecodeImages: false,
+    });
+    fixture.readPostFiles.mockResolvedValue([
+      { id: a, name: "Guide.pdf", mimeType: "application/pdf", size: 19 },
+    ]);
+    const card = screen.getByRole("button", { name: /Open attachment/ });
+    fireEvent.click(card);
+    const pages = await screen.findByRole("document", { name: /Guide.pdf/ });
+    const pageText = await within(pages).findByText("Sample");
+    expect(pageText.tagName).toBe("P");
+    expect(reader.connection.openCachedPdf).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(pages, { key: "=", metaKey: true });
+    expect(
+      screen.getByRole("button", { name: "Zoom 100 %, Fit to width" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(pages, { key: "=", ctrlKey: true });
+    expect(
+      screen.getByRole("button", { name: "Zoom 125 %, Fit to width" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(pages, { key: "-", ctrlKey: true });
+    expect(
+      screen.getByRole("button", { name: "Zoom 100 %, Fit to width" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(pages, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(card));
+  },
+);
+
 test("a bare file ID resolved to Markdown opens the document from its tile", async () => {
   const post = message({ fileIds: [a] });
   const readMessageDocument = vi.fn().mockResolvedValue("# Resolved document");
   const fixture = setup([post], "en", true, {
     readMessageDocument,
     observeOriginal: vi.fn(),
-    canDecodeAttachments: false,
+    canDecodeImages: false,
+    canReadPdf: false,
     openCachedPdf: vi.fn(),
   });
   fixture.readPostFiles.mockResolvedValue([
@@ -1977,7 +2038,8 @@ test("file search marks the collapsed photo and transfers the mark on expansion"
           connection: {
             readPostFiles: vi.fn(),
             observeOriginal: vi.fn(),
-            canDecodeAttachments: true,
+            canDecodeImages: true,
+            canReadPdf: true,
             openCachedPdf: vi.fn(),
           },
           sessionIssue: vi.fn(),
@@ -2041,7 +2103,8 @@ test("a video opens on demand, keeps player arrow keys, and stops when the galle
   try {
     setup([post], "en", true, {
       openMessageVideo: open,
-      canDecodeAttachments: true,
+      canDecodeImages: true,
+      canReadPdf: true,
       observeOriginal: vi.fn(),
       openCachedPdf: vi.fn(),
     });
@@ -2109,7 +2172,8 @@ test("a cached published video preserves its lease, position and speed offline a
     .mockImplementation(() => {});
   const { change } = setup([post], "en", true, {
     openMessageVideo: open,
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     observeOriginal: vi.fn(),
     openCachedPdf: vi.fn(),
   });
@@ -2152,7 +2216,8 @@ test("stepping to a pending file revokes the playing video and disables its cont
       openMessageVideo: open,
       readPostFiles: vi.fn(),
       readMessageDocument: vi.fn(),
-      canDecodeAttachments: true,
+      canDecodeImages: true,
+      canReadPdf: true,
       observeOriginal: vi.fn(),
       openCachedPdf: vi.fn(),
     };
@@ -2222,7 +2287,8 @@ test.each([
       const connection = {
         openMessageVideo: open,
         readPostFiles: vi.fn(),
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         observeOriginal: vi.fn(),
         openCachedPdf: vi.fn(),
       };
@@ -2286,7 +2352,8 @@ test("Channel Files reveals a slow video once and keeps focus on Close when meta
     <ChannelFileListing
       connection={{
         readPostFiles: vi.fn(),
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         observeOriginal: vi.fn(),
         openCachedPdf: vi.fn(),
         openMessageVideo: vi.fn().mockResolvedValue({
@@ -2355,7 +2422,8 @@ test("Channel Files shares one retryable opening deadline across descriptor and 
     <ChannelFileListing
       connection={{
         readPostFiles: vi.fn(),
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         observeOriginal: vi.fn(),
         openCachedPdf: vi.fn(),
         openMessageVideo: open,
@@ -2413,7 +2481,8 @@ test("an undecodable file-list video can still save the authorized original", as
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   const connection = {
     readPostFiles: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     observeOriginal: vi.fn(),
     openCachedPdf: vi.fn(),
     openMessageVideo: vi.fn().mockResolvedValue({
@@ -2475,7 +2544,8 @@ test.each([true, false])(
         openMessageVideo: vi
           .fn()
           .mockRejectedValue(allowed ? { video: "wholeFile" } : "disabled"),
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         observeOriginal: vi.fn(),
         openCachedPdf: vi.fn(),
         saveMessageFile: save,
@@ -2526,7 +2596,8 @@ test.each([false, true])(
       true,
       {
         openMessageVideo: open,
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         observeOriginal: vi.fn(),
         openCachedPdf: vi.fn(),
       },
@@ -2569,7 +2640,8 @@ test.each(["pending range", "unresponsive diagnosis"])(
           local: false,
           failure,
         }),
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         observeOriginal: vi.fn(),
         openCachedPdf: vi.fn(),
       },
@@ -2618,7 +2690,8 @@ test.each([false, true])(
       true,
       {
         openMessageVideo: open,
-        canDecodeAttachments: true,
+        canDecodeImages: true,
+        canReadPdf: true,
         observeOriginal: vi.fn(),
         openCachedPdf: vi.fn(),
       },

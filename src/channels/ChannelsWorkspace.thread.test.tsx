@@ -429,7 +429,7 @@ function mount(
       ) => ReturnType<Connection["markFollowedThreadRead"]>
     >();
   const connection = {
-    canDecodeAttachments: buildPlatform.targetPlatform !== "linux",
+    canDecodeImages: buildPlatform.targetPlatform !== "linux",
     openCardImageView: vi.fn<Connection["openCardImageView"]>(),
     observeChannelEvents: vi
       .fn<Connection["observeChannelEvents"]>()

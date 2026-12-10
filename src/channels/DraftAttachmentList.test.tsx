@@ -148,7 +148,8 @@ test("a draft photo keeps its selected-file image grant when connectivity change
     lifetime: new AbortController().signal,
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
     openDraftPreview: vi.fn().mockResolvedValue({ id: file.id, workspace: 99 }),
     imageSources: { peek: () => address, acquire },
@@ -198,7 +199,8 @@ test("removing the pending draft preview returns Back to the composer", async ()
   const connection = {
     readPostFiles: vi.fn(),
     readMessageDocument: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     readChannelFile: vi.fn().mockImplementation(() => new Promise(() => {})),
@@ -223,7 +225,8 @@ test("a missing selected PDF asks for a new selection without fetching a server 
   };
   const connection = {
     readPostFiles: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn().mockRejectedValue(new CachedPdfError("missing")),
     observeOriginal: vi.fn(),
     openDraftPreview: vi.fn().mockResolvedValue({ id: file.id, workspace: 99 }),
@@ -255,7 +258,8 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   const readMessageDocument = vi.fn().mockResolvedValue("# Draft contents");
   const connection = {
     readPostFiles: vi.fn(),
-    canDecodeAttachments: false,
+    canDecodeImages: false,
+    canReadPdf: false,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     readMessageDocument,
@@ -319,7 +323,8 @@ test.each(["notes.md", "archive.zip", "manual.pdf", "photo.png"])(
     const file = { id: "f".repeat(26), name, size: 25 };
     const connection = {
       readPostFiles: vi.fn(),
-      canDecodeAttachments: false,
+      canDecodeImages: false,
+      canReadPdf: false,
       openCachedPdf: vi.fn(),
       observeOriginal: vi.fn(),
       readChannelFile: vi.fn(),
@@ -342,7 +347,8 @@ test.each(["notes.md", "archive.zip", "manual.pdf", "photo.png"])(
 test("resolving an untyped draft as a PDF does not open a missing decoder", async () => {
   const file = { id: "f".repeat(26), name: "manual", size: 25 };
   const connection = {
-    canDecodeAttachments: false,
+    canDecodeImages: false,
+    canReadPdf: false,
     readPostFiles: vi.fn(),
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
@@ -373,7 +379,8 @@ function DraftRemovalFixture() {
   const pane = useAttachmentWindow(
     {
       connection: {
-        canDecodeAttachments: false,
+        canDecodeImages: false,
+        canReadPdf: false,
         readPostFiles: vi.fn(),
         openCachedPdf: vi.fn(),
         observeOriginal: vi.fn(),
@@ -425,7 +432,8 @@ test("a restored draft resolves the signed type of an extensionless document", a
   const file = { id: "f".repeat(26), name: "runbook", size: 25 };
   const connection = {
     readPostFiles: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     readChannelFile: vi.fn().mockResolvedValue({
@@ -458,7 +466,8 @@ test("an open restored draft keeps its confirmed document offline and withdraws 
     .mockResolvedValue("# Private instructions");
   const connection = {
     readPostFiles: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     readChannelFile: vi
@@ -535,7 +544,8 @@ test("a local draft video keeps the same playback position, speed and grant when
   );
   const connection = {
     readPostFiles: vi.fn(),
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     observeOriginal: vi.fn(),
     openCachedPdf: vi.fn(),
     openMessageVideo: open,

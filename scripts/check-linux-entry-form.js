@@ -1,6 +1,7 @@
 // Run with GJS on the disposable desktop used for the installed package check.
 imports.gi.versions.Atspi = "2.0";
-const { Atspi, Gio, GLib } = imports.gi;
+imports.gi.versions.Gdk = "3.0";
+const { Atspi, Gdk, Gio, GLib } = imports.gi;
 
 function find(node, matches) {
   if (matches(node)) return node;
@@ -96,6 +97,117 @@ function enter(role, name, value) {
     ["xdotool", "key", "Return"],
     Gio.SubprocessFlags.NONE,
   ).wait_check(null);
+}
+
+function key(chord) {
+  Gio.Subprocess.new(
+    ["xdotool", "key", "--clearmodifiers", chord],
+    Gio.SubprocessFlags.NONE,
+  ).wait_check(null);
+}
+
+function pdfCard(name) {
+  return waitFor(
+    (node) =>
+      node.get_role() === Atspi.Role.PUSH_BUTTON &&
+      node.get_name().startsWith(`Open attachment ${name}`) &&
+      node.get_state_set().contains(Atspi.StateType.SHOWING),
+    `card for ${name}`,
+  );
+}
+
+function readPdf(name, online) {
+  const tile = pdfCard(name);
+  if (!tile.grab_focus()) throw new Error(`Cannot focus ${name}`);
+  key("Return");
+  if (online) {
+    // The viewer may already have the original from an earlier opening.
+    const action = waitFor(
+      (node) =>
+        node.get_name() === `Pages of “${name}”` ||
+        (node.get_role() === Atspi.Role.PUSH_BUTTON &&
+          node.get_name() === "Get file"),
+      `reader or download action for ${name}`,
+    );
+    if (action.get_name() === "Get file") action.do_action(0);
+  }
+  return waitFor(
+    (node) =>
+      node.get_name() === `Pages of “${name}”` &&
+      node.get_state_set().contains(Atspi.StateType.SHOWING),
+    `pages of ${name}`,
+  );
+}
+
+function availablePdfSave() {
+  return waitFor((node) => {
+    if (
+      node.get_role() !== Atspi.Role.PUSH_BUTTON ||
+      node.get_name() !== "Save file…"
+    )
+      return false;
+    const state = node.get_state_set();
+    return (
+      state.contains(Atspi.StateType.SHOWING) &&
+      state.contains(Atspi.StateType.SENSITIVE) &&
+      state.contains(Atspi.StateType.ENABLED)
+    );
+  }, "the available PDF save action");
+}
+
+function pdfZoom(percent) {
+  return control(Atspi.Role.PUSH_BUTTON, `Zoom ${percent} %, Fit to width`);
+}
+
+function pdfPage(page) {
+  const count = `${page} of 5`;
+  return waitFor(
+    (node) =>
+      node.get_role() === Atspi.Role.STATUS_BAR &&
+      find(
+        node,
+        (child) => hasText(child, count) || hasText(child, `Page ${count}`),
+      ),
+    `current page ${count}`,
+  );
+}
+
+function pagePixelMatches(rect, across, down, red, green, blue) {
+  const root = Gdk.get_default_root_window();
+  const x = Math.round(rect.x + rect.width * across);
+  const y = Math.round(rect.y + rect.height * down);
+  if (x < 0 || y < 0 || x >= root.get_width() || y >= root.get_height())
+    return false;
+  const pixel = Gdk.pixbuf_get_from_window(root, x, y, 1, 1)?.get_pixels();
+  return pixel && pixel[0] === red && pixel[1] === green && pixel[2] === blue;
+}
+
+function checkRotatedPage() {
+  const sheet = (node) => node.get_name() === "Page 2 of 5";
+  const page = waitFor(sheet, "the rotated sheet");
+  const bounds = (node) => node.get_extents(Atspi.CoordType.SCREEN);
+  const before = bounds(page);
+  const document = control(Atspi.Role.DOCUMENT_FRAME, "Pages of “roadmap.pdf”");
+  if (!document.grab_focus()) throw new Error("Cannot focus the PDF document");
+  key("Down");
+  waitFor((node) => {
+    if (!sheet(node)) return false;
+    const rect = bounds(node);
+    if (rect.y >= before.y) return false;
+    // The rotated 200 × 300 sheet has a blue square centered at (160, 110).
+    return pagePixelMatches(rect, 160 / 200, 110 / 300, 0, 0, 255);
+  }, "the blue marker on the scrolled, zoomed page");
+}
+
+function closePdf(name) {
+  key("Escape");
+  waitFor(
+    (node) =>
+      node.get_role() === Atspi.Role.PUSH_BUTTON &&
+      node.get_name().startsWith(`Open attachment ${name}`) &&
+      node.get_state_set().contains(Atspi.StateType.FOCUSED),
+    `return to card for ${name}`,
+  );
 }
 
 switch (ARGV[1]) {
@@ -266,6 +378,96 @@ switch (ARGV[1]) {
     );
     if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
       throw new Error("Cannot close the second link notice");
+    break;
+  }
+  case "pdf-card": {
+    Gdk.init([]);
+    readPdf("roadmap.pdf", true);
+    pdfZoom(100);
+    control(Atspi.Role.PUSH_BUTTON, "Next page").do_action(0);
+    waitFor(
+      (node) => hasText(node, "Polar page two"),
+      "the rotated PDF page text",
+    );
+    pdfPage(2);
+    key("ctrl+equal");
+    pdfZoom(125);
+    key("ctrl+minus");
+    pdfZoom(100);
+    key("ctrl+equal");
+    pdfZoom(125);
+    key("ctrl+0");
+    pdfZoom(100);
+    key("ctrl+equal");
+    pdfZoom(125);
+    checkRotatedPage();
+    availablePdfSave().do_action(0);
+    control(Atspi.Role.PUSH_BUTTON, "Save");
+    const filename = waitFor(
+      (node) => node.get_editable_text_iface() && hasText(node, "roadmap.pdf"),
+      "the proposed GTK filename",
+    );
+    const destination = "/tmp/saved-roadmap.pdf";
+    if (!filename.grab_focus())
+      throw new Error("Cannot focus the GTK filename");
+    key("ctrl+l");
+    key("ctrl+a");
+    Gio.Subprocess.new(
+      ["xdotool", "type", "--clearmodifiers", destination],
+      Gio.SubprocessFlags.NONE,
+    ).wait_check(null);
+    waitFor(
+      (node) => node.get_editable_text_iface() && hasText(node, destination),
+      "the selected destination",
+    );
+    key("Return");
+    waitFor(
+      () => GLib.file_test(destination, GLib.FileTest.IS_REGULAR),
+      "saved original",
+    );
+    availablePdfSave().do_action(0);
+    control(Atspi.Role.PUSH_BUTTON, "Save");
+    key("Escape");
+    availablePdfSave();
+    pdfZoom(125);
+    closePdf("roadmap.pdf");
+    readPdf("roadmap.pdf", false);
+    pdfZoom(125);
+    pdfPage(2);
+    closePdf("roadmap.pdf");
+    const thread = waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.PUSH_BUTTON &&
+        node.get_name().startsWith("Open thread, 1 reply"),
+      "the PDF discussion",
+    );
+    thread.do_action(0);
+    readPdf("checklist.pdf", true);
+    waitFor(
+      (node) => hasText(node, "This page has no text layer."),
+      "scan description",
+    );
+    waitFor((node) => {
+      if (node.get_name() !== "Page 1 of 1") return false;
+      const rect = node.get_extents(Atspi.CoordType.SCREEN);
+      // The top two quadrants of the scanned image have distinct gray levels.
+      return (
+        pagePixelMatches(rect, 0.25, 0.25, 40, 40, 40) &&
+        pagePixelMatches(rect, 0.75, 0.25, 90, 90, 90)
+      );
+    }, "the scanned image in the thread reply");
+    closePdf("checklist.pdf");
+    break;
+  }
+  case "pdf-offline": {
+    readPdf("roadmap.pdf", false);
+    pdfZoom(100);
+    pdfPage(1);
+    waitFor(
+      (node) => hasText(node, "Polar page one"),
+      "first page after offline restart",
+    );
+    closePdf("roadmap.pdf");
     break;
   }
   case "external-links": {

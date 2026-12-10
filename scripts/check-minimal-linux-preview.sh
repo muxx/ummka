@@ -74,6 +74,11 @@ link_post=$(as_preview post list preview:dev-test-group --number 5 --json | node
 
 # Use the same rotated, scanned and text-limit pages as the Android instrumentation.
 node --input-type=module -e 'import { readablePdfFixture } from "./scripts/native-http/pdf.ts"; process.stdout.write(readablePdfFixture())' > "$fixture/pages.pdf"
+compose cp "$fixture/pages.pdf" mattermost:/tmp/roadmap.pdf
+compose cp "$PWD/scripts/native-http/fixtures/grayscale-scan.pdf" mattermost:/tmp/checklist.pdf
+as_preview post create preview:dev-test-group --message "PDF reading check" --file /tmp/roadmap.pdf
+pdf_post=$(as_preview post list preview:dev-test-group --number 5 --json | node -p "JSON.parse(require('node:fs').readFileSync(0)).find(p => p.message === 'PDF reading check').id")
+as_preview post create preview:dev-test-group --reply-to "$pdf_post" --message "Scanned checklist" --file /tmp/checklist.pdf
 docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tmp/ummka.deb:ro" \
     -v "$fixture/pages.pdf:/tmp/ummka-fixture-pages.pdf:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
@@ -92,7 +97,7 @@ docker exec --user ubuntu "$desktop" sh -ec '
 '
 docker network connect "${project}_default" "$desktop"
 run_stages() {
-    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
+    docker exec -i --user ubuntu -e PREVIEW_PASSWORD="$password" -e PREVIEW_LINK_POST="$link_post" -e PREVIEW_PDF_POST="$pdf_post" -e PREVIEW_STAGES="$*" "$desktop" sh -ec '
     export XDG_RUNTIME_DIR=$(mktemp -d) GTK_MODULES=gail:atk-bridge GDK_BACKEND=x11 LANG=C.UTF-8
     exec xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" dbus-run-session -- sh -es
 ' <<'SESSION'
@@ -121,7 +126,13 @@ for stage in $PREVIEW_STAGES; do
     fi
     echo "Checking installed preview: $stage"
     xdotool getdisplaygeometry
-    /usr/bin/ummka &
+    if [ "$stage" = pdf-card ]; then
+        openbox --sm-disable >/tmp/pdf-wm.log 2>&1 &
+        wm=$!
+        /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PDF_POST" &
+    else
+        /usr/bin/ummka &
+    fi
     pid=$!
     trap 'kill "$pid" 2>/dev/null || true' EXIT
     timeout 240 gjs /tmp/check-entry.js "$pid" "$stage"
@@ -159,6 +170,11 @@ for stage in $PREVIEW_STAGES; do
         kill "$pid"
         wait "$pid" || test "$?" -eq 143
     fi
+    if [ "$stage" = pdf-card ]; then
+        cmp /tmp/ummka-fixture-pages.pdf /tmp/saved-roadmap.pdf
+        kill "$wm"
+        wait "$wm" || true
+    fi
     trap - EXIT
 done
 SESSION
@@ -189,3 +205,7 @@ docker network connect bridge "$desktop"
 run_stages choose-team restore history-reset-close history-handoff-close history-reset
 echo 'The installed package read teams over the LAN, restored them offline, and reopened Town Square.'
 run_stages external-links
+run_stages pdf-card
+docker network disconnect "${project}_default" "$desktop"
+docker network disconnect bridge "$desktop"
+run_stages pdf-offline

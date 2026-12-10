@@ -77,7 +77,8 @@ const attachmentOwner = {
   online: true,
   sessionIssue: vi.fn(),
   connection: {
-    canDecodeAttachments: true,
+    canDecodeImages: true,
+    canReadPdf: true,
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
     openCachedPdf: vi.fn(),
