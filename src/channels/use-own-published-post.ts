@@ -67,10 +67,13 @@ function sameThreadSummary(
 // observations have their own order, independent of the body’s update time.
 function withStoredDiscussion(body: LocalPost, row: LocalPost) {
   if (
-    body.threadSummary &&
-    row.threadSummary &&
-    BigInt(body.threadSummaryObservation ?? 0) >
-      BigInt(row.threadSummaryObservation ?? 0)
+    body.threadSummaryObservation !== undefined &&
+    (row.threadSummaryObservation === undefined ||
+      BigInt(body.threadSummaryObservation) >
+        BigInt(row.threadSummaryObservation) ||
+      (body.threadSummaryObservation === row.threadSummaryObservation &&
+        !body.threadSummary &&
+        row.threadSummary))
   )
     return body;
   if (

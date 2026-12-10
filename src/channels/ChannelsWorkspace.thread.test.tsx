@@ -15925,35 +15925,41 @@ test("the mounted channel retains committed participant and last reply changes w
   );
 });
 
-test("reopening Delete keeps the committed count while the timeline reread is pending", async () => {
-  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
-  const account = mount(true, true, {
-    rootAuthor: foreign,
-    directoryPermissions: ["delete_others_posts"],
-  });
-  await invokeOwnAction(root.message, "Delete");
-  const dialog = () =>
-    within(screen.getByRole("dialog", { name: "Delete message?" }));
-  act(() => account.commitRootSummary(2, 400, []));
-  await screen.findByRole("button", { name: /Open thread, 2 replies/ });
-  const read = account.readChannelWindow.getMockImplementation();
-  if (!read) throw Error("Missing local window fixture");
-  const gate = deferred<void>();
-  account.readChannelWindow.mockImplementation(async (...args) => {
-    await gate.promise;
-    return read(...args);
-  });
-  act(() => account.commitRootSummary(3, 500, [foreign]));
-  await dialog().findByText(/3 replies in the thread will be deleted/);
-  fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
-  await invokeOwnAction(root.message, "Delete");
-  await dialog().findByText(/3 replies in the thread will be deleted/);
-  await act(async () => gate.resolve());
-  await screen.findByRole("button", { name: /Open thread, 3 replies/ });
-  expect(
-    dialog().getByText(/3 replies in the thread will be deleted/),
-  ).toBeTruthy();
-});
+test.each([true, false])(
+  "reopening Delete keeps the committed count while the timeline reread is pending (saved summary: %s)",
+  async (hasSummary) => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    const account = mount(hasSummary, true, {
+      rootAuthor: foreign,
+      directoryPermissions: ["delete_others_posts"],
+    });
+    await invokeOwnAction(root.message, "Delete");
+    const dialog = () =>
+      within(screen.getByRole("dialog", { name: "Delete message?" }));
+    if (hasSummary) {
+      act(() => account.commitRootSummary(2, 400, []));
+      await screen.findByRole("button", { name: /Open thread, 2 replies/ });
+    }
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing local window fixture");
+    const gate = deferred<void>();
+    account.readChannelWindow.mockImplementation(async (...args) => {
+      await gate.promise;
+      return read(...args);
+    });
+    act(() => account.commitRootSummary(3, 500, [foreign]));
+    await dialog().findByText(/3 replies in the thread will be deleted/);
+    fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+    await invokeOwnAction(root.message, "Delete");
+    await dialog().findByText(/3 replies in the thread will be deleted/);
+    await act(async () => gate.resolve());
+    if (hasSummary)
+      await screen.findByRole("button", { name: /Open thread, 3 replies/ });
+    expect(
+      dialog().getByText(/3 replies in the thread will be deleted/),
+    ).toBeTruthy();
+  },
+);
 
 test("returning to a moderated channel root uses its latest committed summary at the same post version", async () => {
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);

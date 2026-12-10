@@ -41,9 +41,9 @@ export type ChannelMentionSnapshots = Record<string, StoredChannelMentions>;
 export type ThreadSummarySnapshots = Record<
   string,
   {
-    threadSummary: NonNullable<ReturnType<typeof threadSummary>>;
+    threadSummary: NonNullable<ReturnType<typeof threadSummary>> | null;
     threadSummaryObservation: string;
-  } | null
+  }
 >;
 
 export function attachCommittedPostFields(
@@ -58,9 +58,10 @@ export function attachCommittedPostFields(
   return {
     ...change,
     ...mention,
-    ...(summary === null
-      ? { threadSummary: undefined, threadSummaryObservation: undefined }
-      : summary),
+    ...(summary && {
+      ...summary,
+      threadSummary: summary.threadSummary ?? undefined,
+    }),
   };
 }
 

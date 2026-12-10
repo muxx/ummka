@@ -466,7 +466,7 @@ pub enum PageWrite {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredThreadSummary {
-    pub thread_summary: ThreadSummary,
+    pub thread_summary: Option<ThreadSummary>,
     pub thread_summary_observation: String,
 }
 
@@ -482,7 +482,7 @@ pub struct PageCommit {
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub channel_mention_snapshots: HashMap<String, StoredChannelMentions>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
-    pub thread_summary_snapshots: HashMap<String, Option<StoredThreadSummary>>,
+    pub thread_summary_snapshots: HashMap<String, StoredThreadSummary>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -522,6 +522,13 @@ pub(super) const THREAD_PREVIEW_LIMIT: &str =
     "SELECT EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL)
      OR EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?2 AND thread_id IN ('',?1) AND cutoff>=?3)";
 
+// Deleting a summary leaves SQLite's AUTOINCREMENT sequence at the last
+// committed revision. An absent row at that revision supersedes its old value.
+macro_rules! summary_revision {
+    () => {
+        "CAST(COALESCE(s.observation,(SELECT seq FROM sqlite_sequence WHERE name='history_thread_summary'),0) AS TEXT)"
+    };
+}
 macro_rules! post_projection {
     ($predicate:literal) => { concat!("SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
               p.type, p.message, p.message_source, p.hashtags, p.is_pinned,
@@ -536,7 +543,7 @@ macro_rules! post_projection {
                      AND EXISTS (SELECT 1 FROM history_visible_post visible
                                  WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END,
               p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT), s.point_reply_count,
-              CAST(s.observation AS TEXT)
+              CASE WHEN p.root_id IS NULL THEN ", summary_revision!(), " END
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -2011,31 +2018,25 @@ fn confirmed_thread_summary_snapshots(
     tx: &Transaction<'_>,
     changes: &[PostChange],
     confirmed: &[String],
-) -> rusqlite::Result<HashMap<String, Option<StoredThreadSummary>>> {
+) -> rusqlite::Result<HashMap<String, StoredThreadSummary>> {
     let confirmed: HashSet<_> = confirmed.iter().map(String::as_str).collect();
     let mut snapshots = HashMap::new();
-    let mut read = tx.prepare_cached(
-        "SELECT reply_count,last_reply_at,participant_ids,point_reply_count,CAST(observation AS TEXT) FROM history_thread_summary WHERE post_id=?1",
-    )?;
+    let mut read = tx.prepare_cached(concat!(
+        "SELECT s.reply_count,s.last_reply_at,s.participant_ids,s.point_reply_count,",
+        summary_revision!(),
+        " FROM (SELECT ?1 AS id) p LEFT JOIN history_thread_summary s ON s.post_id=p.id"
+    ))?;
     for change in changes {
         if let PostChange::Save(post) = change
             && post.thread_summary.is_some()
             && confirmed.contains(post.id.as_str())
         {
-            let committed = read
-                .query_row([&post.id], |row| {
-                    let observation = row.get(4)?;
-                    Ok(
-                        ThreadSummary::from_row(row, 0)?.map(|thread_summary| {
-                            StoredThreadSummary {
-                                thread_summary,
-                                thread_summary_observation: observation,
-                            }
-                        }),
-                    )
+            let committed = read.query_row([&post.id], |row| {
+                Ok(StoredThreadSummary {
+                    thread_summary: ThreadSummary::from_row(row, 0)?,
+                    thread_summary_observation: row.get(4)?,
                 })
-                .optional()?
-                .flatten();
+            })?;
             snapshots.insert(post.id.clone(), committed);
         }
     }

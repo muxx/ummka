@@ -80,9 +80,9 @@ fn check_thread_summary_order(
         let receipt = store.commit_channel_window(channel_load, &channel_page)?;
         assert_eq!(
             receipt.thread_summary_snapshots[ROOT]
+                .thread_summary
                 .as_ref()
                 .unwrap()
-                .thread_summary
                 .reply_count,
             latest
         );
@@ -129,13 +129,13 @@ fn same_count_point_allows_only_the_newest_full_metadata() -> Result<(), History
     store.commit_channel_window(current, &full(7, 13))?;
     for (ticket, page) in [(older, full(7, 12)), (stale_count, full(6, 11))] {
         let receipt = store.commit_channel_window(ticket, &page)?;
-        let snapshot = receipt.thread_summary_snapshots[ROOT].as_ref().unwrap();
+        let snapshot = &receipt.thread_summary_snapshots[ROOT];
         let saved = store.read_post(ROOT)?.unwrap();
         assert_eq!(
             saved.thread_summary_observation.as_ref(),
             Some(&snapshot.thread_summary_observation)
         );
-        let summary = &snapshot.thread_summary;
+        let summary = snapshot.thread_summary.as_ref().unwrap();
         assert_eq!((summary.reply_count, summary.last_reply_at), (7, 13));
     }
     Ok(())
@@ -329,6 +329,11 @@ fn check_removed_event_reply(
     };
     root.post_type = "system_displayname_change".into();
     apply(&mut store, &initial)?;
+    let previous_revision = store
+        .read_post(ROOT)?
+        .unwrap()
+        .thread_summary_observation
+        .unwrap();
     let reply = page(WindowSource::Latest, &[(OTHER, 2)]);
     let mut reply = reply.changes;
     let PostChange::Save(post) = &mut reply[0] else {
@@ -380,6 +385,10 @@ fn check_removed_event_reply(
     assert!(store.read_post(OTHER)?.is_none());
     let saved = store.read_post(ROOT)?.unwrap();
     assert!(saved.thread_summary.is_none());
+    assert_eq!(
+        saved.thread_summary_observation.as_ref(),
+        Some(&previous_revision)
+    );
     assert_eq!(saved.has_saved_event_reply, remaining.then_some(true));
     if remaining {
         let held = store.begin_cached_post_observation("eeeeeeeeeeeeeeeeeeeeeeeeee".into())?;
