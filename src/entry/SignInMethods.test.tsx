@@ -108,6 +108,7 @@ browser(
         serverUrl: profile.serverUrl,
         siteName: profile.siteName,
         userId: "a".repeat(26),
+        sessionReplaced: true,
       }),
     );
   },
@@ -358,6 +359,7 @@ linux(
       userId: "signed-user",
       serverUrl: profile.serverUrl,
       siteName: profile.siteName,
+      sessionReplaced: true,
     });
   },
 );
