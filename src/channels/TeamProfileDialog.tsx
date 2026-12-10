@@ -157,10 +157,17 @@ export function TeamProfileDialog({
     };
     reveal();
     let bodyHeight = body.clientHeight;
+    let bodyWidth = body.clientWidth;
+    let targetHeight = target?.clientHeight;
     const resize = new ResizeObserver(() => {
       const height = body.clientHeight;
-      const resized = height !== bodyHeight;
+      const width = body.clientWidth;
+      const feedbackHeight = target?.clientHeight;
+      const resized = height !== bodyHeight || width !== bodyWidth;
+      if (!resized && feedbackHeight === targetHeight) return;
       bodyHeight = height;
+      bodyWidth = width;
+      targetHeight = feedbackHeight;
       const active = body.ownerDocument.activeElement;
       // When the keyboard opens during an edit, keep the field in view.
       if (

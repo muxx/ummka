@@ -175,6 +175,17 @@ test.skipIf(!hasDocumentPicker)(
     fields.getBoundingClientRect = () => new DOMRect(0, 0, 500, 130);
     description.getBoundingClientRect = () =>
       new DOMRect(0, 200 - fields.scrollTop, 400, 80);
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly notify: () => void) {}
+        observe(node: Element) {
+          observers.set(node, this.notify);
+        }
+        disconnect() {}
+      },
+    );
     const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
     bounds.mockImplementation(function (this: HTMLElement) {
       return this.classList.contains("create-channel-hint")
@@ -189,6 +200,9 @@ test.skipIf(!hasDocumentPicker)(
       const choose = dialog.getByRole("button", { name: "Choose image" });
       choose.focus({ preventScroll: true });
       fireEvent.click(choose);
+      const notifySize = observers.get(fields);
+      if (!notifySize) throw new Error("Missing scroll area resize observer");
+      notifySize();
       const check = await dialog.findByRole("button", { name: "Check" });
       expect(document.activeElement).toBe(check);
       expect(fields.scrollTop).toBe(0);
@@ -196,6 +210,7 @@ test.skipIf(!hasDocumentPicker)(
       expect(account.patchTeamProfile).not.toHaveBeenCalled();
     } finally {
       bounds.mockRestore();
+      vi.unstubAllGlobals();
     }
   },
 );
