@@ -15863,6 +15863,43 @@ test.each([false, true])(
   },
 );
 
+test("the mounted channel retains committed participant and last reply changes while a delete dialog is open", async () => {
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    directoryPermissions: ["delete_others_posts"],
+  });
+  await invokeOwnAction(root.message, "Delete");
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Delete message?" }),
+  );
+  const change = { ...localRoot(), userId: foreign, kind: "save" as const };
+  const notify = (lastReplyAt: number, participantIds: string[]) =>
+    act(() =>
+      account.notifyChannelHistoryChanged(
+        general,
+        new AbortController().signal,
+        [
+          {
+            ...change,
+            threadSummary: { replyCount: 2, lastReplyAt, participantIds },
+          },
+        ],
+      ),
+    );
+  notify(400, []);
+  await dialog.findByText(/2 replies in the thread will be deleted/);
+  notify(3600400, [foreign]);
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  const summary = await screen.findByRole("button", {
+    name: /Open thread, 2 replies/,
+  });
+  await waitFor(() =>
+    expect(summary.querySelector("time")?.dateTime).toBe(
+      new Date(3600400).toISOString(),
+    ),
+  );
+});
+
 function flatModerationAnchor(replyCount: number) {
   return {
     postId: root.id,

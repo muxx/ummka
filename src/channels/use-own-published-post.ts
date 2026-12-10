@@ -38,6 +38,31 @@ import type { ComposerMentionSource } from "./use-composer-mention-choices.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
+function sameThreadSummary(
+  a: LocalPost["threadSummary"],
+  b: LocalPost["threadSummary"],
+) {
+  if (a === b) return true;
+  if (
+    !a ||
+    !b ||
+    a.replyCount !== b.replyCount ||
+    a.lastReplyAt !== b.lastReplyAt
+  )
+    return false;
+  const previous = a.participantIds;
+  const next = b.participantIds;
+  return (
+    previous === next ||
+    Boolean(
+      previous &&
+        next &&
+        previous.length === next.length &&
+        previous.every((id, i) => id === next[i]),
+    )
+  );
+}
+
 export type PostSurface = "channel" | "thread";
 export type PostOpening = {
   post: LocalPost;
@@ -867,7 +892,7 @@ export function useOwnPublishedPost(settings: Settings) {
       if (
         change.updateAt < prior.updateAt ||
         (sameContent &&
-          post.threadSummary?.replyCount === prior.threadSummary?.replyCount)
+          sameThreadSummary(post.threadSummary, prior.threadSummary))
       )
         continue;
       present(post.id, { kind: "post", post });
