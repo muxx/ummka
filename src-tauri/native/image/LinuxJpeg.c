@@ -77,9 +77,12 @@ Image read_jpeg(int *orientation_flags) {
         }
     }
     jpeg_finish_decompress(&jpeg);
-    // The stdio source may already have read past the JPEG end marker.
-    if (jpeg.src->bytes_in_buffer != 0) _exit(INVALID);
-    require_eof();
+    // Original photos can carry a gain map after the primary SDR image.
+    // The rendition contract requires exactly one complete JPEG.
+    if (!orientation_flags) {
+        if (jpeg.src->bytes_in_buffer != 0) _exit(INVALID);
+        require_eof();
+    }
     jpeg_destroy_decompress(&jpeg);
     if (transform) cmsDeleteTransform(transform);
     free(row);

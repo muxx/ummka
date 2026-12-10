@@ -151,6 +151,24 @@ mod tests {
                 assert_eq!(pixel[3], 255);
             }
         }
+        let photo = fixture!("apple-gainmap.jpg");
+        // MPF places the second JPEG immediately after the primary EOI in this fixture.
+        let boundary = photo
+            .windows(4)
+            .position(|w| w == [0xff, 0xd9, 0xff, 0xd8])
+            .unwrap()
+            + 2;
+        let sdr = original(photo, 128, 128).await.unwrap();
+        assert_eq!(sdr.format, Jpeg);
+        assert_eq!((sdr.source_width, sdr.source_height), (384, 512));
+        assert_eq!((sdr.width, sdr.height), (96, 128));
+        assert_eq!(sdr, original(&photo[..boundary], 128, 128).await.unwrap());
+        assert_eq!(
+            original(&photo[..boundary - 2], 128, 128).await,
+            Err(PdfError::Invalid)
+        );
+        assert_eq!(decode(photo, 128, 128), Err(PdfError::Invalid));
+
         let preview = decode(&jpeg, 10, 12).unwrap();
         assert_eq!(preview[..8], [10, 0, 0, 0, 5, 0, 0, 0]);
         assert!(
