@@ -1,12 +1,19 @@
-export function instanceOfPatchTeamRequest(value) {
+function snapshotPatchTeamRequest(value) {
     if (value === null || typeof value !== 'object' || Array.isArray(value))
-        return false;
+        return null;
     const fields = ['displayName', 'description',];
     if (Object.keys(value).some(field => !fields.includes(field)))
-        return false;
-    const values = fields.map(field => value[field]);
-    return values.every(field => field === undefined || typeof field === 'string')
-        && values.some(field => typeof field === 'string');
+        return null;
+    const record = value;
+    const snapshot = { 'displayName': record['displayName'], 'description': record['description'], };
+    const values = Object.values(snapshot);
+    if (values.every(field => field === undefined)
+        || values.some(field => field !== undefined && typeof field !== 'string'))
+        return null;
+    return snapshot;
+}
+export function instanceOfPatchTeamRequest(value) {
+    return snapshotPatchTeamRequest(value) !== null;
 }
 export function PatchTeamRequestFromJSON(json) {
     return PatchTeamRequestFromJSONTyped(json, false);
@@ -37,9 +44,11 @@ export function PatchTeamRequestToJSONTyped(value, ignoreDiscriminator = false) 
     if (value == null) {
         return value;
     }
-    if (!instanceOfPatchTeamRequest(value)) {
+    const snapshot = snapshotPatchTeamRequest(value);
+    if (snapshot === null) {
         throw new TypeError('Invalid PatchTeamRequest model');
     }
+    value = snapshot;
     return {
         'display_name': value['displayName'],
         'description': value['description'],

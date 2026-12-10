@@ -3045,6 +3045,34 @@ test("generated team profile writes require a field before sending", async () =>
   ]);
 });
 
+test("generated team profile writes send the values read for validation", async () => {
+  const bodies: unknown[] = [];
+  const teams = new TeamsApi(
+    new Configuration({
+      basePath: "https://example.test/mattermost",
+      fetchApi: async (_url: string, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ id: "team" });
+      },
+    }),
+  );
+  for (const fields of [{}, { description: "" }]) {
+    let reads = 0;
+    const patchTeamRequest = {
+      ...fields,
+      get displayName() {
+        return ++reads === 1 ? "New name" : undefined;
+      },
+    };
+    await teams.patchTeam({ teamId: "team", patchTeamRequest });
+    assert.equal(reads, 1);
+  }
+  assert.deepEqual(bodies, [
+    { display_name: "New name" },
+    { display_name: "New name", description: "" },
+  ]);
+});
+
 test("generated team profile codecs distinguish model and wire fields", () => {
   for (const invalid of [
     null,

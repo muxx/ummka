@@ -26,7 +26,24 @@
  {{#isEnum}}
 --- a/modelGeneric.mustache
 +++ b/modelGeneric.mustache
-@@ -22,7 +22,7 @@
+@@ -19,10 +19,24 @@
+ {{>modelGenericInterfaces}}
+
+
++{{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}
++function snapshot{{classname}}(value: unknown): {{classname}} | null {
++    if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
++    const fields = [{{#vars}}'{{name}}', {{/vars}}];
++    if (Object.keys(value).some(field => !fields.includes(field))) return null;
++    const record = value as Record<string, unknown>;
++    const snapshot = { {{#vars}}'{{name}}': record['{{name}}'], {{/vars}} };
++    const values = Object.values(snapshot);
++    if (values.every(field => field === undefined)
++        || values.some(field => field !== undefined && typeof field !== 'string')) return null;
++    return snapshot as {{classname}};
++}
++
++{{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}
  /**
   * Check if a given object implements the {{classname}} interface.
   */
@@ -35,17 +52,12 @@
      {{#vars}}
      {{#required}}
      {{#hasSanitizedName}}
-@@ -56,7 +56,17 @@
+@@ -56,7 +70,12 @@
      if ({{{vendorExtensions.x-typescript-fetch-not-enum-comparison}}}) return false;
      {{/vendorExtensions.x-typescript-fetch-not-enum-comparison}}
      {{/vars}}
 +    {{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}
-+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-+    const fields = [{{#vars}}'{{name}}', {{/vars}}];
-+    if (Object.keys(value).some(field => !fields.includes(field))) return false;
-+    const values = fields.map(field => (value as Record<string, unknown>)[field]);
-+    return values.every(field => field === undefined || typeof field === 'string')
-+        && values.some(field => typeof field === 'string');
++    return snapshot{{classname}}(value) !== null;
 +    {{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}
 +    {{^vendorExtensions.x-typescript-fetch-nonempty-string-object}}
      return true;
@@ -53,7 +65,7 @@
  }
 
  export function {{classname}}FromJSON(json: any): {{classname}} {
-@@ -82,6 +92,14 @@
+@@ -82,6 +101,14 @@
          return json;
      }
  {{/vendorExtensions.x-typescript-fetch-wire-type}}
@@ -68,14 +80,16 @@
  {{#discriminator}}
      if (!ignoreDiscriminator) {
  {{#discriminator.mappedModels}}
-@@ -173,6 +191,11 @@
+@@ -173,6 +200,13 @@
      if (value == null) {
          return value;
      }
 +    {{#vendorExtensions.x-typescript-fetch-nonempty-string-object}}
-+    if (!instanceOf{{classname}}(value)) {
++    const snapshot = snapshot{{classname}}(value);
++    if (snapshot === null) {
 +        throw new TypeError('Invalid {{classname}} model');
 +    }
++    value = snapshot;
 +    {{/vendorExtensions.x-typescript-fetch-nonempty-string-object}}
      {{#discriminator}}
 
