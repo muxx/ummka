@@ -91,7 +91,12 @@ export function TeamInviteRotation({
     setMessage(text.reading);
     const next = await account.readTeamInviteLink(teamId, signal);
     signal.throwIfAborted();
-    if (next && check?.confirmed && next === check.previous) {
+    if (check && !next) {
+      setUrl(undefined);
+      setMessage(text.readFailed);
+      return;
+    }
+    if (check?.confirmed && next === check.previous) {
       setMessage(text.checkAgain);
       return;
     }

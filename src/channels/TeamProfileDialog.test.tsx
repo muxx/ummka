@@ -161,6 +161,10 @@ test.each([false, true])(
 test.each([
   { outcome: "read failed", message: "Couldn’t check the invitation link." },
   {
+    outcome: "no visible code",
+    message: "Couldn’t check the invitation link.",
+  },
+  {
     outcome: "previous link",
     message: "Mattermost returned the previous link. Check the link again.",
   },
@@ -182,6 +186,8 @@ test.each([
       );
     } else if (outcome === "read failed") {
       readTeamInviteLink.mockRejectedValueOnce(new Error("Offline"));
+    } else if (outcome === "no visible code") {
+      readTeamInviteLink.mockResolvedValueOnce(null);
     } else readTeamInviteLink.mockResolvedValueOnce(before);
     readTeamInviteLink.mockResolvedValueOnce(after);
     const regenerateTeamInviteLink = vi
