@@ -343,7 +343,10 @@ import {
   readTeamIconVersion,
   removeTeamIcon,
 } from "./team-icon-write.ts";
-import { readTeamInviteLink } from "./team-invite-link.ts";
+import {
+  readTeamInviteLink,
+  regenerateTeamInviteLink,
+} from "./team-invite-link.ts";
 import {
   addTeamMembers,
   readTeamInviteMemberships,
@@ -3499,6 +3502,12 @@ export async function openAccountRestConnection(
     readTeamInviteLink(teamId: string, signal?: AbortSignal) {
       return runAccountRequest(
         (active) => readTeamInviteLink(config, teamId, active),
+        signal,
+      );
+    },
+    regenerateTeamInviteLink(teamId: string, signal?: AbortSignal) {
+      return runAccountRequest(
+        (active) => regenerateTeamInviteLink(teamsApi, teamId, active),
         signal,
       );
     },
